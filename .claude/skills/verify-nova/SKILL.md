@@ -21,6 +21,14 @@ $env:Path = "C:/Program Files/Git/usr/bin;C:/Program Files/Git/usr/bin/core_perl
 node --test --test-concurrency=1 scripts/install-desktop.test.mjs scripts/release-local.test.mjs
 ```
 
+## Store changes
+
+Run the migration tests even if the store library tests passed. The small gate compares `SCHEMA_VERSION` in `crates/core/src/store.rs` with the pin in `crates/core/tests/store_migrate.rs`. Update the pin and migration history together on each bump.
+
+```sh
+cargo nextest run --locked --no-tests fail -p sequence-core --test core_suite -E 'test(/^store_migrate::/)'
+```
+
 ## Rust and Connect
 
 Use [Linked computers](features/computers.md) and [Pilots](features/pilots.md) to check both sides. Run these commands separately. Cargo nextest must be installed. Use the committed lockfile and fake agents. The device restart case also needs a Unix run to exercise the duplicate descriptor guard. A successful Windows run cannot cover it.

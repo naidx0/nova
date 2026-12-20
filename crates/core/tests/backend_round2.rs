@@ -235,7 +235,7 @@ async fn a_group_the_app_made_runs_its_pilots_in_turn_and_streams_each_reply() {
         &[],
         spec,
         |m, e| {
-            if let AgentEvent::Text { delta } = e {
+            if let AgentEvent::Text { delta, .. } = e {
                 heard.lock().unwrap().push((m.id.clone(), delta.clone()));
             }
         },

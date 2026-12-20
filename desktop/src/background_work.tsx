@@ -32,7 +32,7 @@ export function BackgroundWork({ work, now, close, stop, open }: {
                 {w.kind === "command" ? <Terminal /> : <MessageSquare />}
                 <span className="bgTitle truncate" title={w.title}>{w.title}</span>
                 <MachineBadge name={w.machine} />
-                <span className="bgState">{w.kind === "command" ? "Running" : "Waiting"}</span>
+                <span className="bgState">{w.kind === "command" || w.independent ? "Running" : "Waiting"}</span>
                 {w.since !== undefined && <span className="clock">{elapsed(w.since, now)}</span>}
               </div>
               {text && <pre className="bgDetail">{text}</pre>}

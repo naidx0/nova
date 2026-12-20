@@ -8,7 +8,7 @@
 48 crates/seq-shell/src/chat.rs
 2 crates/seq-shell/src/check_fix.rs
 1 crates/seq-shell/src/cli_job.rs
-60 crates/seq-shell/src/commands.rs
+53 crates/seq-shell/src/commands.rs
 8 crates/seq-shell/src/computer/mod.rs
 2 crates/seq-shell/src/computer/win.rs
 21 crates/seq-shell/src/connectors.rs
@@ -29,12 +29,12 @@
 1 crates/seq-shell/src/node.rs
 4 crates/seq-shell/src/oauth.rs
 4 crates/seq-shell/src/peers/blob_store.rs
-18 crates/seq-shell/src/peers/commands.rs
+16 crates/seq-shell/src/peers/commands.rs
 6 crates/seq-shell/src/peers/devices.rs
 2 crates/seq-shell/src/provider_status.rs
 4 crates/seq-shell/src/providers.rs
 3 crates/seq-shell/src/receipt.rs
-52 crates/seq-shell/src/routines.rs
+51 crates/seq-shell/src/routines.rs
 1 crates/seq-shell/src/services.rs
 11 crates/seq-shell/src/sessions.rs
 7 crates/seq-shell/src/settlement.rs

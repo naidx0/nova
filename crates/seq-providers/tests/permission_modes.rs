@@ -163,6 +163,43 @@ async fn an_acp_agent_is_set_to_the_picked_advertised_mode() {
     assert!(got.is_empty(), "picking the default sets nothing: {got:?}");
 }
 
+/// A pick an ACP agent's session cannot take is never dropped for the agent's own mode: before its modes are known here
+/// the pick goes to the session as is, and a session that does not list it (or lists no modes) refuses to start, with
+/// nothing set. Control: a listed pick starts in it.
+#[tokio::test]
+async fn an_acp_agent_refuses_to_start_in_a_mode_its_session_does_not_list() {
+    let start = |provider: &'static str, pick: &'static str, listed: bool| async move {
+        let d = Dir::new("acp-gone");
+        let extra: &[(&str, &str)] = if listed {
+            &[("FAKE_ACP_MODES", "1")]
+        } else {
+            &[]
+        };
+        let mut s = spec(provider, "fake-acp", &d, extra);
+        modes::apply(&mut s, pick);
+        assert_eq!(
+            s.permission_mode.as_deref(),
+            Some(pick),
+            "unlearned: passed as is"
+        );
+        let started = acp::AcpSession::start(s).await;
+        let ok = started.is_ok();
+        if let Ok(mut a) = started {
+            a.close().await;
+        }
+        (ok, captured(&d))
+    };
+    let (ok, set) = start("fake-acp-gone-mode", "yolo", true).await;
+    assert!(!ok, "a mode the session does not list refuses the start");
+    assert!(set.is_empty(), "{set:?}");
+    let (ok, set) = start("fake-acp-modeless-pick", "architect", false).await;
+    assert!(!ok, "a session that lists no modes cannot take a pick");
+    assert!(set.is_empty(), "{set:?}");
+    let (ok, set) = start("fake-acp-listed-pick", "architect", true).await;
+    assert!(ok, "a listed pick starts");
+    assert_eq!(set.len(), 1, "{set:?}");
+}
+
 /// An ACP agent showed no mode pill until it had started once here: its modes come only in a session answer. The
 /// probe learns them before the first run with `initialize` and `session/new` alone (no prompt, the agent stopped
 /// after), and they are offered from then on. Control: an agent whose answer lists no modes leaves nothing offered.

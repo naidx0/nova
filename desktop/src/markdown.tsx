@@ -1,10 +1,10 @@
-import { createContext, isValidElement, memo, useContext, useMemo, useRef, useState } from "react";
+import { createContext, isValidElement, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
 import { Follow, Pending, ProjectFiles, Visual, visualFence, type ProjectFileList } from "./message";
 import { reasons, titleOf } from "./inline_ui";
-import { linkedFile, resolveFileRef } from "./file_ref";
+import { fileUrlOrDrive, linkedFile, resolveFileRef } from "./file_ref";
 import { formatOf, linkFace } from "./link_face";
 import { marks } from "./file_marks";
 // Loaded with the renderer after the first paint, so a remote thread's pictures and artifact opener need no chunk of
@@ -194,9 +194,10 @@ function InlineCode({ className, children }: React.PropsWithChildren<{ className
 }
 // A `file:` URL or a drive-letter path names a file for Link to open (the window itself never navigates); every other
 // scheme keeps react-markdown's own allow list.
-const keepUrl = (url: string) => (/^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url));
+const keepUrl = (url: string) => (fileUrlOrDrive.test(url) ? url : defaultUrlTransform(url));
 const plugins = [gfm],
   components = {
+    p: Paragraph,
     pre: Code,
     code: InlineCode,
     a: Link,
@@ -308,11 +309,14 @@ export function pieces(block: string, last: boolean, streaming: boolean): Piece[
   prose(lines.length);
   return out;
 }
-const Block = memo(function Block({ text }: { text: string }) {
+const Live = createContext(false);
+const Block = memo(function Block({ text, live = false }: { text: string; live?: boolean }) {
   return (
-    <Markdown skipHtml remarkPlugins={plugins} components={components} urlTransform={keepUrl}>
-      {text}
-    </Markdown>
+    <Live.Provider value={live}>
+      <Markdown skipHtml remarkPlugins={plugins} components={components} urlTransform={keepUrl}>
+        {text}
+      </Markdown>
+    </Live.Provider>
   );
 });
 // A fence's visual: its source never changes once it closed, so the card keeps its frame and its controls' values.
@@ -324,7 +328,7 @@ const InlineBlock = memo(function InlineBlock({ text, streaming }: { text: strin
   return (
     pieces(text, true, streaming).map((p, j) =>
       "text" in p ? (
-        <Block key={j} text={p.text} />
+        <Block key={j} text={p.text} live={streaming} />
       ) : p.state === "closed" ? (
         <Fence key={j} source={p.ui} />
       ) : p.state === "pending" ? (
@@ -338,11 +342,137 @@ const InlineBlock = memo(function InlineBlock({ text, streaming }: { text: strin
     )
   );
 });
+// Short tables under sibling headings are parts of one answer, and read best side by side while the reply has room
+// for each at the width it reads well at; narrower, they stack as written (the stylesheet decides, from that width).
+// A unit is a heading with its table right under it, in one block or two. Only a run of two or more units at one
+// heading level, with nothing between them, shares a row: prose, lone tables and tables of 5 or more columns, more
+// than 12 rows or long text keep the column.
+const headingLine = /^ {0,3}(#{1,6})[ \t]+\S/;
+const ruleRow = /^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const cells = (row: string) => row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/);
+const shown = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`~]/g, "").trim();
+// A cell past this many characters wraps in its column. A table's character is about 0.72ch of the reply's text and
+// the space between its columns 2.5ch; a row holds tables of up to 36ch each, two of them in the widest reply column.
+const wrapAt = 22, glyph = 0.72, between = 2.5, roomFor = 36;
+function shortTable(rows: string[]) {
+  // Lists, headings, quotes and fences can interrupt a GFM table even when they contain pipes.
+  if (rows.length < 2 || rows.length > 14 || !ruleRow.test(rows[1])) return null;
+  if (rows.some((r, i) => i !== 1 && (!r.includes("|") ||
+    /^(?: {4}|\t| {0,3}(?:#{1,6}\s|>|[-+*]\s|\d{1,9}[.)]\s|`{3}|~{3}))/.test(r)))) return null;
+  const width = cells(rows[1]).map(() => 0);
+  if (width.length > 4 || cells(rows[0]).length !== width.length) return null;
+  for (const row of [rows[0], ...rows.slice(2)])
+    cells(row).forEach((c, i) => {
+      if (i < width.length) width[i] = Math.max(width[i], shown(c).length);
+    });
+  // Only allow wrapping when sizing a short table. Capping first would admit any two-column table.
+  const measure = (columns: number[]) => Math.ceil(columns.reduce((a, b) => a + b, 0) * glyph + (columns.length - 1) * between);
+  return measure(width) <= roomFor ? measure(width.map((w) => Math.min(wrapAt, w))) : null;
+}
+// Blank lines inside a block can separate a table from a list or a paragraph starting with a digit.
+const linesOf = (block: string) => block.trimEnd().replace(/^(?:[ \t]*\r?\n)+/, "").split("\n");
+function unitAt(list: string[], i: number) {
+  // Most blocks open with no heading, and a streaming reply asks again every frame.
+  if (!headingLine.test(list[i].trimStart())) return null;
+  const first = linesOf(list[i]);
+  const level = headingLine.exec(first[0] ?? "")?.[1].length;
+  if (!level) return null;
+  const size = first.length > 1 ? 1 : 2;
+  const rows = size === 1 ? first.slice(1) : linesOf(list[i + 1] ?? "");
+  // Reserve the heading before a streaming delimiter arrives. Unrelated prose stays in its own block.
+  if (!rows[0]?.includes("|") || !rows[1]?.includes("|") || !ruleRow.test(rows[1])) return { size: 1, level, ch: null };
+  return { size, level, ch: shortTable(rows) };
+}
+// Keep a growing table in its final section so selecting text survives the switch to a grid.
+type Part = { at: number; blocks: string[]; ch?: number; growing?: boolean; fullLast?: boolean };
+function layout(list: string[], settled: number, startedLive: boolean): Part[] {
+  const out: Part[] = [];
+  for (let i = 0; i < list.length; ) {
+    const run: string[][] = [];
+    let j = i, level = 0, ch = 0, fullLast = false;
+    while (j < list.length) {
+      const unit = unitAt(list, j);
+      if (!unit || (run.length && unit.level !== level)) break;
+      // A table that grows too long keeps the same parent, but takes a full row and ends this group.
+      if (unit.ch === null && !startedLive) break;
+      run.push(list.slice(j, j + unit.size));
+      level = unit.level;
+      j += unit.size;
+      if (unit.ch === null || j > settled) {
+        fullLast = true;
+        break;
+      }
+      ch = Math.max(ch, unit.ch);
+    }
+    if (run.length > 1 || (startedLive && run.length === 1)) {
+      const grid = run.length > (fullLast ? 2 : 1);
+      out.push({ at: i, blocks: run.map((r) => r.join("\n")), ch: grid ? ch : 0, growing: j > settled, fullLast });
+      i = j;
+    } else out.push({ at: i, blocks: [list[i++]] });
+  }
+  return out;
+}
+// Spend at most a few frames on a burst of ordinary prose. Each new delivery
+// catches up to the previous one, so a fast provider never builds a playback queue.
+function proseStops(previous: string, text: string) {
+  const added = text.length - previous.length;
+  if (added < 5 || added > 512 || !text.startsWith(previous)) return [];
+  const tail = text.slice(previous.length);
+  if (!/^[\p{L}\p{M}\p{N} ,.!?'’“”]+$/u.test(tail) ||
+      typeof document === "undefined" || document.documentElement.dataset.motion === "low" ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
+  const words = [...tail.matchAll(/\S+(?= +\S)/g)].map(m => previous.length + m.index + m[0].length);
+  const stride = Math.ceil((words.length + 1) / 5);
+  return words.filter((_, i) => (i + 1) % stride === 0);
+}
+
+function Paragraph({ children }: React.PropsWithChildren) {
+  const streaming = useContext(Live);
+  const text = typeof children === "string" ? children : "";
+  const [batch, setBatch] = useState({ text, stops: [] as number[] });
+  const [step, setStep] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!streaming || !batch.stops.length) return;
+    const start = performance.now();
+    let frame = requestAnimationFrame(advance);
+    function advance(now: number) {
+      const next = Math.min(batch.stops.length, Math.max(0, Math.floor((now - start) / 20)));
+      setStep(next);
+      if (next < batch.stops.length) frame = requestAnimationFrame(advance);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, [batch, streaming]);
+  if (batch.text !== text) {
+    const stops = streaming ? proseStops(batch.text, text) : [];
+    setBatch({ text, stops });
+    if (step) setStep(0);
+    return <p>{children}</p>;
+  }
+  if (!batch.stops.length) return <p>{children}</p>;
+  // Append sibling text nodes. Replacing the selected prefix clears Chromium's selection.
+  const ends = [...batch.stops, text.length];
+  return <p>{ends.slice(0, streaming ? step + 1 : ends.length).map((end, i) => text.slice(ends[i - 1] ?? 0, end))}</p>;
+}
+
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
   const parse = useMemo(createBlockParser, []);
+  const [startedLive] = useState(streaming);
   const list = streaming ? parse(text) : blocks(text);
-  return list.map((b, i) => inline
-    ? <InlineBlock key={i} text={b} streaming={streaming && i === list.length - 1} />
-    : <Block key={i} text={b} />
-  );
+  const draw = (b: string, key: number, live: boolean) => inline
+    ? <InlineBlock key={key} text={b} streaming={live} />
+    : <Block key={key} text={b} live={live} />;
+  return layout(list, streaming ? list.length - 1 : list.length, startedLive).map((p) => p.ch === undefined
+    ? draw(p.blocks[0], p.at, streaming && p.at === list.length - 1)
+    : (
+      <div key={"tables" + p.at} className={p.ch ? "mdTables" : undefined}
+        style={p.ch ? { "--tables-min": p.ch + "ch" } as React.CSSProperties : undefined}>
+        {p.blocks.map((b, k) => {
+          const last = k === p.blocks.length - 1;
+          return <section key={k} style={last && p.fullLast ? { gridColumn: "1 / -1" } : undefined}>
+            {draw(b, 0, last && !!p.growing)}
+          </section>;
+        })}
+      </div>
+    ));
 });

@@ -162,9 +162,9 @@ test("a chip opens its file's own view: a written picture by its path, a publish
   await chip({ title: "Notes", language: "json" }, blocks);
   assert.deepEqual(opened, [
     { tool: "Preview", name: "chart", path: "out/chart.png", thread: "7" },
-    { tool: "Preview", name: "Cities", path: "Cities.csv", source: csv },
-    { tool: "Preview", name: "config.json", path: "config.json", source: '{"a":1}' },
-    { tool: "Preview", name: "Logo", path: "Logo.svg", source: "<svg/>", thread: "7" },
+    { tool: "Preview", name: "Cities", path: "Cities.csv", artifactId: 1, source: csv },
+    { tool: "Preview", name: "config.json", path: "config.json", artifactId: 1, source: '{"a":1}' },
+    { tool: "Preview", name: "Logo", path: "Logo.svg", artifactId: 1, source: "<svg/>", thread: "7" },
     // A page of blocks stays the document blocks.tsx draws.
     { tool: "Preview", name: "Notes", markdown: blocks, source: blocks },
   ]);
@@ -536,7 +536,7 @@ test("each artifact and its own preview toggle stay together in one row", async 
   const artifacts = ["Notes", "Summary"].map((title, id) => ({ id: id + 1, title, path: "", kind: "markdown", turn_id: 1 }));
   const messages = [{ id: 1, role: "user", body: "Draft both", created_at: 0 }];
   const html = renderToStaticMarkup(
-    <Transcript messages={messages} artifacts={artifacts} changes={[]} open={() => {}} live="" working thread="7" />,
+    <Transcript messages={messages} artifacts={artifacts} open={() => {}} live="" working thread="7" />,
   );
   const row = html.match(/<div class="artifactChipRow">((?:<div class="artifactChipGroup"[^>]*>.*?<\/div>)+)<\/div>/)?.[1];
   assert.ok(row, html);
@@ -560,7 +560,7 @@ test("a reference only replaces its chip when this transcript can show it", asyn
     }) },
   ];
   const render = (thread?: string) => renderToStaticMarkup(
-    <Transcript messages={messages} artifacts={artifacts} changes={[]} open={() => {}} live="" working thread={thread} />,
+    <Transcript messages={messages} artifacts={artifacts} open={() => {}} live="" working thread={thread} />,
   );
   assert.match(render(), /class="artifactChip"[^>]*>.*Notes\.md/);
   assert.doesNotMatch(render(), /class="artAct"/);
@@ -730,6 +730,43 @@ test("the file check is a menu header and loading labels use an ellipsis", () =>
   const menu = source("src/output_menu.tsx");
   assert.match(menu, /className="menu-h"[^>]*>\{state === "checking" \? "Checking file…" : state\}/);
   assert.ok(menu.includes("Loading apps…"));
+});
+
+if (process.platform === "win32") test("failed Windows handler metadata never removes later valid entries", async () => {
+  const { execFileSync } = await import("node:child_process");
+  // Run the real enumeration loop against a denied path, a missing name and a working association.
+  const script = source("output.cjs");
+  const loop = script.slice(script.indexOf("    var apps = new System.Collections"), script.indexOf("    return apps.ToArray();"));
+  assert.ok(loop.includes("items.Next("));
+  const exe = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const result = execFileSync(exe, ["-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+class Handler {
+  public int index;
+  public int GetName(out string id) { id = "app" + index; return index == 1 ? unchecked((int)0x80070005) : 0; }
+  public int GetUIName(out string name) { name = "Editor"; return index == 2 ? -1 : 0; }
+}
+public class Handlers {
+  int index;
+  int Next(uint n, out Handler item, out uint count) {
+    item = new Handler { index = ++index };
+    count = 1;
+    return index <= 3 ? 0 : 1;
+  }
+  public static object[] Run() {
+    var items = new Handlers();
+${loop}
+    return apps.ToArray();
+  }
+}
+'@
+ConvertTo-Json -Compress -InputObject ([Handlers]::Run())
+`], { encoding: "utf8", windowsHide: true });
+  assert.deepEqual(JSON.parse(result), [{ id: "app3", name: "Editor" }]);
+  for (const method of ["GetName", "GetUIName"]) assert.ok(script.includes("[PreserveSig] int " + method + "("));
 });
 
 if (process.platform === "win32") test("the Windows Shell lists an allowed text handler without invoking it", async (t) => {

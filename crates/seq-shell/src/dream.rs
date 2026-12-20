@@ -39,6 +39,7 @@ const ME: &str = "me";
 
 /// The cheap model a dream asks: the agent, the model's label, its program and account, and the flags it starts with.
 pub struct Cheap {
+    pub(crate) live: Option<Arc<Live>>,
     pub agent: String,
     pub label: String,
     pub program: PathBuf,
@@ -69,7 +70,15 @@ pub async fn dream(
     };
     let raw = {
         let _active = crate::live::ACTIVE.begin(&c.agent);
-        crate::naming::ask_raw(c.program, c.account, c.args, &ask.prompt, wait).await
+        crate::naming::ask_on(
+            c.live.as_deref(),
+            c.program,
+            c.account,
+            c.args,
+            &ask.prompt,
+            wait,
+        )
+        .await
     };
     let Some(raw) = raw else {
         return Ok(ruled);
@@ -88,7 +97,7 @@ pub async fn dream(
 impl Live {
     /// The cheap model of an agent this person uses: one with an account first, else any installed one.
     pub(crate) fn cheap(&self) -> Option<Cheap> {
-        let installed = self.installed();
+        let installed: Vec<_> = self.run_agents();
         let used: Vec<String> = self
             .api()
             .and_then(|a| a.accounts_list().ok())
@@ -109,6 +118,7 @@ impl Live {
         let (agent, model, effort) = pick(&used).or_else(|| pick(&installed))?;
         let row = sequence_core::providers::registry().provider(&agent)?;
         Some(Cheap {
+            live: Some(self.me.upgrade()?),
             label: row.model_label(&model),
             args: row.args(&model, effort),
             program: self.program_for(&agent)?,
@@ -225,6 +235,7 @@ mod tests {
 
     fn cheap(program: PathBuf) -> Option<Cheap> {
         Some(Cheap {
+            live: None,
             agent: "claude".into(),
             label: "Haiku 5.5".into(),
             program,

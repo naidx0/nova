@@ -23,7 +23,7 @@ import {
   SquarePen,
   Terminal,
 } from "./icons";
-import { duration, Host, parsedBody, storedText } from "./message_base";
+import { duration, Host, parsedBody, phaseOf, storedText, type Phase } from "./message_base";
 export {
   duration,
   endsStream,
@@ -269,13 +269,14 @@ export type Step = {
   failed?: boolean;
   // Of a repeated step's runs, how many failed.
   failures?: number;
+  commandStatus?: string;
   // Words the agent said between its steps, read in the log as written.
   said?: boolean;
 };
 // A step as the transcript hands it over: its stored text, whether the agent reported it failed, and whether it is
 // words the agent said on the way.
 // `kind` is the step event's own kind: a row the agent ran as a step is a step, never prose, whatever its label says.
-export type StepInput = string | { text: string; failed?: boolean; said?: boolean; kind?: string };
+export type StepInput = string | { text: string; failed?: boolean; said?: boolean; commandStatus?: string; kind?: string; command?: string; detail?: string };
 // Drivers write a step as "Label  target  detail" with a past-tense label; the
 // first word names the glyph and the present tense the live line says.
 const verbs: Record<string, [StepKind, string]> = {
@@ -376,6 +377,11 @@ const toStep = (row: StepInput): Step => {
   if (row.said)
     return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: withoutDirectives(row.text), said: true };
   const step = asStep(row.text, row.kind);
+  if (row.command !== undefined) {
+    step.commandStatus = row.commandStatus;
+    step.what = row.command;
+    step.more = row.detail ?? "";
+  }
   return row.failed ? { ...step, failed: true, failures: 1 } : step;
 };
 const eventKind = (row: Data): string | undefined => {
@@ -386,10 +392,20 @@ const rowStep = (row: Data) => asStep(storedText(row), eventKind(row));
 // A failed tool call, an error, or a call the person declined: the row a transcript must never fold away.
 const failedRow = (row: Data) => row.kind === "error" || parsedBody(row)?.status === "failed";
 const work = (m: Data) => m.role !== "user" && ["step", "thinking", "error"].includes(m.kind);
+// Two spaces separate display fields but can also indent a command. Keep its original boundaries.
+function stepInput(row: Data, text: string) {
+  const kind = eventKind(row);
+  const base = { text, failed: failedRow(row), kind };
+  const event = kind === "term" && parsedBody(row);
+  return event && typeof event.target === "string"
+    ? { ...base, command: event.target, commandStatus: event.status,
+        detail: typeof event.detail === "string" ? event.detail : "" }
+    : base;
+}
 // The steps of one turn, as Steps takes them: each tool call once, at its latest state.
 export const stepRows = (turn: Data[]): StepInput[] =>
   mergeSteps(turn.filter(work))
-    .map((m) => ({ text: storedText(m), failed: failedRow(m), kind: eventKind(m) }))
+    .map((m) => stepInput(m, storedText(m)))
     .filter((r) => r.text);
 // The same step over and over is one row with a count, and says how many of its runs failed; thoughts in a row read
 // as one.
@@ -399,7 +415,8 @@ export function group(steps: Step[]) {
     const p = out.at(-1);
     if (p && s.kind === "think" && p.kind === "think" && !s.failed && !p.failed && !s.said && !p.said)
       p.text += "\n\n" + s.text;
-    else if (p && s.kind !== "think" && p.kind === s.kind && p.verb === s.verb && p.what === s.what) {
+    else if (p && s.kind !== "think" && p.kind === s.kind && p.verb === s.verb && p.what === s.what &&
+        p.commandStatus !== "running" && s.commandStatus !== "running") {
       p.n = (p.n ?? 1) + 1;
       p.more = s.more || p.more;
       p.failures = (p.failures ?? 0) + (s.failed ? 1 : 0) || undefined;
@@ -408,8 +425,8 @@ export function group(steps: Step[]) {
   }
   return out;
 }
-// Only looking folds: reads, searches and fetches change nothing, so two or more in a row read as one line that
-// opens to them. Edits, commands, tool calls, thoughts and anything that failed always keep a line of their own.
+// A failed or unfinished command breaks the batch so it keeps its own line.
+const completedCommand = (s: Step) => s.kind === "run" && !s.failed && s.commandStatus !== "running";
 const looks = (s: Step) => !s.failed && (s.kind === "read" || s.kind === "search" || s.kind === "web");
 type Batch = { kind: StepKind; steps: Step[] };
 type Item = Step | Batch;
@@ -417,8 +434,10 @@ export function batch(steps: Step[]): Item[] {
   const out: Item[] = [];
   for (let i = 0; i < steps.length; ) {
     let j = i;
-    while (j < steps.length && looks(steps[j])) j++;
-    if (j - i >= 2) {
+    const commands = completedCommand(steps[i]);
+    const matches = commands ? completedCommand : looks;
+    while (j < steps.length && matches(steps[j])) j++;
+    if (j - i >= 2 || (commands && (steps[i].n ?? 1) > 1)) {
       out.push({ kind: steps[i].kind, steps: steps.slice(i, j) });
       i = j;
     } else out.push(steps[i++]);
@@ -433,7 +452,7 @@ const counts: [StepKind, (n: number) => string][] = [
   ["web", (n) => `browsed ${n} ${n === 1 ? "page" : "pages"}`],
   ["tool", (n) => `used ${n} ${n === 1 ? "tool" : "tools"}`],
 ];
-// What a folded run of looking did, every count printed: "Read 4 files and searched 2 times".
+// What a group of steps did, every count printed: "Read 4 files and searched 2 times".
 export function looked(steps: Step[]) {
   const said = counts
     .map(([kind, say]) => [steps.filter((s) => s.kind === kind).reduce((n, s) => n + (s.n ?? 1), 0), say] as const)
@@ -513,12 +532,16 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
   const what = step.kind === "think" ? (now ? "" : step.text.split("\n")[0]) : step.what;
   const shot = step.kind === "read" && picture.test(step.what) && step.what;
   const src = shot && !host && fileUrl(shot, root);
+  const failedMessage = step.failed && step.verb === "Messaged a thread";
+  const verb = failedMessage
+    ? step.failures === (step.n ?? 1) ? "Message not sent" : "Tried to message a thread"
+    : step.failed && step.kind === "think" ? "Failed" : step.verb;
   return (
     <>
       <div className={now ? "step now" : "step"} data-kind={step.kind} data-failed={step.failed || undefined}>
         <Glyph />
-        {now ? <Shimmer className="verb" text={step.now} />
-          : <span className="verb">{step.failed && step.kind === "think" ? "Failed" : step.verb}</span>}
+        {now && !failedMessage ? <Shimmer className="verb" text={step.now} />
+          : <span className="verb">{verb}</span>}
         {what && (
           <span className="what truncate" title={what}>
             {what}
@@ -548,7 +571,7 @@ function Stack({ item, root }: { item: Batch; root?: string }) {
       <button type="button" className="step" data-kind={item.kind} aria-expanded={open} onClick={() => set(!open)}>
         <Glyph />
         <span className="verb">{looked(item.steps)}</span>
-        <span className="what truncate">{item.steps.at(-1)!.what}</span>
+        {item.kind !== "run" && <span className="what truncate">{item.steps.at(-1)!.what}</span>}
         <ChevronRight className="caret" />
       </button>
       <div className="fold" data-open={open} inert={!open}>
@@ -625,7 +648,9 @@ const thinking: Step = { kind: "think", verb: "Thought", now: "Thinking", what: 
 // Live: every step and word so far stays in view, in order (reads in a row group as one line), then the one line
 // happening now. Done: one line, how long and what it did; it opens to every step. Folds stay mounted
 // once opened so closing animates instead of vanishing.
-export const Steps = memo(function Steps({ rows, seconds, active, writing, hideThinking, root, waiting }: {
+export const Steps = memo(function Steps({ rows, seconds, active, writing, hideThinking, root, waiting, shared }: {
+  // A report can split a turn's work. One disclosure controls the steps on both sides.
+  shared?: { open?: boolean; set: (open: boolean) => void; first: boolean; all: StepInput[] };
   rows: StepInput[];
   seconds: number;
   active?: boolean;
@@ -637,10 +662,12 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
   // The project folder a step's relative path is in.
   root?: string;
 }) {
-  const [open, set] = useState(false);
-  const [seen, see] = useState(false);
-  const clock = useClock(!!active && !hideThinking, seconds);
+  const [local, set] = useState<boolean>();
+  const state = shared ? shared.open : local;
+  const open = !!state;
+  const clock = useClock(!!active && !writing && !hideThinking, seconds);
   if (hideThinking || (!rows.length && (!active || writing))) return null;
+  if (!active && shared && !shared.first && !open) return null;
   const parsed = rows.map(toStep);
   const steps = group(parsed);
   const toggle = (
@@ -651,10 +678,7 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
       type="button"
       className="head"
       aria-expanded={open}
-      onClick={() => {
-        see(true);
-        set(!open);
-      }}
+      onClick={() => (shared?.set ?? set)(!open)}
     >
       <ChevronRight className="caret" />
       <span>{label}</span>
@@ -663,21 +687,23 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
   );
   const fold = (list: Step[]) => (
     <div className="fold" data-open={open} inert={!open}>
-      {seen ? <List steps={list} root={root} /> : <div className="stepList" />}
+      {state !== undefined ? <List steps={list} root={root} /> : <div className="stepList" />}
     </div>
   );
   if (active) {
-    const done = writing ? steps : steps.slice(0, -1);
+    const current = parsed.at(-1)?.commandStatus === "done" ? undefined : steps.at(-1);
+    const done = writing || !current ? steps : steps.slice(0, -1);
     return (
       <div className="steps live" aria-live="polite">
         {!!done.length && <List steps={done} root={root} />}
-        {waiting ?? (!writing && <Row key="now" step={steps.at(-1) ?? thinking} clock={clock} root={root} />)}
+        {waiting ?? (!writing && <Row key="now" step={current ?? thinking} clock={clock} root={root} />)}
       </div>
     );
   }
   return (
     <div className="steps">
-      {toggle(seconds > 0 ? "Worked for " + duration(seconds) : "Steps", tally(parsed))}
+      {(!shared || shared.first) && toggle(seconds > 0 ? "Worked for " + duration(seconds) : "Steps",
+        tally(shared && shared.all.length !== rows.length ? shared.all.map(toStep) : parsed))}
       {fold(steps)}
     </div>
   );
@@ -782,6 +808,8 @@ export function waitingOn(turn: Data[], agents: Data[]): Data[] {
 export type Background = {
   id: string;
   kind: "thread" | "command";
+  // The lead moved on while this side thread kept running.
+  independent?: boolean;
   title: string;
   // The whole command, or the side thread's task.
   detail: string;
@@ -792,7 +820,8 @@ export type Background = {
   // When it began (ms since the epoch).
   since?: number;
 };
-const sideWork = (a: Data): Background => ({
+const sideWork = (a: Data, independent: boolean): Background => ({
+  independent,
   id: a.id, kind: "thread", title: a.title || a.model || "Side thread", detail: a.title || "", model: a.model || undefined,
   machine: a.machine_name, since: a.started_at_ms ?? undefined,
 });
@@ -826,7 +855,8 @@ export function WaitingLine({ work, now, details, stop }: {
   const newest = work.at(-1)!;
   const command = newest.kind === "command";
   const since = Math.min(...work.map((w) => w.since ?? Infinity));
-  const verb = command ? "Waiting" : "Waiting on " + work.length + (work.length === 1 ? " subagent" : " subagents");
+  const count = work.length + (work.length === 1 ? " subagent" : " subagents");
+  const verb = command ? "Waiting" : newest.independent ? count + " running" : "Waiting on " + count;
   return (
     <div className="waitingOn" role="status">
       {command ? <Terminal /> : <Ring />}
@@ -855,14 +885,15 @@ function useNow(on: boolean) {
 }
 // The waiting line and its Details: the side threads a turn waits on, or the command it still runs. `details` goes to
 // a side thread; `stop` stops all of it, `stopThread` one side thread.
-export function WaitingOn({ agents = [], command, details, stop, stopThread }: {
+export function WaitingOn({ agents = [], independent = false, command, details, stop, stopThread }: {
   agents?: Data[];
+  independent?: boolean;
   command?: Background;
   details: (id: string) => void;
   stop?: () => void;
   stopThread?: (id: string) => void;
 }) {
-  const work = command ? [command] : agents.map(sideWork);
+  const work = command ? [command] : agents.map(a => sideWork(a, independent));
   const [shown, show] = useState(false);
   const now = useNow(!!work.length);
   // Work that ends closes its Details, so new work never opens on a stale one.
@@ -893,7 +924,7 @@ export function WaitingOn({ agents = [], command, details, stop, stopThread }: {
 export function liveGlyph(verb: string) {
   if (verb === "Thinking") return <Wave />;
   if (verb === "Searching") return <Dots />;
-  if (verb === "Waiting") return <Ping />;
+  if (verb.startsWith("Waiting")) return <Ping />;
   return <Ring />;
 }
 // What a Pilot does now in its DM, from the newest row of its turn: thinking, the step it is on and what that step
@@ -984,48 +1015,160 @@ export const Working = memo(function Working({ since, verb, face }: { since?: nu
   );
 });
 
+// One reply of a turn: its words, the phase its agent declared, and the row it starts at (none for words the store has
+// not caught up with). A reply is one author's text rows in a row, and a row that declares another phase than the reply
+// starts one of its own, as the store folds them.
+type Run = { text: string; phase?: Phase; row?: number };
+const joins = (a?: Phase, b?: Phase) => !a || !b || a === b;
+
 // Partial events have already been written when a refresh overlaps a live stream.
 // Keep one React text tree per reply, including while the final snapshot catches up.
-export function turnReply(rows: Record<string, any>[], live: string): string[] {
-  const items: string[] = [];
+function replyRuns(rows: Record<string, any>[], live: string, breaks: number[] = [], phases: (Phase | undefined)[] = []) {
+  const runs: Run[] = [];
+  let open: Run | undefined;
   let lastAuthor: string | undefined;
-  for (const row of rows) {
+  rows.forEach((row, i) => {
     if (row.kind !== "text" || row.role === "user") {
-      lastAuthor = undefined;
-      continue;
+      open = undefined;
+      return;
     }
     const author = row.author ?? row.role;
-    const text = storedText(row);
-    if (items.length && author === lastAuthor) items[items.length - 1] += text;
-    else items.push(text);
+    const event = parsedBody(row);
+    const phase = phaseOf(event?.phase);
+    if (event?.delta === "" && (phase || event.phase === "end")) {
+      if (open && author === lastAuthor) open.phase ??= phase;
+      open = undefined;
+      return;
+    }
+    if (open && author === lastAuthor && joins(open.phase, phase)) {
+      open.text += storedText(row);
+      open.phase ??= phase;
+    } else runs.push(open = { text: storedText(row), phase, row: i });
+    if (event?.reply_end) open = undefined;
     lastAuthor = author;
-  }
+  });
   if (live) {
-    const snapshot = items.join("");
-    if (!snapshot) return [live];
-    if (live.startsWith(snapshot)) {
-      const rest = live.slice(snapshot.length);
-      // Words after a step start a new reply; they never join the words said before the step.
-      if (lastAuthor !== undefined) items[items.length - 1] += rest;
-      else if (rest) items.push(rest);
-      return items;
+    const snapshot = runs.map((r) => r.text).join("");
+    if (snapshot.startsWith(live) && !live.startsWith(snapshot)) return runs;
+    // Where the words the store has not caught up with start: after the whole turn the stream holds, else (a page that
+    // joined mid-turn) after the replies the store already holds of it. Nothing stored of it yet starts a reply of its own.
+    let start = live.startsWith(snapshot) ? snapshot.length : stored(runs, live);
+    if (!start && rows.at(-1)?.kind === "text") {
+      start = replayed(runs, live, breaks, phases, open);
     }
-    if (!snapshot.startsWith(live) && !snapshot.endsWith(live)) {
-      const tail = items.at(-1)!;
-      if (live.startsWith(tail)) items[items.length - 1] = live;
-      else items.push(live);
-    }
+    if (!start) open = undefined;
+    // The live reply knows a phase before its mark is stored.
+    const at = breaks.filter((b) => b < start).length;
+    if (open && joins(open.phase, phases[at])) open.phase ??= phases[at];
+    // Stored rows already account for earlier boundaries. Split only the live suffix.
+    [...breaks, live.length].forEach((end, part) => {
+      if (end < start) return;
+      if (end > start) {
+        const chunk = live.slice(start, end);
+        if (open && joins(open.phase, phases[part])) {
+          open.text += chunk;
+          open.phase ??= phases[part];
+        } else runs.push({ text: chunk, phase: phases[part] });
+      }
+      open = undefined;
+      start = end;
+    });
   }
-  return items;
+  return runs;
 }
 
-// A turn as its log and its reply. What the agent said before a later step is narration: it reads inside the log, in
-// its place among the steps, and only the words after the last step stand as the reply. A finished turn that ended on
-// a step keeps its last words as the reply. A channel's turns keep every reply in the open.
+// A reconnect can begin inside narration. Match its suffix and each later reply in order,
+// allowing only the newest stored reply to be incomplete.
+function replayed(runs: Run[], live: string, breaks: number[], phases: (Phase | undefined)[], open?: Run) {
+  const first = live.slice(0, breaks[0]);
+  for (let i = Math.max(0, runs.length - breaks.length - 1); i < runs.length; i++) {
+    const run = runs[i];
+    if (!joins(run.phase, phases[0])) continue;
+    if (!run.text.endsWith(first)) {
+      // A single shared letter isn't evidence of replay. Require a word with a space before it.
+      if (run !== open) continue;
+      const words = first.match(/^\S*\s+\S+/)?.[0];
+      const offset = words ? run.text.indexOf(words, Math.max(1, run.text.length - first.length)) : -1;
+      if (offset > 0 && first.startsWith(run.text.slice(offset))) return run.text.length - offset;
+      continue;
+    }
+    let held = first.length;
+    for (let j = i + 1; j < runs.length; j++) {
+      const part = j - i;
+      const end = breaks[part] ?? live.length;
+      const next = runs[j];
+      if (!joins(next.phase, phases[part]) || !live.startsWith(next.text, held) ||
+          (next === open ? held + next.text.length > end : held + next.text.length !== end)) {
+        held = 0;
+        break;
+      }
+      held += next.text.length;
+    }
+    if (held) return held;
+  }
+  return 0;
+}
+
+// How much of the start of `live` the newest stored replies already hold, whole: the longest run of them, back from the
+// last, whose words begin the stream. A reply the stream began inside holds none of it.
+function stored(runs: Run[], live: string) {
+  let held = 0;
+  for (let j = runs.length - 1, text = ""; j >= 0; j--) {
+    text = runs[j].text + text;
+    if (text.length > live.length) break;
+    if (live.startsWith(text)) held = text.length;
+  }
+  return held;
+}
+
+export const turnReply = (rows: Record<string, any>[], live: string, breaks: number[] = [], phases: (Phase | undefined)[] = []) =>
+  replyRuns(rows, live, breaks, phases).map((r) => r.text);
+
+// T3 Code's rule for replies whose agent declared no phase (its packages/shared/src/turnFoldReplies.ts): a thin sign-off
+// keeps the one longer answer before it in the open, across reasoning, up to four housekeeping calls and one real call.
+const RICH = /(?:^#{1,6}\s+\S|^```|^\|.+\|\s*$)/m;
+const LISTED = /^\s*(?:[-*+]|\d+\.)\s+\S/gm;
+const INTERIM = /^(?:now )?(?:let me|i(?:['’]ll| will| am|['’]m) (?:now |going to )?(?:check|read|look|inspect|run|search|edit|update|fix|test|verify|start|open|create|write|build|investigate|fetch|pull|push|commit|wait|watch|review|compare|trace|find|grep|scan|query|continue|proceed|try|clean|kill|stop)|i(?:['’]m| am) (?:now |still |currently )?(?:checking|reading|looking|inspecting|running|searching|editing|updating|fixing|testing|verifying|starting|opening|creating|writing|building|investigating|fetching|pulling|pushing|committing|waiting|watching|reviewing|comparing|tracing|finding|grepping|scanning|querying|continuing|proceeding|trying|cleaning|killing|stopping))\b/i;
+const OPENER = /^(?:now )?let me\s+(?:just |briefly )?(?:take a (?:moment|second) to )?(?:know|be (?:clear|honest|direct|upfront|explicit)|summari[sz]e|explain|clarify|recap|answer|restate|reiterate)\b/i;
+const HOUSEKEEPING = /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
+const thin = (text: string) => text.length <= 260 && !RICH.test(text) && (text.match(LISTED)?.length ?? 0) < 2;
+const interim = (text: string) => text.length < 320 && !text.includes("\n\n") && !RICH.test(text) &&
+  !text.match(LISTED) && INTERIM.test(text) && !OPENER.test(text);
+
+// The reply before a thin last one that stays in the open with it, or -1.
+function signedOff(rows: Data[], runs: Run[], words: string[], starts: number[], last: number) {
+  const terminal = words[last]?.trim();
+  if (!terminal || !thin(terminal)) return -1;
+  let housekeeping = 0, calls = 0, at = last;
+  for (let i = (starts[last] ?? rows.length) - 1; i >= 0; i--) {
+    const m = rows[i];
+    if (m.role === "user" || m.kind === "approval" || m.kind === "approval_resolved") return -1;
+    if (m.kind === "thinking") continue;
+    if (m.kind === "text") {
+      while (at > 0 && !(starts[at - 1] <= i)) at--;
+      if (!at) return -1; // The page can start with a completion mark for words outside it.
+      at--;
+      const text = words[at].trim();
+      if (text.length < 180) {
+        i = starts[at];
+        continue;
+      }
+      if (runs[at].phase || (calls && text.length < 400)) return -1;
+      return text.length >= terminal.length * 1.5 && !interim(text) ? at : -1;
+    }
+    const event = m.kind === "step" ? parsedBody(m) : undefined;
+    if (HOUSEKEEPING.test(event?.tool?.tool ?? event?.label ?? "")) {
+      if (++housekeeping > 4) return -1;
+    } else if (++calls > 1) return -1;
+  }
+  return -1;
+}
+
 // A visual fence as an agent writes one: the opener alone on its line, at the start of the line.
 export const visualFence = /^(`{3,}|~{3,})(nova-ui|html-live)[ \t]*\r?$/m;
 // An inline visual in a turn: drawn before reply run `at` (after the last run when `at` is the run count).
-export type PreviewRef = ({ path: string; title?: string } & ({ message_id: number } | { artifact_id: number })) | { artifact_id: number; title: string; language: string };
+export type PreviewRef = ({ path: string; title?: string } & ({ message_id: number } | { artifact_id: number }))
+  | { artifact_id: number; title: string; language: string; pagePath?: string };
 export type TurnVisual = { at: number; key: string; data: InlineV1 | PreviewRef };
 
 // Read only the reference. Scope always comes from the open thread, never from a stored widget.
@@ -1038,48 +1181,89 @@ function previewRef(message_id: number, kind: string, data?: Data): PreviewRef |
   if (kind === "artifact" && Number.isSafeInteger(artifact_id) && artifact_id > 0 &&
       typeof title === "string" && typeof language === "string") return { artifact_id, title, language };
 }
-export function workLog(turn: Data[], live: string, { active = false, channel = false } = {}) {
+export function workLog(turn: Data[], live: string, { active = false, channel = false, breaks = [], phases = [] }:
+  { active?: boolean; channel?: boolean; breaks?: number[]; phases?: (Phase | undefined)[] } = {}) {
   const rows = mergeSteps(turn);
-  const runs = turnReply(rows, live);
-  // A turn that shows a visual keeps all its words in the open, in order around its visuals; its steps stay in the log.
+  const runs = replyRuns(rows, live, breaks, phases);
+  const starts = runs.flatMap((r) => r.row === undefined ? [] : [r.row]);
+  // Each visual keeps its place among the runs. The call that drew one is how the reply shows it, not later work, so
+  // the words around it stay in the open.
   const visuals: TurnVisual[] = [];
-  let runsSoFar = 0,
-    lastAuthor: string | undefined;
-  for (const m of rows) {
-    if (m.kind === "text" && m.role !== "user") {
-      const author = m.author ?? m.role;
-      if (!(runsSoFar && author === lastAuthor)) runsSoFar++;
-      lastAuthor = author;
-      continue;
-    }
-    lastAuthor = undefined;
+  const drawn = new Map<number, TurnVisual>();
+  let begun = 0;
+  for (const [i, m] of rows.entries()) {
+    while (starts[begun] <= i) begun++;
     if (m.kind !== "widget" || m.role === "user" || typeof m.body !== "string" || m.body.length > WIDGET_MAX) continue;
     const event = parsedBody(m);
     if (event?.type !== "widget") continue;
     const data = event.kind === "inline" ? inlineData(event.data) : previewRef(m.id, event.kind, event.data);
-    if (data) visuals.push({ at: runsSoFar, key: "w" + m.id, data });
+    if (!data) continue;
+    drawn.set(i, { at: begun, key: "w" + m.id, data });
   }
-  const shown = visuals.length > 0 || runs.some((r) => visualFence.test(r));
+  // Ignore cleanup after the last spoken run. Its answer may span several parts around previews.
+  const words = runs.map((r) => withoutDirectives(r.text));
+  const last = words.findLastIndex((r) => r.trim());
+  const answer = active ? rows.length : starts[last] ?? rows.length;
   let end = -1;
-  if (!channel && !shown) rows.forEach((m, i) => work(m) && (end = i));
-  const log: StepInput[] = [];
-  let run = 0;
-  rows.forEach((m, i) => {
-    const prior = rows[i - 1];
-    if (m.kind === "text" && m.role !== "user") {
-      if (prior?.kind === "text" && prior.role !== "user" && (prior.author ?? prior.role) === (m.author ?? m.role)) return;
-      const said = withoutDirectives(runs[run] ?? "");
-      if (i < end && said.trim()) log.push({ text: said, said: true });
-      if (i < end) run++;
-    } else if (work(m)) {
-      const text = storedText(m);
-      if (text) log.push({ text, failed: failedRow(m), kind: eventKind(m) });
-    }
+  if (!channel) rows.forEach((m, i) => {
+    if (i < answer && work(m) && !drawn.has(i + 1)) end = i;
   });
-  let reply = runs.slice(run).map(withoutDirectives);
-  const last = log.findLastIndex((r) => typeof r !== "string" && r.said);
-  if (!active && !reply.length && last >= 0) reply = [(log.splice(last, 1)[0] as { text: string }).text];
-  return { rows, log, reply, visuals };
+  const kept = active || channel ? -1 : signedOff(rows, runs, words, starts, last);
+  // A declared answer stays in the open and declared narration folds, whatever either looks like. A reply with no phase
+  // stands when nothing but cleanup follows it, or when a thin sign-off keeps it (T3 Code's rule).
+  const stands = (at: number) => runs[at].phase ? runs[at].phase !== "commentary"
+    : !(starts[at] <= end) || at === kept || (active && afterVisual);
+  const log: StepInput[] = [];
+  // Numbers index replies so a selected report stays mounted as work settles. Step ranges index the
+  // same log the duration line counts, so two command groups never join across a report.
+  const flow: (number | TurnVisual | { from: number; to: number })[] = [];
+  const reply: string[] = [], replyKeys: number[] = [], replyRows: (Data | undefined)[] = [];
+  // Keep the final answer, including previews, together after cleanup and the files changed.
+  const final: (number | TurnVisual)[] = [];
+  const show = (at: number) => {
+    const target = !active && starts[at] > end ? final : flow;
+    target.push(reply.length);
+    reply.push(words[at]);
+    replyKeys.push(at);
+    replyRows.push(rows[starts[at]]);
+  };
+  const note = (step: StepInput) => {
+    const previous = flow.at(-1);
+    if (typeof previous === "object" && "from" in previous) previous.to++;
+    else flow.push({ from: log.length, to: log.length + 1 });
+    log.push(step);
+  };
+  const sort = (at: number) => {
+    const text = words[at];
+    // A visual is how the reply shows its answer, unless its agent declared the reply narration.
+    if (visualFence.test(text) && runs[at].phase !== "commentary") {
+      afterVisual = true;
+      return show(at);
+    }
+    if (stands(at)) return show(at);
+    if (text.trim()) note({ text, said: true });
+  };
+  let run = 0;
+  let afterVisual = false;
+  rows.forEach((m, i) => {
+    const visual = drawn.get(i);
+    if (visual) {
+      afterVisual = true;
+      visual.at = reply.length;
+      visuals.push(visual);
+      const target = !active && i > end ? final : flow;
+      target.push(visual);
+      return;
+    }
+    if (i === starts[run]) return sort(run++);
+    if (!work(m)) return;
+    const text = storedText(m);
+    if (text) note(stepInput(m, text));
+  });
+  flow.push(...final);
+  while (run < words.length) sort(run++);
+  const writing = typeof flow.at(-1) === "number";
+  return { rows, log, reply, replyKeys, replyRows, visuals, flow, writing };
 }
 
 // Tool starts and results share a call id, even when other calls finish in between.

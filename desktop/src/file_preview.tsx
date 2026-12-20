@@ -5,8 +5,9 @@
 import { OutputCard } from "./output_menu";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { call, reason, type Data, type Panel, type DesktopRpc } from "./api";
+import { call, readHtmlPage, reason, type Data, type Panel, type DesktopRpc } from "./api";
 import { Host, Message, type PreviewRef } from "./message";
+import { FileRefresh } from "./message_base";
 import { blockPage, BlockView } from "./blocks";
 import { HOST_OFFLINE, openArtifact } from "./turn_files";
 import { Browser } from "./workbench";
@@ -192,7 +193,7 @@ function Media({ bytes, mime, kind }: { bytes: Uint8Array<ArrayBuffer>; mime: st
 }
 
 // A PDF in Chromium's own viewer, drawn over the pane from a private file the host writes (pages, zoom, search).
-function Pdf({ bytes, name, hidden }: { bytes: Uint8Array<ArrayBuffer>; name: string; hidden: boolean }) {
+function Pdf({ bytes, name }: { bytes: Uint8Array<ArrayBuffer>; name: string }) {
   const [doc, open] = useState<string>();
   const [error, fail] = useState("");
   useEffect(() => {
@@ -203,7 +204,7 @@ function Pdf({ bytes, name, hidden }: { bytes: Uint8Array<ArrayBuffer>; name: st
     };
   }, [bytes, name]);
   if (error) return <p className="fileNote">{error}</p>;
-  return doc ? <div className="pdfStage"><Browser doc={doc} hidden={hidden} /></div> : <small>Opening PDF...</small>;
+  return doc ? <div className="pdfStage"><Browser doc={doc} hidden={false} /></div> : <small>Opening PDF...</small>;
 }
 
 const ROW = 28;
@@ -219,13 +220,13 @@ export function Table({ text, sep }: { text: string; sep: "," | "\t" }) {
   const lines = useVirtualizer({ count, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 16 });
   if (!header) return <p className="fileNote">Empty table</p>;
   // Every row is its own grid on the same columns, so the header and the rows in view line up.
-  const columns = { "--cols": "5ch " + widths.map((w) => w + 2 + "ch").join(" ") } as React.CSSProperties;
+  const columns = { "--cols": "5ch " + widths.map((w) => w + 3 + "ch").join(" ") } as React.CSSProperties;
   const cells = (row: string[], head: boolean) =>
     widths.map((_, c) => {
       const value = row[c] ?? "";
       const first = value.split(/\r?\n/, 1)[0];
       return (
-        <span key={c} className={head ? "th" : "td"} data-num={(!head && numeric[c]) || undefined} title={value.length > first.length || first.length > widths[c] ? value : undefined}>
+        <span key={c} className={head ? "th" : "td"} data-num={(!head && numeric[c]) || undefined} title={value || undefined}>
           {first + (first.length < value.length ? " …" : "")}
         </span>
       );
@@ -392,7 +393,8 @@ function View({ kind, path, bytes, hidden }: { kind: FileKind; path: string; byt
     case "svg":
       return <Picture src={svgSource(text)} name={nameOf(path)} />;
     case "pdf":
-      return <Pdf bytes={bytes} name={nameOf(path)} hidden={hidden} />;
+      // Expand can replace the host's only private PDF while Files stays mounted behind it.
+      return hidden ? null : <Pdf bytes={bytes} name={nameOf(path)} />;
     case "video":
     case "audio":
       return <Media bytes={bytes} mime={mime} kind={kind} />;
@@ -425,6 +427,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   start?: "preview" | "source";
 }) {
   const kind = fileKind(path)!;
+  const fileRefresh = useContext(FileRefresh);
   const elsewhere = !!useContext(Host) || !!scope.session;
   const [mode, choose] = useState(start);
   const [visited, visit] = useState(start === "source");
@@ -446,9 +449,10 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     return () => {
       live = false;
     };
-  }, [given, path, scope.thread, scope.project, scope.session, elsewhere, rev]);
+  }, [given, path, scope.thread, scope.project, scope.session, elsewhere, rev, fileRefresh]);
   const now: Loaded | undefined = given ? { state: "ready", bytes: given } : loaded;
-  const toggle = !binaryKind(kind) && (
+  const local = compact ? undefined : now?.local;
+  const toggle = !binaryKind(kind) && (!compact || now?.state === "ready") && (
     <span className="seg fileMode" role="group" aria-label="View">
       <button type="button" aria-pressed={mode === "preview"} onClick={previewDraft}>Preview</button>
       <button type="button" aria-pressed={mode === "source"} onClick={() => { visit(true); choose("source"); }}>Source</button>
@@ -462,10 +466,10 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     </div>
   );
   if (mode === "source" && source) return <>{editor}</>;
-  const bar = (head || toggle || now?.local) && (
+  const bar = (head || toggle || local) && (
     <div className="fileBar">
       {lead}
-      {now?.state === "ready" && <SystemActions scope={scope} path={path} local={now.local} icons />}
+      {now?.state === "ready" && <SystemActions scope={scope} path={path} local={local} icons />}
     </div>
   );
   let body: React.ReactNode;
@@ -473,7 +477,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   else if (buffer) body = <View kind={kind} path={path} bytes={buffer} hidden={hidden} />;
   else if (!now) body = <small className="fileNote">Opening {nameOf(path)}...</small>;
   else if (now.state === "large")
-    body = <Card scope={scope} path={path} local={now.local} title="Too large to preview" detail={formatBytes(now.local.size) + ": Nova previews files up to " + formatBytes(PREVIEW_MAX) + "."} />;
+    body = <Card scope={scope} path={path} local={local} title="Too large to preview" detail={formatBytes(now.local.size) + ": Nova previews files up to " + formatBytes(PREVIEW_MAX) + "."} />;
   else if (now.state === "failed") body = <p className="fileNote">{now.error}</p>;
   else if (mode === "source") body = <pre className="fileSource scroll">{decode(now.bytes)}</pre>;
   else body = <View kind={kind} path={path} bytes={now.bytes} hidden={hidden} />;
@@ -481,40 +485,48 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     <>
       {editor}
       <div className="filePreview" data-kind={kind}>
-        {!compact && bar}
+        {bar}
         {body}
       </div>
     </>
   );
 }
 
-// The same contents as Expand, without the pane's toolbars. A PDF's native view belongs beside the transcript.
+// The same contents as Expand, without system actions. A PDF's native view belongs beside the transcript.
 export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: string; open: (p: Panel) => void }) {
   const host = useContext(Host);
   const offline = !!host && !host.online;
   const id = "path" in data ? undefined : data.artifact_id;
+  const pagePath = "pagePath" in data ? data.pagePath : undefined;
   const language = "language" in data ? data.language : undefined;
   const path = "path" in data ? data.path : "";
   const name = data.title || nameOf(path);
   const [doc, setDoc] = useState<Panel>();
   useEffect(() => {
-    if (!id || offline) return;
+    if (offline) {
+      // The chip can stay mounted across a disconnect. Drop its contents before the next read.
+      setDoc(undefined);
+      return;
+    }
+    if (!id) return;
     let live = true;
-    const content = call<string | null>("artifact", { thread, id }).then((text) => {
+    const content = pagePath ? readHtmlPage(thread, pagePath) : call<string | null>("artifact", { thread, id }).then((text) => {
       if (text == null) throw Error("Document unavailable");
       return text;
     });
     void openArtifact({ id, title: name, language, kind: language || "", path: "", thread, turn_id: null },
       content, (p) => live && setDoc(p));
     return () => { live = false; };
-  }, [id, name, language, thread, offline]);
+  }, [id, name, language, thread, offline, pagePath]);
 
   const kind = fileKind(path);
+  // For published documents openArtifact returns a note without source when the read fails.
   const panel: Panel | undefined = path
     ? kind ? { tool: "Preview", path, name, thread } : { tool: "Files", name: path }
-    : doc;
-  const page = useMemo(() => blockPage(doc?.markdown), [doc]);
+    : !offline && doc?.source != null ? doc : undefined;
+  const page = useMemo(() => blockPage(panel?.markdown), [panel?.markdown]);
   const body = offline ? <p role="status">{HOST_OFFLINE}</p>
+    : doc && !panel ? <p role="status">{doc.markdown}</p>
     : !panel ? <small>Opening document...</small>
     : panel.path && fileKind(panel.path) !== "pdf"
       ? <FilePreview compact hidden={false} scope={{ thread }} path={panel.path} text={panel.source} />
@@ -525,7 +537,7 @@ export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: s
   return (
     <OutputCard className="inlineFile genui" name={name}
       file={"message_id" in data ? { thread, message_id: data.message_id } : { thread, artifact_id: data.artifact_id }}
-      preview={() => panel && open(panel)}>
+      preview={() => !offline && panel && open(panel)}>
       {(trigger) => <>
         <div className="genuiHead">
           <Artifact />

@@ -5,7 +5,7 @@ use crate::{
 use seq_shell::peers::{commands, net::MemNetwork, testing::MemVault};
 use serde_json::{json, Value};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -16,19 +16,41 @@ pub(crate) fn start(
     vault: Arc<MemVault>,
     name: &'static str,
 ) -> Booted {
-    let codex = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/fake-bins/fake-codex")
-        .with_extension(if cfg!(windows) { "cmd" } else { "" });
-    start_with_codex(dir, net, vault, name, codex)
+    start_with(dir, net, vault, name, "codex", fake_bin("fake-codex"))
 }
 
-/// [`start`] with the program this engine detects as its `codex`.
-pub(crate) fn start_with_codex(
+/// The fake agent CLI `bin` in tests/fixtures/fake-bins, as this platform starts it.
+pub(crate) fn fake_bin(bin: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins")
+        .join(bin)
+        .with_extension(if cfg!(windows) { "cmd" } else { "" })
+}
+
+/// [`start`] with the program `path` detected as this engine's `kind` agent CLI.
+pub(crate) fn start_with(
     dir: &Path,
     net: &MemNetwork,
     vault: Arc<MemVault>,
     name: &'static str,
-    codex: std::path::PathBuf,
+    kind: &'static str,
+    path: PathBuf,
+) -> Booted {
+    start_detecting(dir, net, vault, name, move || {
+        vec![sequence_core::detect::DetectedCli {
+            kind: kind.into(),
+            name: kind.into(),
+            path: path.clone(),
+        }]
+    })
+}
+
+pub(crate) fn start_detecting(
+    dir: &Path,
+    net: &MemNetwork,
+    vault: Arc<MemVault>,
+    name: &'static str,
+    detect: impl Fn() -> Vec<sequence_core::detect::DetectedCli> + Send + Sync + 'static,
 ) -> Booted {
     let net = net.clone();
     boot::boot_with(
@@ -39,13 +61,7 @@ pub(crate) fn start_with_codex(
             guard_id: None,
         })
         .unwrap(),
-        Some(Box::new(move || {
-            vec![sequence_core::detect::DetectedCli {
-                kind: "codex".into(),
-                name: "Codex".into(),
-                path: codex.clone(),
-            }]
-        })),
+        Some(Box::new(detect)),
         Arc::new(move |dir| {
             let net = net.clone();
             commands::start_with(
@@ -443,6 +459,7 @@ fn shared_guest_named_me_cannot_send_owner_chips() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
     let a = start(&root.path().join("host"), &net, Arc::default(), "Host");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let b = start(&root.path().join("guest"), &net, Arc::default(), "me");
     let (tid, target, uid) = {
         let db = a.api.store.lock().unwrap();
@@ -501,6 +518,18 @@ fn shared_guest_named_me_cannot_send_owner_chips() {
             .owner_mentions_thread(tid, target)
             .unwrap()
     });
+    // The chip is stored before the run registers. Only trust idle after seeing its reply.
+    let owner_replied = |view: &Value| {
+        view["messages"].as_array().unwrap().iter().any(|row| {
+            row["role"] == "agent" && row["body"].as_str().unwrap().contains("settle this")
+        })
+    };
+    wait(|| owner_replied(&snapshot()));
+    wait(|| snapshot()["run_id"].is_null());
+    seq_shell::rt::block_on(a.api.live.get().unwrap().close_thread_session(tid));
+    let view = snapshot();
+    assert!(view["run_id"].is_null(), "the owner turn is still running");
+    assert!(owner_replied(&view));
     stop(b);
     stop(a);
 }
@@ -510,6 +539,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
     let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let b = start(&root.path().join("guest"), &net, Arc::default(), "Birch");
     let tid = a
         .api
@@ -854,6 +884,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
 fn coding_session_host_can_send_and_unshare_when_peers_are_gone() {
     let root = tempfile::tempdir().unwrap();
     let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let tid = a
         .api
         .store

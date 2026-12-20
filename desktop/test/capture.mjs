@@ -99,9 +99,24 @@ env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
 env.NO_PROXY = "localhost,127.0.0.1";
 const git = (...a) => execFileSync("git", a, { env, cwd: project });
 git("init", "-q");
-const filename = join(project, "navigation.ts");
+// The fake reports Edit and Write before streaming its reply, so both files belong to this turn.
+const edits = join(world, "edits.txt");
+env.FAKE_SCRIPT_FILE = edits;
+writeFileSync(edits, [
+  "CODER WRITE navigation.ts",
+  "CODER export function pageTitle(section: string) {",
+  "CODER   const name = section.trim()",
+  "CODER   return name ? name + ' / Studio' : 'Studio'",
+  "CODER }",
+  "CODER END",
+  "CODER WRITE navigation.test.ts",
+  "CODER import { pageTitle } from './navigation'",
+  "CODER",
+  "CODER console.assert(pageTitle('') === 'Studio')",
+  "CODER END",
+].join("\n"));
 writeFileSync(
-  filename,
+  join(project, "navigation.ts"),
   "export function pageTitle(section: string) {\n  return section\n}\n",
 );
 git("add", "--", "navigation.ts");
@@ -256,7 +271,7 @@ try {
         await page.locator('.overview[data-drawer="open"]').waitFor();
         await page.waitForTimeout(550);
       }
-      if ((name === "picker" || name === "models") && !(await page.locator(".picker").isVisible())) {
+      if ((name === "picker" || name === "picker-speed" || name === "models") && !(await page.locator(".picker").isVisible())) {
         await page.locator(".model").click();
         await page.locator(".effortTrack").waitFor();
         if (name === "models") {
@@ -302,7 +317,8 @@ try {
         assert.deepEqual(status, ["File not found"]);
         assert.equal(await menu.locator("button:enabled").count(), 0);
       } else {
-        assert.equal(status.length, 0, `${scene} (${theme}): ${status.join(", ")}`);
+        // The forecast, notes and library cards here are published documents.
+        assert.deepEqual(status, ["Saved copy"], `${scene} (${theme}): ${status.join(", ")}`);
         await menu.getByRole("menuitem", { name: "Copy file", disabled: false }).waitFor();
         if (scene === "open-with-menu") {
           await menu.getByRole("menuitem", { name: "Open With" }).click();
@@ -325,6 +341,8 @@ try {
   const model = claude.models[0].id;
   await call("project", { path: project, name: "Studio" });
   await call("account", { provider: "claude", label: "Studio", model });
+  // The review and Pilot pickers exercise a second provider, which now requires a choice on this computer.
+  await call("account", { provider: "codex", label: "Review", model: providers.find(p => p.id === "codex").models[0].id });
   await call("pilot", {
     draft: { name: "Pico", role: "Design engineer", agent: "claude", model },
   });
@@ -401,12 +419,13 @@ try {
   const tiers = effortGroup.getByRole("radio");
   assert.deepEqual(
     await tiers.evaluateAll((radios) => radios.map((r) => r.getAttribute("aria-label"))),
-    ["Low", "Medium", "High", "Max", "Ultracode"],
+    // Ultracode is a workflow toggle. Each stop must name the effort it sends.
+    ["Low", "Medium", "High", "X-high", "Max"],
   );
   await tiers.last().click();
   assert.equal(await tiers.last().getAttribute("aria-checked"), "true");
   await page.keyboard.press("ArrowLeft");
-  assert.equal(await effortGroup.locator(":focus").getAttribute("aria-label"), "Max");
+  assert.equal(await effortGroup.locator(":focus").getAttribute("aria-label"), "X-high");
   assert.equal(await tiers.nth(3).getAttribute("aria-checked"), "true");
   assert.equal((await call("models")).defaults.default.effort, "xhigh");
   // The knob drags: from the first stop across to the last.
@@ -436,6 +455,40 @@ try {
   assert.match(resting, /^Permissions: /);
   assert.equal(await page.locator(".composeBar [aria-label^=Permissions], .composeBar .modePick").count(), 0);
   await snap("picker");
+  // Speeds come from the CLI: until its models are refreshed the picker offers none. After Settings, Providers,
+  // Refresh models, the model's CLI advertises fast mode, so Speed lists Default (its own) and Fast under the slider;
+  // a pick is kept for that model on this computer, and Default takes it back.
+  assert.equal(await page.getByRole("radiogroup", { name: "Speed" }).count(), 0, "no speeds before discovery");
+  await page.keyboard.press("Escape");
+  await page.locator(".picker").waitFor({ state: "detached" });
+  await click("Settings");
+  await page.locator(".sheet nav").getByRole("button", { name: "Providers", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh models" }).click();
+  await page.getByText(/models from \d+ CLIs?/).waitFor();
+  await click("Close settings");
+  await page.locator(".model").click();
+  await page.locator(".effortTrack").waitFor();
+  const speedGroup = page.getByRole("radiogroup", { name: "Speed" });
+  const speeds = speedGroup.getByRole("radio");
+  assert.deepEqual(
+    await speeds.evaluateAll((radios) => radios.map((r) => r.querySelector(".truncate").textContent)),
+    ["Default", "Fast"],
+  );
+  assert.equal(await speeds.first().getAttribute("aria-checked"), "true");
+  const pick = (await call("models")).defaults.default;
+  await speeds.last().click();
+  await page.waitForFunction(
+    async (key) => (await window.nova.call("models")).defaults.speeds?.[key] === "fast",
+    pick.provider + "/" + pick.model,
+  );
+  await page.locator('.speedSlots [aria-checked="true"]', { hasText: "Fast" }).waitFor();
+  await snap("picker-speed");
+  if (!(await page.locator(".picker").isVisible())) await page.locator(".model").click();
+  await speeds.first().click();
+  await page.waitForFunction(
+    async (key) => !(await window.nova.call("models")).defaults.speeds?.[key],
+    pick.provider + "/" + pick.model,
+  );
   await page.keyboard.press("Escape");
   await page.locator(".picker").waitFor({ state: "detached" });
   // Shift+Tab in the chat box opens the picker on the provider's own modes, one slot each; there it steps.
@@ -487,6 +540,7 @@ try {
     () => document.querySelectorAll("article li").length >= 2,
   );
   await page.locator(".streaming").waitFor();
+  writeFileSync(edits, ""); // Follow-ups must leave the files alone.
   await page.screenshot({ path: join(evidence, "shots", "live.png") });
   // The shimmer sweeps: its one band runs.
   assert.equal(await page.locator(".working .shimmer").evaluate((el) =>
@@ -523,14 +577,6 @@ try {
   assert.match(selectionDuringStream.start, /Updated page titles[\s\S]+Kept/);
   assert.equal(selectionDuringStream.end, selectionDuringStream.start);
   assert.ok(selectionDuringStream.grew);
-  writeFileSync(
-    filename,
-    "export function pageTitle(section: string) {\n  const name = section.trim()\n  return name ? name + ' / Studio' : 'Studio'\n}\n",
-  );
-  writeFileSync(
-    join(project, "navigation.test.ts"),
-    "import { pageTitle } from './navigation'\n\nconsole.assert(pageTitle('') === 'Studio')\n",
-  );
   await click("Refresh");
   // The turn above made this an active thread, so its Context meter shows (only New Thread hides it).
   await page.locator(".footMeters.context").waitFor();
@@ -569,6 +615,7 @@ try {
   // The open thread never says Done: a turn that ends while it is open is already seen. (Done is a check in a ring,
   // on a thread that finished while another was open; checked below.)
   assert.equal(await page.locator(".threadRow[data-current=true] .Done").count(), 0);
+  assert.equal(await page.getByTitle("Review these changes before you merge").count(), 0);
   await snap("coding");
   // Settle slides the row out and says so in one quiet line in place of the thread's title in the top bar, the update
   // sheet's glass, covering no control and nothing in the sidebar; Undo puts it back. The person clicked: the window is theirs, whatever the
@@ -633,6 +680,20 @@ try {
     await page.screenshot({ path: join(evidence, "shots", "toast-" + theme + ".png") });
     await toast.getByRole("button", { name: "Undo", exact: true }).click();
     await mine.waitFor();
+    await toast.waitFor({ state: "detached" });
+
+    const header = page.locator("main > header");
+    const settle = header.getByRole("button", { name: "Settle thread", exact: true });
+    const glyph = (button) => button.locator("svg path").getAttribute("d");
+    const check = await glyph(mine.getByTitle("Settle", { exact: true }));
+    assert.notEqual(check, await glyph(mine.getByTitle("Archive", { exact: true })));
+    assert.equal(await glyph(settle), check, "Settle uses the sidebar checkmark");
+    await settle.click();
+    await mine.waitFor({ state: "detached" });
+    assert.equal(await glyph(header.getByRole("button", { name: "Unsettle thread", exact: true })), check);
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await mine.waitFor();
+    await settle.waitFor();
   }
   // A click pins the card. Open Usage is a choice inside it.
   await snap("quota-tooltip");
@@ -666,9 +727,9 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(evidence, "shots", "marks.png") });
   await page.keyboard.press("Escape");
+  // A project status message can follow the streamed answer. Select the answer itself.
   const selected = await page
-    .locator("article")
-    .last()
+    .locator("article", { hasText: "Kept the section name first for quick scanning." })
     .evaluate((article) => {
       const range = document.createRange();
       range.setStartBefore(article.querySelector("p"));
@@ -889,14 +950,7 @@ try {
   await review.getByRole("button", { name: "navigation.test.ts:3" }).click();
   await page.locator(".benchPane[data-tool=Files] .cm-content").waitFor();
   await click("Close tools");
-  // Overview never narrows the chat box: a drawer over the chat's right edge in a narrow window, docked beside the full
-  // column, which moves left of it, where the window has room. The footer line shows the branch, never the computer.
-  const centres = () =>
-    page.evaluate(() => {
-      const box = (q) => document.querySelector(q).getBoundingClientRect();
-      const w = box(".workspace"), c = box(".composer");
-      return [Math.round(w.left + w.width / 2), Math.round(c.left + c.width / 2), Math.round(c.width)];
-    });
+  // The footer line shows the branch, never the computer.
   const foot = page.locator(".composerArea footer");
   assert.match(await foot.locator(".branch").innerText(), /^[\w./-]+$/, "the footer leads with the branch");
   assert.doesNotMatch(await foot.innerText(), /This computer/, "and never the computer");
@@ -904,6 +958,7 @@ try {
   const gauges = foot.locator(".footMeters");
   assert.equal(await gauges.count(), 2);
   assert.equal(await foot.locator(".usageRing").count(), 0);
+  // Changed expectation: the strip reads at 12px, the size of every other quiet line, no longer 11px.
   assert.ok(await gauges.evaluateAll((buttons) => buttons.every((b) => {
     const fill = b.querySelector(".gaugeFill");
     const box = b.getBoundingClientRect();
@@ -912,7 +967,7 @@ try {
     const branch = b.closest("footer").querySelector(".branch .truncate");
     const style = getComputedStyle(branch);
     const label = getComputedStyle(b.querySelector(".gaugeReading"));
-    if (label.fontSize !== "11px" || label.font !== style.font || label.color !== style.color ||
+    if (label.fontSize !== "12px" || label.font !== style.font || label.color !== style.color ||
         Math.abs(reading.top - branch.getBoundingClientRect().top) > 1) return false;
     return box.left >= composer.left && box.right <= composer.right && box.width === buttons[0].offsetWidth &&
       Math.abs((reading.left + reading.right - box.left - box.right) / 2) < 1 &&
@@ -950,56 +1005,96 @@ try {
     await page.locator(".usageMenu").waitFor({ state: "detached" });
   }
   await page.mouse.move(0, 0);
-  // Narrower than the column, its gutters and Overview (main.tsx overviewFits), Overview is a drawer.
+  // Overview docks only where the column stays centred on the chat pane with Overview beside it (main.tsx
+  // overviewFits); narrower, it is a drawer over the chat that moves nothing. At every width the transcript's column and
+  // the composer share the pane's centre and width, and the transcript's scrollbar sits at the chat's outer edge (the
+  // pane's, or Overview's when docked), outside the text.
   const wide = await page.context().newCDPSession(page);
   const height = await page.evaluate(() => innerHeight);
-  await wide.send("Emulation.setDeviceMetricsOverride", { width: 1200, height, deviceScaleFactor: 0, mobile: false });
-  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  const [room, box, width] = await steady(centres);
-  assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
-  await btn("Overview");
-  await page.locator('.overview[data-drawer="open"]').waitFor();
-  await page.waitForTimeout(550);
-  const drawn = await page.evaluate(() => {
-    const o = document.querySelector(".overview").getBoundingClientRect(),
-      c = document.querySelector(".center").getBoundingClientRect();
-    return { right: Math.round(c.right - o.right), top: Math.round(o.top - c.top), width: Math.round(o.width) };
-  });
-  assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
-  assert.deepEqual(await steady(centres), [room, box, width], "the drawer moves nothing under it");
-  assert.ok(await foot.isHidden(), "the open drawer replaces the footer");
-  assert.equal(await foot.getAttribute("inert"), "", "the covered footer takes no focus");
-  await snap("overview-drawer");
-  await page.keyboard.press("Escape");
-  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  await foot.waitFor();
-  await page.locator(".tb[data-overview]").hover();
-  await page.locator('.overview[data-drawer="open"]').waitFor();
-  await page.mouse.move(400, 500);
-  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  // Docked, the column keeps its full width and moves into the room left of Overview: at the default 1440px window
-  // with the sidebar open, and wider.
-  const beside = () =>
+  const paneAt = async (pane) => {
+    for (let i = 0; i < 4; i++) {
+      const [inner, now] = await page.evaluate(() => [innerWidth, document.querySelector(".center").getBoundingClientRect().width]);
+      if (Math.abs(now - pane) < 0.5) return;
+      await wide.send("Emulation.setDeviceMetricsOverride", { width: Math.round(inner + pane - now), height, deviceScaleFactor: 0, mobile: false });
+      await steady(() => page.evaluate(() => document.querySelector(".center").getBoundingClientRect().width));
+    }
+    assert.fail("the chat pane never reached " + pane + "px");
+  };
+  const geometry = () =>
     page.evaluate(() => {
-      const box = (q) => document.querySelector(q).getBoundingClientRect();
-      const w = box(".workspace"), o = box(".overview"), c = box(".composer");
-      return [Math.round((w.left + o.left) / 2), Math.round(c.left + c.width / 2), Math.round(c.width), o.left >= c.right];
+      const p = document.querySelector(".center").getBoundingClientRect(),
+        c = document.querySelector(".composer").getBoundingClientRect(),
+        t = document.querySelector(".chat .transcript"),
+        s = t.getBoundingClientRect(),
+        m = t.querySelector(".measure").getBoundingClientRect(),
+        o = document.querySelector(".center .overview:not([data-drawer])")?.getBoundingClientRect();
+      return {
+        pane: p.left + p.width / 2, composer: c.left + c.width / 2, column: m.left + m.width / 2,
+        width: c.width, measure: m.width, text: m.right, composerRight: c.right,
+        // Both gutters are reserved, so the right scrollbar is the right half of what clientWidth leaves out.
+        bar: s.right - (t.offsetWidth - t.clientWidth) / 2, edge: s.right, room: o ? o.left : p.right, docked: !!o,
+      };
     });
-  for (const size of [1440, 1760]) {
-    await wide.send("Emulation.setDeviceMetricsOverride", { width: size, height, deviceScaleFactor: 0, mobile: false });
-    await page.locator(".overview").waitFor({ state: "detached" });
-    const [, , wideWidth] = await steady(centres);
+  const checkGeometry = (g, at) => {
+    assert.ok(Math.abs(g.column - g.pane) <= 1, at + ": the transcript is centred on the pane: " + g.column + " " + g.pane);
+    assert.ok(Math.abs(g.composer - g.pane) <= 1, at + ": the composer is centred on the pane: " + g.composer + " " + g.pane);
+    assert.ok(Math.abs(g.width - g.measure) <= 1, at + ": the composer is the column's width: " + g.width + " " + g.measure);
+    assert.ok(g.bar >= g.text, at + ": the scrollbar is outside the text: " + g.bar + " " + g.text);
+    assert.ok(Math.abs(g.edge - g.room) <= 1, at + ": the scrollbar is at the chat's outer edge: " + g.edge + " " + g.room);
+    assert.ok(g.room >= g.composerRight && g.room >= g.text, at + ": nothing is under Overview");
+  };
+  // The chat inset responds to window width. Pane-only tests can miss both breakpoints with the sidebar open.
+  for (const width of [1151, 1150, 1001, 1000, 940]) {
+    await wide.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+    assert.equal(await page.evaluate(() => innerWidth), width);
+    checkGeometry(await steady(geometry), width + "px window");
+    if (width === 940) await snap("chat-narrow");
+  }
+  for (const pane of [1024, 1134, 1304, 1600]) {
+    const docks = pane >= 1328;
+    await paneAt(pane);
+    if (docks) await page.locator(".overview").waitFor({ state: "detached" });
+    else await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+    const before = await steady(geometry);
+    checkGeometry(before, pane + "px");
     await btn("Overview");
+    if (!docks) {
+      await page.locator('.overview[data-drawer="open"]').waitFor();
+      await page.waitForTimeout(550);
+      const drawn = await page.evaluate(() => {
+        const o = document.querySelector(".overview").getBoundingClientRect(),
+          c = document.querySelector(".center").getBoundingClientRect();
+        return { right: Math.round(c.right - o.right), top: Math.round(o.top - c.top), width: Math.round(o.width) };
+      });
+      assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
+      assert.deepEqual(await steady(geometry), before, pane + "px: the drawer moves nothing under it");
+      assert.ok(await foot.isHidden(), "the open drawer replaces the footer");
+      assert.equal(await foot.getAttribute("inert"), "", "the covered footer takes no focus");
+      if (pane === 1024) await snap("overview-drawer");
+      await page.keyboard.press("Escape");
+      await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+      await foot.waitFor();
+      if (pane === 1134) {
+        await page.mouse.move(400, 500);
+        await page.locator(".tb[data-overview]").hover();
+        await page.locator('.overview[data-drawer="open"]').waitFor();
+        await page.mouse.move(400, 500);
+        await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+      }
+      continue;
+    }
     await page.locator(".center .overview:not([data-drawer])").waitFor();
-    const [room2, box2, width2, clear] = await steady(beside);
-    assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred left of Overview: " + room2 + " " + box2);
-    assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
-    assert.ok(clear, "Overview clears the chat box");
-    if (size === 1440) await btn("Overview");
+    const docked = await steady(geometry);
+    assert.ok(docked.docked, pane + "px: Overview docks");
+    checkGeometry(docked, pane + "px docked");
+    assert.ok(Math.abs(docked.width - before.width) <= 1, "the column keeps its full width beside Overview");
   }
   assert.equal(await foot.count(), 0);
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
+  // The pressed Overview button above names the panel, so its head repeats no title: only the control that shuts it.
+  assert.equal((await page.locator(".overview .ovHead").innerText()).trim(), "", "no second Overview title");
+  assert.equal(await page.locator(".overview").getAttribute("aria-label"), "Overview");
   // The context window is one solid bar, as the plans are, never a grid of cells.
   assert.equal(await page.locator(".overview .meter").count(), 0);
   assert.ok(await page.locator(".overview .usageRow .quotaBar").evaluateAll((bars) =>
@@ -1281,6 +1376,38 @@ try {
           stored = (await call("settings")).profile;
         }
         assert.deepEqual(stored, { name: "Ada Lovelace", photo: await face.getAttribute("src") });
+        // A second writer goes through the bridge while General stays open.
+        const field = sheet.getByLabel("Display name");
+        const change = async (profile) => {
+          await call("settings.save", { patch: { profile } });
+          await page.waitForFunction((portrait) =>
+            document.querySelector('.sheet [aria-label="Pixel portrait"] [aria-pressed=true]')?.textContent === portrait,
+            profile.portrait === "black" ? "Black" : "Purple");
+        };
+        await change({ ...stored, name: "River", portrait: "black" });
+        assert.equal(await field.inputValue(), "River");
+        await field.fill("Draft");
+        await change({ photo: stored.photo, portrait: "purple" });
+        assert.equal(await field.inputValue(), "Draft");
+        await field.press("Enter");
+        await page.waitForFunction(async () => (await window.nova.call("settings")).profile.name === "Draft");
+        assert.deepEqual((await call("settings")).profile, { ...stored, name: "Draft", portrait: "purple" });
+        await change({ photo: stored.photo, portrait: "black" });
+        assert.equal(await field.inputValue(), "");
+        await call("settings.save", { patch: { profile: stored } });
+        await page.waitForFunction(() => document.querySelector(".profileName").value === "Ada Lovelace");
+      }
+      if (name === "Computers & Mesh") {
+        // Signed out with nothing found: the door asks which computer this is, and the pairing code waits folded.
+        const sign = page.locator(".sheet .connectSign");
+        await sign.getByText("This is my first computer").waitFor();
+        assert.equal(await page.locator(".sheet input[name=code]:visible").count(), 0, "no pairing code until asked for");
+        await sign.getByText("Other ways to connect").click();
+        await page.locator(".sheet input[name=code]").waitFor();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(evidence, "shots", "computers-other-" + theme + ".png") });
+        await sign.getByText("Other ways to connect").click();
+        await page.locator(".sheet input[name=code]").waitFor({ state: "hidden" });
       }
       if (name === "Providers") {
         const continuity = page.locator(".sheet .continuity");
@@ -1294,11 +1421,11 @@ try {
         await page.waitForTimeout(200);
       }
       if (name === "Providers") {
-        // The grid first, every card closed; then the first card's detail open across both columns under its row.
+        // Open the first provider by keyboard. Keep the closed scene name for comparisons.
         const card = page.locator(".sheet .providerCard").first();
         assert.equal(await card.getAttribute("aria-expanded"), "false");
         await page.screenshot({ path: join(evidence, "shots", "providers-grid-" + theme + ".png") });
-        await card.click();
+        await card.press("Enter");
         await page.locator(".sheet .providerPanel").waitFor();
         assert.equal(await card.getAttribute("aria-expanded"), "true");
         assert.match(
@@ -1342,12 +1469,17 @@ try {
     await page.locator("textarea").fill("NARRATE UNTIL " + hold);
     await click("Send");
     await page.getByText("Nothing matched, so the brief starts from the notes alone.").waitFor();
-    const run = page.locator(".transcript section[data-turn]").last().locator(".steps");
+    // The streamed words can land under the newest turn the thread has loaded before this turn and its steps are in,
+    // so the run read is this request's, once every step and word it said is there.
+    const words = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
+      "Confirmed. One more search"];
+    const run = words.reduce((steps, w) => steps.filter({ hasText: w }),
+      page.locator(".transcript section[data-turn]").filter({ hasText: "NARRATE UNTIL " + hold }).locator(".steps"));
+    await run.waitFor();
     assert.equal(await run.getAttribute("class"), "steps live");
     const said = await run.innerText();
     assert.doesNotMatch(said, /Worked for|\d steps?\n/);
-    const order = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
-      "Confirmed. One more search"].map((words) => said.indexOf(words));
+    const order = words.map((w) => said.indexOf(w));
     assert.ok(order.every((n) => n >= 0) && order.every((n, i) => !i || n > order[i - 1]), "every step and word in order: " + order);
     await snap("live-work");
     writeFileSync(hold, "");
@@ -1524,11 +1656,61 @@ try {
   await cards.last().getByRole("button", { name: "Expand" }).click();
   await page.locator(".bench .td").filter({ hasText: "12800" }).waitFor();
   await click("Close preview");
+  const totalsCard = cards.filter({ hasText: "totals.json" });
+  await totalsCard.getByRole("button", { name: "Expand" }).click();
+  const orders = page.locator(".bench .jsonValue");
+  await orders.filter({ hasText: /^830$/ }).waitFor();
+  writeFileSync(join(project, "totals.json"), '{"orders":1200}');
+  await click("Refresh");
+  await orders.filter({ hasText: /^1200$/ }).waitFor();
+  await totalsCard.locator(".jsonValue").filter({ hasText: /^1200$/ }).waitFor();
+  await click("Close preview");
   await shootMenu(cards.last(), "transcript-menu");
   await shootMenu(cards.last(), "open-with-menu");
   rmSync(join(project, "totals.json"));
   await shootMenu(cards.filter({ has: page.locator('[title="totals.json"]') }), "missing-file-menu");
   await shootMenu(launchers.locator(".artifactChipGroup").first(), "chip-menu");
+  // A finished turn that narrated between its steps and then showed previews folds every note into Worked for; the
+  // previews and the answer stay in the open, the answer once.
+  {
+    const ask = "NARRATE, then show the inputs and publish the forecast inline.";
+    await page.locator("textarea").fill(ask);
+    await click("Send");
+    // This request's own turn, once its answer is in and the run has ended.
+    const turn = page.locator(".transcript section[data-turn]").filter({ hasText: ask })
+      .filter({ hasText: "June has the highest projected revenue." });
+    await turn.waitFor();
+    await page.locator(".working").waitFor({ state: "detached" });
+    // A report or preview can split the work into sections with a single duration button.
+    const run = turn.locator(".steps").filter({ has: page.locator(".head") });
+    assert.equal(await run.getAttribute("class"), "steps");
+    assert.equal(await run.locator(".head").getAttribute("aria-expanded"), "false");
+    const notes = ["Let me look at the folder first.", "Found it: the folder is empty.", "Confirmed. One more search",
+      "The research brief is ready"];
+    // Everything the turn shows outside its run.
+    const shown = await turn.evaluate((el) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text = "";
+      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest(".steps")) text += n.data + "\n";
+      return text;
+    });
+    for (const words of notes) assert.ok(!shown.includes(words), "folded away: " + words);
+    assert.equal(shown.split("June has the highest projected revenue.").length - 1, 1, "the answer shows once");
+    assert.ok(!(await turn.locator(".steps").allInnerTexts()).join("").includes("June has the highest"), "the answer is not repeated in the run");
+    // totals.json was removed for the missing-file menu above, so three of the four previews draw.
+    assert.equal(await turn.locator(".inlineFile").count(), 3);
+    const answer = await turn.getByText("June has the highest projected revenue.").boundingBox();
+    assert.ok((await turn.locator(".inlineFile").last().boundingBox()).y < answer.y, "the previews sit before the answer");
+    await run.locator(".head").scrollIntoViewIfNeeded();
+    await snap("worked-for-previews");
+    await run.locator(".head").click();
+    await run.locator('.fold[data-open="true"]').waitFor();
+    const opened = await run.innerText();
+    const order = notes.map((words) => opened.indexOf(words));
+    assert.ok(order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), "every note in order in the fold: " + order);
+    await run.locator(".head").scrollIntoViewIfNeeded();
+    await snap("worked-for-previews-open");
+  }
   await click("Artifacts");
   await shootMenu(page.locator("section").filter({ has: page.getByTitle("File actions") }).first(), "artifacts-menu");
   await click("Usage");

@@ -850,7 +850,7 @@ async fn live_open_passes_seqd_mcp_to_acp_sessions() {
             .unwrap()
             .unwrap()
         {
-            AgentEvent::Text { delta } => text.push_str(&delta),
+            AgentEvent::Text { delta, .. } => text.push_str(&delta),
             AgentEvent::Done { .. } => break,
             _ => {}
         }
@@ -1159,6 +1159,137 @@ async fn fake_claude_usage_is_stored_as_a_run_and_log_duplicates_are_ignored() {
 }
 
 #[test]
+fn long_claude_turn_counts_each_message_once_in_either_order() {
+    let pending = Mutex::default();
+    let model = "claude-sonnet-4-5";
+    let mut logs = Vec::new();
+    for (id, input, time) in [("one", 10, "10:00"), ("two", 30, "10:20")] {
+        let line = json!({
+            "type":"assistant", "timestamp": format!("2026-10-21T{time}:00Z"), "sessionId":"s",
+            "message":{"id":id, "model":model, "content":[], "usage":{
+                "input_tokens":input, "output_tokens":5, "cache_creation_input_tokens":3, "cache_read_input_tokens":100
+            }}
+        }).to_string();
+        // The same assistant message may arrive once per content block.
+        for _ in 0..2 {
+            seq_providers::claude::map_line(&line, &pending);
+        }
+        logs.push(seq_usage::sources::claude_line(&line, "a", "p").unwrap());
+    }
+    let result = r#"{"type":"result","usage":{"input_tokens":40,"output_tokens":10,"cache_creation_input_tokens":6,"cache_read_input_tokens":200}}"#;
+    let events = seq_providers::claude::map_line(result, &pending);
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("test", "claude", None)
+        .unwrap();
+    for before in 0..=logs.len() {
+        let db = Arc::new(Mutex::new(
+            seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+        ));
+        for log in &logs[..before] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        for event in &events {
+            store_run_usage(
+                &store,
+                &db,
+                None,
+                thread,
+                "claude",
+                "a",
+                "s",
+                model,
+                seq_usage::RunClass::ChatTurn,
+                event,
+            );
+        }
+        for log in &logs[before..] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        let rows = db.lock().unwrap().events(0, None).unwrap();
+        assert_eq!(
+            rows.iter().map(|e| e.tokens()).sum::<u64>(),
+            256,
+            "{before} logs first"
+        );
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .all(|e| e.task_class == seq_usage::RunClass::ChatTurn));
+        let cost =
+            |rows: &[seq_usage::UsageEvent]| rows.iter().map(|e| e.cost_usd.unwrap()).sum::<f64>();
+        assert!((cost(&rows) - cost(&logs)).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn delayed_codex_rollout_matches_only_the_same_cumulative_count() {
+    use seq_usage::sources::{codex_line, CodexOut, CodexState};
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("test", "codex", None)
+        .unwrap();
+    let mut state = CodexState {
+        session: "s".into(),
+        model: "unknown".into(),
+        ..Default::default()
+    };
+    let event = AgentEvent::parse_line(
+        r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"s","tokenUsage":{"last":{"inputTokens":40,"cachedInputTokens":20,"outputTokens":8,"reasoningOutputTokens":2},"total":{"totalTokens":96}}}}"#,
+    );
+    let mut logs = Vec::new();
+    for total in [48, 96] {
+        let line = json!({"timestamp":"2026-10-21T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{
+            "last_token_usage":{"input_tokens":40,"cached_input_tokens":20,"output_tokens":8,"reasoning_output_tokens":2},
+            "total_token_usage":{"total_tokens":total}
+        }}}).to_string();
+        let CodexOut::Usage(log) = codex_line(&line, &mut state, "a").remove(0) else {
+            panic!()
+        };
+        logs.push(log);
+    }
+    for before in 0..=logs.len() {
+        let db = Arc::new(Mutex::new(
+            seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+        ));
+        for log in &logs[..before] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        store_run_usage(
+            &store,
+            &db,
+            None,
+            thread,
+            "codex",
+            "a",
+            "s",
+            "unknown",
+            seq_usage::RunClass::Bot,
+            &event,
+        );
+        for log in &logs[before..] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        let rows = db.lock().unwrap().events(0, None).unwrap();
+        assert_eq!(rows.iter().map(|e| e.tokens()).sum::<u64>(), 96);
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .all(|e| e.cost_usd.is_none() && e.reasoning == 2));
+        assert_eq!(
+            rows.iter()
+                .filter(|e| e.task_class == seq_usage::RunClass::Bot)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn run_usage_times_never_repeat_within_a_millisecond() {
     let got: Vec<i64> = (0..2_000).map(|_| run_usage_ts()).collect();
     assert!(
@@ -1262,6 +1393,7 @@ async fn a_runs_cache_writes_are_stored_and_priced() {
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     })
     .await
@@ -1288,4 +1420,154 @@ async fn a_runs_cache_writes_are_stored_and_priced() {
     // 1,000 input at $3 plus 100,000 cache writes at $3.75 per million.
     let cost = rows[0].cost_usd.unwrap();
     assert!((cost - (0.003 + 0.375)).abs() < 1e-9, "{cost}");
+}
+
+#[test]
+fn reconciliation_partial_claude_fixture_in_both_orders() {
+    let pending = Mutex::default();
+    let mut logs = std::collections::BTreeMap::new();
+    let mut events = Vec::new();
+    for line in include_str!("../../../../../tests/fixtures/claude-stream-real.jsonl").lines() {
+        events.extend(seq_providers::claude::map_line(line, &pending));
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        v["timestamp"] = json!("2026-10-21T10:00:00Z");
+        v["sessionId"] = json!("s");
+        if let Some(e) = seq_usage::sources::claude_line(&v.to_string(), "a", "p") {
+            logs.insert(e.request_id.clone(), e);
+        }
+    }
+    let logs: Vec<_> = logs.into_values().collect();
+    assert_eq!(logs.len(), 3);
+    assert_eq!(logs.iter().map(|e| e.output).sum::<u64>(), 24);
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("test", "claude", None)
+        .unwrap();
+    for before in 0..=logs.len() {
+        let db = Arc::new(Mutex::new(
+            seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+        ));
+        for log in &logs[..before] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        for event in &events {
+            store_run_usage(
+                &store,
+                &db,
+                None,
+                thread,
+                "claude",
+                "a",
+                "s",
+                &logs[0].model,
+                seq_usage::RunClass::ChatTurn,
+                event,
+            );
+        }
+        let db = db.lock().unwrap();
+        for log in &logs[before..] {
+            db.insert(log).unwrap();
+        }
+        for log in &logs {
+            db.insert(log).unwrap();
+        }
+        let rows = db.events(0, None).unwrap();
+        assert_eq!(
+            rows.iter().map(|e| e.tokens()).sum::<u64>(),
+            182717,
+            "{before} logs first"
+        );
+        assert_eq!(rows.iter().map(|e| e.output).sum::<u64>(), 506);
+        assert_eq!(rows.iter().map(|e| e.reasoning).sum::<u64>(), 154);
+        assert!(rows
+            .iter()
+            .all(|e| e.task_class == seq_usage::RunClass::ChatTurn));
+    }
+}
+
+#[test]
+fn reconciliation_claude_id_without_usage_matches_transcript() {
+    use seq_providers::claude::map_line;
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("test", "claude", None)
+        .unwrap();
+    let model = "claude-sonnet-4-5";
+    let line = |id, input, output| {
+        json!({
+            "type":"assistant", "timestamp":"2026-10-21T10:00:00Z", "sessionId":"s",
+            "message":{"id":id, "model":model, "usage":{"input_tokens":input,"output_tokens":output}}
+        }).to_string()
+    };
+    let b = line("b", 60, 90);
+    let log = seq_usage::sources::claude_line(&b, "a", "p").unwrap();
+    for later_usage in [false, true] {
+        let pending = Mutex::default();
+        map_line(&line("a", 100, 50), &pending);
+        map_line(r#"{"type":"assistant","message":{"id":"a"}}"#, &pending);
+        map_line(r#"{"type":"assistant","message":{"id":"b"}}"#, &pending);
+        map_line(
+            r#"{"type":"assistant","parent_tool_use_id":"tool","message":{"id":"child"}}"#,
+            &pending,
+        );
+        if later_usage {
+            map_line(&b, &pending);
+        }
+        let events = map_line(
+            r#"{"type":"result","usage":{"input_tokens":160,"output_tokens":140}}"#,
+            &pending,
+        );
+        for log_first in [true, false] {
+            let db = Arc::new(Mutex::new(
+                seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+            ));
+            if log_first {
+                db.lock().unwrap().insert(&log).unwrap();
+            }
+            for event in &events {
+                store_run_usage(
+                    &store,
+                    &db,
+                    None,
+                    thread,
+                    "claude",
+                    "a",
+                    "s",
+                    model,
+                    seq_usage::RunClass::ChatTurn,
+                    event,
+                );
+            }
+            let db = db.lock().unwrap();
+            db.insert(&log).unwrap();
+            let rows = db.events(0, None).unwrap();
+            assert_eq!(
+                rows.iter().map(|e| e.tokens()).sum::<u64>(),
+                300,
+                "later usage {later_usage}, log first {log_first}"
+            );
+            assert_eq!(rows.len(), if later_usage || log_first { 2 } else { 1 });
+            assert!(rows
+                .iter()
+                .all(|e| e.task_class == seq_usage::RunClass::ChatTurn));
+            assert_eq!(rows.iter().any(|e| e.request_id == "a"), later_usage);
+        }
+        assert!(events.iter().any(|event| matches!(event,
+            AgentEvent::Usage { calls, .. } if !calls.contains_key("child")
+                && calls["a"] == [100, 50, 0, 0, 0]
+                && calls.contains_key("") != later_usage
+        )));
+        // Unknown counters must force a partial turn even if known counts alone balance.
+        map_line(&line("a", 100, 50), &pending);
+        map_line(r#"{"type":"assistant","message":{"id":"b"}}"#, &pending);
+        let equal = map_line(
+            r#"{"type":"result","usage":{"input_tokens":100,"output_tokens":50}}"#,
+            &pending,
+        );
+        assert!(equal.iter().any(|e| matches!(e, AgentEvent::Usage {calls,..} if calls.contains_key("") && calls.contains_key("b"))));
+    }
 }

@@ -75,7 +75,7 @@ pub(crate) fn sign_in_lease(provider: &str) -> SignInLease {
     }
 }
 
-fn signing_in(provider: &str) -> bool {
+pub(crate) fn signing_in(provider: &str) -> bool {
     SIGN_INS
         .lock()
         .ok()

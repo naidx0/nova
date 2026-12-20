@@ -24,6 +24,10 @@ impl Drop for Home {
 }
 
 async fn open_on(slots: &Arc<AgentSlots>, tag: &str) -> (Box<dyn Session>, Home) {
+    open_at(slots, tag, MAX_DEPTH as u32).await
+}
+
+async fn open_at(slots: &Arc<AgentSlots>, tag: &str, depth: u32) -> (Box<dyn Session>, Home) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let home = std::env::temp_dir().join(format!("rev1097-{tag}-{}-{n}", std::process::id()));
@@ -42,7 +46,7 @@ async fn open_on(slots: &Arc<AgentSlots>, tag: &str) -> (Box<dyn Session>, Home)
     };
     let mut spec = SessionSpec::new(fake(), account);
     spec.cwd = home.clone();
-    let slot = slots.try_acquire(MAX_DEPTH as u32).expect("a free slot");
+    let slot = slots.try_acquire(depth).expect("a free slot");
     spec.keepalive.push(Arc::new(slot));
     (seq_providers::open(spec).await.unwrap(), Home(home))
 }
@@ -158,7 +162,7 @@ async fn d_forwarder_keeps_order_and_exit() {
     let texts: Vec<String> = evs
         .iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.trim().to_string()),
+            AgentEvent::Text { delta, .. } => Some(delta.trim().to_string()),
             _ => None,
         })
         .filter(|t| t.starts_with('t'))
@@ -188,6 +192,51 @@ async fn e_fork_after_exit_runs_uncounted() {
         assert_eq!(slots.running(), 1, "a live forked CLI holds no slot");
     }
     s.close().await;
+}
+
+#[tokio::test]
+async fn fork_of_a_dead_root_waits_and_preserves_the_grandchild_slot() {
+    let slots = AgentSlots::new(4);
+    let (mut s, _home) = open_at(&slots, "root", 0).await;
+    s.prompt("hi").await.unwrap();
+    drain_to_done(s.as_mut()).await;
+    s.prompt("die").await.unwrap();
+    drain_to_exit(s.as_mut()).await;
+    assert_eq!(slots.running(), 0);
+
+    let root = slots.try_acquire(0).unwrap();
+    let blocker = slots.try_acquire(0).unwrap();
+    let child = slots.try_acquire(1).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let fork = s.fork();
+        tokio::pin!(fork);
+        tokio::select! {
+            result = &mut fork => panic!("third root bypassed the reserve: {result:?}"),
+            _ = async { while !slots.has_waiters() { tokio::task::yield_now().await; } } => {}
+        }
+        assert_eq!(slots.running(), 3);
+        drop(blocker);
+        fork.await.unwrap();
+    })
+    .await
+    .expect("the fork resumes when a root leaves");
+    assert!(!slots.has_waiters());
+    assert_eq!(slots.running(), 3);
+    assert!(
+        slots.try_acquire(1).is_none(),
+        "two roots and two children would block grandchildren"
+    );
+    let grandchild = slots.try_acquire(2).unwrap();
+    assert!(slots.try_acquire(2).is_none());
+    assert_eq!(slots.peak(), 4);
+
+    s.prompt("die").await.unwrap();
+    drain_to_exit(s.as_mut()).await;
+    assert_eq!(slots.running(), 3);
+    s.close().await;
+    drop(s);
+    drop((root, child, grandchild));
+    assert_eq!(slots.running(), 0);
 }
 
 /// (f) fork of a live session: the old CLI's reader must not send an Exit that frees the slot the fork still needs.

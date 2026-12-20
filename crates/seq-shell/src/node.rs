@@ -358,6 +358,7 @@ pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc
     api.watch_chat_changes();
     // Requests a linked computer's runs opened here are read, settled and watched as in the app.
     live.start_pr_poll();
+    crate::peers::commands::offer_detected_agents(&live, &peers);
     if live.peers.set(peers.clone()).is_ok() {
         crate::teamrelay::apply_ws_relay(&live.store, &peers);
         spawn_pump(live.clone(), peers.clone());

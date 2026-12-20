@@ -7,7 +7,7 @@
 //! `models` is read from it. Results are cached in a small JSON file, keyed by the CLI version, so
 //! the picker opens instantly and a CLI update refreshes the list.
 use crate::{proc, AccountEnv, Error, Result, SessionSpec};
-use sequence_core::providers::{safe_model_id, Model, Provider, Registry};
+use sequence_core::providers::{safe_model_id, Model, Provider, Registry, Speed};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -19,7 +19,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 pub const DISCOVER_TIMEOUT: Duration = Duration::from_secs(25);
 /// A cached list is reused for this long while the CLI version is unchanged.
 pub const CACHE_TTL_MS: i64 = 6 * 60 * 60 * 1000;
-const MAX_LEVELS: usize = 5;
 
 /// The UI separates parts with " | " (a dot is drawn in CSS, never typed). Vendor copy uses a
 /// middle dot between the parts, so it is split and rejoined, and stray control characters go.
@@ -35,24 +34,13 @@ pub fn clean_text(s: &str) -> String {
         .replace('\u{d7}', "x")
 }
 
-/// At most five levels. A list of six drops "ultra" (it delegates on its own, which Sequence does
-/// itself) and then the top, but never the model's own default.
-pub fn cap_levels(levels: Vec<String>, default: Option<&str>) -> Vec<String> {
-    let mut v: Vec<String> = Vec::new();
-    for l in levels {
-        if !l.is_empty() && !v.contains(&l) {
-            v.push(l);
-        }
-    }
-    while v.len() > MAX_LEVELS {
-        let at = v
-            .iter()
-            .rposition(|l| l == "ultra")
-            .or_else(|| v.iter().rposition(|l| Some(l.as_str()) != default))
-            .unwrap_or(v.len() - 1);
-        v.remove(at);
-    }
-    v
+/// Keep the order the provider advertises. A level can become a CLI flag value.
+fn effort_levels(levels: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    levels
+        .into_iter()
+        .filter(|level| safe_model_id(level) && seen.insert(level.clone()))
+        .collect()
 }
 
 /// Context window of a Claude model by its resolved id, from the model docs: Fable, Sonnet 5 and
@@ -115,9 +103,19 @@ fn claude_model(v: &Value) -> Option<Model> {
         clean_text(desc_raw)
     };
     let label = generic.then(|| first.to_string()).filter(|l| !l.is_empty());
+    // Claude Code's one speed beyond its default: fast mode, which the model says it takes.
+    let speeds = if v["supportsFastMode"].as_bool() == Some(true) {
+        vec![Speed {
+            id: "fast".into(),
+            name: "Fast".into(),
+            desc: "Faster replies, billed at a higher rate".into(),
+        }]
+    } else {
+        vec![]
+    };
     let supports = v["supportsEffort"].as_bool().unwrap_or(false);
     let efforts = if supports {
-        cap_levels(
+        effort_levels(
             v["supportedEffortLevels"]
                 .as_array()
                 .map(|a| {
@@ -126,13 +124,17 @@ fn claude_model(v: &Value) -> Option<Model> {
                         .collect()
                 })
                 .unwrap_or_default(),
-            None,
         )
     } else {
         vec![]
     };
     // Documented defaults: medium on the 5.5 line, xhigh on Opus 4.7, high elsewhere.
-    let want = if resolved.contains("-5-5") || resolved.contains("opus-5") {
+    let want = if let Some(level) = v["defaultEffortLevel"]
+        .as_str()
+        .filter(|level| efforts.iter().any(|e| e == level))
+    {
+        level
+    } else if resolved.contains("-5-5") || resolved.contains("opus-5") {
         "medium"
     } else if resolved.contains("opus-4-7") {
         "xhigh"
@@ -146,6 +148,7 @@ fn claude_model(v: &Value) -> Option<Model> {
         .or(efforts.first())
         .cloned();
     Some(Model {
+        speeds,
         context: claude_context(resolved, &id),
         id,
         name,
@@ -172,6 +175,8 @@ fn claude_extras(have: &[Model], resolved: &BTreeMap<String, String>) -> Vec<Mod
                 name: "Opus Plan".into(),
                 desc: "Opus plans, Sonnet builds".into(),
                 label: None,
+                // Part of its run is Sonnet's, which takes no fast mode.
+                speeds: vec![],
                 ..o.clone()
             });
         }
@@ -187,6 +192,7 @@ fn claude_extras(have: &[Model], resolved: &BTreeMap<String, String>) -> Vec<Mod
                     desc: format!("{} with the 1M window", b.name),
                     context: 1_000_000,
                     label: None,
+                    speeds: vec![],
                     ..b.clone()
                 });
             }
@@ -210,6 +216,43 @@ pub fn parse_claude_models(models: &Value) -> Vec<Model> {
     out
 }
 
+/// A Codex model's service tiers, by the ids and names `model/list` gives (`serviceTiers`; the deprecated
+/// `additionalSpeedTiers`, named by id, only when a server sends nothing else). An id that is not a safe value is dropped.
+fn codex_speeds(m: &Value) -> Vec<Speed> {
+    let listed: Vec<Speed> = (m["serviceTiers"].as_array().into_iter().flatten())
+        .filter_map(|t| {
+            let id = t["id"].as_str()?;
+            Some(Speed {
+                id: id.into(),
+                name: clean_text(t["name"].as_str().unwrap_or(id)),
+                desc: clean_text(t["description"].as_str().unwrap_or("")),
+            })
+        })
+        .collect();
+    let speeds = if m["serviceTiers"].is_array() {
+        listed
+    } else {
+        (m["additionalSpeedTiers"].as_array().into_iter().flatten())
+            .filter_map(|t| {
+                let id = t.as_str()?;
+                let mut name = id.to_string();
+                if let Some(c) = name.get_mut(..1) {
+                    c.make_ascii_uppercase();
+                }
+                Some(Speed {
+                    id: id.into(),
+                    name,
+                    desc: String::new(),
+                })
+            })
+            .collect()
+    };
+    speeds
+        .into_iter()
+        .filter(|s| safe_model_id(&s.id))
+        .collect()
+}
+
 /// Parse a Codex `model/list` page (`data`).
 pub fn parse_codex_models(data: &Value) -> Vec<Model> {
     data.as_array()
@@ -222,7 +265,7 @@ pub fn parse_codex_models(data: &Value) -> Vec<Model> {
                         return None;
                     }
                     let default = m["defaultReasoningEffort"].as_str();
-                    let efforts = cap_levels(
+                    let efforts = effort_levels(
                         m["supportedReasoningEfforts"]
                             .as_array()
                             .map(|a| {
@@ -231,14 +274,15 @@ pub fn parse_codex_models(data: &Value) -> Vec<Model> {
                                     .collect()
                             })
                             .unwrap_or_default(),
-                        default,
                     );
                     let recommended = default
                         .filter(|d| efforts.iter().any(|e| e == d))
                         .map(String::from)
                         .or_else(|| efforts.iter().find(|e| *e == "medium").cloned());
                     let name = m["displayName"].as_str().unwrap_or(&id).replace('-', " ");
+                    let speeds = codex_speeds(m);
                     Some(Model {
+                        speeds,
                         name,
                         desc: clean_text(m["description"].as_str().unwrap_or("")),
                         context: 272_000,
@@ -265,6 +309,7 @@ pub fn parse_acp_models(models: &Value) -> Vec<Model> {
                         return None;
                     }
                     Some(Model {
+                        speeds: vec![],
                         name: m["name"].as_str().unwrap_or(&id).to_string(),
                         desc: clean_text(m["description"].as_str().unwrap_or("")),
                         context: 1_000_000,
@@ -326,11 +371,16 @@ pub fn parse_acp_session(result: &Value) -> Vec<Model> {
         }
         match kind(o) {
             Some("effort") if efforts.is_empty() => {
-                efforts = flat(o)
-                    .iter()
-                    .filter_map(|x| x["value"].as_str().map(String::from))
-                    .collect();
-                recommended = o["currentValue"].as_str().map(String::from);
+                efforts = effort_levels(
+                    flat(o)
+                        .iter()
+                        .filter_map(|x| x["value"].as_str().map(String::from))
+                        .collect(),
+                );
+                recommended = o["currentValue"]
+                    .as_str()
+                    .filter(|id| efforts.iter().any(|e| e == id))
+                    .map(String::from);
             }
             Some("model") => {
                 for x in flat(o) {
@@ -341,6 +391,7 @@ pub fn parse_acp_session(result: &Value) -> Vec<Model> {
                         continue;
                     }
                     out.push(Model {
+                        speeds: vec![],
                         name: x["name"].as_str().unwrap_or(id).to_string(),
                         desc: clean_text(x["description"].as_str().unwrap_or("")),
                         context: 1_000_000,
@@ -564,7 +615,7 @@ pub async fn discover_codex(
 
 /// Pi's thinking levels as Sequence's effort names. `off` is a session state, not an effort the picker offers;
 /// `xhigh` and `max` count only when the model's `thinkingLevelMap` opts in (Pi rejects them otherwise).
-fn pi_efforts(model: &Value, default: Option<&str>) -> Vec<String> {
+fn pi_efforts(model: &Value) -> Vec<String> {
     if model["reasoning"].as_bool() != Some(true) {
         return vec![];
     }
@@ -580,7 +631,7 @@ fn pi_efforts(model: &Value, default: Option<&str>) -> Vec<String> {
             levels.push(level.to_string());
         }
     }
-    cap_levels(levels, default)
+    levels
 }
 
 fn pi_context(model: &Value) -> u64 {
@@ -602,9 +653,7 @@ pub fn parse_pi_models(inventory: &Value, state: &Value) -> Vec<Model> {
     let active_record = arr.iter().find(|m| {
         m["provider"].as_str() == Some(active_provider) && m["id"].as_str() == Some(active_id)
     });
-    let active_efforts = active_record
-        .map(|m| pi_efforts(m, active_thinking))
-        .unwrap_or_default();
+    let active_efforts = active_record.map(pi_efforts).unwrap_or_default();
     let mut out = vec![Model {
         id: "default".into(),
         name: "Pi default".into(),
@@ -615,6 +664,7 @@ pub fn parse_pi_models(inventory: &Value, state: &Value) -> Vec<Model> {
             .filter(|level| active_efforts.iter().any(|e| e == level))
             .map(String::from),
         label: None,
+        speeds: vec![],
     }];
     let mut seen = std::collections::BTreeSet::new();
     for m in &arr {
@@ -629,8 +679,9 @@ pub fn parse_pi_models(inventory: &Value, state: &Value) -> Vec<Model> {
             continue;
         }
         let is_active = provider == active_provider && id == active_id;
-        let efforts = pi_efforts(m, is_active.then_some(active_thinking).flatten());
+        let efforts = pi_efforts(m);
         out.push(Model {
+            speeds: vec![],
             name: m["name"].as_str().unwrap_or(&slug).to_string(),
             desc: clean_text(m["description"].as_str().unwrap_or("")),
             context: pi_context(m),
@@ -1229,6 +1280,11 @@ pub fn merged(base: &Registry, cache: &Cache, versions: &BTreeMap<String, String
             p.version = versions.get(&p.id).cloned();
             if let Some(e) = cache.providers.get(&p.id).filter(|e| !e.models.is_empty()) {
                 p.models = e.models.clone();
+                // Caches written before effort validation may contain internal driver markers.
+                for m in &mut p.models {
+                    m.efforts = effort_levels(std::mem::take(&mut m.efforts));
+                    m.recommended = m.recommended.take().filter(|id| m.efforts.contains(id));
+                }
                 p.source = "cli".into();
             }
             p
@@ -1361,17 +1417,105 @@ mod tests {
         assert!(!t.contains('\u{b7}'));
     }
 
+    /// Speeds are the CLI's own, model by model: Codex's `serviceTiers` by id and name (the deprecated
+    /// `additionalSpeedTiers` only when a server sends nothing else), Claude Code's `supportsFastMode` as its one Fast.
+    /// A model that advertises none offers none, `opusplan` (part of it runs on Sonnet) offers none, and an id that
+    /// is not a safe value is dropped.
     #[test]
-    fn levels_cap_at_five_and_keep_the_default() {
-        let six = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from);
+    fn speeds_are_only_what_the_cli_advertises() {
+        use sequence_core::providers::Speed;
+        let speed = |id: &str, name: &str, desc: &str| Speed {
+            id: id.into(),
+            name: name.into(),
+            desc: desc.into(),
+        };
+        let codex = |extra: Value| {
+            let mut m = json!({"id": "m", "model": "m", "displayName": "M", "description": "", "hidden": false,
+                "defaultReasoningEffort": "low", "supportedReasoningEfforts": []});
+            m.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse_codex_models(&json!([m])).remove(0).speeds
+        };
         assert_eq!(
-            cap_levels(six.to_vec(), Some("low")),
-            ["low", "medium", "high", "xhigh", "max"]
+            codex(json!({
+                "serviceTiers": [
+                    {"id": "priority", "name": "Fast", "description": "1.5x speed"},
+                    {"id": "x y", "name": "Unsafe", "description": ""}
+                ],
+                "additionalSpeedTiers": ["ignored"]
+            })),
+            [speed("priority", "Fast", "1.5x speed")]
         );
+        assert_eq!(
+            codex(json!({"additionalSpeedTiers": ["fast"]})),
+            [speed("fast", "Fast", "")],
+            "the older list, named by its id"
+        );
+        assert_eq!(codex(json!({})), []);
+        assert_eq!(codex(json!({"serviceTiers": []})), []);
+
+        let claude = parse_claude_models(&json!([
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus",
+             "description": "Opus 5.5 \u{b7} Best", "supportsFastMode": true},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-4-6", "displayName": "Sonnet",
+             "description": "Sonnet 4.6 \u{b7} Routine", "supportsFastMode": false},
+            {"value": "haiku", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku",
+             "description": "Haiku 4.5 \u{b7} Quick"}
+        ]));
+        let of = |id: &str| claude.iter().find(|m| m.id == id).unwrap().speeds.clone();
+        assert_eq!(
+            of("opus"),
+            [speed(
+                "fast",
+                "Fast",
+                "Faster replies, billed at a higher rate"
+            )]
+        );
+        assert_eq!(of("sonnet"), []);
+        assert_eq!(of("haiku"), []);
+        assert_eq!(of("opusplan"), [], "Opus plans, Sonnet builds");
+    }
+
+    #[test]
+    fn only_advertised_claude_aliases_have_speeds() {
+        let models = parse_claude_models(&json!([
+            {"value":"opus", "resolvedModel":"claude-opus-4-6", "supportsFastMode":true},
+            {"value":"sonnet[1m]", "supportsFastMode":true}
+        ]));
+        let speeds = |id: &str| &models.iter().find(|m| m.id == id).unwrap().speeds;
+        assert_eq!(speeds("opus")[0].id, "fast");
+        assert_eq!(speeds("sonnet[1m]")[0].id, "fast");
+        assert!(speeds("opusplan").is_empty());
+        assert!(speeds("opus[1m]").is_empty());
+    }
+
+    #[test]
+    fn levels_follow_the_model_instead_of_a_five_stop_limit() {
+        // Preserve provider order even when the model offers more than five levels.
+        let six = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from);
+        assert_eq!(effort_levels(six.to_vec()), six);
         let seven = ["minimal", "low", "medium", "high", "xhigh", "max", "x"].map(String::from);
-        let c = cap_levels(seven.to_vec(), Some("minimal"));
-        assert_eq!(c.len(), 5);
+        let c = effort_levels(seven.to_vec());
+        assert_eq!(c, seven);
         assert!(c.contains(&"minimal".to_string()));
+    }
+
+    #[test]
+    fn provider_levels_keep_their_order_and_only_a_valid_default() {
+        let models = parse_claude_models(&json!([{
+            "value":"example", "supportsEffort":true, "defaultEffortLevel":"deep",
+            "supportedEffortLevels":["brief","deep","brief","","--bad","not a flag","high"]
+        }]));
+        assert_eq!(models[0].efforts, ["brief", "deep", "high"]);
+        assert_eq!(models[0].recommended.as_deref(), Some("deep"));
+        let models = parse_acp_session(&json!({"configOptions":[
+            {"type":"select","category":"model","options":[{"value":"example"}]},
+            {"type":"select","category":"thought_level","currentValue":"retired",
+             "options":[{"value":"normal"},{"value":"deep"},{"value":"normal"}]}
+        ]}));
+        assert_eq!(models[0].efforts, ["normal", "deep"]);
+        assert_eq!(models[0].recommended, None);
     }
 
     #[test]

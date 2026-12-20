@@ -170,6 +170,7 @@ fn everything(dm: bool) -> Caps {
         corpus: true,
         research: true,
         preview: true,
+        routine: false,
         actions: true,
         read_only: false,
     }
@@ -386,6 +387,31 @@ async fn workspace_crosses_the_socket() {
         ["workspace:control", "delegate:tree drawing:Sonnet 5.5"]
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_pilot_proposal_fits_the_same_dm_budget() {
+    let (h, _) = Host::new(Caps {
+        routine: true,
+        team: false,
+        read_only: true,
+        ..everything(true)
+    });
+    let c = client(h, 0).await;
+    assert_eq!(
+        names(&c).await,
+        [
+            "await",
+            "delegate",
+            "routine_set",
+            "teammate_memory",
+            "workspace"
+        ]
+    );
+    let listed = serde_json::to_string(&c.list_all_tools().await.unwrap()).unwrap();
+    let tokens = sequence_core::context::estimate_tokens(&listed);
+    eprintln!("DM with routine: {} bytes, {tokens} tokens", listed.len());
+    assert!(tokens <= 625, "{listed}");
 }
 
 /// Lean by default: a DM's whole tool list (name, description, schema) stays under its own small ceiling, and adding the

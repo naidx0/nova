@@ -1658,15 +1658,39 @@ fn claim(
     Ok(Some((run_mate(&t), r, run)))
 }
 
+/// Check the same snapshot as the claim. Only legacy device Pilots and Auto have a remote routine path.
+fn routine_place(s: &sequence_core::Store, t: &Teammate, why: &str) -> Result<String, String> {
+    use sequence_core::sandboxes::{SandboxKind, AUTO, LOCAL};
+    s.sandbox_allows(&t.id).map_err(|e| e.message)?;
+    let place = s.pilot_place(t).map_err(|e| e.message)?;
+    if why == "manual" && place != LOCAL {
+        return Err("Run now requires a local Pilot.".into());
+    }
+    if t.device.is_none() && place != LOCAL && place != AUTO {
+        let local = s
+            .sandboxes_list()
+            .map_err(|e| e.message)?
+            .iter()
+            .any(|b| b.id == place && b.kind == SandboxKind::Local);
+        if !local {
+            return Err("This Pilot's sandbox is on another computer. Move the Pilot to this computer to run its routine.".into());
+        }
+    }
+    Ok(place)
+}
+
 /// Start `t`'s routine on every path (its schedule, an event, Run now, an approved relaunch). The routine is read again,
 /// checked and its run recorded under one store lock ([`claim`]), so a switch turned off, an edit or another start
 /// between the plan and here wins. With `Ask::Resume`, the record consumes the relaunch, so one approval starts at most one
 /// run; a relaunch that can no longer run is dropped.
 fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), String> {
-    let (t, r, id) = {
+    let (t, r, id, place) = {
         let s = live.store.lock().expect("core locks do not poison");
         match claim(&s, live.events.as_ref(), &t.id, why, &ask) {
-            Ok(Some(claimed)) => claimed,
+            Ok(Some((t, r, id))) => {
+                let place = routine_place(&s, &t, why);
+                (t, r, id, place)
+            }
             Ok(None) => return Ok(()),
             Err(error) => {
                 if let Ask::Resume(key) = ask {
@@ -1685,7 +1709,19 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
             .unwrap_or_else(|e| e.into_inner())
             .hold_hours(),
     ) * 3_600_000;
-    let started = home(live, t, r.project.as_deref()).and_then(|parent| {
+    let started = place.and_then(|place| {
+        let auto = if place == sequence_core::sandboxes::AUTO {
+            let target = crate::peers::commands::auto_place(live, t, r.project.as_deref())?;
+            live.store
+                .lock()
+                .map_err(|e| e.to_string())?
+                .sandbox_allows_at(&t.id, &target)
+                .map_err(|e| e.message)?;
+            Some(target)
+        } else {
+            None
+        };
+        let parent = home(live, t, r.project.as_deref())?;
         // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311), and
         // its approvals come back here (docs/PEER-CHATS-PLAN.md 17d). Recorded above first, so a send that fails or
         // never answers is not sent again every pass.
@@ -1699,25 +1735,16 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
             )?;
             return Ok((parent, tid));
         }
-        // Auto (item 4): the router picks the computer for this run; none qualifies fails the run, never runs here.
-        let place = live
-            .store
-            .lock()
-            .unwrap()
-            .pilot_place(t)
-            .map_err(|e| e.message);
-        if place.as_deref() == Ok(sequence_core::sandboxes::AUTO) {
-            let p = crate::peers::commands::auto_place(live, t, r.project.as_deref())?;
-            if let Some(k) = p.strip_prefix("device:") {
-                if read_only {
-                    return Err(READ_ONLY_HERE.to_string());
-                }
-                return Ok((parent, on_computer(live, parent, t, k, &r.prompt)?));
+        if let Some(k) = auto.as_deref().and_then(|p| p.strip_prefix("device:")) {
+            if read_only {
+                return Err(READ_ONLY_HERE.to_string());
             }
+            return Ok((parent, on_computer(live, parent, t, k, &r.prompt)?));
         }
+        let reg = crate::Api::run_models_for(Some(live));
         let run = {
             let s = live.store.lock().map_err(|e| e.to_string())?;
-            sequence_core::groupchat::spawn_run(&s, parent, &t.agent, Some(t))?
+            sequence_core::groupchat::spawn_run_in(&reg, &s, parent, &t.agent, Some(t))?
         };
         let (tid, _) = live.spawn_side(SideSpawn {
             parent,
@@ -2867,6 +2894,17 @@ mod tests {
         tempfile::TempDir,
         impl Sized,
     ) {
+        live_with(Vec::new())
+    }
+
+    fn live_with(
+        clis: Vec<sequence_core::detect::DetectedCli>,
+    ) -> (
+        Arc<Live>,
+        Arc<sequence_core::sync::Mutex<sequence_core::Store>>,
+        tempfile::TempDir,
+        impl Sized,
+    ) {
         let (hub, asks) =
             sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
         let dir = tempfile::Builder::new()
@@ -2885,7 +2923,7 @@ mod tests {
             Arc::new(crate::NoEvents),
             dir.path().join("data"),
             dir.path().join("home"),
-            Box::new(Vec::new),
+            Box::new(move || clis.clone()),
         );
         (live, store, dir, asks)
     }
@@ -2898,6 +2936,61 @@ mod tests {
             access: Some(access),
             ..Default::default()
         })
+    }
+
+    #[tokio::test]
+    async fn scheduled_routines_start_a_child_only_in_an_allowed_local_sandbox() {
+        let bin = tempfile::tempdir().unwrap();
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "Claude".into(),
+            path: crate::live::fake_with_env(bin.path(), "fake-claude", &[]),
+        };
+        let key = "ab".repeat(32);
+        let device = format!("device:{key}");
+        for (place, allowed, refusal) in [
+            ("local", "juniper", None),
+            ("Workshop", "juniper", None),
+            ("auto", "juniper", None),
+            ("auto", "other", Some("is not allowed")),
+            ("Cloud", "juniper", Some("another computer")),
+            (&device, "juniper", Some("another computer")),
+            ("gone", "juniper", Some("gone, which is not connected")),
+            ("local", "other", Some("is not allowed")),
+        ] {
+            let (live, store, _dir, _asks) = live_with(vec![cli.clone()]);
+            let mut t = hourly(tm::Access::Work);
+            t.routine.as_mut().unwrap().since = Some(0);
+            t.pilot.sandbox = Some(place.into());
+            {
+                let s = store.lock().unwrap();
+                s.record_known_device(&key, "Desk").unwrap();
+                s.sandbox_add(&serde_json::json!({"name": "Workshop"}))
+                    .unwrap();
+                s.sandbox_add(&serde_json::json!({"name": "Cloud", "kind": "cloud"}))
+                    .unwrap();
+                s.put_teammate(&t).unwrap();
+                s.sandbox_set(&serde_json::json!({"id": "local", "allowed": [allowed]}))
+                    .unwrap();
+            }
+            let parent = home(&live, &t, None).unwrap();
+            tick(&live, None);
+            let s = store.lock().unwrap();
+            let runs = s.routine_runs(Some(&t.id), 5).unwrap();
+            assert_eq!(runs.len(), 1, "{place}: {runs:?}");
+            let run = &runs[0];
+            let children = s.child_threads(parent).unwrap();
+            if let Some(reason) = refusal {
+                assert!(children.is_empty(), "{place}: {run:?}");
+                assert_eq!(run.thread_id, None);
+                assert_eq!(run.status, "failed");
+                assert!(run.note.contains(reason), "{place}: {run:?}");
+                assert!(run.ended_at.is_some());
+            } else {
+                assert_eq!(children.len(), 1, "{place}: {run:?}");
+                assert_eq!(run.thread_id, Some(children[0].id));
+            }
+        }
     }
 
     #[test]
@@ -3251,7 +3344,16 @@ mod tests {
         t.pilot.permission = Some(sequence_core::pilots::Permission::AskFirst);
         t.pilot.ask_before = vec!["push".into()];
         store.lock().unwrap().put_teammate(&t).unwrap();
-        let error = run_with(&live, &t, "manual", Ask::Now).unwrap_err();
+        // Run now is local-only. Exercise the remote approval guard through a scheduled start.
+        assert_eq!(
+            run_with(&live, &t, "manual", Ask::Now).unwrap_err(),
+            "Run now requires a local Pilot."
+        );
+        let plan = Plan {
+            rev: tm::routine_rev(&t),
+            last: store.lock().unwrap().last_routine_start(&t.id),
+        };
+        let error = run_with(&live, &t, "every", Ask::Planned(plan)).unwrap_err();
         assert!(
             error.contains("restrictions require a local run"),
             "{error}"

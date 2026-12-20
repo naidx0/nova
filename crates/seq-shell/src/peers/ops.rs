@@ -957,6 +957,18 @@ impl Machine {
         picture: Option<(String, Vec<u8>)>,
         now: i64,
     ) -> R<Profile> {
+        self.write_profile(name, status, activity, picture, now, None)
+    }
+
+    fn write_profile(
+        &mut self,
+        name: &str,
+        status: &str,
+        activity: Option<&str>,
+        picture: Option<(String, Vec<u8>)>,
+        now: i64,
+        fallback: Option<&str>,
+    ) -> R<Profile> {
         if !views::plain_line(name, seq_peer::social::MAX_NAME_CHARS) {
             return Err("a name is one line of at most 80 characters".into());
         }
@@ -993,6 +1005,10 @@ impl Machine {
         self.db.write(|t| {
             t.put("me", &me)?;
             t.put("profile", &profile)?;
+            match fallback {
+                Some(local) => t.put("desktop.fallback", &local)?,
+                None => t.delete("desktop.fallback")?,
+            }
             match &pic {
                 Some(p) => t.put("picture", p),
                 None => t.delete("picture"),
@@ -1004,14 +1020,45 @@ impl Machine {
 
     /// The person's name alone (Settings, Profile): status, activity and picture stay as they are.
     pub fn set_name(&mut self, name: &str, now: i64) -> R<()> {
-        if self.me.name == name.trim() {
+        self.rename(name, now, None)
+    }
+
+    // Store the original peer choice with the override, so a clear survives any number of renames and restarts.
+    pub(super) fn desktop_name(
+        &mut self,
+        name: Option<&str>,
+        copied_private: bool,
+        now: i64,
+    ) -> R<bool> {
+        if name == Some(&self.me.name) {
+            return Ok(false);
+        }
+        let local = self.db.get::<String>("desktop.fallback")?;
+        // Older desktops overwrote the peer choice without saving it. Never capture that value on rename.
+        let local = local.or_else(|| copied_private.then(|| "Me".to_owned()));
+        match (name, local) {
+            (Some(name), local) => {
+                let fallback = local.unwrap_or_else(|| self.me.name.clone());
+                self.rename(name, now, Some(&fallback))?;
+            }
+            (None, Some(local)) => self.rename(&local, now, None)?,
+            (None, None) => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn rename(&mut self, name: &str, now: i64, fallback: Option<&str>) -> R<()> {
+        if self.me.name == name.trim()
+            && fallback.is_none()
+            && self.db.get::<String>("desktop.fallback")?.is_none()
+        {
             return Ok(());
         }
         let p = self.social.profile().clone();
         let status = json!(p.status);
         let status = status.as_str().ok_or("not a status")?;
         let picture = self.picture.clone();
-        self.set_profile(name, status, p.activity.as_deref(), picture, now)
+        self.write_profile(name, status, p.activity.as_deref(), picture, now, fallback)
             .map(drop)
     }
 
@@ -3110,6 +3157,41 @@ mod tests {
         assert_eq!(t.b.waits(), 0, "nothing waits after the yes");
     }
 
+    /// A yes that comes before the joiner's machine has run once since it began to wait still reaches it at once: the
+    /// maker's dial on its yes used to be refused (the joiner let the maker in only at its next pump), nothing dialled
+    /// again, and the person sat waiting for the 30 s re-ask.
+    #[test]
+    fn a_rooms_yes_before_the_joiner_runs_again_reaches_it_at_once() {
+        let net = MemNetwork::new();
+        let mut t = Two {
+            a: machine(&net, "Alex"),
+            b: machine(&net, "Bo"),
+            now: T0,
+            ea: vec![],
+            eb: vec![],
+        };
+        t.a.acknowledge(T0).unwrap();
+        t.b.acknowledge(T0).unwrap();
+        let chat = sequence_core::rooms::shared_session(
+            &t.a.key().to_hex(),
+            "00000000-0000-7000-8000-000000000000",
+        );
+        t.a.host_chat(&chat, "Planning", None, &[], Mode::Ask, None, T0)
+            .unwrap();
+        let (_, request) = request_room(&mut t, &chat);
+        let yes_at = t.now;
+        t.a.approve_join(&request, true, yes_at).unwrap();
+        t.a.pump(yes_at).unwrap();
+        t.until("Bo is in the room", |t| {
+            t.b.chat_status(&chat).is_ok_and(|s| s["link"] == "online")
+        });
+        assert!(
+            t.now - yes_at < 2_000,
+            "Bo joined {} ms after the yes, not at once",
+            t.now - yes_at
+        );
+    }
+
     /// The maker invites the friend into a chat the moment it says yes, before the friend has heard it (the two
     /// friends check does): the invitation still reaches the friend. What the maker sent while the friend did not yet
     /// count it as one is sent again once it does.
@@ -3825,7 +3907,10 @@ mod tests {
         let again = a.take_runs();
         assert_eq!(again, first, "the same run, with the same prompt");
         // Its first event is stored at once, with no pump in between.
-        let hi = sequence_core::AgentEvent::Text { delta: "hi".into() };
+        let hi = sequence_core::AgentEvent::Text {
+            delta: "hi".into(),
+            phase: None,
+        };
         a.run_event("c2", &first[0].run, hi, T0 + 1_001);
         drop(a);
         let mut a = open(T0 + 2_000);
@@ -3884,7 +3969,12 @@ mod tests {
         for i in 0..6 {
             let delta = format!("part {i} ");
             let now = t.now;
-            t.a.run_event("c2", &r.run, sequence_core::AgentEvent::Text { delta }, now);
+            t.a.run_event(
+                "c2",
+                &r.run,
+                sequence_core::AgentEvent::Text { delta, phase: None },
+                now,
+            );
             t.run(30);
         }
         t.until("Bo sees the run working", |t| {
@@ -4125,6 +4215,7 @@ mod tests {
             &run,
             sequence_core::AgentEvent::Text {
                 delta: "The nightly build is green.".into(),
+                phase: None,
             },
             now,
         );
@@ -4422,7 +4513,10 @@ mod tests {
             m.run_event(
                 "c3",
                 run,
-                sequence_core::AgentEvent::Text { delta: big.clone() },
+                sequence_core::AgentEvent::Text {
+                    delta: big.clone(),
+                    phase: None,
+                },
                 now,
             );
             m.set_run_outcome(
@@ -4621,6 +4715,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4644,6 +4739,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4662,6 +4758,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "still gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4716,6 +4813,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4743,6 +4841,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4799,6 +4898,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4822,6 +4922,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4914,6 +5015,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4941,6 +5043,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -5084,6 +5187,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "checking".into(),
+                phase: None,
             },
             now,
         );
@@ -5175,6 +5279,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "checking".into(),
+                phase: None,
             },
             now,
         );

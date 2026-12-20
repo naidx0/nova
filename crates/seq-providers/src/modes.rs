@@ -145,13 +145,17 @@ pub fn provider_modes(provider: &str) -> Option<ProviderModes> {
 
 /// Sets the run's permission mode from the person's pick `mode` for the spec's provider: the CLI's default (full auto)
 /// or a mode it does not offer leaves the run as it is; any other is the CLI's own id on
-/// [`SessionSpec::permission_mode`], which each driver passes through its own flag or call. A friend's run keeps its
-/// own asking mode.
+/// [`SessionSpec::permission_mode`], which each driver passes through its own flag or call. An ACP agent whose modes
+/// this process has not learned yet gets the pick as is: its session sets it or refuses to start. A friend's run keeps
+/// its own asking mode.
 pub fn apply(spec: &mut SessionSpec, mode: &str) {
     if spec.asks {
         return;
     }
     let Some(modes) = provider_modes(&spec.account.provider) else {
+        if transport_for(&spec.account.provider) == Transport::Acp {
+            spec.permission_mode = Some(mode.to_string());
+        }
         return;
     };
     if mode != modes.default && modes.has(mode) {
@@ -363,6 +367,13 @@ mod tests {
     fn an_acp_agent_offers_what_it_advertised() {
         let p = "fake-acp-modes-test";
         assert_eq!(provider_modes(p), None, "nothing before it has started");
+        let mut early = spec(p);
+        apply(&mut early, "architect");
+        assert_eq!(
+            early.permission_mode.as_deref(),
+            Some("architect"),
+            "before its modes are known the pick goes to the agent, which sets it or refuses"
+        );
         let listed = [("ask", "Ask"), ("code", "Code"), ("architect", "Architect")]
             .map(|(i, n)| (i.to_string(), n.to_string(), None));
         remember_advertised(p, &listed, "code");

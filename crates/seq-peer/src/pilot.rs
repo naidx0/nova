@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub const PILOT_ENVELOPE_V: u32 = 1;
+// A v1 runner would ignore work_repo and run in whatever now occupies the folder.
+const CHECKOUT_ENVELOPE_V: u32 = 2;
 pub const PILOT_ENVELOPE_DOMAIN: &[u8] = b"seq-peer/v1/pilot-envelope\n";
 pub const MAX_PILOT_ENVELOPE_BYTES: usize = 64 * 1024;
 pub const MAX_INSTRUCTIONS_BYTES: usize = 32 * 1024;
@@ -182,6 +184,10 @@ pub struct PilotEnvelope {
     pub origin_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_folder: Option<String>,
+    /// The repository `work_folder` was reported as there (`host/owner/repo`): the runner refuses the prompt when the
+    /// folder is no longer a checkout of it. Only with a `work_folder`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_repo: Option<String>,
 }
 
 fn signing_bytes(body: &str) -> Vec<u8> {
@@ -197,6 +203,14 @@ fn is_canonical_lowercase_uuid_v7(s: &str) -> bool {
 }
 
 impl PilotEnvelope {
+    fn wire_version(&self) -> u32 {
+        if self.work_repo.is_some() {
+            CHECKOUT_ENVELOPE_V
+        } else {
+            PILOT_ENVELOPE_V
+        }
+    }
+
     /// Validate route, canonical lowercase RFC 9562 UUIDv7 `pilot_id`, required fields, caps, and
     /// absence of Unicode tag / control characters.
     pub fn validate(&self) -> Result<(), PilotEnvelopeError> {
@@ -287,6 +301,14 @@ impl PilotEnvelope {
                 return Err(PilotEnvelopeError::InvalidField("work_folder"));
             }
         }
+        if let Some(ref repo) = self.work_repo {
+            if self.work_folder.is_none()
+                || !clean_single_line(repo)
+                || repo.len() > MAX_TITLE_CHARS
+            {
+                return Err(PilotEnvelopeError::InvalidField("work_repo"));
+            }
+        }
         Ok(())
     }
 }
@@ -305,7 +327,7 @@ impl SignedPilotEnvelope {
         }
         let sig = id.sign(&signing_bytes(&body));
         Ok(SignedPilotEnvelope {
-            v: PILOT_ENVELOPE_V,
+            v: envelope.wire_version(),
             signer: id.key(),
             sig: hex(&sig),
             body,
@@ -337,7 +359,7 @@ impl SignedPilotEnvelope {
         chat_id: &str,
         message_id: &str,
     ) -> Result<PilotEnvelope, PilotEnvelopeError> {
-        if self.v != PILOT_ENVELOPE_V {
+        if !matches!(self.v, PILOT_ENVELOPE_V | CHECKOUT_ENVELOPE_V) {
             return Err(PilotEnvelopeError::Version(self.v));
         }
         if self.body.len() > MAX_PILOT_ENVELOPE_BYTES {
@@ -364,6 +386,9 @@ impl SignedPilotEnvelope {
             return Err(PilotEnvelopeError::MessageMismatch);
         }
         pe.validate()?;
+        if self.v != pe.wire_version() {
+            return Err(PilotEnvelopeError::Version(self.v));
+        }
         Ok(pe)
     }
 
@@ -537,7 +562,26 @@ mod tests {
             origin_thread_uid: Some("ab12-t1".into()),
             origin_title: Some("Fix the site".into()),
             work_folder: Some("/tmp/nova".into()),
+            work_repo: None,
         }
+    }
+
+    #[test]
+    fn checkout_binding_requires_a_runner_that_checks_the_repository() {
+        let (from, to) = (id(1), id(2));
+        let mut pe = sample_pilot(to.key());
+        let legacy = SignedPilotEnvelope::seal(&from, &pe).unwrap();
+        assert_eq!(legacy.v, 1);
+        pe.work_repo = Some("git.example.org/team/comet".into());
+        let mut signed = SignedPilotEnvelope::seal(&from, &pe).unwrap();
+        // Older runners refuse every version except 1 before deserializing the body.
+        assert_ne!(signed.v, 1);
+        assert_eq!(signed.verify_wire(&from.key(), "chat-1", "m-1"), Ok(pe));
+        signed.v = 1;
+        assert_eq!(
+            signed.verify_wire(&from.key(), "chat-1", "m-1"),
+            Err(PilotEnvelopeError::Version(1))
+        );
     }
 
     #[test]
@@ -592,6 +636,7 @@ mod tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: None,
+            work_repo: None,
             ..pe
         };
         let signed_m = SignedPilotEnvelope::seal(&mac, &machine).unwrap();
@@ -894,9 +939,19 @@ mod tests {
             },
             "effort",
         );
+        // A repository names what a folder is: never on its own.
+        assert_invalid(
+            PilotEnvelope {
+                work_folder: None,
+                work_repo: Some("github.com/acme/comet".into()),
+                ..base.clone()
+            },
+            "work_repo",
+        );
         assert_invalid(
             PilotEnvelope {
                 work_folder: Some("/tmp/\u{E0001}".into()),
+                work_repo: None,
                 ..base.clone()
             },
             "work_folder",

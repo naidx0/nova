@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import { execSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { ConnectMachine, UpdateOffer } from "../src/api";
@@ -326,6 +326,32 @@ test("Windows: the swap goes in when the app was started from its own folder, as
   assert.equal(existsSync(root + ".old"), false);
 });
 
+function swapComplete(root: string) {
+  // The install can move between an existence check and the read.
+  let version: string;
+  try {
+    version = readFileSync(join(root, "version.txt"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  return version === "new" && !existsSync(root + ".old");
+}
+
+test("the Windows swap poll waits through the rename and for cleanup, and reports other read errors", () => {
+  const w = realpathSync(world()), root = join(w, "Example");
+  put(root, ["version.txt"], "old");
+  assert.equal(swapComplete(root), false);
+  renameSync(root, root + ".old");
+  assert.equal(swapComplete(root), false);
+  put(root, ["version.txt"], "new");
+  assert.equal(swapComplete(root), false);
+  renameSync(root + ".old", join(w, "removed"));
+  assert.equal(swapComplete(root), true);
+  mkdirSync(join(w, "broken", "version.txt"), { recursive: true });
+  assert.throws(() => swapComplete(join(w, "broken")), { code: "EISDIR" });
+});
+
 test("Windows: the swap the app starts runs after the app has quit, and opens the new install", { skip: !onWindows && "PowerShell swap" }, async () => {
   const w = world(), root = join(w, "Example"), staged = join(w, "install");
   windowsInstall(root, "old");
@@ -338,7 +364,7 @@ test("Windows: the swap the app starts runs after the app has quit, and opens th
   ].join("\n")], { cwd: root, encoding: "utf8", windowsHide: true });
   assert.equal(app.status, 0, app.stderr);
   const until = Date.now() + 20000;
-  while (Date.now() < until && !(read(join(root, "version.txt")) === "new" && !existsSync(root + ".old")))
+  while (Date.now() < until && !swapComplete(root))
     await new Promise((r) => setTimeout(r, 200));
   assert.equal(read(join(root, "version.txt")), "new", "the swap ran once the app was gone");
   assert.equal(existsSync(root + ".old"), false);

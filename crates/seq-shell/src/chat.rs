@@ -21,6 +21,11 @@ use std::sync::{Arc, LazyLock};
 
 type C<T> = Result<T, ApiError>;
 
+/// Captured under the same store lock as the due prompt, before any route lookup.
+pub(crate) struct TimedResume {
+    pub(crate) reply_mark: Option<String>,
+}
+
 /// The most turns one Auto send runs, its own included (T56).
 pub const AUTO_TURNS: u32 = 5;
 /// The most turns [`Api::queue_send_unattended`] sends for a closed chat in one go.
@@ -821,10 +826,11 @@ impl Api {
                     None,
                     teammate.clone(),
                     quiet,
-                    false,
+                    None,
                     sent_for,
                     None,
                     &[],
+                    None,
                 )
                 .await;
             if let Err(why) = ran {
@@ -977,7 +983,7 @@ impl Api {
             let Ok(start) = self.runs.reserve_start(id) else {
                 continue;
             };
-            let (r, project, effort) = {
+            let (r, project, effort, resume) = {
                 let s = self.store.lock().unwrap();
                 let Some(r) = s.claim_due_turn(id, now)? else {
                     continue;
@@ -986,6 +992,11 @@ impl Api {
                     r,
                     s.thread(id)?.and_then(|t| t.project),
                     s.turn_next_get(id)?.effort,
+                    TimedResume {
+                        reply_mark: s
+                            .kv(&sequence_core::store::placed_run_key(id))?
+                            .filter(|v| v.starts_with(crate::peers::commands::REPLY_MARK)),
+                    },
                 )
             };
             let quiet: crate::Emit = Arc::new(|_| false);
@@ -1004,10 +1015,11 @@ impl Api {
                     None,
                     None,
                     quiet,
-                    true,
+                    Some(resume),
                     None,
                     None,
                     &r.mentions,
+                    None,
                 )
                 .await
                 .is_err()

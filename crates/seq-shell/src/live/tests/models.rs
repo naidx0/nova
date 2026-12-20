@@ -14,7 +14,7 @@ async fn delegate_accepts_a_discovered_model_the_picker_can_show() {
     next.id = "claude-next".into();
     next.name = "Next 1".into();
     next.label = None;
-    next.efforts = vec!["low".into()];
+    next.efforts = vec!["low".into(), "Deep-v2".into()];
     let mut cache = seq_providers::models::Cache::default();
     cache.providers.insert(
         "claude".into(),
@@ -56,6 +56,25 @@ async fn delegate_accepts_a_discovered_model_the_picker_can_show() {
     let done = h.await_task(&caller, &id, 30_000).await.unwrap();
     assert_eq!(done.status, TaskStatus::Done, "{done:?}");
     assert_eq!(done.model.as_deref(), Some("Next 1"));
+    // A later message must use the same discovered effort as creation.
+    let task = DelegateArgs {
+        effort: Some("Deep-v2".into()),
+        ..task
+    };
+    let id = h.delegate(&caller, &task).await.unwrap();
+    let done = h.await_task(&caller, &id, 30_000).await.unwrap();
+    assert_eq!(done.status, TaskStatus::Done, "{done:?}");
+    let thread = sequence_core::team::task_thread(&id).unwrap();
+    assert_eq!(
+        sequence_core::team::asked_of(&live.store.lock().unwrap(), thread)
+            .1
+            .as_deref(),
+        Some("Deep-v2")
+    );
+    let again = h.thread_message(&caller, thread, "continue").await.unwrap();
+    assert_eq!(sequence_core::team::task_thread(&again), Some(thread));
+    let done = h.await_task(&caller, &again, 30_000).await.unwrap();
+    assert_eq!(done.status, TaskStatus::Done, "{done:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -294,4 +313,122 @@ async fn codex_in_a_project_chat_can_write_files_in_the_project() {
         std::fs::read_to_string(dir.join("notes.md")).unwrap(),
         "# Notes\n"
     );
+}
+
+/// Every local door that starts a Pilot or a session with no model asked (`teammate_ask`, `agent_spawn`, a session
+/// start) reads the model list this computer's CLI reported: a saved effort the CLI advertises for a built-in model, and
+/// a Pilot or a Settings default on a model only the CLI lists, reach the launch as saved. Red before: the static
+/// registry dropped `Deep-v2` from the built-in model and refused or passed over the discovered one.
+#[tokio::test]
+async fn local_pilot_and_session_starts_keep_a_discovered_model_and_effort() {
+    let dir = scratch("spawn-discovered-effort");
+    let claude = sequence_core::providers::registry()
+        .provider("claude")
+        .unwrap();
+    let mut built_in = claude.models[0].clone();
+    built_in.efforts.push("Deep-v2".into());
+    let mut flow = claude.models[0].clone();
+    flow.id = "claude-flow-v2".into();
+    flow.name = "Flow 2".into();
+    flow.label = None;
+    flow.efforts = vec!["Deep-v2".into()];
+    flow.recommended = Some("Deep-v2".into());
+    let mut cache = seq_providers::models::Cache::default();
+    cache.providers.insert(
+        "claude".into(),
+        seq_providers::models::CacheEntry {
+            at_ms: 1,
+            version: None,
+            models: vec![built_in.clone(), flow],
+        },
+    );
+    cache
+        .save(&seq_providers::models::cache_path(&dir.join("data")))
+        .unwrap();
+    let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+    let live = &app.live;
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::new(),
+    });
+    api.live.set(live.clone()).ok();
+    live.api.set(Arc::downgrade(&api)).ok();
+    let chat = {
+        let s = live.store.lock().unwrap();
+        for (id, model) in [("ada", built_in.id.as_str()), ("bea", "claude-flow-v2")] {
+            let t: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": id, "name": id, "agent": "claude", "model": model, "effort": "Deep-v2"
+            }))
+            .unwrap();
+            s.put_teammate(&t).unwrap();
+        }
+        let v = json!({ "default_model": { "provider": "claude", "model": "claude-flow-v2" } });
+        s.app_settings_set(None, &v).unwrap();
+        s.create_thread("chat", "claude", None).unwrap()
+    };
+    let ran = |started: Value| -> (String, String) {
+        let tid = started["thread_id"].as_i64().unwrap();
+        let s = live.store.lock().unwrap();
+        let mark = (s.messages(tid, 0, 50).unwrap().into_iter())
+            .find(|m| m.kind == "model")
+            .unwrap_or_else(|| panic!("thread {tid} names no model"));
+        let v: Value = crate::json_from_str(&mark.body).unwrap();
+        (
+            v["model"].as_str().unwrap().into(),
+            v["effort"].as_str().unwrap_or("").into(),
+        )
+    };
+    let deep = |model: &str| (model.to_string(), "Deep-v2".to_string());
+    for (id, model) in [("ada", built_in.id.as_str()), ("bea", "claude-flow-v2")] {
+        let asked = api.teammate_ask(chat, id.into(), "look".into(), Mode::Auto);
+        assert_eq!(ran(asked.unwrap()), deep(model), "teammate_ask {id}");
+    }
+    let member = live.spawn_member(chat, "look", Some("bea"), Judge::Mode(Mode::Auto), 1);
+    assert_eq!(ran(member.unwrap()), deep("claude-flow-v2"), "agent_spawn");
+    let session = api.session_start(chat, "claude", "look", None, Mode::Auto);
+    assert_eq!(
+        ran(session.unwrap()),
+        deep("claude-flow-v2"),
+        "session start"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A thread's kept pick as each agent's run takes it: its own agent's offered mode as is; another agent's full auto as
+/// nothing (the new agent's own full auto); another agent's narrower mode, or a mode its own CLI no longer offers,
+/// refused; an ACP agent whose modes this process has not learned gets its pick, for its session to set or refuse.
+#[test]
+fn a_threads_pick_holds_only_for_its_own_agent() {
+    let s = sequence_core::Store::memory_db().unwrap();
+    let t = s.create_thread("Rail", "claude", None).unwrap();
+    let at = |p: &str, m: &str, agent: &str| {
+        s.set_thread_permission_mode(t, p, m).unwrap();
+        thread_mode(&s, t, agent)
+    };
+    assert_eq!(thread_mode(&s, t, "codex"), Ok(None), "no pick, no mode");
+    assert_eq!(at("claude", "plan", "claude"), Ok(Some("plan".into())));
+    assert_eq!(at("claude", "bypassPermissions", "codex"), Ok(None));
+    assert_eq!(at("codex", "full-access", "claude"), Ok(None));
+    for (p, m, agent) in [
+        ("claude", "plan", "codex"),
+        ("codex", "read-only", "claude"),
+        ("claude", "dontAsk", "claude"),
+        ("codex", "workspace-write", "codex"),
+        ("claude", "acceptEdits", "pi"),
+    ] {
+        let refused = at(p, m, agent).unwrap_err();
+        assert!(refused.contains(agent), "{p} {m} on {agent}: {refused}");
+    }
+    let acp = "fake-acp-thread-mode-test";
+    assert_eq!(
+        at(acp, "architect", acp),
+        Ok(Some("architect".into())),
+        "unlearned: the agent's session decides"
+    );
+    assert!(at(acp, "architect", "codex").is_err());
 }

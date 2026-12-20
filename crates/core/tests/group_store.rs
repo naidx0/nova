@@ -211,6 +211,7 @@ fn audit_pairs_approvals_with_decisions_newest_first() {
         t1,
         AgentEvent::Text {
             delta: "hello".into(),
+            phase: None,
         },
     );
     let a = s.audit(10).unwrap();

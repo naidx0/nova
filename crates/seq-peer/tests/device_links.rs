@@ -932,11 +932,13 @@ fn a_device_ask_carries_its_thread_and_the_folder_picked_there() {
         thread: Some("ab12-t1".into()),
         title: Some("Fix the site".into()),
         folder: Some("/home/me/site".into()),
+        repo: None,
     };
     let bad = DevicePlace {
         thread: Some("not an id!".into()),
         title: Some("two\nlines".into()),
         folder: Some("/home/me\n/site".into()),
+        repo: None,
     };
     let ask =
         |m: &mut Machine, to, id: &str, place: &DevicePlace| raw_ask(m, to, id, None, None, place);
@@ -982,6 +984,7 @@ fn a_remote_links_ask_is_never_placed() {
         thread: Some("ab12-t1".into()),
         title: Some("Fix the site".into()),
         folder: Some("/home/me/site".into()),
+        repo: None,
     };
     // The page links home as a computer, so it can send a place: home decides what it honours.
     assert!(raw_ask(

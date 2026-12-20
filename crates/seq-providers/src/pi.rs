@@ -62,6 +62,7 @@ fn usage(v: &Value) -> Option<AgentEvent> {
         reasoning_tokens: n("reasoning"),
         context_tokens: n("totalTokens"),
         context_window: n("contextWindow"),
+        calls: Default::default(),
         cost_micro_usd: u
             .get("cost")
             .and_then(Value::as_f64)
@@ -77,6 +78,7 @@ pub fn map_event(v: &Value) -> Vec<AgentEvent> {
             match d["type"].as_str().unwrap_or("") {
                 "text_delta" => vec![AgentEvent::Text {
                     delta: d["delta"].as_str().unwrap_or("").into(),
+                    phase: None,
                 }],
                 "thinking_delta" => vec![AgentEvent::Thinking {
                     text: d["delta"].as_str().unwrap_or("").into(),

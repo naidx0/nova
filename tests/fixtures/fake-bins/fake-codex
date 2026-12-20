@@ -9,6 +9,10 @@ FAKE_CODEX_START names a file that gets the thread/start params. FAKE_CODEX_POLI
 only under a writable sandbox (workspace-write, danger-full-access), as Codex does; without one it answers that the
 workspace is read-only (Codex's default for a folder it does not trust). "publish" calls the harness artifact and
 show tools on the MCP server thread/start configured (config "mcp_servers.seq"), with mcpToolCall items.
+Agent messages carry `phase` as the real app-server's do: "two messages" says a commentary message, then its
+final_answer; "report then check" narrates (commentary), reads, answers (partial_answer), runs a check, and ends
+(final_answer); "stream reply" declares none (null, a legacy model's); "phase when done" declares each message's phase
+only on its item/completed.
 FAKE_CODEX_PLAIN: every app-server turn is the echo and completes (after FAKE_EXEC_HOLD seconds), whatever its words say.
 `codex exec --json [prompt]` (prompt from stdin when absent): one turn as JSONL events, then exit, as the real CLI does.
 Rollouts: like the real CLI, every turn is logged under CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta with
@@ -177,17 +181,25 @@ for line in sys.stdin:
     if meth and meth == os.environ.get("FAKE_DIE_ON"):  # a CLI that cannot take this request: it says why on stderr, exits 1
         sys.stderr.write(f"Error: invalid {meth} params: unknown variant `danger-zone`, expected one of `read-only`, `workspace-write`, `danger-full-access`\n")
         sys.stderr.flush(); sys.exit(1)
-    if meth and meth == os.environ.get("FAKE_HOLD_ON"):  # a request answered only after FAKE_HOLD_S seconds (default 5)
-        import time; time.sleep(float(os.environ.get("FAKE_HOLD_S", "5")))
     if os.environ.get("FAKE_CODEX_HANDSHAKE"):  # every message the client sends, requests and notifications, in order
         with open(os.environ["FAKE_CODEX_HANDSHAKE"], "a", encoding="utf-8") as f: f.write(f"{meth}\n")
+    if meth and meth == os.environ.get("FAKE_HOLD_ON"):
+        import time
+        seconds = float(os.environ.get("FAKE_HOLD_S", "5"))
+        release = os.environ.get("FAKE_HOLD_UNTIL")
+        if release:
+            deadline = time.monotonic() + seconds
+            while not os.path.exists(release) and time.monotonic() < deadline: time.sleep(0.01)
+        else:
+            time.sleep(seconds)
     if meth == "initialize": out({"id": i, "result": {"userAgent": "fake-codex"}})
     elif meth == "model/list":
         if os.environ.get("FAKE_MODELS_FAIL"): out({"id": i, "error": {"code": -32000, "message": "not signed in"}}); continue
-        def mdl(id, name, desc, effs, default, hidden=False):
+        def mdl(id, name, desc, effs, default, hidden=False, tiers=()):
             return {"id": id, "model": id, "displayName": name, "description": desc, "hidden": hidden, "isDefault": id == "gpt-6.1-sol", "defaultReasoningEffort": default,
-                    "supportedReasoningEfforts": [{"reasoningEffort": e, "description": e} for e in effs], "inputModalities": ["text"]}
-        allm = [mdl("gpt-6.1-sol", "GPT-6.1-Sol", "Latest workhorse", ["low", "medium", "high", "xhigh", "max", "ultra"], "low"),
+                    "supportedReasoningEfforts": [{"reasoningEffort": e, "description": e} for e in effs], "inputModalities": ["text"],
+                    "serviceTiers": [{"id": t, "name": n, "description": n} for t, n in tiers]}
+        allm = [mdl("gpt-6.1-sol", "GPT-6.1-Sol", "Latest workhorse", ["low", "medium", "high", "xhigh", "max", "ultra"], "low", tiers=[("priority", "Fast")]),
                 mdl("gpt-6-luna", "GPT-6-Luna", "Fast and affordable", ["low", "medium", "high"], "medium"),
                 mdl("gpt-old", "GPT-Old", "Hidden", ["low"], "low", hidden=True)]
         if p.get("cursor") is None and os.environ.get("FAKE_MODELS_PAGES"):
@@ -514,17 +526,45 @@ for line in sys.stdin:
                 for d in parts: note("item/reasoning/summaryTextDelta", dict(ids, itemId="rs_1", summaryIndex=n, delta=d))
             note("item/completed", dict(ids, item=dict(rs, summary=["Reading the parser", "Planning the fix"])))
             note("item/completed", dict(ids, item={"type": "reasoning", "id": "rs_2", "summary": ["Checking the tests"], "content": []}))
-            msg = {"type": "agentMessage", "id": "msg_1", "text": ""}
+            msg = {"type": "agentMessage", "id": "msg_1", "text": "", "phase": None}  # a legacy model declares no phase
             note("item/started", dict(ids, item=msg))
             for d in [" The parser ", "is fixed."]: note("item/agentMessage/delta", dict(ids, itemId="msg_1", delta=d))
             note("item/completed", dict(ids, item=dict(msg, text=" The parser is fixed.")))
         if "two messages" in text:  # a commentary message, then the answer: two agent messages in one turn
             ids = {"threadId": p["threadId"], "turnId": turn}
-            for n, (mid, parts) in enumerate([("msg_a", ["Hi! I'm ready ", "to help with the project."]), ("msg_b", ["Hi! What would you ", "like me to work on?"])]):
-                msg = {"type": "agentMessage", "id": mid, "text": ""}
+            for n, (mid, phase, parts) in enumerate([("msg_a", "commentary", ["Hi! I'm ready ", "to help with the project."]),
+                                                     ("msg_b", "final_answer", ["Hi! What would you ", "like me to work on?"])]):
+                msg = {"type": "agentMessage", "id": mid, "text": "", "phase": phase}
                 note("item/started", dict(ids, item=msg))
                 for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
                 note("item/completed", dict(ids, item=dict(msg, text="".join(parts))))
+        if "report then check" in text:  # narration, a read, an answer Codex marks stable, the check it runs after, the end
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            def message(mid, phase, parts):
+                msg = {"type": "agentMessage", "id": mid, "text": "", "phase": phase}
+                note("item/started", dict(ids, item=msg))
+                for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
+                note("item/completed", dict(ids, item=dict(msg, text="".join(parts))))
+            def command(cid, line, said):
+                cmd = {"type": "commandExecution", "id": cid, "command": line, "cwd": start.get("cwd") or ".", "processId": None,
+                       "status": "inProgress", "commandActions": [], "aggregatedOutput": None, "exitCode": None, "durationMs": None}
+                note("item/started", dict(ids, item=cmd))
+                note("item/completed", dict(ids, item=dict(cmd, status="completed", aggregatedOutput=said, exitCode=0, durationMs=12)))
+            message("msg_c", "commentary", ["- Reading the parser\n", "- Then the tests"])
+            command("cmd_r", "sed -n 1,40p parser.rs", "fn parse() {}")
+            message("msg_p", "partial_answer", ["The parser is fixed: ", "the null check was missing."])
+            command("cmd_t", "cargo test", "test result: ok")
+            message("msg_f", "final_answer", ["Checks passed."])
+        if "phase when done" in text:  # each message's phase only on its item/completed, none on item/started
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            for mid, phase, parts in [("msg_n", "commentary", ["Looking at ", "the parser."]),
+                                      ("msg_d", "final_answer", ["It is ", "fixed."])]:
+                start = {"type": "agentMessage", "id": mid, "text": ""}
+                if mid == "msg_n" and "absent first" in text: phase = None
+                if "early first" in text and mid == "msg_n" or "early last" in text and mid == "msg_d": start["phase"] = phase
+                note("item/started", dict(ids, item=start))
+                for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
+                note("item/completed", dict(ids, item={"type": "agentMessage", "id": mid, "text": "".join(parts), "phase": phase}))
         if "marker split" in text:  # a reaction marker split across streamed chunks, then prose
             ids = {"threadId": p["threadId"], "turnId": turn}
             for d in ["[[re", "act:wor", "king]]I can see ", "the project folder."]: note("item/agentMessage/delta", dict(ids, itemId="msg_m", delta=d))
@@ -609,8 +649,9 @@ for line in sys.stdin:
         # A slow startup read answers only late in the turn: after its own fresher rateLimits/updated.
         if held_limits is not None: out({"id": held_limits, "result": {"rateLimits": rate_limits(15)}}); held_limits = None
         # "hold" as a word keeps the turn open; a handoff's own frame ("the folder holds their state now") does not.
-        # Replaying an earlier held turn in the history must not hold its follow-up too.
-        if not re.search(r"\bhold\b", text.rpartition("</history>")[2]):
+        # Replaying an earlier held turn in the history must not hold its follow-up too, and naming a held chat (its
+        # request quoted in the title prompt) answers at once: held, it kept its agent slot through the naming wait.
+        if "Name this chat in 2 to 6 words" in p["input"][0]["text"] or not re.search(r"\bhold\b", text.rpartition("</history>")[2]):
             note("turn/completed", {"turn": {"id": turn, "status": "completed"}})
     elif meth == "thread/compact/start":  # the app-server's own compaction runs as a turn with no input
         turn = f"turn_{threads}_compact"

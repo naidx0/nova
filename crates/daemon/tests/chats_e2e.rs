@@ -90,7 +90,7 @@ async fn turn(
                 let d = t.await.unwrap();
                 s.respond(&id, d).await.unwrap();
             }
-            AgentEvent::Text { delta } => text.push_str(&delta),
+            AgentEvent::Text { delta, .. } => text.push_str(&delta),
             AgentEvent::Done { .. } | AgentEvent::Error { .. } => break,
             _ => {}
         }

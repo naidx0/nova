@@ -177,11 +177,12 @@ const accounts = [
   },
 ];
 
-// Settings > Providers is a two-column grid of provider cards, each readable at a glance: whether it can run, its default
-// account and plan, its default model, its CLI version. Pressing a card opens its detail across both columns, right
-// under that card's row; the narrow list on the left with one provider on the right was too cramped to scan.
-const cards = (html: string) => [...html.matchAll(/<button type="button" class="providerCard"[^>]*>/g)].map((m) => m[0]);
-const grid = (html: string) =>
+// These fixtures have added all three providers. A catalog entry on its own no longer makes a row.
+const added = providers.map(p => p.id);
+
+// The summary keeps account identities and setup details private until the row is opened.
+const rows = (html: string) => [...html.matchAll(/<button type="button" class="providerCard"[^>]*>/g)].map((m) => m[0]);
+const order = (html: string) =>
   [...html.matchAll(/class="providerCard"[^>]*data-provider="([^"]+)"|class="providerPanel"[^>]*data-provider="([^"]+)"/g)].map(
     (m) => (m[1] ? m[1] : "panel:" + m[2]),
   );
@@ -192,9 +193,28 @@ const withEfforts = [
   { ...providers[2], models: [model("kiro-1", "Kiro 1")] },
 ];
 
-test("Settings > Providers draws every provider as a card in a two-column grid, none open at first", () => {
+test("only local choices reach rows and pickers, even with a retained CLI account and a refreshed catalog", () => {
+  const machines = [{ this: true, providers: withEfforts }];
+  const check = (configured: string[], extra: string[], hidden: string[], ids: string[]) => {
+    const catalog = { providers: withEfforts, configured, accounts, defaults: { default: null, efforts: {} } };
+    const local = api.localProviders(catalog, { ...api.initial, added: extra, hidden });
+    assert.deepEqual(api.visibleProviders(local, hidden, "claude").map(p => p.id), ids);
+    assert.deepEqual(roster.pilotProviders(local, machines, hidden).map(p => p.id), ids);
+    const props = { providers: withEfforts, added: [...configured, ...extra], hidden, accounts, refresh() {} };
+    const html = renderToStaticMarkup(<pages.ProviderSettings {...props} />);
+    assert.deepEqual(order(html), ids);
+    assert.match(html, ids.includes("claude") ? /2 signed in/ : /0 signed in/);
+    return renderToStaticMarkup(<pages.ProviderSettings {...props} startAdding />);
+  };
+  assert.match(check([], [], [], []), /aria-label="Add Claude Code"/);
+  check(["codex"], ["claude"], [], ["claude", "codex"]);
+  assert.match(check(["codex"], ["claude"], ["removed:claude"], ["codex"]), /aria-label="Restore Claude Code"/);
+  check([], [], [], []);
+});
+
+test("Settings > Providers starts with compact rows and keeps account and model details behind disclosure", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings
+    <pages.ProviderSettings added={added}
       providers={withEfforts}
       accounts={accounts}
       refresh={() => {}}
@@ -203,22 +223,22 @@ test("Settings > Providers draws every provider as a card in a two-column grid, 
       defaults={{ default: { provider: "claude", model: "fable", effort: "high" }, efforts: {} }}
     />,
   );
-  assert.match(html, /class="providerGrid"/);
-  assert.deepEqual(grid(html), ["claude", "codex", "kiro"], "one card per provider, in order, and no detail yet");
-  for (const card of cards(html)) assert.match(card, /aria-expanded="false"/, "every card starts closed");
+  assert.match(html, /class="group providerList"/);
+  assert.deepEqual(order(html), ["claude", "codex", "kiro"], "one row per provider, in order, and no detail yet");
+  for (const row of rows(html)) assert.match(row, /aria-expanded="false"/, "every row starts closed");
   const [claude, codex] = html.split(/<button type="button" class="providerCard"/).slice(1);
   assert.match(claude, /data-logo="claude"/);
   assert.match(claude, />Claude Code</);
   assert.match(claude, /data-state="ready"/, "Claude has an account that can run");
-  assert.match(claude, />Work</, "the default account leads");
-  assert.match(claude, new RegExp(">" + accounts[0].accounts[0].plan + "<"), "with its plan");
-  assert.match(claude, /ana@example\.com/);
-  assert.match(claude, /2 accounts/);
-  assert.match(claude, />Fable 5\.2<[^]*>High</, "the default model and its effort");
+  assert.match(claude, />Signed in</);
+  assert.match(claude, />2 accounts</);
+  assert.doesNotMatch(html, /Work|Home|ana@example|Fable|>High<|\d+ models?|Version/);
+  const plan = accounts[0].accounts[0].plan;
+  assert.ok(plan && !html.includes(plan), "the plan stays in the detail");
   assert.match(codex, /data-state="none"/, "Codex has no account");
   assert.match(codex, />No account</);
-  assert.match(codex, />Hidden</, "the card says which provider the model picker leaves out");
-  assert.match(codex, />1 model</, "a provider without the default says how many models it has");
+  assert.match(codex, />Hidden</, "the row says which provider the model picker leaves out");
+  assert.match(codex, /aria-label="Hide Codex from list"/);
   assert.doesNotMatch(html, /\u00b7/, "no middle dots");
   // The header's actions are the same small squarish button as "Add account", not a full-width primary block.
   // Changed expectation: that button was a round pill; the page's actions are one squarish family now.
@@ -236,7 +256,7 @@ test("Remove from list survives a reload in Settings and both model pickers, the
   const original = ["claude/fable"];
   const load = () => JSON.parse(localStorage.getItem("appearance") || "{}").hidden || original;
   const check = (ids: string[]) => {
-    assert.deepEqual(grid(host.innerHTML), ids);
+    assert.deepEqual(order(host.innerHTML), ids);
     assert.deepEqual(api.visibleProviders(withEfforts, load(), "kiro").map(p => p.id), ids);
     assert.deepEqual(roster.pilotProviders(withEfforts, machines, load()).map(p => p.id), ids);
   };
@@ -253,7 +273,7 @@ test("Remove from list survives a reload in Settings and both model pickers, the
   const root = createRoot(host);
   function Settings({ catalog = withEfforts }) {
     const [hidden, set] = React.useState<string[]>(load);
-    return <pages.ProviderSettings providers={catalog} accounts={accounts} refresh={() => {}} hidden={hidden}
+    return <pages.ProviderSettings added={added} providers={catalog} accounts={accounts} refresh={() => {}} hidden={hidden}
       hide={(hidden) => {
         localStorage.setItem("appearance", JSON.stringify({ hidden }));
         set(hidden);
@@ -262,6 +282,15 @@ test("Remove from list survives a reload in Settings and both model pickers, the
   try {
     await React.act(async () => root.render(<Settings />));
     check(["claude", "codex", "kiro"]);
+    const row = (id: string) => host.querySelector<HTMLButtonElement>(`button[data-provider="${id}"]`)!;
+    await React.act(async () => row("claude").click());
+    assert.equal(row("claude").getAttribute("aria-expanded"), "true");
+    await React.act(async () => row("kiro").click());
+    assert.equal(row("claude").getAttribute("aria-expanded"), "false");
+    assert.equal(host.querySelector(".providerPanel")?.getAttribute("data-provider"), "kiro");
+    await click("Close Kiro");
+    assert.ok(document.activeElement === row("kiro"), "Close returns focus to the disclosure");
+    await React.act(async () => row("kiro").click());
     await click("Hide Kiro from list");
     check(["claude", "codex"]);
     await React.act(async () => root.render(<Settings key="reload" />));
@@ -273,10 +302,10 @@ test("Remove from list survives a reload in Settings and both model pickers, the
     await click("Hide Claude Code from list");
     // An account can outlive the CLI that supplied its models.
     await React.act(async () => root.render(<Settings key="account-only" catalog={[]} />));
-    assert.deepEqual(grid(host.innerHTML), []);
+    assert.deepEqual(order(host.innerHTML), []);
     await click("Add provider");
     await click("Restore " + api.label("claude"));
-    assert.deepEqual(grid(host.innerHTML), ["claude"]);
+    assert.deepEqual(order(host.innerHTML), ["claude"]);
     assert.match(host.textContent!, /2 accounts/);
     assert.deepEqual(load(), original);
   } finally {
@@ -288,56 +317,53 @@ test("Remove from list survives a reload in Settings and both model pickers, the
   }
 });
 
-test("a provider card's footer gives its CLI version and says when an update waits", () => {
+test("a row flags a waiting update and leaves versions in the detail", () => {
   const props = { id: "claude", name: "Claude Code", accounts: [], hidden: false, open: false, toggle: () => {} };
   const fresh = renderToStaticMarkup(
     <pages.ProviderCard {...props} cli={{ name: "claude", version: "2.1.0", latest: "2.1.0", available: false, auto: true, can_update: true }} />,
   );
-  assert.match(fresh, />Version 2\.1\.0</);
+  assert.doesNotMatch(fresh, /Version|2\.1\.0/);
   assert.doesNotMatch(fresh, /Update available/);
   const behind = renderToStaticMarkup(
     <pages.ProviderCard {...props} cli={{ name: "claude", version: "2.1.0", latest: "2.2.0", available: true, auto: false, can_update: true }} />,
   );
   assert.match(behind, />Update available</);
-  assert.match(behind, /class="providerChevron"/, "a chevron says the card opens");
+  assert.match(behind, /class="providerChevron"/, "a chevron says the row opens");
   const opened = renderToStaticMarkup(<pages.ProviderCard {...props} open />);
   assert.match(opened, /aria-expanded="true" aria-controls="provider-panel"/);
 });
 
-test("the open provider's detail spans the grid right under its card's row", () => {
+test("the open provider's detail immediately follows its own row", () => {
   const html = (open: string) =>
-    renderToStaticMarkup(<pages.ProviderSettings providers={withEfforts} accounts={accounts} refresh={() => {}} startOpen={open} />);
-  assert.deepEqual(grid(html("claude")), ["claude", "codex", "panel:claude", "kiro"], "first row: under Claude and Codex");
-  assert.deepEqual(grid(html("codex")), ["claude", "codex", "panel:codex", "kiro"], "the same row for its neighbour");
-  assert.deepEqual(grid(html("kiro")), ["claude", "codex", "kiro", "panel:kiro"], "second row: under Kiro");
+    renderToStaticMarkup(<pages.ProviderSettings added={added} providers={withEfforts} accounts={accounts} refresh={() => {}} startOpen={open} />);
+  assert.deepEqual(order(html("claude")), ["claude", "panel:claude", "codex", "kiro"], "under Claude");
+  assert.deepEqual(order(html("codex")), ["claude", "codex", "panel:codex", "kiro"], "under Codex");
+  assert.deepEqual(order(html("kiro")), ["claude", "codex", "kiro", "panel:kiro"], "under Kiro");
+  assert.deepEqual(order(html("missing")), added, "an id no longer listed opens nothing");
   const [before, panel] = html("codex").split('class="providerPanel"');
-  assert.match(before, /aria-expanded="true" aria-controls="provider-panel"[^>]*data-provider="codex"/, "the open card says so");
-  assert.equal(before.match(/aria-expanded="true"/g)?.length, 1, "only one card is open");
+  assert.match(before, /aria-expanded="true" aria-controls="provider-panel"[^>]*data-provider="codex"/, "the open row says so");
+  assert.equal(before.match(/aria-expanded="true"/g)?.length, 1, "only one row is open");
   assert.match(panel, /^ id="provider-panel"/);
   assert.match(panel, /aria-label="Close Codex"/, "the detail can be closed from inside it too");
 });
 
-test("pressing a card opens it, another card switches, and pressing it again closes it", () => {
+test("pressing a row opens it, another row switches, and pressing it again closes it", () => {
   assert.equal(pages.toggleProvider("", "claude"), "claude");
   assert.equal(pages.toggleProvider("claude", "codex"), "codex");
   assert.equal(pages.toggleProvider("codex", "codex"), "");
-  const ids = ["a", "b", "c", "d", "e"];
-  assert.deepEqual(pages.providerGrid(ids, ""), ids, "nothing open, nothing inserted");
-  assert.deepEqual(pages.providerGrid(ids, "c"), ["a", "b", "c", "d", { panel: "c" }, "e"]);
-  assert.deepEqual(pages.providerGrid(ids, "e"), ["a", "b", "c", "d", "e", { panel: "e" }], "a lone last card");
-  assert.deepEqual(pages.providerGrid(ids, "z"), ids, "an id no longer listed opens nothing");
 });
 
 test("an open provider's detail keeps its CLI, accounts and models", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} hidden={["codex"]} hide={() => {}} startOpen="claude" />,
+    <pages.ProviderSettings added={added} providers={providers} accounts={accounts} refresh={() => {}} hidden={["codex"]} hide={() => {}} startOpen="claude" />,
   );
-  const detail = html.split('class="providerPanel"')[1];
+  const detail = html.split('class="providerPanel"')[1].split('class="providerCard"')[0];
   assert.ok(detail, "Claude's detail is open");
   assert.doesNotMatch(detail, /data-logo="codex"/, "only the open provider's detail is drawn");
   assert.match(detail, /role="switch" class="[^"]*" aria-label="Show Claude Code in the model picker" aria-checked="true"/);
   // Accounts: this provider's only, which is the default, its plan, and what can be done with each.
   assert.match(detail, /Accounts on this computer/);
+  assert.match(detail, />Work<[^]*>Default<[^]*ana@example\.com/);
   assert.match(detail, /aria-label="Refresh Work"/, "each account refreshes on its own");
   assert.match(detail, /aria-label="Refresh Home"/);
   assert.match(detail, /aria-label="Rename Home"/);
@@ -365,9 +391,9 @@ const rule = (selector: string) => {
 };
 test("a provider's detail gives every action the same squarish button, and Remove is labelled and red", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} startOpen="claude" />,
+    <pages.ProviderSettings added={added} providers={providers} accounts={accounts} refresh={() => {}} startOpen="claude" />,
   );
-  const detail = html.split('class="providerPanel"')[1];
+  const detail = html.split('class="providerPanel"')[1].split('class="providerCard"')[0];
   assert.doesNotMatch(detail, /class="pill/, "no round pill left in the detail");
   for (const who of ["Work", "Home"]) {
     assert.match(detail, new RegExp('<button class="sq row icon" title="Refresh sign-in, plan and limits" aria-label="Refresh ' + who + '"'));
@@ -380,7 +406,7 @@ test("a provider's detail gives every action the same squarish button, and Remov
   assert.match(detail, /<button class="sq row danger"><svg[^]*?<\/svg>Remove Claude Code<\/button>/);
   assert.match(detail, /<button type="button" class="sq ghost" title="Close" aria-label="Close Claude Code">/);
   // A provider with no account has nothing to remove.
-  const empty = renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} startOpen="codex" />);
+  const empty = renderToStaticMarkup(<pages.ProviderSettings added={added} providers={providers} accounts={accounts} refresh={() => {}} startOpen="codex" />);
   assert.doesNotMatch(empty.split('class="providerPanel"')[1], /Remove/);
   // Each confirmation keeps the same family: Cancel washed, Remove solid red, and Save on a rename solid.
   const src = text("src/pages.tsx");
@@ -404,29 +430,36 @@ test("a provider's detail gives every action the same squarish button, and Remov
   assert.match(rule("button.sq.solid.danger"), /background: var\(--del-text\);[^]*color: var\(--bg\);/);
 });
 
-test("a provider card's account count follows its accounts as they are removed", () => {
+test("a provider row's account count follows its accounts as they are removed", () => {
   const props = { id: "claude", name: "Claude Code", hidden: false, open: false, toggle: () => {} };
   const [work, home] = accounts[0].accounts;
   assert.match(renderToStaticMarkup(<pages.ProviderCard {...props} accounts={[work, home]} />), />2 accounts</);
   const one = renderToStaticMarkup(<pages.ProviderCard {...props} accounts={[home]} />);
   assert.doesNotMatch(one, /\d+ accounts?</, "no count left over once one account remains");
-  assert.match(one, />Home</);
+  assert.match(one, />Signed in</);
+  assert.doesNotMatch(one, />Home</);
+  const expired = renderToStaticMarkup(<pages.ProviderCard {...props} accounts={[{ ...home, sign_in: "expired" }]} />);
+  assert.match(expired, />Needs sign-in</);
   const none = renderToStaticMarkup(<pages.ProviderCard {...props} accounts={[]} />);
   assert.doesNotMatch(none, /\d+ accounts?</);
   assert.match(none, />No account</);
   assert.match(none, /data-state="none"/);
-  // A custom provider is listed by its accounts alone: with its last one removed, its card goes. The engine groups
+  // A custom provider is listed by its accounts alone: with its last one removed, its row goes. The engine groups
   // accounts from their rows (crates/core/src/accounts.rs by_provider), so a provider with none sends no group at all.
   const lab = [{ provider: "custom:lab", accounts: [{ id: "acc_lab", provider: "custom:lab", name: "Lab", sign_in: "signed_in", connected_as: "api_key" }] }];
-  const listed = (groups: any[]) => grid(renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={groups} refresh={() => {}} />));
+  // Only the providers with models are selected in this fixture, plus the account-only custom provider.
+  const listed = (groups: any[]) => {
+    const ids = [...providers.filter(p => p.models.length).map(p => p.id), ...groups.map(g => g.provider)];
+    return order(renderToStaticMarkup(<pages.ProviderSettings added={ids} providers={providers} accounts={groups} refresh={() => {}} />));
+  };
   assert.deepEqual(listed(lab), ["claude", "codex", "custom:lab"]);
   assert.deepEqual(listed([]), ["claude", "codex"]);
 });
 
 test("a provider's detail names its default model and a hidden model is switched off", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings
-      providers={providers}
+    <pages.ProviderSettings added={added}
+      providers={withEfforts}
       accounts={accounts}
       refresh={() => {}}
       hidden={["claude/claude-fable-5-1"]}
@@ -436,7 +469,7 @@ test("a provider's detail names its default model and a hidden model is switched
     />,
   );
   assert.match(html, /aria-label="Model and effort"/, "the default model and effort can be changed here");
-  assert.match(html, />Fable 5\.2</);
+  assert.match(html, />Fable 5\.2<[^]*>High</);
   assert.match(html, /aria-label="Show Fable 5\.1 in the model picker" aria-checked="false"/);
   assert.match(html, /aria-label="Show Fable 5\.2 in the model picker" aria-checked="true"/);
 });
@@ -450,9 +483,22 @@ test("a hidden model leaves the model picker, unless the thread already runs on 
 });
 
 test("choosing a provider to add lists each with its logo", () => {
-  const html = renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={[]} refresh={() => {}} startAdding />);
+  const html = renderToStaticMarkup(<pages.ProviderSettings added={added} providers={providers} accounts={[]} refresh={() => {}} startAdding />);
   assert.match(html, /Choose a provider/);
   for (const id of ["claude", "codex", "kiro"]) assert.match(html, new RegExp('data-logo="' + id + '"'));
+});
+
+test("configure explains each shipped provider with its program and actual model availability", () => {
+  const registry = JSON.parse(text("../crates/core/src/providers.json"));
+  for (const provider of registry.providers) {
+    const html = renderToStaticMarkup(<pages.ProviderSetup provider={provider} name="" rename={() => {}}
+      busy="" back={() => {}} cancel={() => {}} check={() => {}} connect={() => {}} />);
+    assert.ok(html.includes(provider.plan), provider.id);
+    assert.ok(html.includes("<code>" + provider.bin[0] + "</code>"), provider.id);
+    assert.doesNotMatch(html, /Applications\//);
+    if (provider.models.length) assert.ok(html.includes(provider.models[0].label || provider.models[0].name), provider.id);
+    else assert.match(html, /after you connect/);
+  }
 });
 
 test("the configure step names the account, says whether the CLI is ready, and can sign in, go back or cancel", () => {

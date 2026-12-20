@@ -1,9 +1,57 @@
 // The shared model picker and the single-provider default menu load after the first paint.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { effortLabel, modelLabels, olderModels, samePick, type Data, type Model, type Prefs, type Provider } from "./api";
 import { ArrowLeft, Check, ChevronRight, Lightning, ModeGlyph, Reset, Star } from "./icons";
-import { Item, Menu, type Mode, type Point } from "./menu";
+import { Item, Menu, type Mode, type Modes, type Point } from "./menu";
 import { effortName, modelChoice, modelLabel, rank, SEARCH_FROM, useScore } from "./roster";
+// A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
+// the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
+export function ModeSlots({ access, current, pick, step }: {
+  access: Modes;
+  current: Mode;
+  pick: (id: string) => void;
+  step: (id: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("[aria-checked=true]")?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="modeSlots"
+      role="radiogroup"
+      aria-label="Permissions"
+      onKeyDown={(e) => {
+        if (e.key !== "Tab" || !e.shiftKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        step(access.modes[(access.modes.findIndex((m) => m.id === current.id) + 1) % access.modes.length].id);
+      }}
+    >
+      {access.modes.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className="item"
+          role="radio"
+          data-kind={m.kind}
+          aria-checked={m.id === current.id}
+          data-current={m.id === current.id || undefined}
+          title={m.detail}
+          onClick={() => pick(m.id)}
+        >
+          <ModeGlyph kind={m.kind} />
+          <span className="itemText">
+            <span className="truncate">{m.label}</span>
+            <small className="truncate">{m.detail}</small>
+          </span>
+          {m.id === current.id && <Check className="itemCheck" />}
+        </button>
+      ))}
+    </div>
+  );
+}
 // The effort picker's head: effort's bolt with the permission mode in force beside it as one glyph, the level over
 // the model's name (which opens the full list), and Reset to the recommended level. The glyph opens the provider's
 // own modes in the picker's body.
@@ -51,15 +99,49 @@ export function PickHead({ level, model, mode, modes, showModes, list, reset, tr
     </div>
   );
 }
-// The composer and Pilot editor share the picker. Only the composer changes account defaults.
+// The speeds a model's CLI advertises, after Default (the CLI's own speed), each with what it does and costs.
+export function Speeds({ speeds, value, pick }: {
+  speeds: NonNullable<Model["speeds"]>;
+  value: string;
+  pick: (id: string) => void;
+}) {
+  const rows = [{ id: "", name: "Default", desc: "The CLI's own speed" }, ...speeds];
+  return (
+    <>
+      <h4>Speed</h4>
+      <div className="speedSlots" role="radiogroup" aria-label="Speed">
+        {rows.map((s) => (
+          <button
+            key={s.id || "default"}
+            type="button"
+            className="item"
+            role="radio"
+            aria-checked={s.id === value}
+            data-current={s.id === value || undefined}
+            onClick={() => s.id !== value && pick(s.id)}
+          >
+            <span className="itemText">
+              <span className="truncate">{s.name}</span>
+              {s.desc && <small className="truncate">{s.desc}</small>}
+            </span>
+            {s.id === value && <Check className="itemCheck" />}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+// The composer and Pilot editor share the picker. Only the composer changes account defaults and picks a speed.
 export function ModelPicker({
   provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
-  mode, moding = false, showModes = () => {}, modeTrigger, children,
+  mode, moding = false, showModes = () => {}, modeTrigger, children, speed = "", pickSpeed,
 }: {
   provider?: Provider;
   providers: Provider[];
   model?: Model;
   effort: string;
+  speed?: string;
+  pickSpeed?: (id: string) => void;
   selectModel: (p: Provider, m: Model, effort?: string) => void;
   close: () => void;
   at?: Point;
@@ -154,7 +236,7 @@ export function ModelPicker({
         ) : (
           <>
             <PickHead
-              level={effort ? effortLabel(effort, model.efforts) : "Model"}
+              level={effort ? effortLabel(effort) : "Model"}
               model={(model.label || model.name || model.id).replace(/ \(default\)$/i, "")}
               mode={mode}
               modes={moding}
@@ -167,6 +249,9 @@ export function ModelPicker({
             />
             {children ? children : (model?.efforts.length ?? 0) > 1 && (
               <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
+            )}
+            {!children && pickSpeed && !!model.speeds?.length && (
+              <Speeds speeds={model.speeds} value={speed} pick={pickSpeed} />
             )}
           </>
         )}
@@ -307,7 +392,7 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
           type="button"
           role="radio"
           aria-checked={l === value}
-          aria-label={effortLabel(l, levels)}
+          aria-label={effortLabel(l)}
           tabIndex={l === value ? 0 : -1}
           data-on={i <= near || undefined}
         />

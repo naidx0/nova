@@ -160,6 +160,7 @@ pub fn thread(s: &Store, turns: usize) -> i64 {
         .unwrap();
         ev(AgentEvent::Text {
             delta: format!("I'll start by reading {file} to see how the {thing} works today."),
+            phase: None,
         });
         let read = format!("r{i}");
         ev(step(
@@ -180,8 +181,7 @@ pub fn thread(s: &Store, turns: usize) -> i64 {
         ));
         for k in 0..8 {
             ev(AgentEvent::Text {
-                delta: format!(" The {thing} walks its inputs in order {k} and returns early when a value is missing, which is where the empty case goes wrong; the caller then reads a default that hides the failure."),
-            });
+                delta: format!(" The {thing} walks its inputs in order {k} and returns early when a value is missing, which is where the empty case goes wrong; the caller then reads a default that hides the failure."), phase: None });
         }
         let edit = format!("e{i}");
         ev(step(
@@ -241,6 +241,7 @@ pub fn thread(s: &Store, turns: usize) -> i64 {
         };
         ev(AgentEvent::Text {
             delta: format!("\n\n{answer}"),
+            phase: None,
         });
         ev(AgentEvent::Done { summary: answer });
     }

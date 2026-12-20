@@ -192,6 +192,10 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
   -0.03em at 22 px, -0.04em at 26 px. Geist Mono is never tightened; uppercase mono opens to +0.06em.
 - Numbers that change or line up in columns use `font-variant-numeric: tabular-nums` (the body sets it).
 - Both fonts ship with the app and load with `font-display: block`, so text never flashes in a fallback face.
+- **Tables in a reply** read as rows: a hairline between rows, a stronger one under a 500 weight header, text from
+  the column's edge, wrapping between words. Two or more short tables under headings of one level, one after another,
+  share a row in pairs while the reply gives each its reading width, and stack when it is narrower. Prose, a lone table and a
+  table of 5 or more columns, more than 12 rows or long text keep the column.
 - **No middle dots (U+00B7)** in code, docs, CSS or copy. Separate with a gap; use `/` for a path.
   `crates/seq-guards/tests/no_middle_dot.rs` enforces it.
 
@@ -207,6 +211,10 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | A model's name | `.waitingOn .model` | `font: var(--f12) var(--mono)` |
 | Inline code | `code` | `background: var(--s1)`, `border-radius: 5px` |
 | Inline code in a reply | `article :not(pre) > code` | `font-size: 0.86em`, `box-shadow: inset 0 0 0 1px var(--line)` |
+| A table in a reply | `article table` | `max-width: 100%`, `overflow: auto`, `font-size: var(--f14)`, `line-height: 1.5` |
+| Its rows: hairlines, no grid | `article td` | `border-bottom: var(--hairline) solid var(--line)`, `vertical-align: top`, `overflow-wrap: break-word` |
+| Its header | `article th` | `font-weight: 500`, `color: var(--t2)`, `border-bottom-color: var(--line2)` |
+| Short tables under sibling headings | `article .mdTables` | `display: grid`, `grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--tables-min), 50% - var(--space-16))), 1fr))` |
 
 ## Colour
 
@@ -218,30 +226,31 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
   or from a step this page names. Change a token in `:root` and its dark twin together, then `tokens.json`.
 - **No fixed layout inline.** A `style` prop carries only what is computed at render: a width, an offset, a custom
   property the CSS reads. A fixed grid, alignment or overflow is a class in `theme.css`.
-- **Light and dark parity.** Every colour token has a dark value. The one exception is the avatar tile's three
-  tokens, a fixed dark tile in both themes. `scripts/brand-v2.test.mjs` checks it.
+- **Light and dark parity.** Every colour token has a dark value. The avatar tile keeps its fixed Purple
+  or Black palette in both themes. `scripts/brand-v2.test.mjs` checks it.
 
 ### Neutral surfaces
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#ffffff` | `#141414` | the window and the chat canvas |
-| `--bg2` | `#f7f7f7` | `#0e0e0e` | the sidebar and recessed ground |
-| `--s1` | `#f3f3f3` | `#1f1f1f` | the first raised step: flat cards, inputs |
-| `--s2` | `#eaeaea` | `#262626` | the second step: hover on a card, pressed, nested |
-| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill, the track of a usage bar |
-| `--card18` | `#f9f9f9` | `#1a1a1a` | list groups |
-| `--pop` | `#ffffff` | `#141414` | menus, popovers and, at 52%, glass sheets |
-| `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.07)` | hairlines |
-| `--line2` | `rgba(0, 0, 0, 0.13)` | `rgba(255, 255, 255, 0.13)` | stronger hairlines, outlines at rest |
+| `--bg` | `#ffffff` | `#101010` | the window and the chat canvas |
+| `--bg2` | `#f7f7f7` | `#0a0a0a` | the sidebar and recessed ground |
+| `--s1` | `#f3f3f3` | `#1a1a1a` | the first raised step: flat cards, inputs |
+| `--s2` | `#eaeaea` | `#222222` | the second step: hover on a card, pressed, nested |
+| `--s3` | `#dfdfdf` | `#2c2c2c` | the third step: strongest fill, the track of a usage bar |
+| `--card18` | `#f9f9f9` | `#151515` | list groups |
+| `--pop` | `#ffffff` | `#101010` | menus, popovers and, at 52%, glass sheets |
+| `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.08)` | hairlines |
+| `--line2` | `rgba(0, 0, 0, 0.13)` | `rgba(255, 255, 255, 0.14)` | stronger hairlines, outlines at rest |
 | `--t1` | `#141414` | `#f5f5f5` | primary text, active titles, the primary action's fill |
-| `--t2` | `#525252` | `#b0b0b0` | secondary text, idle titles |
-| `--t3` | `#6e6e6e` | `#878787` | tertiary text, metadata |
-| `--quiet` | `#5c5c5c` | `#a8a8a8` | muted meta (`.muted`), disabled text |
-| `--hov`, `--sel` | `#f3f3f3`, `#ececec` | `#1b1b1b`, `#242424` | hover and selected rows |
+| `--t2` | `#474747` | `#bdbdbd` | secondary text, idle titles |
+| `--t3` | `#5e5e5e` | `#999999` | tertiary text, metadata |
+| `--quiet` | `#575757` | `#adadad` | muted meta (`.muted`), disabled text |
+| `--hov`, `--sel` | `#f3f3f3`, `#ececec` | `#161616`, `#1f1f1f` | hover and selected rows |
 
 Never pure black. Surfaces step by tone; a drop shadow (`--shadow`, `--pop-shadow`) is only for what floats above the
-window: menus, popovers, sheets.
+window: menus, popovers, sheets. `--t2`, `--t3` and `--quiet` read at 5:1 or better on every surface and row state in
+both themes (`scripts/brand-v2.test.mjs`).
 
 ### Violet: the one accent
 
@@ -333,10 +342,10 @@ Never recolour it with an accent, stretch it or add effects.
   clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop. The band
   peaks at `--t1` and ebbs only halfway to `--t2` (an even mix of the two, set on `.shimmer`), so the running words read at 12:1 or more in light and
   dark, never fainter than the settled lines above them.
-- **A live run stays open.** While a turn runs, every step and every word the agent says between steps stays in view,
-  in order, reads in a row grouped as one line, with the line happening now under them; words streaming after the last
-  step stand as the reply under the run, and the line under them keeps the clock. When the turn ends the run folds to
-  one "Worked for" line that opens to all of it, and the last words show once, as the reply.
+- **A live run stays open.** Narration has the same size and contrast as the reply. Consecutive reads and
+  completed commands form separate groups that open to their steps. A running command stays on its own line.
+  When the turn ends, one "Worked for" line opens the steps and short progress notes in order. Reports, previews,
+  cards and the final reply stay visible in their original places, even when more checks follow.
 - **Live glyphs** are 14 px dot-matrix reels stepped by a composited transform (`desktop/src/motion.ts`), one per
   meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
   Nothing else spins.
@@ -457,6 +466,8 @@ keeps the brand.
   colour marks the provider everywhere its usage shows.
 - Daily tokens are solid columns, one per day on one scale, a segment per model; the past 24 hours is one bar split by
   model.
+- On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
+  each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
 - Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
@@ -511,7 +522,7 @@ keeps the brand.
 | What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |
 | The even-pace tick | `.quotaPace` | `width: 2px`, `background: var(--t1)` |
 | The rail's meter | `.rail .railBar` | `width: 28px`, `height: 4px`, `border-radius: var(--pill)`, `background: var(--s3)` |
-| The foot gauge's line | `.gaugeFill` | `width: var(--fill)`, `height: 1px`, `opacity: 0.48` |
+| The foot gauge's line | `.gaugeFill` | `width: var(--fill)`, `height: 1px`, `bottom: 1px` |
 | The foot gauge's pace mark | `.gaugePace` | `border-left: 1px dotted var(--t3)` |
 | Claude's colour | `.quotaBar[data-provider="claude"]` | `--quota: var(--u0)` |
 | Codex's colour | `.quotaBar[data-provider="codex"]` | `--quota: var(--add-text)` |

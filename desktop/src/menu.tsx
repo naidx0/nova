@@ -236,6 +236,11 @@ export function currentMode(
   return of(pick) || of(access.default) || access.modes[0];
 }
 
+export function modeForSend(mode: Mode | undefined, kept: string | undefined) {
+  // Until discovery finishes, let the engine validate the saved pick. A displayed fallback isn't a pick.
+  return mode && mode.id !== kept ? undefined : kept;
+}
+
 // The composer's corner: the mode in force as a glyph. It opens the provider's modes by their own names; a pick is
 // kept for that provider, so it is set once. Shift+Tab steps to the next mode, as it does in the CLIs.
 export function ModePicker({

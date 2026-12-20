@@ -552,7 +552,7 @@ fn health_names_the_sign_ins_set_up() {
             _: &str,
             _: Option<serde_json::Value>,
             _: Option<&str>,
-        ) -> Result<serde_json::Value, String> {
+        ) -> Result<(u16, serde_json::Value), String> {
             Err("no".into())
         }
     }
@@ -598,6 +598,60 @@ fn github_disabled_fails_closed() {
 }
 
 #[test]
+fn github_device_flow_disabled_gives_the_server_owner_a_fix() {
+    use seq_idd::github::{GitHubClaims, GitHubHttp};
+    use serde_json::{json, Value};
+
+    struct Reply(u16, &'static str);
+    impl GitHubHttp for Reply {
+        fn request(
+            &self,
+            _: &str,
+            _: Option<Value>,
+            _: Option<&str>,
+        ) -> Result<(u16, Value), String> {
+            Ok((
+                self.0,
+                json!({"error":self.1,"error_description":"private details"}),
+            ))
+        }
+    }
+
+    let mut replies = vec![];
+    for status in [200, 400] {
+        let github = GitHubClaims::new("test", Box::new(Reply(status, "device_flow_disabled")));
+        let other = GitHubClaims::new("test", Box::new(Reply(status, "other")));
+        let (control, _) = boot_providers(None, Some(other));
+        let (port, _) = boot_providers(None, Some(github));
+        for (path, body, generic) in [
+            (
+                "/v1/signin/github/device",
+                "{}",
+                "Invalid GitHub device authorization",
+            ),
+            (
+                "/v1/signin/github/poll",
+                r#"{"device_code":"d"}"#,
+                "GitHub authorization refused",
+            ),
+        ] {
+            let error = if status == 200 {
+                generic
+            } else {
+                "GitHub sign-in failed"
+            };
+            assert_eq!(
+                req(control, "POST", path, None, body),
+                (400, json!({"error":error}))
+            );
+            replies.push(req(port, "POST", path, None, body));
+        }
+    }
+    let message = "Ask the server owner to enable Device Flow for the GitHub app.";
+    assert_eq!(replies, vec![(400, json!({"error":message})); 4]);
+}
+
+#[test]
 fn github_device_flow_shares_only_a_verified_email_and_no_code_route_exists() {
     use seq_idd::github::{GitHubClaims, GitHubHttp};
     use serde_json::{json, Value};
@@ -608,9 +662,9 @@ fn github_device_flow_shares_only_a_verified_email_and_no_code_route_exists() {
             path: &str,
             body: Option<Value>,
             bearer: Option<&str>,
-        ) -> Result<Value, String> {
+        ) -> Result<(u16, Value), String> {
             let body = body.unwrap_or_default();
-            Ok(match path {
+            let response = match path {
                 "/login/device/code" => {
                     json!({"verification_uri":"https://github.com/login/device","user_code":"ABCD-EFGH","expires_in":900,"interval":5,"device_code":"issued"})
                 }
@@ -621,6 +675,7 @@ fn github_device_flow_shares_only_a_verified_email_and_no_code_route_exists() {
                 {
                     "issued" | "authorized" => json!({"access_token":"verified"}),
                     "unverified" => json!({"access_token":"unverified"}),
+                    "disabled" => return Ok((403, json!({"error":"device_flow_disabled"}))),
                     "waiting" => json!({"error":"authorization_pending"}),
                     "slow" => json!({"error":"slow_down","interval":10}),
                     _ => json!({"error":"expired_token"}),
@@ -629,7 +684,8 @@ fn github_device_flow_shares_only_a_verified_email_and_no_code_route_exists() {
                     json!([{"email":"other@example.com","primary":false,"verified":true},{"email":"ana@example.com","primary":true,"verified":bearer==Some("verified")}])
                 }
                 _ => panic!("unexpected route"),
-            })
+            };
+            Ok((200, response))
         }
     }
     let (port, _) = boot_providers(None, Some(GitHubClaims::new("test", Box::new(Fake))));
@@ -638,6 +694,13 @@ fn github_device_flow_shares_only_a_verified_email_and_no_code_route_exists() {
     assert_eq!(code, 200);
     assert_eq!(device["interval"], 5);
     let poll = |code: &str| post("/v1/signin/github/poll", json!({"device_code":code}));
+    assert_eq!(
+        poll("disabled"),
+        (
+            400,
+            json!({"error":"Ask the server owner to enable Device Flow for the GitHub app."})
+        )
+    );
     assert_eq!(poll("expired").0, 400);
     assert_eq!(poll("waiting").1["pending"], true);
     assert_eq!(poll("slow").1["interval"], 10);
@@ -665,13 +728,14 @@ impl seq_idd::github::GitHubHttp for SlowGitHub {
         path: &str,
         _body: Option<serde_json::Value>,
         _bearer: Option<&str>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<(u16, serde_json::Value), String> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::thread::sleep(self.delay); // wait: a provider that is slow to answer, which nobody else may wait on
         assert_eq!(path, "/login/device/code");
-        Ok(
+        Ok((
+            200,
             serde_json::json!({"verification_uri":"https://github.com/login/device","user_code":"ABCD-EFGH","expires_in":900,"interval":5,"device_code":"issued"}),
-        )
+        ))
     }
 }
 

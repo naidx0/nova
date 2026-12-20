@@ -91,7 +91,7 @@ let paneTeachView, paneTarget, teachPreload, failedTarget = "";
 // The thread whose Browser tab shows the page: a live coding thread's guests see only their own thread's preview.
 let paneThread = null;
 // The PDF the preview view may show (previewDocument): its private file's URL, and the folder that holds it.
-let documentUrl, documentFolder;
+let documentUrl, documentFolder, documentRequest;
 const pending = new Map();
 function stop() {
   if (closing) return;
@@ -322,6 +322,7 @@ async function preview(spec) {
       lock(sandbox);
     }
     await Promise.all([sandbox.clearStorageData(), sandbox.clearCache()]);
+    if (doc !== undefined && doc !== documentUrl) throw Error("No such document");
     sandbox.webRequest.onBeforeRequest((d, next) => {
       const safe = admits(d.url, target, !!doc);
       next({ cancel: !safe });
@@ -586,6 +587,7 @@ else app
       notices.clear();
       dispose();
       stop();
+      documentRequest = documentUrl = undefined;
       if (documentFolder) rmSync(documentFolder, { recursive: true, force: true });
     });
     // Back in front, the window's own toaster has the news: what is still in the notification centre goes.
@@ -617,11 +619,21 @@ else app
     });
     // A PDF for the preview view: written to a private file of its own, which replaces the last one.
     handle("previewDocument", async (bytes, name) => {
+      // Files can reopen while Expand is still writing. Only the newest request may publish a URL.
+      const ticket = Symbol();
+      documentRequest = ticket;
+      documentUrl = undefined;
       const file = await writeDocument(bytes, undefined, name);
+      const remove = (folder) => rm(folder, { recursive: true, force: true }).catch(() => {});
+      if (ticket !== documentRequest) {
+        await remove(dirname(file));
+        throw Error("No such document");
+      }
       const last = documentFolder;
       documentFolder = dirname(file);
+      if (last) await remove(last);
+      if (ticket !== documentRequest) throw Error("No such document");
       documentUrl = pathToFileURL(file).href;
-      if (last) await rm(last, { recursive: true, force: true }).catch(() => {});
       return documentUrl;
     });
     // A thread's file opened by the system's own app, or shown in its folder: the engine names it (preview.cjs).

@@ -195,8 +195,13 @@ fn spawn_with(
     let mut c = CommandWrap::with_new(
         sequence_core::detect::resolve_program(&spec.program, &spec.account.env),
         |cmd| {
+            // A speed ask is the driver's to send its own way, never an argument ([`crate::SPEED_MARK`]).
+            let args = spec
+                .args
+                .iter()
+                .filter(|a| !a.starts_with(crate::SPEED_MARK));
             cmd.args(transport_args)
-                .args(&spec.args)
+                .args(args)
                 .args(launch_args)
                 .current_dir(&cwd)
                 .stdin(Stdio::piped())

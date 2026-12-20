@@ -4,7 +4,10 @@ use sequence_core::event::AgentEvent;
 use sequence_core::Store;
 
 fn text(d: &str) -> AgentEvent {
-    AgentEvent::Text { delta: d.into() }
+    AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    }
 }
 
 #[test]

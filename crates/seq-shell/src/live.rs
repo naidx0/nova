@@ -162,10 +162,15 @@ enum Opening<'a> {
     Chat(Option<&'a str>),
     Continuation(&'a str),
     Member(&'a str),
+    /// Another agent, or the same one after its reset, taking a turn over ([`Live::take_over`]): opened as a run, in
+    /// the thread's permission pick when the turn it takes over ran in it.
+    TakeOver(bool),
 }
 
-/// A restrictive provider mode has no implicit equivalent on another CLI.
-pub(crate) fn continuation_mode(
+/// The thread's kept pick as `agent` runs it. A restrictive provider mode has no implicit equivalent on another CLI,
+/// and a mode its own CLI no longer offers has none at all: either is refused, never run as the CLI's full auto. An ACP
+/// agent whose modes this process has not learned yet gets its pick as is; its session sets it or refuses to start.
+pub(crate) fn thread_mode(
     store: &sequence_core::Store,
     thread: i64,
     agent: &str,
@@ -177,10 +182,18 @@ pub(crate) fn continuation_mode(
     else {
         return Ok(None);
     };
-    let selected =
-        provider_modes(&provider).and_then(|p| p.modes.into_iter().find(|m| m.id == mode));
+    let offered = provider_modes(&provider);
+    let selected = offered
+        .as_ref()
+        .and_then(|p| p.modes.iter().find(|m| m.id == mode));
     match selected {
         Some(_) if provider == agent => Ok(Some(mode)),
+        None if provider == agent
+            && offered.is_none()
+            && seq_providers::transport_for(agent) == seq_providers::Transport::Acp =>
+        {
+            Ok(Some(mode))
+        }
         Some(m) if m.kind == ModeKind::Full => Ok(None),
         _ => Err(format!(
             "Choose a permission mode for {agent} before continuing."
@@ -248,7 +261,13 @@ struct LiveTask {
     routed_from: Option<(i64, String)>,
 }
 
+type ProviderChoices = fn(&crate::Api) -> crate::R<Vec<String>>;
+
 pub struct Live {
+    /// Desktop supplies its current choices. Headless hosts use their own launch policy.
+    pub provider_choices: std::sync::OnceLock<ProviderChoices>,
+    /// Optional launch policy for this headless process, independent of saved desktop settings.
+    pub headless_providers: std::sync::OnceLock<Vec<String>>,
     pub store: Arc<Mutex<Store>>,
     pub hub: Arc<ApprovalHub>,
     card_waiters: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
@@ -344,7 +363,8 @@ pub struct Live {
     /// The runs of each thread's chat turns whose task has not yet written what the thread's next turn reads
     /// ([`Live::turn_tail`]); `tails_done` wakes the turns waiting for them.
     tails: Mutex<HashMap<i64, Vec<String>>>,
-    tails_done: Notify,
+    pub(crate) tails_done: Notify,
+    pub(crate) steers: Mutex<crate::v2_bridge::Steers>,
     /// A "Switch now" from the limit card, by thread: the agent it moves to, the account that agent was checked on, the
     /// binding's token and when it was made. The thread's next open of that agent runs on that account or not at all, as
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
@@ -528,6 +548,7 @@ fn tap_out(watchers: &[Tap], thread: i64, ev: &AgentEvent, uid: Option<String>, 
 #[derive(Clone, Default, Debug, PartialEq)]
 struct TurnStart {
     agent: String,
+    reply_mark: Option<String>,
     provider_pinned: bool,
     project: Option<PathBuf>,
     model: Option<String>,
@@ -535,6 +556,8 @@ struct TurnStart {
     depth: u32,
     /// The account each failover candidate was checked on (agent to account id): a take-over opens on it or not at all.
     checked: std::collections::HashMap<String, String>,
+    /// The turn ran in the thread's permission pick ([`thread_mode`]), so a take-over does too or is refused.
+    picks_mode: bool,
 }
 
 /// The limit card's "Switch now" for one thread ([`Live::bind_switch`]).
@@ -554,13 +577,15 @@ pub(crate) const SWITCH_BINDING_TTL: std::time::Duration = std::time::Duration::
 pub const CHECKPOINT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Where the store keeps the app URL a thread's turn last announced (`app_kv`).
-pub fn app_url_key(thread_id: i64) -> String {
-    format!("thread.app_url.{thread_id}")
+pub fn app_url_key(store: &sequence_core::Store, thread_id: i64) -> Option<String> {
+    // Old numeric keys can belong to deleted threads. Only a fresh room-bound announcement counts.
+    let room = store.room_by_thread_id(thread_id).ok()??;
+    Some(format!("thread.app_url.{}", room.room_uid))
 }
 
 /// The app URL a thread's turn last announced (its reply's `App:` line), after a restart too.
 pub fn thread_app_url(store: &sequence_core::store::Store, thread_id: i64) -> Option<String> {
-    store.kv(&app_url_key(thread_id)).ok().flatten()
+    store.kv(&app_url_key(store, thread_id)?).ok().flatten()
 }
 
 /// Runs in flight per agent: chat turns (both paths of `run_agent`) and delegated threads. `clis_update` and
@@ -668,6 +693,15 @@ impl Live {
         }
     }
 
+    /// The thread number and its stored mark can both be recycled while the turn waits for an agent.
+    pub(crate) fn bind_reply(&self, run_id: &str, mark: String) {
+        self.starts
+            .guard()
+            .entry(run_id.to_owned())
+            .or_default()
+            .reply_mark = Some(mark);
+    }
+
     /// "Switch now" on a turn waiting in its pause: its take-over of `agent` opens on `account`, the one `agent` was just
     /// checked on, not the one it was checked on when the turn paused. False when no run of the thread waits here.
     pub(crate) fn recheck_switch(&self, thread_id: i64, agent: &str, account: &str) -> bool {
@@ -680,6 +714,14 @@ impl Live {
             }
         }
         found
+    }
+
+    /// A desktop steer can interrupt only the single chat turn it saw running.
+    pub(crate) fn steer_target(&self, thread: i64) -> Option<String> {
+        match self.tails.guard().get(&thread)?.as_slice() {
+            [run] => Some(run.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
@@ -875,6 +917,8 @@ impl Live {
             events,
             peers: Default::default(),
             api: Default::default(),
+            provider_choices: Default::default(),
+            headless_providers: Default::default(),
             usage: Mutex::new(None),
             tasks: Mutex::default(),
             task_order: Mutex::default(),
@@ -910,6 +954,7 @@ impl Live {
             resume_wake: Arc::new(Notify::new()),
             tails: Mutex::default(),
             tails_done: Notify::new(),
+            steers: Mutex::default(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
             pr_merges: Mutex::default(),
@@ -943,6 +988,44 @@ impl Live {
         (self.detect)()
     }
 
+    fn chosen_providers(&self) -> crate::R<Option<Vec<String>>> {
+        if let Some(ids) = self.headless_providers.get() {
+            return Ok(Some(ids.clone()));
+        }
+        let Some(read) = self.provider_choices.get() else {
+            return Ok(None);
+        };
+        let api = self.api().ok_or("Provider settings are unavailable.")?;
+        read(&api).map(Some)
+    }
+
+    pub(crate) fn require_provider(&self, agent: &str) -> crate::R<()> {
+        if self
+            .chosen_providers()?
+            .is_some_and(|ids| !ids.iter().any(|id| id == agent))
+        {
+            if self.headless_providers.get().is_some() {
+                return Err(format!("This host does not allow {agent}. Check --providers on the computer running Connect."));
+            }
+            return Err(format!(
+                "Add {agent} in Settings on this computer before starting a run."
+            ));
+        }
+        Ok(())
+    }
+
+    // Discovery for Settings must still see unselected CLIs. Automatic picks, including
+    // ones that probe an account before opening a session, may use only chosen providers.
+    pub(crate) fn run_candidates(&self) -> Vec<DetectedCli> {
+        let mut found = self.detected();
+        match self.chosen_providers() {
+            Ok(None) => {}
+            Ok(Some(ids)) => found.retain(|d| ids.contains(&d.kind)),
+            Err(_) => found.clear(),
+        }
+        found
+    }
+
     /// How long an unattended run waits for the owner's answer before a question is denied (milliseconds).
     pub fn unattended_hold_ms(&self) -> u64 {
         self.unattended_hold_ms.load(Ordering::Relaxed)
@@ -953,9 +1036,8 @@ impl Live {
         self.unattended_hold_ms.store(ms, Ordering::Relaxed);
     }
 
-    /// The agent CLIs installed on this computer (the detected list, fakes in tests).
-    pub(crate) fn installed(&self) -> Vec<String> {
-        (self.detect)().into_iter().map(|d| d.kind).collect()
+    pub(crate) fn run_agents(&self) -> Vec<String> {
+        self.run_candidates().into_iter().map(|d| d.kind).collect()
     }
 
     /// The program of an agent CLI on this computer (the detected list, fakes in tests), if it is installed.
@@ -965,7 +1047,7 @@ impl Live {
     }
 
     pub(crate) fn program_for(&self, agent: &str) -> Option<PathBuf> {
-        (self.detect)()
+        self.run_candidates()
             .into_iter()
             .find(|d| d.kind == agent)
             .map(|d| d.path)
@@ -982,7 +1064,7 @@ impl Live {
         extra: Vec<String>,
         project: Option<PathBuf>,
         how: Opening<'_>,
-        stop: Option<&mut oneshot::Receiver<()>>,
+        mut stop: Option<&mut oneshot::Receiver<()>>,
     ) -> Result<OpenedSession, String> {
         // Only a run a start seated opens: one the hub never seated would be judged at its default mode.
         if !self.hub.has_policy(run_id) {
@@ -992,18 +1074,40 @@ impl Live {
             Opening::Chat(pilot) => (true, None, pilot),
             Opening::Continuation(_) => (true, None, None),
             Opening::Member(mate) => (false, Some(mate), Some(mate)),
-            Opening::Run => (false, None, None),
+            Opening::Run | Opening::TakeOver(_) => (false, None, None),
         };
         // Establish cleanup ownership before any fallible project, resume, connector or private
         // config work. If setup fails, a fresh run is synchronously revoked by Drop; failover
         // opens reuse the existing fence and stay owned by their parent turn.
         let fresh_run = self.activate_run(run_id, thread_id);
         let open_guard = fresh_run.then(|| self.run_guard(run_id));
+        // Even a Stop during the version probe must revoke the run's policy and project.
+        if stop
+            .as_deref_mut()
+            .is_some_and(|rx| !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)))
+        {
+            return Err(OPEN_STOPPED.into());
+        }
+        self.require_provider(agent)?;
+        // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
+        // thread's own chat runs and their take-overs; a Pilot's member run keeps its own, and a friend's run its
+        // asking mode. Refused before anything is kept for the turn.
+        let picks_mode = (chat && mate.is_none()) || matches!(how, Opening::TakeOver(true));
+        let mode = if picks_mode {
+            thread_mode(&self.store.guard(), thread_id, agent)?
+        } else {
+            None
+        };
         let account = self.try_account_for(thread_id, agent)?;
         let account_id = account.account_id.clone();
         // A take-over runs on the account its candidate was checked on (signed in, plan and usage): one changed since
         // the check (a new pin or default) refuses it.
-        let checked = (self.starts.guard().get(run_id)).and_then(|s| s.checked.get(agent).cloned());
+        let (checked, reply_mark) = self
+            .starts
+            .guard()
+            .get(run_id)
+            .map(|s| (s.checked.get(agent).cloned(), s.reply_mark.clone()))
+            .unwrap_or_default();
         // The turn the limit card's "Switch now" started: the account its target was checked on, taken once.
         let switched = if let Opening::Continuation(expected) = how {
             Some(expected.to_owned())
@@ -1034,24 +1138,29 @@ impl Live {
         }
         // Kept for the agent that may take this turn over at a limit (`take_over`): the same folder, model and effort.
         let (model, effort) = asked_in_args(agent, &extra);
+        let device_model = model.is_some() && (reply_mark.is_some() || self.hub.is_device(run_id));
         self.starts.guard().insert(
             run_id.to_string(),
             TurnStart {
                 agent: agent.to_string(),
+                reply_mark: reply_mark.clone(),
                 provider_pinned: matches!(how, Opening::Continuation(_)),
                 project: project.clone(),
                 model,
                 effort,
                 depth,
                 checked: Default::default(),
+                picks_mode,
             },
         );
         spec.args = agent_args(agent, extra);
-        // A Codex account that is the person's own proxy names its provider in `-c` overrides (Nova never writes the
-        // CLI's config files); every other account adds nothing.
+        // Preserve account endpoint overrides without replacing a linked computer's selected model.
         spec.args.extend(
             self.accounts
-                .with(|a| a.cli_args(&account_id).unwrap_or_default())
+                .with(|a| {
+                    a.cli_args_for_model(&account_id, device_model)
+                        .unwrap_or_default()
+                })
                 .unwrap_or_default(),
         );
         // The person's own launch arguments for this provider (Settings, Providers), after every one of Sequence's.
@@ -1093,22 +1202,16 @@ impl Live {
         // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
         // from the person's own paired computer is theirs.
         spec.asks = self.hub.is_friend(run_id);
-        // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
-        // thread's own chat runs; a Pilot's member run keeps its own, and a friend's run its asking mode.
-        if chat && mate.is_none() {
-            let picked = if matches!(how, Opening::Continuation(_)) {
-                continuation_mode(&self.store.guard(), thread_id, agent)?
-            } else {
-                self.store
-                    .guard()
-                    .thread_permission_mode(thread_id)
-                    .filter(|(p, _)| p == agent)
-                    .map(|(_, m)| m)
-            };
-            if let Some(mode) = picked {
-                seq_providers::modes::apply(&mut spec, &mode);
-            }
+        if let Some(mode) = &mode {
+            seq_providers::modes::apply(&mut spec, mode);
         }
+        // Claude and Codex omit their full-access presets. ACP can omit a selected mode that is already current.
+        self.hub.set_driver_asks(
+            run_id,
+            spec.permission_mode.is_some()
+                || (mode.is_some()
+                    && seq_providers::transport_for(agent) == seq_providers::Transport::Acp),
+        );
         let vault = self.provider_vault.guard().clone();
         provider_env_into(&mut spec, &self.store.guard(), vault.as_ref(), agent);
         spec.setup_tools = self.hub.run_setup_tools(run_id);
@@ -1143,14 +1246,18 @@ impl Live {
         if let Some(key) = &key {
             // A placed run takes the thread's warm agent only in a folder this computer still shares, as it is now
             // (`peers::commands::vet_placed_open`); refused, that agent closes.
-            if let Err(error) =
-                crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)
-            {
+            if let Err(error) = crate::peers::commands::vet_placed_open(
+                &self.store,
+                thread_id,
+                &spec.cwd,
+                reply_mark.as_deref(),
+            ) {
                 let taken = self.sessions.take(key, std::time::Instant::now());
                 self.close_warm(taken.close.into_iter().chain(taken.hit).collect())
                     .await;
                 return failed_open(open_guard, error).await;
             }
+            self.require_provider(agent)?;
             if let Some(warm) = self.take_warm(key, run_id, resume.clone()).await {
                 if let Some(guard) = open_guard {
                     guard.disarm();
@@ -1268,12 +1375,30 @@ impl Live {
         // folder; Skip, which the person chose: no sandbox). An unattended run is judged as Ask.
         let started = async {
             // The machine-wide agent slot (ticket 1054): idle warm CLIs give theirs up first, then the turn waits.
-            let slot = self.agent_slot(thread_id, depth, stop).await?;
+            let slot = self
+                .agent_slot(thread_id, depth, stop.as_deref_mut(), reply_mark.as_deref())
+                .await?;
             spec.keepalive.push(Arc::new(slot));
             // A run another of the person's computers placed in a folder here starts only in a folder this computer
             // still shares, checked now that the slot is held (`peers::commands::vet_placed_open`).
-            crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)?;
-            open_native_session(spec).await
+            crate::peers::commands::vet_placed_open(
+                &self.store,
+                thread_id,
+                &spec.cwd,
+                reply_mark.as_deref(),
+            )?;
+            let (mut session, resumed) = open_native_session(spec, Some(self)).await?;
+            // A provider removed during initialization must not receive the turn.
+            if let Err(error) = self.require_provider(agent) {
+                session.close().await;
+                if stop.is_some_and(|rx| {
+                    !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+                }) {
+                    return Err(OPEN_STOPPED.into());
+                }
+                return Err(error);
+            }
+            Ok((session, resumed))
         };
         let (session, resumed) = match started.await {
             Ok(opened) => opened,
@@ -1342,7 +1467,14 @@ async fn failed_open<T>(open_guard: Option<RunGuard>, error: String) -> Result<T
     Err(error)
 }
 
-async fn open_native_session(mut spec: SessionSpec) -> Result<(Box<dyn Session>, bool), String> {
+async fn open_native_session(
+    mut spec: SessionSpec,
+    live: Option<&Live>,
+) -> Result<(Box<dyn Session>, bool), String> {
+    // A slot wait or a rejected resume can outlast the person's choice.
+    if let Some(live) = live {
+        live.require_provider(&spec.account.provider)?;
+    }
     // Each driver settles a resume before any prompt (Codex `thread/resume`, ACP `session/load`, Claude's own
     // transcript of the session) and fails its start when it cannot confirm it.
     let requested_resume = spec.resume.is_some();
@@ -1352,6 +1484,9 @@ async fn open_native_session(mut spec: SessionSpec) -> Result<(Box<dyn Session>,
             // A rejected resume has not started a turn, so retrying once as a new session is safe.
             // The consumed token cannot be replayed, and callers must send packed history.
             spec.resume = None;
+            if let Some(live) = live {
+                live.require_provider(&spec.account.provider)?;
+            }
             seq_providers::open(spec)
                 .await
                 .map(|session| (session, false))

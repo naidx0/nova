@@ -12,6 +12,7 @@ fn m(id: &str, name: &str, desc: &str, label: Option<&str>) -> Model {
         efforts: vec!["low".into(), "high".into()],
         recommended: Some("high".into()),
         label: label.map(String::from),
+        speeds: vec![],
     }
 }
 

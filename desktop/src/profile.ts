@@ -1,7 +1,10 @@
-// The person's own name and picture, kept on this computer only (Settings > General > Profile; `profile` in
+// The person's synced name and pixel portrait, and local photo (Settings > General > Profile; `profile` in
 // `settings.save`, docs/CORE-API.md). Only what the launch chunk draws lives here; Settings cleans a name and shrinks a
 // photo (pages.tsx), and the bridge checks the same rules (crates/seq-bridge/src/views.rs).
-export type Profile = { name?: string; photo?: string };
+export type Profile = { name?: string; photo?: string; portrait?: "purple" | "black" };
+
+export const isPortrait = (value: unknown): value is NonNullable<Profile["portrait"]> =>
+  value === "purple" || value === "black";
 
 // The photo is kept as a data URL of at most 32 KB.
 export const PHOTO_MAX = 32 * 1024;

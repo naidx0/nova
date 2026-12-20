@@ -689,7 +689,7 @@ fn handoff_budget(
     handoff::budget(handoff::window_for(&side.agent, Some(&side.model)), needs)
 }
 
-struct Continuation {
+pub(crate) struct Continuation {
     checkpoint: RunCheckpoint,
     account: String,
     stop: oneshot::Receiver<()>,
@@ -708,7 +708,7 @@ impl Api {
         {
             return Err("Answer the pending question or approval before continuing.".into());
         }
-        let mode = live::continuation_mode(s, id, agent)?;
+        let mode = live::thread_mode(s, id, agent)?;
         if self.hub.run_read_only(run) && !matches!(mode.as_deref(), Some("plan" | "read-only")) {
             return Err("Choose a read-only mode before continuing.".into());
         }
@@ -850,6 +850,9 @@ impl Api {
                 account,
                 stop,
             }),
+            false,
+            None,
+            None,
         )
         .await?;
         reservation.launched();
@@ -1003,12 +1006,22 @@ pub(crate) async fn start_bound_turn(
         remote,
         picked,
         None,
+        false,
+        None,
+        None,
     )
     .await
 }
 
+/// A desktop queue claim owns its stop handle until the turn takes it over.
+pub(crate) struct ClaimedTurn<'a> {
+    pub run_id: String,
+    pub stop: oneshot::Receiver<()>,
+    pub reservation: &'a mut sequence_core::runs::StartReservation,
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn start_checked_turn(
+pub(crate) async fn start_checked_turn(
     app: &Api,
     t: Turn,
     emit: Emit,
@@ -1019,6 +1032,9 @@ async fn start_checked_turn(
     remote: Option<&crate::peers::machine::RunRequest>,
     picked: Option<dm::Picked>,
     mut launch: Option<Continuation>,
+    direct: bool,
+    claim: Option<ClaimedTurn<'_>>,
+    timed_reply: Option<String>,
 ) -> R<()> {
     let turn_started = seq_accounts::now_ms();
     let who = source.author();
@@ -1038,6 +1054,8 @@ async fn start_checked_turn(
         teammate,
         class,
     } = t;
+    // Keep the original room across provider and settlement waits, even if its number is reused.
+    let app_key = live::app_url_key(&*app.store.lock().map_err(e)?, thread_id);
     // A turn of this thread that already reads as ended may still be writing what this one reads: the seat a failover
     // moved the thread to, the warm session it parks.
     if let Some(lv) = app.live.get() {
@@ -1089,7 +1107,10 @@ async fn start_checked_turn(
     if listed {
         match app.run_route(thread_id) {
             route
-                if resume.is_some() && !matches!(route, crate::peers::devices::RunRoute::Local) =>
+                if (resume.is_some()
+                    || timed_reply.is_some()
+                    || remote.and_then(|r| r.continuation()).is_some())
+                    && !matches!(route, crate::peers::devices::RunRoute::Local) =>
             {
                 return Err("Continue this run on its own computer.".into());
             }
@@ -1193,13 +1214,32 @@ async fn start_checked_turn(
         Some(m) => (Some(m.clone()), Mode::Ask),
         None => (teammate, mode),
     };
+    // Resolve a linked reply after the previous turn settles. The controller's catalogue and
+    // the model field of an older signed envelope have no say over the owner's session.
+    let reply = remote.and_then(|req| req.continuation());
+    let (model, effort) = if let Some(env) = reply {
+        let reg = Api::models_for(app.live.get().map(Arc::as_ref));
+        let s = app.store.lock().map_err(e)?;
+        let requested = env
+            .model
+            .strip_prefix("@thread:")
+            .map(|m| (m, env.effort.clone()));
+        let pick = crate::v2_bridge::defaults::reply_pick(&s, &reg, thread_id, &agent, requested)?;
+        (Some(pick.model), pick.effort)
+    } else {
+        (model, effort)
+    };
     // A direct teammate turn runs on the teammate's own agent, model and effort, whatever the composer showed.
     let mate = match teammate.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        Some(id) => Some(teammates::direct_turn_in(
-            &app.store.lock().unwrap(),
-            id,
-            Some(thread_id),
-        )?),
+        Some(id) => {
+            let reg = Api::run_models_for(app.live.get().map(Arc::as_ref));
+            Some(teammates::direct_turn_with(
+                &app.store.lock().unwrap(),
+                id,
+                Some(thread_id),
+                &reg,
+            )?)
+        }
         None => None,
     };
     let (agent, model, effort, role) = match &mate {
@@ -1262,6 +1302,10 @@ async fn start_checked_turn(
             .add_message(thread_id, "agent", "error", &why);
         return Err(why);
     }
+    // Routing and the Pilot's own pick have now resolved the provider that would run here.
+    if let Some(live) = app.live.get() {
+        live.require_provider(&agent)?;
+    }
     // A queued turn that carries its own mode (a lead's wake) runs in it, whatever the queue was sent with.
     let mode = {
         let s = app.store.lock().unwrap();
@@ -1319,7 +1363,11 @@ async fn start_checked_turn(
                 .into_owned(),
         );
     }
-    let run_id = supplied_run_id.unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
+    let run_id = claim
+        .as_ref()
+        .map(|c| c.run_id.clone())
+        .or(supplied_run_id)
+        .unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
     let depth = remote
         .and_then(|r| r.envelope.as_ref())
         .map_or(0, |e| e.route.depth());
@@ -1474,7 +1522,7 @@ async fn start_checked_turn(
     // nothing: the handoff waits for the next ordinary message.
     let seat = match app.live.get() {
         Some(lv)
-            if !peer
+            if (!peer || (device && reply.is_some()))
                 && !command
                 && mate.is_none()
                 && dm_mate.is_none()
@@ -1491,8 +1539,28 @@ async fn start_checked_turn(
         effort: effort.clone(),
     };
     let mut continuation = None;
+    let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
+    let chat = app.live.get().cloned().zip(path_of(&agent));
+    let mut starting = None;
+    let reply_mark;
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal, handing, mark) = {
         let s = app.store.lock().unwrap();
+        reply_mark = if resume.is_some() {
+            s.kv(&sequence_core::store::placed_run_key(thread_id))
+                .map_err(e)?
+                .filter(|v| v.starts_with(crate::peers::commands::REPLY_MARK))
+        } else {
+            reply
+                .map(crate::peers::commands::reply_mark)
+                .transpose()?
+                .or(timed_reply)
+        };
+        if reply_mark
+            .as_deref()
+            .is_some_and(|mark| !crate::peers::commands::same_reply(&s, thread_id, mark))
+        {
+            return Err("The original thread is unavailable.".into());
+        }
         if let Some(c) = resume {
             app.check_continuation(&s, thread_id, &c.run, &agent)?;
             if seat.is_none()
@@ -1529,10 +1597,9 @@ async fn start_checked_turn(
         let goal = if peer { None } else { s.goal_note(thread_id) };
         // Another seat gets a `context_handoff` row before the person's message, once its text is known to fit beside
         // the message and the memory; when it cannot, the message is kept, the row says why and the send fails.
-        let checkpoint_folders = project
-            .as_deref()
-            .zip(work.as_deref())
-            .filter(|_| listed && seat.is_some() && !unattended && !pilot_thread && who.is_none());
+        let checkpoint_folders = project.as_deref().zip(work.as_deref()).filter(|_| {
+            !peer && listed && seat.is_some() && !unattended && !pilot_thread && who.is_none()
+        });
         let handing = match &seat {
             Some(seat) => {
                 s.settle_orphan_context_handoffs(thread_id).map_err(e)?;
@@ -1678,6 +1745,25 @@ async fn start_checked_turn(
         let on = launch.is_none()
             && s.failover_enabled(&project_key(project.clone()))
                 .unwrap_or(false);
+        // Publish the stop handle with the running status, before the version probe can yield.
+        if let Some((lv, _)) = chat
+            .as_ref()
+            .filter(|_| seq_providers::chat_runnable(&agent))
+        {
+            let stop = match (launch, claim) {
+                (Some(c), _) => (c.stop, Some(c.account)),
+                (_, Some(c)) => {
+                    c.reservation.launched();
+                    (c.stop, None)
+                }
+                (None, None) => {
+                    let (tx, rx) = oneshot::channel();
+                    app.runs.register(&run_id, thread_id, tx);
+                    (rx, None)
+                }
+            };
+            starting = Some((stop, lv.turn_tail(thread_id, &run_id)));
+        }
         // The workbench's "what this turn was given" is a convenience: if it cannot be stored the turn still runs.
         record_recall_best_effort(&s, thread_id, &recall.rows());
         // A memory source with "Also save" on gets the notes written since the last turn, in the background.
@@ -1741,17 +1827,30 @@ async fn start_checked_turn(
         fresh_prompt.push_str(&p.block);
     }
     let settlement_project = if peer { None } else { work.clone() };
-    let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
+    // Use the same advertised effort IDs as the picker.
+    let extra = model.as_deref().map_or_else(Vec::new, |m| {
+        let reg = Api::run_models_for(app.live.get().map(Arc::as_ref));
+        reg.provider(&agent)
+            .map(|p| p.args(m, effort.as_deref()))
+            .unwrap_or_default()
+    });
     // Real CLIs (Claude, Codex, and the ACP agents Sequence can start): provider sessions + harness MCP.
-    if let (Some(lv), Some(prog)) = (app.live.get().cloned(), path_of(&agent)) {
-        if seq_providers::chat_runnable(&agent) {
-            let extra = match (
-                sequence_core::providers::registry().provider(&agent),
-                &model,
-            ) {
-                (Some(p), Some(m)) => p.args(m, effort.as_deref()),
-                _ => vec![],
-            };
+    if let Some((lv, prog)) = chat {
+        if let Some(((mut krx, expected), tail)) = starting {
+            let mut extra = extra;
+            // A DM can resolve to a Pilot even when the sender supplied no teammate.
+            if let Some(m) = model
+                .as_deref()
+                .filter(|_| direct && listed && mate.is_none() && !pilot_thread)
+            {
+                use crate::v2_bridge::defaults;
+                let reg = crate::Api::models_for(Some(&lv));
+                let key = defaults::local_key(Some(&lv));
+                let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
+                if defaults::local_coding_thread(&s, thread_id, key.as_deref()).unwrap_or(false) {
+                    extra.extend(defaults::speed_args(&s, &reg, &agent, m));
+                }
+            }
             let folder = work.clone().filter(|p| !p.is_empty()).map(PathBuf::from);
             // A new turn on a thread that was stopped may delegate again.
             lv.children.restart(thread_id);
@@ -1759,16 +1858,10 @@ async fn start_checked_turn(
             let active = live::ACTIVE.begin(&agent);
             // The thread's warm session when nothing that shaped it changed, else a native resume,
             // else a fresh session.
-            // Registered before the CLI opens, so a Stop reaches a turn still queued for the machine-wide slot.
-            let (mut krx, expected) = match launch {
-                Some(c) => (c.stop, Some(c.account)),
-                None => {
-                    let (ktx, krx) = oneshot::channel();
-                    app.runs.register(&run_id, thread_id, ktx);
-                    (krx, None)
-                }
-            };
             bind_stop(&run_id);
+            if let Some(mark) = &reply_mark {
+                lv.bind_reply(&run_id, mark.clone());
+            }
             let opened = match lv
                 .open_chat_stoppable(
                     &agent,
@@ -1785,6 +1878,17 @@ async fn start_checked_turn(
                 .await
             {
                 Ok(opened) => opened,
+                Err(error)
+                    if reply_mark.as_deref().is_some_and(|mark| {
+                        !app.store
+                            .lock()
+                            .is_ok_and(|s| crate::peers::commands::same_reply(&s, thread_id, mark))
+                    }) =>
+                {
+                    // Do not settle the deleted turn into a new thread with the same number.
+                    app.runs.finish(&run_id);
+                    return Err(error);
+                }
                 Err(error) if error == live::OPEN_STOPPED => {
                     if handing.is_some() {
                         context_handoff::unsent(
@@ -2071,7 +2175,6 @@ async fn start_checked_turn(
             // Peer turns do not own the remote project's filesystem. Their claims can be
             // summarized, but local settle commands must never run against this machine's root.
             let runs = app.runs.clone();
-            let tail = lv.turn_tail(thread_id, &run_id);
             crate::rt::spawn(async move {
                 let run_guard = run_guard;
                 let id = run_id.clone();
@@ -2163,8 +2266,15 @@ async fn start_checked_turn(
                 teammates::unbind_run(&id);
                 runs.finish(&id);
                 // `thread://settlement`, with the reply's App line as `app_url` when it has one.
-                lv2.settle_turn(thread_id, &id, settlement_project, &final_outcome, &reply)
-                    .await;
+                lv2.settle_turn(
+                    thread_id,
+                    &id,
+                    settlement_project,
+                    &final_outcome,
+                    &reply,
+                    app_key.as_deref(),
+                )
+                .await;
                 // A request the agent opened itself and named in its reply lands on the thread (the PR panel).
                 if finished && !peer && reply.contains("/pull/") {
                     let turn = turn_started..=seq_accounts::now_ms();
@@ -2225,16 +2335,10 @@ async fn start_checked_turn(
         }
     };
     let mut spec = spec;
-    if let (Some(p), Some(m)) = (
-        sequence_core::providers::registry().provider(&agent),
-        &model,
-    ) {
-        // Model and effort flags go before the prompt-specific args the builders added.
-        let extra = p.args(m, effort.as_deref());
-        if !extra.is_empty() && path_of(&agent).is_some() {
-            let insert_at = usize::from(agent == "codex"); // after `app-server` for codex
-            spec.args.splice(insert_at..insert_at, extra);
-        }
+    // Model and effort flags go before the prompt-specific args the builders added.
+    if !extra.is_empty() && path_of(&agent).is_some() {
+        let insert_at = usize::from(agent == "codex"); // after `app-server` for codex
+        spec.args.splice(insert_at..insert_at, extra);
     }
     let cwd = spec
         .cwd

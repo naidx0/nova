@@ -1154,7 +1154,7 @@ pub fn step_server(title: &str) -> Option<(String, bool)> {
 pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
     match u {
         SessionUpdate::AgentMessageChunk(c) => {
-            text_of(&c.content).map(|delta| AgentEvent::Text { delta })
+            text_of(&c.content).map(|delta| AgentEvent::Text { delta, phase: None })
         }
         SessionUpdate::AgentThoughtChunk(c) => {
             text_of(&c.content).map(|text| AgentEvent::Thinking { text })
@@ -1184,6 +1184,7 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
             reasoning_tokens: 0,
             context_tokens: u.used,
             context_window: u.size,
+            calls: Default::default(),
             cost_micro_usd: None,
         }),
         _ => None,
@@ -1353,22 +1354,22 @@ fn pick(
     d: Decision,
 ) -> Option<String> {
     let want: &[PermissionOptionKind] = match d {
-        Decision::Allow => &[
-            PermissionOptionKind::AllowOnce,
-            PermissionOptionKind::AllowAlways,
-        ],
+        Decision::Allow => &[PermissionOptionKind::AllowOnce],
         Decision::AllowAlways => &[
             PermissionOptionKind::AllowAlways,
             PermissionOptionKind::AllowOnce,
         ],
-        Decision::Deny => &[
-            PermissionOptionKind::RejectOnce,
-            PermissionOptionKind::RejectAlways,
-        ],
+        Decision::Deny => &[PermissionOptionKind::RejectOnce],
     };
-    want.iter()
-        .find_map(|k| options.iter().find(|o| o.kind == *k))
-        .map(|o| o.option_id.to_string())
+    let selected = want
+        .iter()
+        .find_map(|k| options.iter().find(|o| o.kind == *k))?;
+    // Only the ID goes back over ACP. A reused ID could also select a standing permission.
+    let id = &selected.option_id;
+    if id.0.trim().is_empty() || options.iter().filter(|o| o.option_id == *id).count() != 1 {
+        return None;
+    }
+    Some(id.to_string())
 }
 
 /// Sign in through an agent-handled method (ACP `authenticate`): start the agent, check the method is one it listed and
@@ -1825,27 +1826,39 @@ impl AcpSession {
                             model,
                         })
                         .await;
-                    if let Some(m) = modes {
-                        let listed: Vec<_> = m
-                            .available_modes
-                            .iter()
-                            .map(|x| (x.id.to_string(), x.name.clone(), x.description.clone()))
-                            .collect();
+                    let listed: Vec<_> = modes
+                        .iter()
+                        .flat_map(|m| &m.available_modes)
+                        .map(|x| (x.id.to_string(), x.name.clone(), x.description.clone()))
+                        .collect();
+                    let mut ev = modes.as_ref().map(|m| {
                         crate::modes::remember_advertised(
                             &mode_provider,
                             &listed,
                             &m.current_mode_id.to_string(),
                         );
-                        let mut ev = start_mapper.lock().unwrap().start_mode(&m);
-                        if let Some(id) = want_mode
-                            .as_deref()
-                            .filter(|w| listed.iter().any(|(id, _, _)| id == w))
-                        {
-                            let req = SetSessionModeRequest::new(session.clone(), id.to_string());
-                            if conn.send_request(req).block_task().await.is_ok() {
-                                ev = start_mapper.lock().unwrap().mode(id.to_string());
-                            }
+                        start_mapper.lock().unwrap().start_mode(m)
+                    });
+                    // A pick the session cannot take never runs as the agent's own mode, which may ask less.
+                    if let Some(id) = want_mode.as_deref() {
+                        let set = listed.iter().any(|(l, _, _)| l == id)
+                            && conn
+                                .send_request(SetSessionModeRequest::new(
+                                    session.clone(),
+                                    id.to_string(),
+                                ))
+                                .block_task()
+                                .await
+                                .is_ok();
+                        if !set {
+                            let _ = ready_tx.send(Err(Error::Refused(format!(
+                                "This agent does not offer the {id} permission mode now. Choose a permission mode before continuing."
+                            ))));
+                            return Ok(());
                         }
+                        ev = Some(start_mapper.lock().unwrap().mode(id.to_string()));
+                    }
+                    if let Some(ev) = ev {
                         let _ = tx.send(ev).await;
                     }
                     let _ = ready_tx.send(Ok(()));
@@ -2807,7 +2820,12 @@ mod tests {
                 context_tokens,
                 context_window,
                 cost_micro_usd,
+                calls,
             }) => {
+                assert!(
+                    calls.is_empty(),
+                    "a context update identifies no model calls"
+                );
                 let totals = [
                     input_tokens,
                     output_tokens,

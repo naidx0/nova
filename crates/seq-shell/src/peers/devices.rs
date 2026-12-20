@@ -456,6 +456,8 @@ pub struct DeviceState {
     pub(crate) addrs: BTreeMap<KeyId, seq_peer::transport::PeerAddr>,
     /// The agents this computer offers in a link's chat (`(id, name, provider)`).
     pub agents: Vec<(String, String, String)>,
+    /// Desktop CLI offers to remove, including from restored rosters and late acknowledgements.
+    withdrawn: Vec<&'static str>,
     /// Advertised [`seq_clis::MachineCapabilities`] for a linked computer. Absent means this
     /// computer has not been told, and a send does not consult them. A stored unknown snapshot refuses.
     peer_capabilities: BTreeMap<KeyId, seq_clis::MachineCapabilities>,
@@ -696,11 +698,15 @@ pub struct DeviceQuestion {
     pub since: i64,
 }
 
+pub(super) fn device_ask_id(chat: &str, run: &str, id: &str) -> String {
+    format!("device:{chat}:{run}:{id}")
+}
+
 impl DeviceQuestion {
     /// The question in the one list of what waits (docs/genui-plan.md slice 6): an approval, id `device:<chat>:<run>:<id>`.
     pub fn waiting(&self) -> sequence_core::asks::Waiting {
         sequence_core::asks::Waiting {
-            id: format!("device:{}:{}:{}", self.chat_id, self.run, self.id),
+            id: device_ask_id(&self.chat_id, &self.run, &self.id),
             kind: "approval",
             thread: self.thread_id,
             title: self.label.clone(),
@@ -1364,6 +1370,26 @@ impl Api {
             .with(|m| m.answer_device_question(chat_id, run, id, allow))
     }
 
+    /// B2: answer a linked computer's question from the thread it shows in, as Home and the thread's card do. Only
+    /// `allow` and `deny` carry (the link takes one yes or no, never a standing grant); the id must be one listed now
+    /// and bound to `thread`. Anything else sends nothing and leaves the question waiting.
+    pub fn device_question_answer_in(&self, thread: i64, id: &str, decision: &str) -> R<()> {
+        let (chat, run, q) = device_ask(id).ok_or(QUESTION_GONE)?;
+        let allow = match decision {
+            "allow" => true,
+            "deny" => false,
+            _ => return Err("A linked computer's question takes only Approve or Deny.".into()),
+        };
+        if !self
+            .device_questions()
+            .iter()
+            .any(|w| w.waiting().id == id && w.thread_id == Some(thread))
+        {
+            return Err(QUESTION_GONE.into());
+        }
+        self.device_question_answer(chat, run, q, allow)
+    }
+
     /// 617 remote reads: the asks of every linked computer parked for this person's yes, drawn as the Devices
     /// card's held-read rows. Peer chats not started is an empty list.
     pub fn remote_reads_held(&self) -> R<Vec<HeldReadRow>> {
@@ -1473,21 +1499,47 @@ impl Api {
         worktree: Option<bool>,
         device: Option<String>,
     ) -> R<i64> {
-        let device = device.filter(|d| !d.trim().is_empty());
-        if let Some(key) = &device {
-            if device_pilot(&self.store.lock().unwrap(), key).is_none() {
-                self.linked_machine(key)
-                    .ok_or("That computer is unlinked.")?;
-            }
+        self.create_thread_placed(title, agent, kind, project, worktree, device, None)
+    }
+
+    /// [`Api::create_thread_on`], with the repository the linked computer reported for `project` there
+    /// (`git:host/owner/repo`). On a linked computer the thread and where it runs are one transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_thread_placed(
+        &self,
+        title: String,
+        agent: String,
+        kind: Option<String>,
+        project: Option<String>,
+        worktree: Option<bool>,
+        device: Option<String>,
+        repo: Option<&str>,
+    ) -> R<i64> {
+        let Some(key) = device.filter(|d| !d.trim().is_empty()) else {
+            return self.create_thread(title, agent, kind, project, worktree);
+        };
+        if device_pilot(&self.store.lock().unwrap(), &key).is_none() {
+            self.linked_machine(&key)
+                .ok_or("That computer is unlinked.")?;
         }
-        let id = self.create_thread(title, agent, kind, project.clone(), worktree)?;
-        if let Some(key) = device {
-            let s = self.store.lock().unwrap();
-            s.set_kv(&run_on_key(id), &key).map_err(|e| e.to_string())?;
-            if let Some(folder) = project.filter(|p| !p.trim().is_empty()) {
-                (s.set_kv(&run_on_folder_key(id), &format!("{key}\t{folder}")))
-                    .map_err(|e| e.to_string())?;
-            }
+        let project = project.filter(|p| !p.trim().is_empty());
+        let repo_folder = |p: &str| sequence_core::worktree::is_repo(Path::new(p));
+        if worktree == Some(true) && !project.as_deref().is_some_and(repo_folder) {
+            return Err("A new worktree needs a folder that is a git repository. Pick Local, or a repository folder.".into());
+        }
+        let s = self.store.lock().unwrap();
+        let id = s
+            .create_thread_on(
+                &title,
+                &agent,
+                kind.as_deref().unwrap_or("chat"),
+                project.as_deref(),
+                &key,
+                repo,
+            )
+            .map_err(|e| e.to_string())?;
+        if let (Some(true), Some(folder)) = (worktree, project.as_deref()) {
+            let _ = s.set_thread_worktree(id, Some(("", folder)));
         }
         Ok(id)
     }
@@ -1612,6 +1664,18 @@ impl Api {
 }
 
 impl Api {
+    pub(crate) fn online_thread_owner(
+        &self,
+        owner: &sequence_core::memlayers::ThreadOwner,
+    ) -> R<ThreadComputer> {
+        if !owner.confirmed {
+            return Err("Waiting for the thread's computer to sync.".into());
+        }
+        self.owner_computer(&owner.device, &self.devices_list()?.devices)
+            .filter(|c| c.online && c.linked)
+            .ok_or_else(|| "This thread's computer is offline.".into())
+    }
+
     /// The linked computer whose memory log names itself `device` (the device circle maps it to its key), as `rows`
     /// list it; `None` while the circle does not know it.
     pub(crate) fn owner_computer(
@@ -1668,36 +1732,29 @@ pub enum RunRoute {
     Elsewhere(String),
 }
 
-pub(crate) fn run_on_key(thread_id: i64) -> String {
-    format!("run_on:{thread_id}")
-}
+pub(crate) use sequence_core::store::run_on_key;
 
 /// The linked computer thread `thread_id` is pinned to run on (Run here, New on another computer), if any.
 pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<String> {
     (s.kv(&run_on_key(thread_id)).ok().flatten()).filter(|k| !k.trim().is_empty())
 }
 
-/// The folder a thread was started in on a linked computer (New on another computer): that computer's key and the
-/// path there, tab-separated. Sent with each of its asks to that computer only.
-fn run_on_folder_key(thread_id: i64) -> String {
-    format!("run_on_folder:{thread_id}")
-}
-
 /// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,
-/// named as it is here, and the folder it was started in there, when it was started there.
-pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> DevicePlace {
-    let folder = (s.kv(&run_on_folder_key(thread_id)).ok().flatten())
-        .and_then(|v| {
-            v.split_once('\t')
-                .map(|(k, f)| (k.to_string(), f.to_string()))
-        })
-        .filter(|(k, _)| k == key)
-        .map(|(_, f)| f);
-    DevicePlace {
+/// named as it is here, and the folder it was started in there, when it was started there, with the repository that
+/// computer reported for it: every prompt carries it, so that computer refuses a folder that is no longer a checkout of it.
+pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> R<DevicePlace> {
+    let there = s
+        .run_on_project(thread_id)
+        .map_err(crate::e)?
+        .filter(|p| p.device == key);
+    Ok(DevicePlace {
         thread: s.sync_uid("thread", &thread_id.to_string()).ok(),
         title: s.thread(thread_id).ok().flatten().map(|t| t.title),
-        folder,
-    }
+        repo: (there.as_ref())
+            .and_then(|p| p.project.strip_prefix("git:"))
+            .map(str::to_string),
+        folder: there.map(|p| p.folder),
+    })
 }
 
 pub(crate) fn placement(
@@ -2006,6 +2063,53 @@ impl Machine {
         let k = key_of(key)?;
         self.dev.peer_capabilities.insert(k, caps);
         Ok(())
+    }
+
+    pub(super) fn check_device_offer(&self, chat: &str, from: &KeyId, provider: &str) -> R<()> {
+        if self.dev.withdrawn.contains(&provider) && self.device_chat(from) == chat {
+            return Err(format!("This computer no longer offers {provider}."));
+        }
+        Ok(())
+    }
+
+    pub(super) fn update_device_offers(
+        &mut self,
+        detected: Option<&[String]>,
+        allowed: Option<&[String]>,
+    ) {
+        let (offered, withdrawn): (Vec<_>, Vec<_>) = sequence_core::providers::registry()
+            .providers
+            .iter()
+            .filter(|p| !p.local)
+            .map(|p| p.id.as_str())
+            .partition(|a| {
+                let available = match detected {
+                    Some(kinds) => kinds.iter().any(|k| k == a),
+                    None => self.dev.agents.iter().any(|(id, _, _)| id == a),
+                };
+                // Existing desktops may explicitly use a legacy provider hidden from new setups.
+                available
+                    && allowed.map_or_else(
+                        || sequence_core::providers::shown(a),
+                        |ids| ids.iter().any(|id| id == a),
+                    )
+            });
+        if allowed.is_some() {
+            self.set_withdrawn_agents(withdrawn);
+        }
+        self.set_device_agents(
+            offered
+                .into_iter()
+                .map(|a| (a.to_string(), a.to_string(), a.to_string()))
+                .collect(),
+        );
+    }
+
+    pub(super) fn set_withdrawn_agents(&mut self, withdrawn: Vec<&'static str>) {
+        if self.dev.withdrawn != withdrawn {
+            self.dev.agents_sent.clear();
+            self.dev.withdrawn = withdrawn;
+        }
     }
 
     pub fn set_device_agents(&mut self, agents: Vec<(String, String, String)>) {
@@ -2844,13 +2948,50 @@ impl Machine {
             .collect()
     }
 
-    /// Offer this computer's agents into every link's chat this one is a member of (the host's go in when it hosts
-    /// the chat): then each side's roster names what the other can run, and a prompt for one of them routes here
-    /// (`may_run_here` needs it billing this machine's person). Sent once per (chat, agent) while the process runs —
-    /// the roster itself holds what landed — and `agent@<this key's short>` ids keep two computers' `claude` apart.
+    /// Only withdraw this computer's own CLI entries. The other side can offer the same provider.
+    fn withdraw_device_agents(&mut self, chat: &str, host: bool, now: i64) {
+        let Some(roster) = self.chat_roster(chat) else {
+            return;
+        };
+        let Some(me) = roster.person_by_key(&self.key()) else {
+            return;
+        };
+        let mut stale = Vec::new();
+        for agent in &roster.agents {
+            let Some(id) = agent.agent.as_deref() else {
+                continue;
+            };
+            if self.dev.withdrawn.contains(&id)
+                && (if host {
+                    agent.id == id
+                } else {
+                    agent.id == format!("{id}@{}", self.key().short())
+                })
+                && roster.billing(&agent.id).person() == Some(me.id.as_str())
+            {
+                stale.push(agent.id.clone());
+            }
+        }
+        for member_id in stale {
+            let sent = (chat.to_string(), member_id.clone());
+            if !self.dev.agents_sent.contains(&sent)
+                && self
+                    .member_op(chat, MemberOp::Remove { member_id }, now)
+                    .is_ok()
+            {
+                self.dev.agents_sent.insert(sent);
+            }
+        }
+    }
+
+    /// Update each link's roster once per (chat, agent) until the desktop choices change.
+    /// A member's `agent@<this key's short>` ids keep two computers' `claude` apart.
     pub(crate) fn offer_device_agents(&mut self, now: i64) {
         for link in self.social.devices().to_vec() {
             let chat = self.device_chat(&link.key);
+            if !self.dev.withdrawn.is_empty() {
+                self.withdraw_device_agents(&chat, link.host, now);
+            }
             if link.host {
                 // This machine hosts the link's chat: an agent offered after it opened joins the roster it writes.
                 for (id, name, provider) in self.dev.agents.clone() {
@@ -3765,8 +3906,7 @@ impl Machine {
     }
 
     /// The signed-envelope body of an ask to the linked computer `k`: its route, the provider of `agent` there, the
-    /// explicit model (the person's pick, else that provider's first listed: never left for the other computer to
-    /// choose), effort, mode, and the folder picked there.
+    /// explicit model or owner selection, effort, mode, and the folder picked there.
     #[allow(clippy::too_many_arguments)]
     fn ask_envelope(
         &self,
@@ -3780,6 +3920,9 @@ impl Machine {
     ) -> R<seq_peer::PilotEnvelope> {
         use sequence_core::groupchat::{default_model, ModelAsk, Pinned};
         // What of the place may travel: an id, one plain line, a one-line path (the envelope refuses anything else).
+        if let Some(repo) = &place.repo {
+            DevicePlace::check_checkout(place.folder.as_deref(), repo)?;
+        }
         let place = place.clone().checked();
         let provider = (self.offered_agents(k).into_iter())
             .find(|a| a.id == agent && !a.provider.is_empty())
@@ -3787,6 +3930,15 @@ impl Machine {
             .or_else(|| pick.map(|p| p.provider.clone()).filter(|p| !p.is_empty()))
             .ok_or_else(|| format!("{agent} is not an agent of that computer."))?;
         let (model, effort) = match pick.and_then(|p| p.model.clone()) {
+            // The wire requires a nonempty model. Older hosts must refuse instead of running
+            // a default from the asking computer. Only the owner resolves a continuation.
+            Some(m) if matches!(target, DeviceTarget::Continue(_)) => {
+                (format!("@thread:{m}"), pick.and_then(|p| p.effort.clone()))
+            }
+            None if matches!(target, DeviceTarget::Continue(_)) => ("@thread".into(), None),
+            None if matches!(target, DeviceTarget::Machine(Some(_))) => {
+                ("@default".into(), pick.and_then(|p| p.effort.clone()))
+            }
             Some(m) => (m, pick.and_then(|p| p.effort.clone())),
             None => {
                 let ask = ModelAsk {
@@ -3862,6 +4014,7 @@ impl Machine {
             origin_thread_uid: place.thread,
             origin_title: place.title,
             work_folder: place.folder,
+            work_repo: place.repo,
         })
     }
 
@@ -3980,6 +4133,7 @@ impl Machine {
                     thread: e.origin_thread_uid.clone(),
                     title: e.origin_title.clone(),
                     folder: e.work_folder.clone(),
+                    repo: e.work_repo.clone(),
                 };
             }
         }
@@ -4044,7 +4198,7 @@ impl Machine {
             .collect()
     }
 
-    pub(crate) fn stop_continuation(&mut self, thread: i64) -> R<()> {
+    pub(crate) fn stop_continuation(&mut self, thread: i64, owner: Option<&str>) -> R<()> {
         let Some(((chat, run), r)) = self
             .dev
             .runs
@@ -4053,9 +4207,10 @@ impl Machine {
         else {
             return Ok(());
         };
+        // A sync can correct the owner while a continuation on the previous computer is still open.
         self.request_device_stop(
             thread,
-            &r.key.to_hex(),
+            owner.unwrap_or(&r.key.to_hex()),
             &chat.clone(),
             &run.clone(),
             &r.message_id.clone(),
@@ -5552,19 +5707,25 @@ mod tests {
 
     /// A launcher for the fake claude CLI with FAKE_SPAWN_LOG set for that one program (never this test process).
     fn laptop_claude(dir: &Path) -> PathBuf {
+        laptop_claude_with_limit(dir, false)
+    }
+
+    fn laptop_claude_with_limit(dir: &Path, limited: bool) -> PathBuf {
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/fake-bins/fake-claude");
         let log = laptop_spawns(dir);
         let (path, body) = if cfg!(windows) {
             let body = format!(
-                "@echo off\r\nset FAKE_SPAWN_LOG={}\r\npython \"{}\" %*\r\n",
+                "@echo off\r\n{}set FAKE_SPAWN_LOG={}\r\npython \"{}\" %*\r\n",
+                if limited { "set FAKE_LIMIT=1\r\n" } else { "" },
                 log.display(),
                 script.display()
             );
             (dir.join("laptop-claude.cmd"), body)
         } else {
             let body = format!(
-                "#!/bin/sh\nexport FAKE_SPAWN_LOG='{}'\nexec python3 '{}' \"$@\"\n",
+                "#!/bin/sh\n{}export FAKE_SPAWN_LOG='{}'\nexec python3 '{}' \"$@\"\n",
+                if limited { "export FAKE_LIMIT=1\n" } else { "" },
                 log.display(),
                 script.display()
             );
@@ -5893,6 +6054,7 @@ mod tests {
             &r.run,
             AgentEvent::Text {
                 delta: "the tests pass on Home PC".into(),
+                phase: None,
             },
             at,
         );
@@ -6244,6 +6406,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(folder.clone()),
+            project_remote: None,
             machine: Some(key),
             // A model the built-in catalog names: an unknown id falls back to whichever CLI this host has installed.
             model: "claude-sonnet-4-6[1m]".into(),
@@ -6300,6 +6463,7 @@ mod tests {
             &request.run,
             sequence_core::AgentEvent::Text {
                 delta: "still working".into(),
+                phase: None,
             },
             now,
         );
@@ -7853,6 +8017,44 @@ mod tests {
     }
 
     #[test]
+    fn a_withdrawn_provider_refuses_an_already_received_device_ask() {
+        use super::super::commands::{run_thread, PeersApp};
+
+        for reopen in [false, true] {
+            let net = MemNetwork::new();
+            let mut p = paired(&net, None);
+            let (_, mut req) = ask(&mut p, "check the report", Mode::Auto);
+            let offered = p.home.dev.agents.clone();
+            if reopen {
+                p.home.pump(p.now + 20).unwrap();
+                restart(&mut p.home, &net, p.now + 40);
+                req = p
+                    .home
+                    .take_runs()
+                    .into_iter()
+                    .find(|r| r.run == req.run)
+                    .unwrap();
+            }
+            // The request reached the host before removal. Its sender still sees the old roster.
+            p.home.set_withdrawn_agents(vec!["claude"]);
+            p.home.set_device_agents(vec![]);
+            let peers = std::sync::Arc::new(PeersApp::on(p.home));
+            let store = sequence_core::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+            let open = || run_thread(&peers, &store, &req, "claude", p.dir.path());
+            assert!(open().is_err_and(|why| why.contains("no longer offers claude")));
+            assert!(store.lock().unwrap().threads().unwrap().is_empty());
+            peers
+                .with(|m| {
+                    m.set_withdrawn_agents(vec![]);
+                    m.set_device_agents(offered);
+                    Ok(())
+                })
+                .unwrap();
+            assert!(open().is_ok());
+        }
+    }
+
+    #[test]
     fn device_unlink_emits_failed_outcome() {
         let mut p = paired(&MemNetwork::new(), None);
         let (sent, run) = ask(&mut p, "unlink", Mode::Ask);
@@ -7887,6 +8089,7 @@ mod tests {
             &run.run,
             &[AgentEvent::Text {
                 delta: "answer".into(),
+                phase: None,
             }],
             Some(&finished),
             true,
@@ -7905,6 +8108,7 @@ mod tests {
             &run.run,
             &[AgentEvent::Text {
                 delta: "changed".into(),
+                phase: None,
             }],
             Some(&failed),
             true,
@@ -8688,6 +8892,7 @@ mod tests {
             &run.run,
             &[AgentEvent::Text {
                 delta: "stale prefix".into(),
+                phase: None,
             }],
             None,
             false,
@@ -8703,6 +8908,7 @@ mod tests {
             &[
                 AgentEvent::Text {
                     delta: "whole answer".into(),
+                    phase: None,
                 },
                 AgentEvent::Exit {
                     code: Some(0),
@@ -9144,6 +9350,7 @@ mod tests {
             &run.run,
             AgentEvent::Text {
                 delta: "The nightly build is green.".into(),
+                phase: None,
             },
             now,
         );
@@ -9208,7 +9415,15 @@ mod tests {
 
     /// Home's fake agent: `text`, then a clean finish.
     fn finish(m: &mut Machine, chat: &str, run: &str, text: &str, now: i64) {
-        m.run_event(chat, run, AgentEvent::Text { delta: text.into() }, now);
+        m.run_event(
+            chat,
+            run,
+            AgentEvent::Text {
+                delta: text.into(),
+                phase: None,
+            },
+            now,
+        );
         m.run_event(
             chat,
             run,
@@ -10241,6 +10456,7 @@ mod tests {
             &run.run,
             AgentEvent::Text {
                 delta: "your screen".into(),
+                phase: None,
             },
             p.now,
         );
@@ -10279,6 +10495,7 @@ mod tests {
             &run.run,
             AgentEvent::Text {
                 delta: "partial answer must not be posted".into(),
+                phase: None,
             },
             p.now,
         );
@@ -12307,6 +12524,90 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn device_link_waits_for_the_joiners_relay_before_asking_for_approval() {
+        use super::super::commands::{link_device, PeersApp};
+        use std::sync::Arc;
+        use tokio::time::{sleep, Duration, Instant};
+
+        for (hint, ready_ms, expected_ms) in [
+            (Some(0), Some(4_000), 4_000),
+            (Some(0), None, 8_000),
+            (Some(3), None, 0),
+            (None, None, 0),
+        ] {
+            let net = MemNetwork::new();
+            let mut home = machine(&net, "Home");
+            home.acknowledge(now_ms()).unwrap();
+            net.set_relay(Some(3));
+            let code = home.device_code(now_ms()).unwrap().link;
+            let laptop = Arc::new(PeersApp::on(machine(&net, "Laptop")));
+            net.set_relay(hint);
+            let (preview, ()) = tokio::join!(biased;
+                link_device(&laptop, code.clone(), false),
+                async { home.pump(now_ms()).unwrap() }
+            );
+            let number = preview.unwrap()["offer"]["pair_number"].clone();
+            assert!(number.is_string());
+            assert!(!laptop.with(|m| Ok(m.consented())).unwrap());
+
+            let start = Instant::now();
+            let submit = link_device(&laptop, code, true);
+            tokio::pin!(submit);
+            let reply = loop {
+                tokio::select! {
+                    reply = &mut submit => break reply.unwrap(),
+                    _ = sleep(Duration::from_millis(50)) => {}
+                }
+                let ms = start.elapsed().as_millis();
+                assert!(ms < expected_ms + 500, "join stalled at {ms} ms");
+                home.pump(now_ms()).unwrap();
+                if ms < expected_ms {
+                    assert!(home.pending_joins().is_empty(), "sent early at {ms} ms");
+                }
+                if ready_ms.is_some_and(|at| ms >= at) {
+                    net.set_relay(Some(3));
+                }
+            };
+            assert_eq!(reply["reply"], "pending");
+            let requests = home.pending_joins();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["pair_number"], number);
+            assert_eq!(requests[0]["request"], reply["request"]);
+            assert!(!laptop
+                .with(|m| Ok(m.social.is_device(&home.key())))
+                .unwrap());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn device_link_requires_the_same_preview_after_waiting_for_the_relay() {
+        use super::super::commands::{link_device, parse_code, PeersApp};
+
+        let net = MemNetwork::new();
+        let mut home = machine(&net, "Home");
+        home.acknowledge(now_ms()).unwrap();
+        let raw = home.device_code(now_ms()).unwrap().link;
+        let code = parse_code(&raw).unwrap();
+        let mut laptop = machine(&net, "Laptop");
+        laptop
+            .redeem_blocking(&raw, false, now_ms(), || home.pump(now_ms()).unwrap())
+            .unwrap();
+        let laptop = std::sync::Arc::new(PeersApp::on(laptop));
+        net.set_relay(Some(0));
+        let (reply, ()) = tokio::join!(biased; link_device(&laptop, raw, true), async {
+            laptop.with_quiet(|m| {
+                assert!(m.consented());
+                m.forget_offer(&code);
+                Ok(())
+            }).unwrap();
+            net.set_relay(Some(3));
+        });
+        assert_eq!(reply.unwrap_err(), "Check the pairing code first.");
+        home.pump(now_ms()).unwrap();
+        assert!(home.pending_joins().is_empty());
+    }
+
     /// A computer named past the 80 bytes a card carries (27 CJK characters) still makes a device code, named with the
     /// most of that name that fits.
     #[test]
@@ -12711,6 +13012,23 @@ mod tests {
             Some("Home PC"),
             "the copy names Home"
         );
+        // The sync stores this binding for the workbench, which backs the desktop sidebar.
+        store
+            .lock()
+            .unwrap()
+            .key_thread_owners(|d| (d == dev).then(|| hk.to_hex()))
+            .unwrap();
+        let sidebar = api.v2_workbench_snapshot().unwrap();
+        let row = |id: i64| {
+            sidebar
+                .threads
+                .iter()
+                .find(|t| t.id == id.to_string())
+                .unwrap()
+        };
+        assert_eq!(row(copy).machine_name, "Home PC");
+        assert_ne!(row(copy).machine_transport, "local");
+        assert_eq!(row(mine).machine_transport, "local");
         let run = |id: i64| {
             crate::rt::block_on(api.run_agent(
                 id,
@@ -12741,28 +13059,754 @@ mod tests {
             matches!(api.run_route(mine), RunRoute::Local),
             "and runs here"
         );
+
+        // Lose the owner after sync. The desktop can still read the copy, but cannot act on it here.
+        assert!(on[&copy].online);
+        home.shutdown();
+        for _ in 0..1500 {
+            pump_pair(&api, &mut home, &mut now);
+            if !api.thread_computers().unwrap()[&copy].online {
+                break;
+            }
+        }
+        assert!(!api.thread_computers().unwrap()[&copy].online);
+        let request = serde_json::from_value(json!({
+            "thread_id": copy.to_string(), "model": "claude-sonnet-4-6", "effort": "high", "text": "continue"
+        })).unwrap();
+        assert_eq!(
+            api.v2_send_prompt_with_queue(request).unwrap_err(),
+            "This thread's computer is offline."
+        );
+
+        // A local stop signal on the copy's id catches even a transient local fallback.
+        let (tx, mut local) = tokio::sync::oneshot::channel();
+        api.runs.register("sentinel", copy, tx);
+        let result = api.v2_stop_thread(copy.to_string());
+        assert!(matches!(
+            local.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert_eq!(result.unwrap_err(), "This thread's computer is offline.");
+        let history = api.thread_messages(copy, None, None).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].body, "fix it");
+
+        let (tx, mut stopped) = tokio::sync::oneshot::channel();
+        api.runs.register("mine", mine, tx);
+        api.v2_stop_thread(mine.to_string()).unwrap();
+        assert!(stopped.try_recv().is_ok());
+    }
+
+    #[test]
+    fn stop_on_a_copy_refuses_a_continuation_on_the_previous_owner() {
+        let mut trio = Trio::new(&MemNetwork::new());
+        trio.pair(0, 1);
+        trio.pair(1, 2);
+        let owner = trio.m[0].key();
+        let previous = trio.m[2].key();
+        let mut source = sequence_core::Store::memory_db().unwrap();
+        source.set_auto_thread_backfill(true);
+        let original = source.create_thread("Review", "claude", None).unwrap();
+        source
+            .add_message(original, "user", "text", "review")
+            .unwrap();
+        let dev = source.mem_device().unwrap();
+        assert!(trio.m[0].sync_bind(&dev));
+        trio.until("the owner is known and both links can send", |t| {
+            let social = &t.m[1].social;
+            social.circle().and_then(|c| c.device_key(&dev)) == Some(owner)
+                && social.can_send(&owner)
+                && social.can_send(&previous)
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (api, _) = session_app(trio.m.remove(1), dir.path(), vec![]);
+        let copy = {
+            let store = api.store.lock().unwrap();
+            store
+                .mem_apply(&source.mem_ops_since(&dev, 0).unwrap())
+                .unwrap();
+            store
+                .thread_with_uid(&source.thread_uid(original).unwrap().unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        // A correction to the thread owner can arrive before the old run's receipt.
+        let bind = |key| {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    m.dev.runs.clear();
+                    m.dev.runs.insert(
+                        (m.device_chat(&key), "run".into()),
+                        DeviceRun {
+                            key,
+                            message_id: "prompt".into(),
+                            thread: Some(copy),
+                            task: None,
+                            text: String::new(),
+                            phase: DeviceRunPhase::Streaming { failure: None },
+                            questions: vec![],
+                        },
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let pending = |key| {
+            api.peers()
+                .unwrap()
+                .with(|m| Ok(m.social.pending_for(&key)))
+                .unwrap()
+        };
+        bind(previous);
+        let before = (pending(previous), pending(owner));
+        let stopped = api.v2_stop_thread(copy.to_string());
+        assert_eq!((pending(previous), pending(owner)), before);
+        assert_eq!(stopped.unwrap_err(), "The linked run is no longer active.");
+        bind(owner);
+        api.v2_stop_thread(copy.to_string()).unwrap();
+        assert_eq!(
+            (pending(previous), pending(owner)),
+            (before.0, before.1 + 1)
+        );
+    }
+
+    #[test]
+    fn a_reply_waits_for_the_owner_when_another_computers_message_arrives_first() {
+        let mut trio = Trio::new(&MemNetwork::new());
+        for m in &mut trio.m {
+            m.set_runner(true);
+            m.set_device_agents(vec![("claude".into(), "Claude".into(), "claude".into())]);
+        }
+        trio.pair(0, 1);
+        trio.pair(1, 2);
+        let owner = trio.m[0].key();
+        let writer = trio.m[2].key();
+        let mut source = sequence_core::Store::memory_db().unwrap();
+        source.set_auto_thread_backfill(true);
+        let original = source.create_thread("Build", "claude", None).unwrap();
+        source
+            .add_message(original, "user", "text", "build")
+            .unwrap();
+        let uid = source.thread_uid(original).unwrap().unwrap();
+        let home = source.mem_device().unwrap();
+        let first = source.mem_ops_since(&home, 0).unwrap();
+
+        // The phone replies on its copy. The laptop gets the phone's chain before Home's.
+        let phone = sequence_core::Store::memory_db().unwrap();
+        phone.mem_apply(&first).unwrap();
+        let theirs = phone.thread_with_uid(&uid).unwrap().unwrap();
+        phone
+            .add_message(theirs, "user", "text", "check it")
+            .unwrap();
+        let other = phone.mem_device().unwrap();
+        // Pairing finishes before the joiner's circle has necessarily arrived.
+        trio.until("the phone has joined the circle", |t| {
+            t.m[2].social.circle().is_some_and(|c| c.is_member(&writer))
+        });
+        assert!(trio.m[0].sync_bind(&home));
+        assert!(trio.m[2].sync_bind(&other));
+        trio.until("both computers can take a reply", |t| {
+            let laptop = &t.m[1];
+            let Some(circle) = laptop.social.circle() else {
+                return false;
+            };
+            circle.device_key(&home) == Some(owner)
+                && circle.device_key(&other) == Some(writer)
+                && !laptop.offered_agents(&owner).is_empty()
+                && !laptop.offered_agents(&writer).is_empty()
+        });
+        let circle = trio.m[1].social.circle().unwrap().clone();
+        let dir = tempfile::tempdir().unwrap();
+        let (api, _) = session_app(trio.m.remove(1), dir.path(), vec![]);
+        let copy = {
+            let s = api.store.lock().unwrap();
+            s.mem_apply(&phone.mem_ops_since(&other, 0).unwrap())
+                .unwrap();
+            let id = s.thread_with_uid(&uid).unwrap().unwrap();
+            assert_eq!(s.thread_owner(id).unwrap().unwrap().device, other);
+            id
+        };
+        let sidebar_row = || {
+            // The sync pump can bind a key even for a provisional owner.
+            let keyed = api
+                .store
+                .lock()
+                .unwrap()
+                .key_thread_owners(|d| circle.device_key(d).map(|k| k.to_hex()))
+                .unwrap();
+            assert_eq!(keyed, 1);
+            let sidebar = api.v2_workbench_snapshot().unwrap();
+            let row = sidebar
+                .threads
+                .iter()
+                .find(|t| t.id == copy.to_string())
+                .unwrap();
+            assert!(row.copy);
+            assert!(row.folder.is_empty());
+            assert_ne!(row.machine_transport, "local");
+            row.clone()
+        };
+        let waiting = sidebar_row();
+        assert_eq!(waiting.machine_name, "Another computer");
+        assert_eq!(waiting.machine_key, None);
+        let reply = || {
+            api.v2_send_prompt(
+                serde_json::from_value(json!({
+                    "thread_id": copy.to_string(), "model": "claude-sonnet-4-6",
+                    "effort": "high", "text": "continue"
+                }))
+                .unwrap(),
+            )
+        };
+        let asks = || {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    Ok(m.dev
+                        .device_asks
+                        .iter()
+                        .map(|a| a.recipient_key.clone())
+                        .collect::<Vec<_>>())
+                })
+                .unwrap()
+        };
+        let result = reply();
+        assert!(
+            asks().is_empty(),
+            "sent a prompt to the message writer: {result:?}"
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "Waiting for the thread's computer to sync."
+        );
+        assert_eq!(
+            api.v2_stop_thread(copy.to_string()).unwrap_err(),
+            "Waiting for the thread's computer to sync."
+        );
+        assert_eq!(api.thread_messages(copy, None, None).unwrap().len(), 1);
+        api.store.lock().unwrap().mem_apply(&first).unwrap();
+        let confirmed = sidebar_row();
+        assert_eq!(confirmed.machine_name, "Home PC");
+        assert_eq!(confirmed.machine_key, Some(owner.to_hex()));
+        assert_eq!(reply(), Ok(copy.to_string()));
+        assert_eq!(asks(), [owner.to_hex()]);
+    }
+
+    #[test]
+    fn signed_replies_use_each_owner_project_without_a_work_folder() {
+        let mut pair = circled();
+        let chat = pair.chat();
+        let mut meta = pair.home.chat_meta(&chat).unwrap().clone();
+        meta.project = None;
+        pair.home.set_chat_meta(&chat, meta);
+        pair.home.dev.folder = None;
+        pair.home.social.set_work_folder(None);
+        assert!(pair.home.work_folder().is_none());
+        let key = pair.home.key().to_hex();
+        let data = tempfile::tempdir().unwrap();
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "claude".into(),
+            path: laptop_claude(data.path()),
+        };
+        let (desktop, _) = session_app(pair.home, data.path(), vec![cli]);
+        let (api, heard) = session_app(pair.laptop, pair.dir.path(), vec![]);
+        let base = real_path(pair.dir.path()).unwrap();
+        let projects = [base.join("first"), base.join("second")];
+        let mut now = pair.now.max(now_ms());
+        let mut replies = vec![];
+        let mut make = |folder: &Path| {
+            let s = desktop.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Build", "claude", None, "chat", folder.to_str())
+                .unwrap();
+            s.add_message(id, "user", "text", "first prompt").unwrap();
+            s.log_linked_conversations().unwrap();
+            let uid = s.thread_uid(id).unwrap().unwrap();
+            replies.push((id, uid));
+            id
+        };
+        for folder in &projects {
+            std::fs::create_dir(folder).unwrap();
+            make(folder);
+        }
+        make(&base.join("missing"));
+        make(base.ancestors().last().unwrap());
+        make(&base);
+        let system = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        } else {
+            PathBuf::from("/etc")
+        };
+        make(&system);
+        let fork = base.join("fork");
+        std::fs::create_dir_all(fork.join(".git")).unwrap();
+        let change = |user: &str| {
+            std::fs::write(
+                fork.join(".git/config"),
+                format!("[remote \"origin\"]\nurl = https://example.test/{user}/project.git\n"),
+            )
+            .unwrap()
+        };
+        change("original");
+        make(&fork);
+        change("different");
+        let remote = make(&projects[0]);
+        desktop
+            .store
+            .lock()
+            .unwrap()
+            .set_kv(&run_on_key(remote), &key)
+            .unwrap();
+        // A signed ask can name a synced copy the asking computer made. It cannot run here.
+        {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Elsewhere", "claude", None, "chat", projects[0].to_str())
+                .unwrap();
+            s.add_message(id, "user", "text", "other").unwrap();
+            s.log_linked_conversations().unwrap();
+            let owner = desktop.store.lock().unwrap();
+            owner
+                .mem_apply(&s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap())
+                .unwrap();
+            let uid = s.thread_uid(id).unwrap().unwrap();
+            let copy = owner.thread_with_uid(&uid).unwrap().unwrap();
+            assert!(owner.thread_owner(copy).unwrap().is_some());
+            replies.push((copy, uid));
+        }
+        desktop
+            .peers()
+            .unwrap()
+            .with(|m| {
+                m.set_home(Some(base));
+                Ok(())
+            })
+            .unwrap();
+        let local = replies[0].0;
+        for (i, (id, uid)) in replies.into_iter().enumerate() {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    m.device_ask_routed(
+                        &key,
+                        "claude",
+                        "continue",
+                        Mode::Ask,
+                        None,
+                        None,
+                        None,
+                        DevicePlace {
+                            thread: Some(uid),
+                            ..Default::default()
+                        },
+                        DeviceTarget::Continue(id),
+                        now,
+                    )
+                })
+                .unwrap();
+            let done = || {
+                heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(name, v)| name == "peers://device_done" && v["thread_id"] == id)
+                    .map(|(_, v)| v.clone())
+            };
+            assert!(pump_until(&api, &desktop, &mut now, || done().is_some()));
+            let result = done().unwrap();
+            assert_eq!(result["ok"], i < projects.len(), "{i}: {result}");
+            let log = std::fs::read_to_string(laptop_spawns(data.path())).unwrap();
+            let starts: Vec<_> = log
+                .lines()
+                .map(|l| {
+                    let event: Value = serde_json::from_str(l).unwrap();
+                    real_path(Path::new(event["cwd"].as_str().unwrap())).unwrap()
+                })
+                .collect();
+            assert_eq!(starts, &projects[..(i + 1).min(projects.len())]);
+            if i < projects.len() {
+                use super::super::commands::vet_placed_open;
+                assert!(vet_placed_open(&desktop.store, id, &projects[i], None).is_ok());
+                assert!(vet_placed_open(&desktop.store, id, &projects[1 - i], None).is_err());
+                // Keep the same UID and folder. A pin or archive while waiting for a slot must still stop the run.
+                let pin = |value: &str| {
+                    desktop
+                        .store
+                        .lock()
+                        .unwrap()
+                        .set_kv(&run_on_key(id), value)
+                        .unwrap()
+                };
+                let archive = |yes| {
+                    desktop
+                        .store
+                        .lock()
+                        .unwrap()
+                        .set_archived(id, yes, sequence_core::store::ArchiveSource::Menu)
+                        .unwrap()
+                };
+                pin(&key);
+                let pinned = vet_placed_open(&desktop.store, id, &projects[i], None);
+                pin("");
+                archive(true);
+                let archived = vet_placed_open(&desktop.store, id, &projects[i], None);
+                archive(false);
+                assert!(
+                    pinned.is_err() && archived.is_err(),
+                    "pin {pinned:?}, archive {archived:?}"
+                );
+                assert!(vet_placed_open(&desktop.store, id, &projects[i], None).is_ok());
+            }
+        }
+        // The owner's next ordinary turn clears the remote placement. A limit resume keeps it.
+        assert!(desktop.store.lock().unwrap().placed_run(local).unwrap());
+        crate::rt::block_on(desktop.run_agent(
+            local,
+            "continue locally".into(),
+            "claude".into(),
+            Mode::Ask,
+            None,
+            None,
+            Some(projects[0].display().to_string()),
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        assert!(!desktop.store.lock().unwrap().placed_run(local).unwrap());
+    }
+
+    fn sol_cache(data: &std::path::Path) -> seq_providers::models::Cache {
+        use seq_providers::models::{cache_path, Cache, CacheEntry};
+        let mut cache = Cache::default();
+        let mut model = sequence_core::providers::registry()
+            .provider("codex")
+            .unwrap()
+            .models[0]
+            .clone();
+        model.id = "gpt-6.2-sol".into();
+        model.efforts = vec!["low".into(), "high".into()];
+        cache.providers.insert(
+            "codex".into(),
+            CacheEntry {
+                models: vec![model],
+                ..Default::default()
+            },
+        );
+        cache.save(&cache_path(data)).unwrap();
+        cache
+    }
+
+    #[test]
+    fn only_a_personal_synced_reply_can_delegate_onward() {
+        use seq_mcp::Harness;
+        let pair = paired_on_the_real_clock(&MemNetwork::new(), Some(Mode::Auto));
+        let (api, _) = session_app(pair.laptop, pair.dir.path(), vec![]);
+        let (h, lead, _) = machine_lead(&api);
+        let live = api.live.get().unwrap();
+        let machines = || crate::rt::block_on(h.machines(&lead));
+        assert_eq!(machines().len(), 1);
+        live.hub
+            .set_run_device(&lead.run_id, Mode::Auto, 1000, None);
+        assert!(machines().is_empty());
+        live.bind_reply(&lead.run_id, "test-reply".into());
+        assert_eq!(machines().len(), 1);
+        live.hub.set_run_plan(&lead.run_id);
+        assert!(machines().is_empty());
+    }
+
+    #[test]
+    fn linked_delegate_uses_the_targets_discovered_models_and_efforts() {
+        let mut pair = paired_on_the_real_clock(&MemNetwork::new(), Some(Mode::Auto));
+        pair.home
+            .set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        pair.until("Codex advertised", |p| {
+            p.laptop
+                .offered_agents(&p.home.key())
+                .iter()
+                .any(|a| a.provider == "codex")
+        });
+        let Pair {
+            home,
+            laptop,
+            dir,
+            mut now,
+            ..
+        } = pair;
+        let (api, heard) = session_app(laptop, dir.path(), vec![]);
+        let (h, lead, _) = machine_lead(&api);
+        let data = tempfile::tempdir().unwrap();
+        let logs = crate::live::FakeLogs::new(data.path());
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "codex".into(),
+            name: "Codex".into(),
+            // The shared-project instructions contain "publish", a fake Codex trigger.
+            path: crate::live::fake_with_env(
+                data.path(),
+                "fake-codex",
+                &[logs.env(), vec![("FAKE_CODEX_PLAIN", "1".into())]].concat(),
+            ),
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        sol_cache(data.path());
+        for (model, effort, ok) in [
+            ("gpt-6.2-sol", "high", true),
+            ("gpt-6.2-sol", "medium", false),
+            ("not-on-host", "high", false),
+        ] {
+            let task = delegate_on(&h, &lead, "Home PC", |t| {
+                t.agent = "codex".into();
+                t.model = Some(model.into());
+                t.effort = Some(effort.into());
+            })
+            .unwrap();
+            assert!(
+                pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| {
+                        n == "peers://device_done" && v["task_id"] == task && v["ok"] == ok
+                    })),
+                "{model}/{effort}: {:?}",
+                heard.lock().unwrap()
+            );
+            assert_eq!(logs.requests("turn/start"), 1);
+        }
+        let launch = std::fs::read_to_string(data.path().join("spawns.jsonl")).unwrap();
+        assert!(launch.contains("model=gpt-6.2-sol"), "{launch}");
+        assert!(launch.contains("model_reasoning_effort=high"), "{launch}");
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_uses_the_owners_cli_model_and_effort() {
+        use seq_providers::models::cache_path;
+        use sequence_core::context_handoff::{Seat, Side};
+
+        let Pair {
+            mut home,
+            laptop,
+            dir,
+            mut now,
+            ..
+        } = circled();
+        now = now.max(now_ms());
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let folder = home.work_folder().unwrap();
+        let s = sequence_core::Store::memory_db().unwrap();
+        let tid = s
+            .create_thread_as("Trace", "codex", None, "chat", folder.to_str())
+            .unwrap();
+        let msg = s.add_message(tid, "user", "text", "first prompt").unwrap();
+        let side = Side {
+            agent: "codex".into(),
+            model: "gpt-6.2-sol".into(),
+            effort: Some("high".into()),
+        };
+        s.handoff_begin(
+            tid,
+            &Seat {
+                agent: "codex".into(),
+                account: "home".into(),
+            },
+            &side,
+            msg,
+        )
+        .unwrap();
+        s.log_linked_conversations().unwrap();
+        let uid = s.thread_uid(tid).unwrap().unwrap();
+        let dev = s.mem_device().unwrap();
+        assert!(home.sync_bind(&dev));
+        let (api, heard) = session_app(laptop, dir.path(), vec![]);
+        let copy = {
+            let mac = api.store.lock().unwrap();
+            mac.mem_apply(&s.mem_ops_since(&dev, 0).unwrap()).unwrap();
+            mac.thread_with_uid(&uid).unwrap().unwrap()
+        };
+        let data = tempfile::tempdir().unwrap();
+        let logs = crate::live::FakeLogs::new(data.path());
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "codex".into(),
+            name: "Codex".into(),
+            path: crate::live::fake_with_env(data.path(), "fake-codex", &logs.env()),
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        *desktop.store.lock().unwrap() = s;
+        let accounts = seq_accounts::Accounts::open(data.path(), data.path()).unwrap();
+        let pin = crate::accounts::use_default(&accounts, "codex", "Work", "gpt-6.1-sol").unwrap();
+        accounts.pin_thread(tid, &pin.id).unwrap();
+        let mut cache = sol_cache(data.path());
+        assert!(pump_until(&api, &desktop, &mut now, || {
+            api.thread_computers()
+                .unwrap()
+                .get(&copy)
+                .is_some_and(|c| c.online)
+                && api
+                    .devices_list()
+                    .unwrap()
+                    .devices
+                    .iter()
+                    .any(|d| !d.this && d.agents.iter().any(|a| a.provider == "codex"))
+        }));
+        let request = crate::v2_bridge::V2PromptRequest {
+            thread_id: Some(copy.to_string()),
+            text: "continue tracing".into(),
+            provider: None,
+            model: String::new(),
+            effort: String::new(),
+            mentions: vec![],
+            project: None,
+            project_remote: None,
+            machine: None,
+            worktree: false,
+            permission_mode: None,
+        };
+        assert_eq!(
+            api.v2_send_prompt_with_queue(request.clone()),
+            Ok((copy, None))
+        );
+        assert!(pump_until(&api, &desktop, &mut now, || heard
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(n, _)| n == "peers://device_done")));
+        assert_eq!(
+            logs.requests("turn/start"),
+            1,
+            "{:?}",
+            heard.lock().unwrap()
+        );
+        let launch = std::fs::read_to_string(data.path().join("spawns.jsonl")).unwrap();
+        assert!(launch.contains("model=gpt-6.2-sol"), "{launch}");
+        assert!(launch.contains("model_reasoning_effort=high"), "{launch}");
+        assert_eq!(launch.matches("model=").count(), 1, "{launch}");
+        assert_eq!(
+            desktop.store.lock().unwrap().thread_side(tid).unwrap(),
+            Some(side)
+        );
+
+        // The saved model disappears. A different available model must never take its place.
+        cache.providers.get_mut("codex").unwrap().models[0].id = "other-model".into();
+        cache.save(&cache_path(data.path())).unwrap();
+        heard.lock().unwrap().clear();
+        assert_eq!(
+            api.v2_send_prompt_with_queue(request.clone()),
+            Ok((copy, None))
+        );
+        assert!(pump_until(&api, &desktop, &mut now, || heard
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(n, v)| n == "peers://device_done"
+                && v["ok"] == false
+                && v.to_string().contains("available model"))));
+        assert_eq!(logs.requests("turn/start"), 1);
+
+        // A chosen host-only model can replace the missing one without changing account or global defaults.
+        let pick = crate::v2_bridge::V2PromptRequest {
+            provider: Some("codex".into()),
+            model: "other-model".into(),
+            effort: "low".into(),
+            ..request.clone()
+        };
+        for (next, count) in [(pick, 2), (request, 3)] {
+            heard.lock().unwrap().clear();
+            assert_eq!(api.v2_send_prompt_with_queue(next), Ok((copy, None)));
+            assert!(
+                pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| n == "peers://device_done" && v["ok"] == true)),
+                "{:?}",
+                heard.lock().unwrap()
+            );
+            assert_eq!(logs.requests("turn/start"), count);
+            let current = desktop
+                .store
+                .lock()
+                .unwrap()
+                .thread_side(tid)
+                .unwrap()
+                .unwrap();
+            assert_eq!(current.model, "other-model");
+            assert_eq!(current.effort.as_deref(), Some("low"));
+        }
+        let launches = std::fs::read_to_string(data.path().join("spawns.jsonl")).unwrap();
+        let last = launches.lines().last().unwrap();
+        assert!(
+            last.contains("model=other-model") && last.contains("model_reasoning_effort=low"),
+            "{last}"
+        );
     }
 
     #[test]
     fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
-        continue_on_owner(false);
+        continue_on_owner(ReplyCase::Original);
     }
 
     #[test]
     fn v2_reply_on_a_copy_refuses_a_worktree_before_spawning_in_the_checkout() {
-        continue_on_owner(true);
+        continue_on_owner(ReplyCase::Worktree);
     }
 
-    fn continue_on_owner(worktree: bool) {
+    #[test]
+    fn v2_reply_on_a_copy_cannot_launch_after_its_thread_id_is_reused_during_a_slot_wait() {
+        continue_on_owner(ReplyCase::Reused);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_cannot_launch_in_a_recycled_thread() {
+        continue_on_owner(ReplyCase::TimedReused);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_cannot_follow_a_new_pin() {
+        continue_on_owner(ReplyCase::TimedPinned);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_runs_in_the_same_thread() {
+        continue_on_owner(ReplyCase::Timed);
+    }
+
+    enum ReplyCase {
+        Original,
+        Worktree,
+        Reused,
+        TimedReused,
+        TimedPinned,
+        Timed,
+    }
+
+    fn continue_on_owner(case: ReplyCase) {
         use super::super::commands::run_thread;
 
+        let mut pair = circled();
+        if matches!(case, ReplyCase::TimedPinned) {
+            pair.laptop.set_runner(true);
+            pair.laptop
+                .choose_device_folder(pair.dir.path().to_path_buf(), pair.now)
+                .unwrap();
+            pair.laptop.set_device_agents(vec![(
+                "claude".into(),
+                "Claude Code".into(),
+                "claude".into(),
+            )]);
+            pair.until("the new pin can actually run the reply", |p| {
+                !p.home.offered_agents(&p.laptop.key()).is_empty()
+            });
+        }
         let Pair {
             mut home,
             laptop,
             mut now,
             dir,
             ..
-        } = circled();
+        } = pair;
         // The V2 sender stamps the real clock, as in paired_on_the_real_clock.
         now = now.max(now_ms());
         let folder = home.work_folder().unwrap();
@@ -12772,6 +13816,8 @@ mod tests {
             .unwrap();
         s.add_message(original, "user", "text", "first prompt")
             .unwrap();
+        // A continuation needs the owner's thread record, as sent by the linked sync pass.
+        s.log_linked_conversations().unwrap();
         let uid = s.thread_uid(original).unwrap().unwrap();
         let dev = s.mem_device().unwrap();
         assert!(home.sync_bind(&dev));
@@ -12799,6 +13845,7 @@ mod tests {
             provider: None,
             thread_id: Some(copy.to_string()),
             project: None,
+            project_remote: None,
             machine: None,
             model: "claude-sonnet-4-6".into(),
             effort: "high".into(),
@@ -12829,18 +13876,135 @@ mod tests {
             super::super::runner::plan(&run, None).unwrap().prompt,
             "continue this"
         );
+        let timed = matches!(
+            case,
+            ReplyCase::Timed | ReplyCase::TimedReused | ReplyCase::TimedPinned
+        );
         let desktop_data = tempfile::tempdir().unwrap();
         let cli = sequence_core::detect::DetectedCli {
             kind: "claude".into(),
             name: "claude".into(),
-            path: laptop_claude(desktop_data.path()),
+            path: laptop_claude_with_limit(desktop_data.path(), timed),
         };
         let (desktop, events) = session_app(home, desktop_data.path(), vec![cli]);
         let store = desktop.store.clone();
         *store.lock().unwrap() = s;
         let live = desktop.live.get().unwrap();
         let peers = live.peers.get().unwrap().clone();
-        if worktree {
+        if timed || matches!(case, ReplyCase::Reused) {
+            const RESET_MS: i64 = 1_893_456_000_000;
+            if timed {
+                super::super::commands::start_run(live, peers.clone(), run.clone());
+                assert!(pump_until(&api, &desktop, &mut now, || desktop
+                    .turn_next_get(original)
+                    .unwrap()
+                    .resume_at
+                    == Some(RESET_MS)
+                    && heard
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|(n, _)| n == "peers://device_done")));
+                if matches!(case, ReplyCase::Timed) {
+                    assert_eq!(
+                        crate::rt::block_on(desktop.resume_due(RESET_MS)).unwrap(),
+                        1
+                    );
+                    assert!(pump_until(&api, &desktop, &mut now, || events
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|(n, _)| n == "thread://settlement")
+                        .count()
+                        == 2));
+                    assert_eq!(
+                        store.lock().unwrap().thread_uid(original).unwrap(),
+                        Some(uid)
+                    );
+                    assert_eq!(
+                        std::fs::read_to_string(laptop_spawns(desktop_data.path()))
+                            .unwrap()
+                            .lines()
+                            .count(),
+                        2
+                    );
+                    return;
+                }
+                if matches!(case, ReplyCase::TimedPinned) {
+                    store
+                        .lock()
+                        .unwrap()
+                        .set_kv(&run_on_key(original), &run.prompt.from_key.to_hex())
+                        .unwrap();
+                    assert!(matches!(desktop.run_route(original), RunRoute::Machine(_)));
+                    let before = store.lock().unwrap().threads().unwrap().len();
+                    assert_eq!(
+                        crate::rt::block_on(desktop.resume_due(RESET_MS)).unwrap(),
+                        0
+                    );
+                    assert_eq!(store.lock().unwrap().threads().unwrap().len(), before);
+                    return;
+                }
+            }
+            let spawns = || {
+                std::fs::read_to_string(laptop_spawns(desktop_data.path()))
+                    .unwrap_or_default()
+                    .lines()
+                    .count()
+            };
+            assert_eq!(spawns(), usize::from(timed));
+            let slots = sequence_core::agent_slots::global();
+            let held: Vec<_> = std::iter::from_fn(|| slots.try_acquire(0)).collect();
+            let resume = if timed {
+                let owner = desktop.clone();
+                Some(std::thread::spawn(move || {
+                    crate::rt::block_on(owner.resume_due(RESET_MS)).unwrap()
+                }))
+            } else {
+                super::super::commands::start_run(live, peers.clone(), run);
+                None
+            };
+            assert!(pump_until(&api, &desktop, &mut now, || events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, _)| n == "thread://agent_slot")));
+            assert!(desktop.thread_delete(original).unwrap());
+            let replacement = {
+                let s = store.lock().unwrap();
+                let id = s
+                    .create_thread_as("New", "claude", None, "chat", folder.to_str())
+                    .unwrap();
+                assert_eq!(id, original);
+                assert!(!s.placed_run(id).unwrap());
+                assert_ne!(s.sync_uid("thread", &id.to_string()).unwrap(), uid);
+                id
+            };
+            drop(held);
+            if let Some(task) = resume {
+                assert_eq!(task.join().unwrap(), 0, "the stale reply resumed");
+            } else {
+                assert!(pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, _)| n == "peers://device_done")));
+            }
+            assert!(
+                spawns() == usize::from(timed),
+                "an old reply launched in replacement thread {replacement}"
+            );
+            let s = store.lock().unwrap();
+            assert_eq!(s.thread(replacement).unwrap().unwrap().status, "idle");
+            assert!(s.text_messages(replacement, 1).unwrap().is_empty());
+            assert!(heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, v)| n == "peers://device_done" && v["ok"] == false));
+            return;
+        }
+        if matches!(case, ReplyCase::Worktree) {
             let separate = tempfile::tempdir().unwrap();
             assert_ne!(separate.path(), folder);
             assert!(store
@@ -13313,6 +14477,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(dir.path().to_string_lossy().into_owned()),
+            project_remote: None,
             machine: Some(key),
             // V2 resolves the provider from a listed model id.
             model: "gpt-6-sol".into(),
@@ -13373,6 +14538,294 @@ mod tests {
             .unwrap_err()
             .contains("permission mode"));
         assert_eq!(logs.requests("turn/start"), 1);
+    }
+
+    #[test]
+    fn checkout_binding_cannot_be_dropped_from_a_prompt() {
+        let mut pair = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let key = pair.home.key().to_hex();
+        let ask = |pair: &mut Pair, repo: String| {
+            pair.laptop.device_ask_routed(
+                &key,
+                "claude",
+                "go",
+                Mode::Auto,
+                None,
+                None,
+                None,
+                DevicePlace {
+                    folder: Some("/srv/comet".into()),
+                    repo: Some(repo),
+                    ..Default::default()
+                },
+                DeviceTarget::Machine(None),
+                pair.now,
+            )
+        };
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(ask(&mut pair, long).is_err());
+        assert!(ask(&mut pair, "git.example.org/team/comet".into()).is_ok());
+    }
+
+    /// A thread started here on a linked computer's checkout is filed under the repository that computer reported.
+    /// The folder is a path there: this computer never reads it, even when the same path holds another repository here.
+    #[test]
+    fn a_thread_started_on_a_linked_checkout_carries_that_computers_repository() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        for _ in 0..1500 {
+            if api
+                .devices_list()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.online && d.agents.iter().any(|a| a.provider == "codex"))
+            {
+                break;
+            }
+            pump_pair(&api, &mut home, &mut now);
+        }
+        // The host's checkout path is, on this computer, a clone of an unrelated repository.
+        let here = tempfile::tempdir().unwrap();
+        let folder = here.path().join("comet");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        std::fs::write(
+            folder.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:else/other.git\n",
+        )
+        .unwrap();
+        let folder = folder.to_string_lossy().into_owned();
+        let req = |text: &str, remote: Option<&str>| crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some(folder.clone()),
+            project_remote: remote.map(str::to_string),
+            machine: Some(key.clone()),
+            model: "gpt-6-sol".into(),
+            effort: "high".into(),
+            text: text.into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let refused = api.v2_send_prompt(req("not a repository", Some("comet")));
+        assert!(
+            refused.is_err(),
+            "a malformed repository was kept: {refused:?}"
+        );
+        assert!(
+            api.list_threads().unwrap().is_empty(),
+            "a refused send made a thread"
+        );
+
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(api.v2_send_prompt(req("too long", Some(&long))).is_err());
+        assert!(api.list_threads().unwrap().is_empty());
+        let reported = api
+            .v2_send_prompt(req("on the host's clone", Some("GitHub.com/Acme/Comet")))
+            .unwrap();
+        let unreported = api
+            .v2_send_prompt(req("no repository reported", None))
+            .unwrap();
+        let snap = api.v2_workbench_snapshot().unwrap();
+        let row = |id: &str| snap.threads.iter().find(|t| t.id == id).unwrap().clone();
+        let (reported, unreported) = (row(&reported), row(&unreported));
+        assert_eq!(
+            (reported.repo.as_str(), reported.workspace.as_str()),
+            ("git:github.com/acme/comet", "comet"),
+            "the host's repository, not this computer's reading of the host's path"
+        );
+        assert_eq!(reported.machine_key.as_deref(), Some(key.as_str()));
+        assert!(
+            unreported.repo.starts_with("path:"),
+            "a host path is never read here: {}",
+            unreported.repo
+        );
+    }
+
+    /// A thread started on a linked computer and the repository it reported are kept together: when the repository
+    /// cannot be written, no thread is left pinned to that computer.
+    #[test]
+    fn a_remote_start_that_cannot_keep_its_repository_makes_no_thread() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        for _ in 0..1500 {
+            if api
+                .devices_list()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.online && d.agents.iter().any(|a| a.provider == "codex"))
+            {
+                break;
+            }
+            pump_pair(&api, &mut home, &mut now);
+        }
+        // A store on disk whose repository writes fail, as a full disk or a locked file would.
+        let db = dir.path().join("sequence.db");
+        *api.store.lock().unwrap() = sequence_core::Store::open(&db).unwrap();
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_repo BEFORE INSERT ON app_kv WHEN NEW.key LIKE 'run_on_repo:%'
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+            )
+            .unwrap();
+        let sent = api.v2_send_prompt(crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some("/srv/comet".into()),
+            project_remote: Some("github.com/acme/comet".into()),
+            machine: Some(key),
+            model: "gpt-6-sol".into(),
+            effort: "high".into(),
+            text: "start there".into(),
+            worktree: false,
+            permission_mode: None,
+        });
+        assert!(sent.is_err(), "the send reported success: {sent:?}");
+        assert!(
+            api.list_threads().unwrap().is_empty(),
+            "a thread was left without its repository"
+        );
+    }
+
+    /// Every prompt to a linked computer names the repository its folder there was reported as. The linked computer runs
+    /// it only while that folder is still a checkout of it: a fork in its place is refused, nothing runs, and the asker
+    /// hears why.
+    #[test]
+    fn a_linked_computer_refuses_a_folder_that_is_no_longer_the_reported_repository() {
+        check_linked_checkout(true);
+    }
+
+    #[test]
+    fn a_joined_computer_runs_selected_checkout_without_a_default_work_folder() {
+        check_linked_checkout(false);
+    }
+
+    fn check_linked_checkout(set_default: bool) {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            mut laptop,
+            mut now,
+            dir,
+            eh,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let lk = laptop.key().to_hex();
+        let linked = eh
+            .iter()
+            .rev()
+            .find(|(n, v)| n == "peers://device" && v["linked"] == true)
+            .map(|(_, v)| v.clone())
+            .expect("a linked event");
+        let api = std::sync::Arc::new(api_with_peers(home, &dir));
+        let live = api.live.get().unwrap().clone();
+        live.api.set(std::sync::Arc::downgrade(&api)).ok();
+        let peers = live.peers.get().unwrap().clone();
+        super::super::commands::on_device_event(&live, &peers, "peers://device", &linked);
+        let checkout = |dir: &Path, url: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap();
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {url}\n"),
+            )
+            .unwrap();
+        };
+        let (same, swapped) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        checkout(same.path(), "https://github.com/acme/comet.git");
+        checkout(swapped.path(), "https://github.com/fork/comet.git");
+        laptop.set_runner(true);
+        if set_default {
+            laptop
+                .choose_device_folder(same.path().to_path_buf(), now)
+                .unwrap();
+        } else {
+            assert!(laptop.dev.folder.is_none());
+        }
+        laptop.set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        let k = laptop.key();
+        for _ in 0..500 {
+            now += 20;
+            laptop.pump(now).unwrap();
+            peers.with(|m| m.pump(now)).unwrap();
+            if peers
+                .with(|m| Ok(!m.offered_agents(&k).is_empty()))
+                .unwrap()
+            {
+                break;
+            }
+        }
+        let send = |folder: &Path, text: &str| {
+            api.v2_send_prompt(crate::v2_bridge::V2PromptRequest {
+                mentions: vec![],
+                provider: None,
+                thread_id: None,
+                project: Some(folder.to_string_lossy().into_owned()),
+                project_remote: Some("github.com/acme/comet".into()),
+                machine: Some(lk.clone()),
+                model: "claude-sonnet-4-6[1m]".into(),
+                effort: "high".into(),
+                text: text.into(),
+                worktree: false,
+                permission_mode: None,
+            })
+            .unwrap()
+        };
+        let mut pump = |runs: &mut Vec<RunRequest>, events: &mut Vec<(String, Value)>| {
+            for _ in 0..500 {
+                now += 20;
+                peers.with(|m| m.pump(now)).unwrap();
+                laptop.pump(now).unwrap();
+                runs.extend(laptop.take_runs());
+                events.extend(peers.with(|m| Ok(m.take_events())).unwrap());
+            }
+        };
+        let (mut runs, mut events) = (vec![], vec![]);
+        send(same.path(), "still the repository");
+        pump(&mut runs, &mut events);
+        assert_eq!(runs.len(), 1, "control: the reported repository runs");
+        assert!(runs[0].prompt.text.contains("still the repository"));
+
+        let (mut runs, mut events) = (vec![], vec![]);
+        send(swapped.path(), "a fork took its place");
+        pump(&mut runs, &mut events);
+        assert!(runs.is_empty(), "a fork ran as the reported repository");
+        let done = events
+            .iter()
+            .find(|(n, v)| n == "peers://device_done" && v["ok"] == false)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| panic!("the asker heard nothing: {events:?}"));
+        assert!(
+            done["outcome"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("github.com/acme/comet")),
+            "{done}"
+        );
     }
 
     #[test]
@@ -13905,6 +15358,7 @@ mod tests {
             &r.run,
             AgentEvent::Text {
                 delta: "the release is green".into(),
+                phase: None,
             },
             at,
         );
@@ -14526,6 +15980,7 @@ mod tests {
             run,
             AgentEvent::Text {
                 delta: "partial".into(),
+                phase: None,
             },
             p.now,
         );
@@ -14603,6 +16058,7 @@ mod tests {
             &run,
             AgentEvent::Text {
                 delta: "answer".into(),
+                phase: None,
             },
             p.now,
         );
@@ -15144,6 +16600,7 @@ mod tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: None,
+            work_repo: None,
         }
     }
 
@@ -15403,6 +16860,7 @@ mod tests {
                     thread: Some(thread.into()),
                     title: Some(title.into()),
                     folder: None,
+                    repo: None,
                 },
             })
             .unwrap();

@@ -77,7 +77,7 @@ fn is_done(e: &AgentEvent) -> bool {
 fn text(evs: &[AgentEvent]) -> String {
     evs.iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect()
@@ -132,6 +132,99 @@ async fn two_agent_messages_in_one_turn_are_separate_paragraphs() {
     s.prompt("stream reply").await.unwrap();
     let t = text(&until(&mut s, is_done).await);
     assert!(!t.contains("\n\nThe parser"), "{t:?}");
+    s.close().await;
+}
+
+/// Each text event as the run sends it on: its words and the phase it declares (`None` when it declares none).
+fn phases(evs: &[AgentEvent]) -> Vec<(String, Option<String>)> {
+    evs.iter()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .filter(|v| v["type"] == "text")
+        .map(|v| {
+            (
+                v["delta"].as_str().unwrap().to_string(),
+                v["phase"].as_str().map(String::from),
+            )
+        })
+        .collect()
+}
+
+/// Codex declares what each agent message is (`agentMessage.phase`, on `item/started` before its first delta): every
+/// delta of a message carries its phase, so narration and the answer are told apart from the first word. A partial
+/// answer stays an answer through the checks after it. A null phase (a legacy model's) declares nothing.
+#[tokio::test]
+async fn every_codex_delta_carries_its_messages_declared_phase() {
+    let (spec1, _h1) = spec("phase", &[]);
+    let mut s = codex::CodexSession::start(spec1).await.unwrap();
+    let declared = |evs: &[AgentEvent]| -> Vec<(String, String)> {
+        phases(evs)
+            .into_iter()
+            .filter_map(|(d, p)| Some((d, p?)))
+            .collect()
+    };
+    let pair = |d: &str, p: &str| (d.to_string(), p.to_string());
+    s.prompt("two messages").await.unwrap();
+    assert_eq!(
+        declared(&until(&mut s, is_done).await),
+        [
+            pair("Hi! I'm ready ", "commentary"),
+            pair("to help with the project.", "commentary"),
+            pair("\n\nHi! What would you ", "final_answer"),
+            pair("like me to work on?", "final_answer"),
+        ]
+    );
+    s.prompt("report then check").await.unwrap();
+    let evs = until(&mut s, is_done).await;
+    assert_eq!(
+        declared(&evs),
+        [
+            pair("- Reading the parser\n", "commentary"),
+            pair("- Then the tests", "commentary"),
+            pair("\n\nThe parser is fixed: ", "partial_answer"),
+            pair("the null check was missing.", "partial_answer"),
+            pair("\n\nChecks passed.", "final_answer"),
+        ]
+    );
+    let steps = evs
+        .iter()
+        .filter(|e| matches!(e, AgentEvent::Step { .. }))
+        .count();
+    assert!(steps >= 2, "the read and the check: {evs:?}");
+    s.prompt("stream reply").await.unwrap();
+    let said = phases(&until(&mut s, is_done).await);
+    assert!(
+        said.iter().any(|(d, _)| d.contains("The parser ")),
+        "{said:?}"
+    );
+    assert!(said.iter().all(|(_, p)| p.is_none()), "{said:?}");
+    s.close().await;
+}
+
+/// An app-server that declares a message's phase only when the message completes (none on `item/started`) still
+/// declares it: its words streamed undeclared, so the driver marks them as the item completes, an empty text event with
+/// the phase right after them, as Claude's marks are.
+#[tokio::test]
+async fn a_phase_declared_only_on_completion_marks_the_words_that_streamed() {
+    let (spec1, _h1) = spec("phase-done", &[]);
+    let mut s = codex::CodexSession::start(spec1).await.unwrap();
+    s.prompt("phase when done").await.unwrap();
+    // After the fake's echo of the prompt.
+    let said: Vec<_> = phases(&until(&mut s, is_done).await)
+        .into_iter()
+        .skip_while(|(d, _)| d.starts_with("codex_home="))
+        .collect();
+    let piece = |d: &str, p: Option<&str>| (d.to_string(), p.map(String::from));
+    assert_eq!(
+        said,
+        [
+            piece("Looking at ", None),
+            piece("the parser.", None),
+            piece("", Some("commentary")),
+            piece("\n\nIt is ", None),
+            piece("fixed.", None),
+            piece("", Some("final_answer")),
+        ]
+    );
     s.close().await;
 }
 
@@ -639,7 +732,7 @@ async fn codex_token_usage_is_one_usage_event_per_model_call() {
         .iter()
         .filter(|e| matches!(e, AgentEvent::Usage { .. }))
         .collect();
-    let call = |input, output, cached, reasoning, context| AgentEvent::Usage {
+    let call = |input, output, cached, reasoning, context, total| AgentEvent::Usage {
         input_tokens: input,
         output_tokens: output,
         cache_read_tokens: cached,
@@ -647,13 +740,18 @@ async fn codex_token_usage_is_one_usage_event_per_model_call() {
         reasoning_tokens: reasoning,
         context_tokens: context,
         context_window: 272_000,
+        calls: [(
+            format!("codex:{}:{total}", s.id().unwrap()),
+            [input, output, 0, cached, reasoning],
+        )]
+        .into(),
         cost_micro_usd: None,
     };
     assert_eq!(
         usage,
         [
-            &call(400, 450, 800, 300, 1200),
-            &call(100, 100, 1900, 0, 2000)
+            &call(400, 450, 800, 300, 1200, 1650),
+            &call(100, 100, 1900, 0, 2000, 3750)
         ]
     );
     assert_eq!(

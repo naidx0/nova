@@ -139,7 +139,7 @@ fn assert_failed_with(message: &str, (outcome, evs, asked): (Outcome, Vec<AgentE
     let prompts = evs
         .iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.matches("got: ").count()),
+            AgentEvent::Text { delta, .. } => Some(delta.matches("got: ").count()),
             _ => None,
         })
         .sum::<usize>();

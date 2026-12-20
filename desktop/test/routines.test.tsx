@@ -217,6 +217,24 @@ test("a routine the store changed on its own shows its notice once, as a quiet l
   assert.doesNotMatch(item({}), /routineNotice/);
 });
 
+test("a saved seven-minute routine accepts edits without changing its interval", () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const pilot = { id: "atlas", name: "Atlas", agent: "claude", routine: routine({ every_minutes: 7 }) };
+  const html = renderToStaticMarkup(
+    <r.RoutineEditor edit="Edit routine" home={{ projects: [], pilots: [pilot] } as any} pilot={pilot as any}
+      refresh={() => {}} form={() => {}} />,
+  );
+  const doc = JSDOM.fragment(html);
+  const minutes = doc.querySelector('[aria-label="Minutes between runs"]');
+  assert.equal(minutes.value, "7");
+  doc.querySelector("textarea").value = "Read the build log";
+  assert.ok(minutes.form.checkValidity(), "Save accepts the Pilot's interval");
+  for (const invalid of ["4", "7.5"]) {
+    minutes.value = invalid;
+    assert.equal(minutes.form.checkValidity(), false, invalid);
+  }
+});
+
 test("a Read only Pilot's routine only looks: the editor turns off Can make changes and says why", () => {
   const scout = (permission: string) => ({
     id: "scout", name: "Scout", role: "", agent: "claude", permission, routine: routine({ every_minutes: 60, access: "work" }),
@@ -435,17 +453,18 @@ for (const control of ["Run now", "Can make changes"]) {
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(host);
     const button = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === control)!;
-    const render = (state: "off" | "running" | "available") => React.act(async () => {
+    const render = (state: "off" | "running" | "elsewhere" | "unknown" | "available") => React.act(async () => {
       const pilot = { id: "atlas", name: "Atlas", permission: state === "available" ? "ask_first" : "read_only",
         routine: routine({ enabled: state !== "off", every_minutes: 60, access: "read" }) };
-      const row = { ...pilot, pilot: "Atlas", title: "Checks", runs: state === "running" ? [run({ status: "running" })] : [] };
+      const row = { ...pilot, pilot: "Atlas", title: "Checks", pilot_local: state === "unknown" ? null : state !== "elsewhere",
+        runs: state === "running" ? [run({ status: "running" })] : [] };
       root.render(control === "Run now"
         ? <r.RoutineItem row={row as any} now={0} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />
         : <r.RoutineEditor edit="Edit routine" home={{ projects: [], pilots: [pilot] } as any} pilot={pilot as any}
             refresh={() => {}} form={() => {}} />);
     });
     try {
-      const blocked = control === "Run now" ? ["off", "running"] as const : ["off"] as const;
+      const blocked = control === "Run now" ? ["off", "running", "elsewhere"] as const : ["off"] as const;
       for (const state of blocked) {
         await render(state);
         const action = button();
@@ -456,9 +475,16 @@ for (const control of ["Run now", "Can make changes"]) {
         assert.equal(action.hasAttribute("title"), false);
         const description = document.getElementById(action.getAttribute("aria-describedby") || "");
         assert.ok(description && !description.closest('[hidden], [aria-hidden="true"]'));
-        assert.match(description.textContent || "", control !== "Run now" ? /Atlas is Read only/ : state === "off" ? /Turn it on/ : /running/);
+        const reason = control !== "Run now" ? /Atlas is Read only/ : state === "off" ? /Turn it on/
+          : state === "elsewhere" ? /this computer.*Run now/i : /running/;
+        assert.match(description.textContent || "", reason);
         await React.act(async () => action.click());
         assert.ok(!calls.includes("routine_run_now"));
+      }
+      if (control === "Run now") {
+        await render("unknown");
+        assert.notEqual(button().getAttribute("aria-disabled"), "true");
+        assert.equal(button().hasAttribute("aria-describedby"), false);
       }
       // Unlock the same draft to reveal any change hidden by the Pilot's restriction.
       await render("available");

@@ -26,26 +26,35 @@ pub fn here(api: &Api, p: &Value) -> R<()> {
 
 /// The folder a thread this computer runs works in, else the chosen project; never one for a copy ([`here`]).
 pub fn folder(api: &Api, p: &Value) -> R<PathBuf> {
-    folder_and_project(api, p).map(|(folder, _)| folder)
+    if let Some(id) = p["thread"].as_str() {
+        let s = api.store.lock().map_err(e)?;
+        return remote::local_folder(&s, id.parse().map_err(e)?)?
+            .map(PathBuf::from)
+            .ok_or("Select a project first".into());
+    }
+    project(api, p).map(PathBuf::from)
 }
 
-/// [`folder`] and the project it belongs to: a thread's worktree belongs to the project it was made from.
-pub fn folder_and_project(api: &Api, p: &Value) -> R<(PathBuf, String)> {
-    let found = if let Some(id) = p["thread"].as_str() {
-        let id = id.parse::<i64>().map_err(e)?;
-        let s = api.store.lock().map_err(e)?;
-        let folder = remote::local_folder(&s, id)?;
-        let project = seq_shell::live::thread_project(&s, id).unwrap_or_default();
-        folder.map(|folder| (folder, project))
-    } else {
-        api.projects_list()?
-            .into_iter()
-            .find(|r| Some(&*r.path) == p["project"].as_str())
-            .map(|r| (r.path.clone(), r.path))
-    };
-    found
-        .map(|(folder, project)| (PathBuf::from(folder), project))
+fn project(api: &Api, p: &Value) -> R<String> {
+    api.projects_list()?
+        .into_iter()
+        .find(|r| Some(&*r.path) == p["project"].as_str())
+        .map(|r| r.path)
         .ok_or("Select a project first".into())
+}
+
+/// Resolve execution separately from file access. A thread always wins over a fallback project.
+pub fn command_scope(api: &Api, p: &Value) -> R<(PathBuf, String)> {
+    if !p["thread"].is_null() {
+        let id = p["thread"]
+            .as_str()
+            .ok_or("Invalid thread")?
+            .parse()
+            .map_err(e)?;
+        return remote::command_folder(api, id);
+    }
+    let path = project(api, p)?;
+    Ok((PathBuf::from(&path), path))
 }
 
 // Only an existing, listed skill can be edited. Resolve its location here, never
@@ -573,7 +582,7 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         let db = api.store.lock().map_err(e)?;
         remote::local_folder(&db, tid)?
     };
-    let path = if let Some(id) = p["artifact_id"].as_i64() {
+    let (path, artifact) = if let Some(id) = p["artifact_id"].as_i64() {
         let a = api
             .reads(move |db| db.artifact(id).map_err(e))?
             .filter(|a| a.thread_id == tid)
@@ -581,7 +590,7 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         if a.path.is_empty() {
             return stored_output(api, &a);
         }
-        a.path
+        (a.path.clone(), Some(a))
     } else {
         let id = p["message_id"].as_i64().ok_or(missing)?;
         let rows = api.reads(move |db| {
@@ -596,11 +605,34 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         if event["type"] != "widget" || event["kind"] != "file" {
             return Err(missing.into());
         }
-        event["data"]["path"].as_str().ok_or(missing)?.to_owned()
+        (
+            event["data"]["path"].as_str().ok_or(missing)?.to_owned(),
+            None,
+        )
     };
     // Windows can authenticate to a remote share during canonicalization, before containment is checked.
+    // Published files can carry Rust's canonical drive prefix. Do not unwrap UNC or device paths.
+    #[cfg(windows)]
+    let path = match path.strip_prefix(r"\\?\") {
+        Some(local)
+            if matches!(
+                local.as_bytes(),
+                [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..]
+            ) =>
+        {
+            local.to_owned()
+        }
+        _ => path,
+    };
+    let drive = cfg!(windows)
+        && matches!(
+            path.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
+        );
+    let tail = if drive { &path[2..] } else { &path };
     if path.trim() != path
-        || path.contains(':')
+        || tail.contains(':')
+        || (cfg!(windows) && path.starts_with('/'))
         || path.starts_with('\\')
         || path.starts_with("//")
         || path.starts_with("/\\")
@@ -608,22 +640,40 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
     {
         return Err(missing.into());
     }
-    let root = PathBuf::from(folder.ok_or(missing)?)
-        .canonicalize()
-        .map_err(e)?;
+    let folder = PathBuf::from(folder.ok_or(missing)?);
+    #[cfg(windows)]
+    if !matches!(folder.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+    {
+        return Err(missing.into());
+    }
+    let root = sequence_core::envapi::real(&folder).ok_or(missing)?;
+    let named = root.join(&path);
+    let (_, own) = sequence_core::runfolder::own_folders()?;
+    if sequence_core::envapi::thread::output_missing(&root, &named, &own).map_err(|e| e.message)? {
+        let a = artifact.ok_or("File not found")?;
+        let ext = named
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !matches!(
+            (ext.as_str(), a.language.as_str()),
+            ("html" | "htm", "html")
+                | ("md" | "markdown", "md" | "markdown")
+                | ("txt", "text")
+                | ("json", "json")
+                | ("csv", "csv")
+                | ("tsv", "tsv")
+                | ("svg", "svg")
+        ) {
+            return Err("File not found".into());
+        }
+        return stored_output(api, &a);
+    }
     // Finder treats an application bundle as a single item. Only a real bundle directory may be revealed.
     #[cfg(target_os = "macos")]
     if path.to_ascii_lowercase().ends_with(".app") {
-        let named = root.join(&path);
-        let (_, mut own) = sequence_core::runfolder::own_folders()?;
-        own.retain(|dir| {
-            !dir.canonicalize()
-                .is_ok_and(|parent| root.starts_with(parent))
-        });
-        let roots = sequence_core::envapi::Roots::new(None, std::slice::from_ref(&root), &own);
-        let real = roots
-            .allows(named.to_str().ok_or(missing)?)
-            .map_err(|e| e.message)?;
+        let real = named.canonicalize().map_err(e)?;
         let meta = real.symlink_metadata().map_err(e)?;
         if real != named {
             return Err(missing.into());
@@ -634,14 +684,7 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
             );
         }
     }
-    located_output(&root, &path)
-}
-
-fn located_output(root: &Path, path: &str) -> R<Value> {
-    let root = root.to_str().ok_or("Invalid folder")?;
-    #[cfg(windows)]
-    let root = root.strip_prefix(r"\\?\").unwrap_or(root);
-    let mut found = located(Path::new(root), path)?;
+    let mut found = located(&root, &path)?;
     found["root"] = json!(root);
     Ok(found)
 }
@@ -651,17 +694,21 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
     use std::fs;
     use std::io::Write;
     let changed = "Stored output is unavailable";
-    if a.truncated {
-        return Err(changed.into());
+    let digest = sequence_core::proof::sha256_hex(a.content.as_bytes());
+    // Only pathless legacy publications predate full-content fingerprints.
+    let legacy = a.path.is_empty() && a.sha256.is_empty() && a.size == 0;
+    if a.truncated
+        || a.content.is_empty()
+        || (!legacy && (a.size != a.content.len() as i64 || digest != a.sha256))
+    {
+        return Err("Stored output is incomplete".into());
     }
     let store = api
         .trace_db_path
         .as_deref()
         .and_then(Path::parent)
-        .ok_or(changed)?
-        .canonicalize()
-        .map_err(e)?;
-    let digest = sequence_core::proof::sha256_hex(a.content.as_bytes());
+        .and_then(sequence_core::envapi::real)
+        .ok_or(changed)?;
     let ext = match a.language.as_str() {
         "markdown" | "md" => "md",
         "html" | "svg" | "json" | "csv" | "tsv" => &a.language,
@@ -680,7 +727,7 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
     let name = format!("{}.{ext}", if stem.is_empty() { "Document" } else { stem });
     let base = format!("output-{}-{}", a.id, digest);
     let mut index = 0u64;
-    let root = loop {
+    loop {
         let root = store.join(if index == 0 {
             base.clone()
         } else {
@@ -691,7 +738,7 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
             Err(err) => return Err(e(err)),
         }
-        if root.canonicalize().map_err(e)? != root {
+        if sequence_core::envapi::real(&root).as_ref() != Some(&root) {
             return Err(changed.into());
         }
         let path = root.join(&name);
@@ -712,34 +759,35 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
             Err(err) => return Err(e(err)),
         }
-        if path.canonicalize().map_err(e)? != path || !path.is_file() {
+        if sequence_core::envapi::real(&path).as_ref() != Some(&path) || !path.is_file() {
             return Err(changed.into());
         }
-        let meta = fs::metadata(&path).map_err(e)?;
-        if meta.permissions().readonly()
-            && meta.len() == a.content.len() as u64
-            && fs::read(&path).map_err(e)? == a.content.as_bytes()
+        if let Some((meta, probe)) =
+            sequence_core::envapi::thread::verified_export(&path, a.content.as_bytes())
+                .map_err(e)?
         {
-            break root;
+            let mut found = file_info(&path, meta, probe);
+            found["root"] = json!(path.parent().ok_or(changed)?);
+            found["stored"] = json!(true);
+            return Ok(found);
         }
         index += 1;
-    };
-    let mut found = located_output(&root, &name)?;
-    found["stored"] = json!(true);
-    Ok(found)
+    }
 }
 
 fn located(root: &Path, path: &str) -> R<Value> {
     use sequence_core::envapi::thread as at;
     let (_, own) = sequence_core::runfolder::own_folders()?;
     let (real, meta, probe) = at::thread_path(root, path, &own).map_err(|e| e.message)?;
+    Ok(file_info(&real, meta, probe))
+}
+
+fn file_info(real: &Path, meta: std::fs::Metadata, probe: Option<String>) -> Value {
     let opens = probe.is_some();
     let modified = (meta.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64);
-    Ok(
-        json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified, "probe": probe}),
-    )
+    json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified, "probe": probe})
 }
 
 /// A picture pasted into thread `p.thread` (`p.path`, as its prompt names it): from the computer that runs it, read
@@ -838,15 +886,24 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
         let Some(target) = step["target"].as_str().filter(|s| !s.is_empty()) else {
             continue;
         };
+        // Keep deleted files too: check the reported name without opening the target.
         let path = Path::new(target);
-        let name = root
+        let relative = root
             .and_then(|dir| path.strip_prefix(dir).ok())
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+            .unwrap_or(path);
+        let name = relative.to_string_lossy().replace('\\', "/");
+        let name = name.trim_start_matches("./");
+        if name.is_empty()
+            || name.as_bytes().get(1) == Some(&b':')
+            || !Path::new(name)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        {
+            continue;
+        }
         let key = (
             turn,
-            name,
+            name.to_owned(),
             step["id"]
                 .as_str()
                 .map(str::to_owned)
@@ -901,7 +958,7 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
 use tests::git;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use remote::NOT_LOCAL;
 
@@ -1156,7 +1213,7 @@ mod tests {
         }
     }
 
-    fn redirect_folder(link: &Path, outside: &Path) {
+    pub(crate) fn redirect_folder(link: &Path, outside: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink(outside, link).unwrap();
         #[cfg(windows)]
@@ -1413,6 +1470,112 @@ mod tests {
             .unwrap()
             .id;
         (own, copy)
+    }
+
+    // The Windows shell starts with /d, so the test runs no user startup commands.
+    #[cfg(windows)]
+    #[test]
+    fn an_open_terminal_refuses_new_input_after_a_remote_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = Arc::new(api_in(dir.path()));
+        let (own, _) = mine_and_theirs(&api, &dir.path().to_string_lossy());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        let mut call = |method: &str, args| {
+            terminals.submit(1, method.into(), args).unwrap();
+            loop {
+                let msg = rx.blocking_recv().unwrap();
+                if msg["id"] == 1 {
+                    return msg["error"]["message"].clone();
+                }
+            }
+        };
+        let open = json!({"id":"t","thread":own.to_string(),"rows":25,"cols":80});
+        assert_eq!(call("terminal.open", open), Value::Null);
+        let input = json!({"id":"t","data":"\u{1b}[1;1R"});
+        assert_eq!(call("terminal.write", input.clone()), Value::Null);
+        api.store
+            .lock()
+            .unwrap()
+            .set_kv(&format!("run_on:{own}"), "linked")
+            .unwrap();
+        assert_eq!(call("terminal.write", input), NOT_LOCAL);
+        assert_eq!(call("terminal.close", json!({"id":"t"})), Value::Null);
+    }
+
+    #[test]
+    fn remote_placement_cannot_start_local_project_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        std::fs::create_dir_all(app.join(".nova")).unwrap();
+        std::fs::write(
+            app.join(".nova/actions.json"),
+            r#"{"actions":[{"name":"Seed","command":"echo seeded","kind":"other"}]}"#,
+        )
+        .unwrap();
+        let api = Arc::new(api_in(dir.path()));
+        let path = app.to_string_lossy();
+        let (own, copy) = mine_and_theirs(&api, &path);
+        let hosted = {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Hosted", "claude", None, "chat", Some(&path))
+                .unwrap();
+            s.resolve_or_create_room(
+                id,
+                None,
+                sequence_core::ids::RoomKind::CodeThread,
+                Some("another-host"),
+                None,
+            )
+            .unwrap();
+            id
+        };
+        let side = {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Side", "claude", Some(own), "chat", Some(&path))
+                .unwrap();
+            sequence_core::sessions::set_runs_on(&s, id, "Laptop").unwrap();
+            id
+        };
+        let pin = |key: &str| {
+            api.store
+                .lock()
+                .unwrap()
+                .set_kv(&format!("run_on:{own}"), key)
+                .unwrap()
+        };
+        let scope = |id: i64| json!({"thread": id.to_string(), "project": path, "name": "Seed", "id": "test"});
+        let ask = || crate::actions::dispatch(&api, "actions.run", &scope(own)).unwrap();
+        assert_eq!(ask()["approve"]["command"], "echo seeded");
+        pin("linked");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        for id in [hosted, own, side, copy] {
+            let p = scope(id);
+            for method in [
+                "actions.list",
+                "actions.run",
+                "preview.detect",
+                "preview.run",
+            ] {
+                let result = crate::rpc::dispatch(
+                    &api,
+                    Default::default(),
+                    Default::default(),
+                    None,
+                    method,
+                    p.clone(),
+                );
+                assert_eq!(result.unwrap_err(), NOT_LOCAL, "{method} on {id}");
+            }
+            // Omit dimensions so even a regression cannot start a real shell.
+            terminals.submit(1, "terminal.open".into(), p).unwrap();
+            assert_eq!(rx.blocking_recv().unwrap()["error"]["message"], NOT_LOCAL);
+        }
+        pin("");
+        assert_eq!(ask()["approve"]["command"], "echo seeded");
     }
 
     /// A thread this computer runs shows its own picture through the same reader another computer is answered with;

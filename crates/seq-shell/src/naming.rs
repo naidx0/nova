@@ -33,12 +33,34 @@ pub async fn ask_raw(
     prompt: &str,
     wait: Duration,
 ) -> Option<String> {
+    ask_on(None, program, account, args, prompt, wait).await
+}
+
+pub(crate) async fn ask_on(
+    live: Option<&crate::live::Live>,
+    program: PathBuf,
+    account: AccountEnv,
+    args: Vec<String>,
+    prompt: &str,
+    wait: Duration,
+) -> Option<String> {
     let dir = std::env::temp_dir().join("sequence-title");
     std::fs::create_dir_all(&dir).ok()?;
-    let mut s = seq_providers::open(title_spec(program, account, args, dir))
-        .await
-        .ok()?;
-    if s.prompt(prompt).await.is_err() {
+    let mut spec = title_spec(program, account, args, dir);
+    if let Some(live) = live {
+        // A previous candidate or a busy computer may have kept the request waiting.
+        let slot = sequence_core::agent_slots::global()
+            .acquire_unthreaded()
+            .await;
+        live.require_provider(&spec.account.provider).ok()?;
+        spec.keepalive.push(std::sync::Arc::new(slot));
+    }
+    let provider = spec.account.provider.clone();
+    let mut s = seq_providers::open(spec).await.ok()?;
+    // The CLI handshake can outlast the provider choice.
+    if live.is_some_and(|lv| lv.require_provider(&provider).is_err())
+        || s.prompt(prompt).await.is_err()
+    {
         s.close().await;
         return None;
     }
@@ -46,7 +68,7 @@ pub async fn ask_raw(
     let read = async {
         while let Some(ev) = s.events().recv().await {
             match ev {
-                AgentEvent::Text { delta } => text.push_str(&delta),
+                AgentEvent::Text { delta, .. } => text.push_str(&delta),
                 AgentEvent::Done { .. } | AgentEvent::Exit { .. } => return true,
                 // Naming a chat never needs a tool: every request is denied at once.
                 AgentEvent::Approval { id, .. } => {
@@ -250,7 +272,7 @@ pub(crate) async fn name_on(
         let _active = crate::live::ACTIVE.begin(agent);
         let raw = tokio::time::timeout_at(
             deadline,
-            ask_raw(program, account, args, &ask, TITLE_WAIT / 2),
+            ask_on(Some(lv), program, account, args, &ask, TITLE_WAIT / 2),
         )
         .await
         .ok()

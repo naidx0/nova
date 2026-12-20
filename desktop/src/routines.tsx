@@ -320,7 +320,10 @@ export function RoutineItem({
   const last = row.runs.find((x) => x.status !== "skipped");
   const runReasonId = useId();
   const runReason =
-    !r.enabled ? "Turn it on to run it." : last?.status === "running" ? "This routine is already running." : "";
+    !r.enabled ? "Turn it on to run it."
+    : last?.status === "running" ? "This routine is already running."
+    : row.pilot_local === false ? "Move this Pilot to this computer to use Run now."
+    : "";
   const failedStart = last?.status === "failed" && !last.thread_id;
   const waiting = row.waiting_for && {
     answer: "After your reply",
@@ -797,7 +800,6 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
               <input
                 type="number"
                 min={5}
-                step={5}
                 aria-label="Minutes between runs"
                 value={d.minutes}
                 onChange={(e) => set({ minutes: Number(e.target.value) })}

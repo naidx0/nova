@@ -28,8 +28,8 @@
   --line: rgba(0, 0, 0, 0.07);
   --line2: rgba(0, 0, 0, 0.13);
   --t1: #141414;
-  --t2: #525252;
-  --t3: #6e6e6e;
+  --t2: #474747;
+  --t3: #5e5e5e;
   --onplan: #ffffff;
   --sel: #ececec;
   --hov: #f3f3f3;
@@ -116,7 +116,10 @@
   --avatar-bg: #1b172a;
   --avatar-mid: #6e56cf;
   --avatar-hi: #d9d3f3;
-  --quiet: #5c5c5c;
+  --avatar-black-bg: #141414;
+  --avatar-black-mid: #878787;
+  --avatar-black-hi: #f5f5f5;
+  --quiet: #575757;
   /* Project mark tones (icons.tsx `tones`): ten accents, distinct in hue and even in weight on a white sidebar. */
   --mark-slate: #56677d;
   --mark-azure: #2563d9;
@@ -149,19 +152,19 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #141414;
-  --bg2: #0e0e0e;
-  --s1: #1f1f1f;
-  --s2: #262626;
-  --s3: #303030;
-  --line: rgba(255, 255, 255, 0.07);
-  --line2: rgba(255, 255, 255, 0.13);
+  --bg: #101010;
+  --bg2: #0a0a0a;
+  --s1: #1a1a1a;
+  --s2: #222222;
+  --s3: #2c2c2c;
+  --line: rgba(255, 255, 255, 0.08);
+  --line2: rgba(255, 255, 255, 0.14);
   --t1: #f5f5f5;
-  --t2: #b0b0b0;
-  --t3: #878787;
-  --onplan: #0e0e0e;
-  --sel: #242424;
-  --hov: #1b1b1b;
+  --t2: #bdbdbd;
+  --t3: #999999;
+  --onplan: #0a0a0a;
+  --sel: #1f1f1f;
+  --hov: #161616;
   --live: rgba(245, 245, 245, 0.035);
   --plan: #a594ff;
   --planw: rgba(165, 148, 255, 0.15);
@@ -177,11 +180,11 @@
   --u0: #d97757;
   --u1: #8e8e93;
   --u2: #6f86d9;
-  --card18: #1a1a1a;
+  --card18: #151515;
   --thumb18: #f5f5f5;
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --quiet: #a8a8a8;
-  --pop: #141414;
+  --quiet: #adadad;
+  --pop: #101010;
   --pop-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
   --mark-slate: #98a8bd;
   --mark-azure: #6ea4ff;
@@ -588,8 +591,15 @@ main,
 }
 .rail .usageMeter {
   flex-direction: column;
+  width: 48px;
   gap: 2px;
-  font-size: 11px;
+  font-size: var(--f11);
+  color: var(--t2);
+  white-space: nowrap;
+}
+.rail .usageMeter .fig {
+  font-weight: 600;
+  color: var(--t1);
 }
 .rail .usageMeter .tooltip {
   display: none;
@@ -816,6 +826,11 @@ main,
   height: 14px;
   width: 14px;
 }
+/* A row whose computer is not online says so in one word. The row keeps its own state. */
+.rowMeta .ownerOffline {
+  flex: none;
+  color: var(--quiet);
+}
 /* The agent's mark closes a thread row's bottom line, pinned right under the time; the computer keeps the left. */
 .rowMeta .glyph {
   height: 13px;
@@ -846,6 +861,11 @@ main,
 .threadRow[data-current="true"] {
   --row: var(--sel);
   background: var(--row);
+}
+/* Another computer runs this thread: a still hairline inside the row's edge, never violet and never moving, so
+   running and needs-you keep their own marks. */
+.threadRow[data-hosted] {
+  box-shadow: inset 0 0 0 var(--hairline) var(--line2);
 }
 .threadRow .threadLink {
   display: flex;
@@ -1038,6 +1058,9 @@ main,
   background: var(--s1);
   box-shadow: inset 0 0 0 1.5px var(--t1);
 }
+details:not([open]) > .projectGroup svg:last-child {
+  transform: rotate(-90deg);
+}
 .projectGroup {
   display: flex;
   align-items: center;
@@ -1178,7 +1201,8 @@ header .tb[aria-pressed="true"] {
   height: auto !important;
 }
 .chat {
-  padding: 0 28px 10px;
+  --chat-inset: 28px;
+  padding: 0 var(--chat-inset) 10px;
   container-type: inline-size;
 }
 .measure {
@@ -1213,7 +1237,7 @@ header .tb[aria-pressed="true"] {
   font-size: 13.5px;
   color: var(--t3);
 }
-/* Where a new thread runs, on one centred line: repo, computer, worktree, split by hairlines. */
+/* Where a new thread runs. Keep the destination pickers together above the switches in a split pane. */
 .setup {
   align-items: center;
   justify-content: center;
@@ -1229,6 +1253,7 @@ header .tb[aria-pressed="true"] {
 .setup button {
   min-width: 0;
   max-width: 34%;
+  white-space: nowrap;
   height: 30px;
   min-height: 30px;
   gap: 7px;
@@ -1236,6 +1261,36 @@ header .tb[aria-pressed="true"] {
   border-radius: var(--pill);
   font: 450 12.5px/1.5 var(--sans);
   color: var(--t2);
+}
+.setup button[aria-pressed] {
+  flex: none;
+  max-width: none;
+}
+@container (max-width: 560px) {
+  .setup {
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+  .setup > i:nth-of-type(2) {
+    flex-basis: 100%;
+    height: 0;
+  }
+  .setup button {
+    max-width: calc(50% - var(--space-6));
+    gap: var(--space-4);
+    padding-inline: var(--space-6);
+  }
+}
+@container (max-width: 270px) {
+  .setup {
+    flex-direction: column;
+  }
+  .setup > i {
+    display: none;
+  }
+  .setup button {
+    max-width: 100%;
+  }
 }
 .setup button:not(:disabled):hover,
 .setup button[aria-expanded="true"] {
@@ -1292,6 +1347,10 @@ header .tb[aria-pressed="true"] {
 }
 .new .composerArea {
   --cz-in: 8px;
+}
+/* A Connect notice (.connectToast) rides just above it, so it never covers the draft, Send or the meters. */
+.chat:not(.new) .composerArea {
+  anchor-name: --composer-area;
 }
 .composer {
   background: var(--bg);
@@ -1444,7 +1503,7 @@ footer {
   margin-top: 8px;
   padding: 0;
   color: var(--t3);
-  font-size: var(--f11);
+  font-size: var(--f12);
 }
 footer > button {
   display: flex;
@@ -1456,7 +1515,7 @@ footer > button {
   min-height: 22px;
   height: 22px;
   color: var(--t3);
-  font: 400 var(--f11)/1.3 var(--sans);
+  font: 400 var(--f12)/1.3 var(--sans);
   font-variant-numeric: tabular-nums;
   border-radius: var(--r-xs);
   white-space: nowrap;
@@ -1507,7 +1566,6 @@ footer .footMeters:last-child {
   width: var(--fill);
   height: 1px;
   background: color-mix(in srgb, var(--t2) 90%, var(--quota, var(--u1)));
-  opacity: 0.48;
   transition: width var(--t-panel) var(--soft);
 }
 .gaugePace,
@@ -1645,6 +1703,15 @@ footer[inert] {
   min-height: 30px;
   padding: 4px;
 }
+.chat .composer[data-pilot] textarea {
+  padding-block: var(--space-8);
+}
+/* Keep inline controls centred on the last line of the draft. */
+@container (width > 500px) {
+  .composer[data-pilot] .composeBar > button {
+    margin-bottom: var(--space-4);
+  }
+}
 .chat:not(.new) .add { grid-area: 1 / 1; }
 .chat:not(.new) .model { grid-area: 1 / 3; }
 .chat:not(.new) .send { grid-area: 1 / 4; }
@@ -1711,11 +1778,12 @@ footer[inert] {
   .chat:not(.new) .send { grid-area: 2 / 4; }
 }
 /* Both gutters stay reserved so the column, and the composer under it, stay
-   centred whether or not the scrollbar shows. It reaches 6px further out than
-   its padding, past the gutters, so the column is exactly the composer's width. */
+   centred whether or not the scrollbar shows. It reaches out to the chat's own
+   edge, so the scrollbar runs along that edge, outside the text; its padding and
+   a gutter make up the chat's, so the column is exactly the composer's width. */
 .transcript {
-  margin-inline: -18px;
-  padding: 28px 12px 48px;
+  margin-inline: calc(-1 * var(--chat-inset));
+  padding: 28px calc(var(--chat-inset) - 6px) 48px;
   overflow-anchor: none;
   user-select: text;
   scrollbar-gutter: stable both-edges;
@@ -1833,6 +1901,12 @@ footer[inert] {
   color: var(--t1);
   font-weight: 500;
 }
+.hostOfflineActions {
+  display: flex;
+  gap: 8px;
+  flex-basis: 100%;
+  margin-top: 6px;
+}
 .prompt[data-fold] {
   --fade: 0px;
   interpolate-size: allow-keywords;
@@ -1880,18 +1954,61 @@ article ol {
 article ol {
   list-style: decimal;
 }
+/* A table reads as rows, not a grid: a hairline between rows, a stronger one under the header, the text starting at
+   the column's own edge. Cells wrap between words (code anywhere), and a table still wider than the reply scrolls
+   inside it. */
 article table {
   display: block;
   overflow: auto;
-  margin: 16px 0;
+  margin: var(--space-16) 0;
   width: max-content;
   max-width: 100%;
   border-collapse: collapse;
+  font-size: var(--f14);
+  line-height: 1.5;
 }
 article th,
 article td {
-  border: 1px solid var(--line2);
-  padding: 6px 12px;
+  padding: var(--space-8) var(--space-12);
+  border-bottom: var(--hairline) solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+article :is(th, td):first-child {
+  padding-left: 0;
+}
+article :is(th, td):last-child {
+  padding-right: 0;
+}
+article th {
+  font-weight: 500;
+  color: var(--t2);
+  border-bottom-color: var(--line2);
+}
+article tr:last-child > td {
+  border-bottom: 0;
+}
+article td code {
+  overflow-wrap: anywhere;
+}
+/* Short tables under sibling headings (markdown.tsx) share a row while the reply gives each the width it reads well
+   at, --tables-min, and stack once it is narrower: a narrow pane or a larger zoom. */
+article .mdTables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--tables-min), 50% - var(--space-16))), 1fr));
+  gap: var(--space-16) calc(2 * var(--space-16));
+  margin: var(--space-16) 0;
+}
+article .mdTables > section {
+  min-width: 0;
+}
+article .mdTables > section > :first-child {
+  margin-top: 0;
+}
+article .mdTables > section > :last-child {
+  margin-bottom: 0;
 }
 article h1,
 article h2,
@@ -2114,6 +2231,7 @@ article .mdLink[aria-disabled="true"] {
   font: 12px/1.4 var(--mono);
 }
 .steps .aside {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2180,15 +2298,11 @@ article .mdLink[aria-disabled="true"] {
   color: var(--t2);
   white-space: pre-wrap;
 }
-/* Words said between steps read in the log as quiet prose, a step under the reply. */
+/* Narration uses the reply’s type and contrast inside the tighter step rhythm. */
 .steps .said {
-  color: var(--t2);
   padding: 4px 8px 4px 23px;
 }
 .steps .said article {
-  font-size: var(--f13);
-  line-height: 1.6;
-  color: inherit;
   padding-bottom: 0;
 }
 .steps .said article > * {
@@ -2210,13 +2324,13 @@ article .mdLink[aria-disabled="true"] {
 .steps .now > .spin:first-child {
   color: var(--t1);
 }
-/* A live thought streams under its line into a window up to 256px tall: its newest lines in full ink, older ones
-   decaying as they rise, the oldest gone at the top. */
+/* Anchor the fade to the full window so short thoughts keep their ink. Even at the top, keep AA contrast. */
 .steps .liveThought {
+  --thought-height: 12lh;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  max-height: 256px;
+  max-height: var(--thought-height);
   margin: 2px 0 6px 6px;
   padding-left: 14px;
   border-left: 1px solid var(--line);
@@ -2227,7 +2341,9 @@ article .mdLink[aria-disabled="true"] {
   color: var(--t2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  mask-image: linear-gradient(transparent, color-mix(in srgb, currentColor 30%, transparent) 35%, currentColor 80%);
+  mask-image: linear-gradient(color-mix(in srgb, currentColor 85%, transparent), currentColor 2lh);
+  mask-size: 100% var(--thought-height);
+  mask-position: bottom;
 }
 /* A picture a step read, under its line. */
 .steps .stepPicture {
@@ -2652,7 +2768,7 @@ article .mdLink[aria-disabled="true"] {
 .switchLine[data-failed] {
   color: var(--del-text);
 }
-/* Settings > Providers: Continuity follows the provider grid. */
+/* Settings > Providers: Continuity follows the provider list. */
 .continuity {
   border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--s1) 72%, transparent);
@@ -3238,6 +3354,11 @@ img.avatar {
   flex: none;
   object-fit: cover;
 }
+.avatar[data-portrait="black"] {
+  --avatar-bg: var(--avatar-black-bg);
+  --avatar-mid: var(--avatar-black-mid);
+  --avatar-hi: var(--avatar-black-hi);
+}
 .avatar.initial {
   display: grid;
   place-items: center;
@@ -3359,6 +3480,26 @@ img.avatar {
   background: var(--s1);
 }
 .modeSlots .itemText small {
+  color: var(--t3);
+}
+/* The model's advertised speeds under the slider, one row each, as the modes are. */
+.speedSlots {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+}
+.menu .speedSlots .item {
+  min-height: 42px;
+  height: auto;
+  padding: 6px 10px;
+  gap: 10px;
+  border-radius: var(--r-ctl);
+}
+.menu .speedSlots .item[aria-checked="true"] {
+  background: var(--s1);
+}
+.speedSlots .itemText small {
   color: var(--t3);
 }
 .pickTitle {
@@ -4092,76 +4233,31 @@ button.sq.solid.danger:disabled {
 .group > .line + .line {
   border-top: 1px solid var(--line);
 }
-/* Settings > Providers: a card per provider, two to a row; the open one's detail spans both columns under its row. */
-.providerGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+.providerList > .providerPanel + .line {
+  border-top: 1px solid var(--line);
 }
 .providerCard {
-  width: 100%;
+  flex: 1;
   min-width: 0;
-  flex-direction: column;
-  align-items: stretch;
+  min-height: 44px;
   gap: 12px;
-  min-height: 160px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--card18);
   color: var(--t1);
-  text-align: left;
-  transition:
-    background-color var(--t-hover) var(--easeout),
-    border-color var(--t-hover) var(--easeout);
 }
-.providerCard:not(:disabled):hover {
-  background: var(--hov);
-  border-color: var(--line2);
-}
-.providerCard[aria-expanded="true"],
-.providerCard[aria-expanded="true"]:not(:disabled):hover {
-  background: var(--sel);
-  border-color: var(--line2);
-}
-.providerCardHead,
-.providerCardFoot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.providerCardHead b {
-  min-width: 0;
+.providerCard b {
   font-size: var(--f14);
   font-weight: 550;
 }
-.providerCardBody {
+.providerStatus {
+  margin-left: auto;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.providerCardBody small,
-.providerCardFoot {
-  display: flex;
-  gap: 2px 8px;
-  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--quiet);
   font-size: var(--f12);
   font-weight: 400;
-  color: var(--quiet);
-}
-/* A badge is 24 px tall: rows with and without one line up across the grid. */
-.providerCardBody > .accountMeta,
-.providerCardFoot {
-  min-height: 24px;
-}
-.providerCardFoot {
-  margin-top: auto;
 }
 .providerChevron {
-  margin-left: auto;
-  color: var(--t3);
+  color: var(--quiet);
   transition: transform var(--t-hover) var(--easeout);
 }
 .providerCard[aria-expanded="true"] .providerChevron {
@@ -4183,7 +4279,6 @@ button.sq.solid.danger:disabled {
   box-shadow: none;
 }
 .providerPanel {
-  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4191,10 +4286,8 @@ button.sq.solid.danger:disabled {
   padding: 8px 0 20px;
   animation: enter var(--t-fold) var(--easeout);
 }
-.providerPanel > .line h2 {
-  font-size: 19px;
-  font-weight: 550;
-  letter-spacing: -0.025em;
+.providerPanel > .line > .ghost {
+  margin-left: auto;
 }
 .providerPanel > .line h3 {
   margin: 16px 0 0;
@@ -4208,7 +4301,6 @@ button.sq.solid.danger:disabled {
   align-items: center;
   gap: 2px 8px;
 }
-.providerCard .modelName,
 .providerPanel .modelName {
   font: 400 var(--f12) / 1.5 var(--mono);
   color: var(--t1);
@@ -4256,6 +4348,7 @@ button[role="switch"][aria-checked="true"] i {
   transform: translateX(14px);
 }
 .bench {
+  --chat-inset: 18px;
   padding: 0 12px 14px;
   position: relative;
   flex: 1;
@@ -5033,15 +5126,20 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   width: 100%;
   font: var(--f12) var(--mono);
 }
-/* Overview never narrows the chat box. Where the window has room (main.tsx measures it) it docks beside the full 744px
-   column, which moves left of it; elsewhere it is a drawer over the chat's right edge that slides in on --drawer and
-   away again when shut. */
+/* Overview never narrows the chat box or moves it off the pane's centre. Where the pane has room for it on both sides
+   of the centred 744px column (main.tsx measures it) it docks at the right; elsewhere it is a drawer over the chat's
+   right edge that slides in on --drawer and away again when shut. */
 .workspace {
   --ow: 264px;
   --veil: color-mix(in srgb, var(--bg2) 55%, transparent);
 }
+/* Docked, the transcript still scrolls up to Overview's edge, its column centred on the pane. */
 .chat[data-beside] {
-  padding-right: calc(28px + var(--ow));
+  padding-inline: calc(var(--chat-inset) + var(--ow));
+}
+.chat[data-beside] .transcript {
+  margin-left: calc(-1 * var(--chat-inset) - var(--ow));
+  padding-left: calc(var(--chat-inset) - 6px + var(--ow));
 }
 
 .overview {
@@ -5085,11 +5183,8 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
 .overview .ovHead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   height: 40px;
-  padding: 0 0 0 8px;
-  font-size: 12.5px;
-  font-weight: 500;
 }
 .ovHead button {
   color: var(--t3);
@@ -6018,10 +6113,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
 }
 @media (max-width: 1150px) {
   .chat {
-    padding-inline: 16px;
-  }
-  .setup {
-    gap: 0;
+    --chat-inset: 16px;
   }
 }
 @media (max-width: 1000px) {
@@ -6032,7 +6124,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
     padding-inline: 20px;
   }
   .chat {
-    padding-inline: 14px;
+    --chat-inset: 14px;
   }
 }
 
@@ -6237,9 +6329,11 @@ header .tb.actionsButton[data-state="failed"] > svg {
   height: calc(var(--space-10) + var(--space-4));
 }
 
+/* Above the composer area of an open conversation, where nothing under it is covered; in the corner without one. */
 .connectToast {
   position: fixed;
-  bottom: 20px;
+  position-anchor: --composer-area;
+  bottom: calc(anchor(top, var(--space-8)) + var(--space-12));
   right: 20px;
   z-index: 50;
   max-width: min(360px, 90vw);
@@ -6252,6 +6346,9 @@ header .tb.actionsButton[data-state="failed"] > svg {
   border: 1px solid var(--line2);
   box-shadow: var(--pop-shadow);
   font-size: var(--f13);
+}
+.connectToast button {
+  white-space: nowrap;
 }
 .connectToast p {
   color: var(--t2);

@@ -62,6 +62,72 @@ async fn an_unadded_self_signing_agent_is_never_offered() {
     );
 }
 
+#[tokio::test]
+async fn removing_a_provider_during_another_status_probe_prevents_its_probe() {
+    use sequence_core::accounts::SignIn;
+    let e = setup("remove-between-probes");
+    sign_in(&e.accounts.add("claude", "First", None, false).unwrap());
+    let codex = e.accounts.add("codex", "Second", None, false).unwrap();
+    sign_in(&codex);
+    let probed = e.dir.join("data/first-probed");
+    let first = fake_with_env(
+        &e.dir,
+        "fake-claude",
+        &[("FAKE_HOME_CAPTURE", probed.display().to_string())],
+    );
+    let second = fake_cli("codex").path;
+    let app = live_app(&e.dir, vec![("claude", first), ("codex", second.clone())]);
+    let live = &app.live;
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: e.dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::from(live.clone()),
+    });
+    live.api.set(Arc::downgrade(&api)).ok();
+    // Both are selected at discovery. The first status command marks the removal of the second.
+    live.provider_choices
+        .set(|api| {
+            let mut ids = vec!["claude".to_owned()];
+            if !api.live.get().unwrap().data.join("first-probed").exists() {
+                ids.push("codex".to_owned());
+            }
+            Ok(ids)
+        })
+        .unwrap();
+    let state = || {
+        e.accounts
+            .by_provider()
+            .unwrap()
+            .into_iter()
+            .flat_map(|p| p.accounts)
+            .find(|a| a.id == codex.id)
+            .unwrap()
+            .sign_in
+    };
+    assert_eq!(state(), SignIn::SignedOut);
+    // Another slow account lookup must not put an unbounded wait between consent and a probe.
+    let tid = thread_of(live, "gemini");
+    std::thread::scope(|scope| {
+        let busy = live.accounts.db.lock().unwrap();
+        let (done, wait) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = live.failover_candidates("gemini", tid);
+            let _ = done.send(());
+        });
+        let finished = wait.recv_timeout(std::time::Duration::from_secs(10));
+        drop(busy);
+        finished.expect("status waited for the shared accounts lock after reading consent");
+    });
+    assert!(probed.exists());
+    assert_eq!(state(), SignIn::SignedOut, "the withdrawn CLI was probed");
+    e.accounts.status(&codex.id, Some(&second)).unwrap();
+    assert_eq!(state(), SignIn::SignedIn);
+}
+
 #[test]
 fn failover_candidates_are_other_signed_in_providers() {
     let e = setup("cands");
@@ -354,6 +420,7 @@ async fn after_a_failover_the_pump_records_events_and_usage_for_the_new_agent() 
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     };
     let session = |id: &str| AgentEvent::Session {
@@ -1306,5 +1373,116 @@ async fn hotswap_checked_account_survives_missing_or_replaced_card_binding() {
         assert!(refused.err().is_some_and(|e| e.contains("account changed")));
         assert!(!launches.exists());
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A take-over runs in the thread's permission pick as a chat turn on that agent would ([`thread_mode`]): the same
+/// agent resuming after its reset keeps Claude's Plan, and Codex is refused, never started in its own full auto. A
+/// background run never took the pick, so its take-over does not either.
+#[tokio::test]
+async fn a_take_over_keeps_the_threads_permission_pick_or_is_refused() {
+    let dir = scratch("failover-mode");
+    let claude_args = dir.join("claude-args.txt");
+    let codex_start = dir.join("codex-start.json");
+    let claude = fake_with_env(
+        &dir,
+        "fake-claude",
+        &[(
+            "FAKE_ARG_CAPTURE",
+            claude_args.to_string_lossy().into_owned(),
+        )],
+    );
+    let codex = fake_with_env(
+        &dir,
+        "fake-codex",
+        &[(
+            "FAKE_CODEX_START",
+            codex_start.to_string_lossy().into_owned(),
+        )],
+    );
+    let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
+    sign_in(&accounts.add("claude", "Main", None, false).unwrap());
+    sign_in(&accounts.add("codex", "Work", None, false).unwrap());
+    drop(accounts);
+    let app = live_app(
+        &dir,
+        vec![("claude", claude.clone()), ("codex", codex.clone())],
+    );
+    let live = &app.live;
+    let thread = live
+        .store
+        .guard()
+        .create_thread("t", "claude", None)
+        .unwrap();
+    (live.store.guard())
+        .set_thread_permission_mode(thread, "claude", "plan")
+        .unwrap();
+    // The fake writes its arguments once its process is up, which may be after the open returns.
+    let started_in = |args: PathBuf| async move {
+        for _ in 0..200 {
+            if let Ok(args) = std::fs::read_to_string(&args) {
+                let args: Vec<&str> = args.lines().collect();
+                return args
+                    .windows(2)
+                    .find(|w| w[0] == "--permission-mode")
+                    .map(|w| w[1].to_string());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("Claude never started");
+    };
+    // The thread's chat turn on Claude starts in Plan.
+    let run_id = live.run_ids.run_id(thread, "claude");
+    live.hub.set_run_mode(&run_id, Mode::Auto);
+    let mut first = live
+        .open_chat("claude", claude.clone(), thread, &run_id, vec![], None)
+        .await
+        .unwrap()
+        .session;
+    assert_eq!(
+        started_in(claude_args.clone()).await.as_deref(),
+        Some("plan")
+    );
+    first.close().await;
+    std::fs::remove_file(&claude_args).unwrap();
+    let host = LiveHost {
+        live: live.clone(),
+        thread_id: thread,
+        run_id: run_id.clone(),
+    };
+    // Claude again after its reset: still Plan, never its full auto.
+    let mut same = fo::Host::open(&host, "claude", &claude).await.unwrap();
+    assert_eq!(
+        started_in(claude_args.clone()).await.as_deref(),
+        Some("plan")
+    );
+    same.close().await;
+    // Codex has no Plan of its own: the take-over is refused and Codex never starts.
+    assert_eq!(
+        agents(&fo::Host::candidates(&host, "claude").await),
+        ["codex"]
+    );
+    let err = fo::Host::open(&host, "codex", &codex)
+        .await
+        .err()
+        .expect("Claude's Plan is never run as Codex's full auto");
+    assert!(err.contains("permission mode for codex"), "{err}");
+    assert!(!codex_start.exists(), "Codex started although refused");
+    // A background run on the same thread never took the pick: its take-over opens Codex as it would have.
+    let background = "background-run";
+    live.hub.set_run_mode(background, Mode::Auto);
+    let mut bg = live
+        .open_in_with_resume("claude", claude, thread, background, 0, vec![], None)
+        .await
+        .unwrap()
+        .session;
+    bg.close().await;
+    let host = LiveHost {
+        live: live.clone(),
+        thread_id: thread,
+        run_id: background.into(),
+    };
+    let mut next = fo::Host::open(&host, "codex", &codex).await.unwrap();
+    next.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }

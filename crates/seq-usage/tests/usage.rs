@@ -1083,6 +1083,49 @@ fn log_row_first_then_run_row_counts_the_request_once() {
 }
 
 #[test]
+fn partial_call_evidence_keeps_the_whole_turn() {
+    let run = run_usage("s", ms("2026-10-21T12:00:00Z"), None);
+    for counts in [[100, 49, 0, 0, 0], [100, 50, 0, 0, 1], [99, 51, 0, 0, 0]] {
+        let u = Usage::memory(UTC()).unwrap();
+        u.insert_turn(run.clone(), &[("one".into(), counts)].into())
+            .unwrap();
+        assert_eq!(u.events(0, None).unwrap(), [run.clone().into_event()]);
+    }
+}
+
+#[test]
+fn nearby_distinct_messages_keep_their_usage_and_class() {
+    let ts = ms("2026-10-21T12:00:00Z");
+    for log_first in [false, true] {
+        for id in [Some("other"), None] {
+            let u = Usage::memory(UTC()).unwrap();
+            let mut run = run_usage("s", ts, id);
+            run.task_class = RunClass::Bot;
+            if id.is_none() {
+                run.cache_read = 20;
+            }
+            let log = sources::claude_line(
+                &claude_log_line("one", "s", "2026-10-21T12:00:01Z"),
+                "acc_claude",
+                "p",
+            )
+            .unwrap();
+            if log_first {
+                assert!(u.insert(&log).unwrap());
+            }
+            assert!(u.insert_run(run).unwrap());
+            if !log_first {
+                assert!(u.insert(&log).unwrap());
+            }
+            let rows = u.events(0, None).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].task_class, RunClass::Bot);
+            assert_eq!(rows[1].task_class, RunClass::Unknown);
+        }
+    }
+}
+
+#[test]
 fn without_a_request_id_session_and_timestamp_window_decide_in_both_orders() {
     let ts = ms("2026-10-21T12:00:00Z");
     // run first, log inside the window
@@ -1892,4 +1935,430 @@ fn codex_counts_archived_threads_in_a_windows_profile() {
     assert_eq!(u.scan(&codex).unwrap(), 0, "a moved thread counts once");
     assert_eq!(u.events(0, Some("acc_codex")).unwrap().len(), 2);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn reconciliation_waits_before_matching_identified_calls() {
+    concurrent_turn(
+        "turn-identified",
+        [("one".into(), [100, 50, 0, 0, 0])].into(),
+    );
+}
+
+#[test]
+fn reconciliation_waits_before_matching_fallback() {
+    concurrent_turn("turn-fallback", Default::default());
+}
+
+fn concurrent_turn(tag: &str, calls: std::collections::BTreeMap<String, [u64; 5]>) {
+    let path = tmp(tag).join("usage.db");
+    let u = Usage::open(&path, UTC()).unwrap();
+    let time = "2026-10-21T12:00:00Z";
+    let mut run = run_usage("s", ms(time), None);
+    run.task_class = RunClass::Bot;
+    let log = sources::claude_line(&claude_log_line("one", "s", time), "acc_claude", "p").unwrap();
+    // The scanner's matching row only becomes visible at commit.
+    let scanner = Connection::open(&path).unwrap();
+    scanner.execute_batch("BEGIN IMMEDIATE").unwrap();
+    scanner.execute("INSERT INTO usage_events(provider,account_id,session_id,project,model,ts,day,input,output,cache_write,cache_read,reasoning,cost_usd,cost_source,dedupe_key,source,request_id)
+        VALUES('claude','acc_claude','s','p',?1,?2,'2026-10-21',100,50,0,0,0,?3,'estimate',?4,'log','one')",
+        rusqlite::params![log.model,log.ts,log.cost_usd,log.dedupe_key]).unwrap();
+    let release = std::thread::spawn(move || {
+        // SQLite's busy timeout uses real time while the other connection owns the writer.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        scanner.execute_batch("COMMIT").unwrap();
+    });
+    let result = u.insert_turn(run, &calls);
+    release.join().unwrap();
+    result.unwrap();
+    assert_eq!(tokens_by_source(&u), [(Source::Log, 150)]);
+    assert_eq!(u.events(0, None).unwrap()[0].task_class, RunClass::Bot);
+}
+
+#[test]
+fn reconciliation_codex_missing_total_and_legacy_identity() {
+    use sources::{codex_line, CodexOut, CodexState};
+    for (total, expected) in [(None, 1), (Some(150), 1), (Some(300), 2)] {
+        for log_first in [true, false] {
+            let u = Usage::memory(UTC()).unwrap();
+            let mut state = CodexState {
+                session: "s".into(),
+                model: "gpt-5".into(),
+                ..Default::default()
+            };
+            let mut line = serde_json::json!({"type":"event_msg","timestamp":"2026-10-21T12:00:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":50}}}});
+            if let Some(n) = total {
+                line["payload"]["info"]["total_token_usage"] =
+                    serde_json::json!({"total_tokens":n});
+            }
+            let CodexOut::Usage(mut log) = codex_line(&line.to_string(), &mut state, "a").remove(0)
+            else {
+                panic!()
+            };
+            if log_first {
+                log.request_id.clear();
+                u.insert(&log).unwrap();
+            } // Legacy logs kept the total only in the key.
+            let mut run = run_usage("s", log.ts, Some("codex:s:150"));
+            run.provider = "codex".into();
+            run.account_id = "a".into();
+            run.model = state.model;
+            u.insert_run(run).unwrap();
+            if !log_first {
+                u.insert(&log).unwrap();
+            }
+            let rows = u.events(0, None).unwrap();
+            assert_eq!(rows.len(), expected, "{total:?}, log first {log_first}");
+            assert!(rows.iter().any(|e| e.request_id == "codex:s:150"));
+        }
+    }
+}
+
+#[test]
+fn reconciliation_grows_matched_row_and_original_rollup() {
+    let time = "2026-10-21T12:00:00Z";
+    for log_first in [true, false] {
+        let u = Usage::memory(UTC()).unwrap();
+        let mut log =
+            sources::claude_line(&claude_log_line("one", "s", time), "acc_claude", "logs").unwrap();
+        let mut run = run_usage("s", log.ts + 86_400_000, Some("one"));
+        run.output = 80;
+        run.reasoning = 35;
+        run.task_class = RunClass::Bot;
+        if log_first {
+            u.insert(&log).unwrap();
+        }
+        u.insert_run(run.clone()).unwrap();
+        if !log_first {
+            u.insert(&log).unwrap();
+        }
+        let check = |output| {
+            let rows = u.events(0, None).unwrap();
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(
+                (row.output, row.reasoning, row.task_class),
+                (output, 35, RunClass::Bot)
+            );
+            let day = u.series(2, run.ts, None).unwrap();
+            assert_eq!(day.len(), 1);
+            assert_eq!(day[0].tokens, 100 + output);
+            assert!(close(
+                day[0].cost_usd,
+                pricing::cost(&run.model, 100, output, 0, 0).unwrap()
+            ));
+        };
+        check(80);
+        for output in [110, 10] {
+            log.output = output;
+            assert!(!u.insert(&log).unwrap());
+            check(110);
+        }
+    }
+}
+
+#[test]
+fn reconciliation_partial_turn_does_not_claim_distinct_messages() {
+    let time = "2026-10-21T12:00:00Z";
+    for log_first in [true, false] {
+        let u = Usage::memory(UTC()).unwrap();
+        let log =
+            |id| sources::claude_line(&claude_log_line(id, "s", time), "acc_claude", "p").unwrap();
+        let mut run = run_usage("s", ms(time), None);
+        run.task_class = RunClass::Bot;
+        if log_first {
+            u.insert(&log("other")).unwrap();
+        }
+        u.insert_turn(run, &[("one".into(), [100, 5, 0, 0, 0])].into())
+            .unwrap();
+        if !log_first {
+            assert!(u.insert(&log("other")).unwrap());
+        }
+        assert!(!u.insert(&log("one")).unwrap());
+        let rows = u.events(0, None).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .any(|e| e.request_id == "other" && e.task_class == RunClass::Unknown));
+    }
+}
+
+#[test]
+fn reconciliation_distinct_partial_turns_survive_same_millisecond_and_reopen() {
+    let db = tmp("partial-reopen").join("usage.db");
+    let time = "2026-10-21T12:00:00Z";
+    let run = run_usage("s", ms(time), None);
+    {
+        let u = Usage::open(&db, UTC()).unwrap();
+        for id in ["one", "two"] {
+            u.insert_turn(run.clone(), &[(id.into(), [100, 5, 0, 0, 0])].into())
+                .unwrap();
+        }
+    }
+    let u = Usage::open(&db, UTC()).unwrap();
+    assert_eq!(
+        tokens_by_source(&u),
+        [(Source::Run, 150), (Source::Run, 150)]
+    );
+    for id in ["one", "two"] {
+        let log = sources::claude_line(&claude_log_line(id, "s", time), "acc_claude", "p").unwrap();
+        assert!(!u.insert(&log).unwrap());
+    }
+    assert_eq!(u.series(1, run.ts, None).unwrap()[0].tokens, 300);
+}
+
+#[test]
+fn reconciliation_fully_logged_partial_turn_keeps_reasoning_inside_output() {
+    let u = Usage::memory(UTC()).unwrap();
+    let time = "2026-10-21T12:00:00Z";
+    let mut run = run_usage("s", ms(time), None);
+    run.reasoning = 32;
+    run.task_class = RunClass::Bot;
+    let log = sources::claude_line(&claude_log_line("one", "s", time), "acc_claude", "p").unwrap();
+    assert!(u.insert(&log).unwrap());
+    for _ in 0..2 {
+        u.insert_turn(run.clone(), &[("one".into(), [100, 5, 0, 0, 0])].into())
+            .unwrap();
+    }
+    assert_eq!(tokens_by_source(&u), [(Source::Log, 150)]);
+    let rows = u.events(0, None).unwrap();
+    assert_eq!((rows[0].reasoning, rows[0].task_class), (32, RunClass::Bot));
+    assert_eq!(u.series(1, run.ts, None).unwrap()[0].tokens, 150);
+}
+
+#[test]
+fn reconciliation_codex_no_total_calls_survive_reopen() {
+    use sources::{codex_line, CodexOut, CodexState};
+    let mut state = CodexState {
+        session: "s".into(),
+        model: "gpt-5".into(),
+        ..Default::default()
+    };
+    let mut logs = |account| {
+        [(100, 50), (60, 90)].map(|(input, output)| {
+            let line = serde_json::json!({"type":"event_msg","timestamp":"2026-10-21T12:00:00Z",
+            "payload":{"type":"token_count","info":{"last_token_usage":{
+                "input_tokens":input,"output_tokens":output}}}});
+            let CodexOut::Usage(log) = codex_line(&line.to_string(), &mut state, account).remove(0)
+            else {
+                panic!()
+            };
+            log
+        })
+    };
+    let pair = logs("a");
+    let other = logs("b");
+    let calls = [
+        ("codex:s:150".into(), [100, 50, 0, 0, 0]),
+        ("codex:s:300".into(), [60, 90, 0, 0, 0]),
+    ]
+    .into();
+    let run = RunUsage {
+        provider: "codex".into(),
+        account_id: "a".into(),
+        model: "gpt-5".into(),
+        input: 160,
+        output: 140,
+        ..run_usage("s", pair[0].ts, None)
+    };
+    for legacy in [false, true] {
+        for log_first in [true, false] {
+            let path = tmp("codex-no-total").join("usage.db");
+            if legacy {
+                let mut old = pair[0].clone();
+                old.dedupe_key = "codex:s:0".into();
+                Usage::open(&path, UTC()).unwrap().insert(&old).unwrap();
+            }
+            for _ in 0..2 {
+                let u = Usage::open(&path, UTC()).unwrap();
+                for log_pass in [log_first, !log_first] {
+                    if log_pass {
+                        for log in &pair {
+                            u.insert(log).unwrap();
+                        }
+                    } else {
+                        u.insert_turn(run.clone(), &calls).unwrap();
+                    }
+                }
+                let rows = u.events(0, Some("a")).unwrap();
+                assert_eq!(
+                    rows.iter().map(|e| e.tokens()).sum::<u64>(),
+                    300,
+                    "legacy {legacy}, log first {log_first}"
+                );
+                assert_eq!(rows.len(), 2);
+                for row in rows {
+                    assert_eq!(calls[&row.request_id], [row.input, row.output, 0, 0, 0]);
+                }
+                for log in &other {
+                    u.insert(log).unwrap();
+                }
+                assert_eq!(u.events(0, Some("b")).unwrap().len(), 2);
+                assert_eq!(u.series(1, run.ts, None).unwrap()[0].tokens, 600);
+            }
+        }
+    }
+}
+
+fn codex_delta(second: u8, account: &str) -> UsageEvent {
+    use sources::{codex_line, CodexOut, CodexState};
+    let mut state = CodexState {
+        session: "s".into(),
+        model: "gpt-5".into(),
+        ..Default::default()
+    };
+    let line = serde_json::json!({"type":"event_msg","timestamp":format!("2026-10-21T12:00:{second:02}Z"),
+        "payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":50}}}});
+    let CodexOut::Usage(log) = codex_line(&line.to_string(), &mut state, account).remove(0) else {
+        panic!()
+    };
+    log
+}
+
+fn codex_run(ts: i64, id: Option<&str>) -> UsageEvent {
+    RunUsage {
+        provider: "codex".into(),
+        account_id: "a".into(),
+        model: "gpt-5".into(),
+        task_class: RunClass::Bot,
+        ..run_usage("s", ts, id)
+    }
+    .into_event()
+}
+
+#[test]
+fn reconciliation_pairs_equal_deltas_once_in_each_order() {
+    let logs = [codex_delta(0, "a"), codex_delta(1, "a")];
+    assert_ne!(logs[0].dedupe_key, logs[1].dedupe_key);
+    for identified in [true, false] {
+        let runs = [
+            codex_run(logs[0].ts, identified.then_some("codex:s:150")),
+            codex_run(logs[1].ts, identified.then_some("codex:s:300")),
+        ];
+        // Each prefix also exercises the uneven cases (one run and two logs, or vice versa).
+        for order in ["RLLR", "LRRL", "RRLL", "LLRR", "RLRL", "LRLR"] {
+            let path = tmp("equal-deltas").join("usage.db");
+            let mut seen = Vec::new();
+            let (mut r, mut l) = (0, 0);
+            for feed in order.chars() {
+                let event = if feed == 'R' {
+                    r += 1;
+                    &runs[r - 1]
+                } else {
+                    l += 1;
+                    &logs[l - 1]
+                };
+                let u = Usage::open(&path, UTC()).unwrap();
+                u.insert(event).unwrap();
+                seen.push(event);
+                drop(u);
+                let u = Usage::open(&path, UTC()).unwrap();
+                for replay in seen.iter().rev() {
+                    assert!(!u.insert(replay).unwrap(), "{order} {replay:?}");
+                }
+                let rows = u.events(0, None).unwrap();
+                assert_eq!(
+                    u.series(1, logs[1].ts, None).unwrap()[0].tokens,
+                    r.max(l) as u64 * 150,
+                    "{order} after {r} runs and {l} logs, identified {identified}"
+                );
+                assert_eq!(rows.len(), r.max(l));
+                assert_eq!(
+                    rows.iter()
+                        .filter(|e| e.task_class == RunClass::Bot)
+                        .count(),
+                    r
+                );
+                if identified {
+                    for run in &runs[..r] {
+                        assert!(rows.iter().any(|e| e.request_id == run.request_id));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reconciliation_exact_pair_cannot_absorb_another_delta_or_run() {
+    let delta = codex_delta(0, "a");
+    let mut log = delta.clone();
+    log.request_id = "codex:s:150".into();
+    log.dedupe_key.clone_from(&log.request_id);
+    let run = codex_run(log.ts, Some(&log.request_id));
+    for pair in [[&run, &log], [&log, &run]] {
+        let path = tmp("exact-pair").join("usage.db");
+        let u = Usage::open(&path, UTC()).unwrap();
+        assert!(u.insert(pair[0]).unwrap());
+        assert!(!u.insert(pair[1]).unwrap());
+        drop(u);
+        let u = Usage::open(&path, UTC()).unwrap();
+        let other = if pair[0].source == Source::Run {
+            delta.clone()
+        } else {
+            codex_run(log.ts + 1000, None)
+        };
+        assert!(u.insert(&other).unwrap());
+        for replay in [pair[1], pair[0], &other] {
+            assert!(!u.insert(replay).unwrap());
+        }
+        assert!(u.insert(&codex_delta(0, "b")).unwrap());
+        let mut different = codex_run(log.ts, Some(&log.request_id));
+        different.provider = "claude".into();
+        different.dedupe_key = "run:claude:a:codex:s:150".into();
+        assert!(u.insert(&different).unwrap());
+        // The daily series groups by provider, so the first point covers only Claude.
+        let points = u.series(1, log.ts, None).unwrap();
+        assert_eq!(points.len(), 2);
+        assert_eq!(
+            (points[0].provider.as_str(), points[0].tokens),
+            ("claude", 150)
+        );
+        assert_eq!(
+            (points[1].provider.as_str(), points[1].tokens),
+            ("codex", 450)
+        );
+        assert_eq!(points.iter().map(|p| p.tokens).sum::<u64>(), 600);
+    }
+}
+
+#[test]
+fn reconciliation_claim_keeps_the_original_delta_replay() {
+    let path = tmp("claimed-delta").join("usage.db");
+    let u = Usage::open(&path, UTC()).unwrap();
+    let old = codex_delta(0, "default");
+    assert!(u.insert(&old).unwrap());
+    assert_eq!(u.claim("codex", &["default"], "a").unwrap(), 1);
+    drop(u);
+    let u = Usage::open(&path, UTC()).unwrap();
+    let replay = codex_delta(0, "a");
+    assert_ne!(old.dedupe_key, replay.dedupe_key);
+    assert!(!u.insert(&replay).unwrap());
+    assert!(!u.insert(&codex_run(old.ts, Some("codex:s:150"))).unwrap());
+    assert!(!u.insert(&replay).unwrap());
+    assert!(u.insert(&codex_delta(1, "a")).unwrap());
+    assert_eq!(u.series(1, old.ts, Some("a")).unwrap()[0].tokens, 300);
+}
+
+#[test]
+fn reconciliation_claim_keeps_a_delta_paired_to_a_run() {
+    let path = tmp("claimed-pair").join("usage.db");
+    let log = codex_delta(0, "a");
+    // The log and run can report different times. Only the original log is a replay.
+    let run = codex_run(log.ts + 1000, Some("codex:s:150"));
+    let u = Usage::open(&path, UTC()).unwrap();
+    assert!(u.insert(&run).unwrap());
+    assert!(!u.insert(&log).unwrap());
+    assert_eq!(u.claim("codex", &["a"], "team").unwrap(), 1);
+    drop(u);
+
+    let u = Usage::open(&path, UTC()).unwrap();
+    let replay = codex_delta(0, "team");
+    let neighbor = codex_delta(1, "team");
+    assert!(!u.insert(&replay).unwrap());
+    assert_eq!(u.series(1, run.ts, Some("team")).unwrap()[0].tokens, 150);
+    assert!(u.insert(&neighbor).unwrap());
+    assert!(!u.insert(&replay).unwrap());
+    assert!(!u.insert(&neighbor).unwrap());
+    assert_eq!(u.series(1, run.ts, Some("team")).unwrap()[0].tokens, 300);
 }

@@ -30,6 +30,7 @@ fn review1200_run(
             reasoning_tokens: 0,
             context_tokens: 0,
             context_window: 0,
+            calls: Default::default(),
             cost_micro_usd: None,
         },
     ] {
@@ -468,6 +469,7 @@ async fn routine_set_saves_the_calling_pilots_own_routine_after_a_yes() {
         live.runs.lock().unwrap().insert(run.into(), thread);
         live.hub.set_run_mode(run, Mode::Skip);
     }
+    live.hub.set_run_pilot_id("dm-run", "atlas", "Atlas");
     let (tx, mut cards) = mpsc::channel(16);
     live.hub.attach("dm-run", tx);
     let (tx, mut plain_cards) = mpsc::channel(16);
@@ -554,4 +556,207 @@ async fn routine_set_saves_the_calling_pilots_own_routine_after_a_yes() {
     );
     assert!(take_card(&mut plain_cards).is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The merged server a DM actually gets has a read-only thread scope even when the
+/// Pilot is free to propose a routine. The person still decides each call.
+#[tokio::test]
+async fn routine_set_over_mcp_requires_the_local_dm_lead_and_a_person() {
+    use rmcp::{model::CallToolRequestParams, ClientHandler, ServiceExt};
+    use sequence_core::{approval::Decision, threadtools::Scope};
+
+    struct Client;
+    impl ClientHandler for Client {}
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = live_app(dir.path(), vec![]);
+    let live = &app.live;
+    let (dm, plain, remote) = {
+        let s = live.store.guard();
+        let mut mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+            "id":"atlas", "name":"Atlas", "agent":"claude"
+        }))
+        .unwrap();
+        s.put_teammate(&mate).unwrap();
+        let dm = crate::dm::open(&s, &mate, None).unwrap();
+        mate.id = "away".into();
+        mate.device = Some(sequence_core::teammates::Device {
+            key: "ab".repeat(32),
+            name: "Other".into(),
+        });
+        s.put_teammate(&mate).unwrap();
+        (
+            dm,
+            s.create_thread("plain", "claude", None).unwrap(),
+            crate::dm::open(&s, &mate, None).unwrap(),
+        )
+    };
+    let path = dir.path().join("r.sock");
+    let host = tokio::spawn(seq_mcp::serve_listener(
+        sequence_core::ipc::bind(&path).unwrap(),
+        Arc::new(AppHarness(live.clone())),
+    ));
+    let socket = Arc::new(seq_mcp::SocketHarness { path });
+    let routine = |id| live.store.guard().teammate(id).unwrap().unwrap().routine;
+    for (run, thread_id, depth) in [
+        ("local", dm, 0),
+        ("plain", plain, 0),
+        ("child", dm, 1),
+        ("shared", dm, 0),
+        ("remote", remote, 0),
+        ("plan", dm, 0),
+        ("reader", dm, 0),
+        ("alone", dm, 0),
+        ("unbound", dm, 0),
+        ("other", dm, 0),
+        ("device", dm, 0),
+    ] {
+        assert!(live.activate_run(run, thread_id));
+        live.secrets.guard().insert(run.into(), String::new());
+        live.hub.set_run_mode(run, Mode::Skip);
+        if thread_id != plain {
+            assert!(sequence_core::groupchat::routes_code(
+                &live.store.guard(),
+                thread_id,
+                true
+            ));
+            live.hub.set_run_codes_elsewhere(run);
+            if run != "unbound" {
+                let id = if matches!(run, "remote" | "other") {
+                    "away"
+                } else {
+                    "atlas"
+                };
+                live.hub.set_run_pilot_id(run, id, "Atlas");
+            }
+        }
+        match run {
+            "device" => live.hub.set_run_device(run, Mode::Ask, 1000, None),
+            "shared" => live.hub.set_run_peer(run, Mode::Ask),
+            "plan" => live.hub.set_run_plan(run),
+            "reader" => live.hub.set_run_pilot(run, true, &[]),
+            "alone" => live.hub.set_run_unattended(run),
+            _ => {}
+        }
+        let caller = Caller {
+            run_id: run.into(),
+            depth,
+        };
+        let caps = socket.caps(&caller).await;
+        assert_eq!(caps.dm, thread_id != plain, "{run}");
+        assert_eq!(caps.read_only, thread_id != plain, "{run}");
+        let (tx, mut cards) = mpsc::channel(16);
+        live.hub.attach(run, tx);
+        let scope = Scope {
+            thread_id,
+            pilot: "claude".into(),
+            read_only: caps.read_only,
+            on_its_own: false,
+        };
+        let thread = seq_mcp::thread::ThreadServer::new(live.store.clone(), scope)
+            .with_app(socket.clone(), caller.clone());
+        let server =
+            seq_mcp::HarnessServer::new(socket.clone(), caller.clone(), seq_mcp::DEFAULT_MAX_DEPTH)
+                .with_thread(thread);
+        let (a, b) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+        let client = Client.serve(b).await.unwrap();
+        let tools = client.list_all_tools().await.unwrap();
+        let names: Vec<_> = tools.iter().map(|t| t.name.as_ref()).collect();
+        let listed = |name| names.contains(&name);
+        assert_eq!(listed("routine_set"), run == "local", "{run}: {names:?}");
+        let proposal = || {
+            CallToolRequestParams::new("routine_set").with_arguments(
+                json!({"prompt":"Check notes","every_minutes":7})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
+        };
+        let propose = || {
+            let peer = client.peer().clone();
+            tokio::spawn(
+                async move { peer.call_tool(proposal()).await.unwrap().is_error == Some(true) },
+            )
+        };
+        if run == "local" {
+            for name in ["thread_post", "bot_create", "find_tools", "use_tool"] {
+                assert!(!listed(name));
+            }
+            use rmcp::{
+                model::{ClientRequest, Request},
+                service::PeerRequestOptions,
+            };
+            let sibling = propose();
+            let (pending, _) = next_card(&mut cards).await;
+            let request = client
+                .send_cancellable_request(
+                    ClientRequest::CallToolRequest(Request::new(proposal())),
+                    PeerRequestOptions::no_options(),
+                )
+                .await
+                .unwrap();
+            let (cancelled, _) = next_card(&mut cards).await;
+            request.cancel(None).await.unwrap();
+            let retired =
+                tokio::time::timeout(std::time::Duration::from_secs(2), cards.recv()).await;
+            assert!(
+                !live.hub.respond(&cancelled, Decision::Allow),
+                "late Allow accepted"
+            );
+            assert!(matches!(
+                retired,
+                Ok(Some(AgentEvent::ApprovalResolved { id, decision: Decision::Deny })) if id == cancelled
+            ));
+            assert_eq!(live.hub.pending_ids(), std::slice::from_ref(&pending));
+            assert!(live.hub.respond(&pending, Decision::Deny));
+            assert!(sibling.await.unwrap());
+            assert!(routine("atlas").is_none());
+
+            for decision in [Decision::Deny, Decision::Allow] {
+                let call = propose();
+                let (id, input) = next_card(&mut cards).await;
+                assert_eq!(
+                    input,
+                    json!({"pilot":"Atlas","prompt":"Check notes","every_minutes":7,"access":"read"})
+                );
+                assert!(routine("atlas").is_none());
+                assert!(live.hub.respond(&id, decision));
+                assert_eq!(call.await.unwrap(), decision == Decision::Deny);
+            }
+            let saved = routine("atlas").unwrap();
+            assert_eq!(saved.prompt, "Check notes");
+            // check_routine_at normalizes the draft's unset access to an explicit read.
+            assert_eq!(saved.access, Some(sequence_core::teammates::Access::Read));
+            let mut atlas = live.store.guard().teammate("atlas").unwrap().unwrap();
+            atlas.routine = None;
+            live.store.guard().put_teammate(&atlas).unwrap();
+        } else {
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_secs(3), propose())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                "{run}"
+            );
+            let args = seq_mcp::RoutineSetArgs {
+                prompt: "Check notes".into(),
+                every_minutes: 7,
+                name: None,
+            };
+            assert!(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    socket.routine_set(&caller, &args)
+                )
+                .await
+                .unwrap()
+                .is_err(),
+                "{run}"
+            );
+            assert!(take_card(&mut cards).is_none(), "{run}");
+            assert!(routine("atlas").is_none() && routine("away").is_none());
+        }
+    }
+    host.abort();
 }

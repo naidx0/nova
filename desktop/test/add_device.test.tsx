@@ -77,6 +77,17 @@ test("waiting shows the link as a QR code on its tile, Copy link, the time left 
   assert.match(copied, />Copied</);
 });
 
+// The new device is another computer, so the link it opens leads, and the same link as a QR
+// code waits folded under it for a computer with a camera.
+test("waiting leads with opening the link on the new computer, Copy link first, the QR code folded under it", () => {
+  const html = renderToStaticMarkup(add.AddDeviceView(view({ step: "waiting", invite })));
+  assert.match(html, /<p>Open this link on the new computer, signed in to this account\.<\/p>/);
+  assert.doesNotMatch(html, /scan this code/i);
+  assert.ok(html.indexOf(">Copy link<") < html.indexOf("qrTile"), "the link before the code");
+  assert.match(html, /<details class="inviteQr"><summary>Show as QR code<\/summary><svg[^>]*class="qrTile"/);
+  assert.equal(html.match(/class="sq solid"/g)?.length, 1, "one primary: Copy link");
+});
+
 test("a link too long for a QR code still offers Copy link and Type code instead", () => {
   const long = { ...invite, link: "https://" + "connect-".repeat(26) + "example.dev/add#q4Lw-Vb8_xN2cT0aRk7mJe" };
   assert.ok(long.link.length > 213);
@@ -167,6 +178,8 @@ test("an ended code offers a new one, and says why it ended", () => {
   }
   const done = renderToStaticMarkup(add.AddDeviceView(view({ step: "done", name: "Studio" })));
   assert.match(done, /Studio is in your account now/);
+  // And what that unlocked, on the computer that said Allow.
+  assert.match(done, /Its threads appear in your sidebar\. New threads can run there\./);
 });
 
 test("the invite calls reach the bridge as their contract names them", async () => {

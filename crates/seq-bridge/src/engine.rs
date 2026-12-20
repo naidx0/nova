@@ -424,7 +424,10 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "memory_recalled" => json!(api.memory_recalled(get(p, "thread_id")?)?),
         "memory_restore" => json!(api.memory_restore(get(p, "id")?)?),
         "memory_scan_secrets" => json!(Api::memory_scan_secrets(get(p, "body")?)),
-        "models_refresh" => json!(block_on(api.models_refresh(get(p, "force")?))?),
+        "models_refresh" => {
+            let ids = crate::views::refresh_providers(api, get(p, "providers")?)?;
+            json!(block_on(api.models_refresh(get(p, "force")?, Some(ids)))?)
+        }
         "name_thread" => json!(block_on(api.name_thread(
             get(p, "thread_id")?,
             get(p, "prompt")?,
@@ -791,9 +794,26 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         }
         "usage_by_person" => json!(api.usage_by_person(get(p, "from")?, get(p, "to")?)?),
         "v2_memory_snapshot" => json!(api.v2_memory_snapshot()?),
-        "v2_mesh_threads" => json!(api.v2_mesh_threads()?),
+        "v2_mesh_threads" => {
+            let id = get::<Option<String>>(p, "preview_thread")?
+                .map(|s| s.parse::<i64>().map_err(|_| "Invalid preview thread"))
+                .transpose()?;
+            json!(api.v2_mesh_threads(id)?)
+        }
         "v2_set_model_effort" => {
             api.v2_set_model_effort(get(p, "provider")?, get(p, "model")?, get(p, "effort")?)?;
+            Value::Null
+        }
+        "v2_set_model_speed" => {
+            if get::<Option<String>>(p, "machine")?.is_some_and(|m| m != "local") {
+                return Err("Choose a speed in a local chat.".into());
+            }
+            api.v2_set_model_speed(
+                get(p, "provider")?,
+                get(p, "model")?,
+                get(p, "speed")?,
+                get(p, "thread_id")?,
+            )?;
             Value::Null
         }
         "workspace_link_project" => json!(api.workspace_link_project(
@@ -850,10 +870,8 @@ fn research_ipc_keeps_command_arguments_out_of_witness_calls() {
     }
 }
 
-/// The app marks a channel or Pilot seen up to the row it showed: a message that came after that read stays unread.
 #[cfg(test)]
-#[test]
-fn seen_marks_only_up_to_the_row_the_screen_showed() {
+fn test_api() -> (tempfile::TempDir, Arc<Api>) {
     let dir = tempfile::tempdir().unwrap();
     let (hub, _) = sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
     let api = Arc::new(Api {
@@ -867,6 +885,70 @@ fn seen_marks_only_up_to_the_row_the_screen_showed() {
         events: Arc::new(seq_shell::NoEvents),
         live: Default::default(),
     });
+    (dir, api)
+}
+
+#[cfg(test)]
+#[test]
+fn remote_pickers_cannot_clear_a_local_speed() {
+    let (_dir, api) = test_api();
+    let (here, away) = {
+        let s = api.store.lock().unwrap();
+        let here = s.create_thread("Here", "claude", None).unwrap();
+        let away = s.create_thread("Away", "claude", None).unwrap();
+        s.resolve_or_create_room(
+            away,
+            None,
+            sequence_core::ids::RoomKind::CodeThread,
+            Some("offline"),
+            None,
+        )
+        .unwrap();
+        (here, away)
+    };
+    let clear = |machine: &str, thread: Option<i64>| {
+        dispatch(
+            &api,
+            "v2_set_model_speed",
+            &json!({"machine":machine, "thread_id":thread.map(|id| id.to_string()), "provider":"claude", "model":"opus", "speed":""}),
+        )
+    };
+    assert!(clear("local", Some(here)).is_ok());
+    let saved = r#"{"claude/opus":"fast"}"#;
+    api.store
+        .lock()
+        .unwrap()
+        .set_kv("v2.model_speeds", saved)
+        .unwrap();
+    assert!(clear("offline", None).is_err());
+    assert!(clear("local", Some(away)).is_err());
+    assert!(clear("local", Some(-1)).is_err());
+    assert_eq!(
+        api.store
+            .lock()
+            .unwrap()
+            .kv("v2.model_speeds")
+            .unwrap()
+            .as_deref(),
+        Some(saved)
+    );
+    clear("local", Some(here)).unwrap();
+    assert_eq!(
+        api.store
+            .lock()
+            .unwrap()
+            .kv("v2.model_speeds")
+            .unwrap()
+            .as_deref(),
+        Some("{}")
+    );
+}
+
+/// The app marks a channel or Pilot seen up to the row it showed: a message that came after that read stays unread.
+#[cfg(test)]
+#[test]
+fn seen_marks_only_up_to_the_row_the_screen_showed() {
+    let (_dir, api) = test_api();
     let (t, shown) = {
         let s = api.store.lock().unwrap();
         let t = s.create_thread("general", "", None).unwrap();
@@ -887,4 +969,85 @@ fn seen_marks_only_up_to_the_row_the_screen_showed() {
         (&u["last_seen_id"], &u["unread"]),
         (&json!(shown), &json!(1))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn the_preview_lookup_can_select_a_side_thread_without_listing_it_in_the_sidebar() {
+    let (_dir, api) = test_api();
+    let (parent, child, uid) = {
+        let db = api.store.lock().unwrap();
+        let parent = db.create_thread("Parent", "codex", None).unwrap();
+        let child = db.create_thread("Side", "codex", Some(parent)).unwrap();
+        let room = db.room_by_thread_id(child).unwrap().unwrap();
+        (parent.to_string(), child.to_string(), room.room_uid)
+    };
+    let rows = |args| {
+        let mesh = dispatch(&api, "v2_mesh_threads", &args).unwrap();
+        mesh["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["threads"].as_array().unwrap().iter().cloned())
+            .collect::<Vec<_>>()
+    };
+    let sidebar = rows(json!({}));
+    assert_eq!(sidebar.len(), 1);
+    assert_eq!(sidebar[0]["thread_id"], parent);
+    let selected = rows(json!({"preview_thread":child}));
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["thread_id"], child);
+    assert_eq!(selected[0]["preview_uid"], uid);
+    assert!(rows(json!({"preview_thread":"999"})).is_empty());
+    let remote = {
+        let db = api.store.lock().unwrap();
+        let parent_id = parent.parse().unwrap();
+        db.create_remote_task_on(
+            "Remote",
+            "codex",
+            parent_id,
+            None,
+            "show it",
+            "",
+            Some("Studio"),
+            None,
+        )
+        .unwrap()
+        .0
+    };
+    assert!(
+        rows(json!({"preview_thread":remote.to_string()})).is_empty(),
+        "the delegated thread has no authorized preview owner"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn a_thread_pinned_to_a_linked_computer_cannot_offer_local_loopback() {
+    let (_dir, api) = test_api();
+    let id = api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Pinned", "codex", None)
+        .unwrap();
+    let lookup = || {
+        dispatch(
+            &api,
+            "v2_mesh_threads",
+            &json!({"preview_thread":id.to_string()}),
+        )
+        .unwrap()
+    };
+    let pin = |key| {
+        api.store
+            .lock()
+            .unwrap()
+            .set_kv(&format!("run_on:{id}"), key)
+            .unwrap()
+    };
+    pin("linked");
+    assert_eq!(lookup()["projects"], json!([]));
+    pin("");
+    assert_eq!(lookup()["projects"][0]["threads"][0]["this_machine"], true);
 }

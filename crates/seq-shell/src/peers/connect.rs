@@ -1,5 +1,6 @@
 //! Connect runs inside the sealed env channel. Both ends additionally require a current account admission.
 use super::commands::Peers;
+use super::thread_files::{confirmed_host, Host, HOST_OFFLINE};
 use crate::{e, Api, R};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use seq_peer::{
@@ -28,16 +29,24 @@ const PREVIEWS_FRESH: Duration = Duration::from_secs(5);
 const PART: usize = 128 * 1024;
 const MAX_PARTS: usize = 64;
 
+type DevActions = fn(&std::path::Path) -> Option<usize>;
+
+/// The desktop supplies only a count. No command, output or process handle crosses the link.
+pub fn report_dev_actions(peers: &Peers, count: DevActions) {
+    let _ = peers.connect.dev_actions.set(count);
+}
+
 #[derive(Default)]
 pub(crate) struct Connect {
     state: Mutex<State>,
+    dev_actions: std::sync::OnceLock<DevActions>,
 }
 
 #[derive(Default)]
 struct State {
     active: Vec<KeyId>,
     sockets: HashMap<(KeyId, u32), (TcpStream, Instant)>,
-    listeners: HashMap<(KeyId, u16), u16>,
+    listeners: HashMap<Preview, u16>,
     /// One per snapshot in flight, so a computer can hand off two threads at once.
     uploads: HashMap<(KeyId, String), (Vec<u8>, Instant)>,
     /// Preview stream round trips answered: what an idle stream costs the relay.
@@ -52,7 +61,8 @@ struct State {
 
 impl State {
     fn retain(&mut self) {
-        self.listeners.retain(|(k, _), _| self.active.contains(k));
+        self.listeners
+            .retain(|preview, _| self.active.contains(&preview.key));
         self.sockets
             .retain(|(k, _), (_, at)| self.active.contains(k) && at.elapsed() < IDLE);
         self.uploads
@@ -184,6 +194,49 @@ impl Connect {
     ) -> R<Value> {
         self.check(peers, from)?;
         super::check_remote_method(method)?;
+        if method == "connect.thread_dev_actions" {
+            use sequence_core::envapi::thread;
+            let uid = args["thread"].as_str().ok_or("Missing thread")?;
+            let folder =
+                thread::thread_folder(&*store.lock().map_err(e)?, uid).map_err(|e| e.message)?;
+            let Some(path) = thread::display_folder(&folder) else {
+                return Ok(Value::Null);
+            };
+            let Some(running) = self.dev_actions.get().and_then(|count| count(&folder)) else {
+                return Ok(Value::Null);
+            };
+            self.check(peers, from)?;
+            return Ok(json!({"folder":path, "running":running}));
+        }
+        if method == "connect.thread_models" {
+            let uid = args["thread"].as_str().ok_or("Missing thread")?;
+            let current = {
+                let db = store.lock().map_err(e)?;
+                let id = sequence_core::envapi::thread::owned(&db, uid).map_err(|e| e.message)?;
+                db.thread_side(id).map_err(e)?
+            };
+            let offered = peers
+                .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;
+            let reg = crate::Api::list_models();
+            let providers = (reg.providers.into_iter())
+                .filter(|p| {
+                    offered.contains(&p.id) || current.as_ref().is_some_and(|c| c.agent == p.id)
+                })
+                .map(|p| super::thread_files::OwnerProvider {
+                    id: p.id,
+                    name: p.name,
+                    source: p.source,
+                    models: p.models,
+                })
+                .collect();
+            self.check(peers, from)?;
+            return serde_json::to_value(super::thread_files::OwnerModels {
+                providers,
+                effort_labels: reg.effort_labels,
+                current,
+            })
+            .map_err(e);
+        }
         let attachments = self.state.lock().map_err(e)?.attachments.clone();
         if let Some(read) = super::thread_files::answer(store, attachments.as_deref(), method, args)
         {
@@ -199,8 +252,25 @@ impl Connect {
         // Read before taking the Connect state, as `connect.take` writes after leaving it.
         let target = match method {
             "connect.open" | "connect.preview" => {
-                let port = serde_json::from_value(args["port"].clone()).map_err(e)?;
-                let allowed = self.previews(store, port)?;
+                let (port, allowed) = if let Some(thread) = args.get("thread") {
+                    if args.get("port").is_some() {
+                        return Err("A machine port is not a preview for a specific thread".into());
+                    }
+                    let port = serde_json::from_value(args["thread_port"].clone()).map_err(e)?;
+                    let uid = thread.as_str().ok_or("Missing thread")?;
+                    let db = store.lock().map_err(e)?;
+                    let id =
+                        sequence_core::envapi::thread::owned(&db, uid).map_err(|e| e.message)?;
+                    let url =
+                        crate::live::thread_app_url(&db, id).ok_or("No preview for this thread")?;
+                    (port, vec![loopback_port(&url).ok_or("Invalid preview")?])
+                } else {
+                    if args.get("thread_port").is_some() {
+                        return Err("Missing thread".into());
+                    }
+                    let port = serde_json::from_value(args["port"].clone()).map_err(e)?;
+                    (port, self.previews(store, port)?)
+                };
                 Some(
                     LoopbackGuard::with_allowed_ports(from, allowed)
                         .validate_port(port)
@@ -266,7 +336,7 @@ impl Connect {
             Ok((from, serde_json::from_value(args["id"].clone()).map_err(e)?))
         };
         match (method, target) {
-            ("connect.preview", Some(_)) => Ok(Value::Null),
+            ("connect.preview", Some(_)) => Ok(args["thread"].clone()),
             ("connect.open", Some(target)) => {
                 if state.sockets.len() >= MAX_ACTIVE_TUNNELS {
                     return Err("Too many preview streams".into());
@@ -522,7 +592,8 @@ pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
         for row in rows.into_iter().filter(|r| r.kind == "text") {
             match row.role.as_str() {
                 "agent" => {
-                    let AgentEvent::Text { delta } = crate::json_from_str(&row.body).map_err(e)?
+                    let AgentEvent::Text { delta, .. } =
+                        crate::json_from_str(&row.body).map_err(e)?
                     else {
                         return Err("Invalid agent text".into());
                     };
@@ -568,14 +639,101 @@ pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
     Ok(reply)
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct Preview {
+    key: KeyId,
+    port: u16,
+    // The local id for rechecking ownership, the portable id for the host.
+    thread: Option<(i64, String)>,
+}
+
+impl Preview {
+    fn args(&self) -> Value {
+        match &self.thread {
+            // An older host ignores thread and dials any announced port, even after reconnect.
+            Some((_, uid)) => json!({"thread_port":self.port,"thread":uid}),
+            None => json!({"port":self.port}),
+        }
+    }
+
+    fn check(&self, peers: &Peers, store: &Mutex<Store>) -> R<()> {
+        if let Some((id, uid)) = &self.thread {
+            let db = store.lock().map_err(e)?;
+            let host = preview_host(&db, *id)?;
+            if host.key != self.key || host.uid != *uid || db.thread_with_uid(uid)? != Some(*id) {
+                return Err(HOST_OFFLINE.into());
+            }
+            drop(db);
+            if !super::env::links(peers).contains_key(&self.key) {
+                return Err(HOST_OFFLINE.into());
+            }
+        }
+        peers.connect.check(peers, self.key)
+    }
+}
+
+fn preview_host(db: &Store, id: i64) -> R<Host> {
+    confirmed_host(
+        db,
+        id,
+        db.preview_route(id)
+            .map_err(e)?
+            .and_then(|r| r.owner)
+            .ok_or(HOST_OFFLINE)?,
+    )
+}
+
+pub fn thread_port_forward(
+    api: &Api,
+    expected: &str,
+    port: u16,
+    id: i64,
+    preview_uid: &str,
+) -> R<String> {
+    let Host { key, uid } = preview_host(&*api.store.lock().map_err(e)?, id)?;
+    if key.to_hex() != expected || uid != preview_uid {
+        return Err(HOST_OFFLINE.into());
+    }
+    listen(
+        api,
+        Preview {
+            key,
+            port,
+            thread: Some((id, uid)),
+        },
+    )
+}
+
 pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
     let key = KeyId::from_hex(key).ok_or("Invalid machine key")?;
+    listen(
+        api,
+        Preview {
+            key,
+            port,
+            thread: None,
+        },
+    )
+}
+
+fn listen(api: &Api, preview: Preview) -> R<String> {
+    let Preview { key, port, .. } = preview;
     LoopbackGuard::new(key).validate_port(port).map_err(e)?;
     let peers = api.peers()?;
     // The other computer says why it will not serve a port now, not the browser later.
-    ask(&peers, key, "connect.preview", json!({"port":port}))?;
+    preview.check(&peers, &api.store)?;
+    let reply = ask(&peers, key, "connect.preview", preview.args())?;
+    // Only a host that confirmed the portable id may authorize a listener.
+    if preview
+        .thread
+        .as_ref()
+        .is_some_and(|(_, uid)| reply != *uid)
+    {
+        return Err("The host did not confirm this thread's preview".into());
+    }
+    preview.check(&peers, &api.store)?;
     let mut state = peers.connect.state.lock().map_err(e)?;
-    if let Some(local) = state.listeners.get(&(key, port)) {
+    if let Some(local) = state.listeners.get(&preview) {
         return Ok(format!("http://127.0.0.1:{local}"));
     }
     if state.listeners.len() >= MAX_ACTIVE_TUNNELS {
@@ -585,7 +743,8 @@ pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
     listener.set_nonblocking(true).map_err(e)?;
     let addr = listener.local_addr().map_err(e)?;
     let p = peers.clone();
-    state.listeners.insert((key, port), addr.port());
+    let store = std::sync::Arc::downgrade(&api.store);
+    state.listeners.insert(preview.clone(), addr.port());
     drop(state);
     std::thread::spawn(move || {
         let mut last = Instant::now();
@@ -596,8 +755,12 @@ pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
                 Ok((tcp, _)) if workers.len() < MAX_ACTIVE_TUNNELS => {
                     last = Instant::now();
                     let p = p.clone();
+                    let preview = preview.clone();
+                    let store = store.clone();
                     workers.push(std::thread::spawn(move || {
-                        let _ = forward(&p, key, port, tcp);
+                        if let Some(store) = store.upgrade() {
+                            let _ = forward(&p, &preview, &store, tcp);
+                        }
                     }));
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
@@ -608,22 +771,24 @@ pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
             }
         }
         if let Ok(mut s) = p.connect.state.lock() {
-            if s.listeners.get(&(key, port)) == Some(&addr.port()) {
-                s.listeners.remove(&(key, port));
+            if s.listeners.get(&preview) == Some(&addr.port()) {
+                s.listeners.remove(&preview);
             }
         }
     });
     Ok(format!("http://{addr}"))
 }
 
-fn forward(peers: &Peers, key: KeyId, port: u16, mut tcp: TcpStream) -> R<()> {
+fn forward(peers: &Peers, preview: &Preview, store: &Mutex<Store>, mut tcp: TcpStream) -> R<()> {
+    let key = preview.key;
     // Accepted from a nonblocking listener, the socket is nonblocking too on Windows, and a read would not wait.
     tcp.set_nonblocking(false).map_err(e)?;
     let mut wait = FAST;
     tcp.set_read_timeout(Some(wait)).map_err(e)?;
     tcp.set_write_timeout(Some(Duration::from_secs(5)))
         .map_err(e)?;
-    let id = ask(peers, key, "connect.open", json!({"port":port}))?;
+    preview.check(peers, store)?;
+    let id = ask(peers, key, "connect.open", preview.args())?;
     let mut run = || -> R<()> {
         let mut buf = vec![0; MAX_TUNNEL_CHUNK];
         let mut pending = Vec::new();

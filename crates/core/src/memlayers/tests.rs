@@ -2651,6 +2651,100 @@ mod oplog {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn git_identity_rejects_local_paths_even_with_a_colon_or_host() {
+        let identities: Vec<_> = [
+            "C:/qa/folders/demo.git",
+            r"C:\qa\folders\demo.git",
+            "d:folders/demo.git",
+            "../folders/demo.git",
+            "./folders/demo.git",
+            "folders/demo.git",
+            "folders/qa:demo.git",
+            "/Users/qa/demo.git",
+            "~/folders/demo.git",
+            "//server/share/demo.git",
+            "file:///Users/qa/demo.git",
+            "file://localhost/Users/qa/demo.git",
+            "FILE:/Users/qa/demo.git",
+            "file:../folders/demo.git",
+            "https:/folders/demo.git",
+            "https:///folders/demo.git",
+            "user:label@example.org/qa/demo.git",
+            "https://example.org:bad/qa/demo.git",
+            "helper::/folders/demo.git",
+        ]
+        .into_iter()
+        .filter_map(crate::memlayers::git_remote_identity)
+        .collect();
+        assert!(identities.is_empty(), "{identities:?}");
+    }
+
+    #[test]
+    fn git_identity_discards_query_and_fragment_before_normalizing() {
+        for url in [
+            "https://example.org/qa/demo.git?view=short#top",
+            "https://example.org/qa/demo.git/#top",
+            "git://example.org:9418/qa/demo.git",
+            "ssh://git@example.org:22/qa/demo.git",
+            "example.org:qa/demo.git",
+        ] {
+            assert_eq!(
+                crate::memlayers::git_remote_identity(url).as_deref(),
+                Some("example.org/qa/demo"),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn git_identity_uses_only_urls_in_named_remote_sections() {
+        let dir = tmp_dir("remoteconfig");
+        let git = dir.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        let key = |config: &str| {
+            std::fs::write(git.join("config"), config).unwrap();
+            project_key(&dir.to_string_lossy())
+        };
+        let local = key("");
+        assert!(local.starts_with("path:"));
+        let unrelated = "[submodule \"lib\"]\nurl = https://example.org/qa/lib.git\n";
+        assert_eq!(key(unrelated), local);
+        assert_eq!(
+            key(&format!("{unrelated}[remote \"upstream\"]\nurl = https://example.org/qa/demo.git?view=short#top\n")),
+            "git:example.org/qa/demo"
+        );
+        assert_eq!(
+            key("[remote \"origin\"]\nfetch = refs/heads/*\n[remotehelper \"demo\"]\nurl = git@example.org:qa/lib.git\n"),
+            local
+        );
+        assert_eq!(
+            key("[remote \"origin\"]\nurl = C:/qa/folders/demo.git\n"),
+            local
+        );
+        assert_eq!(
+            key("[remote \"origin\"]\nurl = \"C:/qa/folders/demo.git\"\n"),
+            local
+        );
+        assert_eq!(
+            key("[Remote \"origin\"]\nURL = \"https://example.org/qa/demo.git\" ; mirror\n"),
+            "git:example.org/qa/demo"
+        );
+        let fork = "[remote \"upstream\"]\nurl = https://github.com/team/demo.git\n";
+        let origin = "[remote \"origin\"] # personal fork\nurl = git@github.com:Qa/Demo.git\n";
+        assert_eq!(key(fork), "git:github.com/team/demo");
+        assert_eq!(key(&format!("{fork}{origin}")), "git:github.com/qa/demo");
+        assert_eq!(
+            key(&format!("{fork}[remote \"origin\"]\nurl = ../demo.git\n")),
+            local
+        );
+        assert_eq!(
+            key("[core]\neditor = tool \\\n[remote \"origin\"]\nurl = https://example.org/qa/demo.git\n"),
+            local
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// One repository however its remote is spelled (ssh, https with a user, port or `.git`, scp-like), and the
     /// repository of a project key whatever folder inside it. Another repository, or no URL, is not it.
     #[test]
@@ -4104,7 +4198,7 @@ fn replies(s: &Store, t: i64) -> Vec<String> {
     let mut open = false;
     for (role, kind, body) in rows {
         match (role.as_str(), kind.as_str(), crate::json_from_str(&body)) {
-            ("agent", "text", Ok(crate::AgentEvent::Text { delta })) => {
+            ("agent", "text", Ok(crate::AgentEvent::Text { delta, .. })) => {
                 if open {
                     out.last_mut().unwrap().push_str(&delta);
                 } else {
@@ -4163,6 +4257,7 @@ fn two_streamed_turns_read_once_each_after_the_log_replays() {
                 "2026-11-23",
                 &crate::AgentEvent::Text {
                     delta: d.to_string(),
+                    phase: None,
                 },
             )
             .unwrap();
@@ -5050,4 +5145,179 @@ fn an_import_is_one_row_with_its_source_and_its_notes() {
     let notes = s.mem_request_notes("me", r.id).unwrap();
     assert_eq!(notes.len(), REQUEST_NOTES_MAX);
     assert_eq!(notes[0].text, "Imported mail 0");
+}
+
+#[test]
+fn unsafe_desktop_profile_ops_neither_land_nor_travel_onward() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let device = a.mem_device().unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    let mut op = a.mem_ops_since(&device, 0).unwrap().remove(0);
+    let local = json!({"profile":{"name":"Ada","photo":"local"},"added":["mine"]});
+    b.set_kv("desktop.preferences", &local.to_string()).unwrap();
+    for patch in [
+        json!({"name":"Other","photo":"data:image/png;base64,AAAA"}),
+        json!({"portrait":"black","hidden":[],"added":[],"modes":{},"account":true,"devices_enabled":true}),
+        json!({"name":{"photo":"nested"}}),
+        json!({"name":"River","private":true,"credentials":true,"path":"/local"}),
+        json!({"portrait":"red"}),
+        json!({"name":" Ada"}),
+        json!({"name":"A\u{202e}B"}),
+        json!({"name":"A\nB"}),
+        json!({"name":"a".repeat(65)}),
+        json!({"name":"/local/path"}),
+        json!({"name":"data:image/png;base64,AAAA"}),
+        json!(null),
+    ] {
+        for key in ["desktop.profile", "desktop.preferences"] {
+            op.body = json!({"key":key,"patch":patch}).to_string();
+            op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+            op.hash = super::oplog::op_hash(&op);
+            assert!(
+                b.mem_apply(std::slice::from_ref(&op)).is_err(),
+                "{key} {patch}"
+            );
+            assert_eq!(kv_doc(&b, "desktop.preferences"), local);
+            assert!(b.mem_ops_since(&device, 0).unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
+fn first_desktop_profile_edit_never_offers_the_superseded_name() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    a.set_kv(
+        "desktop.preferences",
+        r#"{"profile":{"name":"Old","portrait":"purple"}}"#,
+    )
+    .unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"portrait":"purple"}}))
+        .unwrap();
+    let ops = a.mem_ops_since(&a.mem_device().unwrap(), 0).unwrap();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(
+        crate::json_from_str::<serde_json::Value>(&ops[0].body).unwrap(),
+        json!({"key":"desktop.profile","patch":{"name":null,"portrait":"purple"}})
+    );
+    b.set_kv("desktop.preferences", "{").unwrap();
+    assert!(b.mem_apply(&ops).is_err());
+    assert_eq!(b.kv("desktop.preferences").unwrap().as_deref(), Some("{"));
+}
+
+#[test]
+fn duplicate_desktop_profile_members_cannot_hide_data_in_the_relay() {
+    let a = Store::memory_db().unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    let device = a.mem_device().unwrap();
+    let mut op = a.mem_ops_since(&device, 0).unwrap().remove(0);
+    for body in [
+        r#"{"key":"desktop.profile","patch":{"photo":"local"},"patch":{"name":"River"}}"#,
+        r#"{"key":"desktop.profile","patch":{"name":{"photo":"local"},"name":"River"}}"#,
+        r#"{"key":"desktop.profile","patch":{"portrait":"data:image/png;base64,AAAA","portr\u0061it":"black"}}"#,
+        r#"{"key":"desktop.preferences","key":"desktop.profile","patch":{"name":"River"}}"#,
+        r#"{"key":"desktop.profile","key":"settings.main","patch":{"photo":"local"}}"#,
+    ] {
+        let b = Store::memory_db().unwrap();
+        op.body = body.into();
+        op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+        op.hash = super::oplog::op_hash(&op);
+        assert!(b.mem_apply(std::slice::from_ref(&op)).is_err(), "{body}");
+        assert_eq!(b.kv("desktop.preferences").unwrap(), None);
+        assert!(!b.mem_vector().unwrap().contains_key(&device));
+        assert!(b.mem_ops_since(&device, 0).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn desktop_profile_clear_after_a_local_name_survives_replay() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let device = a.mem_device().unwrap();
+    let ops = || a.mem_ops_since(&device, 0).unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    b.mem_apply(&ops()).unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"A/B"}}))
+        .unwrap();
+    assert_eq!(ops().len(), 1);
+    assert_eq!(
+        kv_doc(&b, "desktop.preferences")["profile"]["name"],
+        "River"
+    );
+    a.save_desktop_preferences(&json!({"profile":{}})).unwrap();
+    let chain = ops();
+    assert!(chain.iter().all(|op| !op.body.contains("A/B")));
+    b.mem_apply(&chain).unwrap();
+    for s in [&a, &b] {
+        assert_eq!(kv_doc(s, "desktop.preferences")["profile"], json!({}));
+        s.mem_rebuild().unwrap();
+        assert_eq!(kv_doc(s, "desktop.preferences")["profile"], json!({}));
+    }
+    assert_eq!(chain.len(), 2);
+    assert_eq!(
+        crate::json_from_str::<serde_json::Value>(&chain[1].body).unwrap(),
+        json!({"key":"desktop.profile","patch":{"name":null}})
+    );
+}
+
+#[test]
+fn desktop_profile_already_held_by_an_older_build_is_checked_before_relay() {
+    let s = Store::memory_db().unwrap();
+    s.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    let device = s.mem_device().unwrap();
+    let mut op = s.mem_ops_since(&device, 0).unwrap().remove(0);
+    op.body = r#"{"key":"desktop.profile","patch":{"name":"A/B","name":"River"}}"#.into();
+    op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+    op.hash = super::oplog::op_hash(&op);
+    s.conn
+        .execute(
+            "UPDATE mem_ops SET body=?1,body_hash=?2,hash=?3 WHERE device=?4 AND seq=1",
+            (&op.body, &op.body_hash, &op.hash, &device),
+        )
+        .unwrap();
+    assert!(s.mem_ops_since(&device, 0).is_err());
+}
+
+#[test]
+fn desktop_profile_local_override_survives_rebuild_and_remote_names() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let send = |from: &Store, to: &Store| {
+        let ops = from.mem_ops_since(&from.mem_device().unwrap(), 0).unwrap();
+        assert!(ops.iter().all(|op| !op.body.contains("A/B")));
+        to.mem_apply(&ops).unwrap();
+    };
+    let profile = |s: &Store| kv_doc(s, "desktop.preferences")["profile"].clone();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"A/B"}}))
+        .unwrap();
+    a.mem_rebuild().unwrap();
+    assert_eq!(profile(&a)["name"], "A/B");
+    send(&a, &b);
+    assert_eq!(profile(&b)["name"], "River");
+    for p in [
+        json!({"name":"Lake","portrait":"black"}),
+        json!({"portrait":"purple"}),
+    ] {
+        b.save_desktop_preferences(&json!({"profile":p})).unwrap();
+        send(&b, &a);
+        let expected = json!({"name":"A/B","portrait":p["portrait"]});
+        assert_eq!(profile(&a), expected);
+        a.mem_rebuild().unwrap();
+        assert_eq!(profile(&a), expected);
+    }
+    for p in [json!({}), json!({"name":"Brook"})] {
+        a.save_desktop_preferences(&json!({"profile":p})).unwrap();
+        send(&a, &b);
+        for s in [&a, &b] {
+            s.mem_rebuild().unwrap();
+            assert_eq!(profile(s), p);
+        }
+    }
 }

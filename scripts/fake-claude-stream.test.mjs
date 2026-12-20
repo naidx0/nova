@@ -125,3 +125,25 @@ test("--include-partial-messages: a thinking block first and a tool call whose i
   const plain = await ask("hello", ["--include-partial-messages"]);
   assert.ok(!plain.lines.some((m) => ["thinking", "tool_use"].includes(m.event?.content_block?.type)), "negative control: neither unless asked");
 });
+
+test("fakes answering at once each leave one whole line per spawn and per prompt", async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fake-claude-logs-")));
+  const spawnLog = path.join(dir, "spawn.jsonl"), promptLog = path.join(dir, "prompts.jsonl");
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: "", FAKE_SPAWN_LOG: spawnLog, FAKE_PROMPT_LOG: promptLog };
+  const n = 16, turns = 40;
+  // Every turn is on stdin before the fake reads the first, so the processes write their prompt lines together.
+  const run = () => new Promise((ok, no) => {
+    const p = spawn(process.platform === "win32" ? "python" : "python3", [FAKE, "-p", "--input-format", "stream-json", "--output-format", "stream-json"], { stdio: ["pipe", "ignore", "inherit"], windowsHide: true, env });
+    p.on("error", no).on("close", ok);
+    for (let i = 0; i < turns; i++) p.stdin.write(JSON.stringify({ type: "user", message: { content: [{ type: "text", text: `turn ${i}` }] } }) + "\n");
+    p.stdin.end();
+  });
+  try {
+    await Promise.all(Array.from({ length: n }, run));
+    const rows = (log) => fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(rows(spawnLog).length, n, "one spawn line per process");
+    assert.equal(rows(promptLog).length, n * turns, "one prompt line per turn");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

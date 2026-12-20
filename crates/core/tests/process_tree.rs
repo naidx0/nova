@@ -121,7 +121,8 @@ async fn kill_takes_down_agent_and_grandchild() {
     let (mut h, t) = spawn_tree("kill").await;
     let mut saw_open_stream = false;
     while let Some(event) = h.events.recv().await {
-        if matches!(event, AgentEvent::Text { delta } if delta.contains("spawned a grandchild")) {
+        if matches!(event, AgentEvent::Text { delta, .. } if delta.contains("spawned a grandchild"))
+        {
             saw_open_stream = true;
             break;
         }

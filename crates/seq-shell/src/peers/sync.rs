@@ -20,6 +20,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Read the latest committed name under the peer lock so concurrent saves cannot apply in reverse order.
+pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
+    let changed = peers.with_quiet(|m| {
+        let db = store.lock().map_err(crate::e)?;
+        let (name, copied) = db.desktop_peer_name(&m.me().name).map_err(crate::e)?;
+        let changed = m.desktop_name(name.as_deref(), copied, super::commands::now_ms())?;
+        db.finish_desktop_name_upgrade().map_err(crate::e)?;
+        Ok(changed)
+    })?;
+    if changed {
+        peers.wake().notify();
+    }
+    Ok(())
+}
+
 /// While something is in flight, the sync looks again after this long (a sealed handshake's retry), twice as long
 /// each time nothing came, up to [`BUSY_MAX`] (a computer of the circle whose app has no sync yet).
 const BUSY: Duration = Duration::from_millis(500);
@@ -135,6 +150,15 @@ impl Syncer {
             // The pump shares the circle with this computer's device id in it.
             self.peers.wake().notify();
         }
+        let grew = self.grown.swap(false, SeqCst) || fresh.is_some();
+        // Preserve local marks before replaying old messages can clear their dirty flags.
+        if circle.len() > 1 && (grew || self.circle.as_ref() != Some(&circle)) {
+            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            if s.log_linked_conversations().is_err() {
+                self.grown.store(true, SeqCst);
+                return Ok(true);
+            }
+        }
         if let Some((id, state)) = first {
             // Boot: the memory tables from this computer's snapshot plus the tail, before any operation is taken.
             load_memory(&self.store, &id);
@@ -149,22 +173,20 @@ impl Syncer {
                 bridge(w, self.peers.wake(), gen, self.gen.clone());
             }
             self.chan = Some((gen, t));
-            self.grown.store(true, SeqCst);
         }
         let Some((_, t)) = self.chan.as_mut() else {
             return Ok(false);
         };
-        let grew = self.grown.swap(false, SeqCst);
         if grew {
             eng.nudge();
             self.heads_old = true;
             snapshot_memory(&self.store, id);
         }
-        let (pumped, heads, host) = {
+        let (pumped, heads, host, keyed) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let pumped = eng.pump(&mut **t, &*s, &*members);
             // A copy of another computer's thread keeps that computer's key as the circle names its device.
-            s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
+            let keyed = s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
             // A computer out of the circle takes its threads off this one's list, and a computer that left it (no
             // circle here) shows none of the others'; linking again brings them back. Looked at when the circle
             // moved or copies came, not on every pass.
@@ -180,8 +202,14 @@ impl Syncer {
             let host = (grew || pumped.applied > 0).then(|| {
                 sequence_core::settings::device_host(&s).and_then(|k| KeyId::from_hex(&k))
             });
-            (pumped, old.then(|| s.mem_heads()).transpose()?, host)
+            (pumped, old.then(|| s.mem_heads()).transpose()?, host, keyed)
         };
+        if start || pumped.applied > 0 {
+            // A bad local profile must not swallow a confirmed owner key or any other sync notification.
+            if let Err(why) = name_peers(&self.store, &self.peers) {
+                eprintln!("Peer chats kept their name: {why}");
+            }
+        }
         if let Some(host) = host {
             let moved = self.peers.with_quiet(|m| {
                 let moved = m.host != host;
@@ -200,8 +228,8 @@ impl Syncer {
                 Ok(())
             })?;
         }
-        // A copy of a thread the channel heard of before the sync brought it reads that computer's status now.
-        if pumped.applied > 0 {
+        // A circle binding can resolve an open copy even when the log has no new rows.
+        if pumped.applied > 0 || keyed > 0 {
             if let Some(env) = self.peers.env() {
                 env.synced();
             }

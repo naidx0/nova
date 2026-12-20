@@ -702,6 +702,7 @@ fn status_args(provider: &str) -> Option<&'static [&'static str]> {
 
 pub struct Accounts {
     db: Connection,
+    active_login: Option<String>,
     data_dir: PathBuf,
     user_home: PathBuf,
     /// Where endpoint keys are kept: the OS credential store, or a debug profile's test-only store
@@ -712,6 +713,14 @@ pub struct Accounts {
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, provider TEXT NOT NULL, label TEXT NOT NULL,
   color TEXT NOT NULL, home TEXT NOT NULL, imported INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS retired_accounts(id TEXT PRIMARY KEY, imported_home TEXT);
+CREATE TRIGGER IF NOT EXISTS reject_retired_account BEFORE INSERT ON accounts
+  WHEN EXISTS (SELECT 1 FROM retired_accounts WHERE id=NEW.id) BEGIN
+  SELECT RAISE(ABORT, 'account id retired');
+END;
+CREATE TRIGGER IF NOT EXISTS retire_account AFTER DELETE ON accounts BEGIN
+  INSERT INTO retired_accounts VALUES(OLD.id, CASE WHEN OLD.imported THEN OLD.home END);
+END;
 CREATE TABLE IF NOT EXISTS thread_pins(thread_id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
   pinned_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS account_state(account_id TEXT PRIMARY KEY, expired_since INTEGER, login_started_at INTEGER);
@@ -788,6 +797,7 @@ impl Accounts {
             "model",
             "wire_api",
             "brought",
+            "pending_login",
         ] {
             let has: bool = tx
                 .prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name=?1")?
@@ -805,6 +815,7 @@ impl Accounts {
         tx.commit()?;
         Ok(Accounts {
             db,
+            active_login: None,
             data_dir,
             user_home: user_home.into(),
             store: seq_vault::default_store(),
@@ -826,10 +837,45 @@ impl Accounts {
         color: Option<&str>,
         import_default: bool,
     ) -> Result<Account> {
-        let a = self.draft(provider.into(), label, color, import_default)?;
+        self.insert(
+            self.draft(provider.into(), label, color, import_default)?,
+            None,
+        )
+    }
+
+    /// Reserve a private CLI home without advertising an unfinished sign-in to other readers.
+    pub fn begin_login(&self, provider: &str, label: &str) -> Result<Account> {
+        self.insert(self.draft(provider.into(), label, None, false)?, Some(""))
+    }
+
+    /// The empty marker means the CLI is still working. Only after success can the matching
+    /// Add dialog accept the result. Non-interactive callers accept a completed login directly.
+    pub fn finish_login(&self, id: &str, request: Option<&str>) -> Result<()> {
+        self.advance_login(id, "", request)
+    }
+
+    pub fn confirm_login(&self, id: &str, request: &str) -> Result<()> {
+        if request.is_empty() {
+            return Err(Error::Invalid("Missing sign-in request".into()));
+        }
+        self.advance_login(id, request, None)
+    }
+
+    fn advance_login(&self, id: &str, expected: &str, next: Option<&str>) -> Result<()> {
+        if self.db.execute(
+            "UPDATE accounts SET pending_login=?3 WHERE id=?1 AND pending_login=?2",
+            params![id, expected, next],
+        )? != 1
+        {
+            return Err(Error::Invalid("Sign-in is no longer open".into()));
+        }
+        Ok(())
+    }
+
+    fn insert(&self, a: Account, pending: Option<&str>) -> Result<Account> {
         self.db.execute(
-            "INSERT INTO accounts(id,provider,label,color,home,imported,created_at,kind,base_url,provider_name) \
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO accounts(id,provider,label,color,home,imported,created_at,kind,base_url,provider_name,pending_login) \
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![
                 a.id,
                 a.provider,
@@ -840,10 +886,42 @@ impl Accounts {
                 a.created_at,
                 (a.kind == AccountKind::Custom).then_some("custom"),
                 a.base_url,
-                a.provider_name
+                a.provider_name,
+                pending
             ],
         )?;
         Ok(a)
+    }
+
+    // Defer the one-time ledger read until allocation. Opening existing accounts must
+    // still work when usage.db is unavailable.
+    fn reserve_legacy_ids(&self) -> Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? != 0 {
+            return Ok(());
+        }
+        // Older removals left no record in accounts.db. Reserve their ids once without
+        // guessing which login owned the rows or changing the usage ledger.
+        let usage = self.data_dir.join("usage.db");
+        if usage.try_exists()? {
+            let old =
+                Connection::open_with_flags(usage, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            if old.table_exists(None, "usage_events")? {
+                let mut ids = old.prepare("SELECT DISTINCT account_id FROM usage_events")?;
+                let mut reserve = tx.prepare(
+                    "INSERT OR IGNORE INTO retired_accounts(id) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE id=?1)",
+                )?;
+                for id in ids.query_map([], |r| r.get::<_, String>(0))? {
+                    reserve.execute([id?])?;
+                }
+            }
+        }
+        tx.execute_batch("PRAGMA user_version=1")?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// The account [`add`](Self::add) would store, its home ready, but not stored.
@@ -874,9 +952,13 @@ impl Accounts {
             }
         };
         let provider = provider.id();
+        self.reserve_legacy_ids()?;
         let mut id = format!("acc_{provider}_{}", slug(label));
         let mut n = 1;
-        while self.get(&id).is_ok() {
+        let mut taken = self.db.prepare(
+            "SELECT 1 FROM accounts WHERE id=?1 UNION ALL SELECT 1 FROM retired_accounts WHERE id=?1",
+        )?;
+        while taken.exists([&id])? {
             n += 1;
             id = format!("acc_{provider}_{}_{n}", slug(label));
         }
@@ -971,7 +1053,7 @@ impl Accounts {
 
     pub fn list(&self) -> Result<Vec<Account>> {
         let mut st = self.db.prepare(&format!(
-            "SELECT {COLS} FROM accounts ORDER BY created_at, rowid"
+            "SELECT {COLS} FROM accounts WHERE pending_login IS NULL ORDER BY created_at, rowid"
         ))?;
         let v = st
             .query_map([], Self::row)?
@@ -979,18 +1061,61 @@ impl Accounts {
         Ok(v)
     }
 
+    /// Only the worker holding the account it just reserved can use that home during login.
+    pub fn for_login(mut self, account: &Account) -> Self {
+        self.active_login = Some(account.id.clone());
+        self
+    }
+
+    /// Add can offer to recover an interrupted attempt without making it a selectable account.
+    pub fn unfinished(&self) -> Result<Vec<(String, String, String)>> {
+        let mut rows = self.db.prepare(
+            "SELECT id,provider,label FROM accounts WHERE pending_login IS NOT NULL ORDER BY created_at, rowid",
+        )?;
+        let found = rows
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+
+    pub fn recover_login(&self, id: &str) -> Result<()> {
+        if self.db.execute(
+            "UPDATE accounts SET pending_login=NULL WHERE id=?1 AND pending_login IS NOT NULL",
+            [id],
+        )? != 1
+        {
+            return Err(Error::Invalid("Sign-in is no longer open".into()));
+        }
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Result<Account> {
         self.db
             .query_row(
-                &format!("SELECT {COLS} FROM accounts WHERE id=?1"),
-                [id],
+                &format!(
+                    "SELECT {COLS} FROM accounts WHERE id=?1 AND (pending_login IS NULL OR id=?2)"
+                ),
+                params![id, self.active_login],
                 Self::row,
             )
             .optional()?
             .ok_or_else(|| Error::NoAccount(id.into()))
     }
 
-    /// Removes our record only. The config dir (and the CLI's login in it) is left on disk.
+    /// Only a CLI's own home can pass its existing logs on to a later import.
+    pub fn previous_imports(&self) -> Result<Vec<(String, PathBuf)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, imported_home FROM retired_accounts WHERE imported_home IS NOT NULL",
+        )?;
+        let ids = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
+    /// Retires the id and removes the private home. An imported home stays with its CLI.
     pub fn remove(&self, id: &str) -> Result<bool> {
         Ok(self.remove_with_pins(id)?.removed)
     }
@@ -999,6 +1124,14 @@ impl Accounts {
     /// default next time, never on an account Nova picks), and every default naming the account goes with it. An
     /// endpoint account's key leaves the credential store.
     pub fn remove_with_pins(&self, id: &str) -> Result<Removed> {
+        if self.active_login.as_deref() != Some(id)
+            && self
+                .db
+                .prepare("SELECT 1 FROM accounts WHERE id=?1 AND pending_login IS NOT NULL")?
+                .exists([id])?
+        {
+            return Err(Error::NoAccount(id.into()));
+        }
         let key_ref: Option<String> = self
             .db
             .query_row("SELECT key_ref FROM accounts WHERE id=?1", [id], |r| {
@@ -1027,10 +1160,22 @@ impl Accounts {
             .execute("DELETE FROM account_defaults WHERE account_id=?1", [id])?;
         self.db
             .execute("DELETE FROM account_state WHERE account_id=?1", [id])?;
-        let home = self.get(id).ok().filter(|a| !a.imported).map(|a| a.home);
-        let removed = self.db.execute("DELETE FROM accounts WHERE id=?1", [id])? > 0;
-        // The home goes with the account: a later account takes the same id, and a left-over login in it would be
-        // "added" without the CLI asking anything.
+        let account = self.get(id).ok();
+        // Resolve the imported home while it is still known. A link can move before the next import.
+        let imported = account
+            .as_ref()
+            .filter(|a| a.imported)
+            .and_then(|a| a.home.canonicalize().ok());
+        let home = account.filter(|a| !a.imported).map(|a| a.home);
+        let tx = self.db.unchecked_transaction()?;
+        let removed = tx.execute("DELETE FROM accounts WHERE id=?1", [id])? > 0;
+        if let Some(path) = imported.filter(|_| removed) {
+            tx.execute(
+                "UPDATE retired_accounts SET imported_home=?2 WHERE id=?1",
+                params![id, path.to_string_lossy()],
+            )?;
+        }
+        tx.commit()?;
         if let Some(h) = home.filter(|h| h.starts_with(self.data_dir.join("accounts"))) {
             let _ = std::fs::remove_dir_all(h);
         }
@@ -1735,8 +1880,7 @@ impl Accounts {
     ) -> Result<(Account, SignInStatus)> {
         let a = self.draft(provider.into(), label, None, import_default)?;
         let st = self.check(&a, program, STATUS_CAP, (None, None));
-        // The fresh home goes, as `remove_with_pins` takes a removed account's: a later account takes the same id. An
-        // adopted home is the CLI's own and stays.
+        // A probe never reserves its id. Only its temporary home goes.
         if !a.imported && a.home.starts_with(self.data_dir.join("accounts")) {
             let _ = std::fs::remove_dir_all(&a.home);
         }

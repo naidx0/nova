@@ -262,7 +262,7 @@ async fn a_group_pilots_reply_reaches_the_threads_watchers_as_it_is_kept() {
         // A piece not yet folded keeps its text event as its body.
         let said: String = (ada.iter())
             .map(|m| match serde_json::from_str::<AgentEvent>(&m.body) {
-                Ok(AgentEvent::Text { delta }) => delta,
+                Ok(AgentEvent::Text { delta, .. }) => delta,
                 _ => m.body.clone(),
             })
             .collect();
@@ -281,7 +281,7 @@ async fn a_group_pilots_reply_reaches_the_threads_watchers_as_it_is_kept() {
         .collect();
     let told: String = (pieces.iter())
         .map(|s| match &s.ev {
-            AgentEvent::Text { delta } => delta.as_str(),
+            AgentEvent::Text { delta, .. } => delta.as_str(),
             _ => "",
         })
         .collect();

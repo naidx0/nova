@@ -29,6 +29,7 @@ import {
   FolderOpen,
   Monitor,
   MachineBadge,
+  machineIcon,
   GitBranch,
   Plus,
   AtSign,
@@ -59,7 +60,6 @@ import {
   GitHub,
   Reset,
   ProjectMark,
-  ModeGlyph,
   patterns,
   tones,
   toneName,
@@ -68,20 +68,23 @@ import {
 import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect } from "./connect";
+import { Menu, Item, currentMode, modeForSend, pointOf, under, type Modes, type Point } from "./menu";
+import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
   initial,
   rpc,
   reason,
+  keptSpeed,
   useQuery,
+  useEach,
   useLive,
   queries,
   tools,
   olderModels,
   effortLabel,
+  localProviders,
   removedProvider,
   visibleProviders,
   said,
@@ -117,6 +120,7 @@ export const Glyph = ({ id }: { id?: string }) => (Logo && id ? <Logo id={id.spl
 import {
   duration,
   Follow,
+  FileRefresh,
   ProjectFiles,
   type ProjectFileList,
   Host,
@@ -133,8 +137,8 @@ import {
 let view: typeof import("./thread") | undefined;
 const loadThread = () => import("./thread").then((m) => (view = m));
 function Transcript({ liveId, ...props }: Omit<React.ComponentProps<typeof import("./thread").Transcript>, "live"> & { liveId: string }) {
-  const live = useLive(liveId, (text) => text || "");
-  return view ? <view.Transcript {...props} live={live} /> : <div className="scroll transcript"><div className="measure" /></div>;
+  const stream = useLive(liveId, value => value);
+  return view ? <view.Transcript {...props} live={stream?.text || ""} breaks={stream?.breaks} phases={stream?.phases} finished={stream?.finished} /> : <div className="scroll transcript"><div className="measure" /></div>;
 }
 const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
   view ? <view.Approval {...props} /> : null;
@@ -175,6 +179,7 @@ const Session = lazy(() => import("./session"));
 // The model picker draws only once it is opened: it loads after the first paint.
 const loadPicker = () => import("./picker");
 const Picker = lazy(() => loadPicker().then((m) => ({ default: m.ModelPicker })));
+const ModeSlots = lazy(() => loadPicker().then((m) => ({ default: m.ModeSlots })));
 const ModelPicker = (props: React.ComponentProps<typeof import("./picker").ModelPicker>) => (
   <Suspense fallback={null}>
     <Picker {...props} />
@@ -346,7 +351,7 @@ export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: Project
   child.parent_folder ? files : null;
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
-export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
+export const threadPick = (seat?: Data, kept?: Data, fallback?: Data | null) =>
   kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
     ? fallback
     : { provider: seat.agent, model: seat.model, effort: seat.effort });
@@ -415,54 +420,6 @@ function leave(row: Element | null, then: () => Promise<unknown>) {
     .then(then)
     .then(() => setTimeout(() => el.isConnected && back(), 4000), back);
 }
-// A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
-// the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
-export function ModeSlots({ access, current, pick, step }: {
-  access: Modes;
-  current: Mode;
-  pick: (id: string) => void;
-  step: (id: string) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("[aria-checked=true]")?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <div
-      ref={ref}
-      className="modeSlots"
-      role="radiogroup"
-      aria-label="Permissions"
-      onKeyDown={(e) => {
-        if (e.key !== "Tab" || !e.shiftKey) return;
-        e.preventDefault();
-        e.stopPropagation();
-        step(access.modes[(access.modes.findIndex((m) => m.id === current.id) + 1) % access.modes.length].id);
-      }}
-    >
-      {access.modes.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          className="item"
-          role="radio"
-          data-kind={m.kind}
-          aria-checked={m.id === current.id}
-          data-current={m.id === current.id || undefined}
-          title={m.detail}
-          onClick={() => pick(m.id)}
-        >
-          <ModeGlyph kind={m.kind} />
-          <span className="itemText">
-            <span className="truncate">{m.label}</span>
-            <small className="truncate">{m.detail}</small>
-          </span>
-          {m.id === current.id && <Check className="itemCheck" />}
-        </button>
-      ))}
-    </div>
-  );
-}
 export { olderModels };
 function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
   return (
@@ -477,12 +434,118 @@ function UsageList({ limits, providers, open }: { limits: Data[]; providers: Pro
   );
 }
 type Mark = { pattern: string; tone: string };
-// A project is known by its folder's name, so its threads and the new-thread line, on any computer, share one mark.
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
-// The folder a thread's file links open against: its own here, else (a copy of another computer's) this computer's
-// folder of the same repository, matched by `repo`, never by a name another repository may share.
-export function rootOf(thread: Thread | undefined, rows: Thread[]) {
-  return thread?.folder || (thread?.repo && rows.find((r) => r.folder && r.repo === thread.repo)?.folder) || undefined;
+type MarkThread = Pick<Thread, "workspace" | "folder" | "repo" | "copy" | "machine_key" | "thread_uid"> & { id?: string };
+function sidebarKey(t: MarkThread) {
+  if (t.repo?.startsWith("git:")) return t.repo;
+  // A path hash can be identical on unrelated computers. An unconfirmed copy has no reliable folder here.
+  if (t.copy || t.machine_key) {
+    return t.machine_key && t.repo ? "host:" + t.machine_key + ":" + t.repo : "thread:" + (t.thread_uid || t.id);
+  }
+  return t.repo || "folder:" + (t.folder || t.workspace);
+}
+
+type Checkouts = DesktopRpc["project_checkouts"][1];
+const projectList = (key: string) => ({ key, command: "projects_list", args: {} });
+
+// Each computer answers independently. A slow peer must not hold up the rest of the menu.
+function ProjectComputer({ host, origin, selected, choose }: {
+  host: Data; origin: string; selected?: string; choose: (path: string) => void;
+}) {
+  const { data, error } = useQuery<Checkouts>(host.online ? "env_call" : "", projectList(host.key));
+  const matches = data?.projects?.filter(p => p.remote === origin && p.path.trim());
+  const icon = machineIcon(host.form);
+  if (error || !host.online || !matches?.length) return (
+    <Item icon={icon} label={host.name} disabled hint={!host.online ? "Offline" : error ? "Unavailable"
+      : !data ? "Checking…" : "Open this repo there first"} />
+  );
+  return matches.map(p => <Item key={p.path} icon={icon} label={host.name}
+    hint={matches.length > 1 ? p.path : undefined} title={p.path}
+    current={selected === p.path} onClick={() => choose(p.path)} />);
+}
+
+// A repository (`host/owner/repo`, the owner possibly `group/subgroup`) by its name. Its owner shows only when
+// another project shares that name, never the host or a raw remote URL.
+function repoLabel(remote: string, clash: boolean) {
+  const owner = remote.split("/").slice(1, -1).join("/");
+  return clash && owner ? owner + "/" + projectName(remote) : projectName(remote);
+}
+
+export function groupLabels(threads: MarkThread[]) {
+  const name = (t: MarkThread) => projectName(t.repo?.startsWith("git:") ? t.repo : t.workspace);
+  const keys = new Map<string, Set<string>>();
+  for (const t of threads) keys.set(name(t), (keys.get(name(t)) || new Set()).add(sidebarKey(t)));
+  return (t: MarkThread) => t.repo?.startsWith("git:") ? repoLabel(t.repo.slice(4), keys.get(name(t))!.size > 1) : name(t);
+}
+
+export type ProjectChoice = {
+  id: string; label: string; hint?: string; path?: string; paths: string[]; origin?: string;
+  hosts: { key: string; path: string }[];
+};
+// One choice per repository across this computer and the linked ones. This computer's checkouts of one repository are
+// one choice that starts in the one used most recently (`used`); the computer step offers the others. A repository found
+// only elsewhere lists the computers that have it, in order. Folders without a remote stay one choice each.
+export function projectChoices(
+  local: { name: string; path: string; remote?: string | null; used?: number }[],
+  linked: { key: string; name: string; projects?: Checkouts["projects"] }[],
+): ProjectChoice[] {
+  type Row = { name: string; here: { path: string; used: number }[]; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] };
+  const rows: Row[] = [];
+  for (const p of local) {
+    const remote = p.remote || undefined, here = { path: p.path, used: p.used || 0 };
+    const row = remote && rows.find(r => r.remote === remote);
+    if (row) row.here.push(here);
+    else rows.push({ name: remote ? projectName(remote) : p.name, here: [here], remote, hosts: [], on: [] });
+  }
+  for (const host of linked) for (const p of host.projects || []) {
+    if (!p.remote || !p.path.trim() || local.some(l => l.remote === p.remote)) continue;
+    let row = rows.find(r => !r.here.length && r.remote === p.remote);
+    if (!row) rows.push(row = { name: projectName(p.remote), here: [], remote: p.remote, hosts: [], on: [] });
+    if (!row.hosts.some(h => h.key === host.key)) {
+      row.hosts.push({ key: host.key, path: p.path });
+      row.on.push(host.name);
+    }
+  }
+  return rows.map(r => {
+    const same = rows.filter(q => q !== r && q.name === r.name);
+    const paths = [...r.here].sort((a, b) => b.used - a.used).map(h => h.path);
+    return {
+      id: r.remote ? "git:" + r.remote : paths[0],
+      label: r.remote ? repoLabel(r.remote, same.some(q => q.remote !== r.remote)) : r.name,
+      hint: !paths.length ? r.on.join(", ") : !r.remote && same.some(q => !q.remote) ? paths[0] : undefined,
+      path: paths[0],
+      paths,
+      origin: r.remote,
+      hosts: r.hosts,
+    };
+  });
+}
+
+export function projectMarks(threads: MarkThread[], projects: { path: string }[], marks: Record<string, Mark>) {
+  const local = new Map<string, MarkThread>();
+  const names = new Map<string, string | null>();
+  function remember(name: string, key: string) {
+    names.set(name, names.has(name) && names.get(name) !== key ? null : key);
+  }
+  for (const t of threads) {
+    if (!t.copy && !t.machine_key && t.folder) local.set(t.folder, t);
+    remember(projectName(t.workspace), sidebarKey(t));
+  }
+  for (const { path } of projects) {
+    if (!local.has(path)) remember(projectName(path), "folder:" + path);
+  }
+  return (project: MarkThread | string) => {
+    const t = typeof project === "string" ? local.get(project) || { workspace: project } : project;
+    const key = sidebarKey(t);
+    const name = projectName(t.workspace);
+    // Old versions saved only the name. Never assign it to two different projects.
+    const legacy = names.get(name) === key && Object.hasOwn(marks, name) && marks[name];
+    return { key, mark: marks[key] || legacy || autoMark(key) };
+  };
+}
+// Repository identity groups rows. Only this thread's own local folder can resolve links.
+export function rootOf(thread: Thread | undefined) {
+  return thread?.copy ? undefined : thread?.folder || undefined;
 }
 // Every project has a mark before anyone picks one: its path chooses a tone and a pattern.
 function autoMark(path: string): Mark {
@@ -504,9 +567,9 @@ const SLASH: [command: string, hint: string, everyProvider: boolean][] = [
 ];
 export const slashCommands = (provider: string) =>
   SLASH.filter(([, , every]) => every || provider === "claude" || provider === "codex").map(([c, hint]) => [c, hint] as const);
-// Overview docks beside the chat where the full 744px column, its 28px gutters and the 264px Overview fit; the column
-// moves left of it (theme.css .chat[data-beside]) and never narrows.
-export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 264;
+// Overview docks beside the chat where the full 744px column stays centred on the pane with its 28px gutters and the
+// 264px Overview on each side (theme.css .chat[data-beside]); the column never narrows or moves off centre.
+export const overviewFits = (width: number) => width >= 744 + 2 * (28 + 264);
 type Drawer = "" | "peek" | "open";
 // The Overview drawer's moves: a rest on its button peeks, a press opens or shuts it at once. A press cancels a pending
 // hover, so a peek timed before the press never lands after it.
@@ -647,9 +710,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [marks, setMarks] = useState<Record<string, Mark>>(() =>
     stored(localStorage.getItem("projectMarks")),
   );
-  const markOf = (path: string) => marks[projectName(path)] || autoMark(projectName(path));
-  function setMark(path: string, mark: Mark) {
-    const next = { ...marks, [projectName(path)]: mark };
+  function setMark(key: string, mark: Mark) {
+    const next = { ...marks, [key]: mark };
     setMarks(next);
     localStorage.setItem("projectMarks", JSON.stringify(next));
   }
@@ -663,8 +725,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     clearTimeout(peekTimer.current);
     peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
   };
-  // Overview docks beside the chat where the full column, its gutters and Overview fit (overviewFits): the column and
-  // the composer move left of it and never narrow. Elsewhere Overview is a drawer over a veiled chat.
+  // Overview docks beside the chat where the centred column, its gutters and Overview fit (overviewFits): the column and
+  // the composer keep the pane's centre and never narrow. Elsewhere Overview is a drawer over a veiled chat.
   // Measured on whichever element draws the workspace: a plain one at launch, the panes' group once it loads.
   const room = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
@@ -697,7 +759,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // Enter confirms one revision, including any clipboard reads already started.
   const draftVersion = useRef(0);
-  const queued = useRef<symbol | undefined>(undefined);
+  const attachmentVersion = useRef(0);
+  const archiveVersion = useRef(0);
+  const queued = useRef<AbortSignal | undefined>(undefined);
   function editDraft() {
     draftVersion.current++;
     queued.current = undefined;
@@ -711,19 +775,26 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [prefs, setPrefs] = useState<Prefs>(() => ({
     ...initial,
     ...stored(localStorage.getItem("appearance")),
+    // Only this machine's settings can enable a provider.
+    added: undefined,
   }));
+  const profileRevision = useRef(0);
+  useEffect(() => {
+    localStorage.setItem("appearance", JSON.stringify(prefs));
+  }, [prefs]);
   function save(patch: Partial<Prefs>) {
-    const next = { ...prefs, ...patch };
-    setPrefs(next);
-    localStorage.setItem("appearance", JSON.stringify(next));
+    if (patch.profile) profileRevision.current++;
+    setPrefs((last) => ({ ...last, ...patch }));
     void call("settings.save", { patch });
   }
   useEffect(() => {
     let current = true;
+    const revision = profileRevision.current;
     call<Partial<Prefs>>("settings").then(
       (p) => {
         if (current) {
-          setPrefs((last) => ({ ...last, ...p }));
+          const fresh = revision === profileRevision.current;
+          setPrefs((last) => ({ ...last, ...p, profile: fresh ? p.profile : last.profile }));
           configure(true);
         }
       },
@@ -748,14 +819,25 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const [pickAt, point] = useState(0),
     [quiet, hush] = useState("");
-  const [project, repo] = useState<string>(),
+  const [setupAt, anchorSetup] = useState<Point>();
+  const [checkout, pickCheckout] = useState<{ path: string; remote?: string }>();
+  const project = checkout?.path;
+  function repo(path?: string, remote?: string) {
+    pickCheckout(path ? { path, remote } : undefined);
+  }
+  const
     [machine, computer] = useState("local"),
     [worktree, branch] = useState(false);
-  const [pick, choose] = useState<Data>(),
+  const [localPick, choose] = useState<Data>(),
+    [remotePick, chooseRemote] = useState<{ machine: string; pick: Data }>(),
     [rev, bump] = useState(0),
+    [fileRefresh, refreshFiles] = useState(0),
     [error, report] = useState("");
   // What the composer could not do with the draft: a line under it, in place, until the next edit.
-  const [composerError, sayInComposer] = useState("");
+  const [draftError, sayInComposer] = useState("");
+  // A linked send can return before the owner refuses it, even after a switch to another thread.
+  const [refusals, setRefusals] = useState<Record<string, string>>({});
+  const composerError = draftError || (thread && refusals[thread]);
   // The transcript's module loads as the window opens. One that cannot load says so, not an empty thread forever.
   const [, viewIn] = useState(!!view);
   useEffect(() => {
@@ -789,8 +871,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
+  const markOf = useMemo(() => projectMarks(home.workbench.threads, home.projects, marks),
+    [home.workbench.threads, home.projects, marks]);
   const [historyFailure, setHistoryFailure] = useState("");
-  const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "visible" | "background">();
+  const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "setup" | "visible" | "background">();
   const popupOpen = useRef(false);
   popupOpen.current = !!popup;
   useEffect(() => {
@@ -825,45 +909,22 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const shared = thread && home.workbench.sessions?.[thread];
   const channels = new Map(home.channels.map((c) => [c.id, c]));
   const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
-  const models = useQuery("models");
-  const providers: Provider[] = models.data?.providers || [];
+  const models = useQuery<DesktopRpc["models"][1]>("models");
+  const catalog = models.data?.providers || [];
+  const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
+  const needsProvider = configured && catalog.length > 0 && !providers.length;
   const accounts: Data[] = models.data?.accounts || [];
   const workspace = JSON.stringify([space?.id, project || home.projects[0]?.path]);
   useEffect(() => queries.forget(), [workspace]);
   const identity = { workspace, session: shared || undefined };
   const detail = useQuery(thread ? "detail" : "", { thread }, 0, identity);
-  const streaming = useLive(thread, Boolean);
+  const streaming = useLive(thread, stream => !!stream?.text);
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
-  const lands = pickScope(thread, page === "New thread");
-  const defaults =
-    (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
-    models.data?.defaults.default;
-  // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
-  const place = useRef({ key: "", visit: 0 });
-  const here = page + "/" + thread;
-  if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
-  // An existing thread keeps its assignment. New chats can only start on a model the picker offers.
-  const choices = useMemo(
-    () => lands === "thread" ? providers : visibleProviders(providers, prefs.hidden).filter((p) => p.models.length),
-    [lands, providers, prefs.hidden],
-  );
-  const preferred = choices.find((p) => p.id === defaults?.provider);
-  const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
-  const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
-  const model = preferredModel || provider?.models[0];
-  const allHidden = !provider && providers.some((p) => p.models.length);
-  const modelName = allHidden ? "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
-  const effort = preferredModel?.efforts.includes(defaults?.effort)
-    ? defaults.effort
-    : model?.recommended || model?.efforts[0] || "";
-  const sub = (id?: string) =>
-    accounts
-      .find((a) => a.provider === id)
-      ?.accounts.find((a: Data) => a.is_default);
-  const active = sub(provider?.id);
-  const usage = useQuery("usage");
-  const fleet = useQuery("machines");
+  const newThread = page === "New thread";
+  const lands = pickScope(thread, newThread);
+  const fleet = useQuery<DesktopRpc["machines"][1]>("machines");
+  const localForm = fleet.data?.machines?.find(m => m.this)?.form;
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs");
   const link = useConnect();
   // The profile menu offers GitHub's sign-in only where the account server set it up.
@@ -881,10 +942,142 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : stats?.providers,
     };
   }) : legacy;
+  // A thread's computer reads offline only once a fleet has been read: before that nothing is known either way.
+  const fleetRead = link.rows.length > 0 || !!fleet.data;
+  const current = home.workbench.threads.find((t) => t.id === thread);
+  const hostState = detail.data?.host;
+  const copied = !!current?.copy && !shared;
   const targets = link.status?.bound ? destinations(link.rows) : [];
+  const owner = copied ? targets.find(m => m.key === current.machine_key) : undefined;
+  const ownerFolder = useOwnerFolder(copied ? thread : undefined, owner,
+    !!hostState?.online && hostState.thread === thread && !detail.error);
+  const threadHost = useMemo(() => copied && thread
+    ? { thread, online: !!hostState?.online && hostState.thread === thread, folder: ownerFolder, owner: owner?.key }
+    : hostState, [copied, thread, hostState, ownerFolder, owner?.key]);
+  const remoteKey = thread ? current?.machine_key : machine === "local" ? undefined : machine;
+  const remote = copied || !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
+  const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
+  const remoteStart = newThread && remote;
+  // A repository chosen from another computer's projects, with no checkout here.
+  const [elsewhere, away] = useState<string>();
+  const checkouts = useQuery<Checkouts>(newThread && home.projects.length ? "project_checkouts" : "", {}, rev,
+    { workspace: JSON.stringify(home.projects.map(p => p.path)) });
+  const checkoutByPath = useMemo(() => new Map(checkouts.data?.projects?.map(p => [p.path, p])), [checkouts.data]);
+  // Each linked computer's projects, read once per visit and again when a picker opens.
+  const linkedHosts = machines.filter(m => !m.this && m.online && (!m.connection || m.state === "Active"));
+  const linked = useEach<Checkouts>(newThread ? "env_call" : "", linkedHosts.map(m => projectList(m.key)));
+  // A checkout here is used when a thread of this computer last ran in it.
+  const used = useMemo(() => {
+    const at = new Map<string, number>();
+    for (const t of home.workbench.threads)
+      if (!t.copy && !t.machine_key && t.folder) at.set(t.folder, Math.max(at.get(t.folder) || 0, t.last_at_ms || 0));
+    return at;
+  }, [home.workbench.threads]);
+  const projectOptions = useMemo(() => projectChoices(
+    home.projects.map(p => ({ ...p, remote: checkoutByPath.get(p.path)?.remote, used: used.get(p.path) })),
+    linkedHosts.map((m, i) => ({ key: m.key, name: m.name, projects: linked.answers[i]?.data?.projects })),
+  ), [home.projects, checkoutByPath, used, linked.answers, JSON.stringify(linkedHosts.map(m => [m.key, m.name]))]);
+  // Before any pick, the first repository here, in its most recent checkout.
+  const localPath = elsewhere ? undefined : project || projectOptions.find(p => p.path)?.path || home.projects[0]?.path;
+  const localCheckout = localPath ? checkoutByPath.get(localPath) : undefined;
+  const origin = elsewhere || checkout?.remote || localCheckout?.remote;
+  const needsCheckout = newThread && !elsewhere && home.projects.length > 0;
+  const replaced = newThread && !elsewhere && checkout?.remote && checkouts.data && checkout.remote !== localCheckout?.remote;
+  // Once a draft has a destination, refreshing the list must not redirect it to another clone or fork.
+  useEffect(() => {
+    if (newThread && !elsewhere && text && localPath && !checkout?.remote && localCheckout?.remote) {
+      repo(localPath, localCheckout.remote);
+    }
+  }, [newThread, elsewhere, text, localPath, checkout?.remote, localCheckout?.remote]);
+  const projectTitle = origin ? projectName(origin) : "";
+  // This computer's checkouts of the chosen repository, offered in the computer step when there are several.
+  const localCheckouts = (localPath && projectOptions.find(p => p.paths.includes(localPath))?.paths) || [];
+  const [destination, locate] = useState<{ key: string; origin: string; path: string }>();
+  function changeDestination(key: string, selected?: typeof destination) {
+    // Enter applies to the project and computer the person saw at that moment.
+    editDraft();
+    locate(selected);
+    computer(key);
+    menu("");
+  }
+  function chooseProject(p: ProjectChoice) {
+    const host = p.hosts[0];
+    if (p.path || !p.origin || !host) {
+      changeDestination("local");
+      away(undefined);
+      if (p.path) repo(p.path, p.origin);
+      return;
+    }
+    // Only another computer has it: start there, in its checkout.
+    branch(false);
+    away(p.origin);
+    changeDestination(host.key, { key: host.key, origin: p.origin, path: host.path });
+  }
+  const MachineIcon = machineIcon(machine === "local" ? localForm || "monitor" : chosen?.form);
+  // Host paths are opaque here. Only the send RPC gets one, never local project tools.
+  const devices = useQuery<DesktopRpc["devices_list"][1]>(newThread && !origin && (remote || popup === "Machine") ? "devices_list" : "");
+  function workFolder(key: string): string | undefined {
+    const folder = devices.data?.devices.find(d => !d.this && d.key === key && d.pair_number == null && d.online)?.folder;
+    return folder?.trim() ? folder : undefined;
+  }
+  const hostFolder = !remoteStart || !chosen ? undefined : destination
+    ? destination.key === chosen.key && destination.origin === origin ? destination.path : undefined
+    : origin ? undefined : workFolder(chosen.key);
+  const placement = useRef("");
+  placement.current = JSON.stringify([machine, localPath, origin, hostFolder, chosen?.online]);
+  const pick = remote ? remotePick?.machine === machine ? remotePick.pick : undefined : localPick;
+  // The owner can offer a model this installation has never seen. A failed read still
+  // permits an ordinary reply, which resolves on the owner without a model override.
+  const ownerModels = useQuery<DesktopRpc["owner_models"][1]>(
+    copied && chosen?.online ? "owner_models" : "", { thread, machine_key: remoteKey },
+    Number(popup === "Models"), identity,
+  );
+  const hostModels = copied && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
+  const threadChoice = kept?.thread === thread ? kept?.pick : undefined;
+  const defaults = copied ? threadPick(hostModels?.current ?? undefined, threadChoice) :
+    (lands === "thread" ? threadPick(seat, threadChoice, models.data?.defaults.default) : pick) ||
+    models.data?.defaults.default;
+  // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
+  const place = useRef({ key: "", visit: 0 });
+  const here = page + "/" + thread;
+  if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
+  // A controller can use a host's advertised providers without adding them here. A host that
+  // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
+  const choices = useMemo(() => {
+    // A synced conversation keeps its owner's seat, including models only that CLI knows.
+    if (copied) {
+      const host = hostModels?.providers?.find(p => p.id === hostModels.current?.agent);
+      return host?.models.length && host.id === current?.agent ? [{ ...host, plan: "" }] : [];
+    }
+    const list = remote
+      ? offered(catalog, chosen?.providers || []).filter(p => !seat?.agent || p.id === seat.agent)
+      : visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model);
+    return list.filter(p => p.models.length);
+  }, [copied, hostModels, current?.agent, remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
+  const preferred = choices.find((p) => p.id === defaults?.provider);
+  // A follow-up may not silently send an existing conversation to a different provider.
+  const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
+  const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
+  const needsPick = choices.length > 0 && (copied ? !preferredModel : !!seat?.agent && !preferred);
+  const model = needsPick ? undefined : preferredModel || provider?.models[0];
+  const allHidden = configured && !!models.data && !choices.length;
+  const modelName = needsPick ? "Select model" : allHidden ? remote ? "No models" : "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
+  const effort = preferredModel?.efforts.includes(defaults?.effort)
+    ? defaults?.effort
+    : model?.recommended || model?.efforts[0] || "";
+  const sub = (id?: string) => remote ? undefined : accounts
+      .find((a) => a.provider === id)
+      ?.accounts.find((a: Data) => a.is_default);
+  const active = sub(provider?.id);
+  const usage = useQuery("usage");
   const [handoff, offer] = useState<{ thread: string; at: Point }>();
   const [sending, transfer] = useState(false);
   const [dismissed, dismiss] = useState<string[]>([]);
+  const signIn = () => {
+    const auth = signIns.error ? undefined : signIns.data?.auth;
+    link.ask(auth === undefined ? "open" : menuSignIn(auth) === "github" ? "github" : undefined);
+    go("Machines");
+  };
   const pending = link.status?.bound && link.status.pending.find((m) =>
     !m.this && m.state === "Pending" && !dismissed.includes(m.key));
   function continueOn(id: string, at: Point) {
@@ -893,7 +1086,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // A guest of a shared coding thread has no folder here: its workbench reads the host's through the session.
   const guest = shared === "member";
-  const scope = { thread, project: guest ? undefined : project || home.projects[0]?.path, session: guest || undefined };
+  const activeProject = newThread ? localPath : project || home.projects[0]?.path;
+  const scope = remoteStart ? {} : { thread, project: guest || copied ? undefined : activeProject, session: guest || undefined };
   const head = useQuery<string | null>(
     !guest && (scope.project || thread) ? "branch" : "",
     scope,
@@ -908,7 +1102,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const sideQuestions = home.pending.filter(
     (q) => child && String(q.item.thread_id) === child.id,
   );
-  const current = home.workbench.threads.find((t) => t.id === thread);
   const branchName = current?.branch || head.data || "Working tree";
   // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
   // it is marked seen up to the row this read of home showed, never past it.
@@ -945,7 +1138,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // An open thread keeps its folder's files listed, so a file a message names opens in Files. The list is read again
   // when its key moves.
   const listing = fileListing({
-    thread, workspace: current?.workspace, project: scope.project,
+    thread, workspace: copied ? "" : current?.workspace, project: scope.project,
     picking: popup === "Search" || mention?.[1] === "@", changed: changes.data?.length ?? 0,
   });
   const listed = useRef({ key: "", n: 0 });
@@ -1000,13 +1193,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         report(reason(e));
       });
   }
-  const newThread = page === "New thread";
   const starter = newThread || !!thread;
   const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
   const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }).data?.project as string | undefined;
   const pilotProvider = pilot && assignedProvider(providers, pilot.agent, prefs.hidden);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
+  const speedModel = coding && !guest && !remote && (!thread || current?.machine_transport === "local")
+    ? model : undefined;
   const sidebar = work || coding;
   const notices = <Toasts theme={theme === "dark" ? "dark" : "light"} />;
   // The width the sidebar opens at, read only when it appears: a default that moved under a drag would re-snap it.
@@ -1023,16 +1217,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     return () => document.removeEventListener("pointerdown", away, true);
   }, [drawer]);
   const access = useQuery<Modes | null>(
-    coding && model ? "access" : "",
+    coding && !copied && model ? "access" : "",
     { thread, model: model?.id || "", provider: provider?.id },
     0, identity,
   );
-  const mode = currentMode(access.data, prefs.modes, thread, provider?.id);
-  // A pick is kept for the provider, so every new thread on it starts in that mode; in a thread it is also that
-  // thread's mode from its next run.
+  const mode = copied ? undefined : currentMode(access.data, prefs.modes, thread, provider?.id);
+  // Only a pick before the first send changes the provider default.
   async function setMode(id: string) {
-    if (access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
-    if (thread) {
+    if (!thread && access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
+    if (thread && model) {
       await call("mode", { thread, model: model.id, provider: provider.id, mode: id });
       queries.refresh(["access"], thread);
     }
@@ -1081,7 +1274,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     await messagePilot(id);
     if (action !== "Message") form(action);
   }
+  const selection = {
+    added: [...(models.data?.configured || []), ...(prefs.added || [])],
+    hidden: prefs.hidden,
+    include: (id: string) => save({
+      added: [...new Set([...(prefs.added || []), id])],
+      hidden: prefs.hidden.filter(key => key !== removedProvider(id)),
+    }),
+  };
   const station = {
+    selection,
     page,
     go,
     rev,
@@ -1096,7 +1298,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     machines,
     jobs: jobs.data,
     provider: provider?.id,
-    model: model?.id,
+    model: model?.id || "",
     pilot,
     channel,
     // The Pilot in front is in a turn: its details say so before the activity read catches up.
@@ -1121,15 +1323,23 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }, [snapshots.data]);
 
   const [drafts] = useState(new Map<string, string>());
+  const session = queries.submissionSession;
   const [photos, setPhotos] = useState(new Map<string, File[]>());
   const draftKey = thread || "new";
   type Chip = ThreadMention & { id: string; title: string };
   const [chips, setChips] = useState(new Map<string, Chip[]>());
+  // A Connect refresh can change the account without a window event.
+  useEffect(() => queries.onSessionReset(() => {
+    setRefusals({});
+    setChips(new Map());
+    setPhotos(new Map());
+  }), []);
   const chipKey = current?.thread_uid || draftKey;
   const selected = chips.get(chipKey) || [];
-  function pickThreads(next: Chip[]) {
+  function updateThreads(change: (chips: Chip[]) => Chip[]) {
     setChips(prev => {
       const map = new Map(prev);
+      const next = change(prev.get(chipKey) || []);
       if (next.length) map.set(chipKey, next);
       else map.delete(chipKey);
       return map;
@@ -1146,12 +1356,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     });
   }
   function attach(files: File[]) {
-    if (!files.length) return;
+    if (session.aborted || !files.length) return;
     if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
       queued.current = undefined;
       sayInComposer("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
       return;
     }
+    attachmentVersion.current++;
     updatePictures((prev) => [...prev, ...files]);
   }
   function travel(by: -1 | 0 | 1) {
@@ -1176,6 +1387,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     search("");
     open(undefined);
     report("");
+    if (page !== "Machines") link.ask(undefined);
     if (page === "Machines") {
       void link.refreshStatus();
       queries.refresh(["machines", "remote_jobs"]);
@@ -1221,6 +1433,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       return swipe(performance.now(), by, hovered[hovered.length - 1] ?? document.activeElement);
     };
     const unlisten = window.nova.listen(({ topic, payload }) => {
+      if (topic === "settings://changed") {
+        // Only refresh the profile. A later edit or read supersedes this reply.
+        const revision = ++profileRevision.current;
+        void call<Partial<Prefs>>("settings").then(({ profile }) => {
+          if (revision === profileRevision.current) setPrefs((last) => ({ ...last, profile }));
+        });
+      }
       if (topic === "room-link") return void restored.then(takeLink);
       if (topic === "connect-link") return void restored.then(takeConnect);
       if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {
@@ -1245,7 +1464,20 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         report("Engine disconnected. Restart Nova.");
       }
       if (topic === "thread://archived" && payload?.archived !== false &&
-        String(payload?.thread_id) === opened.current) queries.cancelSubmissions();
+        String(payload?.thread_id) === opened.current) {
+        // Archive cancels preparation here. A dispatched request still owns its reply.
+        queued.current = undefined;
+        archiveVersion.current++;
+      }
+      if (topic === "thread://deleted") setRefusals({});
+      if (topic === "peers://device_done" && payload?.thread_id != null && payload.task_id == null) {
+        const id = String(payload.thread_id);
+        if (payload.ok === false) {
+          const why = payload.text || "The other computer could not finish this request.";
+          setRefusals(prev => ({ ...prev, [id]: why }));
+        }
+        queries.refresh(["home", "detail", "owner_models"], id);
+      }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
@@ -1375,7 +1607,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       } else menu("Plan");
     } else if (t === "/clear") {
       updatePictures(() => []);
-      pickThreads([]);
+      updateThreads(() => []);
       go("New thread");
       drafts.delete(thread || "new");
     } else return false;
@@ -1384,8 +1616,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   function complete({ label, insert, chip }: Suggestion) {
     const start = before.slice(0, -token.length);
     let next = start;
-    if (chip) pickThreads([...selected, chip]);
-    else if (insert) next += "@" + insert + " ";
+    if (chip) {
+      attachmentVersion.current++;
+      updateThreads(items => [...items, chip]);
+    } else if (insert) next += "@" + insert + " ";
     else if (label.startsWith("/")) {
       if (!localSlash(label)) next += label + " ";
     } else command(label);
@@ -1394,29 +1628,41 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
-  const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
-  const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
-  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes && (!thread || !!detail.data);
-  const failed = snapshots.error || models.error || detail.error;
+  const hostName = chosen?.name || (current as Data)?.machine_name || "The other computer";
+  const unoffered = replaced ? "The checkout changed. Choose the project again."
+    : needsCheckout && checkouts.error ? "Could not check this project. Refresh to try again."
+    : !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined : !chosen ? hostName + " is unavailable."
+    : !chosen.online ? hostName + " is offline."
+    : copied ? undefined
+    : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
+    : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
+    : remoteStart && (origin || destination) && !hostFolder ? "Choose the computer again for this project."
+    : remoteStart && !origin && devices.error ? "Could not read the work folder on " + hostName + "."
+    : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "…"
+    : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
+    : offerNote(choices, provider?.id, chosen.providers, hostName);
+  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || copied || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && !copied && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
-  const writable = starter && !guest && !detail.data?.imported && !busy && !(thread && queries.paused);
+  const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
-  const canQueue = writable && !ready && !failed && (hasDraft || !!pendingPastes);
-  const canSend = writable && ready && hasDraft && model && !unoffered &&
+  const canQueue = writable && !remoteStart && !ready && !failed && (hasDraft || !!pendingPastes);
+  const canSend = writable && ready && hasDraft && (!!channel || ((copied || !!model) && !unoffered)) &&
     (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
     if (failed || !writable) queued.current = undefined;
     if (!ready) return;
     if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
-    if (queued.current === queries.submissionSession && canSend) void send();
+    if (!remoteStart && queued.current === queries.submissionSession && canSend) void send();
     queued.current = undefined;
   }, [ready, failed, writable]);
   async function send() {
+    if (session.aborted) return;
     if (canQueue) {
-      queued.current = queries.submissionSession;
+      queued.current = session;
       return;
     }
-    if (!canSend || !model) return;
+    if (!canSend) return;
     queued.current = undefined;
     sayInComposer("");
     if (!selected.length && !pictures.length && localSlash(text.trim())) {
@@ -1424,17 +1670,38 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       setCaret(undefined);
       return;
     }
-    const session = queries.submissionSession;
+    const archive = archiveVersion.current;
+    const attachments = attachmentVersion.current;
+    // A reply may never arrive. Retire only this send's attachments when its session ends.
+    const consume = () => {
+      if (selected.length) updateThreads(items => items.filter(item => !selected.includes(item)));
+      if (pictures.length) updatePictures(files => files.filter(file => !pictures.includes(file)));
+    };
+    session.addEventListener("abort", consume);
     const version = draftVersion.current;
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
-    const say = (what: string) => void (place.current.visit === visit && sayInComposer(what));
+    const say = (what: string) => void (!session.aborted && place.current.visit === visit && sayInComposer(what));
+    if (popup === "Project" || popup === "Machine") menu("");
     working(visit);
     try {
-      let path: string | undefined = scope.project;
-      if (!thread && !path) {
+      let path = remoteStart ? hostFolder : scope.project;
+      if (remoteStart && destination) {
+        const selection = placement.current;
+        const [local, host] = await Promise.all([
+          call<Checkouts>("project_checkouts"),
+          call<Checkouts>("env_call", projectList(machine)),
+        ]);
+        if (session.aborted || place.current.visit !== visit || selection !== placement.current || draftVersion.current !== version) return;
+        if ((!elsewhere && !local.projects.some(p => p.path === localPath && p.remote === destination.origin)) ||
+            !host.projects.some(p => p.path === path && p.remote === destination.origin)) {
+          queries.refresh(["project_checkouts"]);
+          throw Error("The checkout changed. Choose the computer again.");
+        }
+      }
+      if (!thread && !remoteStart && !path) {
         path = await window.nova.folder(true);
-        if (!path) return;
+        if (!path || session.aborted) return;
         repo(path);
       }
       const location = thread ? (current as Data)?.machine_transport : machine;
@@ -1445,18 +1712,20 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       const away = lands === "thread" && coding && location && location !== "local"
         ? (current as Data)?.machine_name || "Another computer"
         : undefined;
-      const blocked = away && switchNote(seat?.agent, provider.id, away);
+      const blocked = !copied && away && switchNote(seat?.agent, provider.id, away);
       if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
-      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
-      if (session !== queries.submissionSession || place.current.visit !== visit) return;
+      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, bytes => {
+        session.throwIfAborted();
+        return window.nova.saveImage(bytes);
+      });
+      if (session.aborted || archiveVersion.current !== archive || place.current.visit !== visit) return;
       if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
         // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
         type("");
-        updatePictures(() => []);
         const at = Date.now();
         ask((a) => ({ ...a, [id]: at }));
         try {
@@ -1467,37 +1736,48 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             text: prompt,
             pilot: detail.data?.pilot,
           });
+          if (!session.aborted) consume();
         } catch (err) {
           settle(id, at);
-          giveBack(said, id, opened.current, drafts, type);
+          if (!session.aborted) giveBack(said, id, opened.current, drafts, type);
           throw err;
         } finally {
-          refreshThread(id);
+          if (!session.aborted) refreshThread(id);
         }
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
+      if (!copied && !model) return;
       // Clear at dispatch. Navigation can save a replacement under this key before the reply.
       if (draftVersion.current === version) {
         drafts.delete(draftKey);
         setText("");
       }
+      if (thread && refusals[thread]) setRefusals(prev => {
+        const next = { ...prev };
+        delete next[thread];
+        return next;
+      });
       const tid = await call<string>("send", {
         ...promptLocation(thread, path, machine, worktree),
-        provider: provider.id,
-        model: model.id,
-        effort,
+        project_remote: newThread ? origin || undefined : undefined,
+        provider: copied ? threadChoice?.provider : provider.id,
+        model: copied ? threadChoice?.model || "" : model?.id || "",
+        effort: copied ? threadChoice?.effort || "" : effort,
         text: prompt,
         mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
-        permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
+        permission_mode: thread ? undefined : modeForSend(mode, prefs.modes[provider.id]),
       }).catch(err => {
+        if (session.aborted) throw err;
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
         else if (draftVersion.current === version) setText(text);
         throw err;
       });
-      pickThreads([]);
-      updatePictures(() => []);
-      if (place.current.visit !== visit) return refreshThread(tid);
+      if (session.aborted) return;
+      consume();
+      // The new thread's stable UID may not be known yet. Keep an attached draft together in Compose.
+      if (place.current.visit !== visit || (!thread && attachmentVersion.current !== attachments))
+        return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
       if (!thread) {
@@ -1510,7 +1790,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     } catch (err) {
       say(reason(err));
     } finally {
-      if (draftVersion.current === version) setCaret(undefined);
+      session.removeEventListener("abort", consume);
+      if (!session.aborted && draftVersion.current === version) setCaret(undefined);
       working(undefined);
     }
   }
@@ -1527,6 +1808,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : call("restore_thread", { thread: t.id })).then(() => queries.refresh(["home", "archived_threads"], t.id)));
     });
   }
+  const groupLabel = groupLabels(rows);
   function shelf(s: string, i: number) {
     const items = rows.filter((t) => (t.pinned ? 0 : t.settled ? 2 : 1) === i);
     if (!items.length) return null;
@@ -1535,12 +1817,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (groupByProject) {
       // One group per repository (`repo`), so two that share a name stay apart; it is shown by its name.
       for (const t of items) {
-        const key = t.repo || t.workspace;
+        const key = t.repo || t.folder ? sidebarKey(t) : "unfiled:" + t.id;
         if (!projects.has(key)) projects.set(key, []);
         projects.get(key)!.push(t);
       }
     }
     function row(t: Thread & Data) {
+      const { key, mark } = markOf(t);
+      // Another computer runs it: the row wears a quiet ring instead of that computer's name, form and folder.
+      const hosted = !!(t.machine_key || t.copy);
+      const offline = ownerOffline(machines, t.machine_key, fleetRead);
       const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
       const live = state === "Working" || state === "Waiting";
       const diff =
@@ -1554,6 +1840,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <div
           key={t.id}
           className="threadRow"
+          data-hosted={hosted || undefined}
           onContextMenu={(e) => {
             if (!t.imported && targets.length && !sending) {
               e.preventDefault();
@@ -1572,7 +1859,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               menu(popup === "Mark" && marking === t.id ? "" : "Mark");
             }}
           >
-            <ProjectMark {...markOf(t.workspace)} />
+            <ProjectMark {...mark} />
           </button>
           {popup === "Mark" && marking === t.id && (
             <Menu label="Project mark" keepOpenOnPick className="markMenu" close={() => menu("")}>
@@ -1580,8 +1867,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <div className="markGrid" role="radiogroup" aria-label="Tone">
                 {tones.map((tone) => (
                   <button key={tone} type="button" role="radio" aria-label={toneName(tone)} title={toneName(tone)}
-                    aria-checked={markOf(t.workspace).tone === tone}
-                    onClick={() => setMark(t.workspace, { ...markOf(t.workspace), tone })}>
+                    aria-checked={mark.tone === tone}
+                    onClick={() => setMark(key, { ...mark, tone })}>
                     <i style={{ background: "var(" + tone + ")" }} />
                   </button>
                 ))}
@@ -1589,9 +1876,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <div className="markGrid" role="radiogroup" aria-label="Pattern">
                 {patterns.map((pattern) => (
                   <button key={pattern} type="button" role="radio" aria-label={pattern}
-                    aria-checked={markOf(t.workspace).pattern === pattern}
-                    onClick={() => setMark(t.workspace, { ...markOf(t.workspace), pattern })}>
-                    <ProjectMark pattern={pattern} tone={markOf(t.workspace).tone} />
+                    aria-checked={mark.pattern === pattern}
+                    onClick={() => setMark(key, { ...mark, pattern })}>
+                    <ProjectMark pattern={pattern} tone={mark.tone} />
                   </button>
                 ))}
               </div>
@@ -1602,9 +1889,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             onClick={() => go("Thread", t.id)}
           >
             <span className="rowMeta">
-              <span className="truncate grow">
-                {t.workspace.split(/[\/]/).at(-1)}
-              </span>
+              <span className="truncate grow">{projectName(t.workspace)}</span>
               {state !== "Idle" && <span className={"status " + state}>
                 <Status status={state} />
                 {live ? <Shimmer text={state} /> : state === "NeedsYou" ? "Needs you" : state}
@@ -1618,11 +1903,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               )}
             </span>
             <span className="truncate rowTitle">{t.title}</span>
+            {hosted && <span className="sr-only">{"On " + (t.machine_name || "another computer")}</span>}
             <span className="rowMeta">
-              <Monitor />
-              <span className="truncate">
-                {t.machine_name || "This computer"}
-              </span>
+              {hosted && offline && <span className="ownerOffline">offline</span>}
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
               )}
@@ -1680,12 +1963,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           <ChevronDown />
         </button>
         {!closed && (groupByProject ? [...projects].map(([key, threads]) => (
-          <details key={key} open>
-            <summary className="projectGroup cursor-pointer truncate p-2 text-(--t2)">
-              <ProjectMark {...markOf(threads[0].workspace)} />
-              {threads[0].workspace.split(/[\\/]/).at(-1)}
+          key.startsWith("unfiled:") ? row(threads[0]) : <details key={key} open>
+            <summary className="projectGroup cursor-pointer truncate p-2 font-medium text-(--t1)">
+              <ProjectMark {...markOf(threads[0]).mark} />
+              <span className="truncate grow">{groupLabel(threads[0])}</span>
+              <ChevronDown className="size-3.5 shrink-0" />
             </summary>
-            {threads.map(row)}
+            <div className="pl-2">{threads.map(row)}</div>
           </details>
         )) : items.map(row))}
       </section>
@@ -1694,12 +1978,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const selectModel = (p: Provider, m: Model, e?: string) => {
     const effort =
       e ||
-      models.data?.defaults.efforts[p.id + "/" + m.id] ||
+      (!copied && models.data?.defaults.efforts[p.id + "/" + m.id]) ||
       m.recommended ||
       m.efforts[0] ||
       "";
     const next = { provider: p.id, model: m.id, effort };
     if (lands === "thread") return pin({ thread, pick: next });
+    if (remote) return chooseRemote({ machine, pick: next });
     choose(next);
     if (effort && lands === "default")
       call("default", { provider: p.id, model: m.id, effort }).then(() =>
@@ -1707,6 +1992,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       );
   };
   function useProject(path: string) {
+    editDraft();
+    away(undefined);
     repo(path);
     queries.refresh(["home"]);
     computer("local");
@@ -1725,22 +2012,25 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     </>
   );
   // Localhost links open beside the chat in the Browser tool; external links open in the system browser.
+  const previewUid = detail.data?.preview_uid;
+  const sidePreviewUid = sideData.data?.preview_uid;
   const navigation = useRef(0);
-  useEffect(() => { navigation.current++; }, [thread, page]);
-  const followLink = useCallback(async (url: string) => {
+  useEffect(() => { navigation.current++; }, [thread, page, previewUid, child?.id, sidePreviewUid]);
+  const followLink = useCallback(async (url: string, side?: { id: string; uid?: string | null }) => {
     const id = ++navigation.current;
     try {
       const parsed = new URL(url);
       if (!["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
         return await window.nova.openExternal(url);
-      const target = thread && coding
-        ? await previewUrl(url, thread, await rpc("v2_mesh_threads"))
+      const source = side?.id ?? (coding ? thread : undefined);
+      const target = source
+        ? await previewUrl(url, source, await rpc("v2_mesh_threads", { preview_thread: source }), side ? side.uid : previewUid)
         : url;
       if (id === navigation.current) open({ tool: "Browser", url: target } as Panel);
     } catch (e) {
       if (id === navigation.current) report(reason(e));
     }
-  }, [thread, coding]);
+  }, [thread, coding, previewUid]);
   const planner = planOf(thread ? detail.data?.detail.limits : undefined, provider?.id);
   const account = sub(planner)?.id;
   const plans = limits.filter((a) => a.provider === planner && (!account || a.account_id === account));
@@ -1779,6 +2069,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 prefs: { ...prefs, theme },
                 rev,
                 changes: changes.data || [],
+                folder: rootOf(current),
+                turns: coding && !edits.error ? edits.data : undefined,
                 error: changes.error,
                 hidden: !!popup,
                 traces: messages,
@@ -1797,6 +2089,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </button>
                   </div>
                   {sideData.error}
+                  <Follow.Provider value={url => followLink(url, { id: child.id, uid: sidePreviewUid })}>
                   <ProjectFiles.Provider value={sideFiles(child, projectFiles)}>
                   <Transcript
                     key={child.id}
@@ -1804,12 +2097,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     liveId={child.id}
                     position={sideData.position}
                     working={child.running && !sideQuestions.length}
-                    changes={[]}
                     artifacts={sideData.data?.artifacts || []}
                     open={open}
                     stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                   />
                   </ProjectFiles.Provider>
+                  </Follow.Provider>
                   {sideQuestions.map((q) => (
                     <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                   ))}
@@ -1870,6 +2163,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         countPastes(1);
         void Promise.all(launch.pastes.splice(0)).then(results => {
           for (const result of results) {
+            if (session.aborted) break;
             if (result.status === "fulfilled") attach(result.value);
             else {
               queued.current = undefined;
@@ -1904,8 +2198,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     <ConnectContext.Provider value={link}>
     <Follow.Provider value={followLink}>
     <ProjectFiles.Provider value={projectFiles}>
+    <FileRefresh.Provider value={fileRefresh}>
     {/* A thread another computer runs: its pictures come from there. */}
-    <Host.Provider value={detail.data?.host}>
+    <Host.Provider value={threadHost}>
     <div
       className="shell"
       onPointerDown={(e) => {
@@ -2031,15 +2326,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </span>
                   </div>
                   <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
+                  {/* Only request a provider the account server offers. */}
                   {!me.signedIn && !link.error && {
-                    github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
-                      onClick={() => {
-                        link.ask("github");
-                        go("Machines");
-                      }} />,
-                    open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={() => go("Machines")} />,
-                    setup: <Item icon={Monitor} label="Finish Nova Connect setup" onClick={() => go("Machines")} />,
-                  }[menuSignIn(signIns.error ? null : signIns.data?.auth)]}
+                    github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect" onClick={signIn} />,
+                    open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={signIn} />,
+                    setup: <Item icon={Monitor} label="Finish Nova Connect setup" onClick={signIn} />,
+                  }[menuSignIn(signIns.error ? undefined : signIns.data?.auth)]}
                 </>
               );
             })()}
@@ -2258,11 +2550,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               title={current.settled ? "Unsettle thread" : "Settle thread"}
               onClick={() => act(current, current.settled ? "Unsettle" : "Settle")}
             >
-              <Archive />
+              <Check />
             </button>
           )}
           {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("first")}>
-            Import your Claude Code and Codex threads
+            {needsProvider ? "Set up Nova" : "Import your Claude Code and Codex threads"}
           </button>}
           {!!children.length && (
             <Suspense fallback={null}>
@@ -2288,6 +2580,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             onClick={() => {
               void link.refreshStatus();
               queries.refresh();
+              refreshFiles((n) => n + 1);
             }}
           >
             <RefreshCw />
@@ -2364,6 +2657,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               {detail.data?.imported ? (
                 <Suspense fallback={null}>
                   <ImportedThread source={detail.data.imported} messages={messages} start={draft => {
+                    away(undefined);
                     repo(detail.data?.imported?.folder ?? current?.folder);
                     computer("local");
                     branch(false);
@@ -2380,18 +2674,22 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     className="mark"
                     dangerouslySetInnerHTML={{ __html: mark }}
                   />
-                  <h1>{allHidden ? "All models are hidden" : "What should we build?"}</h1>
-                  {allHidden ? (
-                    <p>{providers.some((p) => prefs.hidden.includes(removedProvider(p.id)))
+                  <h1>{allHidden && remote ? "No models available" : allHidden ? providers.length ? "All models are hidden" : "Add a provider to start" : projectTitle ? <>What should we build in {projectTitle}?</> : "What should we build?"}</h1>
+                  {allHidden && remote ? <p>{unoffered}</p> : allHidden ? (
+                    <p>{catalog.some((p) => prefs.hidden.includes(removedProvider(p.id)))
                       ? "Go to Settings > Providers > Add provider and choose Restore."
-                      : "Turn on a provider or model in Settings > Providers."}</p>
+                      : providers.length ? "Turn on a provider or model in Settings > Providers."
+                      : "Go to Settings > Providers > Add provider."}</p>
                   ) : (
-                    <p>Pick a repo and computer, or just describe the change.</p>
+                    <p>{projectTitle ? "Run on " + (remote ? hostName : "this computer") + "." : remote ? "This thread runs in the work folder on " + hostName + "." : "Pick a repo and computer, or just describe the change."}</p>
                   )}
                 </div>
               ) : (
                 <>
-                  <OfflineBanner host={detail.data?.host} />
+                  <OfflineBanner host={detail.data?.host} name={chosen?.name || (current as Data)?.machine_name}
+                    seen={seenWords(link.rows.find((m) => m.key === current?.machine_key)?.seen_at)}
+                    check={() => { void link.refreshStatus(); queries.refresh(["detail"], thread); }}
+                    computers={() => go("Machines")} />
                   <Transcript
                     key={thread}
                     thread={thread}
@@ -2404,45 +2702,62 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     position={detail.position}
                     working={running && !questions.length}
                     sent={asking[thread!]}
-                    changes={coding ? changes.data || [] : []}
                     turns={coding ? edits.data : undefined}
                     artifacts={detail.data?.artifacts || []}
                     open={open}
+                    slotWaiting={coding && !remote && !guest && detail.data?.detail.waiting_for_agent_slot}
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(() => refreshThread(thread), (e) => report(reason(e)))}
                     stopAgent={(id) => void call("stopChild", { thread, id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                     stopTurn={stop}
-                    root={current ? rootOf(current, rows) : scope.project}
+                    root={current ? rootOf(current) : scope.project}
                   />
                 </>
               )}
               <div className="measure composerArea">
                 {newThread && (
                   <div className="setup" role="group" aria-label="Where it runs">
-                    <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
-                      {scope.project ? <ProjectMark {...markOf(scope.project)} /> : <Repo />}
+                    {remoteStart && !origin ? (
+                      <button disabled title={hostFolder}>
+                        <FolderOpen />
+                        <span className="truncate">{hostFolder ? projectName(hostFolder) : "Work folder"}</span>
+                      </button>
+                    ) : (
+                      <button disabled={submitting} data-trigger title={remoteStart ? hostFolder : localPath} aria-expanded={popup === "Project"} onClick={e => {
+                        anchorSetup(under(e.currentTarget));
+                        linked.refresh();
+                        menu("Project");
+                      }}>
+                        {origin || localPath ? <ProjectMark {...markOf(origin ? { workspace: projectTitle, repo: "git:" + origin, folder: localPath ?? "" } : localPath!).mark} /> : <Repo />}
+                        <span className="truncate">
+                          {projectTitle || home.projects.find((p) => p.path === localPath)?.name || "Choose repo"}
+                        </span>
+                        <ChevronDown />
+                      </button>
+                    )}
+                    <i aria-hidden />
+                    <button disabled={submitting} data-trigger aria-expanded={popup === "Machine"} onClick={e => {
+                        anchorSetup(under(e.currentTarget));
+                        linked.refresh();
+                        menu("Machine");
+                      }}>
+                      <MachineIcon />
                       <span className="truncate">
-                        {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
+                        {machines.find((m) => m.key === machine)?.name || (machine === "local" ? "This computer" : "Another computer")}
                       </span>
                       <ChevronDown />
                     </button>
                     <i aria-hidden />
-                    <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
-                      <Monitor />
-                      <span className="truncate">
-                        {machines.find((m) => m.key === machine)?.name || "This computer"}
-                      </span>
-                      <ChevronDown />
-                    </button>
-                    <i aria-hidden />
-                    <button aria-pressed={worktree} disabled={machine !== "local"} title="Run in a new git worktree" onClick={() => branch(!worktree)}>
+                    <button aria-pressed={worktree} disabled={submitting || machine !== "local"}
+                      title={machine === "local" ? "Run in a new git worktree" : remoteOff.worktree} onClick={() => { editDraft(); branch(!worktree); }}>
                       <Worktree />
                       New worktree
                       <span className="toggle" aria-hidden />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={multi && machine === "local"} disabled={machine !== "local"} onClick={() => multiplayer(!multi)}>
+                    <button aria-pressed={multi && machine === "local"} disabled={submitting || machine !== "local"}
+                      title={machine === "local" ? undefined : remoteOff.multiplayer} onClick={() => { editDraft(); multiplayer(!multi); }}>
                       {machine === "local" && multi ? "Multiplayer" : "Private"}<span className="toggle" aria-hidden />
                     </button>
                   </div>
@@ -2451,18 +2766,17 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                 ))}
                 {popup === "Project" && (
-                  <Menu label="Repository" close={() => menu("")}>
+                  <Menu label="Repository" at={setupAt} close={() => menu("")}>
                     <div className="menu-h">Repository</div>
-                    {home.projects.map((p) => (
+                    {projectOptions.map((p) => (
                       <Item
-                        key={p.path}
+                        key={p.id}
                         icon={Repo}
-                        label={p.name}
-                        current={p.path === scope.project}
-                        onClick={() => {
-                          repo(p.path);
-                          menu("");
-                        }}
+                        label={p.label}
+                        hint={p.hint}
+                        title={p.path}
+                        current={p.paths.length ? !!localPath && p.paths.includes(localPath) : p.origin === elsewhere}
+                        onClick={() => chooseProject(p)}
                       />
                     ))}
                     <i className="menu-sep" />
@@ -2470,45 +2784,71 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   </Menu>
                 )}
                 {popup === "Machine" && (
-                  <Menu label="Computer" close={() => menu("")}>
+                  <Menu label="Computer" at={setupAt} close={() => menu("")}>
                     <div className="menu-h">Run on</div>
-                    <Item
-                      icon={Monitor}
-                      label="This computer"
-                      current={machine === "local"}
-                      onClick={() => {
-                        computer("local");
-                        menu("");
-                      }}
-                    />
+                    {localCheckouts.length > 1 ? localCheckouts.map(path => (
+                      <Item
+                        key={path}
+                        icon={machineIcon(localForm || "monitor")}
+                        label="This computer"
+                        hint={path}
+                        title={path}
+                        current={machine === "local" && path === localPath}
+                        onClick={() => {
+                          changeDestination("local");
+                          repo(path, origin || undefined);
+                        }}
+                      />
+                    )) : (
+                      <Item
+                        icon={machineIcon(localForm || "monitor")}
+                        label="This computer"
+                        current={machine === "local"}
+                        disabled={!!elsewhere}
+                        hint={elsewhere ? "Open this repo there first" : undefined}
+                        onClick={() => changeDestination("local")}
+                      />
+                    )}
                     {machines
                       .filter((m) => !m.this && (!m.connection || m.state === "Active"))
-                      .map((m) => (
+                      .map((m) => origin ? (
+                        <ProjectComputer key={m.key} host={m} origin={origin}
+                          selected={machine === m.key ? hostFolder : undefined} choose={path => {
+                            branch(false);
+                            changeDestination(m.key, { key: m.key, origin, path });
+                          }} />
+                      ) : (
                         <Item
                           key={m.key}
-                          icon={Monitor}
+                          icon={machineIcon(m.form)}
                           label={m.name}
-                          hint={m.online ? undefined : "Offline"}
-                          disabled={!m.online}
+                          hint={!m.online ? "Offline" : checkouts.error ? "Project unavailable" : localPath && !localCheckout ? "Checking project…" : "Work folder"}
+                          title={m.online ? workFolder(m.key) : undefined}
+                          disabled={!m.online || (!!localPath && (!localCheckout || !!checkouts.error))}
                           current={machine === m.key}
                           onClick={() => {
                             branch(false);
-                            computer(m.key);
-                            // A model that computer does not offer moves to one it does, before the send can fail.
-                            const there = offered(providers, m.providers);
-                            const next = choices.find((p) => there.some((other) => other.id === p.id));
-                            if (next && !there.some((p) => p.id === provider?.id)) choose({ provider: next.id });
-                            menu("");
+                            changeDestination(m.key);
                           }}
                         />
                       ))}
                   </Menu>
                 )}
-                {popup === "Models" && provider && model && (
+                {popup === "Models" && provider && (model || needsPick) && (
                   <ModelPicker
-                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id, model?.id), chosen?.providers)} model={model} effort={effort}
+                    provider={needsPick ? undefined : provider} providers={choices} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
+                    speed={speedModel ? keptSpeed(models.data?.defaults, provider, speedModel) : ""}
+                    pickSpeed={speedModel && ((speed) =>
+                      rpc("v2_set_model_speed", {
+                        provider: provider.id, model: speedModel.id, speed,
+                        machine: thread ? current?.machine_transport : machine, thread_id: thread,
+                      }).then(
+                        () => queries.refresh(["models"]),
+                        (e) => notice.background("fail", reason(e)),
+                      )
+                    )}
                     close={() => {
                       menu("");
                       showModes(false);
@@ -2573,7 +2913,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <button key={c.thread_uid} disabled={busy} aria-label={"Remove thread " + c.title}
                         title={"Remove thread " + c.title} onClick={() => {
                           editDraft();
-                          pickThreads(selected.filter(item => item !== c));
+                          updateThreads(items => items.filter(item => item !== c));
                           input.current?.focus();
                         }}>
                         <MessageSquare /><span>{c.title}</span><X />
@@ -2596,7 +2936,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     ))}
                   </div>
                 )}
-                {(unoffered || detail.data?.checkpoint || detail.data?.detail.limit) && (
+                {((unoffered && !(newThread && allHidden)) || detail.data?.checkpoint || detail.data?.detail.limit) && (
                   <Suspense fallback={null}>
                     <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={() => refreshThread(thread)} report={report}
                       unavailable={unoffered}
@@ -2606,24 +2946,26 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         : undefined} />
                   </Suspense>
                 )}
-                <div className="composer"
+                <div className="composer" data-pilot={!!pilot || undefined}
                   onDragOver={(e) => {
                     if (e.dataTransfer.types.includes("Files")) e.preventDefault();
                   }}
                   onDrop={(e) => {
                     if (!e.dataTransfer.types.includes("Files")) return;
                     e.preventDefault();
-                    if (!busy) {
-                      editDraft();
-                      attach(imageFiles(e.dataTransfer));
-                    }
+                    if (!busy) editDraft();
+                    if (!busy || newThread) attach(imageFiles(e.dataTransfer));
                     input.current?.focus();
                   }}
                 >
                   <div className="slot" ref={slot}
                     onPaste={(e) => {
                       if (busy) {
-                        if (e.clipboardData.types.includes("Files")) e.preventDefault();
+                        if (e.clipboardData.types.includes("Files")) {
+                          e.preventDefault();
+                          // A follow-up image changes the attachments, not the text being sent.
+                          if (newThread) attach(imageFiles(e.clipboardData));
+                        }
                         return;
                       }
                       editDraft();
@@ -2633,6 +2975,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       else {
                         countPastes(n => n + 1);
                         void result.then(attach).catch(err => {
+                          if (session.aborted) return;
                           queued.current = undefined;
                           sayInComposer(reason(err));
                         }).finally(() => countPastes(n => n - 1));
@@ -2732,10 +3075,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {coding && (
+                    {coding && (!copied || choices.length > 0) && (
                       <button
                         className="model"
-                        disabled={!allHidden && !model}
+                        disabled={(!allHidden || remote) && !model && !needsPick}
                         data-trigger
                         aria-expanded={allHidden ? undefined : popup === "Models"}
                         onClick={() => {
@@ -2745,7 +3088,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         }}
                       >
                         {modelName}{" "}
-                        {effort && <span>{effortLabel(effort, model.efforts)}</span>}
+                        {effort && model && <span>{effortLabel(effort)}</span>}
                       </button>
                     )}
                     {running && !text && !selected.length ? (
@@ -2781,11 +3124,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     detail={thread ? detail.data?.detail : undefined}
                     open={() => menu(popup === "Plan" ? "" : "Plan")}
                   >
-                    <button className="branch" title={"Branch " + branchName} disabled={newThread}
+                    {!remoteStart && <button className="branch" title={"Branch " + branchName} disabled={newThread}
                       onClick={() => open({ tool: "Changes" })}>
                       <GitBranch />
                       <span className="truncate">{branchName}</span>
-                    </button>
+                    </button>}
                     {planMenu}
                   </Footer></Suspense>
                 )}
@@ -2874,23 +3217,31 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       })()}
       {pending && !sending && page !== "Machines" && popup !== "Settings" && (
         <section className="connectToast" role="status">
-          <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>
-          <p>Type the code {pending.name} shows</p>
           <div className="flex items-center gap-2">
-            <button onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
-            <Admit machine={pending} busy={link.busy} update={link.update} />
+            <Monitor /><b>{pending.name} wants to connect</b>
+            <button className="ml-auto" onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
           </div>
+          <p>{pending.linked ? "It is already linked to this computer." : "Type the code " + pending.name + " shows"}</p>
+          <Admit machine={pending} busy={link.busy} update={link.update} />
         </section>
       )}
+      {link.joined && <JoinedNotice threads={arrived(home.workbench.threads)} close={link.seenJoined} />}
       {roomDialog && (
         <Suspense fallback={null}>
           <RoomInvite key={edit + roomLink} action={edit} initial={roomLink} channels={home.channels}
             thread={thread} close={() => { form(""); refresh(); }} open={(id) => { form(""); refresh(); go("Thread", id); }} />
         </Suspense>
       )}
-      {historySheet && (
+      {historySheet && (historySheet !== "scan" || (configured && models.data)) && (
         <Suspense fallback={null}>
-          <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first"}
+          <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first" || historySheet === "setup"}
+            setup={historySheet === "setup" ? {
+              needsProvider,
+              open: tab => { showHistory(undefined); openSettings(tab); },
+            } : undefined}
+            addProvider={needsProvider && (historySheet === "scan" || historySheet === "first") ? () => openSettings("Add provider") : undefined}
+            connectComputer={historySheet === "setup" || (!providers.length && (historySheet === "scan" || historySheet === "first"))
+              ? () => openSettings("Connect computer") : undefined}
             ready={() => offerHistory.current()} background={() => showHistory("background")}
             backgroundFailure={message => {
               showHistory(undefined);
@@ -2919,13 +3270,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               thread,
               model: model?.id || "",
               provider: provider?.id,
-              providers,
+              providers: catalog,
+              selection,
               accounts,
               defaults: models.data?.defaults,
               home,
               machines,
               start: settingsAt,
               historyFailure,
+              runSetup: historySheet === "background" ? undefined : () => { menu(""); showHistory("setup"); },
               importProjects: () => { menu(""); setHistoryFailure(""); showHistory("visible"); },
               undoImport,
               close: () => menu(""),
@@ -2936,6 +3289,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       )}
     </div>
     </Host.Provider>
+    </FileRefresh.Provider>
     </ProjectFiles.Provider>
     </Follow.Provider>
     </ConnectContext.Provider>

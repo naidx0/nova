@@ -701,6 +701,7 @@ mod tests {
             t,
             &AgentEvent::Text {
                 delta: "All tests pass.".into(),
+                phase: None,
             },
         );
         let kid = s.create_thread("Docs", "codex", Some(t)).unwrap();
@@ -907,7 +908,10 @@ mod tests {
             self.ev(ev_step(id, StepKind::Tool, label, target, StepStatus::Done));
         }
         fn text(&self, t: &str) {
-            self.ev(AgentEvent::Text { delta: t.into() });
+            self.ev(AgentEvent::Text {
+                delta: t.into(),
+                phase: None,
+            });
         }
     }
 
@@ -1381,7 +1385,7 @@ mod tests {
         };
         let said = |t: i64| {
             let delta = "Done. All tests pass.".into();
-            record(&s, t, &AgentEvent::Text { delta });
+            record(&s, t, &AgentEvent::Text { delta, phase: None });
         };
         let (fail, ok) = (
             "test result: FAILED. 1 passed; 1 failed",

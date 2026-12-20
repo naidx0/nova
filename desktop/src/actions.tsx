@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Menu, under, type Point } from "./menu";
 import {
   rpc,
@@ -141,12 +141,17 @@ function asked(a: Asking) {
 // Run action `name` in `scope`, and open it in the Terminal. `shown` is the command the person said yes to: the engine
 // runs nothing when the project's command is anything else, and answers with what to ask instead.
 export async function start(scope: ProjectScope, name: string, open: (p: Panel) => void, folder: string, shown?: string) {
+  // A run belongs to the project that started it. Only that visit may open its terminal or ask again.
+  const owner = asker;
   try {
     const answer = await rpc("actions.run", { ...scope, name, ...(shown === undefined ? {} : { approve: true, command: shown }) });
-    if ("approve" in answer) return asked({ scope, folder, action: answer.approve });
+    if ("approve" in answer) {
+      if (owner === asker) asked({ scope, folder, action: answer.approve });
+      return;
+    }
     seen([answer]);
     localStorage.setItem(lastKey(folder), name);
-    open({ tool: "Terminal", run: answer.id });
+    if (owner === asker) open({ tool: "Terminal", run: answer.id });
   } catch (err) {
     failed("Could not run " + name, err);
   }
@@ -157,28 +162,35 @@ export function failed(what: string, err: unknown) {
 
 // The Actions control in a coding thread's header: every action the project offers, what its last run did, and the
 // shortcut for the last one. A project's own command shows in full and runs only once the person says yes.
-export function ActionsButton({ scope, open, mac }: { scope: ProjectScope; open: (p: Panel) => void; mac: boolean }) {
+type ActionsProps = { scope: ProjectScope; open: (p: Panel) => void; mac: boolean };
+export function ActionsButton(props: ActionsProps) {
+  return <ProjectActions key={JSON.stringify(props.scope)} {...props} />;
+}
+
+function ProjectActions({ scope, open, mac }: ActionsProps) {
   const [list, setList] = useState<ActionList | null>(null);
   const [at, aim] = useState<Point>();
   const [asking, ask] = useState<Asking>();
-  const key = JSON.stringify(scope);
-  const load = () =>
-    rpc("actions.list", scope).then(
-      (l) => {
-        seen(l.runs);
-        setList(l);
-        return l;
-      },
-      () => {
-        setList(null);
-        return null;
-      },
-    );
-  useEffect(() => {
-    setList(null);
+  const request = useRef(0);
+  const load = async () => {
+    const id = ++request.current;
+    try {
+      const next = await rpc("actions.list", scope);
+      if (id !== request.current) return;
+      seen(next.runs);
+      setList(next);
+    } catch {
+      if (id === request.current) setList(null);
+    }
+  };
+  useLayoutEffect(() => {
+    const off = askWith(ask);
     void load();
-  }, [key]);
-  useEffect(() => askWith(ask), []);
+    return () => {
+      request.current++;
+      off();
+    };
+  }, []);
   const ran = useRuns(list?.folder);
   const run = (a: ProjectAction) => {
     aim(undefined);
@@ -191,7 +203,7 @@ export function ActionsButton({ scope, open, mac }: { scope: ProjectScope; open:
     const a = list && pickShortcut(list, localStorage.getItem(lastKey(list.folder)));
     if (a) run(a);
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isShortcut(e, mac)) return;
       e.preventDefault();
@@ -300,13 +312,17 @@ export function Approve({ action, run, close }: { action: ProjectAction; run: ()
 export function askSetup(p: { thread?: string; folder?: string; name?: string; command?: string }) {
   if (!p.thread || !p.folder || !p.name || !p.command) return;
   const { thread, folder, name } = p;
-  notice.needsYou("needs-you", "Set up the new worktree?", () =>
+  notice.needsYou("needs-you", "Set up the new worktree?", () => {
+    // Open can come from another project. Only that visit may show the reply.
+    const owner = asker;
     void rpc("actions.list", { thread }).then(
       (list) => {
+        if (owner !== asker) return;
         const action = list.actions.find((a) => a.name === name);
         if (action) asked({ scope: { thread }, folder, action });
         else failed("Could not find " + name, "The project no longer offers it.");
       },
       (err) => failed("Could not read " + name, err),
-    ));
+    );
+  });
 }

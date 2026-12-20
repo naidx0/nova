@@ -1153,6 +1153,158 @@ async fn queued_review(a: &App, t: i64) -> Vec<sequence_core::agent_slots::Slot>
     held
 }
 
+// Fake Codex records thread/start before replying. Withdraw desktop consent at that
+// boundary, after launch but before the first turn, without timing a sleep.
+fn withdraw_on_start(tag: &str, bin: &Path) -> (App, crate::live::FakeLogs) {
+    use crate::live::{fake_with_env, FakeLogs};
+    let logs = FakeLogs::new(bin);
+    let a = boot_with(
+        tag,
+        None,
+        None,
+        vec![DetectedCli {
+            kind: "codex".into(),
+            name: "codex".into(),
+            path: fake_with_env(bin, "fake-codex", &logs.env()),
+        }],
+    );
+    a.live
+        .provider_choices
+        .set(|api| {
+            let live = api.live.get().unwrap();
+            let cli = live
+                .detected()
+                .into_iter()
+                .find(|d| d.kind == "codex")
+                .unwrap();
+            let bin = cli.path.parent().unwrap();
+            if FakeLogs::new(bin).requests("thread/start") > 0 && !bin.join("added-again").exists()
+            {
+                if let Ok(id) = std::fs::read_to_string(bin.join("stop-thread")) {
+                    assert_eq!(api.runs.stop_thread(id.parse().unwrap()), 1);
+                }
+                return Ok(vec![]);
+            }
+            Ok(vec!["codex".into()])
+        })
+        .unwrap();
+    (a, logs)
+}
+
+#[tokio::test]
+async fn stop_during_codex_startup_wins_over_removal() {
+    let bin = tempfile::tempdir().unwrap();
+    let (a, logs) = withdraw_on_start("chat-stop", bin.path());
+    let t = a.thread();
+    std::fs::write(bin.path().join("stop-thread"), t.to_string()).unwrap();
+    let stopped = turn_on(&a, t, "codex").await;
+    assert_eq!(logs.requests("thread/start"), 1);
+    assert!(logs.prompts().is_empty());
+    assert!(!a.working(t));
+    stopped.unwrap();
+}
+
+#[tokio::test]
+async fn removing_the_chat_provider_during_codex_startup_keeps_the_prompt_local() {
+    let bin = tempfile::tempdir().unwrap();
+    let (a, logs) = withdraw_on_start("chat-start", bin.path());
+    let t = a.thread();
+    let denied = turn_on(&a, t, "codex").await;
+    let sent = logs.prompts();
+    let started = logs.requests("thread/start");
+    let working = a.working(t);
+    std::fs::write(bin.path().join("added-again"), "").unwrap();
+    let retry = turn_on(&a, t, "codex").await;
+    a.live.close_sessions();
+    assert_eq!(started, 1);
+    assert!(sent.is_empty(), "removed provider received {sent:?}");
+    assert!(denied.unwrap_err().contains("Add codex"));
+    assert!(!working);
+    retry.unwrap();
+    assert_eq!(logs.requests("thread/start"), 2);
+    assert_eq!(logs.prompts().len(), 1);
+}
+
+#[tokio::test]
+async fn removing_the_namer_during_codex_startup_keeps_the_request_local() {
+    let bin = tempfile::tempdir().unwrap();
+    let (a, logs) = withdraw_on_start("namer-start", bin.path());
+    let t = a
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Task", "codex", None)
+        .unwrap();
+    let name = |text: &str| a.api.name_thread(t, text.into(), "Done".into());
+    let denied = name("Fix toolbar spacing").await;
+    assert_eq!(logs.requests("thread/start"), 1);
+    let sent = logs.prompts();
+    std::fs::write(bin.path().join("added-again"), "").unwrap();
+    assert!(name("Check window size").await.title.is_some());
+    assert_eq!(logs.requests("thread/start"), 2);
+    assert!(sent.is_empty(), "{sent:?}");
+    assert!(denied.title.is_none());
+    assert_eq!(logs.prompts().len(), 1);
+}
+
+#[tokio::test]
+async fn removing_the_reviewer_during_codex_startup_keeps_the_diff_local() {
+    let bin = tempfile::tempdir().unwrap();
+    let (a, logs) = withdraw_on_start("review-start", bin.path());
+    // The fake emits a review reply only with an isolated CODEX_HOME.
+    seq_accounts::Accounts::open(&a.live.data, &a.live.home)
+        .unwrap()
+        .add("codex", "Reviewer", None, false)
+        .unwrap();
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    let review = || {
+        a.api.code_review_start(
+            t,
+            Reviewer {
+                provider: "codex".into(),
+                ..unnamed()
+            },
+        )
+    };
+    review().await.unwrap();
+    let denied = a.reviewed(t).await;
+    assert_eq!(logs.requests("thread/start"), 1);
+    let sent = logs.prompts();
+    std::fs::write(bin.path().join("added-again"), "").unwrap();
+    review().await.unwrap();
+    assert_eq!(a.reviewed(t).await.review.state, State::Done);
+    assert_eq!(logs.requests("thread/start"), 2);
+    assert!(sent.is_empty(), "removed reviewer received the diff");
+    assert_eq!(denied.review.state, State::Failed);
+    assert_eq!(logs.prompts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_review_rechecks_its_provider_after_resolving_the_account() {
+    let (a, t) = changed_app("provider-removed");
+    let held = queued_review(&a, t).await;
+    // The reviewer is still selected at program lookup, then removed during setup.
+    a.live
+        .provider_choices
+        .set(|api| {
+            let mark = api.live.get().unwrap().data.join("review-lookup");
+            if mark.exists() {
+                return Ok(vec![]);
+            }
+            std::fs::create_dir_all(mark).unwrap();
+            Ok(vec!["claude".into()])
+        })
+        .unwrap();
+    drop(held);
+    let end = a.reviewed(t).await;
+    assert!(
+        !a.dir.join("account.json").exists(),
+        "removed reviewer started"
+    );
+    assert_eq!(end.review.state, State::Failed);
+}
+
 #[tokio::test]
 async fn a_review_cancelled_while_queued_never_launches() {
     let (a, t) = changed_app("cancel");

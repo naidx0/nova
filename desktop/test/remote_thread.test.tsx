@@ -156,7 +156,10 @@ test("an artifact whose computer is off opens a calm note, never a blank page or
 
 test("a remote thread's pictures are asked of its computer, and its files open with nothing to diff", () => {
   const main = source("src/main.tsx");
-  assert.match(main, /<Host\.Provider value=\{detail\.data\?\.host\}>/);
+  // The host now carries display metadata while keeping detail's online state.
+  assert.match(main, /const hostState = detail\.data\?\.host;/);
+  assert.match(main, /const threadHost = useMemo[^]*?online: !!hostState\?\.online && hostState\.thread === thread, folder: ownerFolder/);
+  assert.match(main, /<Host\.Provider value=\{threadHost\}>/);
   assert.match(source("src/editor.tsx"), /const compare = diff && data\?\.before != null;/);
 });
 

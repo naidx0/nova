@@ -786,7 +786,7 @@ pub fn user_record_by(provider: &str, text: &str, by: Option<&str>) -> Record {
 /// Map a persisted agent event to a log line. `None` for events the log does not keep.
 pub fn from_event(provider: &str, ev: &AgentEvent) -> Option<Record> {
     match ev {
-        AgentEvent::Text { delta } if !delta.is_empty() => {
+        AgentEvent::Text { delta, .. } if !delta.is_empty() => {
             let mut rec = Record::blank(Kind::Assistant, provider);
             rec.text = delta.clone();
             Some(rec)

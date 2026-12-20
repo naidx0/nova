@@ -96,7 +96,7 @@ fn read(evs: &[AgentEvent]) -> (Vec<(String, String)>, String) {
                 status: StepStatus::Done,
                 ..
             } => steps.push((label.clone(), target.clone())),
-            AgentEvent::Text { delta } => text.push_str(delta),
+            AgentEvent::Text { delta, .. } => text.push_str(delta),
             _ => {}
         }
     }

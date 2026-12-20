@@ -198,13 +198,14 @@ impl Store {
             .conn
             .prepare(&format!(
                 "SELECT {} FROM mem_entries WHERE id > ?1 AND deleted_at IS NULL AND superseded_by IS NULL
-                 AND layer='person' AND local_only=0 ORDER BY id LIMIT ?2",
+                 AND owner_kind='person' AND owner_id='me' AND layer='person' AND local_only=0
+                 AND (valid_until IS NULL OR valid_until > ?3) ORDER BY id LIMIT ?2",
                 crate::memlayers::COLS
             ))
             .map_err(|e| e.to_string())?;
         let v = st
             .query_map(
-                rusqlite::params![after, limit as i64],
+                rusqlite::params![after, limit as i64, crate::store::now()],
                 crate::memlayers::row,
             )
             .map_err(|e| e.to_string())?
@@ -335,6 +336,36 @@ mod tests {
             Layer::Workspace,
             "team plan",
             &MemOpts::default(),
+        )
+        .unwrap();
+        s.mem_remember(
+            &Who::Person("other".into()),
+            &Place::default(),
+            Layer::Person,
+            "another person's note",
+            &MemOpts::default(),
+        )
+        .unwrap();
+        s.mem_remember(
+            &me,
+            &Place::default(),
+            Layer::Person,
+            "expired note",
+            &MemOpts {
+                valid_until: Some(1),
+                ..MemOpts::default()
+            },
+        )
+        .unwrap();
+        s.mem_remember(
+            &me,
+            &Place::default(),
+            Layer::Person,
+            "device only",
+            &MemOpts {
+                local_only: true,
+                ..MemOpts::default()
+            },
         )
         .unwrap();
         let out: Vec<String> = s

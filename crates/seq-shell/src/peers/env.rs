@@ -188,7 +188,7 @@ pub struct EnvHandle {
     seen: Arc<Mutex<Seen>>,
     #[cfg(test)]
     ledger: Arc<Mutex<Ledger>>,
-    /// Tests: this computer answers no shell watch's probe and pushes no feed an empty item, as one of an earlier version.
+    /// Tests: emulate older shell watches, feeds and machine-only preview requests.
     #[cfg(test)]
     old: Arc<AtomicBool>,
 }
@@ -261,7 +261,7 @@ impl EnvHandle {
     }
 
     /// The device sync brought rows from another computer: a copy the shells named before it was here may read their
-    /// status now.
+    /// status now. Recheck the owners of held copies, including those still waiting for a key.
     pub fn synced(&self) {
         self.synced.store(true, SeqCst);
         self.wake.notify();
@@ -340,6 +340,20 @@ impl Serve for Answering<'_> {
     fn call_from(&self, from: KeyId, method: &str, args: &Value) -> Result<Value, Refusal> {
         self.served.fetch_add(1, SeqCst);
         if method.starts_with("connect.") {
+            // Legacy Connect parses only the top-level port, ignoring the thread before dialing.
+            #[cfg(test)]
+            let legacy;
+            #[cfg(test)]
+            let args = if matches!(method, "connect.open" | "connect.preview")
+                && self.peers.env().is_some_and(|h| h.old.load(SeqCst))
+            {
+                let port: u16 = serde_json::from_value(args["port"].clone())
+                    .map_err(|e| Refusal::new("connect", e.to_string()))?;
+                legacy = json!({"port":port});
+                &legacy
+            } else {
+                args
+            };
             return self
                 .peers
                 .connect
@@ -1033,6 +1047,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
     let mut waiting: Vec<(u64, Sender<Answer>)> = vec![];
     let mut host = Hosting::default();
     let mut view = Viewing::default();
+    // A window can hold a copy before sync tells us which computer to watch.
+    let mut pending = HashMap::<i64, BTreeSet<u64>>::new();
     let mut look = seq_peer::seal::INIT_RETRY;
     loop {
         let seen = h.wake.generation();
@@ -1094,42 +1110,61 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             chan = Some((g, t));
             view.direct = links(&peers);
         }
-        // Windows opening and closing their threads.
-        let opens: Vec<(u64, Option<i64>)> =
-            std::mem::take(&mut *h.opens.lock().unwrap_or_else(|e| e.into_inner()));
+        // Apply closes before resolving owners so sync cannot revive a dropped hold.
+        let synced = h.synced.swap(false, SeqCst);
         let mut changed = false;
-        for (token, copy) in opens {
-            match copy {
-                Some(copy) => match view.threads.get_mut(&copy) {
-                    Some(o) => {
+        let opens = std::mem::take(&mut *lock(&h.opens));
+        let mut ended_copies = vec![];
+        if synced || !opens.is_empty() {
+            for (token, copy) in opens {
+                if let Some(copy) = copy {
+                    if let Some(o) = view.threads.get_mut(&copy) {
                         o.holds.insert(token);
                         o.reshow();
+                    } else {
+                        pending.entry(copy).or_default().insert(token);
                     }
-                    None => {
-                        if let Some(mut o) = opened(&store, copy, at) {
-                            o.holds.insert(token);
-                            view.threads.insert(copy, o);
-                        }
-                    }
-                },
-                None => {
-                    let Some(o) = (view.threads.values_mut()).find(|o| o.holds.contains(&token))
-                    else {
-                        continue;
-                    };
+                } else if let Some(o) = view.threads.values_mut().find(|o| o.holds.contains(&token))
+                {
                     o.holds.remove(&token);
-                    if !o.holds.is_empty() {
-                        continue;
-                    }
-                    let copy = o.copy;
-                    if let Some(o) = view.threads.remove(&copy) {
-                        if let (Some(id), Some((_, t))) = (o.w.watch, chan.as_mut()) {
-                            ep.unwatch(&mut **t, id);
-                        }
-                        changed = true;
-                    }
+                } else {
+                    pending.retain(|_, holds| {
+                        holds.remove(&token);
+                        !holds.is_empty()
+                    });
                 }
             }
+            // Retire the old feed before taking its queued frames. Only the window holds survive a handover.
+            view.threads.retain(|&copy, o| {
+                if !o.holds.is_empty() {
+                    if !synced {
+                        return true;
+                    }
+                    h.reads.fetch_add(1, SeqCst);
+                    if confirmed_owner(&lock(&store), copy) == Some(o.owner) {
+                        return true;
+                    }
+                    if o.drop_live() || !o.out.is_empty() {
+                        ended_copies.push(copy);
+                    }
+                    pending.insert(copy, std::mem::take(&mut o.holds));
+                    view.restatus = true;
+                }
+                if let (Some(id), Some((_, t))) = (o.w.watch, chan.as_mut()) {
+                    ep.unwatch(&mut **t, id);
+                }
+                changed = true;
+                false
+            });
+            pending.retain(|&copy, holds| {
+                h.reads.fetch_add(1, SeqCst);
+                let Some(mut o) = opened(&lock(&store), copy, at) else {
+                    return true;
+                };
+                o.holds = std::mem::take(holds);
+                view.threads.insert(copy, o);
+                false
+            });
         }
         #[cfg(test)]
         {
@@ -1204,7 +1239,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         }
         changed |= view.threads.values().any(|o| !o.out.is_empty());
         // Rows the device sync brought may hold a copy the shells named before it was here.
-        if h.synced.swap(false, SeqCst) && view.unnamed {
+        if synced && view.unnamed {
             view.restatus = true;
         }
         if changed || view.restatus {
@@ -1231,6 +1266,9 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         }
         // The window is told after what it reads moved: an end it reads the thread again on already leaves out the
         // stored rows of the runs it shows live, and keeps those of a run whose end it was told.
+        for copy in ended_copies {
+            emit(side, copy, &ended());
+        }
         for o in view.threads.values_mut() {
             for ev in o.out.drain(..) {
                 emit(side, o.copy, &ev);
@@ -1373,11 +1411,18 @@ pub(crate) fn links(peers: &Peers) -> HashMap<KeyId, bool> {
         .collect()
 }
 
-/// A thread open in a window, when another of the person's computers runs it: its owner's key and its portable id.
-fn opened(store: &Mutex<Store>, copy: i64, at: i64) -> Option<Opened> {
-    let s = store.lock().unwrap_or_else(|e| e.into_inner());
-    let owner = s.thread_owner(copy).ok().flatten()?;
-    let owner = KeyId::from_hex(owner.key.as_deref()?)?;
+/// A message writer can have a circle key before a thread op names the owner.
+fn confirmed_owner(s: &Store, copy: i64) -> Option<KeyId> {
+    let owner = s
+        .thread_owner(copy)
+        .ok()
+        .flatten()
+        .filter(|o| o.confirmed)?;
+    KeyId::from_hex(owner.key.as_deref()?)
+}
+
+fn opened(s: &Store, copy: i64, at: i64) -> Option<Opened> {
+    let owner = confirmed_owner(s, copy)?;
     let uid = s.thread_uid(copy).ok().flatten()?;
     let after = (s.messages(copy, 0, 1).ok().into_iter().flatten())
         .next()

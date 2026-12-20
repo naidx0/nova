@@ -25,6 +25,7 @@ project's tests there; do not commit, push or leave the copy. The person reads w
 fn say(s: &Store, thread: i64, text: &str) {
     let ev = AgentEvent::Text {
         delta: text.to_string(),
+        phase: None,
     };
     if let Ok(body) = crate::json_to_string(&ev) {
         let _ = s.add_message(thread, "agent", "text", &body);
@@ -96,7 +97,7 @@ fn last_reply(s: &Store, thread: i64) -> String {
             }
             break;
         }
-        if let Ok(AgentEvent::Text { delta }) = crate::json_from_str::<AgentEvent>(&m.body) {
+        if let Ok(AgentEvent::Text { delta, .. }) = crate::json_from_str::<AgentEvent>(&m.body) {
             parts.push(delta);
         }
     }

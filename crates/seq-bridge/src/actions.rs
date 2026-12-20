@@ -774,6 +774,17 @@ impl Drop for Teardown {
     }
 }
 
+pub fn running_dev_actions(folder: &Path) -> Option<usize> {
+    let runs = RUNS.lock().ok()?;
+    Some(
+        runs.iter()
+            .filter(|run| {
+                run.folder == folder && run.action.kind == Kind::Dev && run.state == State::Running
+            })
+            .count(),
+    )
+}
+
 fn runs_in(folder: &Path) -> Vec<Value> {
     RUNS.lock()
         .map(|runs| {
@@ -864,12 +875,12 @@ pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
     let id = || p["run"].as_u64().ok_or("Missing run");
     Ok(match method {
         "actions.list" => {
-            let (folder, project) = crate::files::folder_and_project(api, p)?;
+            let (folder, project) = crate::files::command_scope(api, p)?;
             usable(&folder)?;
             listing(&api.store, &folder, &project)
         }
         "actions.run" => {
-            let (folder, project) = crate::files::folder_and_project(api, p)?;
+            let (folder, project) = crate::files::command_scope(api, p)?;
             usable(&folder)?;
             let name = p["name"].as_str().ok_or("Missing name")?;
             let shown = (p["approve"] == true)
@@ -1509,6 +1520,22 @@ mod tests {
         } else {
             "sleep 60"
         }
+    }
+
+    #[test]
+    fn running_dev_actions_count_only_this_folder_and_kind() {
+        let dir = project(&[]);
+        let elsewhere = project(&[]);
+        let heard = Arc::new(Heard::default());
+        let mut dev = action("Serve", long_running());
+        dev.kind = Kind::Dev;
+        let other = start(&dir, &action("Wait", long_running()), heard.clone()).unwrap();
+        let run = start(&dir, &dev, heard.clone()).unwrap();
+        assert_eq!(running_dev_actions(&dir), Some(1));
+        assert_eq!(running_dev_actions(&elsewhere), Some(0));
+        assert!(stop(id_of(&run), &*heard));
+        assert_eq!(running_dev_actions(&dir), Some(0));
+        assert!(stop(id_of(&other), &*heard));
     }
 
     #[test]

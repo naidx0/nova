@@ -369,7 +369,7 @@ impl Api {
             .get()
             .cloned()
             .ok_or_else(|| store_err("Nothing can plan here yet."))?;
-        let detected = lv.detected();
+        let detected = lv.run_candidates();
         let available: Vec<String> = detected.iter().map(|d| d.kind.clone()).collect();
         let mate = pilot
             .as_deref()
@@ -441,7 +441,8 @@ impl Api {
             return Err(ApiError::conflict(crate::naming::OTHERS_WORDS_REFUSED));
         }
         let _active = crate::live::ACTIVE.begin(&agent);
-        let raw = crate::naming::ask_raw(
+        let raw = crate::naming::ask_on(
+            Some(&lv),
             program,
             account,
             args,
@@ -501,7 +502,7 @@ impl Api {
             .get()
             .cloned()
             .ok_or_else(|| store_err("Nothing can answer here yet."))?;
-        let detected = lv.detected();
+        let detected = lv.run_candidates();
         let available: Vec<String> = detected.iter().map(|d| d.kind.clone()).collect();
         let mate = default_pilot
             .as_deref()
@@ -525,7 +526,7 @@ impl Api {
             .unwrap_or_default();
         let account = lv.account_for(0, &agent);
         let _active = crate::live::ACTIVE.begin(&agent);
-        crate::naming::ask_raw(program, account, args, ask, wait)
+        crate::naming::ask_on(Some(&lv), program, account, args, ask, wait)
             .await
             .map(|t| t.trim().to_string())
             .ok_or_else(|| store_err("The Pilot did not answer. Try again."))

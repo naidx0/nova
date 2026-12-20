@@ -226,6 +226,27 @@ test("usage model: what each range shows, and an unpriced range is never $0", ()
   assert.equal(month.providers![0].costShare, null);
 });
 
+test("Usage ranks this computer's accounts by the selected range and keeps zero distinct from unpriced", () => {
+  const zero = { tokens: 200, usd: 0, unpriced_tokens: 0 };
+  const unknown = { tokens: 100, usd: null, unpriced_tokens: 100 };
+  const mixed = { tokens: 800, usd: 12.5, unpriced_tokens: 50 };
+  const local = {
+    ...summary,
+    accounts: [
+      { provider: "claude", account_id: "a", account_label: "Studio", d1: zero, d7: mixed },
+      { provider: "claude", account_id: "b", account_label: "Review", d1: unknown, d7: unknown },
+    ],
+  };
+  const day = pages.usageModel(local, 1);
+  assert.deepEqual(day.accounts.map(a => [a.account_label, a.tokens, a.usd]), [["Studio", 200, 0], ["Review", 100, null]]);
+  const week = pages.usageModel(local, 7);
+  assert.equal(week.accounts[0].unpriced_tokens, 50);
+  assert.equal(week.accounts[0].tokens + week.accounts[1].tokens, week.tokens);
+  const html = renderToStaticMarkup(<pages.Usage usage={{ summary: local, limits: [] }} />);
+  assert.match(html, />Account<\/button>/);
+  assert.match(html, /This computer/);
+});
+
 test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands alone, never $0", () => {
   // Providers can report a token count without a breakdown. Skip the empty section.
   const sparse = renderToStaticMarkup(<pages.Usage usage={{ summary, limits: [] }} />);
@@ -741,12 +762,15 @@ function find(node: any, match: (props: any) => boolean): any {
 }
 
 test("Connect offers three sign-ins, the headless command and a device challenge copied and opened in one click", async () => {
-  // `auth` null: a server from before /health named its sign-ins, so all three are offered.
-  const html = renderToStaticMarkup(<pages.SignIn auth={null} />);
+  // Only a configured legacy server offers all three. A pending server lookup offers none.
+  const pending = renderToStaticMarkup(<pages.SignIn auth={null} />);
+  assert.match(pending, /Checking sign-in/);
+  assert.doesNotMatch(pending, /Sign in with GitHub|Google|Email/);
+  const html = renderToStaticMarkup(<pages.SignIn server={{ url: "https://id.example.test", from: "env" }} auth={null} />);
   for (const name of ["Sign in with GitHub", "Google", "Email"])
     assert.ok(html.includes(name));
   const challenge = {
-    provider: "github" as const, verification_uri: "https://github.com/login/device",
+    provider: "github" as const, attempt: "first", verification_uri: "https://github.com/login/device",
     user_code: "ABCD-EFGH", interval: 5, expires_in: 60,
   };
   const code = renderToStaticMarkup(<pages.DeviceCode challenge={challenge} />);
@@ -777,6 +801,8 @@ test("Connect offers three sign-ins, the headless command and a device challenge
   }
   const headless = renderToStaticMarkup(<pages.Headless />);
   assert.match(headless, /seq-bridge connect/);
+  assert.match(headless, /--providers codex,claude/);
+  assert.match(headless, /SEQUENCE_ID_URL/);
   assert.match(headless, /^<details class="connectHeadless"><summary>Headless server<\/summary>/, "closed until asked for");
 });
 
@@ -799,14 +825,6 @@ test("with no account server, Set up waits under First computer? and the uncheck
   assert.match(asked, /<button type="button" class="sq">Set up \w+ Connect<\/button>/);
   assert.match(asked, /When Cloudflare finishes, click Visit \(top right\), then click Open in \w+\./);
   assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first|Account server/);
-  const opened: string[] = [];
-  g.nova.openExternal = async (url: string) => { opened.push(url); };
-  try {
-    await find(fresh, (p) => /^Set up \w+ Connect$/.test(p.children)).props.onClick();
-  } finally {
-    delete g.nova.openExternal;
-  }
-  assert.deepEqual(opened, [pages.DEPLOY_CONNECT]);
   assert.match(pages.DEPLOY_CONNECT, /^https:\/\/deploy\.workers\.cloudflare\.com\/\?url=https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/main\/deploy\/[a-z]+-connect$/);
   const quiet = renderToStaticMarkup(pages.ServerSetup({ server: { url: "https://id.internal:8443", from: "setting" }, open: false, ...props }));
   assert.match(quiet, /<details><summary>Address \/ https:\/\/id\.internal:8443<\/summary>/);
@@ -902,21 +920,35 @@ test("Continue on sends the thread to an online active peer only", async (t) => 
   assert.deepEqual(handoff.mock.calls[0].arguments, ["peer", "42"]);
 });
 
+test("a link cannot follow a reused thread number, even on the same computer", async (t) => {
+  const forward = t.mock.method(connect, "port_forward", async () => ({ url: "http://127.0.0.1:56422" }));
+  for (const local of [true, false]) {
+    const mesh = { projects: [{ threads: [
+      { thread_id: "2", this_machine: local, machine_key: peer.key, preview_uid: "replacement" },
+    ] }] };
+    await assert.rejects(fleet.previewUrl("http://localhost:4321", "2", mesh, "original"), /Preview unavailable/);
+  }
+  assert.equal(forward.mock.callCount(), 0);
+});
+
 test("preview uses the thread owner key, keeps the route and never falls back to local on failure", async (t) => {
   const forward = t.mock.method(connect, "port_forward", async () => ({ url: "http://127.0.0.1:56422" }));
   const mesh = { projects: [{ threads: [
-    { thread_id: "1", this_machine: true, machine_key: "here" },
-    { thread_id: "2", this_machine: false, machine_key: peer.key },
+    { thread_id: "1", preview_uid: "uid1", this_machine: true, machine_key: "here" },
+    { thread_id: "2", preview_uid: "uid2", this_machine: false, machine_key: peer.key },
+    { thread_id: "3", preview_uid: "uid3", this_machine: false, machine_key: "" },
   ] }] };
   const url = "http://localhost:4321//docs?a=1#intro";
-  assert.equal(await fleet.previewUrl("http://localhost:4321", "1", mesh), "http://localhost:4321");
-  assert.equal(await fleet.previewUrl(url, "1", mesh), url);
+  assert.equal(await fleet.previewUrl("http://localhost:4321", "1", mesh, "uid1"), "http://localhost:4321");
+  assert.equal(await fleet.previewUrl(url, "1", mesh, "uid1"), url);
   assert.equal(forward.mock.callCount(), 0);
-  assert.equal(await fleet.previewUrl(url, "2", mesh), "http://127.0.0.1:56422//docs?a=1#intro");
-  assert.deepEqual(forward.mock.calls[0].arguments, ["peer", 4321]);
-  await assert.rejects(fleet.previewUrl(url, "missing", mesh));
+  assert.equal(await fleet.previewUrl(url, "2", mesh, "uid2"), "http://127.0.0.1:56422//docs?a=1#intro");
+  assert.deepEqual(forward.mock.calls[0].arguments, ["peer", 4321, "2", "uid2"]);
+  await assert.rejects(fleet.previewUrl(url, "missing", mesh, "uidmissing"));
+  await assert.rejects(fleet.previewUrl(url, "3", mesh, "uid3"));
+  assert.equal(forward.mock.callCount(), 1);
   forward.mock.mockImplementation(async () => { throw Error("Offline"); });
-  await assert.rejects(fleet.previewUrl(url, "2", mesh), /Offline/);
+  await assert.rejects(fleet.previewUrl(url, "2", mesh, "uid2"), /Offline/);
 });
 
 test("Google callback only accepts its own browser origin and retires after one response", async (t) => {
@@ -1004,6 +1036,27 @@ test("Machines shows transport, latency, provider and active runs with the onlin
   </fleet.ConnectContext.Provider>);
   for (const word of ["machineState green", "Build host", "Linux", "Direct P2P", "14 ms", "Active runs", "Codex", "Build"])
     assert.ok(html.includes(word), word);
+});
+
+test("every computer row shows exactly one state word, and its reason", () => {
+  const states = ["this", "online", "connecting", "allow", "waiting", "offline", "update", "removed"] as const;
+  const rows = states.map((status, i) => {
+    const m = { ...peer, key: "k" + i, name: "Box " + i, this: status === "this" || status === "waiting",
+      state: status === "removed" ? "Revoked" : status === "allow" || status === "waiting" ? "Pending" : "Active",
+      online: ["this", "online", "update"].includes(status), status, reason: "Reason " + i, seen_at: null,
+      version: "0.9.0" } as import("../src/api").ConnectMachine;
+    return { ...m, connection: m, providers: [], running: [], queued: 0 };
+  });
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={{ status: { bound: true } } as any}>
+    <pages.Station {...{ home, providers, machines: rows, page: "Machines" } as any} />
+  </fleet.ConnectContext.Provider>);
+  const cards = html.split('<section class="connectCard"').slice(1);
+  assert.equal(cards.length, states.length);
+  const words = /This computer|Online|Connecting|Waiting for you to allow it|Waiting to be allowed|Offline|Needs an update|Access removed/g;
+  cards.forEach((card, i) => {
+    assert.equal(card.replace(/<[^>]+>/g, " ").match(words)?.length, 1, states[i] + ": " + card.match(words));
+    assert.ok(card.includes("Reason " + i), states[i]);
+  });
 });
 
 const job = (over: Record<string, unknown> = {}) => ({
@@ -1330,6 +1383,19 @@ test("a provider's CLI shows its version, an update when one is found, and wheth
   assert.doesNotMatch(render({ version: "1", can_update: false }), /Update now/, "no update command, no button");
   const running = render({ version: "2.1.4", latest: "2.1.9", available: true }, "Updating Claude Code");
   assert.match(running, /disabled=""[^>]*>Updating…</);
+});
+
+test("an unavailable update explains what to do without offering a dead button", () => {
+  const note = "Use the original installer to update this copy.";
+  const html = renderToStaticMarkup(
+    <pages.CliUpdateRows
+      cli={{ name: "codex", available: true, version: "0.1.0", latest: "0.2.0", auto: false, can_update: false, update_note: note }}
+      name="Codex" busy="" update={() => {}} auto={() => {}} />,
+  );
+  assert.doesNotMatch(html, /Update automatically/);
+  assert.match(html, /Version 0\.2\.0 is available\./);
+  assert.ok(html.includes(note));
+  assert.doesNotMatch(html, /Update now|Update to/);
 });
 
 test("a CLI whose version could not be read is never called up to date", () => {

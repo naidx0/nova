@@ -5832,6 +5832,7 @@ mod pilot_envelope_wire_tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: Some("/tmp/repo".into()),
+            work_repo: None,
         }
     }
 

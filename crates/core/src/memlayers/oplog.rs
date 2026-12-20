@@ -198,19 +198,7 @@ pub fn project_key(folder: &str) -> String {
             Err(_) => continue,
         };
         let text = std::fs::read_to_string(config).unwrap_or_default();
-        let mut origin = false;
-        let mut urls = vec![];
-        for line in text.lines().map(str::trim) {
-            if line.starts_with('[') {
-                origin = line == "[remote \"origin\"]";
-            } else if let Some(u) = line.strip_prefix("url").map(str::trim_start) {
-                if let Some(u) = u.strip_prefix('=') {
-                    urls.push((!origin, u.trim().to_string()));
-                }
-            }
-        }
-        crate::sort::by_key(&mut urls, |u| u.0);
-        let Some(remote) = urls.first().and_then(|(_, u)| remote(u)) else {
+        let Some(remote) = config_remote(&text).and_then(remote) else {
             break;
         };
         let inner = norm(&path.strip_prefix(dir).unwrap_or(path).to_string_lossy());
@@ -219,10 +207,17 @@ pub fn project_key(folder: &str) -> String {
             false => format!("git:{remote}#{inner}"),
         };
     }
-    format!(
-        "path:{}",
-        &crate::proof::sha256_hex(norm(folder).as_bytes())[..32]
-    )
+    path_key(folder)
+}
+
+/// A folder's key from its path alone, `path:<hash>`, without looking at the folder: for another computer's folder.
+pub fn path_key(folder: &str) -> String {
+    let norm = folder
+        .trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
+    format!("path:{}", &crate::proof::sha256_hex(norm.as_bytes())[..32])
 }
 
 /// A git remote URL as the repository it names, `host/owner/repo` in lower case, the same for its ssh, https,
@@ -230,6 +225,17 @@ pub fn project_key(folder: &str) -> String {
 /// sidebar groups one repository's threads from every computer by it.
 pub fn git_remote_identity(url: &str) -> Option<String> {
     remote(url.trim())
+}
+
+/// A repository as one computer reports it to another (`host/path`, the part of a `git:` [`project_key`] before
+/// `#`), in canonical form; `None` for anything else, a remote URL or a path included.
+pub fn repo_identity(id: &str) -> Option<String> {
+    let id = id.trim();
+    let (host, _) = id.split_once('/')?;
+    if matches!(host, "" | "." | ".." | "~") || id.contains([':', '@', '\\', '?', '#']) {
+        return None;
+    }
+    remote(&format!("https://{id}"))
 }
 
 /// The repository of a [`project_key`]: a `git:` key without the folder inside it (after `#`); a `path:` key as it is.
@@ -240,14 +246,90 @@ pub fn project_repo(key: &str) -> &str {
     }
 }
 
-/// `https://user@Host:443/Owner/Repo.git` and `git@host:owner/repo` alike as `host/owner/repo`.
+fn config_remote(text: &str) -> Option<&str> {
+    let mut section = None;
+    let mut first = None;
+    for line in text.lines().map(str::trim) {
+        // A continued value can make the next physical line look like a section or URL.
+        if line.ends_with('\\') {
+            return None;
+        }
+        if line.starts_with('[') {
+            section = remote_section(line);
+            continue;
+        }
+        let (Some(name), Some((key, value))) = (section, line.split_once('=')) else {
+            continue;
+        };
+        if !key.trim_end().eq_ignore_ascii_case("url") {
+            continue;
+        }
+        let value = value.trim();
+        let url = match value.strip_prefix('"') {
+            Some(quoted) => {
+                let (url, tail) = quoted.split_once('"')?;
+                if !config_line_end(tail) {
+                    return None;
+                }
+                url
+            }
+            None => value.split([';', '#']).next()?.trim_end(),
+        };
+        if name == "origin" {
+            return Some(url);
+        }
+        first.get_or_insert(url);
+    }
+    first
+}
+
+fn config_line_end(tail: &str) -> bool {
+    let tail = tail.trim_start();
+    tail.is_empty() || tail.starts_with([';', '#'])
+}
+
+fn remote_section(line: &str) -> Option<&str> {
+    let (section, tail) = line.strip_prefix('[')?.split_once("\"]")?;
+    if !config_line_end(tail) {
+        return None;
+    }
+    let (kind, name) = section.split_once(char::is_whitespace)?;
+    let name = name.trim_start().strip_prefix('"')?;
+    (kind.eq_ignore_ascii_case("remote") && !name.is_empty()).then_some(name)
+}
+
+/// Only network URLs and scp-like remotes can supply a portable identity.
 fn remote(url: &str) -> Option<String> {
-    let rest = match url.split_once("://") {
-        Some((_, r)) => r.to_string(),
-        None => url.replacen(':', "/", 1),
+    let url = url.split(['?', '#']).next()?;
+    let (prefix, rest) = url.split_once(':')?;
+    if url.contains(['\\', '"']) || url.contains(char::is_control) {
+        return None;
+    }
+    let scheme = matches!(
+        prefix.to_ascii_lowercase().as_str(),
+        "https" | "http" | "ssh" | "git" | "git+ssh" | "ssh+git"
+    );
+    let parsed;
+    let (host, path) = if let Some(rest) = rest.strip_prefix("//") {
+        if !scheme || rest.starts_with('/') {
+            return None;
+        }
+        parsed = url::Url::parse(url).ok()?;
+        (parsed.host_str()?, parsed.path())
+    } else {
+        // A drive letter is ambiguous even for drive-relative paths like C:repo.
+        if prefix.len() <= 1
+            || prefix.contains('/')
+            || prefix.contains(char::is_whitespace)
+            || rest.starts_with(':')
+            || rest.contains('@')
+            || prefix.eq_ignore_ascii_case("file")
+            || (scheme && rest.starts_with('/'))
+        {
+            return None;
+        }
+        (prefix.rsplit('@').next()?, rest)
     };
-    let (host, path) = rest.split_once('/')?;
-    let host = host.rsplit('@').next()?.split(':').next()?;
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     (!host.is_empty() && !path.is_empty()).then(|| format!("{host}/{path}").to_lowercase())
@@ -439,11 +521,38 @@ macro_rules! piece {
 }
 pub(crate) use piece;
 
+/// A completion mark belongs to the preceding reply but stops both the next piece and its phase lookup.
+macro_rules! ended {
+    ($row:literal) => {
+        concat!(
+            "(json_extract(CASE WHEN json_valid(",
+            $row,
+            ".body) THEN ",
+            $row,
+            ".body END,'$.reply_end') IS 1 OR (json_extract(CASE WHEN json_valid(",
+            $row,
+            ".body) THEN ",
+            $row,
+            ".body END,'$.delta') IS '' AND json_extract(CASE WHEN json_valid(",
+            $row,
+            ".body) THEN ",
+            $row,
+            ".body END,'$.phase') IS NOT NULL))"
+        )
+    };
+}
+
+pub(crate) use ended;
+
 /// Whether row `$x` continues the reply before it: it is a streamed piece ([`piece`]) and so is the row before it in its
-/// thread, by the same writer, one author and one run. The one statement of what a reply is. The binding triggers below
-/// bind a row that does not continue one (a piece that starts a reply, and every other row), and every reader takes a
-/// reply as a bound piece and the unbound pieces right after it: `Store::reply_uid_of`, the fold at a reply's end, the
-/// sweep's fold of a reply another row ended and the sweep's hold on a reply still streaming.
+/// thread, by the same writer, one author and one run, and `$x` declares no phase other than the reply's
+/// (`TextPhase::continues`: Codex's narration and the answer right after it are two replies). The reply's phase is the one
+/// its nearest declared piece says, past the undeclared ones by the same writer, so undeclared words never join two
+/// phases. That piece is looked for only when `$x` declares one: once per reply for Claude, whose mark comes after its
+/// words, and at the row before for Codex, which declares every piece. The one statement of what a reply is. The binding
+/// triggers below bind a row that does not continue one (a piece that starts a reply, and every other row), and every
+/// reader takes a reply as a bound piece and the unbound pieces right after it: `Store::reply_uid_of`, the fold at a
+/// reply's end, the sweep's fold of a reply another row ended and the sweep's hold on a reply still streaming.
 macro_rules! continues {
     ($x:literal) => {
         concat!(
@@ -451,9 +560,28 @@ macro_rules! continues {
             $crate::memlayers::oplog::piece!("x"),
             " AND ",
             $crate::memlayers::oplog::piece!("p"),
+            " AND NOT ", $crate::memlayers::oplog::ended!("p"),
             " AND p.author IS x.author
               AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=p.id)
                IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
+              AND CASE WHEN json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') IS NULL
+                 OR json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.delta') IS '' THEN 1
+                ELSE NOT COALESCE(json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') <> (
+                  SELECT CASE WHEN ",
+            $crate::memlayers::oplog::piece!("d"),
+            " AND NOT ", $crate::memlayers::oplog::ended!("d"),
+            " AND d.author IS x.author
+                      AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)
+                       IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
+                    THEN json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') END
+                  FROM messages d WHERE d.thread_id=x.thread_id AND d.id<x.id AND NOT (",
+            $crate::memlayers::oplog::piece!("d"),
+            " AND NOT ", $crate::memlayers::oplog::ended!("d"),
+            " AND json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') IS NULL
+                    AND d.author IS x.author
+                    AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)
+                     IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id))
+                  ORDER BY d.id DESC LIMIT 1), 0) END
              FROM messages x JOIN messages p ON p.thread_id=x.thread_id AND p.id<x.id
              WHERE x.id=",
             $x,
@@ -482,8 +610,9 @@ DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads W
 /// again: the piece binds when it starts a reply and lets go when it continues one. An imported thread's messages never
 /// travel and bind none (each has a uid of its own from its import). A deleted row takes its binding with it (a reply's
 /// fold moves it onto the kept row first). Older binding triggers (`messages_msg_uid`, `run_messages_msg_uid`,
-/// `messages_msg_uid_author`, then `messages_bind_uid`, `run_messages_bind_uid`, `messages_author_bind_uid`) decided on
-/// part of the rule only and are dropped.
+/// `messages_msg_uid_author`, then `messages_bind_uid`, `run_messages_bind_uid`, `messages_author_bind_uid`, then
+/// `messages_uid_bind`, `run_messages_uid_bind`, `messages_author_uid_bind`, which joined two phases into one reply)
+/// decided on part of the rule only and are dropped.
 pub(crate) const THREADS_SCHEMA: &str = concat!(
     "
 CREATE TABLE IF NOT EXISTS sync_dm_alias(uid TEXT PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
@@ -511,7 +640,13 @@ DROP TRIGGER IF EXISTS messages_msg_uid_author;
 DROP TRIGGER IF EXISTS messages_bind_uid;
 DROP TRIGGER IF EXISTS run_messages_bind_uid;
 DROP TRIGGER IF EXISTS messages_author_bind_uid;
-CREATE TRIGGER IF NOT EXISTS messages_uid_bind AFTER INSERT ON messages
+DROP TRIGGER IF EXISTS messages_uid_bind;
+DROP TRIGGER IF EXISTS run_messages_uid_bind;
+DROP TRIGGER IF EXISTS messages_author_uid_bind;
+DROP TRIGGER IF EXISTS messages_reply_bind;
+DROP TRIGGER IF EXISTS run_messages_reply_bind;
+DROP TRIGGER IF EXISTS messages_author_reply_bind;
+CREATE TRIGGER IF NOT EXISTS messages_reply_start AFTER INSERT ON messages
 WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
   AND NOT ",
     continues!("NEW.id"),
@@ -519,7 +654,7 @@ WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id
 BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
 CREATE TRIGGER IF NOT EXISTS messages_msg_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
 BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;
-CREATE TRIGGER IF NOT EXISTS run_messages_uid_bind AFTER INSERT ON run_messages
+CREATE TRIGGER IF NOT EXISTS run_messages_reply_start AFTER INSERT ON run_messages
 WHEN COALESCE((SELECT m.uid IS NULL AND m.role='agent' AND m.kind='text' FROM messages m WHERE m.id=NEW.msg_id), 0)
   AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
 BEGIN
@@ -530,7 +665,7 @@ BEGIN
     continues!("NEW.msg_id"),
     ";
 END;
-CREATE TRIGGER IF NOT EXISTS messages_author_uid_bind AFTER UPDATE OF author ON messages
+CREATE TRIGGER IF NOT EXISTS messages_author_reply_start AFTER UPDATE OF author ON messages
 WHEN NEW.uid IS NULL AND NEW.role='agent' AND NEW.kind='text'
   AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
 BEGIN
@@ -545,6 +680,7 @@ END;"
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
+const LINKED_CONVERSATIONS: &str = "sync.linked_conversations";
 
 /// `app_kv` flag written by [`crate::store::Store::set_auto_thread_backfill`]. Missing or anything but `"1"`
 /// means off, so a rebuild cannot dump every local thread when a device links.
@@ -558,6 +694,41 @@ fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String
         })
         .optional()?
         .filter(|v| !v.is_empty()))
+}
+
+/// Resolve Git once per folder assignment. Memory's stable uid may predate the checkout.
+fn thread_project_key(
+    c: &rusqlite::Connection,
+    id: i64,
+    parent: Option<i64>,
+) -> rusqlite::Result<Option<String>> {
+    let folder: Option<String> = c
+        .prepare_cached("SELECT project FROM threads WHERE id=?1")?
+        .query_row([id], |r| r.get(0))?;
+    // A remote task inherits its lead's folder. Neither thread should look it up on this disk.
+    for source in [Some(id), parent].into_iter().flatten() {
+        if let Some(there) = crate::store::run_on_project_in(c, source)? {
+            if folder.as_deref() == Some(there.folder.as_str()) {
+                return Ok(Some(there.project));
+            }
+        }
+    }
+    let cached: Option<String> = c
+        .prepare_cached("SELECT project FROM sync_thread_project WHERE id=?1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    if cached.is_some() {
+        return Ok(cached);
+    }
+    let Some(folder) = folder.filter(|f| !f.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let key = project_key(&folder);
+    c.execute(
+        "INSERT INTO sync_thread_project(id,project) VALUES(?1,?2)",
+        params![id, key],
+    )?;
+    Ok(Some(key))
 }
 
 /// Thread `id` as its `thread` op carries it; `None` for a thread that is gone or imported (read-only, never synced).
@@ -607,7 +778,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         color,
         pinned,
         archived,
-        parent,
+        parent_id,
         None,
     )) = row
     else {
@@ -622,7 +793,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         .optional()
         .map(|v| v == Some(true))
     };
-    let parent = match parent {
+    let parent = match parent_id {
         Some(p) if synced(p)? => Some(uid_of(c, "thread", &p.to_string())?),
         _ => None,
     };
@@ -645,18 +816,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     let (origin, project) = match (&dm, owner) {
         (Some(_), _) | (None, Some((_, _, true))) => (None, None),
         (None, Some((device, project, false))) => (Some(device), project),
-        (None, None) => {
-            let folder: Option<String> =
-                c.query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
-                    r.get(0)
-                })?;
-            let scope = crate::matememory::project_scope(folder.as_deref());
-            let project = match scope {
-                Some(s) => Some(uid_of(c, "project", &s)?),
-                None => None,
-            };
-            (Some(device(c)?), project)
-        }
+        (None, None) => (Some(device(c)?), thread_project_key(c, id, parent_id)?),
     };
     Ok(Some(ThreadBody {
         title,
@@ -675,36 +835,23 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     }))
 }
 
-/// The newest `thread` op of thread `uid`: its body as logged and as read.
+/// The newest `thread` op of thread `uid`: its hash, state and writer.
 fn newest_thread(
     c: &rusqlite::Connection,
     uid: &str,
 ) -> rusqlite::Result<Option<(String, ThreadBody, String)>> {
-    Ok(c
-        .prepare_cached(
-            "SELECT body, device FROM mem_ops WHERE uid=?1 AND kind='thread' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
-        )?
-        .query_row([uid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .optional()?
-        .map(|(b, by)| {
-            let t = crate::json_from_str(&b).unwrap_or_default();
-            (b, t, by)
-        }))
-}
-
-/// Parent `uid`'s newest `thread` op as logged, when it is newer than child `child`'s newest.
-fn newer_parent(
-    c: &rusqlite::Connection,
-    uid: &str,
-    child: &str,
-) -> rusqlite::Result<Option<String>> {
     c.prepare_cached(
-        "SELECT p.body FROM mem_ops p WHERE p.uid=?1 AND p.kind='thread'
-           AND (p.hlc, p.device, p.seq) > (SELECT k.hlc, k.device, k.seq FROM mem_ops k WHERE k.uid=?2 AND k.kind='thread'
-                                           ORDER BY k.hlc DESC, k.device DESC, k.seq DESC LIMIT 1)
-         ORDER BY p.hlc DESC, p.device DESC, p.seq DESC LIMIT 1",
+        "SELECT hash, body, device FROM mem_ops WHERE uid=?1 AND kind='thread'
+         ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
     )?
-    .query_row([uid, child], |r| r.get(0))
+    .query_row([uid], |r| {
+        let body: String = r.get(1)?;
+        Ok((
+            r.get(0)?,
+            crate::json_from_str(&body).unwrap_or_default(),
+            r.get(2)?,
+        ))
+    })
     .optional()
 }
 
@@ -715,8 +862,16 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         .prepare_cached("SELECT value FROM app_kv WHERE key=?1")?
         .query_row([AUTO_THREAD_BACKFILL], |r| r.get(0))
         .optional()?;
-    // Missing key is off: a store that never opted in does not scan every thread into the log.
-    thread_pending_with(c, on.as_deref() == Some("1"))
+    if on.as_deref() == Some("1") {
+        return thread_pending_with(c, true);
+    }
+    // A fold may run between the sync worker's passes or while disconnected.
+    if c.prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
+        .exists([LINKED_CONVERSATIONS])?
+    {
+        log_thread_changes(c, crate::store::linked_conversations(c)?)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn thread_pending_with(
@@ -734,26 +889,31 @@ pub(crate) fn thread_pending_with(
     if !ready {
         return Ok(());
     }
+    mark_initial_threads(c)?;
+    let dirty: Vec<i64> = c
+        .prepare_cached("SELECT id FROM sync_threads_dirty ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    log_thread_changes(c, dirty)
+}
+
+fn mark_initial_threads(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     let backfilled = c
         .prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
         .exists([THREADS_BACKFILLED])?;
     if !backfilled {
         let me = device(c)?;
-        // Threads whose messages only other computers logged came from them: the first to log one owns it.
-        let (mut mine, mut theirs) = (HashSet::new(), BTreeMap::new());
+        // A reply from this computer does not make it the author of an older conversation.
+        let mut authors = BTreeMap::new();
         let mut st = c.prepare(
-            "SELECT json_extract(body,'$.thread'), device FROM mem_ops WHERE kind='msg' AND device<>?1 ORDER BY hlc",
+            "SELECT json_extract(body,'$.thread'), device FROM mem_ops WHERE kind='msg' AND device<>?1 ORDER BY hlc, device, seq",
         )?;
         let rows = st.query_map([LOCAL], |r| {
             Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows {
             if let (Some(uid), by) = row? {
-                if by == me {
-                    mine.insert(uid);
-                } else {
-                    theirs.entry(uid).or_insert(by);
-                }
+                authors.entry(uid).or_insert(by);
             }
         }
         let threads: Vec<(i64, Option<String>)> = c
@@ -764,9 +924,7 @@ pub(crate) fn thread_pending_with(
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (id, uid) in threads {
-            let came = uid
-                .filter(|u| !mine.contains(u))
-                .and_then(|u| theirs.get(&u));
+            let came = uid.and_then(|u| authors.get(&u)).filter(|by| *by != &me);
             match came {
                 // A Pilot's DM is every computer's own.
                 Some(_) if dm_pilot(c, id)?.is_some() => {}
@@ -789,10 +947,10 @@ pub(crate) fn thread_pending_with(
             [THREADS_BACKFILLED],
         )?;
     }
-    let dirty: Vec<i64> = c
-        .prepare_cached("SELECT id FROM sync_threads_dirty ORDER BY id")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    Ok(())
+}
+
+fn log_thread_changes(c: &rusqlite::Connection, dirty: Vec<i64>) -> rusqlite::Result<()> {
     for id in dirty {
         c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
         let Some(b) = thread_body(c, id)? else {
@@ -847,6 +1005,7 @@ pub(crate) fn bind_thread(c: &rusqlite::Connection, id: i64, uid: &str) -> rusql
         "INSERT OR REPLACE INTO sync_uids(kind,local,uid) VALUES('thread',?1,?2),('chat',?1,?2)",
         params![id.to_string(), uid],
     )?;
+    attach_waiting(c, uid, id)?;
     rebind_chat_notes(c, uid, id)
 }
 
@@ -996,6 +1155,7 @@ fn home(
                 "INSERT INTO sync_dm_alias(uid, thread_id) VALUES(?1,?2)",
                 params![uid, own],
             )?;
+            attach_waiting(c, uid, own)?;
             rebind_chat_notes(c, uid, own)?;
             own
         }
@@ -1073,7 +1233,7 @@ pub(crate) fn not_dropped(col: &str) -> String {
 /// The mark that an older store's owners were read off its log ([`owners_on_open`]).
 const OWNERS_READ: &str = "sync.owners";
 
-/// The owner table's columns an older store gains on open (`key`, `guess`) and, once, its owners read off the log
+/// The owner table's extra columns on open, including the operation a local edit was based on and, once, its owners read off the log
 /// ([`owners_from_log`]), in one savepoint and marked done by a mark of their own: a stop between them (a crash, a busy
 /// store the app and the daemon both open) leaves none of it done, and the next open does all of it.
 pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -1084,6 +1244,7 @@ pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
             ("key", "TEXT"),
             ("guess", "INTEGER"),
             ("dropped", "INTEGER"),
+            ("local_base_hash", "TEXT"),
         ] {
             if !c
                 .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
@@ -1165,10 +1326,15 @@ pub(crate) fn owners_from_log(c: &rusqlite::Connection) -> rusqlite::Result<()> 
 /// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state;
 /// its owner is folded apart ([`fold_owner`]), so an older op that names one still counts under a newer one that does
 /// not.
-fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
+fn thread_fold(
+    c: &rusqlite::Connection,
+    uid: &str,
+    body: &str,
+    hash: &str,
+) -> rusqlite::Result<()> {
     let b: ThreadBody = crate::json_from_str(body).unwrap_or_default();
     let newest = newest_thread(c, uid)?;
-    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(body) {
+    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(hash) {
         if let (Some(_), Some(id), Some((_, n, _))) = (&b.origin, mapped(c, uid)?, &newest) {
             fold_owner(c, uid, id, n.dm.is_some())?;
         }
@@ -1185,6 +1351,11 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
     };
     // Whose it is: another computer's (a copy here), or this one's own coming back.
     fold_owner(c, uid, id, b.dm.is_some())?;
+    if c.prepare_cached("SELECT 1 FROM sync_thread_owner WHERE id=?1 AND local_base_hash=?2")?
+        .exists(params![id, hash])?
+    {
+        return Ok(());
+    }
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     let kind = Some(b.kind.clone()).filter(|k| crate::store::THREAD_KINDS.contains(&k.as_str()));
     let topic = Some(b.topic.clone()).filter(|t| crate::naming::is_topic(t));
@@ -1203,32 +1374,55 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
             )?;
         }
     }
-    // A side thread keeps the parent it was made under, and is placed as one made under it is (unless it was put
-    // elsewhere by hand). A parent not made here yet whose newest op is newer than the side thread's (it folds later
-    // in this pass) is made from that op first; each step up is to a newer op, so this ends. One whose newest op is
-    // older folded here before, so it was deleted here and stays deleted. One the log does not hold yet leaves it a
-    // thread of its own until a fold finds both (the parent's first op is the older, so it folds the log again).
+    // Linked conversations travel on their first message. A side thread can speak before its
+    // parent does, so remember the link without asking the sender to publish an empty draft.
+    c.execute("DELETE FROM sync_waiting_parent WHERE child=?1", [id])?;
     if let Some(p) = b.parent.as_deref() {
-        let mut parent = mapped(c, p)?;
-        if parent.is_none() {
-            if let Some(body) = newer_parent(c, p, uid)? {
-                thread_fold(c, p, &body)?;
-                parent = mapped(c, p)?;
-            }
-        }
-        if let Some(parent) = parent.filter(|&p| p != id) {
-            // Where it was put as a thread of its own; one put elsewhere by hand keeps its place.
-            let was = crate::workspaces::placed_alone(c, id)?;
-            let set = c.execute(
-                "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
-                [id, parent],
+        if let Some(parent) = mapped(c, p)? {
+            attach_side(c, id, parent)?;
+        } else {
+            c.execute(
+                "INSERT INTO sync_waiting_parent(child,parent) SELECT ?1,?2
+                 WHERE NOT EXISTS(SELECT 1 FROM sync_thread_gone WHERE uid=?2)",
+                params![id, p],
             )?;
-            if let (1.., Some(was)) = (set, was) {
-                crate::workspaces::place_again(c, id, &was)?;
-            }
         }
     }
     c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
+    Ok(())
+}
+
+/// A message or a thread op just gave this parent a local id. Preserve any pending local edits on
+/// the children, but do not echo a change made by the fold itself.
+fn attach_waiting(c: &rusqlite::Connection, uid: &str, parent: i64) -> rusqlite::Result<()> {
+    let children = c
+        .prepare_cached("DELETE FROM sync_waiting_parent WHERE parent=?1 RETURNING child")?
+        .query_map([uid], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in children {
+        let dirty = c
+            .prepare_cached("SELECT 1 FROM sync_threads_dirty WHERE id=?1")?
+            .exists([id])?;
+        attach_side(c, id, parent)?;
+        if !dirty {
+            c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
+fn attach_side(c: &rusqlite::Connection, id: i64, parent: i64) -> rusqlite::Result<()> {
+    if crate::store::would_cycle(c, id, parent)? {
+        return Ok(());
+    }
+    let was = crate::workspaces::placed_alone(c, id)?;
+    let set = c.execute(
+        "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
+        [id, parent],
+    )?;
+    if let (1.., Some(was)) = (set, was) {
+        crate::workspaces::place_again(c, id, &was)?;
+    }
     Ok(())
 }
 
@@ -1273,6 +1467,15 @@ fn msg_logged(
                 .prepare_cached("SELECT title, agent FROM threads WHERE id=?1")?
                 .query_row([tid], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap_or_default();
+            // A batch can end at the first message. Send a linked child's parent link ahead of it
+            // so the receiver never mistakes a new subagent for a top-level conversation.
+            if c.prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
+                .exists([LINKED_CONVERSATIONS])?
+                && crate::store::pending_linked_child(c, tid)?
+            {
+                log_thread_changes(c, vec![tid])?;
+                *tail = Tail::read(c, false)?;
+            }
             v.insert(MsgThread {
                 uid: uid_of(c, "thread", &tid.to_string())?,
                 title,
@@ -1400,6 +1603,8 @@ fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Resul
     home(c, &m.thread, &seed, dm.as_deref(), by.as_deref())
 }
 
+mod profile;
+
 /// The settings documents the log carries (`pref` ops), each with the fields one may hold: the person's
 /// preferences, not the machine's. Every `settings.main` key is classified portable or machine-bound
 /// ([`LOCAL_KEYS`]; a test keeps the split total over `settings::KEYS`). Everything else stays on this machine:
@@ -1468,7 +1673,11 @@ pub(crate) fn pref_logged(
     key: &str,
     patch: &serde_json::Value,
 ) -> rusqlite::Result<()> {
-    if SYNCED.iter().all(|(k, _)| *k != key) {
+    if key == profile::KEY {
+        if !profile::valid(patch) {
+            return Ok(());
+        }
+    } else if SYNCED.iter().all(|(k, _)| *k != key) {
         return Ok(());
     }
     let patch = match patch {
@@ -1502,6 +1711,7 @@ pub(crate) fn pref_logged(
 /// the log or imported — its current fields as the patch (the machine's own stripped). Like [`msg_pending`],
 /// inside the caller's transaction.
 pub(crate) fn pref_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    profile::pending(c)?;
     for (key, _) in SYNCED {
         let logged = c
             .prepare_cached(
@@ -2010,6 +2220,7 @@ impl Fold {
         uid: &str,
         kind: &str,
         body: &str,
+        hash: &str,
     ) -> rusqlite::Result<()> {
         if self.gone.contains(uid) {
             return Ok(());
@@ -2036,13 +2247,18 @@ impl Fold {
             return Ok(());
         }
         if kind == "thread" {
-            return thread_fold(c, uid, body);
+            return thread_fold(c, uid, body, hash);
         }
         if kind == "pilot" {
             return pilot_fold(c, uid, body);
         }
         if kind == "pref" {
-            let p: PrefBody = crate::json_from_str(body).unwrap_or_default();
+            let Some(p) = profile::decode(body) else {
+                return Ok(());
+            };
+            if p.key == profile::KEY {
+                return profile::fold(c, &p.patch);
+            }
             let Some(fields) = SYNCED.iter().find(|(k, _)| *k == p.key).map(|(_, f)| *f) else {
                 return Ok(());
             };
@@ -2286,10 +2502,10 @@ pub(crate) fn rebuild_from(
         }
         None => 0,
     };
-    for (uid, kind, body, _) in &ops[start..] {
+    for (uid, kind, body, hash) in &ops[start..] {
         #[cfg(test)]
         STEPS.with(|n| n.set(n.get() + 1));
-        f.step(c, uid, kind, body)?;
+        f.step(c, uid, kind, body, hash)?;
     }
     c.execute(
         "INSERT OR REPLACE INTO app_kv(key,value) VALUES(?1,'1')",
@@ -2333,6 +2549,9 @@ const DEVICES: &str = "WITH RECURSIVE devices(d) AS (SELECT min(device) FROM mem
 pub struct ThreadOwner {
     /// Its device id in the log (the id the device circle maps to its machine key).
     pub device: String,
+    /// A thread op names this owner. A message writer alone cannot receive a continuation.
+    #[serde(skip)]
+    pub confirmed: bool,
     /// The thread's project by its portable key ([`project_key`]), when it has one.
     pub project: Option<String>,
     /// Its machine key (hex), as the device circle named `device` when the sync first saw it; kept after.
@@ -2379,13 +2598,14 @@ impl Store {
     pub fn thread_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
         self.conn
             .query_row(
-                "SELECT device, project, key FROM sync_thread_owner WHERE id=?1",
+                "SELECT device, project, key, guess IS NULL FROM sync_thread_owner WHERE id=?1",
                 [id],
                 |r| {
                     Ok(ThreadOwner {
                         device: r.get(0)?,
                         project: r.get(1)?,
                         key: r.get(2)?,
+                        confirmed: r.get(3)?,
                     })
                 },
             )
@@ -2399,7 +2619,7 @@ impl Store {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT id, device, project, key FROM sync_thread_owner WHERE dropped IS NULL",
+                "SELECT id, device, project, key, guess IS NULL FROM sync_thread_owner WHERE dropped IS NULL",
             )
             .map_err(db)?;
         let rows = st
@@ -2410,6 +2630,7 @@ impl Store {
                         device: r.get(1)?,
                         project: r.get(2)?,
                         key: r.get(3)?,
+                        confirmed: r.get(4)?,
                     },
                 ))
             })
@@ -2491,6 +2712,19 @@ impl Store {
         uid_known(&self.conn, "thread", &id.to_string()).map_err(db)
     }
 
+    /// The project last logged for this computer's own thread. A remote reply must not fill a missing
+    /// key from the disk it is trying to verify.
+    pub fn synced_thread_project(&self, id: i64) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "SELECT project FROM sync_thread_project WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)
+    }
+
     /// The thread here that portable id `uid` names, if it is here.
     pub fn thread_with_uid(&self, uid: &str) -> Result<Option<i64>, String> {
         let local = known_local(&self.conn, "thread", uid).map_err(db)?;
@@ -2560,8 +2794,28 @@ impl Store {
         Ok((rows, more && from.is_some()))
     }
 
+    /// Offer the state of this computer's conversations whose messages already travel. A draft
+    /// stays dirty until its first message. A received copy never publishes itself as a local thread.
+    pub fn log_linked_conversations(&self) -> Result<(), String> {
+        if self.auto_thread_backfill {
+            return Ok(());
+        }
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(db)?;
+        mark_initial_threads(&tx).map_err(db)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,'1')",
+            [LINKED_CONVERSATIONS],
+        )
+        .map_err(db)?;
+        let dirty = crate::store::linked_conversations(&tx).map_err(db)?;
+        log_thread_changes(&tx, dirty).map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
     /// The highest `seq` held of each device (the `local` chain is never offered).
     pub fn mem_vector(&self) -> Result<BTreeMap<String, i64>, String> {
+        profile::pending(&self.conn).map_err(db)?;
         // A thread changed here joins this device's chain first, so the vector offers it.
         thread_pending_with(&self.conn, self.auto_thread_backfill).map_err(db)?;
         let mut st = self
@@ -2592,7 +2846,15 @@ impl Store {
         let rows = st
             .query_map(params![device, after, LOCAL], op_row)
             .map_err(db)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(db)
+        // An older build may already have accepted an ambiguous body. Never relay it or skip a chain link.
+        let ops = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?;
+        if ops
+            .iter()
+            .any(|o| o.kind == "pref" && profile::decode(&o.body).is_none())
+        {
+            return Err("Cannot send an invalid preference.".into());
+        }
+        Ok(ops)
     }
 
     /// The newest operation held of each device's chain (never the `local` one): how far this device holds them, as a
@@ -2697,7 +2959,8 @@ impl Store {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         // A thread changed here is logged before another computer's state for it can land: the newer one wins.
-        thread_pending_with(&tx, self.auto_thread_backfill).map_err(db)?;
+        thread_pending(&tx).map_err(db)?;
+        profile::pending(&tx).map_err(db)?;
         let mut ops = ops.to_vec();
         crate::sort::by(&mut ops, &|a, b| {
             (&a.device, a.seq).cmp(&(&b.device, b.seq))
@@ -2774,6 +3037,9 @@ impl Store {
             if before.as_deref() != Some(o.prev_hash.as_str()) {
                 return Err(say("does not follow the one before it"));
             }
+            if o.kind == "pref" && profile::decode(&o.body).is_none() {
+                return Err(say("has an invalid preference"));
+            }
             insert(&tx, o).map_err(db)?;
             added.push(o);
         }
@@ -2813,7 +3079,7 @@ impl Store {
                             .map_err(db)?,
                         false => o.body.clone(),
                     };
-                    f.step(&tx, &o.uid, &o.kind, &body).map_err(db)?;
+                    f.step(&tx, &o.uid, &o.kind, &body, &o.hash).map_err(db)?;
                 }
             } else {
                 rebuild_from(&tx, trust).map_err(db)?;

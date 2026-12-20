@@ -44,7 +44,6 @@ const dm = (messages: any[], working: boolean, sent?: number, live = "", stopTur
       live={live}
       working={working}
       sent={sent}
-      changes={[]}
       artifacts={[]}
       open={() => {}}
       stopTurn={stopTurn}
@@ -143,7 +142,7 @@ test("a thought as the newest step keeps the tool step before it in the list", (
 
 test("a channel keeps its plain Working line", () => {
   const html = renderToStaticMarkup(
-    <Transcript messages={[user("Hi all", Date.now())]} live="" working changes={[]} artifacts={[]} open={() => {}}
+    <Transcript messages={[user("Hi all", Date.now())]} live="" working artifacts={[]} open={() => {}}
       conversation={{ members: [], pilots: [scout] }} />,
   );
   assert.doesNotMatch(html, /pilotLive/);
@@ -211,7 +210,7 @@ test("a Pilot's bubbles in a row stack under one byline; another sender starts a
     <Transcript messages={[
       user("Hi all", at), by(said("Scout here.", at + 1_000), "scout"), by(said("Ember here.", at + 2_000), "ember"),
       by(step("Read", "notes.md", at + 3_000, "read"), "ember"), by(said("Notes look fine.", at + 4_000), "ember"),
-    ]} live="" working={false} changes={[]} artifacts={[]} open={() => {}} conversation={{ members: [], pilots: [scout, ember] }} />,
+    ]} live="" working={false} artifacts={[]} open={() => {}} conversation={{ members: [], pilots: [scout, ember] }} />,
   );
   assert.equal(count(channel, /<article/g), 3);
   assert.deepEqual([...channel.matchAll(/<div class="author">[\s\S]*?<span class="truncate">(\w+)<\/span>/g)].map((m) => m[1]), ["Scout", "Ember"]);
@@ -367,4 +366,19 @@ test("the folder row is a flat card that fits the details pane: it trims its nam
   assert.match(rule(".folderName > .path"), /font-family: var\(--mono\);/, "a path reads in the code face; Default does not");
   assert.match(rule(".folderRow > button"), /flex: none;/);
   assert.match(rule(".folderRow > button"), /white-space: nowrap;/);
+});
+
+test("a coding turn waiting for a process slot replaces Thinking even with a running child", () => {
+  const prompt = user("Check the build too", Date.now() - 27_000);
+  const render = (slotWaiting: boolean, working = true, messages = [prompt]) => renderToStaticMarkup(
+    <Transcript thread="7" messages={messages} artifacts={[]} open={() => {}} live="" working={working}
+      agents={[{ id: "8", title: "Read the diff", running: true }]} slotWaiting={slotWaiting} />,
+  );
+  for (const html of [render(true), render(true, true, [])]) {
+    assert.equal(count(html, /Waiting for a free agent slot/g), 1);
+    assert.doesNotMatch(html, /Thinking|Waiting on 1 subagent/);
+  }
+  assert.match(render(false), /Thinking/);
+  assert.doesNotMatch(render(false), /free agent slot/);
+  assert.doesNotMatch(render(true, false), /free agent slot|Thinking/);
 });

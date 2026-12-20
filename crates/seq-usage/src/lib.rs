@@ -343,7 +343,7 @@ impl EvFields for AggEv {
     }
 }
 
-/// Two rows for the same session within this many ms are one request when neither has a request id.
+/// Maximum gap for matching identical call counters when a feed lacks a request id.
 pub const RUN_LOG_WINDOW_MS: i64 = 10_000;
 
 /// One person's usage on one account ([`Usage::by_speaker`]): `speaker` is who asked (`None`: the device's owner), the
@@ -1465,12 +1465,24 @@ pub fn by_class(evs: &[UsageEvent]) -> Vec<ClassRow> {
 
 /// `ts BETWEEN` (not `ABS(ts-?6)<=?7`, which no index can seek) lets the `(session_id, ts)` index answer the session
 /// branch with a range seek, so an insert does not walk every earlier row of its session.
-const OTHER_FEED_SQL: &str = "SELECT EXISTS(SELECT 1 FROM usage_events WHERE provider=?1 AND account_id=?2 AND source<>?3 AND (
-               (?4<>'' AND request_id=?4) OR (?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7)))";
-
-/// Gives the run's class to the rows of the other feed that count the same request (same match as [`OTHER_FEED_SQL`]).
-const ADOPT_CLASS_SQL: &str = "UPDATE usage_events SET task_class=?8 WHERE provider=?1 AND account_id=?2 AND source<>?3 AND task_class='unknown' AND (
-               (?4<>'' AND request_id=?4) OR (?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7))";
+/// Check both feed keys before matching by time. Only an unpaired row can accept a new key.
+/// Check the exact timestamp and counters for zero-total logs too. Old keys omitted the delta,
+/// and moving history to another account leaves its previous account id in the key.
+const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2 AND (
+    dedupe_key=?16 OR paired_key=?16 OR
+    (?4<>'' AND request_id=?4 AND (source<>?3 OR paired_key IS NOT NULL)) OR
+    (?1='codex' AND ?4<>'' AND dedupe_key=?4) OR
+    (?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7
+        AND model=?8 AND input=?9 AND output=?10 AND cache_write=?11 AND cache_read=?12 AND reasoning=?13
+        AND sidechain=?14 AND agent_id=?15
+        AND NOT EXISTS (SELECT 1 FROM claude_turn_messages WHERE event_id=usage_events.id)
+        AND ((source<>?3 AND paired_key IS NULL AND
+            (?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log'
+                OR dedupe_key='codex:'||session_id||':0' OR dedupe_key GLOB 'codex-delta:*'))))
+          OR (?1='codex' AND source='log' AND ?3='log' AND ?4='' AND ts=?6
+              AND (dedupe_key='codex:'||session_id||':0' OR dedupe_key GLOB 'codex-delta:*')))))
+    ORDER BY (dedupe_key=?16 OR paired_key IS ?16) DESC,
+        ((request_id=?4 OR dedupe_key=?4) AND ?4<>'') DESC, (source=?3) DESC, id LIMIT 1";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS usage_events(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, account_id TEXT NOT NULL,
@@ -1481,6 +1493,9 @@ CREATE TABLE IF NOT EXISTS usage_events(id INTEGER PRIMARY KEY, provider TEXT NO
 -- 119 ms through a plain `ts` index and a row lookup each). It serves every `ts` range the plain index served.
 CREATE INDEX IF NOT EXISTS usage_events_ts_cover ON usage_events(ts, provider, account_id, model, input, output,
   cache_write, cache_read, cost_usd);
+CREATE TABLE IF NOT EXISTS claude_turn_messages(message_id TEXT NOT NULL, event_id INTEGER NOT NULL,
+  PRIMARY KEY(message_id, event_id));
+CREATE INDEX IF NOT EXISTS claude_turn_event ON claude_turn_messages(event_id);
 CREATE TABLE IF NOT EXISTS limit_snapshots(provider TEXT NOT NULL, account_id TEXT NOT NULL, window_kind TEXT NOT NULL,
   used_pct REAL NOT NULL, resets_at INTEGER, source TEXT NOT NULL, observed_at INTEGER NOT NULL,
   via TEXT, note TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '',
@@ -1558,6 +1573,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
         ("agent_id", "agent_id TEXT NOT NULL DEFAULT ''"),
         ("source", "source TEXT NOT NULL DEFAULT 'log'"),
         ("request_id", "request_id TEXT NOT NULL DEFAULT ''"),
+        ("paired_key", "paired_key TEXT"),
         // user_version 2: the kind of run that wrote the row. Every older row reads as `unknown`.
         ("task_class", "task_class TEXT NOT NULL DEFAULT 'unknown'"),
     ] {
@@ -1578,7 +1594,8 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
     // The cross-feed duplicate check looks rows up by request id or by session and time.
     db.execute_batch(
         "CREATE INDEX IF NOT EXISTS usage_events_request ON usage_events(request_id);
-         CREATE INDEX IF NOT EXISTS usage_events_session ON usage_events(session_id, ts);",
+         CREATE INDEX IF NOT EXISTS usage_events_session ON usage_events(session_id, ts);
+         CREATE INDEX IF NOT EXISTS usage_events_paired ON usage_events(paired_key) WHERE paired_key IS NOT NULL;",
     )?;
     // user_version 1: earlier builds turned any log text containing "limit reached" into a 100 %
     // window with no reset. Real error lines carry a reset, so reset-less log windows are dropped once.
@@ -2024,30 +2041,162 @@ impl Usage {
         self.insert(&r.into_event())
     }
 
-    /// Does a row from the *other* feed (run vs log) already count this request?
-    ///
-    /// Dedupe rule between a run row and a log row (either arrival order, first one wins):
-    /// same provider and account, different `source`, and either
-    ///  1. both carry a non-empty `request_id` and the ids are equal (Claude `message.id`), or
-    ///  2. the session ids are equal and non-empty and the timestamps are within
-    ///     [`RUN_LOG_WINDOW_MS`] (used when a side has no request id, e.g. Codex rollouts).
-    ///
-    /// Known limit: a run's `result.usage` is a turn total, so with rule 2 only the log rows inside
-    /// the window are matched; earlier per-message log rows of a long turn still count on their own.
-    fn counted_by_other_feed(&self, e: &UsageEvent) -> Result<bool> {
-        Ok(self.db.query_row(
-            OTHER_FEED_SQL,
-            params![
-                e.provider,
-                e.account_id,
-                enum_str(&e.source),
-                e.request_id,
-                e.session_id,
-                e.ts,
-                RUN_LOG_WINDOW_MS
-            ],
-            |r| r.get::<_, bool>(0),
-        )?)
+    /// Split a turn only when the identified calls account for every counter, including reasoning.
+    /// Each call can then meet its own log row, even when only part of the transcript arrived first.
+    pub fn insert_turn(
+        &self,
+        run: RunUsage,
+        calls: &std::collections::BTreeMap<String, [u64; 5]>,
+    ) -> Result<()> {
+        let expected = [
+            run.input,
+            run.output,
+            run.cache_write,
+            run.cache_read,
+            run.reasoning,
+        ];
+        let mut totals = [0u128; 5];
+        for counts in calls.values() {
+            for (sum, count) in totals.iter_mut().zip(counts) {
+                *sum += u128::from(*count);
+            }
+        }
+        // Reserve the writer before reading. A deferred WAL snapshot cannot be upgraded
+        // after the scanner commits, and a match outside the transaction can go stale.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if calls.is_empty() || calls.contains_key("") || totals != expected.map(u128::from) {
+            if run.provider == "claude" && calls.keys().any(|id| !id.is_empty()) {
+                self.insert_partial_turn(run, calls)?;
+            } else {
+                self.insert_run(run)?;
+            }
+            tx.commit()?;
+            return Ok(());
+        }
+        for (id, &[input, output, cache_write, cache_read, reasoning]) in calls {
+            self.insert_run(RunUsage {
+                request_id: Some(id.clone()),
+                input,
+                output,
+                cache_write,
+                cache_read,
+                reasoning,
+                ..run.clone()
+            })?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Claude's per-block counters can be provisional. Keep the result authoritative,
+    /// subtract only identified logs already charged, and remember the ids independently
+    /// of the residual so a different message cannot match it by time and size.
+    fn insert_partial_turn(
+        &self,
+        mut run: RunUsage,
+        calls: &std::collections::BTreeMap<String, [u64; 5]>,
+    ) -> Result<()> {
+        let ids = calls.keys().filter(|id| !id.is_empty());
+        let mut matched = Vec::new();
+        for id in ids.clone() {
+            if self.in_partial_turn(&run.account_id, id)? {
+                return Ok(());
+            }
+            let mut stmt = self.db.prepare_cached(
+                "SELECT id,input,output,cache_write,cache_read,reasoning FROM usage_events
+                 WHERE provider='claude' AND account_id=?1 AND request_id=?2 AND source='log'",
+            )?;
+            let mut rows = stmt.query(params![run.account_id, id])?;
+            while let Some(row) = rows.next()? {
+                let output: u64 = row.get(2)?;
+                let reasoning: u64 = row.get(5)?;
+                run.input = run.input.saturating_sub(row.get(1)?);
+                run.output = run.output.saturating_sub(output);
+                run.cache_write = run.cache_write.saturating_sub(row.get(3)?);
+                run.cache_read = run.cache_read.saturating_sub(row.get(4)?);
+                run.reasoning = run.reasoning.saturating_sub(reasoning);
+                matched.push((row.get::<_, i64>(0)?, output.saturating_sub(reasoning)));
+            }
+        }
+        // Reasoning is part of output. Only attribute it to logged output when
+        // there is too little output left in the result to hold it.
+        for &(id, available) in &matched {
+            let reasoning = run.reasoning.saturating_sub(run.output).min(available);
+            run.reasoning -= reasoning;
+            self.db.execute(
+                "UPDATE usage_events SET task_class=CASE WHEN task_class='unknown' THEN ?2 ELSE task_class END,
+                 reasoning=reasoning+?3 WHERE id=?1",
+                params![id, run.task_class.as_str(), reasoning],
+            )?;
+        }
+        let mut residual = run.into_event();
+        let event_id = if residual.tokens() == 0 && !matched.is_empty() {
+            matched[0].0
+        } else {
+            if !self.insert_new(&residual)? {
+                // Brief results can share a millisecond. The message check above
+                // already ruled out a replay of this turn.
+                if let Some(first) = ids.clone().next() {
+                    residual.dedupe_key = format!("partial:{}:{first}", residual.account_id);
+                    self.insert_new(&residual)?;
+                }
+            }
+            self.db.query_row(
+                "SELECT id FROM usage_events WHERE dedupe_key=?1",
+                [&residual.dedupe_key],
+                |r| r.get(0),
+            )?
+        };
+        for id in ids {
+            self.db.execute(
+                "INSERT INTO claude_turn_messages VALUES(?1,?2)",
+                params![id, event_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn in_partial_turn(&self, account: &str, message: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT 1 FROM claude_turn_messages m JOIN usage_events e ON e.id=m.event_id
+                 WHERE m.message_id=?1 AND e.account_id=?2",
+            )?
+            .exists(params![message, account])?)
+    }
+
+    /// A shared id wins at any distance. Without one, require matching counters and model in the
+    /// same session and window. Conflicting ids always mean different calls.
+    fn counted_by_other_feed(&self, e: &UsageEvent) -> Result<Option<i64>> {
+        Ok(self
+            .db
+            .prepare_cached(OTHER_FEED_SQL)?
+            .query_row(
+                params![
+                    e.provider,
+                    e.account_id,
+                    enum_str(&e.source),
+                    e.request_id,
+                    e.session_id,
+                    e.ts,
+                    RUN_LOG_WINDOW_MS,
+                    e.model,
+                    e.input,
+                    e.output,
+                    e.cache_write,
+                    e.cache_read,
+                    e.reasoning,
+                    e.sidechain,
+                    e.agent_id,
+                    e.dedupe_key
+                ],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// The query plan of the cross-feed duplicate check (a test asserts it never scans the table: on the
@@ -2059,7 +2208,24 @@ impl Usage {
             .prepare(&format!("EXPLAIN QUERY PLAN {OTHER_FEED_SQL}"))?;
         let rows = st
             .query_map(
-                params!["claude", "a", "log", "r", "s", 0i64, RUN_LOG_WINDOW_MS],
+                params![
+                    "claude",
+                    "a",
+                    "log",
+                    "r",
+                    "s",
+                    0i64,
+                    RUN_LOG_WINDOW_MS,
+                    "m",
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    false,
+                    "",
+                    "claude:r:req"
+                ],
                 |r| r.get::<_, String>(3),
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2074,9 +2240,20 @@ impl Usage {
         let tx = self.db.unchecked_transaction()?;
         let mut moved = 0;
         for f in from.iter().filter(|f| **f != to) {
+            // A run can own the row while its paired key holds the log's original timestamp.
+            // Keep that key usable when a rotated file is scanned under the new account.
             moved += tx.execute(
-                "UPDATE usage_events SET account_id=?3 WHERE provider=?1 AND account_id=?2",
-                params![provider, f, to],
+                "UPDATE usage_events SET account_id=?3,
+                 paired_key=CASE WHEN provider='codex' AND instr(paired_key,?4)=1
+                    THEN ?5 || substr(paired_key,length(?4)+1) ELSE paired_key END
+                 WHERE provider=?1 AND account_id=?2",
+                params![
+                    provider,
+                    f,
+                    to,
+                    sources::codex_delta_prefix(f),
+                    sources::codex_delta_prefix(to)
+                ],
             )?;
             tx.execute(
                 "DELETE FROM daily_rollup WHERE provider=?1 AND account_id=?2",
@@ -2121,26 +2298,29 @@ impl Usage {
 
     /// Insert one event (live runs use this too). Returns false when it was a duplicate.
     pub fn insert(&self, e: &UsageEvent) -> Result<bool> {
-        if self.counted_by_other_feed(e)? {
-            // The request is already one row, from the other feed. A log row knows no class, so the run that made the
-            // request gives its class to that row instead of leaving it unknown (never a second row).
-            if e.task_class != RunClass::Unknown {
-                self.db.execute(
-                    ADOPT_CLASS_SQL,
-                    params![
-                        e.provider,
-                        e.account_id,
-                        enum_str(&e.source),
-                        e.request_id,
-                        e.session_id,
-                        e.ts,
-                        RUN_LOG_WINDOW_MS,
-                        e.task_class.as_str()
-                    ],
-                )?;
-            }
+        if e.provider == "claude"
+            && !e.request_id.is_empty()
+            && self.in_partial_turn(&e.account_id, &e.request_id)?
+        {
             return Ok(false);
         }
+        if let Some(id) = self.counted_by_other_feed(e)? {
+            // Counter-based matches already agree. An identified stream may still grow.
+            self.grow_duplicate(e, Some(id))?;
+            self.db.execute(
+                "UPDATE usage_events SET task_class=CASE WHEN task_class='unknown' THEN ?2 ELSE task_class END,
+                 request_id=CASE WHEN request_id='' THEN ?3 ELSE request_id END,
+                 paired_key=CASE WHEN source<>?4 THEN COALESCE(paired_key,?5) ELSE paired_key END
+                 WHERE id=?1 AND ((task_class='unknown' AND ?2<>'unknown') OR (request_id='' AND ?3<>'')
+                    OR (source<>?4 AND paired_key IS NULL))",
+                params![id, e.task_class.as_str(), e.request_id, enum_str(&e.source), e.dedupe_key],
+            )?;
+            return Ok(false);
+        }
+        self.insert_new(e)
+    }
+
+    fn insert_new(&self, e: &UsageEvent) -> Result<bool> {
         let day = self.day(e.ts);
         let n = self.db.execute(
             "INSERT OR IGNORE INTO usage_events(provider,account_id,session_id,project,model,ts,day,input,output,
@@ -2158,14 +2338,14 @@ impl Usage {
                     e.cache_write as i64, e.cache_read as i64, e.cost_usd.unwrap_or(0.0), e.cost_usd.is_none() as i64],
             )?;
         } else if e.source == Source::Log {
-            self.grow_duplicate(e)?;
+            self.grow_duplicate(e, None)?;
         }
         Ok(n > 0)
     }
 
     /// Claude writes multiple streaming lines with the same `(message.id, requestId)` whose `output_tokens` grows to
     /// the final count: when a later log line carries higher counts, update the row and adjust `daily_rollup` by delta.
-    fn grow_duplicate(&self, e: &UsageEvent) -> Result<()> {
+    fn grow_duplicate(&self, e: &UsageEvent, matched: Option<i64>) -> Result<()> {
         type Row = (
             i64,
             String,
@@ -2185,8 +2365,8 @@ impl Usage {
             .db
             .query_row(
                 "SELECT id,day,provider,account_id,model,COALESCE(project,''),input,output,cache_write,cache_read,reasoning,cost_usd,cost_source
-                 FROM usage_events WHERE dedupe_key=?1",
-                [&e.dedupe_key],
+                 FROM usage_events WHERE id=COALESCE(?1,(SELECT id FROM usage_events WHERE dedupe_key=?2))",
+                params![matched, e.dedupe_key],
                 |r| {
                     Ok((
                         r.get(0)?,

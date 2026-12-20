@@ -21,6 +21,82 @@ function fixture() {
   return { store, reads, watch, event, frames };
 }
 
+test("a declared phase sorts live text: a new phase starts a reply, a mark names only the words right before it", () => {
+  const { store } = fixture();
+  const send = (event: Data) => store.dispatch("thread://event", { thread_id: 1, event });
+  const live = store.live("1");
+  const stop = live.subscribe(listen);
+  const now = () => {
+    store.flush();
+    const { text, breaks, phases } = live.getSnapshot()!;
+    return { text, breaks, phases };
+  };
+  // Codex: every delta carries its message's phase, so its answer right after its narration is a reply of its own.
+  send({ type: "text", delta: "Reading.", phase: "commentary" });
+  send({ type: "text", delta: " More.", phase: "commentary" });
+  send({ type: "text", delta: "\n\nFixed.", phase: "final_answer" });
+  assert.deepEqual(now(), { text: "Reading. More.\n\nFixed.", breaks: [14], phases: ["commentary", "final_answer"] });
+  send({ type: "done" });
+  // Claude: its words come undeclared, and a mark with no words names them once the response shows what it was.
+  send({ type: "text", delta: "Looking." });
+  send({ type: "text", delta: "", phase: "commentary" });
+  send({ type: "step", id: "t1" });
+  send({ type: "text", delta: "", phase: "final_answer" });
+  send({ type: "text", delta: "Empty." });
+  assert.deepEqual(now(), { text: "Looking.Empty.", breaks: [8], phases: ["commentary"] });
+  send({ type: "text", delta: "", phase: "final_answer" });
+  assert.deepEqual(now(), { text: "Looking.Empty.", breaks: [8], phases: ["commentary", "final_answer"] });
+  stop();
+});
+
+test("a tool finishing after text does not start a new paragraph, but another call does", () => {
+  const { store, event } = fixture();
+  const step = (id: string) => store.dispatch("thread://event", { thread_id: 1, event: { type: "step", id } });
+  const live = store.live("1");
+  const stop = live.subscribe(listen);
+  step("c1");
+  event(1, "text", "First ");
+  store.flush();
+  step("c1");
+  event(1, "text", "second");
+  step("c2");
+  event(1, "text", "Next");
+  store.flush();
+  assert.deepEqual(live.getSnapshot()?.breaks, [12]);
+  event(1, "done");
+  event(1, "text", "New");
+  step("c1");
+  event(1, "text", "turn");
+  store.flush();
+  assert.deepEqual(live.getSnapshot()?.breaks, [3]);
+  stop();
+});
+
+test("live boundaries survive frame batching and clear on a new turn", () => {
+  const { store, event, frames } = fixture();
+  const live = store.live("1");
+  const stop = live.subscribe(listen);
+  event(1, "text", "one");
+  event(1, "step");
+  event(1, "step");
+  event(1, "text", "two");
+  event(2, "text", "elsewhere");
+  frames.shift()!();
+  assert.deepEqual(live.getSnapshot()?.breaks, [3]);
+  assert.equal(store.live("2").getSnapshot()?.breaks, undefined);
+  event(1, "widget");
+  event(1, "text", "three");
+  event(1, "thinking");
+  event(1, "text", "four");
+  event(1, "done");
+  assert.equal(live.getSnapshot()?.text, "onetwothreefour");
+  assert.deepEqual(live.getSnapshot()?.breaks, [3, 6, 11]);
+  event(1, "text", "new answer");
+  frames.shift()!();
+  assert.equal(live.getSnapshot()?.breaks, undefined);
+  stop();
+});
+
 test("1,000 deltas are local, a background message burst only reconciles its own thread and sidebar", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { store, reads, watch, event, frames } = fixture();
@@ -317,6 +393,27 @@ test("steps, settlement, accounts, devices and usage reach just their subscriber
   await check("home", "detail/1");
 });
 
+test("a linked computer's question arriving, answered or withdrawn reloads Home at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { store, watch, reads } = fixture();
+  for (const m of ["home", "machines"]) watch(m);
+  watch("detail", "1");
+  await tick();
+  reads.length = 0;
+  // Control: another peers event leaves Home alone.
+  store.dispatch("peers://status", {});
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.ok(!reads.includes("home"), reads.join());
+  reads.length = 0;
+  store.dispatch("peers://device_question", { chat_id: "dev-1", run: "r1" });
+  await tick();
+  assert.deepEqual(reads.splice(0), ["home"], "no timer: an approval is urgent");
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.deepEqual(reads.splice(0).sort(), ["machines"]);
+});
+
 test("slow approval reads publish during continuous background writes, with one trailing read", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { store, answers } = delayed();
@@ -539,6 +636,80 @@ test("a previous terminal read cannot clear identical opening words of a new cod
   assert.equal(live.getSnapshot()?.text, "ready");
 });
 
+test("Connect logout discards the old Home flight and allows fresh local reads", async () => {
+  const { store, answers } = delayed();
+  const home = store.query("home");
+  const seen: unknown[] = [];
+  home.subscribe(() => seen.push(home.getSnapshot()?.data));
+  const status = { bound: false, machine: null, pending: [], online_count: 0 };
+  store.observeConnectStatus({ ...status, signed_in: true, person: { id: "alice", email: "", created_at: 0 } });
+  store.observeConnectStatus({ ...status, signed_in: false, person: null });
+  home.refresh();
+  answers[0].resolve({ pending: [{ item: { id: "old", thread_id: 7 } }], projects: ["private"] });
+  await tick();
+  assert.deepEqual(seen, [undefined]);
+  assert.equal(answers.length, 2);
+  const local = { pending: [], projects: ["local"] };
+  answers[1].resolve(local);
+  await tick();
+  assert.deepEqual(home.getSnapshot(), { data: local });
+  home.refresh();
+  answers[2].resolve({ ...local, projects: ["updated"] });
+  await tick();
+  assert.deepEqual(home.getSnapshot()?.data.projects, ["updated"]);
+});
+
+test("a resolved approval leaves Home immediately even if refresh fails, without losing other drafts", async () => {
+  const { store, answers } = delayed();
+  const home = store.query("home");
+  const seen: unknown[] = [];
+  home.subscribe(() => seen.push(home.getSnapshot()?.data.pending));
+  const closed = { item: { id: "ask", thread_id: 7 } };
+  const others = [{ item: { id: "ask", thread_id: 8 } }, { item: { id: "next", thread_id: 7 } }];
+  const pending = [closed, ...others];
+  answers[0].resolve({ pending });
+  await tick();
+  home.refresh();
+  store.dispatch("thread://event", { thread_id: 7, event: { type: "approval_resolved", id: "ask", decision: "deny" } });
+  assert.deepEqual(seen.at(-1), others);
+  answers[1].resolve({ pending });
+  await tick();
+  answers[2].reject(Error("Home unavailable"));
+  await tick();
+  assert.deepEqual(home.getSnapshot(), { data: { pending: others }, error: "Home unavailable" });
+  assert.equal(home.getSnapshot()?.data.pending[1], others[1]);
+});
+
+test("a stale Home read cannot restore permissions across disconnect or sign-out", async () => {
+  for (const topic of ["offline", "account://changed"]) {
+    const { store, answers } = delayed();
+    const home = store.query("home");
+    home.subscribe(listen);
+    const pending = [{ item: { id: "ask", thread_id: 7 } }];
+    answers[0].resolve({ pending });
+    await tick();
+    assert.deepEqual(home.getSnapshot()?.data.pending, pending);
+    home.refresh();
+    store.dispatch(topic, { signed_in: false });
+    assert.equal(home.getSnapshot(), undefined);
+    answers[1].resolve({ pending });
+    await tick();
+    assert.equal(home.getSnapshot(), undefined);
+    // Unlike a disconnected bridge, a signed-out bridge serves local Home before sign-in.
+    if (topic === "account://changed") {
+      assert.equal(answers.length, 3);
+      answers[2].reject(Error("Local unavailable"));
+      await tick();
+      assert.deepEqual(home.getSnapshot(), { error: "Local unavailable" });
+    } else assert.equal(answers.length, 2);
+    store.dispatch(topic === "offline" ? "online" : "account://changed", { signed_in: true });
+    answers[topic === "offline" ? 2 : 3].reject(Error("Unavailable"));
+    await tick();
+    assert.equal(home.getSnapshot()?.error, "Unavailable");
+    assert.equal(home.getSnapshot()?.data, undefined);
+  }
+});
+
 test("sign-out suspends detail reads until sign-in, across remount and reconnect", async () => {
   const { store, answers, detail } = delayed();
   const a = detail("1");
@@ -685,4 +856,33 @@ test("a steered turn does not show the stopped turn's finished reply as its own"
   answers[1].resolve({ detail: { thread_id: "1", turn_started_at_ms: 123 }, messages: steered });
   await tick();
   assert.equal(live.getSnapshot(), undefined);
+});
+
+test("an online computer whose first project read races pairing gets one more read while open", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reads: string[] = [];
+  const store = new QueryStore(async (_, { key }) => {
+    reads.push(key);
+    if (key === "ready" || (key === "joining" && reads.filter(k => k === key).length > 1))
+      return { projects: [{ name: key }] };
+    throw Error("That computer did not answer. It may be off or offline.");
+  });
+  const watch = (key: string, command = "projects_list") => {
+    const q = store.query("env_call", { key, command, args: {} });
+    return { q, close: q.subscribe(listen) };
+  };
+  const { q } = watch("joining");
+  watch("ready");
+  watch("offline");
+  const leaving = watch("leaving");
+  watch("other", "thread_messages");
+  await tick();
+  leaving.close();
+  assert.deepEqual(reads, ["joining", "ready", "offline", "leaving", "other"]);
+  t.mock.timers.tick(1000);
+  await tick();
+  assert.deepEqual(q.getSnapshot()?.data, { projects: [{ name: "joining" }] });
+  t.mock.timers.tick(60_000);
+  await tick();
+  assert.deepEqual(reads.slice(5), ["joining", "offline"]);
 });

@@ -144,7 +144,10 @@ fn done() -> AgentEvent {
 }
 
 fn text(t: &str) -> AgentEvent {
-    AgentEvent::Text { delta: t.into() }
+    AgentEvent::Text {
+        delta: t.into(),
+        phase: None,
+    }
 }
 
 fn usage(n: u64) -> AgentEvent {
@@ -156,6 +159,7 @@ fn usage(n: u64) -> AgentEvent {
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     }
 }
@@ -312,7 +316,7 @@ async fn threshold_does_not_interrupt_or_switch_a_running_turn() {
         };
         let events = async {
             let first = rx.recv().await.unwrap();
-            assert!(matches!(&first, AgentEvent::Text { delta } if delta == "partial "));
+            assert!(matches!(&first, AgentEvent::Text { delta, .. } if delta == "partial "));
             ltx.send("acc_claude".into()).unwrap();
             let mut events = vec![first];
             while let Some(event) = rx.recv().await {
@@ -340,7 +344,7 @@ async fn threshold_does_not_interrupt_or_switch_a_running_turn() {
         assert!(!handed_off.load(std::sync::atomic::Ordering::SeqCst));
         assert!(host.opened.lock().unwrap().is_empty());
         assert!(
-            matches!(&events[..4], [AgentEvent::Text { delta: a }, AgentEvent::Text { delta: b }, AgentEvent::Usage { input_tokens: 5000, .. }, AgentEvent::Done { .. }] if a == "partial " && b == "rest")
+            matches!(&events[..4], [AgentEvent::Text { delta: a, .. }, AgentEvent::Text { delta: b, .. }, AgentEvent::Usage { input_tokens: 5000, .. }, AgentEvent::Done { .. }] if a == "partial " && b == "rest")
         );
         assert!(!events.iter().any(|e| matches!(
             e,
@@ -376,7 +380,7 @@ async fn threshold_for_other_account_does_not_affect_the_turn() {
     );
     let events = async {
         let first = rx.recv().await.unwrap();
-        assert!(matches!(&first, AgentEvent::Text { delta } if delta == "partial "));
+        assert!(matches!(&first, AgentEvent::Text { delta, .. } if delta == "partial "));
         ltx.send("acc_codex".into()).unwrap();
         let mut events = vec![first];
         while let Some(event) = rx.recv().await {
@@ -397,7 +401,7 @@ async fn threshold_for_other_account_does_not_affect_the_turn() {
     assert!(!interrupted.load(std::sync::atomic::Ordering::SeqCst));
     assert!(host.opened.lock().unwrap().is_empty());
     assert!(
-        matches!(&events[..4], [AgentEvent::Text { delta: a }, AgentEvent::Text { delta: b }, AgentEvent::Usage { input_tokens: 5000, .. }, AgentEvent::Done { .. }] if a == "partial " && b == "rest")
+        matches!(&events[..4], [AgentEvent::Text { delta: a, .. }, AgentEvent::Text { delta: b, .. }, AgentEvent::Usage { input_tokens: 5000, .. }, AgentEvent::Done { .. }] if a == "partial " && b == "rest")
     );
     assert!(!events.iter().any(|e| matches!(
         e,

@@ -530,7 +530,15 @@ const AGENT: &str = "claude";
 /// The fake agent's whole run: `text`, then a clean finish.
 fn answer(m: &mut Machine, chat: &str, run: &str, text: &str) {
     let now = now_ms();
-    m.run_event(chat, run, AgentEvent::Text { delta: text.into() }, now);
+    m.run_event(
+        chat,
+        run,
+        AgentEvent::Text {
+            delta: text.into(),
+            phase: None,
+        },
+        now,
+    );
     m.run_event(
         chat,
         run,
@@ -1023,6 +1031,14 @@ fn root(tag: &str) -> PathBuf {
 
 /// One real-network check at a time: a relay and two pumping processes each starve the others under parallel load.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
+    // Nextest runs each case in its own process, outside the reach of the libtest mutex.
+    if envv("NEXTEST_RUN_ID").is_some() {
+        assert_eq!(
+            envv("NEXTEST_TEST_GROUP_SLOT").as_deref(),
+            Some("0"),
+            "relay tests must share a single nextest group slot"
+        );
+    }
     static S: Mutex<()> = Mutex::new(());
     S.lock().unwrap_or_else(|e| e.into_inner())
 }

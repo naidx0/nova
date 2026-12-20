@@ -40,7 +40,7 @@ async fn streams_typed_events_in_order() {
     let text: String = ev
         .iter()
         .filter_map(|e| {
-            if let AgentEvent::Text { delta } = e {
+            if let AgentEvent::Text { delta, .. } = e {
                 Some(delta.as_str())
             } else {
                 None
@@ -369,7 +369,7 @@ async fn the_fake_coder_edits_through_an_edit_call_and_answers_in_plain_words() 
     let text: String = ev
         .iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect();

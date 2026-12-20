@@ -12,6 +12,7 @@ use std::{
 use tokio::sync::mpsc::Sender;
 
 struct Session {
+    thread: Option<(i64, std::path::PathBuf)>,
     child: Box<dyn Child + Send + Sync>,
     master: Box<dyn MasterPty + Send>,
     input: mpsc::SyncSender<String>,
@@ -137,16 +138,24 @@ pub(crate) fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
 }
 
 fn open(api: &Api, p: &Value, id: String, tx: Sender<Value>) -> R<Session> {
-    let root = crate::files::folder(api, p)?;
+    let (root, _) = crate::files::command_scope(api, p)?;
     if !root.is_absolute() || !root.is_dir() {
         return Err("Project folder unavailable".into());
     }
-    if let Some(thread) = p["thread"].as_str().and_then(|t| t.parse().ok()) {
+    let size = size(p)?;
+    let thread = p["thread"]
+        .as_str()
+        .map(str::parse)
+        .transpose()
+        .map_err(e)?;
+    if let Some(thread) = thread {
         seq_shell::peers::session_bench::terminal_opened(thread, &id);
     }
     let tail = id.clone();
-    spawn(&root, size(p)?, id, tx)
-        .inspect_err(|_| seq_shell::peers::session_bench::terminal_closed(&tail))
+    let mut session = spawn(&root, size, id, tx)
+        .inspect_err(|_| seq_shell::peers::session_bench::terminal_closed(&tail))?;
+    session.thread = thread.map(|id| (id, root));
+    Ok(session)
 }
 
 /// The person's shell in `root` under a pseudoterminal of `size`, its output streamed as `id`'s events.
@@ -182,6 +191,7 @@ fn spawn(root: &std::path::Path, size: PtySize, id: String, tx: Sender<Value>) -
     drop(pair.slave);
     let (input, rx) = mpsc::sync_channel::<String>(32);
     let session = Session {
+        thread: None,
         child,
         master: pair.master,
         input,
@@ -242,9 +252,14 @@ fn dispatch(
                 .as_str()
                 .filter(|d| d.len() <= 262144)
                 .ok_or("Invalid terminal input")?;
-            sessions
-                .get(id)
-                .ok_or("Terminal closed")?
+            let session = sessions.get(id).ok_or("Terminal closed")?;
+            if let Some((thread, root)) = &session.thread {
+                let (current, _) = seq_shell::peers::thread_files::command_folder(api, *thread)?;
+                if current != *root {
+                    return Err("Project folder changed. Open a new terminal.".into());
+                }
+            }
+            session
                 .input
                 .try_send(data.into())
                 .map_err(|_| "Terminal busy or closed")?;

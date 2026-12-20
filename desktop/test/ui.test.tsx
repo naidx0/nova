@@ -64,7 +64,7 @@ const app = await import("../src/main");
 const thread = await import("../src/thread");
 const picker = await import("../src/picker");
 const bench = await import("../src/workbench");
-const { said } = await import("../src/api");
+const { said, keptSpeed } = await import("../src/api");
 
 test("a stopped turn's exit ends its live reply, as done and error do", () => {
   // A Stop ends the turn with `exit` alone (no `done`): a live reply left open kept the thread Working and its Stop
@@ -189,11 +189,15 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.match(rule(".gaugeReading"), /white-space: nowrap;/, "the reading never wraps");
   assert.doesNotMatch(footer, /usageRing|solidBar/);
   // The underline carries the reading without a surrounding box.
-  assert.match(rule("footer > button"), /font: 400 var\(--f11\)\/1\.3 var\(--sans\)/);
+  // Changed expectation: the strip read at 11px, the smallest type in the window, under the one place a person looks
+  // while writing; the branch, what is left and the context now read at 12px, the size of every other quiet line.
+  assert.match(rule("footer"), /font-size: var\(--f12\);/);
+  assert.match(rule("footer > button"), /font: 400 var\(--f12\)\/1\.3 var\(--sans\)/);
   assert.match(rule("footer > button"), /border-radius: var\(--r-xs\)/);
   assert.match(rule("footer > button:not(:disabled):is(:hover, :focus-visible)"), /background: var\(--s1\)/);
   assert.doesNotMatch(css, /footer \.branch\s*\{[^}]*font:/);
   assert.equal(px(rule(".gaugeFill"), "height"), 1);
+  assert.doesNotMatch(rule(".gaugeFill"), /opacity:/, "the one-pixel meter needs the full foreground colour");
   assert.match(rule(".gaugeFill"), /width: var\(--fill\)/);
   assert.match(rule("footer .footMeters"), /background: transparent/);
   assert.match(rule("footer .footMeters"), /border: 0/);
@@ -289,13 +293,18 @@ test("a picture a step read resolves to a local file and never to a network shar
   assert.doesNotMatch(text, /<img/);
 });
 
-test("reads and searches in a row fold into one counted line; edits, commands and failures never fold", () => {
+// Completed commands have a separate disclosure from reads. Errors must still break either group.
+test("reads and commands have separate counted lines while edits and failures stand alone", () => {
   const steps = group(["Read  a.ts", "Searched  src", "Read  b.ts", "Read  c.ts", "Ran  npm test", "Ran  npm run build",
     "Edited  a.ts  +2 -1", "Edited  b.ts  +1 -0", "Read  d.ts"].map(parseStep));
   const items = batch(steps);
   assert.deepEqual(items.map((i) => ("steps" in i ? "fold " + i.steps.length : i.verb)),
-    ["fold 4", "Ran", "Ran", "Edited", "Edited", "Read"], "one read alone keeps its line");
+    ["fold 4", "fold 2", "Edited", "Edited", "Read"], "one read alone keeps its line");
   assert.equal(looked((items[0] as { steps: typeof steps }).steps), "Read 3 files and searched once");
+  assert.equal(looked((items[1] as { steps: typeof steps }).steps), "Ran 2 commands");
+  const commands = ["Ran  one", "Ran  two", "Ran  three"].map(parseStep);
+  commands[1].failed = true;
+  assert.deepEqual(batch(commands), commands);
   // A failed read stands alone, and splits the reads around it.
   const failed = batch(group([{ text: "Read  a.ts" }, { text: "Read  gone.ts", failed: true }, { text: "Read  b.ts" }]
     .map((r) => ({ ...parseStep(r.text), failed: r.failed }))));
@@ -331,7 +340,7 @@ test("large replies window history even in a dozen turns and keep the latest tur
       { id: 2 * i + 1, role: "agent", kind: "text", body: "word ".repeat(size), created_at: i },
     ]).flat();
     return renderToStaticMarkup(
-      <thread.Transcript messages={messages} live="" working={false} changes={[]} artifacts={[]} open={() => {}} />,
+      <thread.Transcript messages={messages} live="" working={false} artifacts={[]} open={() => {}} />,
     );
   };
   const short = draw(1), long = draw(500);
@@ -447,11 +456,41 @@ test("the permission mode sits beside effort's bolt in the picker, and opens the
   assert.match(head, /<button class="pickReset"[^>]*disabled=""/);
   const bare = renderToStaticMarkup(<picker.PickHead level="High" model="Opus" modes={false} showModes={none} list={none} />);
   assert.doesNotMatch(bare, /class="pickMode"|Permissions/);
-  const slots = renderToStaticMarkup(<app.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
+  const slots = renderToStaticMarkup(<picker.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
   assert.match(slots, /^<div class="modeSlots" role="radiogroup" aria-label="Permissions">/);
   assert.deepEqual([...slots.matchAll(/role="radio" data-kind="(\w+)" aria-checked="(\w+)"/g)].map((m) => m[1] + ":" + m[2]),
     ["ask:false", "plan:true", "full:false"]);
   assert.deepEqual([...slots.matchAll(/<span class="truncate">([^<]+)<\/span>/g)].map((m) => m[1]), ["Ask", "Plan", "Bypass"]);
+});
+
+test("effort stops name the actual request even when a provider adds a level", () => {
+  for (const names of [["Low", "Medium", "High", "X-high", "Max"], ["Minimal", "Low", "Medium", "High", "X-high", "Max", "Ultra"]]) {
+    const levels = names.map((name) => name.toLowerCase().replace("-", ""));
+    const slider = renderToStaticMarkup(<picker.Effort levels={levels} value="xhigh" pick={none} />);
+    assert.deepEqual([...slider.matchAll(/role="radio" aria-checked="\w+" aria-label="([^"]+)"/g)].map((m) => m[1]), names);
+    assert.match(slider, /aria-checked="true" aria-label="X-high"/);
+    assert.equal(picker.effortKey("End", 0, levels.length), levels.length - 1);
+  }
+});
+
+test("speed offers Default and only the speeds the model's CLI advertises, each saying what it costs", () => {
+  const fast = { id: "fast", name: "Fast", desc: "Faster replies, billed at a higher rate" };
+  const rows = renderToStaticMarkup(<picker.Speeds speeds={[fast]} value="" pick={none} />);
+  assert.match(rows, /role="radiogroup" aria-label="Speed"/);
+  assert.deepEqual([...rows.matchAll(/role="radio" aria-checked="(true|false)"/g)].map((m) => m[1]), ["true", "false"]);
+  assert.match(rows, />Default<\/span>/);
+  assert.match(rows, />Fast<\/span><small class="truncate">Faster replies, billed at a higher rate<\/small>/);
+  const picked = renderToStaticMarkup(<picker.Speeds speeds={[fast]} value="fast" pick={none} />);
+  assert.deepEqual([...picked.matchAll(/aria-checked="(true|false)"/g)].map((m) => m[1]), ["false", "true"]);
+  // A pick is the model's own: another model, or one whose CLI stopped advertising it, reads as Default.
+  const opus = { id: "opus", name: "Opus", efforts: [], speeds: [fast] };
+  const sonnet = { id: "sonnet", name: "Sonnet", efforts: [] };
+  const claude = { id: "claude", name: "Claude Code", plan: "", models: [opus, sonnet] } as never;
+  const defaults = { default: null, efforts: {}, speeds: { "claude/opus": "fast", "claude/sonnet": "fast" } };
+  assert.equal(keptSpeed(defaults, claude, opus), "fast");
+  assert.equal(keptSpeed(defaults, claude, sonnet), "");
+  assert.equal(keptSpeed(undefined, claude, opus), "");
+  assert.ok(rule(".menu .speedSlots .item"), "speed rows are menu items");
 });
 
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
@@ -802,10 +841,17 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
   // spans the composer's width.
   const transcript = rule(".transcript");
-  const pull = -Number(transcript.match(/\n\s*margin-inline:\s*(-\d+)px/)?.[1]);
-  const pad = Number(transcript.match(/\n\s*padding:\s*\d+px (\d+)px/)?.[1]);
+  // One responsive inset keeps the scrollbar visible when the window crosses either breakpoint.
+  // Side threads render directly in Workbench, outside .chat. Keep their original 12px plus the gutter.
+  assert.equal(px(rule(".bench"), "--chat-inset"), 18);
+  assert.equal(px(rule(".chat"), "--chat-inset"), 28);
+  assert.match(rule(".chat"), /\n\s*padding: 0 var\(--chat-inset\) 10px;/);
   assert.match(transcript, /scrollbar-gutter: stable both-edges/);
-  assert.equal(pull, pad + px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  assert.match(transcript, /margin-inline: calc\(-1 \* var\(--chat-inset\)\);/);
+  const gutter = Number(transcript.match(/padding: 28px calc\(var\(--chat-inset\) - (\d+)px\) 48px;/)?.[1]);
+  assert.equal(gutter, px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  assert.match(css, /@media \(max-width: 1150px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 16px;/);
+  assert.match(css, /@media \(max-width: 1000px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 14px;/);
   // One inset: the composer's buttons sit --cz-in from its edge, and the strip's first glyph and last figure the same.
   assert.ok(px(rule(".composerArea"), "--cz-in") > 0);
   assert.match(rule(".chat:not(.new) .composer"), /\n\s*padding: var\(--cz-in\);/);
@@ -927,7 +973,7 @@ test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, a
 // gradient of neutral ink clipped to them, and the band glides through by the gradient's position.
 // The words happening now are the line to read: even at the band's lowest ink they stay at AAA contrast with room to
 // spare, in light and dark, and held still under reduced motion they take the full ink.
-test("the running line reads at 10:1 or more at every point of the sweep, in light and dark", () => {
+test("the running line reads at 10:1 and its faintest thought at 4.5:1 or more in light and dark", () => {
   const theme = (name: "light" | "dark") => {
     const at = name === "light" ? css.indexOf(":root {") : css.indexOf(':root[data-theme="dark"] {');
     const body = css.slice(at, css.indexOf("\n}", at));
@@ -943,11 +989,18 @@ test("the running line reads at 10:1 or more at every point of the sweep, in lig
   const ebb = block(".shimmer").match(/--ebb: color-mix\(in srgb, var\(--t1\) (\d+)%, var\(--t2\)\);/);
   assert.ok(ebb, "the low ink of the band is a mix of the two inks");
   const share = Number(ebb[1]) / 100;
+  const thought = block(".steps .liveThought");
+  assert.match(thought, /color: var\(--t2\);/);
+  const fade = thought.match(/mask-image: linear-gradient\(color-mix\(in srgb, currentColor (\d+)%, transparent\), currentColor 2lh\);/);
+  assert.ok(fade, "even the oldest visible thought starts with readable ink");
+  const alpha = Number(fade[1]) / 100;
   for (const name of ["light", "dark"] as const) {
     const ink = theme(name);
     const [t1, t2, bg] = ["--t1", "--t2", "--bg"].map((t) => rgb(ink(t)));
     const low = t1.map((v, i) => Math.round(v * share + t2[i] * (1 - share)));
     assert.ok(ratio(low, bg) >= 10, name + ": the lowest ink reads at " + ratio(low, bg).toFixed(1) + ":1");
+    const oldest = t2.map((v, i) => Math.round(v * alpha + bg[i] * (1 - alpha)));
+    assert.ok(ratio(oldest, bg) >= 4.5, name + ": oldest thought reads at " + ratio(oldest, bg).toFixed(1) + ":1");
     assert.ok(ratio(t1, bg) >= 15, name + ": the peak and the still words read at full ink");
   }
 });
@@ -1270,7 +1323,9 @@ test("what the agent says between its steps reads inside the work log, and only 
   assert.deepEqual(workLog(turn.slice(0, -1), "").reply, ["Build is clean. Running the site test suite."]);
   // A channel keeps every reply in the open.
   assert.equal(workLog(turn, "", { channel: true }).reply.length, 4);
-  assert.match(block(".steps .said"), /color: var\(--t2\)/);
+  // Narration should keep the same contrast as the reply, even inside the expanded fold.
+  assert.doesNotMatch(block(".steps .said"), /color:/);
+  assert.doesNotMatch(block(".steps .said article"), /color:|font-size:/);
 });
 
 test("a published drawing or page of blocks is stored as code, and still gets its launcher and glyph", async () => {
@@ -1366,7 +1421,13 @@ test("a thought in the work log wears the brain, and a live thought's older line
   assert.doesNotMatch(done, brain, "the closed log draws no rows");
   const live = renderToStaticMarkup(<Steps rows={["Weighing the layout."]} seconds={1} active />);
   assert.match(live, /class="liveThought"/);
-  assert.match(block(".steps .liveThought"), /mask-image: linear-gradient\(transparent, color-mix\(in srgb, currentColor 30%, transparent\) 35%, currentColor 80%\)/);
+  // Scaling the fade to the paragraph washed out even a single line. Anchor it to the full window instead.
+  const thought = block(".steps .liveThought");
+  // A fixed pixel cap sliced through the oldest visible line at the current line height.
+  assert.match(thought, /--thought-height: 12lh;/);
+  assert.match(thought, /max-height: var\(--thought-height\);/);
+  assert.match(thought, /mask-size: 100% var\(--thought-height\);/);
+  assert.match(thought, /mask-position: bottom;/);
 });
 // Changed contract: agents' access to the preview starts off, in the engine and on the switch, until the person turns it
 // on (fail closed). Was "... and shares with agents by default", which asserted the switch drawn on before the engine
@@ -1486,15 +1547,16 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.equal(px(rule(".sideComposer textarea"), "min-height"), px(rule(".chat:not(.new) .composer textarea"), "min-height"));
 });
 
-test("Overview docks beside the full column at a usual window width, and floats over a veiled chat below it", () => {
-  // Changed expectation: this used to ask for a 264px Overview on each side of the centred column (1328px of workspace,
-  // about a 1640px window: a full screen on a 14 inch laptop), so people could hardly ever dock it. Overview is one
-  // panel, on the right: it docks where the 744px column, its 28px gutters and one Overview fit, and the column moves
-  // left of it, never narrower.
-  assert.equal(app.overviewFits(1063), false);
-  assert.equal(app.overviewFits(1064), true);
-  assert.ok(app.overviewFits(1440 - 304 - 2), "the default 1440px window with the default sidebar docks it");
-  assert.match(rule(".chat[data-beside]"), /\n\s*padding-right: calc\(28px \+ var\(--ow\)\);/, "the column clears it");
+test("Overview docks only where the chat stays centred beside it, and floats over a veiled chat below it", () => {
+  // Changed expectation: Overview used to dock from 1064px of workspace and move the column left of it, so opening it
+  // pulled the thread and the composer off the pane's centre. The chat stays centred on its pane: Overview docks only
+  // where the 744px column, its 28px gutters and a 264px Overview fit on each side of the centred column (1328px), and
+  // is a drawer over the chat below that. The column still never narrows.
+  assert.equal(app.overviewFits(1327), false);
+  assert.equal(app.overviewFits(1328), true);
+  assert.equal(app.overviewFits(1440 - 304 - 2), false, "the default 1440px window with the default sidebar draws it");
+  assert.match(rule(".chat[data-beside]"), /\n\s*padding-inline: calc\(var\(--chat-inset\) \+ var\(--ow\)\);/,
+    "the column clears it and keeps the pane's centre");
   assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
   assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
@@ -1611,6 +1673,24 @@ test("a form a server or agent asks for says who asks and what, above its fields
   assert.match(renderToStaticMarkup(<thread.Approval question={asked} refresh={none} />), /<b>Tracker: Which project\?<\/b>/);
   const other = { ...asked, item: { ...asked.item, label: "AskUserQuestion", tool: "AskUserQuestion" } };
   assert.match(renderToStaticMarkup(<thread.Approval question={other} refresh={none} />), /<b>Question<\/b>/);
+});
+
+test("a linked computer's question offers only Decline and a one-time Approve, with no raw input", () => {
+  const local = { item: { id: "q1", thread_id: 7, label: "Run git fetch", tool: "Bash", input: { command: "git fetch" } }, vendor: false, once: null };
+  const control = renderToStaticMarkup(<thread.Approval question={local} refresh={none} />);
+  assert.match(control, />Always allow</, "control: a local question may be allowed always");
+  assert.match(control, /<pre>/);
+  const device = {
+    item: { id: "device:dev-1:r1:ap1", thread_id: 7, label: "Delete stale.txt?", tool: "device", input: null },
+    vendor: false, fields: null, once: "Asked on Home PC. Your answer covers this request only.",
+    device: { key: "ab", name: "Home PC" },
+  };
+  const html = renderToStaticMarkup(<thread.Approval question={device} refresh={none} />);
+  assert.match(html, /<b>Delete stale\.txt\?<\/b>/);
+  assert.match(html, /<p>Asked on Home PC\. Your answer covers this request only\.<\/p>/);
+  assert.doesNotMatch(html, /Always allow|<pre>/);
+  assert.match(html, />Decline</);
+  assert.match(html, />Approve</);
 });
 
 test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
@@ -1791,7 +1871,10 @@ test("an open thread's composer shows the agent and model it runs on, never the 
   // Before the thread has loaded nothing says what it runs on yet; the send waits for it (canSend needs detail).
   assert.equal(app.threadPick(undefined, undefined, global), global);
   // The pick applies to the thread it was made in only (it is one pick, not a list kept per thread).
-  assert.match(source, /lands === "thread" \? threadPick\(seat, kept\?\.thread === thread \? kept\?\.pick : undefined, models\.data\?\.defaults\.default\) : pick/);
+  // Synced threads use the owner's selection with the same per-thread override and no local default.
+  assert.match(source, /const threadChoice = kept\?\.thread === thread \? kept\?\.pick : undefined;/);
+  assert.match(source, /copied \? threadPick\(hostModels\?\.current \?\? undefined, threadChoice\) :/);
+  assert.match(source, /lands === "thread" \? threadPick\(seat, threadChoice, models\.data\?\.defaults\.default\) : pick/);
 });
 
 // Dogfooding: a Pilot decides on its own when a message becomes a task (delegate, agent_spawn), so its chat and a
@@ -1821,7 +1904,7 @@ test("a send that moves a thread to another agent hands it over at once, and a t
   const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
   assert.ok(send, "the composer's send");
   assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
-  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
+  assert.match(send, /const blocked = !copied && away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
   assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 
@@ -1842,8 +1925,9 @@ test("a chosen computer offers only its own providers in the model picker", () =
   // An explicitly advertised empty list offers none; undefined (this computer or unknown) offers all.
   assert.deepEqual(app.offered(list, []), []);
   assert.equal(app.offered(list, undefined), list);
-  assert.match(source, /providers=\{offered\(visibleProviders\(/);
-  assert.match(source, /const there = offered\(providers, m\.providers\);/);
+  // Hosts use their own offers against the catalog. Send and the model picker share this same list.
+  assert.match(source, /providers=\{choices\} model=\{model\}/);
+  assert.match(source, /offered\(catalog, chosen\?\.providers \|\| \[\]\)\.filter\(p => !seat\?\.agent \|\| p\.id === seat\.agent\)/);
 });
 
 test("the plan gauges under an open thread follow that thread's own agent", () => {
@@ -1859,13 +1943,25 @@ test("sidebar threads keep their agent's mark and the composer model button show
   await app.loadLogo();
   assert.match(renderToStaticMarkup(<app.Glyph id="codex@ab12cd34" />), /data-logo="codex"/);
   assert.equal(renderToStaticMarkup(<app.Glyph />), "");
-  // The agent's mark closes the row's bottom line, pinned right under the time, so the left of that line is the
-  // computer alone. It never shrinks while a long computer name truncates beside it.
-  const bottom = source.match(/<span className="truncate rowTitle">\{t\.title\}<\/span>\s*<span className="rowMeta">([^]*?)<\/span>\s*<\/button>/)?.[1];
+  // The agent's mark closes the row's bottom line, pinned right under the time. The row draws no computer and no
+  // folder: a thread on another computer wears a quiet ring instead, and its computer is read out, not drawn.
+  const body = source.slice(source.indexOf("function row(t: Thread & Data)"));
+  const row = body.slice(0, body.indexOf("\n    return (\n      <section"));
+  assert.ok(row.includes('className="threadRow"'), "the row's source");
+  for (const clutter of ["<FolderOpen", "<OwnerIcon", "OwnerName", "title={folder}", "machineIcon("])
+    assert.ok(!row.includes(clutter), "the sidebar row draws no " + clutter);
+  assert.match(row, /data-hosted=\{hosted \|\| undefined\}/);
+  assert.match(row, /const hosted = !!\(t\.machine_key \|\| t\.copy\);/);
+  assert.match(row, /\{hosted && <span className="sr-only">\{"On " \+ \(t\.machine_name \|\| "another computer"\)/);
+  const bottom = row.match(/<span className="rowMeta">\s*(\{hosted && offline[^]*?)<\/span>\s*<\/button>/)?.[1];
   assert.ok(bottom, "the row's bottom line");
-  assert.match(bottom, /^\s*<Monitor \/>/);
+  assert.match(bottom, /^\{hosted && offline && <span className="ownerOffline">offline<\/span>\}/);
   assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
   assert.equal(bottom.match(/<Glyph/g)?.length, 1);
+  // The ring is static and sits inside the row's own edge, so running and needs-you keep their own motion and violet.
+  const ring = rule(".threadRow[data-hosted]");
+  assert.match(ring, /\n\s*box-shadow: inset 0 0 0 var\(--hairline\) var\(--line2\);/);
+  assert.doesNotMatch(ring, /animation|transition|--plan|--sky/);
   const mark = rule(".rowMeta .glyph");
   assert.match(mark, /\n\s*margin-left: auto;/);
   assert.match(mark, /\n\s*flex: none;/);
@@ -1942,11 +2038,15 @@ test("New thread on a computer that runs none of the picked agents says so and d
     "Studio runs none of the agents set up here. Choose another computer.");
   assert.equal(app.offerNote(here, "claude", [], "Studio"),
     "Studio runs none of the agents set up here. Choose another computer.");
-  assert.match(source, /const chosen = lands === "default" \? machines\.find\(\(m\) => !m\.this && m\.key === machine\) : undefined;/);
+  // A remote follow-up needs the saved key even after a different new-thread destination was picked.
+  assert.match(source, /const remoteKey = thread \? current\?\.machine_key : machine === "local" \? undefined : machine;/);
+  assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
-  assert.match(source, /const canSend = writable && ready && hasDraft && model && !unoffered &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
-  assert.match(source, /if \(!canSend \|\| !model\) return;/);
+  // A synced reply needs an online host instead of a local model. Other coding prompts still require a pick.
+  assert.match(source, /: !chosen\.online \? hostName \+ " is offline\."\s+: copied \? undefined\s+: !choices\.length/);
+  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(\(copied \|\| !!model\) && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
+  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!copied && !model\) return;[\s\S]+?call<string>\("send"/);
 });
 
 test("a provider switch in a later turn is drawn even when an earlier failover took the same hop", async () => {
@@ -1980,19 +2080,130 @@ test("a failed handoff that was sent again draws neither its divider nor its mes
   assert.match(threadSource, /const shown = useMemo\(\(\) => dropResent\(messages\), \[messages\]\);/);
 });
 
-test("a copy of another computer's thread opens its file links in this computer's folder of the same repository", () => {
+const atlas = { workspace: "atlas", folder: "/a/atlas", repo: "git:example.com/origin/atlas" };
+const fork = { ...atlas, folder: "/b/atlas", repo: "git:example.com/fork/atlas" };
+const synced = { ...atlas, folder: "", copy: true };
+const cube = { pattern: "cube", tone: "--mark-azure" };
+const ring = { pattern: "ring", tone: "--mark-rose" };
+
+test("project marks separate same-name folders even before a repository is known", () => {
+  const a = { workspace: "atlas", folder: "/a/atlas" };
+  const b = { workspace: "atlas", folder: "/b/atlas" };
+  const auto = app.projectMarks([a, b], [], {});
+  assert.notDeepEqual(auto(a).mark, auto(b).mark);
+  assert.equal(auto(a).key, "folder:/a/atlas");
+  const read = app.projectMarks([a, b], [], { [auto(a).key]: cube, [auto(b).key]: ring });
+  assert.deepEqual(read(a.folder).mark, cube);
+  assert.deepEqual(read(b.folder).mark, ring);
+});
+
+test("project marks follow the origin and its copy, with an independent fork and exact local selection", () => {
+  const rows = [fork, synced, atlas];
+  const auto = app.projectMarks(rows, [], {});
+  assert.deepEqual(auto(atlas), auto(synced));
+  assert.notDeepEqual(auto(atlas).mark, auto(fork).mark);
+  const read = app.projectMarks(rows, [], { [atlas.repo]: cube, [fork.repo]: ring });
+  assert.deepEqual(read(atlas.folder), { key: atlas.repo, mark: cube });
+  assert.deepEqual(read(synced), read(atlas));
+  assert.deepEqual(read(fork.folder), { key: fork.repo, mark: ring });
+  assert.equal(read("/c/atlas").key, "folder:/c/atlas");
+  const local = { ...atlas, repo: "path:abc", folder: "C:\\work\\atlas" };
+  assert.equal(app.projectMarks([local], [], {})(local.folder).key, local.repo);
+  const copyOnly = app.projectMarks([{ ...synced, folder: atlas.folder }], [], {});
+  assert.equal(copyOnly(atlas.folder).key, "folder:/a/atlas");
+});
+
+test("a folder hash only identifies a project on its own computer", () => {
+  const here = { ...atlas, repo: "path:abc" };
+  const there = { ...synced, repo: here.repo, machine_key: "desk" };
+  const third = { ...there, machine_key: "laptop" };
+  const mark = app.projectMarks([here, there, third], [], { [here.repo]: cube });
+  assert.notEqual(mark(here).key, mark(there).key);
+  assert.notEqual(mark(there).key, mark(third).key);
+  assert.equal(mark(there).key, mark({ ...there }).key);
+  assert.deepEqual(mark(here).mark, cube);
+});
+
+test("a repository only on linked computers is one choice that starts on the first computer with it", () => {
+  const comet = (path: string) => ({ name: "comet", path, remote: "github.com/team/comet" });
+  const choices = app.projectChoices([{ name: "Studio", path: "/studio", remote: null }], [
+    { key: "birch", name: "Birch", projects: [comet("D:/Work/comet"), comet("D:/Work/comet-2"), { name: "loose", path: "D:/loose", remote: null }] },
+    { key: "pine", name: "Pine", projects: [comet("/home/pine/comet")] },
+    { key: "slow", name: "Slow" },
+  ]);
+  assert.deepEqual(choices.map(c => [c.label, c.hint]), [["Studio", undefined], ["comet", "Birch, Pine"]]);
+  assert.deepEqual(choices[1].hosts, [{ key: "birch", path: "D:/Work/comet" }, { key: "pine", path: "/home/pine/comet" }]);
+  assert.equal(choices[1].origin, "github.com/team/comet");
+  assert.equal(choices[1].path, undefined, "no checkout here");
+});
+
+test("a repository on this computer and two linked ones is one choice, this computer's", () => {
+  const atlas = { name: "atlas", path: "/a/atlas", remote: "github.com/team/atlas" };
+  const choices = app.projectChoices([atlas], [
+    { key: "birch", name: "Birch", projects: [{ ...atlas, path: "D:/atlas" }] },
+    { key: "pine", name: "Pine", projects: [{ ...atlas, path: "/pine/atlas" }] },
+  ]);
+  assert.deepEqual(choices.map(c => [c.label, c.path, c.hosts.length]), [["atlas", "/a/atlas", 0]]);
+});
+
+test("a repository is labelled by its name, with its owner only beside another repository of that name", () => {
+  const sub = "gitlab.com/group/sub/atlas";
+  const alone = app.projectChoices([], [{ key: "birch", name: "Birch", projects: [{ name: "x", path: "/x", remote: sub }] }]);
+  assert.equal(alone[0].label, "atlas");
+  const both = app.projectChoices([{ name: "x", path: "/x", remote: sub }],
+    [{ key: "birch", name: "Birch", projects: [{ name: "y", path: "/y", remote: "github.com/team/atlas" }] }]);
+  assert.deepEqual(both.map(c => c.label), ["group/sub/atlas", "team/atlas"]);
+  // Contract change: one row per repository. Two checkouts of it here are one choice that starts in the one used most
+  // recently (earlier this expected a row per checkout); the computer step offers the other.
+  const two = app.projectChoices([{ name: "a", path: "/a", remote: sub, used: 1 }, { name: "b", path: "/b", remote: sub, used: 2 }], []);
+  assert.deepEqual(two.map(c => [c.label, c.hint, c.path, c.paths]), [["atlas", undefined, "/b", ["/b", "/a"]]], "two checkouts of one repository");
+
+  const row = (repo: string, extra = {}) => ({ workspace: "atlas", folder: "/w", repo, ...extra });
+  assert.equal(app.groupLabels([row("git:" + sub)])(row("git:" + sub)), "atlas");
+  const label = app.groupLabels([row("git:" + sub), row("git:github.com/team/atlas")]);
+  assert.equal(label(row("git:" + sub)), "group/sub/atlas");
+  assert.equal(label(row("git:github.com/team/atlas")), "team/atlas");
+});
+
+test("a thread started on a linked computer's checkout groups with the repository here", () => {
+  const here = { workspace: "atlas", folder: "/a/atlas", repo: "git:github.com/team/atlas" };
+  const there = { ...here, folder: "D:/Work/atlas", machine_key: "birch", thread_uid: "u1" };
+  const marks = app.projectMarks([here, there], [], {});
+  assert.equal(marks(there).key, marks(here).key);
+  assert.equal(app.groupLabels([here, there])(there), "atlas");
+});
+
+test("project marks read legacy names only for a single identity, including unthreaded projects", () => {
+  const saved = Object.freeze({ atlas: cube });
+  const unique = app.projectMarks([atlas, synced], [{ path: atlas.folder }], saved);
+  assert.deepEqual(unique(atlas), { key: atlas.repo, mark: cube });
+  assert.deepEqual(unique(atlas.folder), unique(synced));
+  assert.deepEqual(app.projectMarks([atlas], [], { ...saved, [atlas.repo]: ring })(atlas).mark, ring);
+  const rows = [atlas, fork];
+  const auto = app.projectMarks(rows, [], {});
+  const ambiguous = app.projectMarks(rows, [], saved);
+  for (const row of rows) assert.deepEqual(ambiguous(row), auto(row));
+  const projects = [{ path: fork.folder }];
+  const unmatched = app.projectMarks([atlas], projects, saved);
+  assert.deepEqual(unmatched(atlas), auto(atlas));
+  assert.deepEqual(unmatched(fork.folder), app.projectMarks([], projects, {})(fork.folder));
+});
+
+test("a copied thread never borrows a local folder even for the same repository", () => {
   const row = (id: string, workspace: string, repo: string, folder = "") =>
     ({ id, workspace, repo, folder }) as Parameters<typeof app.rootOf>[0] & {};
   const mine = row("1", "atlas", "git:github.com/acme/atlas", "/work/atlas");
   const other = row("2", "atlas", "git:gitlab.com/else/atlas", "/work/else-atlas");
   const copy = row("3", "atlas", "git:github.com/acme/atlas");
   const stranger = row("4", "atlas", "git:example.com/third/atlas");
-  const rows = [other, mine, copy, stranger];
-  assert.equal(app.rootOf(mine, rows), "/work/atlas", "its own folder");
-  assert.equal(app.rootOf(copy, rows), "/work/atlas", "the same repository's, not the other atlas");
-  assert.equal(app.rootOf(stranger, rows), undefined, "a name alone never matches");
-  assert.equal(app.rootOf(undefined, rows), undefined);
-  assert.match(source, /root=\{current \? rootOf\(current, rows\) : scope\.project\}/);
+  copy.copy = true;
+  assert.equal(app.rootOf(other), "/work/else-atlas");
+  assert.equal(app.rootOf(mine), "/work/atlas", "its own folder");
+  // Repository identity groups rows but grants no local file access.
+  assert.equal(app.rootOf(copy), undefined, "even an identical repository is a local decoy");
+  assert.equal(app.rootOf(stranger), undefined, "a name alone never matches");
+  assert.equal(app.rootOf(undefined), undefined);
+  assert.match(source, /root=\{current \? rootOf\(current\) : scope\.project\}/);
 });
 
 test("a command a side thread runs can be stopped from its panel: every transcript gets a Stop for its turn", () => {
@@ -2003,7 +2214,7 @@ test("a command a side thread runs can be stopped from its panel: every transcri
       body: JSON.stringify({ type: "step", kind: "term", label: "Ran", target: "npm test", status: "running", id: "c1" }) },
   ];
   const draw = (stopTurn?: () => void) => renderToStaticMarkup(
-    <thread.Transcript messages={turn} live="" working changes={[]} artifacts={[]} open={() => {}} stopTurn={stopTurn} />,
+    <thread.Transcript messages={turn} live="" working artifacts={[]} open={() => {}} stopTurn={stopTurn} />,
   );
   const live = draw(() => {});
   assert.match(live, /<div class="waitingOn" role="status">/);
@@ -2042,4 +2253,68 @@ test("a side thread's file links open the parent's Files only when it works in t
   assert.equal(app.sideFiles(row, files), null, "no machine name is not proof it runs here");
   assert.equal(app.sideFiles(remote, files), null);
   assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
+});
+
+// Small coloured words a turn or its review shows: a number in code or JSON, and a finding's severity. Each is read
+// against the grounds it sits on, through its tint, in both themes. The Claude clay (--u0) alone reads at 4.2:1 on white.
+test("coloured code numbers and review severities read at 4.5:1 or more on their grounds in light and dark", () => {
+  const sheets = ["theme.css", "file_preview.css", "review_panel.css"]
+    .map((name) => readFileSync(new URL("../src/" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n"));
+  const declared = (selector: string, prop: string) => {
+    for (const sheet of sheets) {
+      const at = sheet.indexOf("\n" + selector + " {\n");
+      if (at >= 0) return sheet.slice(at, sheet.indexOf("\n}", at)).match(new RegExp("\\n  " + prop + ": ([^;]+);"))![1];
+    }
+    throw Error(selector);
+  };
+  const tokens = (name: "light" | "dark") => {
+    const at = name === "light" ? css.indexOf(":root {") : css.indexOf(':root[data-theme="dark"] {');
+    return Object.fromEntries([...css.slice(at, css.indexOf("\n}", at)).matchAll(/\n  (--[\w-]+): ([^;]+);/g)].map((m) => [m[1], m[2]]));
+  };
+  type RGBA = [number, number, number, number];
+  // A colour value as the sheet writes it: a hex, rgba(), var() or an sRGB color-mix() of those.
+  const paint = (value: string, ink: Record<string, string>): RGBA => {
+    value = value.trim();
+    if (value === "transparent") return [0, 0, 0, 0];
+    let m = value.match(/^#([0-9a-f]{6})$/i);
+    if (m) return [0, 2, 4].map((i) => parseInt(m![1].slice(i, i + 2), 16)).concat(1) as RGBA;
+    m = value.match(/^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/);
+    if (m) return [+m[1], +m[2], +m[3], +m[4]];
+    m = value.match(/^var\((--[\w-]+)\)$/);
+    if (m) return paint(ink[m[1]], ink);
+    m = value.match(/^color-mix\(in srgb, (.+) (\d+)%, (.+)\)$/);
+    if (m) {
+      const [a, b, p] = [paint(m[1], ink), paint(m[3], ink), +m[2] / 100];
+      const alpha = a[3] * p + b[3] * (1 - p);
+      return [0, 1, 2].map((i) => (a[i] * a[3] * p + b[i] * b[3] * (1 - p)) / alpha).concat(alpha) as RGBA;
+    }
+    throw Error("unread colour " + value);
+  };
+  const over = (top: RGBA, under: RGBA): RGBA => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1) as RGBA;
+  const lum = (c: RGBA) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a: RGBA, b: RGBA) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  // What is drawn, its tint if it has one, and the grounds it sits on.
+  const words: [string, string | null, string[]][] = [
+    [".tok-number", null, ["--bg", "--s1"]],
+    ['.jsonValue[data-kind="number"]', null, ["--bg", "--s1"]],
+    ['.sev[data-sev="P1"]', '.sev[data-sev="P1"]', ["--bg", "--s1"]],
+    ['.sev[data-sev="P2"]', '.sev[data-sev="P2"]', ["--bg", "--s1"]],
+  ];
+  const short: string[] = [];
+  for (const theme of ["light", "dark"] as const) {
+    const ink = tokens(theme);
+    for (const [selector, tinted, grounds] of words)
+      for (const ground of grounds) {
+        const under = tinted ? over(paint(declared(tinted, "background"), ink), paint(ink[ground], ink)) : paint(ink[ground], ink);
+        const r = ratio(over(paint(declared(selector, "color"), ink), under), under);
+        if (r < 4.5) short.push(`${theme} ${selector} on ${ground} ${r.toFixed(2)}`);
+      }
+  }
+  assert.deepEqual(short, []);
+  // Negative control: the clay alone, on white, falls short.
+  assert.ok(ratio(paint("var(--u0)", tokens("light")), paint("#ffffff", tokens("light"))) < 4.5);
 });

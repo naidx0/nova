@@ -1,5 +1,5 @@
 import type { ConnectStatus, Data } from "./api";
-import { endsStream, storedText } from "./message_base";
+import { endsStream, phaseOf, storedText, type Phase } from "./message_base";
 
 type Listener = () => void;
 export type Identity = { workspace?: string; session?: string };
@@ -19,8 +19,34 @@ type Entry = {
   bytes?: number;
   archived?: boolean;
 };
-type Stream = { text: string; after?: number; finished?: boolean; author?: string };
+// A live reply: its text, where a step or another phase split it (`breaks`), and the phase each part declared, by part.
+export type Stream = { text: string; breaks?: number[]; phases?: Phase[]; ended?: boolean; after?: number; finished?: boolean; author?: string };
+
+// A text event's words joined to the live reply. A phase other than the part's own starts a part of its own; a mark with
+// no words names the part it ends, and nothing when no words came since the last boundary.
+function said(prior: Stream | undefined, event: Data) {
+  const text = prior?.text ?? "";
+  let { breaks, phases } = prior ?? {};
+  const phase = phaseOf(event.phase);
+  const mark = event.delta === "" && (phase !== undefined || event.phase === "end");
+  if (prior?.ended && event.delta && text.length > (breaks?.at(-1) ?? 0))
+    breaks = [...(breaks ?? []), text.length];
+  if (phase && (!prior?.ended || event.delta)) {
+    let at = breaks?.length ?? 0;
+    const words = text.length > (breaks?.at(-1) ?? 0);
+    if (event.delta && words && phases?.[at] && phases[at] !== phase) {
+      breaks = [...(breaks ?? []), text.length];
+      at++;
+    }
+    if (!phases?.[at] && (event.delta || words)) {
+      phases = [...(phases ?? [])];
+      phases[at] = phase;
+    }
+  }
+  return { text: text + event.delta, breaks, phases, ended: mark || (!event.delta && prior?.ended) };
+}
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
+const answerKey = (thread: string, id: string) => JSON.stringify([thread, id]);
 const threadState = ["home", "detail", "activity"];
 
 // Status and messages are read separately. An idle thread can still have the preceding reply,
@@ -69,18 +95,57 @@ export class QueryStore {
   private listeners = new Map<string, Set<Listener>>();
   private pending = new Map<string, Stream>();
   private frame = false;
+  private stepCalls = new Map<string, Set<string>>();
   private turns = new Map<string, symbol>();
   private authors = new Map<string, string>();
   private offline = false;
   private account?: string | false;
-  private session = Symbol();
+  private session = new AbortController();
+  private sessionListeners = new Set<Listener>();
+
+  private answers = new Map<string, { busy: boolean; error: string }>();
+  private answerListeners = new Set<Listener>();
+
+  // Control and Review can mount independently while the same question is still on Home.
+  answer(thread: string, id: string) {
+    const key = answerKey(thread, id), session = this.answers;
+    const publish = () => this.answerListeners.forEach((fn) => fn());
+    return {
+      getSnapshot: () => this.answers.get(key),
+      subscribe: (fn: Listener) => {
+        this.answerListeners.add(fn);
+        return () => { this.answerListeners.delete(fn); };
+      },
+      begin: () => {
+        if (session !== this.answers || session.get(key)?.busy) return;
+        const attempt = { busy: true, error: "" };
+        session.set(key, attempt);
+        publish();
+        const current = () => session === this.answers && session.get(key) === attempt;
+        return {
+          current,
+          reject: (error: string) => {
+            if (!current()) return;
+            session.set(key, { busy: false, error });
+            publish();
+          },
+        };
+      },
+    };
+  }
 
   get submissionSession() {
-    return this.session;
+    return this.session.signal;
+  }
+
+  onSessionReset(fn: Listener) {
+    this.sessionListeners.add(fn);
+    return () => { this.sessionListeners.delete(fn); };
   }
 
   cancelSubmissions() {
-    this.session = Symbol();
+    this.session.abort();
+    this.session = new AbortController();
   }
 
   get speakers() {
@@ -180,7 +245,15 @@ export class QueryStore {
       return;
     }
     const previous = entry.snapshot;
+    // A failed Home read says nothing about whether a question is still open.
+    // Keep the mounted form and its inputs until a fresh list replaces it.
+    if (method === "home" && result.error && previous?.data?.pending?.length) result.data = previous.data;
     entry.snapshot = result;
+    if (method === "home" && !result.error && this.answers.size && Array.isArray(result.data?.pending)) {
+      const open = new Set(result.data.pending.map(({ item }: Data) => answerKey(String(item.thread_id), item.id)));
+      for (const key of this.answers.keys()) if (!open.has(key)) this.answers.delete(key);
+      this.answerListeners.forEach((fn) => fn());
+    }
     if (method === "detail") {
       result.position = previous?.position ?? {};
       const id = params.thread, detail = result.data?.detail;
@@ -200,10 +273,14 @@ export class QueryStore {
     }
     entry.listeners.forEach((fn) => fn());
     if (entry.trailing) this.invalidate(entry);
+    // A new link can appear online just before it can answer. Retry only the initial
+    // project listing, once. Unsubscribing or an explicit refresh cancels the timer.
+    else if (!previous && result.error && method === "env_call" && params.command === "projects_list")
+      this.invalidate(entry, 800);
   }
 
   private invalidate(entry: Entry, delay = 0) {
-    if (entry.archived || (entry.method === "detail" && this.paused)) return;
+    if (entry.archived || (this.paused && entry.method === "detail") || (this.offline && entry.method === "home")) return;
     if (!entry.listeners.size) {
       if (entry.reading) ++entry.generation;
       return;
@@ -238,11 +315,13 @@ export class QueryStore {
       this.turns.delete(id);
       this.publish(id);
       this.authors.delete(id);
+      this.stepCalls.delete(id);
     } else {
       this.authors.clear();
       if (active) {
         this.pending.clear();
         this.turns.clear();
+        this.stepCalls.clear();
         this.streams.forEach((_, key) => this.publish(key));
       }
     }
@@ -297,6 +376,7 @@ export class QueryStore {
   finish(id: string, turn?: symbol) {
     if (turn && turn !== this.turns.get(id)) return false;
     this.turns.delete(id);
+    this.stepCalls.delete(id);
     const stream = this.pending.get(id) ?? this.streams.get(id);
     this.pending.delete(id);
     if (stream) this.publish(id, this.listeners.has(id) ? { ...stream, finished: true } : undefined);
@@ -327,16 +407,47 @@ export class QueryStore {
         const prior = this.pending.get(id) ?? this.streams.get(id);
         if (prior?.finished) this.turns.delete(id);
         const after = prior && !prior.finished ? prior.after : this.lastIdleMessage(id);
-        this.pending.set(id, { after, author: payload.author, text: (prior?.finished ? "" : prior?.text ?? "") + event.delta });
+        this.pending.set(id, { after, author: payload.author, ...said(prior?.finished ? undefined : prior, event) });
         if (schedule && !this.frame) {
           this.frame = true;
           schedule(() => this.flush());
         }
         return;
       }
+      // Like mergeSteps, keep a tool's completion with its start even if text came between them.
+      let newStep = event?.type === "step";
+      if (newStep && event.id && !this.paused) {
+        const seen = this.stepCalls.get(id) ?? new Set<string>();
+        newStep = !seen.has(event.id);
+        seen.add(event.id);
+        this.stepCalls.set(id, seen);
+      }
+      // The tool event can beat its stored row by several frames. Keep the boundary even if both
+      // text chunks arrive in the same frame. Repeated updates of one step share a boundary.
+      if (newStep || event?.type === "widget" || event?.type === "thinking") {
+        const prior = this.pending.get(id) ?? this.streams.get(id);
+        if (prior?.text && !prior.finished && prior.breaks?.at(-1) !== prior.text.length) {
+          const next = { ...prior, breaks: [...(prior.breaks ?? []), prior.text.length] };
+          if (this.pending.has(id)) this.pending.set(id, next);
+          else this.publish(id, next);
+        }
+      }
       if (endsStream(event)) {
         this.finish(id);
         return id;
+      }
+      // A resolution is authoritative even if the next Home read fails. Leave other forms mounted.
+      if (event?.type === "approval_resolved" && typeof event.id === "string") {
+        for (const entry of this.entries.values()) {
+          if (entry.method !== "home") continue;
+          const data = entry.snapshot?.data;
+          if (!data?.pending?.length) continue;
+          const pending = data.pending.filter(({ item }: Data) =>
+            String(item.thread_id) !== id || item.id !== event.id);
+          if (pending.length === data.pending.length) continue;
+          entry.snapshot = { ...entry.snapshot, data: { ...data, pending } };
+          entry.listeners.forEach((fn) => fn());
+        }
       }
       if (event?.type === "approval" || event?.type === "approval_resolved") return this.refresh(threadState, id);
       if (event?.type === "step" || event?.type === "artifact" || event?.type === "widget")
@@ -356,10 +467,22 @@ export class QueryStore {
     const changed = person !== this.account;
     if (topic === "offline" || changed) {
       // The first status describes the current session. A later switch can reuse its thread ids.
-      if (topic !== "connect://status" || this.account !== undefined || !payload.signed_in)
-        this.cancelSubmissions();
+      const reset = topic !== "connect://status" || this.account !== undefined || !payload.signed_in;
       if (topic === "offline") this.offline = true;
       this.account = person;
+      // A late read must not restore permissions from a previous session.
+      if (reset) {
+        this.cancelSubmissions();
+        this.sessionListeners.forEach(fn => fn());
+        this.answers = new Map();
+        this.answerListeners.forEach((fn) => fn());
+        for (const entry of this.entries.values()) {
+          if (entry.method !== "home") continue;
+          this.drop(entry);
+          entry.listeners.forEach((fn) => fn());
+          this.invalidate(entry);
+        }
+      }
       // Advance every detail generation, including detached reads, on either side of sign-in.
       this.forget(undefined, true);
       if (topic === "offline") return;
@@ -401,6 +524,8 @@ export class QueryStore {
     if (topic === "thread://renamed" || topic === "thread://pinned" || topic === "thread://unread")
       return this.refresh(["home", "archived_threads"], id, 100);
     if (topic === "threads://live") return this.refresh(["home", "detail"], undefined, 100);
+    // A linked computer's question came, was answered or went away: Home's approvals read again at once.
+    if (topic === "peers://device_question") this.refresh(["home"]);
     const area = areaOf(topic);
     if (area === "threads") {
       if (payload?.parent != null) this.refresh(["detail"], String(payload.parent), 100);

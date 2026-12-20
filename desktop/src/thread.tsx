@@ -1,10 +1,12 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
+import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
-import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
+import { call, readHtmlPage, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import type { Position } from "./queries";
+import type { Phase } from "./message_base";
 import { Avatar, ChevronDown, ChevronRight } from "./icons";
 import {
   ArtifactChip,
@@ -79,30 +81,25 @@ export function Approval({
     if (missing) (missing as HTMLInputElement).reportValidity();
     else go(at + 1);
   };
-  const answer = async (decision: string, answers?: Data) => {
-    await call("answer", {
-      decision,
-      id: q.id,
-      thread: String(q.thread_id),
-      answers,
-    });
-    refresh();
-  };
+  const { answer, busy, error } = useAnswer(String(q.thread_id), q.id, refresh);
   return (
     <form
       className={fields ? "approval ask enter" : "approval"}
+      onKeyDown={preventRepeat}
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy || !last || (vendor && !fields)) return;
+        if (!vendor) return void answer({ decision: "allow" });
         const f = new FormData(e.currentTarget);
-        answer(
-          vendor ? "reply" : "allow",
-          Object.fromEntries(
-            (fields || []).map((v: Data) => [
+        answer({
+          decision: "reply",
+          answers: Object.fromEntries(
+            fields.map((v: Data) => [
               v.id,
               v.type === "picks" ? f.getAll(v.id) : f.get(v.id),
             ]),
           ),
-        );
+        });
       }}
     >
       {fields ? (
@@ -116,7 +113,7 @@ export function Approval({
       {!vendor && question.once && <p>{question.once}</p>}
       {fields ? (
         fields.map((v: Data, i: number) => (
-          <fieldset key={v.id} hidden={i !== at}>
+          <fieldset key={v.id} hidden={i !== at} disabled={busy}>
             <legend>{v.label}</legend>
             {v.options ? (
               v.options.map((o: string) => (
@@ -135,25 +132,26 @@ export function Approval({
             )}
           </fieldset>
         ))
-      ) : !vendor ? (
+      ) : question.device ? null : !vendor ? (
         <pre>{JSON.stringify(q.input, null, 2)}</pre>
       ) : (
         <p>Private answers cannot be entered here.</p>
       )}
+      {error && <p role="alert">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={() => answer("deny")}>
+        <button type="button" disabled={busy} onClick={() => answer({ decision: "deny" })}>
           Decline
         </button>
         {!vendor && question.once === null && (
-          <button type="button" onClick={() => answer("always")}>Always allow</button>
+          <button type="button" disabled={busy} onClick={() => answer({ decision: "always" })}>Always allow</button>
         )}
-        {at > 0 && <button type="button" onClick={() => go(at - 1)}>Back</button>}
+        {at > 0 && <button type="button" disabled={busy} onClick={() => go(at - 1)}>Back</button>}
         {last ? (
-          <button disabled={vendor && !fields} className="primary">
+          <button disabled={busy || (vendor && !fields)} className="primary">
             {vendor ? "Send answers" : "Approve"}
           </button>
         ) : (
-          <button type="button" className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
+          <button key="next" type="button" disabled={busy} className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
         )}
       </div>
     </form>
@@ -161,6 +159,7 @@ export function Approval({
 }
 type TranscriptProps = {
   root?: string;
+  slotWaiting?: boolean;
   // The thread shown: its pasted pictures and changed pages are read from where it runs.
   thread?: string;
   // The thread's subagents, and how to stop the running ones: a turn waiting on them says so in its run.
@@ -172,10 +171,12 @@ type TranscriptProps = {
   messages: Data[];
   position?: Position;
   live: string;
+  breaks?: number[];
+  phases?: Phase[];
   working: boolean;
+  finished?: boolean;
   // When a message to this DM or channel was sent, while its run is still in flight.
   sent?: number;
-  changes: Change[];
   turns?: { id: number; files: Change[] }[];
   conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
   artifacts: TurnArtifact[];
@@ -210,8 +211,9 @@ const TurnSection = memo(function TurnSection({
   agents = [], stopAgents, stopAgent, stopTurn,
 }: TurnProps) {
   const channel = !!conversation;
-  const { rows, log, reply, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
-  const [preview, select] = useState<number>();
+  const { log, reply, replyKeys, replyRows, visuals, flow, writing } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const [expanded, expand] = useState<boolean>();
+  const [preview, select] = useState<{ id: number; path?: string; stored?: boolean; request?: number }>();
   const visual = ({ key, data }: TurnVisual) => "html" in data
     ? <Visual key={key} data={data} />
     : thread && <Preview key={key} data={data} thread={thread} open={open} />;
@@ -223,74 +225,84 @@ const TurnSection = memo(function TurnSection({
     if (thread && visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
       ("path" in data && data.path === a.path))) return [];
     const label = chipLabel(a, group);
-    const data = a.path ? { path: a.path, title: label, artifact_id: a.id } : { artifact_id: a.id, title: label, language: a.language || a.kind };
-    return [{ artifact: a, label, data }];
+    const page = a.language === "html" || a.kind === "html" || /\.html?$/i.test(a.path);
+    const saved = { artifact_id: a.id, title: label, language: page ? "html" : a.language || a.kind };
+    const data = a.path && !page ? { path: a.path, title: label, artifact_id: a.id } : saved;
+    return [{ artifact: a, label, data, saved, page }];
   });
-  const selected = launchers?.find(({ artifact }) => artifact.id === preview);
+  const selected = launchers?.find(({ artifact }) => artifact.id === preview?.id);
   const waiting = active && !conversation ? waitingOn(turn, agents) : [];
+  // A steer ends the lead's turn, but its side threads can outlive it.
+  const independent = !conversation && !waiting.length ? agents.filter(a => a.running) : [];
   const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
-  const authors = conversation ? rows.filter((m, i) =>
-    m.kind === "text" && m.role !== "user" &&
-    (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
-      (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
-  ) : [];
+  const details = (id: string) => open({ tool: "Side thread", name: id });
+  const authors = conversation ? replyRows : [];
   const bylines = reply.map((_, i) => byline(conversation, authors[i]?.author || conversation?.speaker));
+  const seconds = Math.max(0, Math.round((last.created_at - first.created_at) / 1000));
+  const steps = (from: number, to: number, current: boolean) => (
+    <Steps key={(active ? "live" : "steps") + from} rows={log.slice(from, to)} seconds={seconds}
+      root={root} active={active} writing={!current} hideThinking={channel}
+      shared={{ first: from === 0, all: log, open: expanded, set: expand }}
+      waiting={current && (waiting.length || command) ? (
+        <WaitingOn agents={waiting} command={command} details={details}
+          stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
+      ) : undefined} />
+  );
+  const lastWork = flow.findLastIndex(part => typeof part === "object" && "from" in part);
+  // The same keyed list holds streaming and stored words, even as a later command arrives.
+  const content = flow.map((part, index) => {
+    if (typeof part !== "number") return "from" in part
+      ? steps(part.from, part.to, index === lastWork && (!writing || !!waiting.length || !!command))
+      : visual(part);
+    const i = part;
+    return (
+      <Message
+        key={replyKeys[i]}
+        {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
+        user={false}
+        inline={!conversation}
+        text={reply[i]}
+        streaming={active && writing && !!live && i === reply.length - 1}
+        rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
+      />
+    );
+  });
+  if (active && !writing && lastWork < 0 && !channel) content.push(steps(0, 0, true));
+  // Files and switches sit between the work and the final answer.
+  if (edits.has(first.id) || switches) content.splice(lastWork + 1, 0,
+    <Fragment key="changes">
+      {edits.has(first.id) && (
+        <Suspense fallback={null}>
+          <Changed changes={edits.get(first.id)!} thread={thread}
+            open={(p) => open({ ...p, turn: { id: first.id, thread, folder: root } })} />
+        </Suspense>
+      )}
+      {switches && <Switches turn={turn} all={shown} />}
+    </Fragment>,
+  );
   return (
     <>
       {first.role === "user" && (
         <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
       )}
-      <Steps
-        rows={log}
-        hideThinking={!!conversation}
-        root={root}
-        active={active}
-        writing={!!reply.length}
-        waiting={waiting.length || command ? (
-          <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
-            stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
-        ) : undefined}
-        seconds={Math.max(
-          0,
-          Math.round((last.created_at - first.created_at) / 1000),
-        )}
-      />
-      {edits.has(first.id) && (
-        <Suspense fallback={null}>
-          <Changed changes={edits.get(first.id)!} open={open} thread={thread} />
-        </Suspense>
-      )}
-      {switches && <Switches turn={turn} all={shown} />}
-      {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
-          sender stack under its first byline. */}
-      {reply.flatMap((text, i) => [
-        ...visuals.filter((v) => v.at === i).map(visual),
-        <Message
-          key={i}
-          {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
-          user={false}
-          inline={!conversation}
-          text={text}
-          streaming={active && !!live && i === reply.length - 1}
-          rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
-        />,
-      ])}
-      {visuals.filter((v) => v.at >= reply.length).map(visual)}
+      {content}
       {!!launchers?.length && (
         <div className="artifactChipRow">
-          {launchers.map(({ artifact: a, label }) => {
-            const expanded = preview === a.id;
+          {launchers.map(({ artifact: a, label, page }) => {
+            const expanded = preview?.id === a.id;
+            const show = (path?: string) => void loadMarkdown().then((m) => path && thread
+              ? m.openArtifact(a, readHtmlPage(thread, path), open)
+              : m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open));
             return (
               <OutputCard className="artifactChipGroup" key={a.id} name={label}
-                file={thread ? { thread, artifact_id: a.id } : undefined} preview={() => select(a.id)}>
+                file={thread ? { thread, artifact_id: a.id } : undefined} openPage={page ? show : undefined}
+                preview={(path) => select((prev) => ({ id: a.id, path, stored: !path, request: (prev?.request ?? 0) + 1 }))}>
                 {(trigger) => <>
-                  <ArtifactChip artifact={a} label={label} onOpen={() =>
-                    void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
-                  } />
+                  <ArtifactChip artifact={a} label={label} onOpen={() => show()} />
                   {thread && (
                     <button className="artAct" title={expanded ? "Hide preview" : "Preview in chat"}
                       aria-label={(expanded ? "Hide preview of " : "Preview in chat: ") + label}
-                      aria-expanded={expanded} onClick={() => select(expanded ? undefined : a.id)}>
+                      aria-expanded={expanded} onClick={() => select(expanded ? undefined : { id: a.id })}>
                       {expanded ? <ChevronDown /> : <ChevronRight />}
                     </button>
                   )}
@@ -301,8 +313,13 @@ const TurnSection = memo(function TurnSection({
           })}
         </div>
       )}
-      {thread && selected && <Preview key={preview} data={selected.data} thread={thread} open={open} />}
+      {thread && selected && <Preview key={`${preview?.id}:${preview?.request ?? 0}`} thread={thread} open={open}
+        data={preview?.path && selected.page ? { ...selected.saved, pagePath: preview.path }
+          : preview?.stored ? selected.saved : selected.data} />}
       {switches && <Switches turn={turn} all={shown} late />}
+      {!!independent.length && (
+        <WaitingOn agents={independent} independent details={details} stop={stopAgents} stopThread={stopAgent} />
+      )}
     </>
   );
 });
@@ -313,20 +330,26 @@ export const Transcript = memo(function Transcript({
   messages,
   position,
   live,
+  breaks,
+  phases,
+  finished,
   working,
   sent,
-  changes,
   turns,
   conversation: room,
   artifacts,
   open,
   root,
+  slotWaiting,
   agents = [],
   stopAgents,
   stopAgent,
   stopTurn,
   thread,
 }: TranscriptProps) {
+  // A queued turn still has Stop, but none of its steps are running yet.
+  const waitingForSlot = working && slotWaiting && !room;
+  working = working && !waitingForSlot;
   const el = useRef<HTMLDivElement>(null);
   const restore = useRef(position?.id);
   const follow = useRef(restore.current == null);
@@ -458,9 +481,13 @@ export const Transcript = memo(function Transcript({
   }, [groups, shared, windowed, visible, rows]);
   const last = groups.at(-1);
   const channel = !!conversation;
-  const parts = useMemo(() => last && workLog(last, live, { active: working, channel }), [last, live, working, channel]);
+  const parts = useMemo(() => last && workLog(last, live, { active: working, channel, breaks, phases }),
+    [last, live, working, channel, breaks, phases]);
+  // Before the first read the stream alone is the turn: its replies stand or fold by their phase as they will once read.
+  const early = useMemo(() => !last && live ? workLog([], live, { active: working, channel, breaks, phases }) : undefined,
+    [last, live, working, channel, breaks, phases]);
   // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
-  const writing = !!parts?.reply.length;
+  const writing = channel ? !!parts?.reply.length : !!parts?.writing;
   // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
   const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
   const now = ours ? last ?? [] : [];
@@ -487,14 +514,15 @@ export const Transcript = memo(function Transcript({
         {windowed && <div ref={spacer} style={{ height }} />}
         {last && history.concat(
           <section key={last[0].id} data-turn={last[0].id}>
-            <TurnSection turn={last} {...shared} parts={parts} active={working} live={!!live}
+            <TurnSection turn={last} {...shared} parts={parts} active={working} live={!!live && !finished}
               agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
           </section>
         )}
-        {!groups.length && live && (
-          <Message {...byline(conversation, conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
+        {early?.reply.map((text, i, shown) => (
+          <Message key={early.replyKeys[i]} {...(i ? {} : byline(conversation, conversation?.speaker))} text={text}
+            user={false} inline={!conversation} streaming={working && !finished && i === shown.length - 1}
             rise={!!conversation} />
-        )}
+        ))}
         {(working || leaving) && conversation?.pilot ? (
           <PilotLive
             turn={now}
@@ -504,14 +532,11 @@ export const Transcript = memo(function Transcript({
             stop={stopTurn}
             face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
           />
+        ) : waitingForSlot ? (
+          <Working since={last?.[0]?.created_at} verb="Waiting for a free agent slot" />
         ) : working && (writing || conversation || !groups.length) && (
           <Working since={groups.at(-1)?.[0]?.created_at}
             verb={conversation ? "Working" : writing ? "Writing" : liveVerb(groups.at(-1) ?? [])} />
-        )}
-        {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
-          <Suspense fallback={null}>
-            <Changed changes={changes} open={open} thread={thread} />
-          </Suspense>
         )}
       </div>
     </div>

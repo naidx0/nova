@@ -13,7 +13,7 @@
 //! - **Resume.** Batches are numbered per run. A [`StreamReceiver`] applies them in order exactly once, buffers early
 //!   ones, and answers with a [`StreamCursor`] (`upto`, and `resend` when it saw a gap). The sender goes back to the
 //!   cursor after a resend request, a reconnect, or [`RESEND_MS`] of silence (go-back-N).
-use sequence_core::{AgentEvent, StepStatus};
+use sequence_core::{AgentEvent, StepStatus, TextPhase};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
@@ -141,7 +141,7 @@ impl Default for StreamConfig {
 /// Approximate wire size of an event.
 pub fn size(e: &AgentEvent) -> usize {
     match e {
-        AgentEvent::Text { delta } => delta.len() + 24,
+        AgentEvent::Text { delta, .. } => delta.len() + 24,
         AgentEvent::Thinking { text } => text.len() + 28,
         other => crate::json_to_vec(other).map_or(64, |v| v.len()),
     }
@@ -180,9 +180,9 @@ fn split_text(s: &str) -> Vec<String> {
 /// Make an event fit a batch: long text is split, other oversized events become a note.
 pub fn fit(e: AgentEvent) -> Vec<AgentEvent> {
     match e {
-        AgentEvent::Text { delta } if delta.len() > MAX_TEXT_PIECE => split_text(&delta)
+        AgentEvent::Text { delta, phase } if delta.len() > MAX_TEXT_PIECE => split_text(&delta)
             .into_iter()
-            .map(|delta| AgentEvent::Text { delta })
+            .map(|delta| AgentEvent::Text { delta, phase })
             .collect(),
         AgentEvent::Thinking { text } if text.len() > MAX_TEXT_PIECE => split_text(&text)
             .into_iter()
@@ -198,9 +198,23 @@ pub fn fit(e: AgentEvent) -> Vec<AgentEvent> {
     }
 }
 
-/// Fold `e` into `acc`: adjacent text and thinking join, a step update replaces the running step with the same
-/// id, a plan replaces an adjacent plan. Depends only on the last element, so folding batch by batch gives the same
-/// result as folding event by event.
+/// Whether text `e` joins text `last`: unless the two declare different phases (narration, then the answer).
+fn joins(last: Option<&AgentEvent>, e: &AgentEvent) -> bool {
+    match (last, e) {
+        (
+            Some(AgentEvent::Text { phase: a, delta: x }),
+            AgentEvent::Text { phase: b, delta: y },
+        ) => {
+            !(x.is_empty() && a.is_some() || y.is_empty() && b.is_some())
+                && TextPhase::continues(*a, *b)
+        }
+        _ => false,
+    }
+}
+
+/// Fold `e` into `acc`: adjacent text and thinking join (text of two declared phases stays two), a step update
+/// replaces the running step with the same id, a plan replaces an adjacent plan. Depends only on the last element, so
+/// folding batch by batch gives the same result as folding event by event.
 pub fn coalesce(acc: &mut Vec<AgentEvent>, e: AgentEvent) {
     enum How {
         Append,
@@ -208,8 +222,10 @@ pub fn coalesce(acc: &mut Vec<AgentEvent>, e: AgentEvent) {
         Push,
     }
     let how = match (acc.last(), &e) {
-        (Some(AgentEvent::Text { .. }), AgentEvent::Text { .. })
-        | (Some(AgentEvent::Thinking { .. }), AgentEvent::Thinking { .. }) => How::Append,
+        (Some(AgentEvent::Text { .. }), AgentEvent::Text { .. }) if joins(acc.last(), &e) => {
+            How::Append
+        }
+        (Some(AgentEvent::Thinking { .. }), AgentEvent::Thinking { .. }) => How::Append,
         (Some(AgentEvent::Plan { .. }), AgentEvent::Plan { .. }) => How::Replace,
         (
             Some(AgentEvent::Step {
@@ -229,7 +245,16 @@ pub fn coalesce(acc: &mut Vec<AgentEvent>, e: AgentEvent) {
             }
         }
         How::Append => match (acc.last_mut(), &e) {
-            (Some(AgentEvent::Text { delta: a }), AgentEvent::Text { delta: b }) => a.push_str(b),
+            (
+                Some(AgentEvent::Text {
+                    delta: a,
+                    phase: declared,
+                }),
+                AgentEvent::Text { delta: b, phase },
+            ) => {
+                a.push_str(b);
+                *declared = declared.or(*phase);
+            }
             (Some(AgentEvent::Thinking { text: a }), AgentEvent::Thinking { text: b }) => {
                 a.push_str(b)
             }
@@ -241,7 +266,11 @@ pub fn coalesce(acc: &mut Vec<AgentEvent>, e: AgentEvent) {
 /// Fold `e` into `acc` and return the net change in [`size`] across `acc`.
 fn coalesce_delta(acc: &mut Vec<AgentEvent>, e: AgentEvent) -> isize {
     let added = match (acc.last(), &e) {
-        (Some(AgentEvent::Text { .. }), AgentEvent::Text { delta }) => delta.len() as isize,
+        (Some(AgentEvent::Text { .. }), AgentEvent::Text { delta, .. })
+            if joins(acc.last(), &e) =>
+        {
+            delta.len() as isize
+        }
         (Some(AgentEvent::Thinking { .. }), AgentEvent::Thinking { text }) => text.len() as isize,
         (Some(old @ AgentEvent::Plan { .. }), AgentEvent::Plan { .. }) => {
             size(&e) as isize - size(old) as isize
@@ -780,7 +809,7 @@ impl StreamReceiver {
         self.events
             .iter()
             .filter_map(|e| match e {
-                AgentEvent::Text { delta } => Some(delta.as_str()),
+                AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                 _ => None,
             })
             .collect()
@@ -869,8 +898,9 @@ fn visible_peer_text_string(text: String) -> String {
 fn visible_peer_text(event: AgentEvent) -> AgentEvent {
     let visible = visible_peer_text_string;
     match event {
-        AgentEvent::Text { delta } => AgentEvent::Text {
+        AgentEvent::Text { delta, phase } => AgentEvent::Text {
             delta: visible(delta),
+            phase,
         },
         AgentEvent::Thinking { text } => AgentEvent::Thinking {
             text: visible(text),
@@ -888,9 +918,21 @@ mod tests {
         let mut s = Streamer::new("r", "a", StreamConfig::default());
         assert_eq!(s.next_deadline(), None);
         // The first piece goes at once (no batch before it); the next waits a window after that batch.
-        s.push(AgentEvent::Text { delta: "x".into() }, 100);
+        s.push(
+            AgentEvent::Text {
+                delta: "x".into(),
+                phase: None,
+            },
+            100,
+        );
         assert_eq!(s.next_deadline(), None);
-        s.push(AgentEvent::Text { delta: "y".into() }, 110);
+        s.push(
+            AgentEvent::Text {
+                delta: "y".into(),
+                phase: None,
+            },
+            110,
+        );
         assert_eq!(s.next_deadline(), Some(150));
         s.tick(150);
         assert_eq!(s.next_deadline(), None);
@@ -907,8 +949,30 @@ mod tests {
     use sequence_core::StepKind;
 
     fn text(s: &str) -> AgentEvent {
-        AgentEvent::Text { delta: s.into() }
+        AgentEvent::Text {
+            delta: s.into(),
+            phase: None,
+        }
     }
+    #[test]
+    fn completion_marks_survive_peer_coalescing() {
+        let mark = |phase| AgentEvent::Text {
+            delta: String::new(),
+            phase: Some(phase),
+        };
+        let pieces = [
+            text("Checking."),
+            mark(TextPhase::Commentary),
+            text("Fixed."),
+            mark(TextPhase::FinalAnswer),
+        ];
+        let mut folded = vec![];
+        for piece in &pieces {
+            coalesce(&mut folded, piece.clone());
+        }
+        assert_eq!(folded, pieces);
+    }
+
     fn step(id: &str, status: StepStatus, detail: &str) -> AgentEvent {
         AgentEvent::Step {
             place: None,
@@ -1077,7 +1141,7 @@ mod tests {
         let joined: String = parts
             .iter()
             .map(|p| match p {
-                AgentEvent::Text { delta } => delta.as_str(),
+                AgentEvent::Text { delta, .. } => delta.as_str(),
                 _ => "",
             })
             .collect();

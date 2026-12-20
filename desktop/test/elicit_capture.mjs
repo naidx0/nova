@@ -66,6 +66,7 @@ try {
   const { providers } = await call("models");
   const model = providers.find((p) => p.id === "claude").models[0].id;
   await call("project", { path: project, name: "Studio" });
+  await call("settings.save", { patch: { added: ["claude"] } });
   // The person's server, on for Claude, its tools allowed to write (the fake's `ask` has no read-only hint).
   const signal = join(world, "finish");
   const row = await call("mcp", { name: "Tracker", kind: "stdio", command: "node", args: [fake, "--capture", world] });

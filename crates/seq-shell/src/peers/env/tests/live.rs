@@ -39,7 +39,7 @@ impl Window {
         let mut out: Vec<Value> = vec![];
         for e in &evs[from..] {
             match (e, out.last_mut()) {
-                (AgentEvent::Text { delta }, Some(last)) if last["type"] == "text" => {
+                (AgentEvent::Text { delta, .. }, Some(last)) if last["type"] == "text" => {
                     let joined = format!("{}{delta}", last["delta"].as_str().unwrap_or_default());
                     last["delta"] = json!(joined);
                 }
@@ -130,6 +130,7 @@ fn thread_on(p: &Pc) -> (i64, String) {
     let s = p.store.lock().unwrap();
     let t = s.create_thread("Fix the form", "claude", None).unwrap();
     s.add_message(t, "user", "text", "fix the form").unwrap();
+    s.log_linked_conversations().unwrap();
     let uid = s.sync_uid("thread", &t.to_string()).unwrap();
     (t, uid)
 }
@@ -157,7 +158,10 @@ impl crate::Events for Rereads {
 }
 
 fn text(d: &str) -> AgentEvent {
-    AgentEvent::Text { delta: d.into() }
+    AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    }
 }
 
 fn end() -> AgentEvent {
@@ -354,7 +358,7 @@ async fn a_dropped_link_reads_as_off_and_coming_back_shows_what_was_missed_once(
     until("the turn ends here", || lw.ended(lc)).await;
     let words: Vec<String> = (lw.of(lc).into_iter())
         .filter_map(|(_, e)| match e {
-            AgentEvent::Text { delta } => Some(delta),
+            AgentEvent::Text { delta, .. } => Some(delta),
             _ => None,
         })
         .collect();
@@ -428,7 +432,7 @@ async fn a_computer_removed_from_the_circle_mid_turn_gets_no_later_piece() {
     assert!(
         !lw.of(lc)
             .iter()
-            .any(|(_, e)| matches!(e, AgentEvent::Text { delta } if delta.contains("after"))),
+            .any(|(_, e)| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("after"))),
         "{:?}",
         lw.of(lc)
     );
@@ -503,7 +507,7 @@ async fn a_computer_removed_here_mid_turn_streams_nothing_more_to_this_window() 
     };
     let said = |evs: &[AgentEvent]| {
         evs.iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("after")))
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("after")))
     };
     tx.send(text("after.")).await.unwrap();
     until(
@@ -773,7 +777,7 @@ async fn two_holds_on_one_thread_make_one_watch_and_each_word_comes_once() {
     until("the turn ends here", || lw.ended(lc)).await;
     two_passes(&here).await;
     let said = (lw.of(lc).into_iter())
-        .filter(|(_, e)| matches!(e, AgentEvent::Text { delta } if delta.contains("the form.")))
+        .filter(|(_, e)| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("the form.")))
         .count();
     assert_eq!(said, 1, "each word comes once");
 
@@ -1297,6 +1301,207 @@ impl Serve for Refuses {
     fn call(&self, _: &str, _: &Value) -> Result<Value, Refusal> {
         Err(Refusal::new("unknown_command", "Nothing here."))
     }
+}
+
+/// Read the requests at their destination before the host can accept or refuse them.
+fn requests(p: &Pc, watcher: KeyId) -> impl FnMut() -> Vec<(String, Value)> {
+    let (_, mut ch, _) = p.peers.with_quiet(|m| m.env_channel()).unwrap();
+    let mut ep = Endpoint::new();
+    move || {
+        ep.pump(&mut *ch, &Refuses, &[watcher]);
+        ep.notes()
+            .into_iter()
+            .filter_map(|n| match n {
+                Note::Watch { method, args, .. } => Some((method, args)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_watch_waits_for_the_owner_even_when_the_writer_has_a_key() {
+    let net = MemNetwork::new();
+    let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
+    circle(&[&laptop, &studio, &phone]);
+    let (t, uid) = thread_on(&studio);
+    let (_, closed) = thread_on(&studio);
+    sync(&studio, &phone);
+    for u in [&uid, &closed] {
+        let copy = copy_of(&phone, u);
+        phone
+            .store
+            .lock()
+            .unwrap()
+            .add_message(copy, "user", "text", "check it")
+            .unwrap();
+    }
+    // The phone's replies arrive before the studio's thread records.
+    sync(&phone, &laptop);
+    let copy = copy_of(&laptop, &uid);
+    let provisional_cursor = {
+        let s = laptop.store.lock().unwrap();
+        let guess = s.thread_owner(copy).unwrap().unwrap();
+        assert!(!guess.confirmed);
+        assert_eq!(guess.key, Some(phone.key.to_hex()));
+        s.message_uid(s.messages(copy, 0, 1).unwrap()[0].id)
+            .unwrap()
+            .unwrap()
+    };
+    let mut writer = requests(&phone, laptop.key);
+    let mut owner = requests(&studio, laptop.key);
+    let here = start(&laptop);
+    window_of(&here);
+    let (mut phone_calls, mut studio_calls) = (vec![], vec![]);
+    until("both shells receive watches", || {
+        phone_calls.extend(writer());
+        studio_calls.extend(owner());
+        !phone_calls.is_empty() && !studio_calls.is_empty()
+    })
+    .await;
+    let _held = here.watch_thread(copy);
+    let dropped = here.watch_thread(copy_of(&laptop, &closed));
+    two_passes(&here).await;
+    let shell = [(SHELL_WATCH.to_string(), json!({}))];
+    phone_calls.extend(writer());
+    studio_calls.extend(owner());
+    assert_eq!(
+        phone_calls, shell,
+        "the writer must not get a thread UID or cursor"
+    );
+    assert_eq!(studio_calls, shell);
+    let reads = here.reads.load(SeqCst);
+    two_passes(&here).await;
+    assert_eq!(here.reads.load(SeqCst), reads, "no polling for ownership");
+    drop(dropped);
+    // The watch starts after the newest message at confirmation, including rows in that sync.
+    let cursor = {
+        let s = studio.store.lock().unwrap();
+        let id = s.add_message(t, "user", "text", "one more").unwrap();
+        s.message_uid(id).unwrap().unwrap()
+    };
+    assert_ne!(cursor, provisional_cursor);
+    sync(&studio, &laptop);
+    two_passes(&here).await;
+    assert_eq!(
+        owner(),
+        [(
+            THREAD_WATCH.to_string(),
+            json!({"thread": uid, "after": cursor})
+        )]
+    );
+    assert!(writer().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_watch_leaves_the_old_owner_and_waits_for_the_new_key() {
+    watch_handover(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_profile_read_failure_cannot_suppress_the_owner_key_wake() {
+    watch_handover(true).await;
+}
+
+async fn watch_handover(broken_profile: bool) {
+    let net = MemNetwork::new();
+    let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
+    circle(&[&laptop, &studio, &phone]);
+    studio.store.lock().unwrap().set_auto_thread_backfill(true);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let copy = copy_of(&laptop, &uid);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let mut next = requests(&phone, laptop.key);
+    let here = start(&laptop);
+    let window = window_of(&here);
+    let _held = here.watch_thread(copy);
+    until("the phone gets its shell watch", || !next().is_empty()).await;
+    until("the studio serves the watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    live.keep_member_event(t, "run-1", "mate:ada", &text("Reading."))
+        .unwrap();
+    until("the studio's run shows", || window.text(copy) == "Reading.").await;
+
+    // As in the core handover test, the owner's next thread op names its successor.
+    let device = phone.store.lock().unwrap().mem_device().unwrap();
+    rusqlite::Connection::open(studio._dir.path().join("sequence.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+            rusqlite::params![t, device],
+        )
+        .unwrap();
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .rename_thread(t, "Handed over")
+        .unwrap();
+    sync(&studio, &laptop);
+    let owner = laptop
+        .store
+        .lock()
+        .unwrap()
+        .thread_owner(copy)
+        .unwrap()
+        .unwrap();
+    assert_eq!(owner.device, device);
+    assert!(owner.confirmed && owner.key.is_none());
+    two_passes(&here).await;
+    assert!(window.ended(copy));
+    until("the studio stops serving", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+    assert!(next().is_empty());
+    // The phone's circle binding can arrive without a single new memory operation.
+    let entries = phone
+        .peers
+        .with_quiet(|m| {
+            assert!(m.sync_bind(&device));
+            Ok(m.social.circle().unwrap().entries().to_vec())
+        })
+        .unwrap();
+    laptop
+        .peers
+        .with_quiet(|m| {
+            assert!(m.social.set_circle(&entries));
+            Ok(())
+        })
+        .unwrap();
+    if broken_profile {
+        laptop
+            .store
+            .lock()
+            .unwrap()
+            .set_kv("desktop.preferences", "{")
+            .unwrap();
+    }
+    let mut pump = crate::peers::sync::Syncer::new(
+        laptop.store.clone(),
+        Arc::new(crate::NoEvents),
+        laptop.peers.clone(),
+        Default::default(),
+    );
+    pump.step().unwrap();
+    assert_eq!(pump.stats().ops_applied, 0);
+    let owner = laptop
+        .store
+        .lock()
+        .unwrap()
+        .thread_owner(copy)
+        .unwrap()
+        .unwrap();
+    assert_eq!(owner.key, Some(phone.key.to_hex()));
+    two_passes(&here).await;
+    let calls = next();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, THREAD_WATCH);
+    assert_eq!(calls[0].1["thread"], uid);
 }
 
 /// The laptop restarts (its ids start again) and watches the studio's shell under the id the studio still feeds an old
@@ -3096,7 +3301,7 @@ impl World {
         for (i, &(at, k)) in SLOTS.iter().enumerate() {
             let mark = RUNS_ON[k].1;
             for (_, e) in self.windows[at].of(self.copies[i]) {
-                if let AgentEvent::Text { delta } = e {
+                if let AgentEvent::Text { delta, .. } = e {
                     if !delta.starts_with(mark) {
                         return Err(format!(
                             "the {}'s window on the {}'s thread shows {delta:?}",

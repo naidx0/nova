@@ -20,6 +20,8 @@ use std::sync::Arc;
 /// store on the window's thread.
 #[derive(Debug, Clone)]
 pub struct SidebarSnapshot {
+    /// Revision on the read owner, for joining this snapshot with later routing reads.
+    pub(crate) change_mark: Option<(i64, u64)>,
     /// One indexed `rooms JOIN room_summary` read (Schema v55).
     pub room_summaries: Vec<RoomSummaryRow>,
     /// `room_summary` rows indexed by legacy `thread_id` for O(1) lookup.
@@ -56,6 +58,7 @@ pub struct SidebarSnapshot {
 impl Default for SidebarSnapshot {
     fn default() -> Self {
         Self {
+            change_mark: None,
             room_summaries: Vec::new(),
             summary_by_thread: HashMap::new(),
             threads: Vec::new(),
@@ -302,6 +305,7 @@ pub(crate) fn build_sidebar_snapshot(s: &Store) -> SidebarSnapshot {
     let waiting = s.waiting(now).unwrap_or_default();
 
     SidebarSnapshot {
+        change_mark: None,
         room_summaries,
         summary_by_thread,
         threads,

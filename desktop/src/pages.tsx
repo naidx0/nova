@@ -1,9 +1,10 @@
 import { fileKind } from "./file_kind";
+import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
-import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
+import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, machineWord, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Hash,
@@ -39,10 +40,11 @@ import {
   Avatar,
   FolderOpen,
 } from "./icons";
-import { isPhoto, type Profile } from "./profile";
+import { isPhoto, isPortrait, type Profile } from "./profile";
 import {
   call,
   connect,
+  type AccountUsage,
   type ConnectAuth,
   type ConnectChallenge,
   type ConnectLink,
@@ -51,6 +53,7 @@ import {
   type ConnectStatus,
   type GitHubCode,
   type SignInMethod,
+  queries,
   reason,
   uninstall_plugin,
   type Plugin,
@@ -364,20 +367,12 @@ const QUIET = ["idle", "done", "watching", "paused"];
 const live = (j: RemoteJob) => !["completed", "blocked", "cancelled", "failed"].includes(j.state);
 
 function Decide({ thread, id, done }: { thread: string; id: string; done: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, fail] = useState("");
-  const answer = (decision: "allow" | "deny") => {
-    setBusy(true);
-    fail("");
-    rpc("answer", { thread, id, decision })
-      .then(done, (e) => fail(reason(e)))
-      .finally(() => setBusy(false));
-  };
+  const { answer, busy, error } = useAnswer(thread, id, done);
   return (
-    <span className="decide">
+    <span className="decide" onKeyDown={preventRepeat}>
       {error && <small className="red" role="alert">{error}</small>}
-      <button className="pill" disabled={busy} onClick={() => answer("deny")}>Deny</button>
-      <button className="pill primary" disabled={busy} onClick={() => answer("allow")}>Approve</button>
+      <button className="pill" disabled={busy} onClick={() => answer({ decision: "deny" })}>Deny</button>
+      <button className="pill primary" disabled={busy} onClick={() => answer({ decision: "allow" })}>Approve</button>
     </span>
   );
 }
@@ -505,7 +500,8 @@ export const usageRanges = [
   { days: 7, label: "7d", long: "the past 7 days" },
   { days: 30, label: "30d", long: "the past 30 days" },
   { days: 90, label: "90d", long: "the past 90 days" },
-];
+] as const;
+type UsageDays = (typeof usageRanges)[number]["days"];
 // Tokens, and the plan limits they run against. Cost has no tab of its own: an
 // estimate rides with the tokens wherever a model is priced, and an unpriced
 // one says so, never $0.
@@ -519,9 +515,14 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
 // What the Usage page shows for one range, from the engine's 90 rolling days.
 // Only what the engine reports: a figure it does not send stays unknown (the
 // page draws a dash), and an unpriced model is never $0.
-export function usageModel(summary: Data, days: number) {
+export function usageModel(summary: Data, days: UsageDays) {
   const buckets: Record<string, number>[] = (summary.daily_models || []).slice(-days);
   const roll: Data | undefined = days > 1 ? summary["d" + days] : undefined;
+  const period = `d${days}` as const;
+  const accounts = ((summary.accounts ?? []) as AccountUsage[])
+    .map(a => ({ account_id: a.account_id, account_label: a.account_label, provider: a.provider, ...a[period] }))
+    .filter(a => a.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || a.account_label.localeCompare(b.account_label));
   const sums = new Map<string, number>();
   for (const day of buckets)
     for (const [id, n] of Object.entries(day)) sums.set(id, (sums.get(id) || 0) + n);
@@ -566,6 +567,7 @@ export function usageModel(summary: Data, days: number) {
     usd,
     unpricedTokens: num(roll?.unpriced_tokens) || 0,
     providers,
+    accounts,
     models,
     top,
     series,
@@ -702,9 +704,12 @@ function Breakdown({ view }: { view: UsageView }) {
   const days = [...view.series].reverse();
   return (
     <>
-      <div className="line mt-6">
-        <h3 className="m-0!">Breakdown</h3>
-        <Segments name="Breakdown by" options={["Model", "Day"]} value={by} onChange={pick} />
+      <div className="line mt-6 flex-wrap">
+        <div className="flex items-baseline gap-2">
+          <h3 className="m-0!">Breakdown</h3>
+          <span className="muted">This computer</span>
+        </div>
+        <Segments name="Breakdown by" options={["Model", "Account", "Day"]} value={by} onChange={pick} />
       </div>
       <table className="breakdown">
         <thead>
@@ -712,6 +717,7 @@ function Breakdown({ view }: { view: UsageView }) {
             <th className="rank">#</th>
             <th>{by}</th>
             {by === "Day" && <th>Top model</th>}
+            {by === "Account" && <><th>Provider</th><th className="num">API estimate</th></>}
             {cost && by === "Model" && <th className="num">Cost</th>}
             <th className="num">Share</th>
             <th className="num">Tokens</th>
@@ -740,6 +746,26 @@ function Breakdown({ view }: { view: UsageView }) {
                   <td className="num">{shortCount(m.tokens)}</td>
                 </tr>
               ))
+            : by === "Account" ? view.accounts.map((a, i) => (
+                <tr key={a.account_id}>
+                  <td className="rank">{i + 1}</td>
+                  <td>
+                    <span className="modelCell" title={a.account_label}>
+                      <span className="truncate">{a.account_label}</span>
+                      <i className="bg-(--t3)" style={{ width: (100 * a.tokens) / view.accounts[0].tokens + "%" }} />
+                    </span>
+                  </td>
+                  <td className="muted">{label(a.provider)}</td>
+                  <td className={a.usd === null ? "num muted" : "num"}>
+                    {a.usd === null ? "Unpriced" : money(a.usd)}
+                    {a.usd !== null && a.unpriced_tokens > 0 && (
+                      <small className="block muted">{shortCount(a.unpriced_tokens)} tokens unpriced</small>
+                    )}
+                  </td>
+                  <td className="num muted">{percent(a.tokens / Math.max(1, view.tokens))}</td>
+                  <td className="num">{shortCount(a.tokens)}</td>
+                </tr>
+              ))
             : days.map((d, i) => {
                 const top = Object.entries(d.models).sort((a, b) => b[1] - a[1])[0];
                 return (
@@ -758,12 +784,14 @@ function Breakdown({ view }: { view: UsageView }) {
               })}
         </tbody>
       </table>
-      {!view.models.length && <p className="mt-3">No model usage in this range.</p>}
+      {by === "Account"
+        ? !view.accounts.length && <p className="mt-3">No account usage in this range.</p>
+        : !view.models.length && <p className="mt-3">No model usage in this range.</p>}
     </>
   );
 }
 
-export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh?: () => void }) {
+export function Limits({ limits, refresh = () => {}, selection }: { limits: Data[]; refresh?: () => void; selection?: ProviderSelection }) {
   const [adding, add] = useState(false);
   const models = useQuery(adding ? "models" : "");
   const account = (
@@ -773,7 +801,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
       </button>
       {adding && (models.data ? (
         <ProviderSettings providers={models.data.providers} accounts={models.data.accounts}
-          startAdding refresh={refresh} />
+          startAdding refresh={refresh} added={models.data.configured} {...selection} />
       ) : <p>{models.error || "Loading providers…"}</p>)}
     </div>
   );
@@ -880,8 +908,8 @@ export function ContinuityView({
   );
 }
 
-export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }) {
-  const [days, pick] = useState(7);
+export function Usage({ usage, refresh, selection }: { usage?: Data; refresh?: () => void; selection?: ProviderSelection }) {
+  const [days, pick] = useState<UsageDays>(7);
   const [chosen, show] = useState<UsageTab>();
   if (!usage) return null;
   const limits: Data[] = usage.limits || [];
@@ -912,18 +940,19 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
         </div>
       </div>
       {tab === "Limits" ? (
-        <Limits limits={limits} refresh={refresh} />
+        <Limits limits={limits} refresh={refresh} selection={selection} />
       ) : (
         <>
           <UsageTop view={view} />
           <UsageTotals view={view} />
-          <Breakdown key={days} view={view} />
+          <Breakdown view={view} />
         </>
       )}
     </div>
   );
 }
 type PageProps = {
+  selection?: ProviderSelection;
   home: Home;
   providers: Provider[];
   hidden?: string[];
@@ -3558,7 +3587,7 @@ export function Station(props: PageProps) {
             {page === "Skills" && skills.data && (
               <Skills {...props} items={skills.data} />
             )}
-            {page === "Usage" && <Usage usage={usage} refresh={refresh} />}
+            {page === "Usage" && <Usage usage={usage} refresh={refresh} selection={props.selection} />}
             {!compact && ["Activity", "Pilots"].includes(page) && (
               <div className="roster">
                 <div className="rosterHead">
@@ -4042,9 +4071,10 @@ export async function shrinkPhoto(file: Blob): Promise<string> {
 }
 // A profile as it is saved: a field left empty is left out, so Remove photo and a cleared name both drop their key,
 // and a photo is kept only if it is one.
-export const savedProfile = ({ name, photo }: Profile): Profile => ({
+export const savedProfile = ({ name, photo, portrait }: Profile): Profile => ({
   ...(name && { name }),
   ...(isPhoto(photo) && { photo }),
+  ...(isPortrait(portrait) && { portrait }),
 });
 type LiveProfile = { current: { profile: Profile; save: (profile: Profile) => void } };
 // Shrinking takes a moment: the photo joins the profile as it is once the photo is ready, so a name saved meanwhile
@@ -4053,9 +4083,10 @@ export async function choosePhoto(file: Blob, live: LiveProfile) {
   const photo = await shrinkPhoto(file);
   live.current.save(savedProfile({ ...live.current.profile, photo }));
 }
-// Settings > General > Profile: the photo and display name the rail and the profile menu show, on this computer only.
+// Settings > General > Profile: the photo and display name the rail and the profile menu show.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
-  const [name, rename] = useState(profile.name || "");
+  const usesInitial = profile.name && !isPortrait(profile.portrait);
+  const [draft, rename] = useState<string>();
   const [problem, warn] = useState("");
   const pick = useRef<HTMLInputElement>(null);
   const live = useRef({ profile, save });
@@ -4063,8 +4094,9 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
     live.current = { profile, save };
   });
   function commit() {
-    const clean = profileName(name);
-    rename(clean);
+    if (draft === undefined) return;
+    const clean = profileName(draft);
+    rename(undefined);
     if (clean !== (profile.name || "")) save(savedProfile({ ...profile, name: clean }));
   }
   return (
@@ -4099,12 +4131,23 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
           )}
         </span>
       </Row>
+      <Row
+        title="Pixel portrait"
+        note={profile.photo ? "Your photo takes priority" : usesInitial ? "Choose a color to replace your initial" : undefined}
+      >
+        <Segments
+          name="Pixel portrait"
+          options={["Purple", "Black"]}
+          value={usesInitial ? "" : profile.portrait === "black" ? "Black" : "Purple"}
+          onChange={(color) => save(savedProfile({ ...profile, portrait: color === "Black" ? "black" : "purple" }))}
+        />
+      </Row>
       <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">
         <input
           className="profileName"
           aria-label="Display name"
           placeholder="Your name"
-          value={name}
+          value={draft ?? profile.name ?? ""}
           maxLength={NAME_MAX}
           spellCheck={false}
           onChange={(e) => rename(e.target.value)}
@@ -4148,6 +4191,8 @@ export function ProviderSetup({
   connect: () => void;
 }) {
   const canSignIn = !!provider.login?.length;
+  const program = provider.bin?.find(bin => !/[\\/]/.test(bin));
+  const preview = provider.models.slice(0, 3).map(m => m.label || m.name);
   const signedIn = probe?.auth?.status === "authenticated";
   const who = probe?.auth?.email || probe?.auth?.label;
   const status = !probe
@@ -4157,7 +4202,7 @@ export function ProviderSetup({
       : [
           "Installed",
           probe.version,
-          signedIn && (who ? "signed in as " + who : "signed in"),
+          signedIn && (who ? "CLI signed in as " + who : "CLI signed in"),
         ].filter(Boolean).join(", ");
   return (
     <>
@@ -4167,6 +4212,16 @@ export function ProviderSetup({
           <b>{provider.name}</b>
         </span>
       </div>
+      <p className="accountMeta">
+        {provider.plan && provider.plan !== provider.name && <span>Provider plan: {provider.plan}</span>}
+        {program && <span>CLI: <code>{program}</code></span>}
+      </p>
+      <p className="py-3">
+        {preview.length
+          ? (provider.source === "cli" ? "Reported models: " : "Built-in models: ") + preview.join(", ") +
+            (provider.models.length > preview.length ? " and " + (provider.models.length - preview.length) + " more" : "")
+          : "Nova checks for models after you connect."}
+      </p>
       <label className="line">
         Account name
         <input
@@ -4210,51 +4265,31 @@ export function providerState(accounts: Data[]) {
   return accounts.length ? "attention" : "none";
 }
 
-/** Which provider pressing a card leaves open: the card pressed, or none when it was already the open one. */
 export const toggleProvider = (open: string, id: string) => (open === id ? "" : id);
 
-/** The Providers grid in order: every card, two to a row, with the open provider's detail right after its card's row,
- * where `grid-column: 1 / -1` spans it across both columns. */
-export function providerGrid(ids: string[], open: string): (string | { panel: string })[] {
-  const at = ids.indexOf(open);
-  if (at < 0) return ids;
-  const end = Math.min(ids.length, at - (at % 2) + 2);
-  return [...ids.slice(0, end), { panel: open }, ...ids.slice(end)];
-}
-
-// One provider in the Settings > Providers grid: whether it can run now, its default account and plan, its default
-// model, and its CLI's version. Pressing it opens its detail under its row.
 export function ProviderCard({
   id,
   name,
-  provider,
   accounts,
   hidden,
   open,
   toggle,
   cli,
-  defaults,
+  ref,
 }: {
   id: string;
   name: string;
-  provider?: Provider;
   accounts: Data[];
   hidden: boolean;
   open: boolean;
   toggle: () => void;
   cli?: CliUpdate;
-  defaults?: Defaults;
+  ref?: React.Ref<HTMLButtonElement>;
 }) {
   const state = providerState(accounts);
-  const lead = accounts.find((a) => a.is_default) || accounts[0];
-  const title = lead && (lead.name || lead.identity || name);
-  const models = provider?.models || [];
-  const pick = defaults?.default?.provider === id ? defaults.default : undefined;
-  const current = pick ? modelOf(provider, pick.model) : undefined;
-  const levels = current?.efforts || [];
-  const level = pick?.effort && levels.includes(pick.effort) ? pick.effort : current?.recommended || levels[0];
   return (
     <button
+      ref={ref}
       type="button"
       className="providerCard"
       aria-expanded={open}
@@ -4262,47 +4297,20 @@ export function ProviderCard({
       data-provider={id}
       onClick={toggle}
     >
-      <span className="providerCardHead pr-12">
-        <ProviderLogo id={id} className="size-5" />
-        <b className="truncate">{name}</b>
-        <i
-          className="providerDot"
-          data-state={state}
-          title={state === "ready" ? "Signed in" : state === "attention" ? "Needs sign-in" : "No account"}
-        />
+      <ProviderLogo id={id} className="size-5" />
+      <b className="truncate">{name}</b>
+      <span className="providerStatus">
+        {hidden && <span>Hidden</span>}
+        {cli?.available && <span>Update available</span>}
+        {accounts.length > 1 && <span>{accounts.length + " accounts"}</span>}
+        <i className="providerDot" data-state={state} />
+        <span>{state === "ready" ? "Signed in" : state === "attention" ? "Needs sign-in" : "No account"}</span>
       </span>
-      <span className="providerCardBody">
-        <span className="accountMeta">
-          <span className="truncate">{title || "No account"}</span>
-          {lead?.plan && <Badge>{lead.plan}</Badge>}
-        </span>
-        <small>
-          {lead?.identity && lead.identity !== title && <span className="truncate">{lead.identity}</span>}
-          {accounts.length > 1 && <span>{accounts.length + " accounts"}</span>}
-          {hidden && <span>Hidden</span>}
-        </small>
-        <small>
-          {pick ? (
-            <>
-              <span className="modelName truncate">{modelLabel(current) || pick.model}</span>
-              {level && <span>{effortName(levels, level)}</span>}
-            </>
-          ) : (
-            <span>{models.length === 1 ? "1 model" : models.length ? models.length + " models" : "No models"}</span>
-          )}
-        </small>
-      </span>
-      <span className="providerCardFoot">
-        {cli && <span>{cli.version ? "Version " + cli.version : "Version unknown"}</span>}
-        {cli?.available && <Badge>Update available</Badge>}
-        <ChevronDown className="providerChevron" />
-      </span>
+      <ChevronDown className="providerChevron" />
     </button>
   );
 }
 
-// The open provider's detail, across the grid under its card's row: its CLI, its accounts on this computer (which one new
-// chats run on, each one's plan, and what can be done with it) and its models (which the picker lists, and the default).
 function ProviderDetail({
   id,
   provider,
@@ -4320,7 +4328,13 @@ function ProviderDetail({
   autoUpdate,
   defaults,
   setDefault,
+  accessDefaults,
+  discovery,
+  retry,
 }: {
+  accessDefaults?: ProviderAccess;
+  discovery?: string;
+  retry: () => void;
   id: string;
   provider?: Provider;
   accounts: Data[];
@@ -4345,6 +4359,10 @@ function ProviderDetail({
   const name = provider?.name || label(id);
   const models = provider?.models || [];
   const list = providerModels(models);
+  const access = useQuery<Modes | null>(accessDefaults && provider ? "access" : "", {
+    provider: id, model: models[0]?.id || "",
+  });
+  const mode = currentMode(access.data, accessDefaults?.modes || {}, undefined, provider?.id);
   const shown = !hidden?.includes(id);
   const flip = (key: string) =>
     hide?.(hidden?.includes(key) ? hidden.filter((h) => h !== key) : [...(hidden || []), key]);
@@ -4353,21 +4371,16 @@ function ProviderDetail({
   return (
     <section className="providerPanel" id="provider-panel" data-provider={id} aria-label={name}>
       <div className="line">
-        <span>
-          <ProviderLogo id={id} className="size-5" />
-          <h2>{name}</h2>
-        </span>
-        <span>
-          {hide && !!models.length && (
-            <>
-              <span className="muted">In the model picker</span>
-              <Toggle name={"Show " + name + " in the model picker"} checked={shown} change={() => flip(id)} />
-            </>
-          )}
-          <button type="button" className="sq ghost" title="Close" aria-label={"Close " + name} onClick={close}>
-            <X />
-          </button>
-        </span>
+        {!models.length && <h3>Provider settings</h3>}
+        {hide && !!models.length && (
+          <span>
+            <span className="muted">In the model picker</span>
+            <Toggle name={"Show " + name + " in the model picker"} checked={shown} change={() => flip(id)} />
+          </span>
+        )}
+        <button type="button" className="sq ghost" title="Close" aria-label={"Close " + name} onClick={close}>
+          <X />
+        </button>
       </div>
       {cli && (
         <section className="group">
@@ -4580,6 +4593,22 @@ function ProviderDetail({
           );
         })}
       </section>
+      {discovery && <p role="status" className="py-3">{discovery}</p>}
+      {provider && !models.length && discovery !== "Checking models…" && (
+        <Row title="No models reported" note={"Check the " + name + " sign-in on this computer, then try again."}>
+          <button className="sq row" disabled={!!busy} onClick={retry}>Retry discovery</button>
+        </Row>
+      )}
+      {mode && accessDefaults && access.data && (
+        <section className="group">
+          <Row title="Access for new threads" note={mode.detail}>
+            <SelectPill label={name + " access for new threads"} value={mode.id}
+              options={access.data.modes.map(m => ({ value: m.id, label: m.label }))}
+              onChange={value => accessDefaults.set(id, value)} />
+          </Row>
+        </section>
+      )}
+      {access.error && <p role="status">{access.error}</p>}
       {!!models.length && (
         <>
           <div className="line">
@@ -4591,7 +4620,6 @@ function ProviderDetail({
           <section className="group">
             <Row
               title="Default for new chats"
-              note={pick ? undefined : "New chats start on another provider."}
             >
               {pick ? (
                 <ModelEffort
@@ -4652,19 +4680,18 @@ export function CliUpdateRows({
   auto?: (on: boolean) => void;
 }) {
   const updating = busy === "Updating " + name;
+  const status = cli.available
+    ? "Version " + cli.latest + " is available."
+    : !cli.latest
+      ? "Checked for a new version at launch and every 6 hours."
+      : cli.version
+        ? "Up to date."
+        : "Latest is " + cli.latest + ".";
   return (
     <>
       <Row
         title={cli.version ? "Version " + cli.version : "Version unknown"}
-        note={
-          cli.available
-            ? "Version " + cli.latest + " is available."
-            : !cli.latest
-              ? "Checked for a new version at launch and every 6 hours."
-              : cli.version
-                ? "Up to date."
-                : "Latest is " + cli.latest + "."
-        }
+        note={cli.update_note ? status + " " + cli.update_note : status}
       >
         {cli.can_update && (
           <button className={cli.available ? "sq row solid" : "sq row"} disabled={!!busy} onClick={update}>
@@ -4672,7 +4699,7 @@ export function CliUpdateRows({
           </button>
         )}
       </Row>
-      {auto && (
+      {auto && cli.can_update && (
         <Row title="Update automatically" note={"Installs a new version of " + name + " once no chat is using it."}>
           <Toggle name={"Update " + name + " automatically"} checked={cli.auto} change={() => auto(!cli.auto)} />
         </Row>
@@ -4681,7 +4708,20 @@ export function CliUpdateRows({
   );
 }
 
+type ProviderAccess = {
+  modes: Record<string, string>;
+  set: (provider: string, mode: string) => void;
+};
+
+type ProviderSelection = {
+  added: string[];
+  include?: (id: string) => void;
+  hidden?: string[];
+};
+
 export function ProviderSettings({
+  added,
+  include,
   startAdding = false,
   startOpen = "",
   providers,
@@ -4690,19 +4730,20 @@ export function ProviderSettings({
   hidden = [],
   hide,
   defaults,
-}: {
+  accessDefaults,
+}: ProviderSelection & {
+  accessDefaults?: ProviderAccess;
   providers: Provider[];
   accounts: Data[];
   startAdding?: boolean;
   startOpen?: string;
   refresh: () => void;
-  hidden?: string[];
   hide?: (hidden: string[]) => void;
   defaults?: Defaults;
 }) {
   const [adding, add] = useState(startAdding);
   const [selected, pick] = useState("");
-  // The provider whose detail is open under its card; none at first, so every card reads at a glance.
+  const disclosure = useRef<HTMLButtonElement>(null);
   const [opened, openProvider] = useState(startOpen);
   const [probe, checked] = useState<Data>();
   const [progress, update] = useState<Data>();
@@ -4710,21 +4751,25 @@ export function ProviderSettings({
   const [notice, show] = useState("");
   const [error, fail] = useState("");
   const [name, rename] = useState("");
-  const login = useRef("");
+  const login = useRef<{ request: string; id: string; adding: boolean } | undefined>(undefined);
   // The name the person gave the account being added, applied once it is connected.
   const naming = useRef("");
   naming.current = name.trim();
   const active = providers.find((p) => p.id === selected);
   const canSignIn = !!active?.login?.length;
+  const unfinished = useQuery<DesktopRpc["accounts_unfinished"][1]>(adding && !active ? "accounts_unfinished" : "");
   const saved = accounts.flatMap((group) => group.accounts);
-  const accountCount = saved.filter((a) => a.sign_in === "signed_in" && a.connected_as === "cli_sign_in").length;
+  const removed = (id: string) => hidden.includes(removedProvider(id));
+  const cards = [...new Set([...providers.map(p => p.id), ...accounts.map(g => g.provider as string)])];
+  const listed = cards.filter(id => added.includes(id) && !removed(id));
+  const accountCount = saved.filter(a => listed.includes(a.provider) && a.sign_in === "signed_in" && a.connected_as === "cli_sign_in").length;
   const clear = () => {
     add(false);
     pick("");
     rename("");
     update(undefined);
     checked(undefined);
-    login.current = "";
+    login.current = undefined;
     fail("");
   };
   async function run(label: string, action: () => Promise<void>) {
@@ -4739,6 +4784,18 @@ export function ProviderSettings({
       working("");
     }
   }
+  const [discovery, report] = useState<Record<string, string>>({});
+  async function discover(id: string) {
+    const status = (message: string) => report(prev => ({ ...prev, [id]: message }));
+    status("Checking models…");
+    try {
+      await rpc("models_refresh", { force: true, providers: [id] });
+      status("");
+      refresh();
+    } catch (err) {
+      status("Could not refresh models. " + reason(err));
+    }
+  }
   async function connected(account_id?: string) {
     const label = naming.current;
     if (account_id && label) {
@@ -4748,9 +4805,11 @@ export function ProviderSettings({
         fail(reason(err));
       }
     }
+    include?.(selected);
     clear();
     show("Account connected");
     refresh();
+    if (active) void discover(active.id);
   }
   useEffect(
     () =>
@@ -4758,29 +4817,37 @@ export function ProviderSettings({
         if (
           topic !== "accounts://connect" ||
           !login.current ||
-          payload.id !== login.current
+          payload.id !== login.current.id ||
+          payload.request !== login.current.request
         )
           return;
         const step = payload.progress;
-        if (step.step === "connected") void connected(step.account_id);
-        else if (step.step === "failed") {
+        if (step.step === "connected") {
+          const { request, adding } = login.current;
+          login.current = undefined;
+          void run("Connecting", async () => {
+            if (adding) await rpc("accounts_confirm_login", { account_id: step.account_id, request });
+            await connected(step.account_id);
+          });
+        } else if (step.step === "failed") {
           fail(step.reason || "Sign-in failed.");
-          login.current = "";
+          login.current = undefined;
           update(undefined);
         } else update(step);
       }),
-    [refresh],
+    [refresh, selected, include],
   );
   function connect(provider: string, account_id?: string, own = false) {
     pick(provider);
     openProvider(provider);
     add(true);
-    login.current = account_id || provider;
+    const request = crypto.randomUUID();
+    login.current = { request, id: account_id || provider, adding: !account_id };
     run("Starting sign-in", async () => {
       update(undefined);
-      if (account_id) await rpc("accounts_sign_in_again", { account_id });
-      else if (own) await rpc("accounts_connect_own", { provider });
-      else await rpc("accounts_connect", { provider });
+      if (account_id) await rpc("accounts_sign_in_again", { account_id, request });
+      else if (own) await rpc("accounts_connect_own", { provider, request });
+      else await rpc("accounts_connect", { provider, request });
     });
   }
   function check(kind: string) {
@@ -4811,13 +4878,8 @@ export function ProviderSettings({
       recheck((n) => n + 1);
     });
   }
-  // Every provider the model picker can list, and any other that holds an account.
-  const cards = [
-    ...providers.filter((p) => p.models.length || saved.some((a) => a.provider === p.id)).map((p) => p.id),
-    ...accounts.map((g) => g.provider as string).filter((id) => !providers.some((p) => p.id === id)),
-  ];
-  const removed = (id: string) => hidden.includes(removedProvider(id));
-  const listed = cards.filter((id) => !removed(id));
+  // A previous sign-in can be chosen without duplicating its account or probing the CLI again.
+  const retained = cards.filter(id => removed(id) || (!added.includes(id) && saved.some(a => a.provider === id)));
   const open = listed.includes(opened) ? opened : "";
   const accountsOf = (id: string): Data[] => accounts.find((g) => g.provider === id)?.accounts || [];
   const nameOf = (id: string) => providers.find((p) => p.id === id)?.name || label(id);
@@ -4840,21 +4902,23 @@ export function ProviderSettings({
         <b className="grow">{accountCount} signed in</b>
         <button
           className="sq row"
-          disabled={!!busy || adding}
+          disabled={!!busy || adding || !listed.length || listed.some(id => discovery[id] === "Checking models…")}
           onClick={() =>
             run("Refreshing", async () => {
-              const result = await rpc("models_refresh", { force: true });
+              const result = await rpc("models_refresh", { force: true, providers: listed });
               refresh();
-              const live = result.providers.filter(
-                (p) => p.source === "cli",
-              );
+              report({});
+              const available = result.providers.filter(p => listed.includes(p.id) && p.models.length);
+              const live = available.filter(p => p.source === "cli");
               show(
                 live.length
                   ? live.reduce((n, p) => n + p.models.length, 0) +
                       " models from " +
                       live.length +
                       (live.length === 1 ? " CLI" : " CLIs")
-                  : "No CLI models reported. Showing built-in models.",
+                  : available.length
+                    ? "No CLI models reported. Showing built-in models."
+                    : "No models reported by the connected providers.",
               );
             })
           }
@@ -4897,22 +4961,43 @@ export function ProviderSettings({
                   Close
                 </button>
               </div>
-              {cards.filter(removed).map((id) => (
+              {!!unfinished.data?.length && (
+                <>
+                  <b>Unfinished sign-ins</b>
+                  {unfinished.data.map(({ id, provider, name }) => (
+                    <button className="wide py-3!" key={id} disabled={!!busy}
+                      aria-label={"Recover " + nameOf(provider) + " " + name}
+                      onClick={() => run("Recovering account", async () => {
+                        await rpc("accounts_recover", { account_id: id });
+                        include?.(provider);
+                        clear();
+                        openProvider(provider);
+                        refresh();
+                      })}>
+                      <ProviderLogo id={provider} />
+                      {nameOf(provider)} <span className="truncate">{name}</span>
+                      <span className="ml-auto">Recover</span>
+                    </button>
+                  ))}
+                </>
+              )}
+              {retained.map((id) => (
                 <button
                   className="wide py-3!"
                   key={id}
-                  aria-label={"Restore " + nameOf(id)}
+                  aria-label={(removed(id) ? "Restore " : "Add ") + nameOf(id)}
                   onClick={() => {
-                    hide?.(hidden.filter((key) => key !== removedProvider(id)));
+                    if (include) include(id);
+                    else hide?.(hidden.filter((key) => key !== removedProvider(id)));
                     clear();
                   }}
                 >
                   <ProviderLogo id={id} />
                   {nameOf(id)}
-                  <span className="ml-auto">Restore</span>
+                  <span className="ml-auto">{removed(id) ? "Restore" : "Add"}</span>
                 </button>
               ))}
-              {providers.filter((p) => !removed(p.id) || !cards.includes(p.id)).map((p) => (
+              {providers.filter((p) => !retained.includes(p.id)).map((p) => (
                 <button
                   className="wide py-3!"
                   key={p.id}
@@ -5044,24 +5129,23 @@ export function ProviderSettings({
       ) : !listed.length ? (
         <p>No providers yet. Add one to start.</p>
       ) : (
-        <div className="providerGrid">
-          {providerGrid(listed, open).map((item) =>
-            typeof item === "string" ? (
-              <div className="relative flex min-w-0" key={item}>
+        <div className="group providerList">
+          {listed.map((item) => (
+            <Fragment key={item}>
+              <div className="line">
                 <ProviderCard
+                  ref={item === open ? disclosure : undefined}
                   id={item}
                   name={nameOf(item)}
-                  provider={providers.find((p) => p.id === item)}
                   accounts={accountsOf(item)}
                   hidden={hidden.includes(item)}
                   open={item === open}
                   toggle={() => openProvider(toggleProvider(open, item))}
                   cli={clis.data?.find((c) => c.name === item)}
-                  defaults={defaults}
                 />
                 {hide && (
                   <button
-                    className="absolute right-2 top-3 text-(--quiet)"
+                    className="text-(--quiet)"
                     aria-label={"Hide " + nameOf(item) + " from list"}
                     title="Hide from Providers and model pickers. Keep accounts and restore with Add provider."
                     disabled={!!busy}
@@ -5074,36 +5158,42 @@ export function ProviderSettings({
                   </button>
                 )}
               </div>
-            ) : (
-              <ProviderDetail
-                key={"panel:" + open}
-                id={open}
-                provider={providers.find((p) => p.id === open)}
-                accounts={accountsOf(open)}
-                hidden={hidden}
-                hide={hide}
-                close={() => openProvider("")}
-                busy={busy}
-                run={run}
-                signIn={(account_id) => connect(open, account_id)}
-                addAccount={() => {
-                  show("");
-                  check(open);
-                }}
-                refresh={refresh}
-                cli={clis.data?.find((c) => c.name === open)}
-                updateCli={(title) => updateCli(open, title)}
-                autoUpdate={(on) =>
-                  run("Saving", async () => {
-                    await rpc("cli_auto_update", { name: open, on });
-                    recheck((n) => n + 1);
-                  })
-                }
-                defaults={defaults}
-                setDefault={(model, effort) => setDefault(open, model, effort)}
-              />
-            ),
-          )}
+              {open === item && (
+                <ProviderDetail
+                  id={open}
+                  accessDefaults={accessDefaults}
+                  discovery={discovery[open]}
+                  retry={() => void discover(open)}
+                  provider={providers.find((p) => p.id === open)}
+                  accounts={accountsOf(open)}
+                  hidden={hidden}
+                  hide={hide}
+                  close={() => {
+                    disclosure.current?.focus();
+                    openProvider("");
+                  }}
+                  busy={busy}
+                  run={run}
+                  signIn={(account_id) => connect(open, account_id)}
+                  addAccount={() => {
+                    show("");
+                    check(open);
+                  }}
+                  refresh={refresh}
+                  cli={clis.data?.find((c) => c.name === open)}
+                  updateCli={(title) => updateCli(open, title)}
+                  autoUpdate={(on) =>
+                    run("Saving", async () => {
+                      await rpc("cli_auto_update", { name: open, on });
+                      recheck((n) => n + 1);
+                    })
+                  }
+                  defaults={defaults}
+                  setDefault={(model, effort) => setDefault(open, model, effort)}
+                />
+              )}
+            </Fragment>
+          ))}
         </div>
       )}
     </>
@@ -5118,17 +5208,20 @@ export function Settings({
   model,
   provider,
   providers,
+  selection,
   accounts,
   defaults,
   refresh,
   home,
   machines,
+  runSetup,
   importProjects,
   historyFailure,
   undoImport,
   start = "Appearance",
 }: {
   prefs: Prefs;
+  selection: ProviderSelection;
   save: SetPref;
   close: () => void;
   thread?: string;
@@ -5140,13 +5233,16 @@ export function Settings({
   refresh: () => void;
   home: Home;
   machines: Data[];
+  runSetup?: () => void;
   importProjects?: () => void;
   historyFailure?: string;
   undoImport?: (batch: string) => void;
   // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
 }) {
-  const [tab, set] = useState(start);
+  const [destination, set] = useState(start);
+  const joining = destination === "Connect computer";
+  const tab = joining ? "Computers & Mesh" : destination === "Add provider" ? "Providers" : destination;
   const batches = useQuery<DesktopRpc["history.batches"][1]>(tab === "General" && undoImport ? "history.batches" : "");
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
@@ -5224,6 +5320,9 @@ export function Settings({
                     {home.projects.length === 1 ? "project" : "projects"}
                   </code>
                 </Row>
+                {importProjects && <Row title="Nova setup" note={runSetup ? "Review providers and permissions" : "Import in progress"}>
+                  <button className="sq row" disabled={!runSetup} onClick={runSetup}>Run setup again</button>
+                </Row>}
                 {importProjects && <Row title="Project history" note={historyFailure || "Bring in conversations from Claude Code and Codex"}>
                   <button className="sq row" onClick={importProjects}>Import projects</button>
                 </Row>}
@@ -5324,7 +5423,7 @@ export function Settings({
                     onChange={async (mode) => {
                       busy(true);
                       try {
-                        if (modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
+                        if (!thread && modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
                         if (thread) await call("mode", { thread, model, provider, mode });
                         choose(mode);
                       } finally {
@@ -5370,24 +5469,21 @@ export function Settings({
           )}
           {tab === "Providers" && (
             <ProviderSettings
+              startAdding={destination === "Add provider"}
               providers={providers}
               accounts={accounts}
               refresh={refresh}
-              hidden={prefs.hidden}
+              {...selection}
+              accessDefaults={{ modes: prefs.modes, set: (id, mode) => save({ modes: { ...prefs.modes, [id]: mode } }) }}
               hide={(hidden) => save({ hidden })}
               defaults={defaults}
             />
           )}
           {/* Failover is between providers, so it is set where they are. */}
           {tab === "Providers" && (
-            <ContinuityView prefs={prefs} providers={providers.map((p) => p.id)} save={save} />
+            <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
-          {tab === "Computers & Mesh" && (
-            <>
-              <Pairing />
-              <ConnectPanel machines={machines} />
-            </>
-          )}
+          {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} joining={joining} />}
           {tab === "Pilots" && (
             <>
               <h3>Workspace Pilots</h3>
@@ -5509,7 +5605,7 @@ export function PairingView({ pair, waiting, confirm, code, offer, joining, busy
   return (
     <>
       <div className="line">
-        <h3>Computers</h3>
+        <p>Link a computer with a one-time code, no account needed.</p>
         <button className="pill" disabled={busy} onClick={on.make}>
           <Plus />
           Link computer
@@ -5620,14 +5716,15 @@ export function Pairing() {
 export function Headless() {
   return <details className="connectHeadless">
     <summary>Headless server</summary>
-    <p>Run this on a VPS to link it to your account.</p>
+    <p>Set <code>SEQUENCE_ID_URL</code> to your account server. Run this on the host and keep it running.</p>
     <CopyValue value="seq-bridge connect" name="command" />
+    <p>By default the host offers all supported CLIs it detects. To limit this session, list the provider IDs you want.</p>
+    <CopyValue value="seq-bridge connect --providers codex,claude" name="limited command" />
   </details>;
 }
 
-type Device = Extract<ConnectChallenge, { provider: "github" }>;
 // One click copies the code and opens GitHub's page for it, where the person pastes it.
-export function DeviceCode({ challenge }: { challenge: Device }) {
+export function DeviceCode({ challenge }: { challenge: Code }) {
   return <>
     <p>Paste this code on GitHub. Nova will check automatically.</p>
     <div className="connectActions">
@@ -5691,8 +5788,17 @@ export function ConnectFirst({ busy, connect, fail, error }: {
   busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
 }) {
   return <>
-    <div className="connectFirst" role="group" aria-label="Connect to it">
-      <p className="connectAsk">Already set up Nova Connect on another computer?</p>
+    {ConnectElsewhere({ busy, connect, fail, error })}
+    <FirstComputer />
+  </>;
+}
+
+// A fresh install has no discovery worker. Use the link from the computer that already runs Connect.
+export function ConnectElsewhere({ busy, connect, fail, error, chosen = false }: {
+  busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string; chosen?: boolean;
+}) {
+  return <div className="connectFirst" role="group" aria-label="Connect to it">
+      <p className="connectAsk">{chosen ? "Paste the link from Add a device" : "Already set up Nova Connect on another computer?"}</p>
       <p>On that computer, open Settings / Computers &amp; Mesh, click Add a device, then Copy link. Paste the link
         here, or enter your Nova Connect address.</p>
       <form className="connectActions" onSubmit={(e) => {
@@ -5713,29 +5819,80 @@ export function ConnectFirst({ busy, connect, fail, error }: {
       {error && <span className="red" role="status">{error}</span>}
       <p>Your address looks like <code>{CONNECT_SHAPE}</code> and the subdomain alone is enough. Or skip typing: in
         Cloudflare, open Workers &amp; Pages, then nova-connect, click Visit, then Open in Nova.</p>
-    </div>
-    <div className="connectFirst" role="group" aria-label="First computer">
-      <p className="connectAsk">First computer?</p>
+    </div>;
+}
+
+// The first computer deploys Nova Connect once, on the person's own Cloudflare account. `chosen` when the person said
+// so (TwoDoors): the question is already answered.
+export function FirstComputer({ chosen = false }: { chosen?: boolean }) {
+  const [error, fail] = useState("");
+  const attempt = useRef(0);
+  async function setup() {
+    const id = ++attempt.current;
+    fail("");
+    try {
+      await window.nova.openExternal(DEPLOY_CONNECT);
+    } catch (e) {
+      if (id === attempt.current) fail(reason(e));
+    }
+  }
+  return <div className="connectFirst" role="group" aria-label="First computer">
+      {!chosen && <p className="connectAsk">First computer?</p>}
       <p>Nova Connect runs on your own free Cloudflare account. Set it up once, then connect each computer to it.</p>
       <div className="connectActions">
-        <button type="button" className="sq" onClick={() => window.nova.openExternal(DEPLOY_CONNECT).catch((e) => fail(reason(e)))}>
+        <button type="button" className="sq" onClick={setup}>
           Set up Nova Connect
         </button>
       </div>
+      {error && <span className="red" role="status">{error}</span>}
       <p>When Cloudflare finishes, click Visit (top right), then click Open in Nova. If Cloudflare says the name already
         exists, it is already set up: do not rename it. Connect to it above.</p>
+    </div>;
+}
+
+// Only a direct request to connect an existing workspace starts on the link form.
+export function TwoDoors({ busy, connect, fail, error, joining }: {
+  joining?: boolean;
+  busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
+}) {
+  const [door, choose] = useState<"first" | "other" | undefined>(joining ? "other" : undefined);
+  return <>
+    <div className="connectChoices" role="group" aria-label="Which computer is this">
+      <button type="button" className="sq" aria-pressed={door === "first"} onClick={() => choose("first")}>
+        This is my first computer
+      </button>
+      <button type="button" className="sq" aria-pressed={door === "other"} onClick={() => choose("other")}>
+        I already use Nova on another computer
+      </button>
     </div>
+    {door === "first" && <FirstComputer chosen />}
+    {door === "other" && <ConnectElsewhere chosen busy={busy} connect={connect} fail={fail} error={error} />}
   </>;
+}
+
+// The other doors: a pairing code with no account, an account server of one's own, a headless server. Closed until
+// asked for, except while another computer's pairing ask waits for this person (`watch`).
+export function OtherWays({ open = false, watch = false, children }: {
+  open?: boolean; watch?: boolean; children: React.ReactNode;
+}) {
+  const lists = useQuery<DesktopRpc["devices_list"][1]>(watch ? "devices_list" : "");
+  const asked = (lists.data?.waiting?.length || 0) + (lists.data?.confirm?.length || 0) > 0;
+  const [shown, show] = useState(false);
+  return <details className="connectOther" open={shown || open || asked} onToggle={(e) => show(e.currentTarget.open)}>
+    <summary>Other ways to connect</summary>
+    {children}
+  </details>;
 }
 
 // An account server's address. Set, Save changes it and Clear removes it ("" to the bridge), so a mistyped one never
 // has to be typed over. Unset, ConnectFirst leads and this closed field, unchecked, is for a server of one's own.
-export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
-  server: ConnectServer; open: boolean;
+export function ServerSetup({ server, open, busy = false, toggle, beginSave, saved, fail }: {
+  server: ConnectServer; open: boolean; busy?: boolean;
   toggle: (open: boolean) => void; beginSave?: () => () => boolean;
   saved: (url: string, current: () => boolean) => Promise<void>; fail: (why: string) => void;
 }) {
   async function save(url: string) {
+    if (busy) return;
     const current = beginSave?.() ?? (() => true);
     try {
       await rpc("account_set_url", { url });
@@ -5749,10 +5906,10 @@ export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
         e.preventDefault();
         void save(String(new FormData(e.currentTarget).get("server")).trim());
       }}>
-        <input type="url" required name="server" placeholder="https://nova-connect.example.workers.dev"
+        <input type="url" required disabled={busy} name="server" placeholder="https://nova-connect.example.workers.dev"
           defaultValue={server.url || ""} />
-        <button className="pill">Save</button>
-        {server.url && <button type="button" onClick={() => save("")}>Clear</button>}
+        <button className="pill" disabled={busy}>Save</button>
+        {server.url && <button type="button" disabled={busy} onClick={() => save("")}>Clear</button>}
       </form>}
     </details>
   </div>;
@@ -5761,22 +5918,27 @@ export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
 // sequence://connect/<host> asks first: nothing is saved until the person says yes and the Worker answers as Nova
 // Connect. Signed in, it is never asked (ConnectPanel): the change would cut that account off.
 // `note` says what comes after yes: the invite it carries, or the computer it was found on.
-export function ConnectOffer({ host, current, note, busy, use, dismiss }: {
+export function ConnectOffer({ host, current, note, busy, use, dismiss, yes = "Use it" }: {
   host: string; current?: string | null; note?: string; busy: boolean; use: () => void; dismiss: () => void;
+  yes?: React.ReactNode;
 }) {
   return <div className="connectOffer" role="group" aria-label="Use Nova Connect">
     <p className="connectAsk">Use Nova Connect at <b>{host}</b>?</p>
     {note && <p>{note}</p>}
     {current && <p>It replaces {current}.</p>}
     <div className="connectActions">
-      <button className="primary" disabled={busy} onClick={use}>Use it</button>
+      <button className="primary" disabled={busy} onClick={use}>{yes}</button>
       <button className="pill" disabled={busy} onClick={dismiss}>Not now</button>
     </div>
   </div>;
 }
 
 export const INVITE_NOTE = "After you sign in, allow this computer on your other one.";
-export const FOUND_NOTE = "Your other computer uses it.";
+// The joining computer, signed in and waiting: what lets it in.
+export const WAITING_ALLOW = "Waiting for Allow on your other computer";
+export const FOUND_NOTE = "Your other computer uses it. Sign in here, then allow this computer there.";
+// What Nova Connect is for, said once above every way in.
+export const CONNECT_LEAD = "Sign in once to connect to all your computers.";
 
 // Signed in and waiting on that very server: yes sends the invite the link carried (JoinDevice), and nothing else.
 export function JoinOffer({ host, join, dismiss }: { host: string; join: () => void; dismiss: () => void }) {
@@ -5823,40 +5985,53 @@ export function SetupStep({ check }: { check: () => Promise<unknown> }) {
 
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
-// `auth`: the sign-ins that server set up (`connect.auth`), undefined until read, null when it does not say.
-export function SignIn({ failed = false, server, auth, reload = () => {} }: {
-  failed?: boolean; server?: ConnectServer; auth?: SignInMethod[] | null; reload?: () => void;
+// `other`: the pairing door Settings adds to Other ways to connect.
+export function SignIn({ failed = false, server, auth, readError, reload = () => {}, other, joining }: {
+  joining?: boolean;
+  failed?: boolean; server?: ConnectServer; auth?: ConnectAuth["auth"]; readError?: string; reload?: () => void;
+  other?: React.ReactNode;
 }) {
   const link = useContext(ConnectContext);
   const [setup, showSetup] = useState(failed);
-  // The sign-in the person asked for before a server was set: it goes on once one is saved.
-  const [waiting, hold] = useState<ConnectStart>();
+  const [checkError, failCheck] = useState("");
+  const unavailable = checkError || readError;
   const [challenge, set] = useState<ConnectChallenge>();
+  const [finishing, finish] = useState(false);
   const [email, enter] = useState(false);
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
   // A Nova Connect another of the person's computers uses (account_url's found), until the person says Not now.
   const [passed, pass] = useState<string>();
   const generation = useRef(0);
-  useEffect(() => () => { generation.current++; }, []);
+  const github = useRef<string | undefined>(undefined);
+  function abandon() {
+    generation.current++;
+    const attempt = github.current;
+    github.current = undefined;
+    if (attempt) void connect.signin_cancel(attempt).catch(() => {});
+  }
+  useEffect(() => abandon, []);
   function chooseServer() {
     const id = ++generation.current;
     return () => id === generation.current;
   }
   function cancel() {
-    generation.current++;
+    abandon();
+    finish(false);
     set(undefined);
     wait(false);
     enter(false);
     fail("");
+    link?.ask(undefined);
     link?.hold(undefined);
   }
   useEffect(() => {
     if (!challenge) return;
+    const id = generation.current;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     function stop(e: unknown) {
-      if (!active) return;
+      if (!active || id !== generation.current) return;
       cancel();
       fail(reason(e));
     }
@@ -5867,37 +6042,47 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       return () => { active = false; void window.nova.cancelGoogle(); };
     }
     if (challenge.provider !== "github") return;
+    const { attempt } = challenge;
     const expires = Date.now() + challenge.expires_in * 1000;
     function schedule(seconds: number) {
       timer = setTimeout(async () => {
         if (Date.now() >= expires) return stop("Code expired. Sign in again.");
         try {
-          const result = await connect.signin_poll();
-          if (!active) return;
-          if (result.pending) schedule(result.interval);
-          else link?.changed(result.status);
+          const result = await connect.signin_poll({ attempt, phase: finishing ? "commit" : "prepare" });
+          if (!active || id !== generation.current) return;
+          if (result.pending && result.ready) finish(true);
+          else if (result.pending) schedule(result.interval);
+          else {
+            github.current = undefined;
+            link?.changed(result.status);
+            if (!result.status.signed_in) stop("GitHub sign-in didn’t finish. Try again.");
+          }
         } catch (e) { stop(e); }
       }, Math.min(seconds * 1000, expires - Date.now()));
     }
-    schedule(challenge.interval);
+    // Commit only from the effect after Cancel has left the screen.
+    schedule(finishing ? 0 : challenge.interval);
     return () => { active = false; clearTimeout(timer); };
-  }, [challenge, link?.changed]);
+  }, [challenge, finishing, link?.changed]);
 
-  // The profile menu's "Sign in with GitHub" lands here and starts at once (or waits for an account server, as the
-  // button does).
+  // The Nova Connect a linked computer of the person's uses, offered while none is set here, until Not now.
+  const found = !failed && !challenge && !email && (needsServer(server) || auth === "unset") && server?.from === "none"
+    && server.found !== passed ? server.found : undefined;
+  // A profile request can retry a configured server. Only the button naming a discovered host can adopt it.
   useEffect(() => {
-    if (link?.asked !== "github" || challenge) return;
+    if (!link?.asked || busy || failed || unavailable || link.offered || !server) return;
+    if (!server.url || auth === "unset") return link.ask(undefined);
+    if (auth === undefined) return;
+    if (link.asked === "open" && !offeredSignIns(auth).includes("github")) return link.ask(undefined);
+    if (challenge) return link.ask(undefined);
+    if (auth?.length === 0) return;
     link.ask(undefined);
-    if (failed) return;
+    enter(false);
+    if (!offeredSignIns(auth).includes("github")) return fail("This server does not offer GitHub sign-in.");
     void submit({ provider: "github" });
-  }, [failed, link?.asked]);
-  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server)) {
+  }, [link?.asked, link?.offered, busy, failed, unavailable, server, auth, challenge]);
+  async function submit(start?: ConnectStart, code?: string) {
     if (busy) return;
-    if (start && !ready) {
-      hold(start);
-      fail("");
-      return;
-    }
     const id = ++generation.current;
     wait(true);
     fail("");
@@ -5905,20 +6090,38 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       if (start) {
         // Started for the person (the profile menu, a connect link, a held one): only a sign-in the server set up,
         // never one it would refuse. Otherwise the panel reads the server again and says the step left.
-        const named = await connect.auth().then((r) => r?.auth ?? null, () => null);
+        let named;
+        try {
+          named = (await connect.auth()).auth;
+        } catch (e) {
+          if (id === generation.current) failCheck(reason(e));
+          return;
+        }
         if (id !== generation.current) return;
-        if (!offeredSignIns(named).includes(start.provider)) return reload();
+        if (!offeredSignIns(named).includes(start.provider)) {
+          enter(false);
+          return reload();
+        }
         const next = await connect.signin_start(start);
-        if (id === generation.current) set(next);
-      } else {
+        if (id !== generation.current) {
+          if (next.provider === "github") void connect.signin_cancel(next.attempt).catch(() => {});
+          return;
+        }
+        if (next.provider === "github") github.current = next.attempt;
+        set(next);
+      } else if (code !== undefined) {
         const result = await connect.signin_poll({ code });
-        if (!result.pending) link?.changed(result.status);
+        if (id === generation.current && !result.pending) link?.changed(result.status);
       }
     } catch (e) {
-      if (id === generation.current) fail(reason(e));
+      if (id !== generation.current) return;
+      fail(reason(e));
       link?.hold(undefined);
     } finally {
-      if (id === generation.current) wait(false);
+      if (id === generation.current) {
+        if (start?.provider === "github") link?.ask(undefined);
+        wait(false);
+      }
     }
   }
   // Yes to an offered Nova Connect, or one typed in ConnectFirst: main.cjs checks its /health and gives the address to
@@ -5936,13 +6139,14 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       if (!current()) return;
       link?.hold(offer.fragment ? offer : undefined);
       link?.offer(undefined);
-      hold(undefined);
+      failCheck("");
       showSetup(false);
       reload();
-      await link?.refreshStatus();
+      link?.ask("github");
+      const ready = await link?.refreshStatus();
       if (!current()) return;
       wait(false);
-      await submit({ provider: "github" }, undefined, true);
+      if (ready !== false) await submit({ provider: "github" });
     } catch (e) {
       if (!current()) return;
       fail(reason(e));
@@ -5953,22 +6157,30 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
   const dismiss = () => link?.offer(undefined);
   const use = offered && linkUse(offered, link?.status, failed, server);
   const refused = typeof use === "object" ? use.refused : "";
-  if (offered && !refused) return <section className="connectSign">
+  if (offered && !refused && !(use === "wait" && unavailable)) return <section className="connectSign">
     <b>Nova Connect</b>
     {use === "adopt" && <ConnectOffer host={offered.host} current={server?.url} busy={busy}
       note={offered.fragment ? INVITE_NOTE : undefined} use={() => void useOffered(offered)} dismiss={dismiss} />}
     {error && <span className="red" role="status">{error}</span>}
   </section>;
-  const unset = needsServer(server);
-  const found = !failed && !challenge && !email && unset && server?.from === "none" && server.found !== passed
-    ? server.found : undefined;
+  const unset = needsServer(server) || auth === "unset";
   // ConnectFirst says its own refusals, under its field.
   const first = unset && !failed && !challenge && !email && !found;
   return <section className="connectSign">
     <b>Nova Connect</b>
+    {!failed && !challenge && <p>{CONNECT_LEAD}</p>}
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
-    {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
+    {failed ? null : finishing ? <p role="status">Finishing sign-in…</p>
+      : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
+      : unavailable ? <div className="connectActions">
+        <span role="alert">{unavailable}</span>
+        <button className="sq row" disabled={busy} onClick={() => {
+          failCheck("");
+          enter(false);
+          reload();
+        }}>Retry</button>
+      </div>
       : email ? <form className="connectActions" key={challenge ? "code" : "email"}
         onSubmit={(e) => {
           e.preventDefault();
@@ -5981,12 +6193,12 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
           placeholder={challenge ? "Code from email" : "Email address"} />
         <button disabled={busy} className="primary">{challenge ? "Verify code" : "Send code"}</button>
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
-        use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
-      : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
-      : auth === undefined ? <p>Checking sign-in…</p>
+        yes={<><GitHub />Sign in with GitHub</>} dismiss={() => pass(found)}
+        use={() => void useOffered({ host: found })} />
+      : unset ? <TwoDoors joining={joining} busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+      : !server || auth === undefined ? <p>Checking sign-in…</p>
       : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
-        <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
           {offeredSignIns(auth).map((method, i) => <button key={method} className={i ? "pill" : "primary"} disabled={busy}
             onClick={() => method === "email" ? enter(true) : submit({ provider: method })}>
@@ -5994,11 +6206,15 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
           </button>)}
         </div>
       </>}
-    {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
+    {!finishing && (email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
-    {!challenge && !found && server && <ServerSetup server={server} open={setup}
-      toggle={showSetup} fail={fail} beginSave={() => {
-        wait(false);
+    <OtherWays open={setup} watch={!!other}>
+    {other}
+    {!challenge && !found && server && <ServerSetup server={server} open={setup} busy={busy}
+      toggle={showSetup} fail={(why) => { wait(false); fail(why); }} beginSave={() => {
+        wait(true);
+        enter(false);
+        failCheck("");
         return chooseServer();
       }} saved={async (url, current) => {
         // A server saved by hand replaces the one a held invite was for.
@@ -6006,13 +6222,12 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
         reload();
         await link?.refreshStatus();
         if (!current()) return;
+        wait(false);
         fail("");
-        // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
-        if (!url) return;
-        showSetup(false);
-        hold(undefined);
-        if (waiting) await submit(waiting, undefined, true);
+        if (url) showSetup(false);
       }} />}
+    <Headless />
+    </OtherWays>
   </section>;
 }
 
@@ -6020,8 +6235,8 @@ export function MachineIdentity({ machine: m }: { machine: ConnectMachine }) {
   return <div className="connectIdentity">
     <span className={"connectState " + m.state}>{m.state}</span>
     {m.fingerprint && <span>{m.this && m.state === "Pending" ? "Verification code" : "Fingerprint"} <code>{m.fingerprint}</code></span>}
-    {m.state === "Pending" && <span>{m.this ? "Type this code on a computer this account already trusts"
-      : "Type the code " + m.name + " shows"}</span>}
+    {m.state === "Pending" && <span>{m.this ? "Type this code on a computer this account already trusts if prompted."
+      : m.linked ? "Already linked to this computer." : "Type the code " + m.name + " shows"}</span>}
   </div>;
 }
 
@@ -6035,14 +6250,52 @@ export function RevokeDialog({ machine, changed, close }: {
   </ActionDialog>;
 }
 
-function ConnectPanel({ machines, active }: {
-  machines: Data[]; active?: (run: Data) => React.ReactNode;
+function WorkFolder() {
+  const [revision, refresh] = useState(0);
+  const list = useQuery<DesktopRpc["devices_list"][1]>("devices_list", {}, revision);
+  const local = list.data?.devices.find(d => d.this);
+  const [busy, saving] = useState(false);
+  const [error, fail] = useState("");
+  async function choose() {
+    saving(true);
+    fail("");
+    try {
+      const session = queries.submissionSession;
+      const folder = await window.nova.folder(false);
+      if (!folder || session.aborted) return;
+      await rpc("devices_set_folder", { folder });
+      refresh(n => n + 1);
+    } catch (e) {
+      fail(reason(e));
+    } finally {
+      saving(false);
+    }
+  }
+  if (list.error) return <small className="red" role="alert">{list.error}</small>;
+  if (!local?.key) return null;
+  return <div className="connectActions col-span-full">
+    <div className="min-w-0 flex-1">
+      <b className="block truncate" title={local.folder}>{local.folder || "No work folder"}</b>
+      <p>Linked computers can see this path and request work here. Replies use the thread’s own project folder.</p>
+    </div>
+    <button className="pill" disabled={busy} onClick={choose}>
+      {local.folder ? "Change work folder" : "Choose work folder"}
+    </button>
+    {error && <small role="alert" className="red">{error}</small>}
+  </div>;
+}
+
+// `pairing`: Settings' pairing-code door, kept under Other ways to connect.
+export function ConnectPanel({ machines, active, pairing, joining }: {
+  joining?: boolean;
+  machines: Data[]; active?: (run: Data) => React.ReactNode; pairing?: React.ReactNode;
 }) {
   const link = useContext(ConnectContext)!;
   const [saved, savedServer] = useState(0);
-  const server = useQuery<ConnectServer>("account_url", {}, saved);
-  // Which sign-ins the saved server set up, read while there is one to sign in to.
-  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "", {}, saved);
+  // A new address or retry must not offer the previous check's methods while the new read is pending.
+  const server = useQuery<ConnectServer>("account_url", {}, 0, { session: String(saved) });
+  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "",
+    {}, 0, { workspace: server.data?.url ?? undefined, session: String(saved) });
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
   const [adding, add] = useState(false);
@@ -6063,11 +6316,13 @@ function ConnectPanel({ machines, active }: {
     {link.status?.signed_in ? <div className="connectActions">
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
-        ? "Access revoked" : "Waiting for admission"}</span>}
+        ? "Access revoked" : WAITING_ALLOW}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
-    </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
-      auth={signIns.error ? null : signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
+    </div> : link.status || link.error ? <SignIn joining={joining} failed={!link.status} server={server.data} other={pairing}
+      readError={server.error || signIns.error} auth={signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
       : <p>Checking computers…</p>}
+    {(link.status?.signed_in || !(link.status || link.error)) &&
+      <OtherWays watch={!!pairing}>{pairing}<Headless /></OtherWays>}
     {offer && use === "join" && <JoinOffer host={offer.host} dismiss={() => link.offer(undefined)} join={() => {
       link.hold(offer);
       link.offer(undefined);
@@ -6088,21 +6343,24 @@ function ConnectPanel({ machines, active }: {
       const os = card?.os || peer?.os || m.capabilities?.os;
       const providers: Data[] = card ? card.installed_clis.map((id) => ({ id })) : m.providers || [];
       const ram = m.capabilities?.ram_free_mb;
+      const shown = machineWord(peer ?? { online: !!m.online, seen_at: m.seen_at });
       return <section className="connectCard" key={m.key}>
         <div className="connectActions">
           <span className="connectIcon"><Computer /></span>
           <div className="min-w-0 grow">
             <b className="block truncate" title={m.name}>{m.name}</b>
-            <p>{[m.this ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch]
+            <p>{[m.this && !peer ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch]
               .filter(Boolean).join(" / ")}</p>
           </div>
           {card && !m.this ? <Badge>{rungName(card.transport_rung)}</Badge>
             : (peer?.transport || m.transport) && !m.this && <Badge>{peer?.transport || label(m.transport)}</Badge>}
           {peer?.rtt_ms != null && <code>{peer.rtt_ms} ms</code>}
-          <span className={m.online ? "machineState green" : "machineState muted"}>{m.online ? "Online" : "Offline"}</span>
+          <span className={"machineState " + shown.tone}>{shown.word}</span>
         </div>
+        {peer?.reason && <p className="connectReason">{peer.reason}</p>}
         {peer && <div className="connectActions">
-          <MachineIdentity machine={peer} />
+          {peer.state === "Pending" ? <MachineIdentity machine={peer} />
+            : <details className="connectDetail"><summary>Details</summary><MachineIdentity machine={peer} /></details>}
           {link.status?.bound && !peer.this && (peer.state === "Active"
             ? <button className="pill" onClick={() => confirm(peer)}>Revoke</button>
             : <Admit machine={peer} busy={link.busy} update={link.update} />)}
@@ -6117,7 +6375,9 @@ function ConnectPanel({ machines, active }: {
           </button>}
           {failed && <small className="red" role="alert">{failed}</small>}
         </div>
-        {!m.this && peer?.state === "Active" && <Suspense fallback={null}><TestConnection key={m.key} machine={m.key} /></Suspense>}
+        {active && m.this && <WorkFolder />}
+        {!m.this && peer?.state === "Active" && <Suspense fallback={null}><TestConnection key={m.key} machine={m.key}
+          about={{ name: m.name, word: shown.word, reason: peer.reason || "" }} /></Suspense>}
         {active && <>
           <div className="connectStats">
             <span>Active runs <b>{m.running.length}</b></span>
@@ -6129,7 +6389,6 @@ function ConnectPanel({ machines, active }: {
         </>}
       </section>;
     })}
-    <Headless />
     {revoking && link.status?.bound && createPortal(<RevokeDialog machine={revoking} changed={link.changed}
       close={() => confirm(undefined)} />, document.body)}
     {adding && createPortal(<Suspense fallback={null}><AddDevice close={() => add(false)} changed={link.changed} />

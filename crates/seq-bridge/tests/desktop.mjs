@@ -1,14 +1,14 @@
 // Run after cargo build -p seq-bridge -p sequence-daemon and npm ci --prefix desktop.
 import { makeWorld } from "../../../.claude/skills/verify-nova/verify-nova.mjs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -17,16 +17,30 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "") {
+async function session(t, registry = "", traceClaude = false, { profile = "", withGit = false, holdInterrupts = false, agentCap = 0 } = {}) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
-    { world, evidence: join(world, "proof") },
+    { world: join(world, profile), evidence: join(world, "proof") },
     { env: [] },
     fileURLToPath(import.meta.url),
   );
+  if (withGit) {
+    const win = process.platform === "win32";
+    const git = execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0];
+    env.PATH += delimiter + dirname(git);
+    env.GIT_CONFIG_GLOBAL = win ? "NUL" : "/dev/null";
+    env.GIT_CONFIG_NOSYSTEM = "1";
+  }
   env.SEQUENCE_ID_URL = registry;
   env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
+  if (agentCap) env.SEQUENCE_AGENT_CAP = String(agentCap);
+  if (holdInterrupts) {
+    env.FAKE_CODEX_HANDSHAKE = join(world, "requests");
+    env.FAKE_HOLD_ON = "turn/interrupt";
+    env.FAKE_HOLD_UNTIL = join(project, "release");
+  }
+  if (traceClaude) env.FAKE_HOME_CAPTURE = join(world, "claude-started.json");
   const child = spawn(resolve("target/debug/seq-bridge"), [], {
     env,
     windowsHide: true,
@@ -73,9 +87,115 @@ async function session(t, registry = "") {
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     });
   }
+  if (profile) mkdirSync(project);
   await call("project", { path: project, name: "Studio" });
   return { call, project, events, socket, unasked, env };
 }
+
+async function chosenSession(t, added = ["claude"], options) {
+  const app = await session(t, "", false, options);
+  await app.call("settings.save", { patch: { added } });
+  return app;
+}
+
+test("discovering and refreshing models never adds providers to a fresh computer", async (t) => {
+  const { call } = await session(t);
+  const catalog = await call("models");
+  assert.ok(catalog.providers.length);
+  assert.deepEqual(catalog.configured, []);
+  await call("models_refresh", { force: true, providers: [] });
+  assert.deepEqual((await call("models")).configured, []);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  assert.deepEqual((await call("models")).configured, ["claude"]);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["removed:claude"] } });
+  const { accounts } = await call("models");
+  assert.equal(accounts[0].accounts.length, 1);
+  assert.deepEqual((await call("settings")).hidden, ["removed:claude"]);
+});
+
+test("model refresh can narrow the providers added here but cannot enable another CLI", async (t) => {
+  const { call, env } = await session(t, "", true);
+  // The fake writes this on every invocation, even --version, before any model discovery.
+  async function refresh(params, expected) {
+    writeFileSync(env.FAKE_HOME_CAPTURE, "");
+    await call("models_refresh", { force: true, ...params });
+    const started = statSync(env.FAKE_HOME_CAPTURE).size > 0;
+    assert.equal(started, expected, "Claude started for " + JSON.stringify(params));
+  }
+  await refresh({}, false);
+  await refresh({ providers: ["claude"] }, false);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["claude"] } });
+  await refresh({}, true); // Hiding a picker row keeps the provider connected.
+  await refresh({ providers: [] }, false);
+  await refresh({ providers: ["codex"] }, false);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  await call("settings.save", { patch: { added: [], hidden: [] } });
+  await refresh({ providers: ["codex", "claude"] }, true);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["removed:claude"] } });
+  await refresh({ providers: ["claude"] }, false);
+  await refresh({}, false);
+});
+
+test("desktop sends require a provider chosen here, including a warm follow-up", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: "", text, thread_id,
+  });
+  writeFileSync(env.FAKE_HOME_CAPTURE, "");
+  await assert.rejects(send("before adding"), /Add claude .*this computer/);
+  assert.equal((await call("home")).workbench.threads.length, 0);
+  assert.equal(statSync(env.FAKE_HOME_CAPTURE).size, 0);
+  assert.equal(existsSync(env.FAKE_PROMPT_LOG), false);
+
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["claude"] } });
+  const thread = await send("chosen here");
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 150 && await status() !== "done"; i++) await delay(100);
+  assert.equal(await status(), "done");
+  assert.match(readFileSync(env.FAKE_PROMPT_LOG, "utf8"), /chosen here/);
+
+  await call("settings.save", { patch: { hidden: ["removed:claude"] } });
+  await assert.rejects(send("after removal", thread), /Add claude .*this computer/);
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), []);
+  assert.ok(!(await call("detail", { thread })).messages.some(m => m.body.includes("after removal")));
+  assert.doesNotMatch(readFileSync(env.FAKE_PROMPT_LOG, "utf8"), /after removal/);
+});
+
+test("thread naming stops using a removed provider even with an account", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const thread = await call("send", {
+    project, provider: "claude", model: model.id, effort: "", text: "Fix the login redirect",
+  });
+  const name = async () => {
+    const prompt = "Review the toolbar spacing";
+    await call("name_thread", { thread_id: Number(thread), prompt, reply: "Reviewed" });
+    return readFileSync(env.FAKE_PROMPT_LOG, "utf8").split("\n").filter(line => line.includes(prompt)).length;
+  };
+  assert.equal(await name(), 1);
+  await call("settings.save", { patch: { hidden: ["removed:claude"] } });
+  assert.equal(await name(), 1);
+});
+
+test("automatic service fallback never probes a provider that was not added", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  const model = (await call("models")).providers.find(p => p.id === "codex").models[0];
+  async function check(added) {
+    await call("settings.save", { patch: { added } });
+    writeFileSync(env.FAKE_HOME_CAPTURE, "");
+    const thread = await call("send", {
+      project, provider: "codex", model: model.id, effort: "", text: "Check Gmail",
+    });
+    const status = async () => (await call("thread", { thread })).row.status;
+    for (let i = 0; i < 150 && await status() !== "done"; i++) await delay(100);
+    assert.equal(await status(), "done");
+    return statSync(env.FAKE_HOME_CAPTURE).size > 0;
+  }
+  assert.equal(await check(["codex"]), false);
+  assert.equal(await check(["codex", "claude"]), true);
+});
 
 test("child sessions and thread detail name only the remote computer", async (t) => {
   const { call, env, project } = await session(t);
@@ -366,7 +486,7 @@ test(
   "thread naming and file changes come from a real fake-provider turn",
   { timeout: 30000 },
   async (t) => {
-    const { call, project } = await session(t);
+    const { call, project } = await chosenSession(t);
     const model = (await call("models")).providers.find(
       (p) => p.id === "claude",
     ).models[0];
@@ -391,8 +511,144 @@ test(
   },
 );
 
+test("turn changes stay inside the active worktree folder", async (t) => {
+  const { call, project, env } = await session(t, "", false, { withGit: true });
+  const tree = join(env.SEQUENCE_DEBUG_PROFILE, "linked");
+  const folder = join(tree, "app");
+  const outside = join(tree, ".config", "gh", "state.yml");
+  const git = (...args) => execFileSync("git", args, { cwd: project, env });
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Start");
+  git("worktree", "add", "-q", "--detach", tree);
+  mkdirSync(folder);
+  mkdirSync(dirname(outside), { recursive: true });
+  writeFileSync(outside, "fixture\n");
+  writeFileSync(join(project, "original.txt"), "original checkout\n");
+  writeFileSync(join(folder, ".editorconfig"), "root = true\n");
+  writeFileSync(join(folder, "unrelated.txt"), "already dirty\n");
+  await call("project", { path: folder, name: "App" });
+  await call("settings.save", { patch: { added: ["claude"] } });
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const paths = [
+    outside, "../.config/gh/state.yml", "..\\.config\\gh\\state.yml", join(project, "original.txt"),
+    "./.gitignore", join(folder, ".editorconfig"),
+  ];
+  const thread = await call("send", {
+    project: folder, provider: "claude", model: model.id, effort: model.recommended || "", worktree: false,
+    text: ["Apply edits", ...paths.map(file_path => "TOOL Edit " + JSON.stringify({ file_path, old_string: "a", new_string: "b" }))].join("\n"),
+  });
+  assert.deepEqual((await call("changes", { thread, project })).map(f => f.name).sort(), [".editorconfig", "unrelated.txt"]);
+  let files;
+  for (let i = 0; i < 100; i++) {
+    files = (await call("turnChanges", { thread })).flatMap(r => r.files.map(f => f.name));
+    if (files.includes(".editorconfig")) break;
+    await delay(100);
+  }
+  assert.deepEqual(files.sort(), [".editorconfig", ".gitignore"]);
+});
+
+test("a Pilot can keep an internal provider without adding it to the model picker", async (t) => {
+  const { call } = await session(t);
+  const draft = { name: "Reed", agent: "gemini", model: "gemini-3-pro" };
+  const { id } = await call("pilot", { draft });
+  const saved = await call("pilot", { id, draft: { ...draft, role: "Reviewer" } });
+  assert.equal(saved.model, draft.model);
+  const { providers } = await call("models");
+  assert.ok(providers.some(p => p.id === "claude"));
+  assert.ok(!providers.some(p => p.id === draft.agent));
+});
+
+test("a stale cached effort cannot request paid speed", async (t) => {
+  const { call, env } = await session(t);
+  const claude = async () => (await call("models")).providers.find(p => p.id === "claude");
+  const first = (await claude()).models[0];
+  const effort = "seq-speed=fast";
+  const model = { ...first, efforts: ["Deep-v2", effort], recommended: effort };
+  writeFileSync(join(env.SEQUENCE_DATA, "models-cache.json"), JSON.stringify({
+    providers: { claude: { at_ms: Date.now(), version: null, models: [model] } },
+  }));
+  const [cached] = (await claude()).models;
+  assert.deepEqual(cached.efforts, ["Deep-v2"]);
+  assert.ok(!cached.recommended);
+  await assert.rejects(call("v2_set_model_effort", { provider: "claude", model: first.id, effort }), /has no effort/);
+});
+
+test("a discovered effort reaches both the model preference and the launched CLI", async (t) => {
+  const { call, project, env, events } = await chosenSession(t);
+  const models = async () => (await call("models")).providers.find(p => p.id === "claude").models;
+  const [first, other] = await models();
+  const pick = { provider: "claude", model: first.id, effort: "Deep-v2" };
+  assert.ok(!first.efforts.includes(pick.effort));
+  const cache = join(env.SEQUENCE_DATA, "models-cache.json");
+  mkdirSync(env.SEQUENCE_DATA, { recursive: true });
+  writeFileSync(cache, JSON.stringify({ providers: { claude: {
+    at_ms: Date.now(), version: null, models: [{ ...first, efforts: [...first.efforts, pick.effort] }, other,
+      { ...first, id: "claude-flow-v2", efforts: [pick.effort], recommended: pick.effort }],
+  } } }));
+  assert.ok((await models())[0].efforts.includes(pick.effort));
+  await assert.rejects(call("v2_set_model_effort", { ...pick, model: other.id }), /has no effort/);
+  const thread = await call("send", { ...pick, project, text: "Check this effort" });
+  for (let i = 0; i < 150; i++) {
+    if ((await call("detail", { thread })).messages.some(m => m.role === "agent" && m.kind === "text")) break;
+    await delay(100);
+  }
+  const launched = () => readFileSync(env.FAKE_SPAWN_LOG, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    .filter(({ argv }) => argv.some((arg, i) => arg === "--effort" && argv[i + 1] === pick.effort));
+  assert.ok(launched().length, "the CLI must receive the exact effort offered by this model");
+  assert.ok((await call("detail", { thread })).messages.some(m => m.role === "agent" && m.kind === "text"),
+    "the CLI must answer the thread");
+  await call("v2_set_model_effort", pick);
+  assert.equal((await call("models")).defaults.efforts["claude/" + first.id], pick.effort);
+
+  const draft = { name: "Finch", agent: pick.provider, model: pick.model, effort: pick.effort };
+  await assert.rejects(call("pilot", { draft: { ...draft, model: other.id } }), /effort/);
+  const { id } = await call("pilot", { draft });
+  const dm = String((await call("dm", { id })).thread_id);
+  const before = launched().length;
+  await call("message", { thread: dm, pilot: id, text: "Check the Pilot effort" });
+  await waitForPilotReply(call, dm);
+  assert.equal(launched().length, before + 1, "the saved Pilot launches with the same effort");
+  await call("pilot_defaults_set", { defaults: { sandbox: "auto" } });
+  assert.equal((await call("pilot_defaults_get")).sandbox, "auto");
+  const { id: second } = await call("pilot", { draft: { ...draft, name: "Birch", model: "claude-flow-v2" } });
+  const next = String((await call("dm", { id: second })).thread_id);
+  await call("message", { thread: next, pilot: second, text: "Check auto placement" });
+  await waitForPilotReply(call, next);
+  assert.equal(launched().length, before + 2, "auto on this computer preserves the advertised effort");
+  // A group ask, by the Pilot's own process that received its prompt (a cheap helper may read it too): the built-in
+  // model's Pilot and the discovered model's.
+  const room = Number(await call("channel", { name: "Room", pilot: id }));
+  const lines = path => readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const flag = (argv, name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
+  for (const [teammate, model] of [[id, pick.model], [second, "claude-flow-v2"]]) {
+    const prompt = "Check the group ask " + teammate;
+    const asked = await call("teammate_ask", { thread_id: room, teammate, prompt, mode: "auto" });
+    const side = String(asked.thread_id);
+    const answered = async () =>
+      (await call("detail", { thread: side })).messages.some(m => m.role === "agent" && m.kind === "text");
+    for (let i = 0; i < 150 && !(await answered()); i++) await delay(100);
+    assert.ok(await answered(), "the asked Pilot answers in the room");
+    const pids = new Set(lines(env.FAKE_PROMPT_LOG).filter(p => p.text.includes(prompt)).map(p => p.pid));
+    const run = lines(env.FAKE_SPAWN_LOG).find(s => pids.has(s.pid) && flag(s.argv, "--model") === model);
+    assert.ok(run, `the ${model} Pilot received the group ask`);
+    assert.equal(flag(run.argv, "--effort"), pick.effort, "a group ask launches the Pilot at its saved effort");
+  }
+  const text = "@Finch I prefer short reports.";
+  const replies = await call("post", { thread: String(room), text });
+  assert.equal(replies.length, 1, JSON.stringify(replies));
+  assert.notEqual(replies[0].kind, "error", replies[0].body);
+  const recipients = new Set(lines(env.FAKE_PROMPT_LOG).filter(p => p.text.includes(text)).map(p => p.pid));
+  const member = lines(env.FAKE_SPAWN_LOG).find(s => recipients.has(s.pid) && flag(s.argv, "--model") === pick.model);
+  assert.ok(member, "the channel post reached Finch");
+  assert.equal(flag(member.argv, "--effort"), pick.effort, "the channel post uses Finch's exact effort");
+  // Closing the bridge while the post's memory reader starts can leave its Windows pipe open.
+  const learned = () => events.some(e => e.topic === "memory://changed" && e.payload?.facts === room);
+  for (let i = 0; i < 150 && !learned(); i++) await delay(100);
+  assert.ok(learned(), "the fake memory reader finished the channel post");
+});
+
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread) => call("send", {
     project, provider: "claude", model: model.id, thread_id: thread,
@@ -411,8 +667,261 @@ test("a message sent while the turn runs steers it: the turn stops and the messa
   assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), [], "nothing is left queued");
 });
 
+test("identical vendor questions take reverse replies, cancellation and a typed decline by id", { timeout: 40000 }, async (t) => {
+  const { call, project } = await chosenSession(t);
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const thread = await call("send", {
+    project, provider: "claude", model: model.id, text: "PARALLEL QUESTIONS",
+    effort: model.recommended || model.efforts[0] || "",
+  });
+  const pending = async (count) => {
+    for (let i = 0; i < 100; i++) {
+      const cards = (await call("home")).pending.filter((q) => String(q.item.thread_id) === thread);
+      if (cards.length === count || i === 99) {
+        assert.equal(cards.length, count, "simultaneous questions still waiting");
+        return cards.map((q) => q.item.id);
+      }
+      await delay(50);
+    }
+  };
+  const ids = await pending(5);
+  assert.equal(new Set(ids).size, 5);
+  const answer = (n, decision, more = {}) => call("answer", { thread, id: ids[n], decision, ...more });
+  await answer(4, "decline", { reason: "  use a scratch folder  " });
+  // The CLI withdraws ask-1 when it receives the first reply.
+  assert.deepEqual(await pending(3), [ids[0], ids[2], ids[3]]);
+  for (const n of [1, 4]) await assert.rejects(answer(n, "reply", { answers: { q0: "late" } }), /expired/i);
+  await answer(3, "deny");
+  await answer(2, "reply", { answers: { q0: "blue" } });
+  await answer(0, "reply", { answers: { q0: "green" } });
+  await pending(0);
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 100 && (await status()) !== "done"; i++) await delay(50);
+  assert.equal(await status(), "done");
+  const messages = (await call("detail", { thread })).messages;
+  const events = messages.filter((m) => m.role === "agent").map((m) => JSON.parse(m.body));
+  const resolutions = events.filter((e) => e.type === "approval_resolved" && ids.includes(e.id));
+  assert.deepEqual(resolutions.map((e) => [e.id, e.decision]).sort(), [
+    [ids[0], "allow"], [ids[1], "deny"], [ids[2], "allow"], [ids[3], "deny"], [ids[4], "deny"],
+  ].sort());
+  const receipts = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+  assert.match(receipts, /received ask-4 deny \[use a scratch folder\]/);
+  assert.match(receipts, /received ask-3 deny \[(?!use a scratch folder)[^\]]+\]/);
+  assert.match(receipts, /received ask-2 allow \[blue\]/);
+  assert.match(receipts, /received ask-0 allow \[green\]/);
+  assert.doesNotMatch(receipts, /received ask-1/);
+  assert.equal(messages.filter((m) => m.role === "user" && m.body === "use a scratch folder").length, 1);
+});
+
+test("a Codex turn's declared phases reach the page as it streams and stay with its stored replies", { timeout: 40000 }, async (t) => {
+  const { call, project, events } = await chosenSession(t, ["codex"]);
+  const model = (await call("models")).providers.find((p) => p.id === "codex").models[0];
+  const thread = await call("send", {
+    project, provider: "codex", model: model.id, text: "report then check",
+    effort: model.recommended || model.efforts?.[0] || "",
+  });
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 150 && (await status()) !== "done"; i++) await delay(100);
+  assert.equal(await status(), "done");
+  const declared = (texts) => texts.filter((e) => e.phase).map((e) => [e.delta, e.phase]);
+  const live = events.filter((e) => e.topic === "thread://event" && String(e.payload?.thread_id) === thread
+    && e.payload.event?.type === "text").map((e) => e.payload.event);
+  assert.deepEqual(declared(live), [
+    ["- Reading the parser\n", "commentary"], ["- Then the tests", "commentary"],
+    ["\n\nThe parser is fixed: ", "partial_answer"], ["the null check was missing.", "partial_answer"],
+    ["\n\nChecks passed.", "final_answer"],
+  ]);
+  // Stored, each reply is one row under its phase (the fake's echo of the prompt, undeclared, leads the first).
+  const stored = (await call("detail", { thread })).messages
+    .filter((m) => m.role === "agent" && m.kind === "text").map((m) => JSON.parse(m.body));
+  assert.deepEqual(stored.map((e) => e.phase), ["commentary", "partial_answer", "final_answer"]);
+  assert.ok(stored[0].delta.endsWith("- Reading the parser\n- Then the tests"), stored[0].delta);
+  assert.deepEqual(stored.slice(1).map((e) => e.delta),
+    ["\n\nThe parser is fixed: the null check was missing.", "\n\nChecks passed."]);
+});
+
+test("adjacent Codex messages keep the final answer outside the log live and on reload", { timeout: 40000 }, async (t) => {
+  const desktop = new URL("../../../desktop/package.json", import.meta.url);
+  const config = process.env.TSX_TSCONFIG_PATH;
+  process.env.TSX_TSCONFIG_PATH = fileURLToPath(new URL("tsconfig.json", desktop));
+  t.after(() => {
+    if (config === undefined) delete process.env.TSX_TSCONFIG_PATH;
+    else process.env.TSX_TSCONFIG_PATH = config;
+  });
+  const tsx = createRequire(desktop)("tsx/cjs/api");
+  const { QueryStore } = tsx.require("./src/queries.ts", fileURLToPath(desktop));
+  const { workLog } = tsx.require("./src/message.tsx", fileURLToPath(desktop));
+  const { call, project, events } = await chosenSession(t, ["codex"]);
+  const model = (await call("models")).providers.find((p) => p.id === "codex").models[0];
+  for (const text of ["phase when done", "phase when done early first", "phase when done absent first",
+    "phase when done early last"]) {
+    const thread = await call("send", { project, provider: "codex", model: model.id, text,
+      effort: model.recommended || model.efforts?.[0] || "" });
+    const status = async () => (await call("thread", { thread })).row.status;
+    for (let i = 0; i < 150 && (await status()) !== "done"; i++) await delay(100);
+    assert.equal(await status(), "done");
+    const store = new QueryStore(call);
+    const stream = store.live(thread);
+    const stop = stream.subscribe(() => {});
+    for (const { topic, payload } of events) {
+      if (topic === "thread://event" && String(payload.thread_id) === thread && payload.event.type === "text")
+        store.dispatch(topic, payload);
+    }
+    store.flush();
+    const live = stream.getSnapshot();
+    stop();
+    const { messages } = await call("detail", { thread });
+    const rows = messages.filter((m) => m.role === "agent" && m.kind === "text");
+    const answer = "\n\nIt is fixed.";
+    const views = [workLog([], live.text, { ...live, active: true }), workLog(messages, "")];
+    for (const view of views) {
+      assert.equal(view.reply.at(-1), answer, text);
+      assert.ok(!JSON.stringify(view.log).includes("It is fixed."), text);
+      if (!text.includes("absent")) assert.deepEqual(view.reply, [answer], text);
+    }
+    assert.equal(rows.length, 2);
+    assert.deepEqual(JSON.parse(rows[1].body), { type: "text", delta: answer, phase: "final_answer" });
+  }
+});
+
+// Chat naming also runs the fake CLI and includes the original request in its input.
+function turnPrompts(env) {
+  return existsSync(env.FAKE_PROMPT_LOG)
+    ? readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").filter(Boolean)
+      .map(line => JSON.parse(line).text).filter(text => !text.startsWith("Name this chat"))
+    : [];
+}
+
+test("rapid steers survive a long first follow-up in submission order", { timeout: 60000 }, async (t) => {
+  const { call, project, env } = await chosenSession(t);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const received = () => turnPrompts(env);
+  const waitFor = async (count) => {
+    for (let i = 0; i < 150 && received().length < count; i++) await delay(50);
+    assert.equal(received().length, count);
+  };
+  const thread = await send("STREAM 50 40");
+  await waitFor(1);
+  const release = join(project, "release");
+  const start = Date.now();
+  for (const label of ["first steer", "second steer"]) {
+    await send(`${label}\nSTREAM 500 100 UNTIL ${release}`, thread);
+  }
+  await waitFor(2);
+  t.diagnostic(`first follow-up reached stdin after ${Date.now() - start} ms`);
+  // Hold whichever steer won past the former 600 retries at 50 ms each.
+  await delay(35000);
+  writeFileSync(release, "");
+  await waitFor(3);
+  t.diagnostic(`second follow-up reached stdin after ${Date.now() - start} ms`);
+  assert.match(received()[1], /first steer/);
+  assert.match(received()[2], /second steer/);
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), []);
+});
+
+async function blockedVersionProbe(t) {
+  const { call, project, env, events } = await chosenSession(t);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const cli = join(env.SEQUENCE_DEBUG_PROFILE, "bin", "claude");
+  const probe = join(project, "probing");
+  const release = join(project, "release");
+  renameSync(cli, cli + "-fake");
+  writeFileSync(cli, `#!/bin/sh
+if [ "$1" = --version ]; then
+  touch "${probe}"
+  while [ ! -f "${release}" ]; do sleep 0.02; done
+fi
+exec "${cli}-fake" "$@"
+`, { mode: 0o755 });
+  const thread = await send("STREAM 60 50");
+  for (let i = 0; i < 100 && !existsSync(probe); i++) await delay(20);
+  assert.ok(existsSync(probe));
+  assert.equal((await call("thread", { thread })).row.status, "running");
+  return { call, env, events, send, thread, release };
+}
+
+test("explicit Stop during the version probe cancels pending desktop steers", { timeout: 20000, skip: process.platform === "win32" }, async (t) => {
+  const { call, env, events, send, thread, release } = await blockedVersionProbe(t);
+  await send("do not run this", thread);
+  await send("draft", thread);
+  await send("remove", thread);
+  const queue = () => call("queue_list", { thread_id: Number(thread) });
+  const [, edited, removed] = await queue();
+  await call("queue_edit", { id: edited.id, text: "keep my edit" });
+  await call("queue_remove", { id: removed.id });
+  await call("stop", { thread });
+  writeFileSync(release, "");
+  const stopped = () => events.some(e => e.topic === "thread://event" && String(e.payload?.thread_id) === thread
+    && e.payload.event?.termination === "stopped");
+  for (let i = 0; i < 100 && !stopped(); i++) await delay(50);
+  assert.ok(stopped());
+  // Allow the worker to wake both on settlement and on its fallback timer.
+  await delay(1000);
+  assert.deepEqual(turnPrompts(env), []);
+  assert.deepEqual((await queue()).map(q => [q.id, q.text]), [[edited.id, "keep my edit"]]);
+});
+
+test("explicit Stop with a queued follow-up leaves the other thread running", { timeout: 30000 }, async (t) => {
+  // The fewest agent slots any computer gets, the macOS runner's: two chat turns and their two naming CLIs.
+  const { call, project, env, events } = await chosenSession(t, ["codex"], { holdInterrupts: true, agentCap: 4 });
+  const model = (await call("models")).providers.find(p => p.id === "codex").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "codex", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const thread = await send("first thread hold");
+  const other = await send("other thread hold");
+  // Prompt logging precedes turn/start's reply. Wait for both turn IDs to be live before steering.
+  const started = id => events.some(e => e.topic === "thread://event" && String(e.payload?.thread_id) === id
+    && e.payload.event?.type === "text");
+  for (let i = 0; i < 150 && !(started(thread) && started(other)); i++) await delay(50);
+  assert.ok(started(thread) && started(other), JSON.stringify(events.filter(e => e.topic === "thread://agent_slot")));
+  assert.equal(turnPrompts(env).length, 2);
+  await send("cancel this steer", thread);
+  await send("keep this steer", other);
+  // A steer interrupts its turn. Keep both replies pending so neither queue can drain before Stop.
+  const interrupts = () => readFileSync(env.FAKE_CODEX_HANDSHAKE, "utf8").split(/\r?\n/)
+    .filter(method => method === "turn/interrupt").length;
+  for (let i = 0; i < 100 && interrupts() < 2; i++) await delay(10);
+  assert.equal(interrupts(), 2);
+  const queue = () => call("queue_list", { thread_id: Number(thread) });
+  assert.equal((await queue()).length, 1);
+  assert.equal((await call("queue_list", { thread_id: Number(other) })).length, 1);
+  await call("stop", { thread });
+  assert.deepEqual(await queue(), []);
+  writeFileSync(env.FAKE_HOLD_UNTIL, "");
+  for (let i = 0; i < 150 && !turnPrompts(env).some(p => p.includes("keep this steer")); i++) await delay(50);
+  assert.match(turnPrompts(env).join("\n"), /keep this steer/);
+  await delay(500);
+  assert.equal(turnPrompts(env).length, 3);
+  assert.doesNotMatch(turnPrompts(env).join("\n"), /cancel this steer/);
+  assert.deepEqual(await queue(), []);
+});
+
+test("a steer during the version probe stops only the starting turn", { timeout: 20000, skip: process.platform === "win32" }, async (t) => {
+  const { call, env, send, thread, release } = await blockedVersionProbe(t);
+  const start = Date.now();
+  await send("discard this edit", thread);
+  await send("cancel this row", thread);
+  const queue = () => call("queue_list", { thread_id: Number(thread) });
+  const [edited, removed] = await queue();
+  await call("queue_edit", { id: edited.id, text: "leave this queued" });
+  await call("queue_remove", { id: removed.id });
+  await send("use the blue button", thread);
+  writeFileSync(release, "");
+  for (let i = 0; i < 150 && !turnPrompts(env).length; i++) await delay(50);
+  t.diagnostic(`first stdin after steer in ${Date.now() - start} ms`);
+  assert.match(turnPrompts(env)[0], /use the blue button/);
+  assert.deepEqual((await queue()).map(q => [q.id, q.text]), [[edited.id, "leave this queued"]]);
+});
+
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread) => call("send", {
     project, provider: "claude", model: model.id, thread_id: thread,
@@ -440,7 +949,7 @@ test("two identical messages sent at once while the turn runs each run once", { 
 });
 
 test("Stop ends a turn whose CLI is stuck in a command and never answers the interrupt", { timeout: 40000 }, async (t) => {
-  const { call, project, events } = await session(t);
+  const { call, project, events } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id,
@@ -461,7 +970,7 @@ test("Stop ends a turn whose CLI is stuck in a command and never answers the int
 });
 
 test("new threads use the model title, survive archive and preserve manual names", async (t) => {
-  const { call, events, project } = await session(t);
+  const { call, events, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread_id) => call("send", {
     thread_id, project, provider: "claude", model: model.id,
@@ -549,7 +1058,7 @@ test("Teach exports a new personal skill exclusively and appends a project rule"
 });
 
 test("Teach resolves an export from the stored thread folder", async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id, effort: model.recommended || model.efforts[0] || "",
@@ -604,7 +1113,7 @@ async function waitForPilotReply(call, thread) {
 }
 
 test("first Pilot message without a project runs in a safe workspace with the full identity", async (t) => {
-  const { call, env } = await session(t);
+  const { call, env } = await chosenSession(t);
   const draft = { name: "Finch", agent: "claude", role: "Review changes.\n\nExplain each risk and always cite the affected file." };
   const { id } = await call("pilot", { draft });
   const thread = String((await call("dm", { id })).thread_id);
@@ -619,7 +1128,7 @@ test("first Pilot message without a project runs in a safe workspace with the fu
 });
 
 test("a Pilot's explicit folder takes priority over the active project", async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env } = await chosenSession(t);
   const other = mkdtempSync(join(tmpdir(), "seq-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
   const draft = { name: "Finch", agent: "claude" };
@@ -715,7 +1224,7 @@ test("research catalog, install, toggle and verification cross the desktop bridg
 });
 
 test("PR panel, job log and one engine-held merge round trip through desktop IPC", async (t) => {
-  const { call, env, project } = await session(t);
+  const { call, env, project } = await chosenSession(t);
   const root = env.SEQUENCE_DEBUG_PROFILE;
   const world = join(root, "pr.json");
   const fake = resolve("tests/fixtures/fake-bins/fake-gh-pr");
@@ -825,6 +1334,7 @@ test("the Connect contract is typed and dispatched", async (t) => {
   await assert.rejects(call("connect.port_forward", {key:"invalid", port:80}), /port|machine|sign in/i);
   await assert.rejects(call("connect.admit", {key:"invalid", code:"0000 0000 0000 0000 0000 0000"}), /key|code|sign in/i);
   await assert.rejects(call("connect.revoke", { key: "invalid" }), /key/i);
+  await assert.rejects(call("connect.allow", { key: "invalid" }), /key/i);
   await assert.rejects(call("connect.handoff", {key:"invalid", thread:"1"}), /key|computer|sign in/i);
   await assert.rejects(call("connect.update", {key:"invalid", version:"0.3.3"}), /key|computer|sign in/i);
   await assert.rejects(call("connect.ping", { key: "invalid" }), /key|computer|sign in/i);
@@ -834,13 +1344,13 @@ test("the Connect contract is typed and dispatched", async (t) => {
   await assert.rejects(call("connect.invite_allow", { key: "ab".repeat(32) }), /Start Add a device/);
   await assert.rejects(call("connect.invite_join", { link: "https://connect.example/join" }), /not an Add a device link/);
   assert.equal(await call("connect.invite_cancel"), null);
-  for (const name of ["status", "signin_start", "signin_poll", "machines", "admit", "revoke", "port_forward", "handoff", "update", "ping",
+  for (const name of ["status", "signin_start", "signin_poll", "signin_cancel", "machines", "admit", "allow", "revoke", "port_forward", "handoff", "update", "ping",
     "invite_start", "invite_cancel", "invite_allow", "invite_join"]) {
     assert.ok(api.includes('"connect.' + name + '"'), name);
   }
 });
 
-async function pendingRegistry(t, maxReads = Infinity) {
+async function pendingRegistry(t, maxReads = Infinity, onRequest = () => {}) {
   const { createServer } = await import("node:http");
   const { generateKeyPairSync, createPublicKey, verify } = await import("node:crypto");
   const grant = randomBytes(32).toString("hex");
@@ -867,13 +1377,23 @@ async function pendingRegistry(t, maxReads = Infinity) {
       return send({ person, session: sessionId });
     if (req.url === "/v1/signin/github/device")
       return send({ user_code: "ABCD-EFGH", verification_uri: "https://github.com/login/device", device_code: grant, interval: 1, expires_in: 90 });
-    if (req.url === "/v1/signin/github/poll" && body.device_code === grant)
+    if (req.url === "/v1/signin/github/poll" && body.device_code === grant) {
+      await onRequest("poll");
       return send({ person, session: sessionId });
+    }
     if (req.headers.authorization !== "Bearer " + sessionId) return send({}, 401);
+    if (req.url === "/v1/signout") return send({}, 204);
     if (req.url === "/v1/session") return ++reads <= maxReads ? send({ person, machine: null }) : send({}, 401);
-    if (req.url === "/v1/nonce" && body.purpose === "register") return send({ nonce });
-    if (req.url === "/v1/machines" && req.method === "GET") return send({ machines: rows });
+    if (req.url === "/v1/nonce" && body.purpose === "register") {
+      await onRequest("nonce");
+      return send({ nonce });
+    }
+    if (req.url === "/v1/machines" && req.method === "GET") {
+      await onRequest("lookup");
+      return send({ machines: rows });
+    }
     if (req.url === "/v1/machines" && req.method === "POST") {
+      await onRequest("register");
       const a = body.attestation;
       const pub = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(a.key, "hex").toString("base64url") }, format: "jwk" });
       const fields = [person.id, a.key, a.name, a.at, "register", nonce].join("\0");
@@ -889,10 +1409,124 @@ async function pendingRegistry(t, maxReads = Infinity) {
   return {
     url: "http://127.0.0.1:" + server.address().port,
     grant, sessionId, nonce, person,
+    registrations: () => rows.length - 2,
     signed: () => signed,
     reads: () => reads,
   };
 }
+
+for (const stage of ["poll", "lookup", "nonce"]) for (const action of ["cancel", "sign out", "restart"]) {
+  test(`Connect ignores GitHub success after ${action} during ${stage}`, { timeout: 20000 }, async (t) => {
+    let entered, release;
+    const started = new Promise(resolve => { entered = resolve; });
+    const held = new Promise(resolve => { release = resolve; });
+    const registry = await pendingRegistry(t, Infinity, step => {
+      if (step === stage) { entered(); return held; }
+    });
+    const { call, events } = await session(t, registry.url);
+    const start = () => call("connect.signin_start", { provider: "github" });
+    const signed = () => events.some(e => e.topic === "account://changed" && e.payload.signed_in);
+    const { attempt } = await start();
+    await delay(1050);
+    const poll = call("connect.signin_poll", { attempt }).catch(error => error);
+    await started;
+    let retry;
+    // Release a blocked reader even on regression, so a late registration is observable.
+    let blocked = false;
+    const fallback = setTimeout(() => { blocked = true; release(); }, 2000);
+    try {
+      if (action === "restart") retry = await start();
+      else if (action === "sign out") await call("account_signout");
+      else assert.equal(await call("connect.signin_cancel", { attempt }), null);
+    } finally {
+      clearTimeout(fallback);
+      release();
+    }
+    const stale = await poll;
+    assert.equal(registry.registrations(), 0);
+    assert.equal(signed(), false);
+    assert.equal((await call("connect.status")).signed_in, false);
+    assert.equal(registry.reads(), 0);
+    assert.match(stale.message, /cancelled/i);
+    assert.equal(blocked, false);
+
+    retry ??= await start();
+    assert.notEqual(retry.attempt, attempt);
+    await call("connect.signin_cancel", { attempt });
+    await assert.rejects(call("connect.signin_poll", { attempt }), /cancelled/i);
+    await assert.rejects(call("connect.signin_poll"), /attempt/i);
+    await delay(1050);
+    const fresh = await call("connect.signin_poll", { attempt: retry.attempt });
+    assert.equal(fresh.status.signed_in, true);
+    assert.ok(registry.signed());
+    assert.equal(registry.registrations(), 1);
+    assert.ok(signed());
+    await call("connect.signin_cancel", { attempt: retry.attempt });
+    assert.equal((await call("connect.status")).signed_in, true);
+  });
+}
+
+test("Connect cancels prepared GitHub enrollment without disturbing an existing session", async t => {
+  const registry = await pendingRegistry(t);
+  const { call, events } = await session(t, registry.url);
+  await call("connect.signin_start", { provider: "email", email: registry.person.email });
+  await call("connect.signin_poll", { code: registry.grant });
+  const reads = registry.reads();
+  const { attempt } = await call("connect.signin_start", { provider: "github" });
+  const commit = () => call("connect.signin_poll", { attempt, phase: "commit" });
+  await assert.rejects(commit(), /not ready/i);
+  await delay(1050);
+  assert.deepEqual(await call("connect.signin_poll", { attempt, phase: "prepare" }),
+    { pending: true, ready: true, interval: 0 });
+  await call("connect.signin_cancel", { attempt });
+  await assert.rejects(commit(), /cancelled/i);
+  assert.equal(registry.registrations(), 1);
+  assert.equal(registry.reads(), reads);
+  assert.equal(events.filter(e => e.topic === "account://changed" && e.payload.signed_in).length, 1);
+  assert.equal((await call("connect.status")).signed_in, true);
+});
+
+test("Connect refuses a prepared GitHub session after switching registries", async t => {
+  const registry = await pendingRegistry(t);
+  const other = await pendingRegistry(t);
+  const { call } = await session(t);
+  await call("account_set_url", { url: registry.url });
+  const { attempt } = await call("connect.signin_start", { provider: "github" });
+  await delay(1050);
+  assert.equal((await call("connect.signin_poll", { attempt, phase: "prepare" })).ready, true);
+  await call("account_set_url", { url: other.url });
+  await assert.rejects(call("connect.signin_poll", { attempt, phase: "commit" }), /cancelled/i);
+  assert.equal(registry.registrations(), 0);
+  assert.equal(other.registrations(), 0);
+  assert.equal((await call("connect.status")).signed_in, false);
+});
+
+test("Connect sign-out waits for a committed GitHub registration then drops the session", async t => {
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const registry = await pendingRegistry(t, Infinity, step => {
+    if (step === "register") { entered(); return held; }
+  });
+  const { call } = await session(t, registry.url);
+  const { attempt } = await call("connect.signin_start", { provider: "github" });
+  await delay(1050);
+  const ready = await call("connect.signin_poll", { attempt, phase: "prepare" });
+  assert.equal(ready.ready, true);
+  assert.equal(registry.registrations(), 0);
+  const commit = call("connect.signin_poll", { attempt, phase: "commit" });
+  await started;
+  const logout = call("account_signout");
+  try {
+    assert.equal(await Promise.race([logout.then(() => "early"), delay(100).then(() => "waiting")]), "waiting");
+  } finally {
+    release();
+  }
+  assert.equal((await commit).status.signed_in, true);
+  await logout;
+  assert.equal(registry.registrations(), 1);
+  assert.equal((await call("connect.status")).signed_in, false);
+});
 
 for (const provider of ["github", "google", "email"]) {
   test("Connect enrolls a pending computer over " + provider, { timeout: 20000 }, async (t) => {
@@ -903,10 +1537,10 @@ for (const provider of ["github", "google", "email"]) {
     const challenge = await call("connect.signin_start", params);
     assert.equal(challenge.provider, provider);
     if (provider === "github") {
-      assert.equal((await call("connect.signin_poll")).pending, true);
+      assert.equal((await call("connect.signin_poll", { attempt: challenge.attempt })).pending, true);
       await delay(1050);
     }
-    const input = provider === "google" ? { credential: grant } : provider === "email" ? { code: grant } : {};
+    const input = provider === "google" ? { credential: grant } : provider === "email" ? { code: grant } : { attempt: challenge.attempt };
     const result = await call("connect.signin_poll", input);
     assert.equal(result.pending, false);
     assert.ok(registry.signed());
@@ -1034,7 +1668,7 @@ function logs(env) {
 }
 
 test("project history excludes Nova sessions and its worktrees even on a stale selection", async t => {
-  const { call, env, project } = await session(t);
+  const { call, env, project } = await chosenSession(t, ["claude", "codex"]);
   const put = logs(env);
   put("claude", project, "claude-s1", 1);
   put("codex", project, "thr_1", 2);
@@ -1110,11 +1744,77 @@ test("project history undo removes one batch and only its new project, then perm
   assert.equal((await call("history.import",{items})).added,2);
 });
 
-test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
-  const { call, project, env } = await session(t);
+async function databaseSession(t, profile = "") {
+  // Node runs after hooks in registration order. Windows cannot remove the world with SQLite still open.
+  let db;
+  t.after(() => db?.close());
+  const world = await session(t, "", false, { profile });
   const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
-  t.after(() => db.close());
+  db = new DatabaseSync(join(world.env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  return { ...world, db };
+}
+
+test("output_file dispatches HTML chip actions in a protected app profile", async (t) => {
+  const { call, project, db } = await databaseSession(t, "app.sequence.next");
+  db.exec("PRAGMA busy_timeout=5000");
+  const thread = String(db.prepare(
+    "INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Pages','claude',?,1,1)",
+  ).run(project).lastInsertRowid);
+  const content = "<!doctype html><h1>Benchmark</h1>";
+  const digest = createHash("sha256").update(content).digest("hex");
+  const page = (path, truncated = false, hash = digest) => ({
+    thread, artifact_id: db.prepare(
+      "INSERT INTO artifacts(thread_id,key,version,title,path,kind,language,content,size,sha256,truncated,created_at) VALUES(?,?,1,'Site benchmark',?,'html','html',?,?,?,?,1)",
+    ).run(thread, path, path, content, content.length, hash, Number(truncated)).lastInsertRowid,
+  });
+  const { outputAction } = createRequire(import.meta.url)("../../../desktop/preview.cjs");
+  const file = join(project, "Site benchmark.html");
+  writeFileSync(file, content);
+  const cases = [["relative", "Site benchmark.html"], ["absolute", file], ["published", ""], ["retained", "gone.html"]];
+  // The Rust publisher records the verbatim drive path returned by canonicalize on Windows.
+  if (process.platform === "win32") cases.push(["canonical drive", toNamespacedPath(file)]);
+  for (const [name, path] of cases) {
+    await t.test(name, async () => {
+      const ref = page(path);
+      const found = await call("output_file", ref);
+      const stored = !path || path === "gone.html";
+      assert.equal(!!found.stored, stored);
+      assert.equal(found.opens, false);
+      assert.equal(readFileSync(found.path, "utf8"), content);
+      if (!stored) assert.equal(found.path, file);
+      else {
+        assert.equal(statSync(found.path).mode & 0o222, 0);
+        await assert.rejects(call("file_locate", { thread, path: found.path }));
+      }
+      const sent = [];
+      const os = {
+        platform: "win32", shell: { showItemInFolder: p => sent.push(["show", p]) },
+        clipboard: { writeText: p => sent.push(["path", p]) }, copyFile: p => sent.push(["copy", p]),
+      };
+      const act = action => outputAction(ref, action, undefined, call, os);
+      assert.deepEqual(await act("look"), stored ? { stored: true } : { path: file });
+      assert.deepEqual(await act("apps"), []);
+      await assert.rejects(act("with"), /Cannot open/);
+      for (const action of ["show", "copy", "path"]) await act(action);
+      assert.deepEqual(sent, ["show", "copy", "path"].map(action => [action, found.path]));
+    });
+  }
+  for (const ref of [page("cut.html", true), page("bad.html", false, "a".repeat(64))])
+    await assert.rejects(call("output_file", ref), /incomplete/);
+  for (const path of ["../gone.html", join(project, "..", "gone.html"), ".ssh/gone.html", "gone.cmd",
+    "\\\\?\\UNC\\host\\share\\page.html", "\\\\?\\GLOBALROOT\\page.html", "\\\\.\\C:\\page.html",
+    "C:relative.html", "page:ads.html", file + ":stream", "\\\\host\\share\\test.html", "//host/share/test.html"])
+    await assert.rejects(call("output_file", page(path)));
+  const elsewhere = join(project, "..", "elsewhere");
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, join(project, "redirect"), "junction");
+  await assert.rejects(call("output_file", page("redirect/gone.html")));
+  db.prepare("INSERT INTO sync_thread_owner(id,device) VALUES(?,?)").run(thread, "Studio");
+  await assert.rejects(call("output_file", page("remote.html")), /another computer/);
+});
+
+test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
+  const { call, project, env, db } = await databaseSession(t);
   db.exec("PRAGMA busy_timeout=5000");
   const add = () => String(db.prepare("INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Draft','claude',?,1,1)").run(project).lastInsertRowid);
   const thread = add(), other = add();
@@ -1196,11 +1896,8 @@ test("output_file resolves only this local thread's stored artifact or file widg
 });
 
 test("output_handler_roots includes projects, other worktrees and the application stores", async (t) => {
-  const { call, project, env } = await session(t);
-  const { DatabaseSync } = await import("node:sqlite");
+  const { call, project, env, db } = await databaseSession(t);
   const store = join(env.SEQUENCE_DEBUG_PROFILE, "app");
-  const db = new DatabaseSync(join(store, "sequence.db"));
-  t.after(() => db.close());
   const other = join(project, "..", "other"), tree = join(project, "..", "tree");
   db.prepare("INSERT INTO threads(title,agent,project,worktree,created_at,updated_at) VALUES('Other','claude',?,?,1,1)").run(other, tree);
   const roots = await call("output_handler_roots");
@@ -1208,16 +1905,13 @@ test("output_handler_roots includes projects, other worktrees and the applicatio
 });
 
 test("project history excludes pre-upgrade resume records without usage, including parked seats", async t => {
-  const { call, env, project } = await session(t);
+  const { call, env, project, db } = await databaseSession(t);
   const put = logs(env);
   put("claude", project, "fork", 1);
   put("codex", project, "parked", 2);
   put("codex", project, "other", 3);
   const stale = (await call("history.list")).items.filter(item => item.key !== "codex:other");
   assert.equal(stale.length, 2);
-  const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
-  t.after(() => db.close());
   const id = db.prepare("INSERT INTO threads(title,agent,created_at,updated_at) VALUES('Fork','claude',1,1)").run().lastInsertRowid;
   const save = db.prepare("INSERT INTO app_kv(key,value) VALUES(?,?)");
   save.run("resume." + id, ["claude","default",project,"config","fork"].join("\t"));
@@ -1233,7 +1927,7 @@ test("project history rejects a selected folder redirected to a CLI home", async
   logs(env)("codex", link, "alias", 1);
   const { items } = await call("history.list");
   assert.equal(items[0].sensitive, false);
-  rmSync(link);
+  unlinkSync(link);
   symlinkSync(join(env.HOME, ".claude"), link, "junction");
   const result = await call("history.import", {items});
   assert.deepEqual([result.added, result.failed], [0, 1]);
@@ -1275,7 +1969,7 @@ test("project history stores one canonical project even if an alias moves after 
   assert.equal(items.length, 2);
   assert.equal(new Set(items.map(i => i.resolved)).size, 1);
   assert.equal((await call("history.import",{items})).added, 2);
-  rmSync(link);
+  unlinkSync(link);
   symlinkSync(join(env.HOME, ".claude"), link, "junction");
   const home = await call("home");
   assert.deepEqual(home.projects.map(p => p.path), [project]);

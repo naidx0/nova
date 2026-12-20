@@ -72,8 +72,31 @@ const release = (f, ...args) => {
   const keys = args[0]?.keys ? args.shift().keys : [f.pub];
   const run = path.join(f.dir, "run.mjs");
   writeFileSync(run, `import { cli } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};\ncli(process.argv.slice(2), ${JSON.stringify({ keychain: f.keychain, keys })});\n`);
-  return spawnSync(process.execPath, [run, ...args, "--mac-dir", f.mac, "--out", f.out], { encoding: "utf8", windowsHide: true, env: f.env, cwd: f.dir });
+  return spawnSync(process.execPath, [run, ...args, ...(args.includes("--windows-only") ? [] : ["--mac-dir", f.mac]), "--out", f.out], { encoding: "utf8", windowsHide: true, env: f.env, cwd: f.dir });
 };
+
+
+test("a Windows-only release signs just Windows without changing the cross-platform latest link", () => {
+  const f = fixture();
+  try {
+    for (const extra of [[], ["--win-dir", f.win, "--mac-dir", f.mac], ["--win-dir", f.win, "--no-windows"]]) {
+      const bad = release(f, version, "--windows-only", ...extra);
+      assert.notEqual(bad.status, 0);
+      assert.match(bad.stderr, /--windows-only requires/);
+    }
+    const r = release(f, version, "--windows-only", "--win-dir", f.win);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const bytes = readFileSync(path.join(f.out, "nova.json"));
+    const manifest = JSON.parse(bytes);
+    assert.deepEqual(Object.keys(manifest.platforms), [WIN]);
+    assert.equal(manifest.platforms[WIN].sha256, sha("win-zip"));
+    assert.ok(verifies(bytes, readFileSync(path.join(f.out, "nova.json.sig"), "utf8"), [f.pub]));
+    assert.equal(readFileSync(path.join(f.out, "SHA256SUMS"), "utf8"), `${sha("win-zip")}  ${archive(WIN)}\n`);
+    assert.match(r.stdout, /install.ps1.*--latest=false/);
+    assert.doesNotMatch(r.stdout, /install(-node)?\.sh|apple-darwin/);
+    assert.ok(!existsSync(f.ran));
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
 
 test("release.mjs writes nova.json, checksums, installers and notes, and prints the gh command it never runs", () => {
   const f = fixture();

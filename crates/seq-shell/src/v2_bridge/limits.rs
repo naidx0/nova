@@ -224,10 +224,11 @@ impl Api {
                     None,
                     None,
                     emit.clone(),
-                    false,
+                    None,
                     None,
                     None,
                     &retry.mentions,
+                    None,
                 )
                 .await;
             if let Err(message) = ran {

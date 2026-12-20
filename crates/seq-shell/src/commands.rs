@@ -8,9 +8,7 @@ use crate::{
 use seq_clis::detect;
 use sequence_core::approval::{Decision, Mode};
 use sequence_core::detect::DetectedCli;
-use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::Arc;
 
 /// The Git repositories a git automation can watch: the work tree each project sits in (its top level), then every
 /// repository a workspace links that is a folder on this computer; once each, in that order.
@@ -606,10 +604,12 @@ pub fn cli_version_rows(
     found: &[DetectedCli],
     timeout: std::time::Duration,
 ) -> Vec<seq_clis::CliVersion> {
+    let path = seq_clis::app_path();
     found
         .iter()
         .map(|d| {
-            let v = seq_clis::read_version_within(&d.path, &[], timeout);
+            let env = [("PATH".into(), crate::agents::update_path(&d.path, &path))];
+            let v = seq_clis::read_version_within(&d.path, &env, timeout);
             seq_clis::version_status(&d.kind, v.as_deref())
         })
         .collect()
@@ -716,6 +716,11 @@ impl Api {
     }
 
     pub(crate) fn models_for(live: Option<&live::Live>) -> sequence_core::providers::Registry {
+        Self::run_models_for(live).shown()
+    }
+
+    // Existing Pilots can still run on internal providers absent from the picker.
+    pub(crate) fn run_models_for(live: Option<&live::Live>) -> sequence_core::providers::Registry {
         use sequence_core::sync::Mutex;
         use std::sync::OnceLock;
         type Stamp = Option<(std::time::SystemTime, u64)>;
@@ -743,24 +748,27 @@ impl Api {
             sequence_core::providers::registry(),
             &cache,
             &Default::default(),
-        )
-        .shown();
+        );
         if let Ok(mut guard) = slot.lock() {
             *guard = Some((path, stamp, reg.clone()));
         }
         reg
     }
 
-    /// Ask every installed CLI for its models (in parallel, each with a timeout), update the cache, and return
+    /// Ask the selected installed CLIs for their models (in parallel, each with a timeout), update the cache, and return
     /// the merged registry. A CLI that fails keeps its cached or static list. `force` ignores a fresh cache.
     pub async fn models_refresh(
         &self,
         force: Option<bool>,
+        providers: Option<Vec<String>>,
     ) -> R<sequence_core::providers::Registry> {
         let data = live::data_dir();
         let path = seq_providers::models::cache_path(&data);
         // The boot's detector (the repo's fakes on a test back end), never a second scan of PATH.
-        let found = self.detected();
+        let mut found = self.detected();
+        if let Some(ids) = providers {
+            found.retain(|cli| ids.contains(&cli.kind));
+        }
         let versions = crate::rt::spawn_blocking({
             let found = found.clone();
             move || cli_versions(&found)
@@ -859,19 +867,13 @@ mod driver_ask_tests {
             .unwrap()
             .id;
         assert!(matches!(events.try_recv(), Ok(AgentEvent::Approval { .. })));
-        assert!(DRIVER_ASKS
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|ask| ask.run_id == run));
+        // The question's own channel now holds the decline, so cancelling must retire both ways to answer it.
+        assert_eq!(hub.pending_ids(), std::slice::from_ref(&id));
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
         assert!(!hub.respond(&id, Decision::Allow));
-        assert!(!DRIVER_ASKS
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|ask| ask.run_id == run));
+        assert!(!hub.decline_with_reason(&id, "too late"));
+        assert!(hub.pending_ids().is_empty());
         assert!(matches!(
             events.try_recv(),
             Ok(AgentEvent::ApprovalResolved { id: resolved, decision: Decision::Deny }) if resolved == id
@@ -945,19 +947,18 @@ impl Api {
     }
 
     pub fn respond_approval(&self, approval_id: String, decision: Decision) -> bool {
-        self.resolve_approval(&approval_id, decision, None)
+        self.resolve_approval(&approval_id, decision, None, || {
+            self.hub.respond(&approval_id, decision)
+        })
     }
 
     fn resolve_approval(
         &self,
         id: &str,
         decision: Decision,
-        answers: Option<(i64, &serde_json::Value)>,
+        answers: Option<&serde_json::Value>,
+        resolve: impl FnOnce() -> bool,
     ) -> bool {
-        let resolve = || match answers {
-            Some((thread, values)) => self.hub.answer_vendor(thread, id, values),
-            None => self.hub.respond(id, decision),
-        };
         let Some(q) = self.approvals_pending().into_iter().find(|q| q.id == id) else {
             return false;
         };
@@ -971,7 +972,7 @@ impl Api {
         let Some(thread) = q.thread_id else {
             return resolve();
         };
-        let Some(record) = pilot_form_record(&q.input, decision, answers.map(|(_, a)| a)) else {
+        let Some(record) = pilot_form_record(&q.input, decision, answers) else {
             return resolve();
         };
         // Hold the writer until the record is in place so the resumed run's reply follows it.
@@ -1016,25 +1017,11 @@ impl Api {
             r.id == question_id
                 && sequence_core::runs::thread_id_from_run_id(&r.run_id) == Some(thread_id)
         })?;
-        // Handed to the driver that asked this very question (none for the browser tool, a connector, computer use or
-        // a Ship card: they only take the Deny), under the lock, so a Deny that wins the race never reads it.
-        let asks = DRIVER_ASKS.lock().unwrap();
-        let ask = asks.iter().find(|a| {
-            a.run_id == q.run_id
-                && a.tool == q.tool
-                && a.input == q.input
-                && a.reason.lock().unwrap().is_none()
-        });
-        if let Some(a) = ask {
-            *a.reason.lock().unwrap() = Some(reason.to_string());
-        }
-        if !self.resolve_approval(&q.id, Decision::Deny, None) {
-            if let Some(a) = ask {
-                *a.reason.lock().unwrap() = None;
-            }
+        if !self.resolve_approval(&q.id, Decision::Deny, None, || {
+            self.hub.decline_with_reason(&q.id, reason)
+        }) {
             return None;
         }
-        drop(asks);
         if let Err(err) = self
             .store
             .lock()
@@ -1107,7 +1094,9 @@ impl Api {
         question_id: &str,
         answers: &serde_json::Value,
     ) -> bool {
-        self.resolve_approval(question_id, Decision::Allow, Some((thread_id, answers)))
+        self.resolve_approval(question_id, Decision::Allow, Some(answers), || {
+            self.hub.answer_vendor(thread_id, question_id, answers)
+        })
     }
 }
 
@@ -1144,29 +1133,6 @@ fn pilot_form_record(
     Some(json!({"fields":fields, "answers":answers}))
 }
 
-/// A run driver's question in flight (#1243): a typed decline of exactly this question hands its text here, and it goes
-/// when the question resolves either way, so it never rides a later Deny.
-struct DriverAsk {
-    run_id: String,
-    tool: String,
-    input: serde_json::Value,
-    reason: Mutex<Option<String>>,
-}
-
-static DRIVER_ASKS: std::sync::LazyLock<Mutex<Vec<Arc<DriverAsk>>>> =
-    std::sync::LazyLock::new(Default::default);
-
-struct DriverAskRegistration(Arc<DriverAsk>);
-
-impl Drop for DriverAskRegistration {
-    fn drop(&mut self) {
-        DRIVER_ASKS
-            .lock()
-            .unwrap()
-            .retain(|ask| !Arc::ptr_eq(ask, &self.0));
-    }
-}
-
 /// The driver of `run_id` asks the person about `tool` with `input`, and on a Deny is told the text a typed decline of
 /// this question gave (none when the person pressed Deny, allowed, or declined another question).
 pub(crate) async fn ask_as_driver(
@@ -1175,22 +1141,7 @@ pub(crate) async fn ask_as_driver(
     tool: &str,
     input: serde_json::Value,
 ) -> (Decision, Option<String>) {
-    let ask = Arc::new(DriverAsk {
-        run_id: run_id.into(),
-        tool: tool.into(),
-        input: input.clone(),
-        reason: Mutex::new(None),
-    });
-    DRIVER_ASKS.lock().unwrap().push(ask.clone());
-    let registration = DriverAskRegistration(ask.clone());
-    let (d, why) = hub.request_why_text(run_id, tool, input).await;
-    drop(registration);
-    let typed = ask.reason.lock().unwrap().take();
-    match d {
-        // A typed decline's own words go to the agent over the hub's kind message.
-        Decision::Deny => (d, typed.or(why)),
-        _ => (d, why),
-    }
+    hub.request_driver(run_id, tool, input).await
 }
 
 /// A question that is still waiting for the person, as the page needs it to draw the card again after a reload.
@@ -1258,6 +1209,18 @@ impl Api {
     }
 
     pub(crate) fn stop_thread(&self, thread_id: i64) -> R<()> {
+        // A synced copy can only stop a continuation sent to its owner.
+        let owner = self
+            .store
+            .lock()
+            .map_err(crate::e)?
+            .thread_owner(thread_id)?;
+        if let Some(owner) = owner {
+            let computer = self.online_thread_owner(&owner)?;
+            return self
+                .peers()?
+                .with(|m| m.stop_continuation(thread_id, Some(&computer.key)));
+        }
         self.runs.stop_thread(thread_id);
         // Stop also cancels a turn a usage limit left waiting for its reset.
         if let Ok(s) = self.store.lock() {
@@ -1644,15 +1607,16 @@ impl Api {
             role,
             teammate,
             emit,
-            false,
+            None,
             None,
             None,
             &[],
+            None,
         )
         .await
     }
 
-    /// [`Api::run_agent`]; `resumed` (the timed resume of a turn a usage limit ended) goes on with the run it continues,
+    /// [`Api::run_agent`]; `resume` (the timed resume of a turn a usage limit ended) goes on with the run it continues,
     /// a placed one too. `sent_for`: a message the app queued, who queued it and the run it was sent for
     /// ([`sequence_core::approval::Origin`]): its turn keeps that run's seat, and a friend's never goes to a linked
     /// computer, which takes what it is sent as the owner's own.
@@ -1670,10 +1634,11 @@ impl Api {
         role: Option<String>,
         teammate: Option<String>,
         emit: Emit,
-        resumed: bool,
+        resume: Option<crate::chat::TimedResume>,
         sent_for: Option<(String, Option<sequence_core::approval::Origin>)>,
         picked: Option<crate::dm::Picked>,
         mentions: &[sequence_core::store::ThreadMention],
+        claim: Option<crate::turn::ClaimedTurn<'_>>,
     ) -> R<()> {
         let (who, origin) = match sent_for {
             Some((w, o)) => (Some(w), o),
@@ -1684,9 +1649,17 @@ impl Api {
                 .then(sequence_core::approval::Origin::unknown)
         });
         let friend = origin.as_ref().is_some_and(|o| o.friend);
+        let resumed = resume.is_some();
+        let reply_mark = resume.and_then(|r| r.reply_mark);
         // Run here (T75): a thread routed to a linked computer runs its turn there, through that computer's
         // pilot; a pin whose Pilot row was deleted refuses plainly (665), never a quiet local turn.
         match self.run_route(thread_id) {
+            route
+                if reply_mark.is_some()
+                    && !matches!(route, crate::peers::devices::RunRoute::Local) =>
+            {
+                return Err("Continue this run on its own computer.".into());
+            }
             crate::peers::devices::RunRoute::Machine(_)
             | crate::peers::devices::RunRoute::Device(_)
                 if friend =>
@@ -1748,6 +1721,7 @@ impl Api {
         }
         // Agents allowed (T76): a Pilot runs only where its sandbox lets it.
         if let Some(c) = &teammate {
+            let reg = Self::run_models_for(self.live.get().map(std::sync::Arc::as_ref));
             let mut direct = None;
             let placed = {
                 let found = {
@@ -1762,8 +1736,12 @@ impl Api {
                                 && (p == sequence_core::sandboxes::AUTO || p.starts_with("device:"))
                             {
                                 // Route and sign the same pick as a local direct turn. Keep the original profile for the identity check.
-                                let (mut effective, run) =
-                                    crate::teammates::direct_turn_in(&s, &t.id, Some(thread_id))?;
+                                let (mut effective, run) = crate::teammates::direct_turn_with(
+                                    &s,
+                                    &t.id,
+                                    Some(thread_id),
+                                    &reg,
+                                )?;
                                 effective.model = run.model;
                                 effective.effort = run.effort;
                                 direct = Some(effective);
@@ -1858,8 +1836,18 @@ impl Api {
             None if !mentions.is_empty() => PromptOrigin::Composer(mentions),
             author => PromptOrigin::Other(author),
         };
-        crate::turn::start_bound_turn(self, turn, emit, None, None, source, origin, None, picked)
-            .await
+        // Only a direct local send can opt into a paid speed. Background and remote starts bypass this door.
+        let direct = !resumed
+            && who.is_none()
+            && !turn.unattended
+            && turn.role.is_none()
+            && turn.teammate.is_none()
+            && turn.model.is_some();
+        crate::turn::start_checked_turn(
+            self, turn, emit, None, None, source, origin, None, picked, None, direct, claim,
+            reply_mark,
+        )
+        .await
     }
 
     /// "Switch now" on a paused thread's status row: continue on the agent the notice named, through the normal switch.
@@ -2415,6 +2403,8 @@ mod cli_version_tests {
 mod worktree_start_tests {
     use super::*;
     use sequence_core::approval::ApprovalHub;
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
 
     fn api() -> Api {
         Api {
@@ -2635,6 +2625,8 @@ fn dirs_home() -> std::path::PathBuf {
 mod archive_source_tests {
     use super::*;
     use sequence_core::store::ArchiveSource;
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
 
     struct Seen(Mutex<Vec<crate::Event>>);
     impl crate::Events for Seen {

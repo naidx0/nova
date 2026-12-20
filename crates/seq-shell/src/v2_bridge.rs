@@ -4,6 +4,7 @@
 //! ([`crate::store_actor::StoreActor`]): [`Api::sidebar_summary_snapshot`] and one read per detail.
 //! Works identically whether the customer has zero Pilots or many Pilots configured: no Pilot
 //! handles or mock records are ever hardcoded.
+use crate::live::Guard;
 use crate::peers::devices::DeviceRow;
 use crate::{Api, Events, R};
 use sequence_core::memlayers::project_repo;
@@ -56,6 +57,9 @@ pub struct V2ThreadRow {
     /// Its folder on this computer; empty for none and for a copy of another computer's thread.
     #[serde(default)]
     pub folder: String,
+    /// A synced copy, even before the owner key arrives.
+    #[serde(default)]
+    pub copy: bool,
     /// Its project's identity on every computer ([`sequence_core::memlayers::project_repo`]): `git:host/owner/repo`
     /// for any spelling of one remote, `path:<hash>` for a folder with no remote, empty for none. Rows group and match
     /// by it, so two repositories that share a name (`workspace`) stay apart.
@@ -66,6 +70,9 @@ pub struct V2ThreadRow {
     pub elapsed_secs: u64,
     /// When its running turn began (ms since the epoch); `None` while nothing runs. A view counts its clock from it.
     pub started_at_ms: Option<i64>,
+    /// Stable host identity for matching that computer's provider offers.
+    #[serde(default)]
+    pub machine_key: Option<String>,
     pub machine_name: String,
     pub machine_transport: String,
     /// The agent the thread runs on now (`Store::thread_side`), for the row's provider mark.
@@ -110,6 +117,11 @@ pub struct V2SubagentRow {
     #[serde(default)]
     pub parent_folder: bool,
 }
+
+/// The refusal of a follow-up queued here for a thread another computer runs: the queue is this computer's.
+const QUEUED_ELSEWHERE: &str =
+    "This thread runs on another computer, so a message cannot wait in line for it here. \
+                                Send it again once the current reply ends.";
 
 /// How a thread's subagents stand: every one is counted once, as running (queued and waiting too), stopped,
 /// failed or done (finished, or idle at rest).
@@ -208,6 +220,9 @@ pub struct V2ThreadDetail {
     pub limits: Vec<V2LimitBar>,
     /// When the thread's running turn began (ms since the epoch); `None` while nothing runs.
     pub turn_started_at_ms: Option<i64>,
+    /// This machine's process limiter has a waiter for this thread.
+    #[serde(default)]
+    pub waiting_for_agent_slot: bool,
     /// The step the running turn is on now; `None` between steps and at rest.
     pub step: Option<V2StepClock>,
     /// A turn a plan limit stopped: the card over the composer. `None` when no limit holds the thread.
@@ -267,6 +282,9 @@ pub struct V2PromptRequest {
     pub provider: Option<String>,
     pub thread_id: Option<String>,
     pub project: Option<String>,
+    /// The expected repository of a new thread's checkout, as its computer reported it (`host/path`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_remote: Option<String>,
     pub machine: Option<String>,
     pub model: String,
     pub effort: String,
@@ -280,6 +298,8 @@ pub struct V2PromptRequest {
     #[serde(default)]
     pub permission_mode: Option<String>,
 }
+
+pub(crate) type Steers = HashMap<i64, std::collections::VecDeque<(i64, V2PromptRequest)>>;
 
 pub use seq_providers::modes::{ModeKind as V2PermissionKind, ModeOption as V2PermissionMode};
 
@@ -832,6 +852,7 @@ fn build_thread_detail(
         usage_pct,
         limits: limit_bars(plan_limits, &seat.agent),
         turn_started_at_ms,
+        waiting_for_agent_slot: sequence_core::agent_slots::global().is_waiting(tid),
         step,
         limit: limits::thread_hold(s, &thread, now),
         seat,
@@ -1127,32 +1148,48 @@ impl Api {
             .filter(|t| coding_row(t))
             .map(|t| t.id)
             .collect();
-        let (started, side_devices, agents, pins, owners) = self
-            .reads(move |s| {
-                let agents: HashMap<i64, String> = top_ids
-                    .iter()
-                    .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
-                    .collect();
-                let pins: HashMap<i64, String> = top_ids
-                    .into_iter()
-                    .filter_map(|id| Some((id, crate::peers::devices::run_on(s, id)?)))
-                    .collect();
-                let started: HashMap<i64, i64> = live_ids
-                    .into_iter()
-                    .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
-                    .collect();
-                let devices: HashMap<i64, String> = side_ids
-                    .into_iter()
-                    .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
-                    .collect();
-                Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
-            })
-            .unwrap_or_default();
+        let (started, side_devices, agents, pins, elsewhere, owners) = self.reads(move |s| {
+            let agents: HashMap<i64, String> = top_ids
+                .iter()
+                .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
+                .collect();
+            let pins: HashMap<i64, String> = top_ids
+                .iter()
+                .filter_map(|&id| Some((id, crate::peers::devices::run_on(s, id)?)))
+                .collect();
+            let started: HashMap<i64, i64> = live_ids
+                .into_iter()
+                .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
+                .collect();
+            let devices: HashMap<i64, String> = side_ids
+                .into_iter()
+                .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
+                .collect();
+            let elsewhere: HashMap<i64, (String, String)> = top_ids
+                .into_iter()
+                .filter_map(|id| {
+                    let there = s.run_on_project(id).ok()??;
+                    Some((id, (there.folder, there.project)))
+                })
+                .collect();
+            Ok::<_, String>((
+                started,
+                devices,
+                agents,
+                pins,
+                elsewhere,
+                s.thread_owners()?,
+            ))
+        })?;
+        // Another computer's folder is filed by what that computer reported, never by this computer's disk.
+        let started_elsewhere = |t: &Thread| {
+            (elsewhere.get(&t.id)).is_some_and(|(folder, _)| t.project.as_deref() == Some(folder))
+        };
         // Each folder here by its repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = snap
             .threads
             .iter()
-            .filter(|t| !owners.contains_key(&t.id))
+            .filter(|t| coding_row(t) && !owners.contains_key(&t.id) && !started_elsewhere(t))
             .filter_map(|t| t.project.clone())
             .filter(|f| !f.trim().is_empty())
             .collect();
@@ -1193,7 +1230,7 @@ impl Api {
             } else {
                 0
             };
-            // The room's host, else the computer the thread is pinned to run on: either way its turns run there.
+            // A synced copy runs on its owner, even before the circle has supplied its key.
             let host = summary
                 .and_then(|r| r.host_device_id.as_deref())
                 .filter(|k| !k.is_empty());
@@ -1201,14 +1238,21 @@ impl Api {
                 .get(&t.id)
                 .map(String::as_str)
                 .filter(|k| !k.is_empty());
-            let target = host.or(pin);
+            let owner = owners.get(&t.id);
+            let target = match owner {
+                Some(o) if o.confirmed => o.key.as_deref(),
+                Some(_) => None,
+                None => host.or(pin),
+            };
             let (machine_name, machine_transport) =
                 match target.and_then(|k| device_by_key.get(k).copied()) {
-                    Some(dev) => (dev.name.clone(), device_transport(dev)),
-                    None if target.is_some() && target != local_key => {
+                    Some(dev) if owner.is_none() || !dev.this => {
+                        (dev.name.clone(), device_transport(dev))
+                    }
+                    _ if owner.is_some() || (target.is_some() && target != local_key) => {
                         ("Another computer".to_string(), "relay".to_string())
                     }
-                    None => (local_name.clone(), "local".to_string()),
+                    _ => (local_name.clone(), "local".to_string()),
                 };
             let branch = t
                 .worktree
@@ -1231,8 +1275,12 @@ impl Api {
             } else {
                 t.title.clone()
             };
-            let (repo, folder) = match owners.get(&t.id) {
+            let (repo, folder) = match owner {
                 Some(o) => (o.project.as_deref().map(project_repo), None),
+                None if started_elsewhere(t) => (
+                    elsewhere.get(&t.id).map(|(_, repo)| project_repo(repo)),
+                    t.project.clone(),
+                ),
                 None => (
                     t.project
                         .as_deref()
@@ -1251,11 +1299,15 @@ impl Api {
                 id: t.id.to_string(),
                 workspace: workspace_for_thread(t, repo, &snap.thread_workspaces),
                 folder: folder.unwrap_or_default(),
+                copy: owner.is_some(),
                 repo: repo.unwrap_or_default().to_string(),
                 title,
                 status,
                 elapsed_secs,
                 started_at_ms,
+                machine_key: target
+                    .filter(|_| machine_transport != "local")
+                    .map(str::to_owned),
                 machine_name,
                 machine_transport,
                 agent: agents
@@ -1350,6 +1402,14 @@ impl Api {
     /// in the thread and says so on `thread://event`.
     pub fn v2_send_prompt(&self, req: V2PromptRequest) -> R<String> {
         self.submit_prompt(req, None, None)?
+            .map(|(tid, _)| tid.to_string())
+            .ok_or_else(|| "A turn is already starting on this thread.".into())
+    }
+
+    /// The desktop steers only the row this submission inserted locally. A start or a remote
+    /// continuation has no such row. The public send reply remains the thread ID string.
+    pub fn v2_send_prompt_with_queue(&self, req: V2PromptRequest) -> R<(i64, Option<i64>)> {
+        self.submit_prompt_inner(req.clone(), None, None, Some(req))?
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
@@ -1358,12 +1418,63 @@ impl Api {
         Ok(self.submit_prompt(req, Some(row), None)?.is_some())
     }
 
+    /// Desktop has no open chat to drain queued turns. Keep only its own receipts, in insertion order.
+    async fn drain_steers(weak: std::sync::Weak<Api>, tid: i64) {
+        while let Some(api) = weak.upgrade() {
+            let Some(live) = api.live.get() else { return };
+            let done = live.tails_done.notified();
+            tokio::pin!(done);
+            done.as_mut().enable();
+            let (row, req) = {
+                let mut steers = live.steers.guard();
+                let Some(next) = steers.get(&tid).and_then(|q| q.front()).cloned() else {
+                    steers.remove(&tid);
+                    return;
+                };
+                next
+            };
+            match api.v2_try_send_queued(req, row) {
+                Ok(false) => {
+                    // Startup reservations and edits from another connection have no turn-tail signal.
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(250), done).await;
+                    continue;
+                }
+                Err(why) => {
+                    if let Ok(db) = api.store.lock() {
+                        let _ = db.add_message(tid, "agent", "error", &why);
+                    }
+                    api.events.emit(
+                        "thread://event",
+                        serde_json::json!({"thread_id":tid,"event":{"type":"error","message":why}}),
+                    );
+                }
+                Ok(true) => {}
+            }
+            if let Some(queue) = live.steers.guard().get_mut(&tid) {
+                // Stop can clear this worker's receipts while a new send appends another.
+                if queue.front().is_some_and(|(id, _)| *id == row) {
+                    queue.pop_front();
+                }
+            }
+        }
+    }
+
     pub(crate) fn submit_prompt(
         &self,
         req: V2PromptRequest,
         queued: Option<i64>,
+        reservation: Option<sequence_core::runs::StartReservation>,
+    ) -> R<Option<(i64, Option<i64>)>> {
+        self.submit_prompt_inner(req, queued, reservation, None)
+    }
+
+    fn submit_prompt_inner(
+        &self,
+        req: V2PromptRequest,
+        queued: Option<i64>,
         mut reservation: Option<sequence_core::runs::StartReservation>,
-    ) -> R<Option<String>> {
+        desktop: Option<V2PromptRequest>,
+    ) -> R<Option<(i64, Option<i64>)>> {
         let text = req.text.trim();
         if text.is_empty() {
             return Err("Prompt text cannot be empty.".into());
@@ -1381,7 +1492,23 @@ impl Api {
         // What the prompt leaves out comes from this computer's defaults: a new thread naming no model starts on the
         // default, a named model with no effort runs at the one last chosen for it.
         let reg = Api::models_for(self.live.get().map(Arc::as_ref));
-        if let Some(provider) = &req.provider {
+        // A synced thread's model may exist only in its owner's CLI. Never borrow this computer's
+        // per-model effort when sending a choice there.
+        let hosted_pick = if let Some(tid) = req
+            .thread_id
+            .as_deref()
+            .and_then(|id| id.trim().parse::<i64>().ok())
+            .filter(|_| model.is_some() && req.provider.is_some())
+        {
+            self.store
+                .lock()
+                .map_err(crate::e)?
+                .thread_owner(tid)?
+                .is_some()
+        } else {
+            false
+        };
+        if let Some(provider) = req.provider.as_ref().filter(|_| !hosted_pick) {
             if reg
                 .provider(provider)
                 .and_then(|p| p.model(model.as_deref()?))
@@ -1390,7 +1517,7 @@ impl Api {
                 return Err("The selected model is no longer available from this provider. Choose another model.".into());
             }
         }
-        let (default, effort) = if model.is_some() && effort.is_some() {
+        let (default, effort) = if hosted_pick || (model.is_some() && effort.is_some()) {
             (None, effort)
         } else if new_thread || model.is_some() {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -1412,6 +1539,7 @@ impl Api {
             );
         }
 
+        let mut target = None;
         let (tid, agent, resolved_project, is_working) = if let Some(raw_id) =
             req.thread_id.as_deref().filter(|s| !s.trim().is_empty())
         {
@@ -1429,6 +1557,23 @@ impl Api {
                 // A steer only adds a queue row. Reserve fresh starts under the same lock as the status read.
                 let working =
                     ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
+                if let Some(row) = queued {
+                    let items = s.queue_list(tid).map_err(|e| e.message)?;
+                    if !items
+                        .iter()
+                        .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text)
+                    {
+                        return Ok(Some((tid, None)));
+                    }
+                }
+                let working = if let Some(live) = self.live.get().filter(|_| desktop.is_some()) {
+                    if working {
+                        target = live.steer_target(tid);
+                    }
+                    working || live.steers.guard().contains_key(&tid)
+                } else {
+                    working
+                };
                 if working && (queued.is_some() || reservation.is_some()) {
                     return Ok(None);
                 }
@@ -1444,9 +1589,20 @@ impl Api {
                         || s.thread_teammate(tid).is_some());
                 (thread, s.thread_owner(tid)?, pilot_dm, working)
             };
+            if hosted_pick && owner.is_none() {
+                return Err("The thread's computer changed. Open the thread again.".into());
+            }
             let agent = req.provider.unwrap_or_else(|| {
                 resolve_agent_for_model(&reg, model.as_deref().unwrap_or(""), Some(&thread.agent))
             });
+            // With no pick in the send, the thread's own must hold for this agent: refused here, before anything is
+            // kept or queued, rather than when the run opens.
+            let saved = match &picked_mode {
+                Some(_) => None,
+                None => {
+                    crate::live::thread_mode(&*self.store.lock().map_err(crate::e)?, tid, &agent)?
+                }
+            };
             if owner.is_some()
                 || matches!(
                     self.run_route(tid),
@@ -1454,34 +1610,32 @@ impl Api {
                         | crate::peers::devices::RunRoute::Device(_)
                 )
             {
-                let saved = self
-                    .store
-                    .lock()
-                    .map_err(crate::e)?
-                    .thread_permission_mode(tid)
-                    .filter(|(p, _)| p == &agent)
-                    .map(|(_, m)| m);
                 crate::peers::commands::machine_mode(
                     &agent,
                     picked_mode.as_deref().or(saved.as_deref()),
                 )?;
+            } else if !pilot_dm {
+                if let Some(live) = self.live.get() {
+                    live.require_provider(&agent)?;
+                }
             }
             if let Some(owner) = owner {
                 if queued.is_some() {
-                    return Err("This thread belongs to another computer.".into());
+                    return Err(QUEUED_ELSEWHERE.into());
                 }
                 use crate::peers::devices::{DevicePick, DeviceTarget};
-                let computer = self
-                    .owner_computer(&owner.device, &self.devices_list()?.devices)
-                    .filter(|c| c.online && c.linked)
-                    .ok_or("This thread's computer is offline.")?;
+                let computer = self.online_thread_owner(&owner)?;
                 if req.worktree || project.is_some() || agent != thread.agent {
                     return Err(
                         "Continue with the original agent and folder on that computer.".into(),
                     );
                 }
                 if let Some(model) = &model {
-                    crate::peers::runner::sent_model(&computer.name, &agent, model)?;
+                    if !sequence_core::providers::safe_model_id(model)
+                        || sequence_core::providers::agent_for(&agent, Some(model)) != agent
+                    {
+                        return Err("Choose a model from the thread's provider.".into());
+                    }
                 }
                 let uid = {
                     let s = self.store.lock().map_err(crate::e)?;
@@ -1491,10 +1645,12 @@ impl Api {
                     s.thread_uid(tid)?
                         .ok_or("The original thread is unavailable.")?
                 };
+                // A provider-less model from a legacy client is a hint, not a request to change
+                // the owner's selection. The explicit picker always names both.
                 let pick = DevicePick {
                     provider: agent,
-                    model,
-                    effort,
+                    model: model.filter(|_| hosted_pick),
+                    effort: effort.filter(|_| hosted_pick),
                 };
                 let place = seq_peer::social::DevicePlace {
                     thread: Some(uid),
@@ -1514,7 +1670,7 @@ impl Api {
                         now_ms(),
                     )
                 })?;
-                return Ok(Some(tid.to_string()));
+                return Ok(Some((tid, None)));
             }
             let resolved_project = project.or(thread.project);
             if live_app.is_some() && resolved_project.is_none() && !pilot_dm {
@@ -1529,6 +1685,14 @@ impl Api {
                 return Err(crate::turn::NO_PROJECT.into());
             }
             let title = prompt_title(text);
+            let expected = req
+                .project_remote
+                .as_deref()
+                .map(|r| {
+                    sequence_core::memlayers::repo_identity(r)
+                        .ok_or("The repository is unknown. Choose the project again.")
+                })
+                .transpose()?;
             let agent = match &default {
                 Some(d) => d.provider.clone(),
                 None => req.provider.unwrap_or_else(|| {
@@ -1539,6 +1703,9 @@ impl Api {
                 offered_mode(&agent, m)?;
             }
             let tid = if let Some(device_key) = remote_device {
+                if let Some(repo) = &expected {
+                    seq_peer::social::DevicePlace::check_checkout(project.as_deref(), repo)?;
+                }
                 crate::peers::commands::machine_mode(&agent, picked_mode.as_deref())?;
                 let row = self
                     .devices_list()?
@@ -1561,15 +1728,26 @@ impl Api {
                 if live_app.is_none() {
                     return Err("The run engine is not ready.".into());
                 }
-                self.create_thread_on(
+                self.create_thread_placed(
                     title,
                     agent.clone(),
                     Some("chat".to_string()),
                     project.clone(),
                     req.worktree.then_some(true),
                     Some(device_key.to_owned()),
+                    expected.map(|repo| format!("git:{repo}")).as_deref(),
                 )?
             } else {
+                if let Some(live) = self.live.get() {
+                    live.require_provider(&agent)?;
+                }
+                if let Some(repo) = expected {
+                    let folder = project.clone().ok_or(crate::turn::NO_PROJECT)?;
+                    let key = off_ui(move || sequence_core::memlayers::project_key(&folder))?;
+                    if project_repo(&key) != format!("git:{repo}") {
+                        return Err(format!("This folder is no longer a checkout of {repo}. Choose the project again."));
+                    }
+                }
                 self.create_thread(
                     title,
                     agent.clone(),
@@ -1583,33 +1761,89 @@ impl Api {
             }
             (tid, agent, project, false)
         };
-        if queued.is_some() || picked_mode.is_some() {
+        if let (true, Some(request), Some(app)) = (is_working, desktop, &live_app) {
+            let live = app
+                .live
+                .get()
+                .ok_or("A queued message needs a live thread.")?;
             let s = self.store.lock().map_err(crate::e)?;
-            if let Some(row) = queued {
+            let mut steers = live.steers.guard();
+            let row = s.queue_add(tid, text).map_err(|e| e.message)?.id;
+            let first = !steers.contains_key(&tid);
+            let pending = steers.entry(tid).or_default();
+            pending.push_back((row, request));
+            // Reordering is cosmetic. A concurrent writer can change the list, so always
+            // start the drain and recheck the exact receipt before claiming it.
+            if let Ok(items) = s.queue_list(tid) {
+                let mut ids: Vec<_> = items.iter().map(|q| q.id).collect();
+                ids.sort_by_key(|id| {
+                    pending
+                        .iter()
+                        .position(|(r, _)| r == id)
+                        .unwrap_or(usize::MAX)
+                });
+                if !ids.iter().copied().eq(items.iter().map(|q| q.id)) {
+                    let _ = s.queue_reorder(tid, &ids);
+                }
+            }
+            if let Some(run) = target {
+                self.runs.stop_run(&run);
+            }
+            if first {
+                crate::rt::spawn(Self::drain_steers(Arc::downgrade(app), tid));
+            }
+            return Ok(Some((tid, Some(row))));
+        }
+        let mut claimed = None;
+        if let Some(row) = queued {
+            let s = self.store.lock().map_err(crate::e)?;
+            // Stop may have cleared the FIFO after the worker copied its head.
+            if !self.live.get().is_some_and(|live| {
+                live.steers
+                    .guard()
+                    .get(&tid)
+                    .and_then(|q| q.front())
+                    .is_some_and(|(id, _)| *id == row)
+            }) {
+                return Ok(Some((tid, None)));
+            }
+            let start = reservation
+                .as_mut()
+                .ok_or("A queued turn needs a start reservation.")?;
+            // A second connection can edit or remove the row. Check and claim in one transaction.
+            let taken = s.queue_transaction(|| {
                 let own = s
                     .queue_list(tid)
                     .map_err(|e| e.message)?
                     .into_iter()
                     .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text);
                 if !own {
-                    return Ok(Some(tid.to_string()));
+                    return Ok(false);
                 }
-            }
-            if let Some(m) = &picked_mode {
-                s.set_thread_permission_mode(tid, &agent, m)
-                    .map_err(crate::e)?;
-            }
-            // Hold the reservation from the status check through dequeue and into run_agent.
-            if let Some(row) = queued {
-                if !s.queue_remove(row).map_err(|e| e.message)? {
-                    return Ok(Some(tid.to_string()));
+                if let Some(m) = &picked_mode {
+                    s.set_thread_permission_mode(tid, &agent, m)
+                        .map_err(crate::e)?;
                 }
+                s.queue_remove(row).map_err(|e| e.message)
+            })?;
+            if !taken {
+                return Ok(Some((tid, None)));
             }
+            // Stop uses this same lock. From dequeue through startup it can signal this exact run.
+            let run_id = self.runs.run_id(tid, &agent);
+            claimed = Some((start.watch(&run_id), run_id));
+        } else if let Some(m) = &picked_mode {
+            self.store
+                .lock()
+                .map_err(crate::e)?
+                .set_thread_permission_mode(tid, &agent, m)
+                .map_err(crate::e)?;
         }
 
         if let Some(app) = live_app {
             if is_working {
-                self.queue_add(tid, text).map_err(|e| e.message)?;
+                let item = self.queue_add(tid, text).map_err(|e| e.message)?;
+                return Ok(Some((tid, Some(item.id))));
             } else {
                 if let Some(live) = self.live.get().filter(|_| new_thread) {
                     live.name_new_thread(tid, text.to_owned(), prompt_title(text));
@@ -1626,7 +1860,14 @@ impl Api {
                 let started = now_ms();
                 let said = text_owned.clone();
                 crate::rt::spawn(async move {
-                    let _start = reservation;
+                    let claim =
+                        claimed
+                            .zip(reservation.as_mut())
+                            .map(|((stop, run_id), reservation)| crate::turn::ClaimedTurn {
+                                run_id,
+                                stop,
+                                reservation,
+                            });
                     let run = app
                         .run_agent_as(
                             tid,
@@ -1640,10 +1881,11 @@ impl Api {
                             None,
                             None,
                             emit,
-                            false,
+                            None,
                             None,
                             None,
                             &req.mentions,
+                            claim,
                         )
                         .await;
                     if let Err(why) = run {
@@ -1657,18 +1899,19 @@ impl Api {
             let _ = s.set_thread_settled(tid, false, now_ms());
         }
 
-        Ok(Some(tid.to_string()))
+        Ok(Some((tid, None)))
     }
 
     /// The permission modes the composer offers for `thread_id` (none: a new thread) on `provider` and `model`: the
     /// modes of `provider`, else of the agent that model runs on, or the thread's own agent when `model` names none, and
-    /// the thread's pick when it is that agent's. Read off the UI thread. `None`: the agent offers none (Pi, an ACP agent
-    /// that has not started here yet).
+    /// the thread's pick when it is that agent's. Read off the UI thread. `None` when no modes are available.
+    /// Only unknown ACP modes need the caller's permission to start discovery.
     pub fn v2_permission_modes(
         &self,
         thread_id: Option<String>,
         model: String,
         provider: Option<String>,
+        can_probe: impl FnOnce(&str) -> R<bool> + Send + 'static,
     ) -> R<Option<V2PermissionModes>> {
         let tid = thread_id
             .as_deref()
@@ -1698,8 +1941,12 @@ impl Api {
                 }
                 None => (picked_agent(&reg, provider.as_deref(), &model, None), None),
             };
-            let modes = seq_providers::modes::provider_modes(&agent)
-                .or_else(|| crate::provider_status::acp_modes_before_first_run(live, &agent));
+            let modes = match seq_providers::modes::provider_modes(&agent) {
+                None if seq_providers::acp_args(&agent).is_some() && can_probe(&agent)? => {
+                    crate::provider_status::acp_modes_before_first_run(live, &agent)
+                }
+                known => known,
+            };
             Ok(modes.map(|m| {
                 let selected = picked
                     .filter(|(p, mode)| *p == agent && m.has(mode))
@@ -1764,7 +2011,35 @@ impl Api {
         let tid = parse_thread_id(&thread_id)?;
         let store = Arc::clone(&self.store);
         off_ui(move || require_stored_thread(&store, tid))??;
-        self.stop_thread(tid)
+        let cancelled = self.cancel_desktop_steers(tid);
+        self.stop_thread(tid)?;
+        cancelled
+    }
+
+    // Only explicit Stop cancels delivery. Keep the worker until it observes an empty queue.
+    fn cancel_desktop_steers(&self, tid: i64) -> R<()> {
+        let Some(live) = self.live.get() else {
+            return Ok(());
+        };
+        let s = self.store.lock().map_err(crate::e)?;
+        let mut steers = live.steers.guard();
+        let Some(queue) = steers.get_mut(&tid) else {
+            return Ok(());
+        };
+        let pending = std::mem::take(queue);
+        drop(steers);
+        s.queue_transaction(|| {
+            for item in s.queue_list(tid).map_err(|e| e.message)? {
+                if item.who.is_none()
+                    && pending
+                        .iter()
+                        .any(|(id, req)| *id == item.id && req.text.trim() == item.text)
+                {
+                    s.queue_remove(item.id).map_err(|e| e.message)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Stop one subagent of `thread_id`. A subagent is a child thread, and [`Api::stop_agent`]
@@ -1972,6 +2247,19 @@ enum ThreadNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A follow-up queued for a thread another computer runs is refused with what to do, not only whose it is.
+    #[test]
+    fn a_queued_follow_up_for_another_computers_thread_says_what_to_do() {
+        assert!(
+            QUEUED_ELSEWHERE.contains("another computer"),
+            "{QUEUED_ELSEWHERE}"
+        );
+        assert!(
+            QUEUED_ELSEWHERE.contains("Send it again"),
+            "{QUEUED_ELSEWHERE}"
+        );
+    }
     use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::teammates::Teammate;
     use std::path::PathBuf;
@@ -2014,7 +2302,7 @@ mod tests {
         let snap = api.v2_workbench_snapshot().unwrap();
         assert_eq!(snap.threads.len(), 1);
         assert_eq!(snap.threads[0].id, lead);
-        let mesh = api.v2_mesh_threads().unwrap();
+        let mesh = api.v2_mesh_threads(None).unwrap();
         let ids: Vec<_> = mesh
             .projects
             .iter()
@@ -2196,6 +2484,11 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(pinned)).unwrap()["machine_key"],
+            "ab12cd34"
+        );
+        assert!(serde_json::to_value(row(here)).unwrap()["machine_key"].is_null());
         assert_ne!(row(pinned).machine_transport, "local");
         assert_eq!(row(pinned).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
@@ -2229,6 +2522,10 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(hosted)).unwrap()["machine_key"],
+            "unlisted-remote-host"
+        );
         assert_ne!(row(hosted).machine_transport, "local");
         assert_eq!(row(hosted).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
@@ -2677,6 +2974,39 @@ mod tests {
         assert!(relay.reply.is_some());
     }
 
+    #[test]
+    fn checkout_binding_rechecks_local_origin_before_creating_a_thread() {
+        let api = test_api();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let ask = || V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some(dir.path().to_string_lossy().into_owned()),
+            project_remote: Some("git.example.org/team/comet".into()),
+            machine: None,
+            model: "claude-sonnet-4".into(),
+            effort: "high".into(),
+            text: "Wire the rail".into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let origin = |owner: &str| {
+            std::fs::write(
+                dir.path().join(".git/config"),
+                format!("[remote \"origin\"]\nurl = git@git.example.org:{owner}/comet.git\n"),
+            )
+            .unwrap();
+        };
+        origin("fork");
+        let why = api.v2_send_prompt(ask()).unwrap_err();
+        assert!(why.contains("git.example.org/team/comet"), "{why}");
+        assert!(api.list_threads().unwrap().is_empty());
+        origin("team");
+        api.v2_send_prompt(ask()).unwrap();
+    }
+
     /// New worktree on the composer reaches `create_thread`: a repository's new thread is stored with its worktree
     /// intent, a plain folder's is refused before any thread is made, and without the flag neither asks for one.
     #[test]
@@ -2693,6 +3023,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(project.to_string_lossy().into_owned()),
+            project_remote: None,
             machine: None,
             model: "claude-sonnet-4".into(),
             effort: "high".into(),
@@ -2748,7 +3079,7 @@ mod tests {
             .create_thread("Fix the rail", "codex", None)
             .unwrap();
         let read = |model: &str| {
-            api.v2_permission_modes(Some(tid.to_string()), model.into(), None)
+            api.v2_permission_modes(Some(tid.to_string()), model.into(), None, |_| Ok(true))
                 .unwrap()
                 .expect("Codex and Claude offer modes")
         };
@@ -2785,7 +3116,7 @@ mod tests {
             "a refused pick changes nothing"
         );
         let fresh = api
-            .v2_permission_modes(None, "claude".into(), None)
+            .v2_permission_modes(None, "claude".into(), None, |_| Ok(true))
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2793,7 +3124,7 @@ mod tests {
             "a new thread starts full auto"
         );
         assert!(api
-            .v2_permission_modes(Some("999".into()), "claude".into(), None)
+            .v2_permission_modes(Some("999".into()), "claude".into(), None, |_| Ok(true))
             .is_err());
         assert!(api
             .v2_set_permission_mode("999".into(), "claude".into(), "plan".into(), None)
@@ -2808,7 +3139,7 @@ mod tests {
     fn the_composers_provider_picks_the_agent_when_its_model_names_another() {
         let api = test_api();
         let fresh = api
-            .v2_permission_modes(None, "auto".into(), Some("codex".into()))
+            .v2_permission_modes(None, "auto".into(), Some("codex".into()), |_| Ok(true))
             .unwrap()
             .expect("Codex offers modes");
         assert_eq!(
@@ -2824,6 +3155,7 @@ mod tests {
             provider: Some("codex".into()),
             thread_id: None,
             project: Some("/work/nova".into()),
+            project_remote: None,
             machine: None,
             model: offered,
             effort: "high".into(),
@@ -2847,7 +3179,12 @@ mod tests {
             Some(("codex".into(), "read-only".into()))
         );
         let picked = api
-            .v2_permission_modes(Some(tid.to_string()), "auto".into(), Some("codex".into()))
+            .v2_permission_modes(
+                Some(tid.to_string()),
+                "auto".into(),
+                Some("codex".into()),
+                |_| Ok(true),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2855,10 +3192,12 @@ mod tests {
             ("codex", "read-only")
         );
         let by_model = |provider: Option<&str>| {
-            api.v2_permission_modes(None, "claude".into(), provider.map(Into::into))
-                .unwrap()
-                .unwrap()
-                .provider
+            api.v2_permission_modes(None, "claude".into(), provider.map(Into::into), |_| {
+                Ok(true)
+            })
+            .unwrap()
+            .unwrap()
+            .provider
         };
         assert_eq!(by_model(None), "claude", "no provider: the model picks");
         assert_eq!(by_model(Some(" ")), "claude", "a blank provider is none");
@@ -2874,6 +3213,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some("/work/nova".into()),
+            project_remote: None,
             machine: None,
             model: "claude".into(),
             effort: "high".into(),
@@ -2894,6 +3234,80 @@ mod tests {
         );
     }
 
+    /// A thread's pick belongs to the agent it was made for. Sent on another agent with no pick of its own, a narrower
+    /// mode is refused before anything is kept, never run as that agent's full auto; another agent's full auto carries
+    /// as the new agent's own default. A pick its own agent no longer offers is refused too, and a pick in the send
+    /// itself is checked against the agent it runs on and kept.
+    #[test]
+    fn a_threads_pick_never_reaches_another_agent_as_full_auto() {
+        let api = test_api();
+        let tid = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Fix the rail", "claude", None)
+            .unwrap();
+        let first = |p: &str| {
+            Api::models_for(None).provider(p).unwrap().models[0]
+                .id
+                .clone()
+        };
+        let (codex, claude) = (first("codex"), first("claude"));
+        let send = |provider: &str, model: &str, mode: Option<&str>| {
+            api.v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
+                provider: Some(provider.into()),
+                thread_id: Some(tid.to_string()),
+                project: Some("/work/nova".into()),
+                project_remote: None,
+                machine: None,
+                model: model.into(),
+                effort: "high".into(),
+                text: "Go on".into(),
+                worktree: false,
+                permission_mode: mode.map(Into::into),
+            })
+        };
+        let said = |api: &Api| {
+            api.store
+                .lock()
+                .unwrap()
+                .messages(tid, 0, 100)
+                .unwrap()
+                .len()
+        };
+        let keep = |p: &str, m: &str| {
+            api.store
+                .lock()
+                .unwrap()
+                .set_thread_permission_mode(tid, p, m)
+                .unwrap()
+        };
+
+        keep("claude", "plan");
+        let refused = send("codex", &codex, None).unwrap_err();
+        assert!(
+            refused.contains("Choose a permission mode for codex"),
+            "{refused}"
+        );
+        assert_eq!(said(&api), 0, "a refused send says nothing");
+
+        keep("claude", "dontAsk");
+        let stale = send("claude", &claude, None).unwrap_err();
+        assert!(stale.contains("Choose a permission mode"), "{stale}");
+        assert_eq!(said(&api), 0);
+
+        keep("claude", "bypassPermissions");
+        send("codex", &codex, None).expect("full auto carries as Codex's own default");
+
+        keep("claude", "plan");
+        send("codex", &codex, Some("read-only")).expect("a pick in the send is the new agent's");
+        assert_eq!(
+            api.store.lock().unwrap().thread_permission_mode(tid),
+            Some(("codex".into(), "read-only".into()))
+        );
+    }
+
     #[test]
     fn v2_bridge_send_prompt_rejects_empty_text() {
         let api = test_api();
@@ -2903,6 +3317,7 @@ mod tests {
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "high".into(),
@@ -2927,6 +3342,7 @@ mod tests {
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "high".into(),
@@ -2953,6 +3369,7 @@ mod tests {
                 provider: None,
                 thread_id: Some(created_id.clone()),
                 project: None,
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "medium".into(),
@@ -2976,6 +3393,7 @@ mod tests {
                 provider: None,
                 thread_id: Some("999999".into()),
                 project: None,
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "low".into(),
@@ -3048,6 +3466,7 @@ mod tests {
             provider: None,
             thread_id,
             project: Some("/work/nova".into()),
+            project_remote: None,
             machine: None,
             model: String::new(),
             effort: String::new(),
@@ -3124,8 +3543,11 @@ mod tests {
         // Once a real localhost app URL and a running child session exist, both project cleanly.
         {
             let s = api.store.lock().unwrap();
-            s.set_kv(&crate::live::app_url_key(tid), "http://localhost:4391/")
-                .unwrap();
+            s.set_kv(
+                &crate::live::app_url_key(&s, tid).unwrap(),
+                "http://localhost:4391/",
+            )
+            .unwrap();
             let sub = s
                 .create_thread_as("Run dev server", "codex", Some(tid), "chat", None)
                 .unwrap();

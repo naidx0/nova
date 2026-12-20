@@ -1,4 +1,4 @@
-import { useId, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
+import { useContext, useId, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
 import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
 import { openPage } from "./turn_files";
@@ -60,7 +60,7 @@ import {
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
-import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
+import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
 import { osNotice } from "./notice";
 import { fileKind } from "./file_kind";
 const DiffEditor = lazy(() => import("./editor"));
@@ -234,12 +234,16 @@ export function LoadFailed({ failure, retry }: { failure: Failure; retry: () => 
 }
 // A sign-in page that wants a passkey: the preview has no passkey prompt, so it says so and offers the person's own
 // browser, opened on the page they came from (never the sign-in's address, which carries the login's one-time state).
-export function SignInNote({ signin, open }: { signin: { url: string; from: string }; open: (href: string) => void }) {
+type SignIn = { url: string; from: string; openFailed?: boolean };
+export function SignInNote({ signin, open }: { signin: SignIn; open: (href: string) => void }) {
   const href = signin.from || signin.url;
   return (
     <div className="previewNote" role="status">
       <span>
         {(URL.parse(signin.url)?.hostname || "This page") + " may ask for a passkey, which the preview cannot use. Sign in with your own browser instead."}
+        {signin.openFailed && (
+          <span role="alert"><br />Couldn’t open your browser. Check your default browser and try again.</span>
+        )}
       </span>
       <button type="button" onClick={() => open(href)}>
         <ExternalLink />
@@ -459,7 +463,18 @@ export function Browser({
   const [teaching, showTeach] = useState<boolean>();
   const [failed, fail] = useState<Failure>();
   // A sign-in page the preview cannot finish (a passkey needs the person's own browser), and the page it began on.
-  const [signin, askSignin] = useState<{ url: string; from: string }>();
+  const [signin, askSignin] = useState<SignIn>();
+  async function openBrowser(href: string) {
+    if (!signin) return;
+    // Each click and navigation replaces the attempt, even when the address stays the same.
+    const attempt = { ...signin, openFailed: false };
+    askSignin(attempt);
+    try {
+      await window.nova.openExternal(href);
+    } catch {
+      askSignin((current) => current === attempt ? { ...attempt, openFailed: true } : current);
+    }
+  }
   const width = useRef(viewport);
   width.current = viewport;
   const resync = useRef<() => void>(undefined);
@@ -473,7 +488,7 @@ export function Browser({
   useEffect(() => go(start), [start]);
   // Every load starts clear; the host says again if it fails.
   useEffect(() => fail(undefined), [html, url, trail.load]);
-  useEffect(() => askSignin(undefined), [html, trail.load]);
+  useEffect(() => askSignin(undefined), [html, url, trail.load]);
   useEffect(() => {
     if (hidden || (!url && !page)) return;
     const sync = () => {
@@ -535,6 +550,7 @@ export function Browser({
         askSignin(at ? { url: String(at), from: String(from) } : undefined);
       } else if (ev.topic === "preview.failed") {
         const { url: at = "", description = "" } = ev as Partial<Failure>;
+        askSignin(undefined);
         fail({ url: String(at), description: String(description) });
       }
     });
@@ -586,7 +602,7 @@ export function Browser({
           }} />} />
       )}
       {!page && signin && (
-        <SignInNote signin={signin} open={(href) => void window.nova.openExternal(href).catch(() => {})} />
+        <SignInNote signin={signin} open={openBrowser} />
       )}
       <div className="viewport" ref={host} data-device={!page && viewport !== "desktop" ? viewport : undefined}>
         {!url && !page && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
@@ -619,6 +635,25 @@ function fileTree(paths: string[]) {
   }
   return root;
 }
+function OwnerDevActions({ thread, owner, folder }: { thread: string; owner: string; folder: string }) {
+  const [running, set] = useState<number | null>();
+  useEffect(() => {
+    let live = true;
+    void rpc("owner_dev_actions", { thread, machine_key: owner, folder }).then(
+      count => { if (live) set(count); },
+      () => { if (live) set(null); },
+    );
+    return () => { live = false; };
+  }, [thread, owner, folder]);
+  return (
+    <div className="flex items-center gap-2 text-xs text-(--t2)" role="status">
+      <Activity className="shrink-0" />
+      {running === undefined ? "Checking dev actions..." : running === null ? "Dev actions unavailable"
+        : running === 0 ? "No dev actions running" : running === 1 ? "1 dev action running" : running + " dev actions running"}
+    </div>
+  );
+}
+
 export function Files({ scope, prefs, rev, name, line, request, changes, select, hidden }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   // The panel that named `name`: each click opens a new one, so the same file named again is shown again.
@@ -627,7 +662,9 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
   // The tab is out of sight: a PDF's view, drawn over the window, steps aside.
   hidden: boolean;
 }) {
-  const { data, error } = useQuery<string[]>(via("files", scope), scope, rev);
+  const host = useContext(Host);
+  const copy = host && host.thread === scope.thread && !scope.session;
+  const { data, error } = useQuery<string[]>(copy ? "" : via("files", scope), scope, rev);
   const [filter, search] = useState("");
   const [limit, show] = useState(300);
   const [folds, fold] = useState<Record<string, boolean>>({});
@@ -701,17 +738,30 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
       <div className="flex h-full">
         <div className={"min-w-0 flex-col gap-2 @lg:flex @lg:w-58 @lg:border-r @lg:border-(--line) @lg:pr-2 " +
           (name ? "hidden" : "flex w-full")}>
-          <label className="flex items-center gap-2 rounded-lg bg-(--s1) px-2.5 text-(--t3) focus-within:ring-1 ring-(--line2)">
-            <Search />
-            <input className="w-full min-w-0 bg-transparent! border-0! py-1.5! px-0! text-xs outline-none!"
-              placeholder="Find a file" aria-label="Find a file" value={filter}
-              onChange={(e) => { search(e.target.value); show(300); fold({}); }} />
-          </label>
-          <div className="scroll">
-            {error ? <Offline error={error} /> : !data ? <small>Reading files…</small>
-              : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, shown)}
-            {items.length > shown && <button onClick={() => show(shown + 300)}>Show more</button>}
-          </div>
+          {copy ? <>
+            <div className="flex items-start gap-2 text-xs text-(--t2)">
+              <FolderOpen className="shrink-0" />
+              {host.online && host.folder
+                ? <bdi className="font-(family-name:--mono) whitespace-pre-wrap wrap-anywhere">{host.folder}</bdi>
+                : "Folder unavailable"}
+            </div>
+            {!hidden && host.online && host.folder && host.owner && (
+              <OwnerDevActions key={JSON.stringify([host.thread, host.owner, host.folder])}
+                thread={host.thread} owner={host.owner} folder={host.folder} />
+            )}
+          </> : <>
+            <label className="flex items-center gap-2 rounded-lg bg-(--s1) px-2.5 text-(--t3) focus-within:ring-1 ring-(--line2)">
+              <Search />
+              <input className="w-full min-w-0 bg-transparent! border-0! py-1.5! px-0! text-xs outline-none!"
+                placeholder="Find a file" aria-label="Find a file" value={filter}
+                onChange={(e) => { search(e.target.value); show(300); fold({}); }} />
+            </label>
+            <div className="scroll">
+              {error ? <Offline error={error} /> : !data ? <small>Reading files…</small>
+                : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, shown)}
+              {items.length > shown && <button onClick={() => show(shown + 300)}>Show more</button>}
+            </div>
+          </>}
         </div>
         {selected && (
           <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
@@ -838,6 +888,8 @@ export function Workbench({
   scope,
   working,
   teachProject,
+  folder,
+  turns,
   panel,
   open,
   changes,
@@ -852,6 +904,8 @@ export function Workbench({
   scope: Data;
   working: boolean;
   teachProject?: string;
+  folder?: string;
+  turns?: { id: number; files: Change[] }[];
   panel: Panel;
   open: (p?: Panel) => void;
   changes: Change[];
@@ -883,27 +937,31 @@ export function Workbench({
     keep(rest);
     if (t === tool) open(rest.at(-1) ?? { tool: "Tools" });
   }
-  const sum = (key: "add" | "del") =>
-    changes.reduce((s, c) => s + (c[key] ?? 0), 0);
   const [limit, expand] = useState(12);
   const [folded, fold] = useState<Record<string, boolean>>({});
-  const rows = name
-    ? [...changes].sort(
-        (a, b) => Number(b.name === name) - Number(a.name === name),
-      )
-    : changes;
   function body(p: Panel) {
     const front = p.tool === tool;
     switch (p.tool) {
-      case "Changes":
+      case "Changes": {
+        const { turn, name } = p;
+        let rows = changes;
+        if (turn) {
+          // A retained tab can outlive its turn. Only open current Git paths in the same thread and folder.
+          const files = !error && turn.thread && turn.thread === scope.thread && turn.folder === folder
+            ? turns?.find((t) => t.id === turn.id)?.files : undefined;
+          const names = new Set(files?.map((c) => c.name));
+          rows = changes.filter((c) => names.has(c.name));
+        }
+        if (name) rows = [...rows].sort((a, b) => Number(b.name === name) - Number(a.name === name));
+        const sum = (key: "add" | "del") => rows.reduce((s, c) => s + (c[key] ?? 0), 0);
         return (
           <>
             <div className="line">
               <span>
-                Working tree <Stats add={sum("add")} del={sum("del")} />
+                {turn ? "This turn" : "Working tree"} <Stats add={sum("add")} del={sum("del")} />
               </span>
               <span className="flex items-center gap-2">
-                {reviewable && (
+                {reviewable && !turn && (
                   <button className="sq row" title="Review these changes before you merge" onClick={() => open({ tool: "Review" })}>
                     <ScanSearch />
                     Code review
@@ -969,6 +1027,7 @@ export function Workbench({
             </div>
           </>
         );
+      }
       case "Review":
         return reviewable ? (
           <Suspense fallback={<small>Opening review...</small>}>
@@ -1033,7 +1092,7 @@ export function Workbench({
           <Suspense>
             <ArtifactActions label="Artifact actions" target={pane}
               copy={panel.source ?? panel.markdown ?? panel.html ?? panel.path ?? ""}
-              source={panel.file ? () => open({ tool: "Changes", name: panel.file }) : undefined}
+              source={panel.file ? () => open({ tool: "Changes", name: panel.file, turn: panel.turn }) : undefined}
               external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
                 notice.background("fail", "Could not open the page: " + reason(e)))} />
           </Suspense>
@@ -1048,7 +1107,7 @@ export function Workbench({
               <Item key={t} icon={toolIcons[t]} label={t} current={tabs.some((x) => x.tool === t)}
                 onClick={() => {
                   add(false);
-                  open(tabs.find((x) => x.tool === t) ?? { tool: t });
+                  open(tabs.find((x) => x.tool === t && !x.turn) ?? { tool: t });
                 }} />
             ))}
           </Menu>
@@ -1072,13 +1131,14 @@ export function Workbench({
       )}
       {tabs.map((t) => (
         <div key={t.tool} className="benchPane" data-tool={t.tool} hidden={!kit || t.tool !== tool}>
-          {body(t)}
+          {body(tool === "Changes" && t.tool === tool ? panel : t)}
         </div>
       ))}
       {artifact && tool === "Browser" && <Browser html={panel.html} hidden={hidden} />}
       {tool === "Preview" && panel.path != null && (
         <Suspense fallback={<small>Opening file...</small>}>
-          <FilePreview key={panel.path} path={panel.path} scope={panel.thread ? { thread: panel.thread } : scope} rev={rev}
+          <FilePreview key={JSON.stringify([panel.thread ?? scope.thread, scope.project, scope.session, panel.path, panel.artifactId])}
+            path={panel.path} scope={panel.thread ? { thread: panel.thread } : scope} rev={rev}
             hidden={hidden} text={panel.source} />
         </Suspense>
       )}
@@ -1234,8 +1294,8 @@ export function Overview({
     <aside className={drawer ? "overview" : "overview enter"} aria-label="Overview"
       data-drawer={drawer ? (drawer.open ? "open" : "shut") : undefined} inert={drawer && !drawer.open}
       onMouseEnter={drawer && (() => drawer.hover(true))} onMouseLeave={drawer && (() => drawer.hover(false))}>
+      {/* The pressed Overview button above names the panel; its head holds only the control that shuts it. */}
       <div className="ovHead">
-        <span>Overview</span>
         <button title={drawer ? "Close overview" : "Minimize overview"} onClick={close}>
           <PanelRight />
         </button>

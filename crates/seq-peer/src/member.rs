@@ -3322,7 +3322,13 @@ mod download_retry_tests {
         );
         session.online = true;
         let mut stream = Streamer::single("run", "ana", StreamConfig::default());
-        stream.push(AgentEvent::Text { delta: "x".into() }, 0);
+        stream.push(
+            AgentEvent::Text {
+                delta: "x".into(),
+                phase: None,
+            },
+            0,
+        );
         stream.tick(50);
         assert_eq!(stream.pending_bytes(), 0);
         session
@@ -3348,9 +3354,21 @@ mod download_retry_tests {
             ..StreamConfig::default()
         };
         let mut stream = Streamer::single("run", "ana", config);
-        stream.push(AgentEvent::Text { delta: "x".into() }, 0);
+        stream.push(
+            AgentEvent::Text {
+                delta: "x".into(),
+                phase: None,
+            },
+            0,
+        );
         stream.tick(50);
-        stream.push(AgentEvent::Text { delta: "y".into() }, 60);
+        stream.push(
+            AgentEvent::Text {
+                delta: "y".into(),
+                phase: None,
+            },
+            60,
+        );
         stream.tick(110);
         assert!(stream.pending_bytes() > 0);
         let mut flow = Flow::default();
@@ -3712,6 +3730,7 @@ mod read_tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: Some("/tmp/repo".into()),
+            work_repo: None,
         };
 
         let log_chat = |host_seq: u64,

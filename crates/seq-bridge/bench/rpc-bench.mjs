@@ -138,6 +138,7 @@ const timed = async (method, params) => {
 report.first_home_ms = +(await timed("home")).toFixed(1);
 report.boot_total_ms = +(now() - t0).toFixed(1);
 await call("project", { path: project, name: "Studio" });
+await call("settings.save", { patch: { added: [PROVIDER] } });
 const firstModels = await timed("models");
 let models = await call("models");
 // An ACP agent names its models when a session is opened (`session/new`): ask once, as the picker does.

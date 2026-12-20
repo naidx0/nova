@@ -85,7 +85,8 @@ fn a_thread_appends_one_jsonl_line_per_record() {
             runlog::from_event(
                 "claude",
                 &AgentEvent::Text {
-                    delta: "done".into()
+                    delta: "done".into(),
+                    phase: None
                 }
             )
             .unwrap()
@@ -216,6 +217,7 @@ fn runner_events_land_in_the_log_tagged_with_the_provider() {
         "claude",
         &AgentEvent::Text {
             delta: "looking".into(),
+            phase: None,
         },
     );
     runlog::sink_event(&root, 9, "claude", &step(StepStatus::Running, "t1", None));
@@ -273,6 +275,7 @@ fn the_store_persist_sites_write_the_same_kinds() {
             "d0",
             &AgentEvent::Text {
                 delta: "looking".into(),
+                phase: None,
             },
         )
         .unwrap();
@@ -314,6 +317,7 @@ fn search_and_read_cover_scope_kinds_and_an_infix_fallback() {
             "claude",
             &AgentEvent::Text {
                 delta: "run pnpm-test-onboarding daily".into(),
+                phase: None,
             },
         )
         .unwrap(),
@@ -680,8 +684,7 @@ mod continue_benchmark {
                         runlog::from_event(
                             "fixture",
                             &AgentEvent::Text {
-                                delta: assistant.clone(),
-                            },
+                                delta: assistant.clone(), phase: None },
                         )
                         .unwrap(),
                     )
@@ -809,6 +812,7 @@ fn a_turn_on_another_agent_logs_every_line_under_the_agent_that_ran_it() {
         "d0",
         &AgentEvent::Text {
             delta: " done".into(),
+            phase: None,
         },
     )
     .unwrap();

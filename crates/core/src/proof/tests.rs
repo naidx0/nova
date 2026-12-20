@@ -41,7 +41,10 @@ fn a_file_reads_hash_does_not_leave_the_proof_store() {
         hash(shared_step(step(crate::StepKind::Term))).is_some(),
         "a command's hash stays"
     );
-    let text = crate::AgentEvent::Text { delta: "x".into() };
+    let text = crate::AgentEvent::Text {
+        delta: "x".into(),
+        phase: None,
+    };
     assert_eq!(shared_step(text.clone()), text);
 }
 
@@ -695,7 +698,10 @@ impl Log {
         id
     }
     pub fn text(&mut self, t: &str) -> &mut Self {
-        self.ev(AgentEvent::Text { delta: t.into() });
+        self.ev(AgentEvent::Text {
+            delta: t.into(),
+            phase: None,
+        });
         self
     }
     /// A command, started then finished. Returns the id of the message that finished it.

@@ -1125,6 +1125,23 @@ svg.bot[style*="--mark-size"] {
 .connectState.Active {
   color: var(--add-text);
 }
+/* A computer's reason sits under its one state word; the account chip and fingerprint wait under Details. */
+.connectPanel .connectReason {
+  margin: 0;
+  color: var(--t2);
+}
+.connectDetail {
+  flex: 1;
+  min-width: 0;
+}
+.connectDetail > summary {
+  width: max-content;
+  color: var(--t2);
+  cursor: pointer;
+}
+.connectDetail > .connectIdentity {
+  margin-top: 8px;
+}
 /* Headless server opens like Another account server: one quiet line until asked for. */
 .connectHeadless > :not(summary) {
   margin-top: 8px;
@@ -1171,6 +1188,28 @@ button.connectCopy {
 .connectOffer, .connectStep {
   display: grid;
   gap: 12px;
+}
+/* Which computer this is: two plain choices, neither pressed for the person. The chosen one stays pressed. */
+.connectChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.connectChoices button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--t1);
+}
+/* Other ways to connect: one quiet line under the door until asked for; its doors stack inside. */
+.connectOther {
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.connectOther[open] {
+  display: grid;
+  gap: var(--space-16);
+}
+.connectOther[open] > summary {
+  margin-bottom: var(--space-4);
 }
 /* No server yet: connecting to one already set up, then, apart, setting up the first. */
 .connectFirst {
@@ -1252,6 +1291,19 @@ button.connectCopy {
 }
 .addDevice button.typeCode:hover {
   color: var(--t1);
+}
+/* The link leads; the same link as a QR code is folded under it. */
+.addDevice .inviteCopy {
+  display: flex;
+  margin: var(--space-16) 0 var(--space-12);
+}
+.addDevice .inviteQr {
+  margin-top: var(--space-12);
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.addDevice .inviteQr summary, .connectOther > summary {
+  cursor: pointer;
 }
 
 /* ---------- Control Plane: approvals, remote jobs, memory health ---------- */

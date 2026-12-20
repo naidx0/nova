@@ -1107,6 +1107,7 @@ mod tests {
                 reasoning_tokens: 0,
                 context_tokens: 0,
                 context_window: 0,
+                calls: Default::default(),
                 cost_micro_usd: Some(42),
             },
         )
@@ -1124,6 +1125,7 @@ mod tests {
                 reasoning_tokens: 0,
                 context_tokens: 0,
                 context_window: 0,
+                calls: Default::default(),
                 cost_micro_usd: None,
             },
         )
@@ -1182,6 +1184,7 @@ mod tests {
                 reasoning_tokens: 0,
                 context_tokens: 0,
                 context_window: 0,
+                calls: Default::default(),
                 cost_micro_usd: cost,
             };
             s.record_run_event_id(run, t, "claude", "d1", &ev).unwrap();

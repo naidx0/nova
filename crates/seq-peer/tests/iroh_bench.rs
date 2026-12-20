@@ -199,7 +199,15 @@ fn host_to_member_event_latency() {
         text.push_str(&w);
         let t = Instant::now();
         host.s
-            .agent_event("r1", "claude", AgentEvent::Text { delta: w }, clock.now())
+            .agent_event(
+                "r1",
+                "claude",
+                AgentEvent::Text {
+                    delta: w,
+                    phase: None,
+                },
+                clock.now(),
+            )
             .unwrap();
         assert!(wait(10, || {
             host.pump(clock.now());
@@ -230,6 +238,7 @@ fn streamed_text_throughput() {
                 "claude",
                 AgentEvent::Text {
                     delta: word.clone(),
+                    phase: None,
                 },
                 clock.now(),
             )

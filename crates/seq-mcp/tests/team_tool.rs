@@ -109,6 +109,24 @@ async fn team_is_listed_only_for_an_agents_own_turn_in_a_shared_chat() {
     assert!(!lists(dm, 0).await);
 }
 
+#[tokio::test]
+async fn shared_handoffs_point_to_the_roster_and_local_ones_to_the_inbox() {
+    let c = client(Arc::new(Host(in_chat(true), None)), 0).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let team = tools.iter().find(|t| t.name == "team").unwrap();
+    let to = &team.input_schema["properties"]["to"]["description"];
+    let hint = to.as_str().unwrap();
+    for field in ["who", "agents[].id", "owner", "role"] {
+        assert!(hint.contains(field), "missing {field} in {hint}");
+    }
+    let local = tools.iter().find(|t| t.name == "handoff").unwrap();
+    let hint = local.description.as_deref().unwrap();
+    assert!(
+        hint.contains("local") && hint.contains("inbox thread_id"),
+        "{hint}"
+    );
+}
+
 /// What every turn in a shared chat pays for the tool on `tools/list`. Changed contract: `handoff` (its action and
 /// its two arguments) took the entry from 686 B to 907 B, so the ceiling moved from 750 to 950.
 #[tokio::test]

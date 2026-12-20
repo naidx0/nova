@@ -327,7 +327,7 @@ const BROWSER_TOOLS: [&str; 8] = [
     "browser_write",
 ];
 
-const LEAD_TOOLS: [&str; 13] = [
+const LEAD_TOOLS: [&str; 12] = [
     "artifact",
     "await",
     "bot_create",
@@ -336,7 +336,6 @@ const LEAD_TOOLS: [&str; 13] = [
     "inbox",
     "memory",
     "repo",
-    "routine_set",
     "run_read",
     "run_search",
     "show",
@@ -383,7 +382,15 @@ impl Harness for Capable {
 /// the routine is saved.)
 #[tokio::test]
 async fn routine_set_refuses_what_cannot_be_a_routine_and_routes_the_rest() {
-    let c = client(Arc::new(Capable(Caps::default())), 0).await;
+    // Only the Pilot's own DM can reach the argument checks.
+    let dm = Caps {
+        dm: true,
+        teammate: true,
+        routine: true,
+        read_only: true,
+        ..Caps::default()
+    };
+    let c = client(Arc::new(Capable(dm)), 0).await;
     for args in [
         json!({"every_minutes": 7}),
         json!({"prompt": "  ", "every_minutes": 7}),
@@ -409,7 +416,7 @@ async fn routine_set_refuses_what_cannot_be_a_routine_and_routes_the_rest() {
     .await;
     assert!(ok, "{result}");
     assert_eq!(result, json!({"prompt": "sweep", "every_minutes": 7}));
-    let below = client(Arc::new(Capable(Caps::default())), 1).await;
+    let below = client(Arc::new(Capable(dm)), 1).await;
     let (ok, result) = call(
         &below,
         "routine_set",
@@ -594,6 +601,7 @@ async fn listed_schemas_carry_no_boilerplate() {
         corpus: true,
         research: true,
         preview: true,
+        routine: false,
         actions: true,
         read_only: false,
     };
@@ -936,6 +944,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
         corpus: true,
         research: true,
         preview: true,
+        routine: false,
         actions: true,
         read_only: false,
     };
@@ -977,8 +986,6 @@ async fn each_run_lists_only_the_tools_it_can_use() {
     // (ticket 85): and `query_user_brain` where the host has the person's imported history (brain_tool.rs).
     let mut want: Vec<&str> = LEAD_TOOLS.into();
     want.extend(["find_tools", "use_tool"]);
-    // `routine_set` defers behind the pair too: a Pilot finds it there, it is no turn's listed tool.
-    want.retain(|n| *n != "routine_set");
     want.extend(["chats", "computer", "corpus", "query_user_brain"]);
     want.sort();
     assert_eq!(names(&client(Arc::new(Capable(app)), 0).await).await, want);
@@ -1028,7 +1035,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
         path: dir.join("missing.sock"),
     };
     let mut lean: Vec<&str> = LEAD_TOOLS.into();
-    lean.retain(|n| !["bot_create", "handoff", "routine_set"].contains(n));
+    lean.retain(|n| !["bot_create", "handoff"].contains(n));
     assert_eq!(names(&client(Arc::new(dead), 0).await).await, lean);
     // The count Settings shows is the most a run lists.
     assert_eq!(want.len() as u32, TOOL_COUNT);
@@ -1236,8 +1243,6 @@ async fn browser_and_computer_are_listed_only_once_switched_on() {
     // Lane C1: the browser's tools defer behind the toolsearch pair once its switch is on.
     let mut want: Vec<&str> = LEAD_TOOLS.into();
     want.extend(["find_tools", "use_tool"]);
-    // `routine_set` defers behind the pair too: a Pilot finds it there, it is no turn's listed tool.
-    want.retain(|n| *n != "routine_set");
     want.push("computer");
     want.sort();
     let got = names(&c).await;
@@ -2511,7 +2516,10 @@ impl seq_providers::Session for Gated {
         tokio::spawn(async move {
             gate.notified().await;
             let _ = tx
-                .send(seq_providers::AgentEvent::Text { delta: reply })
+                .send(seq_providers::AgentEvent::Text {
+                    delta: reply,
+                    phase: None,
+                })
                 .await;
             let _ = tx
                 .send(seq_providers::AgentEvent::Done {
@@ -2794,7 +2802,10 @@ impl seq_providers::Session for Spy {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let _ = tx
-                .send(seq_providers::AgentEvent::Text { delta: "ok".into() })
+                .send(seq_providers::AgentEvent::Text {
+                    delta: "ok".into(),
+                    phase: None,
+                })
                 .await;
             let _ = tx
                 .send(seq_providers::AgentEvent::Done {
@@ -3397,6 +3408,7 @@ async fn prompt_sizes_stay_under_budget_per_scenario() {
         corpus: false,
         research: false,
         preview: false,
+        routine: false,
         actions: false,
         read_only: false,
     };

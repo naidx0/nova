@@ -11,10 +11,10 @@
 <style>
 /* Tokens: DESIGN.md (Cool Obsidian). .dk and .lt force a theme inside a specimen plate. */
 :root, .dk {
-  --bg2:#0E0E0E; --bg:#141414; --s1:#1F1F1F; --s2:#262626; --s3:#303030;
+  --bg2:#0A0A0A; --bg:#101010; --s1:#1A1A1A; --s2:#222222; --s3:#2C2C2C;
   --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.13);
-  --t1:#F5F5F5; --t2:#B0B0B0; --t3:#878787;
-  --sky:#A594FF; --skyw:rgba(165,148,255,.13); --onsky:#0E0E0E;
+  --t1:#F5F5F5; --t2:#BDBDBD; --t3:#999999;
+  --sky:#A594FF; --skyw:rgba(165,148,255,.13); --onsky:#0A0A0A;
   --add:#1FB85C; --del:#F2452E; --warn:#FB923C; --plan:#A594FF;
   --claude:#D97757; --codex:#8E8E93; --xai:#6F86D9;
   --pop:0 12px 40px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.08);
@@ -24,7 +24,7 @@
 :root[data-theme="light"], .lt {
   --bg2:#F7F7F7; --bg:#FFFFFF; --s1:#F3F3F3; --s2:#EAEAEA; --s3:#DFDFDF;
   --line:rgba(0,0,0,.07); --line2:rgba(0,0,0,.13);
-  --t1:#141414; --t2:#525252; --t3:#6E6E6E;
+  --t1:#141414; --t2:#474747; --t3:#5E5E5E;
   --sky:#6E56CF; --skyw:rgba(110,86,207,.09); --onsky:#FFFFFF;
   --add:#1FB85C; --del:#F2452E; --warn:#C2410C; --plan:#6E56CF;
   --claude:#C2603F; --codex:#6E6E6E; --xai:#27408F;
@@ -2355,8 +2355,8 @@ $$('img[data-zoom]').forEach((im) => { const z = () => { if (im.naturalWidth && 
 /* ================= expansion ================= */
 const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const HEX = {
-  dark: { bg2: '#0E0E0E', bg: '#141414', s1: '#1F1F1F', s2: '#262626', s3: '#303030', t1: '#F5F5F5', t2: '#B0B0B0', t3: '#878787', sky: '#7CC4FF', addt: '#1FB85C', delt: '#FF6B57', warn: '#FB923C', plan: '#A594FF' },
-  light: { bg2: '#F7F7F7', bg: '#FFFFFF', s1: '#F3F3F3', s2: '#EAEAEA', s3: '#DFDFDF', t1: '#141414', t2: '#525252', t3: '#6E6E6E', sky: '#0B63BD', addt: '#13753C', delt: '#C4311F', warn: '#C2410C', plan: '#6E56CF' },
+  dark: { bg2: '#0A0A0A', bg: '#101010', s1: '#1A1A1A', s2: '#222222', s3: '#2C2C2C', t1: '#F5F5F5', t2: '#BDBDBD', t3: '#999999', sky: '#7CC4FF', addt: '#1FB85C', delt: '#FF6B57', warn: '#FB923C', plan: '#A594FF' },
+  light: { bg2: '#F7F7F7', bg: '#FFFFFF', s1: '#F3F3F3', s2: '#EAEAEA', s3: '#DFDFDF', t1: '#141414', t2: '#474747', t3: '#5E5E5E', sky: '#0B63BD', addt: '#13753C', delt: '#C4311F', warn: '#C2410C', plan: '#6E56CF' },
 };
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const PEOPLE = { M: ['M', '#A23B8F', 'Maya Chen'], J: ['J', '#3B4FC4', 'Jonas Weber'], P: ['P', '#0F7A6C', 'Priya Rao'], T: ['T', '#8A5A12', 'Theo Marsh'], Y: ['Y', '#5B45C2', 'You'] };

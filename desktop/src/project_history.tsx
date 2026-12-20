@@ -43,9 +43,12 @@ export function ProjectList({ folders, excluded, toggle }: {
   </div>;
 }
 
-export default function HistorySheet({ first, visible, ready, background, backgroundFailure, close, finish }: {
+export default function HistorySheet({ first, visible, setup, addProvider, connectComputer, ready, background, backgroundFailure, close, finish }: {
   first: boolean;
   visible: boolean;
+  setup?: { needsProvider: boolean; open: (tab: "General" | "Add provider" | "Providers" | "Approvals") => void };
+  addProvider?: () => void;
+  connectComputer?: () => void;
   ready: () => void;
   background: () => void;
   backgroundFailure: (message: string) => void;
@@ -77,7 +80,8 @@ export default function HistorySheet({ first, visible, ready, background, backgr
     fail("");
     try {
       const page = await rpc("history.list", { seen: seenKeys(items) });
-      if (first && !dialog.current?.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
+      if (!dialog.current) return;
+      if (first && !addProvider && !connectComputer && !dialog.current.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
       const known = new Set(items.filter(i => i.sensitive).map(i => i.resolved));
       exclude(prev => new Set([...prev, ...page.items.filter(i => i.sensitive && !known.has(i.resolved)).map(i => i.resolved)]));
       countOversized(page.oversized || 0);
@@ -85,7 +89,8 @@ export default function HistorySheet({ first, visible, ready, background, backgr
       setMore(page.more);
       if (first && !items.length) ready();
     } catch (e) {
-      if (first && !items.length && !dialog.current?.open) close();
+      if (!dialog.current) return;
+      if (first && !items.length && !dialog.current.open) close();
       else fail(reason(e));
     } finally {
       load(false);
@@ -121,17 +126,29 @@ export default function HistorySheet({ first, visible, ready, background, backgr
     }
   }
   const cancel = () => {
+    if (!progress && setup) return setup.open("General");
     if (!progress) return void dismiss().catch(e => fail(reason(e)));
     dialog.current?.close();
     background();
   };
+  const setupOnly = (addProvider || (first && connectComputer)) && !items.length && !oversized;
   return <dialog ref={dialog} className="updateSheet historySheet" aria-labelledby="historyTitle"
     onCancel={e => { e.preventDefault(); cancel(); }} onKeyDown={e => e.stopPropagation()}>
     <div className="updateJump">
-      <b id="historyTitle">Bring in your work from Claude Code and Codex</b>
+      <b id="historyTitle">{setup || setupOnly ? "Set up Nova" : "Bring in your work from Claude Code and Codex"}</b>
     </div>
-    <div>
-      <p>Choose projects to add as read-only conversations on this computer.</p>
+    <div className={setup ? "flex flex-col gap-3" : undefined}>
+      {setup && !progress && <div className="updateFoot">
+        <button className="sq row" onClick={() => setup.open(setup.needsProvider ? "Add provider" : "Providers")}>
+          {setup.needsProvider ? "Add provider" : "Manage providers"}
+        </button>
+        <button className="sq row" onClick={() => setup.open("Approvals")}>Review permissions</button>
+      </div>}
+      {(!setup || items.length > 0) && <p>{setupOnly
+        ? addProvider ? "Add a provider to run threads here, or connect to the workspace you already use on another computer."
+          : "Connect to the workspace you already use on another computer."
+        : "Choose projects to add as read-only conversations on this computer."}</p>}
+      {addProvider && !setupOnly && <p>You can add a provider or connect another computer without importing projects.</p>}
       {oversized > 0 && <p>{oversized} {oversized === 1 ? "transcript" : "transcripts"} over 32 MB skipped.</p>}
       {error && <p role="alert">{error}</p>}
     </div>
@@ -149,8 +166,12 @@ export default function HistorySheet({ first, visible, ready, background, backgr
       </> : <>
         {loading ? <span role="status">Finding threads…</span> :
           more || error ? <button className="sq row" onClick={scan}>{error ? "Try again" : "Load older threads"}</button> :
-          !count && !items.length ? <span>No local threads found.</span> : null}
-        <button className="sq row ml-auto" onClick={cancel}>{first ? "Skip" : "Close"}</button>
+          !setupOnly && !count && !items.length ? <span>No local threads found.</span> : null}
+        {addProvider && <button className={setupOnly ? "sq solid" : "sq row"}
+          onClick={() => void dismiss().then(addProvider).catch(e => fail(reason(e)))}>Add provider</button>}
+        {connectComputer && <button className={setupOnly && !addProvider ? "sq solid" : "sq row"}
+          onClick={() => void dismiss().then(connectComputer).catch(e => fail(reason(e)))}>Connect computer</button>}
+        <button className="sq row ml-auto" onClick={cancel}>{first || setup ? "Skip" : "Close"}</button>
         {!!folders.length && <button className="sq solid" disabled={!count || loading} onClick={bring}>
           Import {count} {count === 1 ? "project" : "projects"}
         </button>}

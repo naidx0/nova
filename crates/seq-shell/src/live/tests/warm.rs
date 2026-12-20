@@ -225,6 +225,7 @@ async fn the_pump_stamps_every_usage_row_with_the_runs_class() {
                     reasoning_tokens: 0,
                     context_tokens: 0,
                     context_window: 0,
+                    calls: Default::default(),
                     cost_micro_usd: None,
                 })
                 .unwrap();
@@ -690,6 +691,211 @@ async fn a_chat_turn_starts_codex_with_its_environment_variables() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+fn attach_api(live: &Arc<Live>, dir: &std::path::Path) -> Arc<crate::Api> {
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::from(live.clone()),
+    });
+    live.api.set(Arc::downgrade(&api)).ok();
+    api
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_when_queued_cancels_only_the_desktop_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = live_app(dir.path(), vec![("claude", fake_bin("fake-claude"))]);
+    let api = attach_api(&app.live, dir.path());
+    let tid = thread_of(&app.live, "claude");
+    api.store.guard().set_status(tid, "queued").unwrap();
+    let other = api.queue_add(tid, "same words").unwrap();
+    let req = serde_json::from_value(json!({
+        "thread_id": tid.to_string(), "project": dir.path(), "model": "", "effort": "", "text": "same words"
+    })).unwrap();
+    assert!(api.v2_send_prompt_with_queue(req).unwrap().1.is_some());
+    assert_eq!(api.queue_list(tid).unwrap().len(), 2);
+    api.v2_stop_thread(tid.to_string()).unwrap();
+    let rows = api.queue_list(tid).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, other.id);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_after_a_desktop_claim_before_registration_prevents_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = FakeLogs::new(dir.path());
+    let claude = fake_with_env(dir.path(), "fake-claude", &logs.env());
+    let app = live_app(dir.path(), vec![("claude", claude)]);
+    let api = attach_api(&app.live, dir.path());
+    let tid = thread_of(&app.live, "claude");
+    let tail = app.live.turn_tail(tid, "prior");
+    {
+        let s = api.store.guard();
+        s.add_run_message("prior", tid, "agent", "exit", "{}")
+            .unwrap();
+        s.set_status(tid, "queued").unwrap();
+    }
+    let req = serde_json::from_value(json!({
+        "thread_id": tid.to_string(), "project": dir.path(), "model": "", "effort": "", "text": "cancel me"
+    })).unwrap();
+    assert!(api.v2_send_prompt_with_queue(req).unwrap().1.is_some());
+    api.store.guard().set_status(tid, "done").unwrap();
+    // The prior turn's tail holds the next start between dequeue and registration.
+    for _ in 0..200 {
+        if api.queue_list(tid).unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(api.queue_list(tid).unwrap().is_empty());
+    assert!(api.runs.reserve_start(tid).is_err());
+    api.v2_stop_thread(tid.to_string()).unwrap();
+    drop(tail);
+    for _ in 0..200 {
+        if api.runs.reserve_start(tid).is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(api.runs.reserve_start(tid).is_ok());
+    assert!(app.live.steer_target(tid).is_none());
+    assert!(logs.spawns().is_empty());
+    assert!(logs.prompts().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_before_open_revokes_the_run_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let claude = fake_with_env(
+        dir.path(),
+        "fake-claude",
+        &[("FAKE_VERSION", "1.0.0".into())],
+    );
+    let app = live_app(dir.path(), vec![("claude", claude)]);
+    let api = attach_api(&app.live, dir.path());
+    let project = dir.path().to_string_lossy().into_owned();
+    let tid = api
+        .store
+        .guard()
+        .create_thread_as("t", "claude", None, "chat", Some(&project))
+        .unwrap();
+    let live = app.live.clone();
+    let stopped = Arc::new(Mutex::new(None));
+    let seen = stopped.clone();
+    // The version warning is emitted after registration and before opening the session.
+    let emit = Arc::new(move |event| {
+        if matches!(event, AgentEvent::Step { .. }) {
+            let run = live.steer_target(tid).unwrap();
+            assert!(live.hub.has_policy(&run));
+            assert!(live.hub.run_root(&run).is_some());
+            assert!(live.run_ids.stop_run(&run));
+            *seen.guard() = Some(run);
+        }
+        true
+    });
+    api.run_agent(
+        tid,
+        "hello".into(),
+        "claude".into(),
+        Mode::Ask,
+        None,
+        None,
+        Some(project),
+        None,
+        None,
+        None,
+        emit,
+    )
+    .await
+    .unwrap();
+    let run = stopped.guard().take().expect("stopped before open");
+    assert!(!api.hub.has_policy(&run));
+    assert!(api.hub.run_root(&run).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headless_provider_limits_refuse_a_run_even_when_the_program_is_supplied() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = FakeLogs::new(dir.path());
+    let codex = fake_with_env(dir.path(), "fake-codex", &logs.env());
+    let app = live_app(dir.path(), vec![("codex", codex.clone())]);
+    let live = &app.live;
+    let _api = attach_api(live, dir.path());
+    live.headless_providers.set(vec!["claude".into()]).unwrap();
+    assert!(live.require_provider("claude").is_ok());
+    assert!(live.program_for("codex").is_none());
+    let thread = thread_of(live, "codex");
+    // The host refuses before a turn exists. The chat_turn fixture requires a successful open.
+    let run = live.run_ids.run_id(thread, "codex");
+    // Seat the run as chat_turn does, or the missing run policy rejects it first.
+    live.hub.set_run_mode(&run, Mode::Auto);
+    let opened = live
+        .open_chat("codex", codex, thread, &run, vec![], None)
+        .await;
+    assert!(opened.is_err_and(|e| e.contains("codex") && e.contains("--providers")));
+    assert!(logs.spawns().is_empty());
+    assert!(logs.prompts().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_a_provider_after_warm_checkout_keeps_the_follow_up_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = FakeLogs::new(dir.path());
+    let codex = fake_with_env(dir.path(), "fake-codex", &logs.env());
+    let app = live_app(dir.path(), vec![("codex", codex.clone())]);
+    let live = &app.live;
+    let _api = attach_api(live, dir.path());
+    let thread = thread_of(live, "codex");
+    let first = chat_turn(live, thread, "codex", &codex, "first ask", vec![]).await;
+    assert_eq!(first.outcome, fo::Outcome::Finished);
+    let withdraw = |_: &str| live.provider_choices.set(|_| Ok(vec![])).unwrap();
+    let second = chat_turn_with(
+        live,
+        thread,
+        "codex",
+        &codex,
+        "private follow-up",
+        vec![],
+        false,
+        Some(&withdraw),
+    )
+    .await;
+    let parked = live.sessions.len();
+    live.close_sessions();
+    assert!(second.warm);
+    assert_eq!(logs.prompts(), [first.prompt]);
+    assert!(matches!(second.outcome, fo::Outcome::Failed(e) if e.contains("Add codex")));
+    assert_eq!(parked, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_checks_the_warm_provider_even_if_the_original_is_still_selected() {
+    let dir = scratch("fork-removed");
+    native_resume(&dir, Some(true));
+    let logs = FakeLogs::new(&dir);
+    let codex = fake_with_env(&dir, "fake-codex", &logs.env());
+    let app = live_app(&dir, vec![("codex", codex.clone())]);
+    let live = &app.live;
+    let thread = thread_of(live, "claude");
+    let first = chat_turn(live, thread, "codex", &codex, "follow-up", vec![]).await;
+    assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+    assert_eq!(live.sessions.len(), 1);
+    let _api = attach_api(live, &dir);
+    live.provider_choices
+        .set(|_| Ok(vec!["claude".into()]))
+        .unwrap();
+    let fork = live.fork_thread(thread).await;
+    assert_eq!(logs.requests("thread/fork"), 0);
+    assert!(fork.unwrap_err().contains("Add codex"));
+    assert_eq!(live.sessions.len(), 0);
+    live.close_sessions();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `thread_fork` (PARITY-GATE "Branch / fork"): the thread's warm session forks at the vendor; the branch it
 /// continues on becomes a new stored thread, kept warm and resumable by its own session id, while the original
 /// keeps its old session id and still resumes it.
@@ -847,7 +1053,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
     let at = Some(project.clone());
     // Three failing settles: two fix turns (the app has no idle session here, so they queue), then only the report.
     for _ in 0..3 {
-        live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "")
+        live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "", None)
             .await;
     }
     let q = queued();
@@ -865,6 +1071,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
         Some(dir.to_string_lossy().into_owned()),
         &fo::Outcome::Stopped,
         "",
+        None,
     )
     .await;
     assert!(live
@@ -880,7 +1087,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
         .unwrap()
         .gate_put(&dir.to_string_lossy(), &gate("exit 0"))
         .unwrap();
-    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "")
+    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "", None)
         .await;
     assert_eq!(
         live.store
@@ -896,7 +1103,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
         .unwrap()
         .gate_put(&dir.to_string_lossy(), &gate("exit 1"))
         .unwrap();
-    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "")
+    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "", None)
         .await;
     assert_eq!(queued().len(), 3);
     let _ = std::fs::remove_dir_all(dir);
@@ -924,6 +1131,7 @@ async fn a_chat_that_asks_for_an_app_gets_the_app_rule_and_its_app_line_reaches_
     });
     let lead = brief_in(Setting::Chat, None);
     let thread = thread_of(live, "claude");
+    let key = app_url_key(&live.store.lock().unwrap(), thread).unwrap();
     // About an app that exists: the turn prompt it always was (a fresh session, no history yet).
     let fix = "Fix a bug in the app: the total is off by one.";
     let first = chat_turn(live, thread, "claude", &claude, fix, vec![]).await;
@@ -958,7 +1166,7 @@ async fn a_chat_that_asks_for_an_app_gets_the_app_rule_and_its_app_line_reaches_
     );
     // The turns end as `start_turn` ends them: the page hears the settlement, with the reply's App line.
     for t in [&first, &second, &third] {
-        live.settle_turn(thread, &t.run_id, None, &t.outcome, &t.text)
+        live.settle_turn(thread, &t.run_id, None, &t.outcome, &t.text, Some(&key))
             .await;
     }
     for _ in 0..200 {
@@ -1594,7 +1802,7 @@ async fn a_turn_waiting_for_a_slot_closes_one_warm_session_however_late_its_slot
         "control: every slot a turn may take is held by a warm session"
     );
     let slot = live
-        .agent_slot(thread + 1, 0, None)
+        .agent_slot(thread + 1, 0, None, None)
         .await
         .expect("the turn gets the closed session's slot");
     assert_eq!(
@@ -1604,6 +1812,43 @@ async fn a_turn_waiting_for_a_slot_closes_one_warm_session_however_late_its_slot
     );
     drop(slot);
     live.close_sessions();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn first_sync_while_waiting_for_a_slot_restores_the_local_status() {
+    let dir = scratch("warm-slot-sync");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let slots = sequence_core::agent_slots::global();
+    let held: Vec<_> = std::iter::from_fn(|| slots.try_acquire(0)).collect();
+    let id = live
+        .store
+        .guard()
+        .create_thread("Local", "claude", None)
+        .unwrap();
+    // The turn receipt marks it running before a slot wait. Queued -> idle is an illegal status move.
+    let status = || live.store.guard().thread(id).unwrap().unwrap().status;
+    assert_eq!(status(), "idle");
+    live.store.guard().set_status(id, "running").unwrap();
+    assert_eq!(status(), "running");
+    assert_eq!(live.store.guard().thread_uid(id).unwrap(), None);
+    let waiting = live.agent_slot(id, 0, None, None);
+    tokio::pin!(waiting);
+    tokio::select! {
+        biased;
+        _ = &mut waiting => panic!("no slot is free"),
+        _ = tokio::task::yield_now() => {}
+    }
+    assert_eq!(status(), "queued");
+    live.store
+        .guard()
+        .sync_uid("thread", &id.to_string())
+        .unwrap();
+    assert!(live.store.guard().thread_uid(id).unwrap().is_some());
+    drop(held);
+    drop(waiting.await.unwrap());
+    assert_eq!(status(), "running");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1769,6 +2014,7 @@ async fn a_warm_session_whose_process_ended_is_closed_not_reused() {
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     };
     tx.send(usage).await.unwrap();
@@ -1789,5 +2035,31 @@ async fn a_warm_session_whose_process_ended_is_closed_not_reused() {
     assert!(opened.warm);
     assert_eq!(opened.keep.as_ref().unwrap().carry.len(), 1);
     assert_eq!(live.current_run("t7-codex-warm"), "t7-run");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_app_line_cannot_announce_a_preview_for_a_replacement_thread() {
+    let dir = scratch("late-app");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let old = thread_of(live, "claude");
+    let key = app_url_key(&live.store.lock().unwrap(), old).unwrap();
+    assert!(live.store.lock().unwrap().discard_thread(old).unwrap());
+    let new = thread_of(live, "claude");
+    assert_eq!(new, old);
+    assert_ne!(app_url_key(&live.store.lock().unwrap(), new).unwrap(), key);
+    let notice = live
+        .settle_turn(
+            old,
+            "late",
+            None,
+            &fo::Outcome::Finished,
+            "App: http://localhost:4391/",
+            Some(&key),
+        )
+        .await;
+    assert_eq!(notice.app_url, None);
+    assert_eq!(thread_app_url(&live.store.lock().unwrap(), new), None);
     let _ = std::fs::remove_dir_all(dir);
 }

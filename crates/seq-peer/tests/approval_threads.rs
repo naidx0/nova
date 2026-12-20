@@ -78,6 +78,7 @@ fn waiting() -> (World, usize, usize) {
             "claude",
             AgentEvent::Text {
                 delta: "On it. ".into(),
+                phase: None,
             },
             w.now,
         )

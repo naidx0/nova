@@ -17,6 +17,16 @@ const NEUTRAL = { win32: "Desk PC", darwin: "Studio Mac" }[process.platform] ?? 
 const tmp = (tag) => fs.mkdtempSync(path.join(os.tmpdir(), `vn-${tag}-`));
 const host = os.hostname().split(".")[0];
 
+test("only a first-run capture starts without the setup marker", t => {
+  for (const firstRun of [true, false]) {
+    const base = fs.realpathSync(tmp("setup"));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };
+    const env = vn.makeWorld(run, { env: [], firstRun }, fileURLToPath(import.meta.url));
+    assert.equal(fs.existsSync(path.join(env.SEQUENCE_DATA, "first-run.json")), !firstRun);
+  }
+});
+
 test("the app is given a neutral computer name, never this one's", () => {
   const base = tmp("world");
   const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };
@@ -173,15 +183,17 @@ test("the desktop driver captures the complete scene set in both themes and unkn
   const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
   assert.deepEqual(desktopScenes(src), [
     // Both states must show the adjacent launcher when the first document opens in chat.
+    // chat-narrow checks the scrollbar at an actual 940px window, below both responsive breakpoints.
     // chat-file-link: a reply's link to a project file opens it in the Files pane.
-    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chip-menu", "coding", "commands", "computers-settings",
+    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chat-narrow", "chip-menu", "coding", "commands", "computers-other", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "live-work", "machines", "memory", "mentions", "missing-file-menu",
-    "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
+    "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picker-speed", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-fixing", "review-idle",
     "review-long-text", "review-nothing-left", "review-offline", "review-running", "routines", "search", "settings", "skills",
     "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d", "worked-for",
+    "worked-for-previews", "worked-for-previews-open",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
   assert.throws(() => desktopScenes(src.replace('"chip-menu"', '"transcript-menu"')), /duplicate scene/);

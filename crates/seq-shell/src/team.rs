@@ -377,7 +377,9 @@ impl gc::MemberRunner for SessionRunner<'_> {
             crate::live::set_run_scratch_for(hub, &run_id, agent, std::path::Path::new(dir));
         }
         let chosen = turn_model(&self.api.store.lock().unwrap(), &self.chat, t);
-        let extra = chosen.map(|m| m.args(agent)).unwrap_or_default();
+        let extra = chosen
+            .map(|m| m.args_in(&Api::run_models_for(Some(&lv)), agent))
+            .unwrap_or_default();
         let mate = crate::teammates::MateRun {
             teammate: t.id.clone(),
             project: self.folder.clone(),
@@ -696,8 +698,18 @@ impl Api {
             return;
         };
         let store = self.store.clone();
+        let live = self.live.get().cloned();
         tokio::spawn(async move {
-            roll_summary(&store, thread_id, program, account, args, false).await
+            roll_summary(
+                live.as_deref(),
+                &store,
+                thread_id,
+                program,
+                account,
+                args,
+                false,
+            )
+            .await
         });
     }
 
@@ -729,7 +741,7 @@ impl Api {
         thread_id: i64,
     ) -> Option<(std::path::PathBuf, seq_providers::AccountEnv, Vec<String>)> {
         let lv = self.live.get().cloned()?;
-        let kinds: Vec<String> = lv.detected().into_iter().map(|d| d.kind).collect();
+        let kinds: Vec<String> = lv.run_agents();
         let own = || {
             let t = self
                 .store
@@ -743,7 +755,7 @@ impl Api {
         let (agent, args) = crate::naming::title_run(&kinds)
             .map(|(a, args)| (a.to_string(), args))
             .or_else(own)?;
-        let program = crate::live::program_for(&agent)?;
+        let program = lv.program_for(&agent)?;
         Some((program, lv.account_for(thread_id, &agent), args))
     }
 
@@ -753,7 +765,17 @@ impl Api {
         let (program, account, args) = self
             .summary_run(thread_id)
             .ok_or("No agent is connected to write the summary.")?;
-        if !roll_summary(&self.store, thread_id, program, account, args, true).await {
+        if !roll_summary(
+            self.live.get().map(AsRef::as_ref),
+            &self.store,
+            thread_id,
+            program,
+            account,
+            args,
+            true,
+        )
+        .await
+        {
             let covered = self
                 .store
                 .lock()
@@ -831,6 +853,7 @@ pub const SUMMARY_WAIT: std::time::Duration = std::time::Duration::from_secs(60)
 /// stored. False when nothing was due or the model gave nothing (the next turn tries again). `force` (/compact) rolls
 /// whatever is not covered yet, now ([`Store::summary_due_with`]).
 pub async fn roll_summary(
+    live: Option<&crate::live::Live>,
     store: &sequence_core::sync::Mutex<Store>,
     thread_id: i64,
     program: std::path::PathBuf,
@@ -854,7 +877,8 @@ pub async fn roll_summary(
     ) {
         return false;
     }
-    let Some(text) = crate::naming::ask_raw(program, account, args, &prompt, SUMMARY_WAIT).await
+    let Some(text) =
+        crate::naming::ask_on(live, program, account, args, &prompt, SUMMARY_WAIT).await
     else {
         return false;
     };
@@ -908,7 +932,7 @@ mod tests {
         }
         let s = Mutex::new(s);
         assert!(
-            !roll_summary(&s, t, fake.clone(), account(), vec![], false).await,
+            !roll_summary(None, &s, t, fake.clone(), account(), vec![], false).await,
             "ten older lines are under the threshold"
         );
         assert!(s.lock().unwrap().chat_summary(t).is_none());
@@ -921,7 +945,7 @@ mod tests {
             );
         }
         assert!(
-            roll_summary(&s, t, fake.clone(), account(), vec![], false).await,
+            roll_summary(None, &s, t, fake.clone(), account(), vec![], false).await,
             "eighty older lines roll the summary"
         );
         let r = s.lock().unwrap().chat_summary(t).expect("stored");
@@ -936,7 +960,7 @@ mod tests {
             r.text
         );
         assert!(
-            !roll_summary(&s, t, fake.clone(), account(), vec![], false).await,
+            !roll_summary(None, &s, t, fake.clone(), account(), vec![], false).await,
             "nothing new to roll"
         );
         // /compact: two new lines are far under the threshold, and forced they roll now, the recent ones with them.
@@ -947,11 +971,11 @@ mod tests {
                 .unwrap();
         }
         assert!(
-            !roll_summary(&s, t, fake.clone(), account(), vec![], false).await,
+            !roll_summary(None, &s, t, fake.clone(), account(), vec![], false).await,
             "not due on their own"
         );
         assert!(
-            roll_summary(&s, t, fake.clone(), account(), vec![], true).await,
+            roll_summary(None, &s, t, fake.clone(), account(), vec![], true).await,
             "forced"
         );
         assert_eq!(
@@ -966,7 +990,7 @@ mod tests {
             r.text
         );
         assert!(
-            !roll_summary(&s, t, fake, account(), vec![], true).await,
+            !roll_summary(None, &s, t, fake, account(), vec![], true).await,
             "nothing new to roll, even forced"
         );
     }
@@ -1013,16 +1037,17 @@ mod tests {
         let s = Mutex::new(s);
         let codex = || (fake("fake-codex"), account("codex"));
         assert!(
-            roll_summary(&s, own, codex().0, codex().1, vec![], false).await,
+            roll_summary(None, &s, own, codex().0, codex().1, vec![], false).await,
             "control: the person's own chat rolls on Codex"
         );
         assert!(
-            !roll_summary(&s, shared, codex().0, codex().1, vec![], false).await,
+            !roll_summary(None, &s, shared, codex().0, codex().1, vec![], false).await,
             "a friend's words went through Codex"
         );
         assert!(s.lock().unwrap().chat_summary(shared).is_none());
         assert!(
             roll_summary(
+                None,
                 &s,
                 shared,
                 fake("fake-claude"),

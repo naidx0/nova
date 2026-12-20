@@ -486,15 +486,16 @@ jobs:
         run: npm ci --prefix desktop --no-audit --no-fund
       # Electron 43 downloads its binary on first use; the component tests stamp the real electron.exe.
       - name: Electron's binary
+        id: electron
         if: ${{ !cancelled() }}
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        run: node desktop/node_modules/electron/install.js
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}/desktop
+        run: node install-electron.mjs
       - name: desktop typecheck
         if: ${{ !cancelled() }}
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}/desktop
         run: npx tsc --noEmit
       - name: desktop component tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: npm test --prefix desktop
       # vite.config.ts fails the build when the launch chunk passes its 380 KB budget.

@@ -9,9 +9,10 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use seq_peer::id::KeyId;
 use sequence_core::envapi::thread::{self as host, FILE_MAX, PAGE};
 use sequence_core::{sync::Mutex, Store};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// What the window shows when the computer that runs a thread cannot be reached now.
@@ -30,6 +31,10 @@ pub const SHARED_GUEST: &str =
 
 /// The folder the host may read for this thread, shared by the bridge and the show tool.
 pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
+    sequence_core::sessions::working_folder(s, &local_thread(s, id)?).map_err(e)
+}
+
+fn local_thread(s: &Store, id: i64) -> R<sequence_core::store::Thread> {
     if s.thread_owner(id)?.is_some() {
         return Err(NOT_LOCAL.into());
     }
@@ -41,21 +46,55 @@ pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
     {
         return Err(SHARED_GUEST.into());
     }
-    sequence_core::sessions::working_folder(s, &thread).map_err(e)
+    Ok(thread)
+}
+
+/// A pin or delegation can leave a local checkout on the thread. It is not a command target.
+pub fn command_folder(api: &Api, id: i64) -> R<(PathBuf, String)> {
+    let local = crate::v2_bridge::defaults::local_key(api.live.get().map(Arc::as_ref));
+    let s = api.store.lock().map_err(e)?;
+    let thread = local_thread(&s, id)?;
+    if s.kv(&super::devices::run_on_key(id))
+        .map_err(e)?
+        .is_some_and(|key| !key.trim().is_empty())
+        || s.room_by_thread_id(id)
+            .map_err(e)?
+            .and_then(|r| r.host_device_id)
+            .is_some_and(|host| !host.is_empty() && Some(&host) != local.as_ref())
+        || sequence_core::sessions::check_local_resume(&s, &thread).is_err()
+    {
+        return Err(NOT_LOCAL.into());
+    }
+    let folder = sequence_core::sessions::working_folder(&s, &thread)
+        .map_err(e)?
+        .ok_or("Select a project first")?;
+    let project = crate::live::thread_project(&s, id).unwrap_or_default();
+    Ok((PathBuf::from(folder), project))
 }
 
 /// The host of thread `id` when it is a copy of another computer's thread; `None` for a thread this computer runs. A
 /// copy whose computer or portable id is not known yet is offline: nothing is read from this disk in its place.
 pub fn host_of(api: &Api, id: i64) -> R<Option<Host>> {
     let s = api.store.lock().map_err(e)?;
-    let Some(owner) = s.thread_owner(id)? else {
-        return Ok(None);
-    };
+    s.thread_owner(id)?
+        .map(|owner| confirmed_host(&s, id, owner))
+        .transpose()
+}
+
+pub(super) fn confirmed_host(
+    s: &Store,
+    id: i64,
+    owner: sequence_core::memlayers::ThreadOwner,
+) -> R<Host> {
+    // A reply can identify its writer before the thread's owner arrives.
+    if !owner.confirmed {
+        return Err(HOST_OFFLINE.into());
+    }
     let key = (owner.key.as_deref())
         .and_then(KeyId::from_hex)
         .ok_or(HOST_OFFLINE)?;
     let uid = s.thread_uid(id)?.ok_or(HOST_OFFLINE)?;
-    Ok(Some(Host { key, uid }))
+    Ok(Host { key, uid })
 }
 
 /// This computer's peer node: not started yet reads as the host being offline.
@@ -88,6 +127,81 @@ fn ask_within(peers: &Peers, key: KeyId, method: &str, args: Value, wait: Durati
             "offline" => HOST_OFFLINE.into(),
             _ => r.message,
         })
+}
+
+/// Display only. Recheck ownership and admission after the round trip, never keeping a stale reply.
+pub fn owner_folder(api: &Api, id: i64, expected_key: &str) -> Option<String> {
+    let h = host_of(api, id).ok()??;
+    if h.key.to_hex() != expected_key {
+        return None;
+    }
+    let value = ask_within(
+        &peers_of(api).ok()?,
+        h.key,
+        "connect.thread_folder",
+        json!({"thread": h.uid}),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    let Value::String(path) = value else {
+        return None;
+    };
+    (!path.is_empty() && host_of(api, id).ok()?? == h && online(api, &h)).then_some(path)
+}
+
+/// Only return a reading for the owner and folder still on screen. Never resolve that path here.
+pub fn owner_dev_actions(api: &Api, id: i64, expected_key: &str, folder: &str) -> Option<u64> {
+    let h = host_of(api, id).ok()??;
+    if h.key.to_hex() != expected_key || folder.is_empty() {
+        return None;
+    }
+    let value = ask_within(
+        &peers_of(api).ok()?,
+        h.key,
+        "connect.thread_dev_actions",
+        json!({"thread": h.uid}),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    if value["folder"] != folder || host_of(api, id).ok()?? != h || !online(api, &h) {
+        return None;
+    }
+    value["running"].as_u64()
+}
+
+/// One provider of an owner's model catalog: what a picker shows, never how the owner starts its CLI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnerProvider {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub models: Vec<sequence_core::providers::Model>,
+}
+
+/// The models a thread's owner offers and the seat it runs that thread on (`connect.thread_models`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnerModels {
+    pub providers: Vec<OwnerProvider>,
+    pub effort_labels: std::collections::BTreeMap<String, String>,
+    pub current: Option<sequence_core::context_handoff::Side>,
+}
+
+/// The owner's catalog for the copy `id` while `expected_key` still owns it; any refusal, mismatch or offline is `None`.
+pub fn owner_models(api: &Api, id: i64, expected_key: &str) -> Option<OwnerModels> {
+    let h = host_of(api, id).ok()??;
+    if h.key.to_hex() != expected_key {
+        return None;
+    }
+    let value = ask_within(
+        &peers_of(api).ok()?,
+        h.key,
+        "connect.thread_models",
+        json!({"thread": h.uid}),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    let models = serde_json::from_value(value).ok()?;
+    (host_of(api, id).ok()?? == h && online(api, &h)).then_some(models)
 }
 
 /// One page as the host sends it ([`page`]).
@@ -285,7 +399,11 @@ pub(crate) fn answer(
 ) -> Option<R<Value>> {
     if !matches!(
         method,
-        "connect.thread_file" | "connect.artifacts" | "connect.artifact" | "connect.pasted"
+        "connect.thread_folder"
+            | "connect.thread_file"
+            | "connect.artifacts"
+            | "connect.artifact"
+            | "connect.pasted"
     ) {
         return None;
     }
@@ -294,6 +412,10 @@ pub(crate) fn answer(
         let uid = args["thread"].as_str().ok_or("Missing thread")?;
         let offset = || args["offset"].as_u64().ok_or("Missing offset");
         match method {
+            "connect.thread_folder" => {
+                let folder = host::thread_folder(&*store.lock().map_err(e)?, uid).map_err(api)?;
+                Ok(json!(host::display_folder(&folder)))
+            }
             "connect.thread_file" => {
                 let folder = host::thread_folder(&*store.lock().map_err(e)?, uid).map_err(api)?;
                 // Sequence's own folders stay out even when the thread's folder holds one.

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { Message, Steps, Log, WaitingOn, Working, liveGlyph, parseStep, tally, artifactsByTurn, turnReply, traceGroups, stepRows, waitingOn, workLog, liveVerb } from "../src/message";
-import { Menu, Item, ModePicker, currentMode, type Modes } from "../src/menu";
+import { Menu, Item, ModePicker, currentMode, modeForSend, type Modes } from "../src/menu";
 import { ModeGlyph, ProjectMark, patterns } from "../src/icons";
 
 const run = [
@@ -24,6 +24,33 @@ test("a step row reads as a verb, a target and a glyph kind", () => {
   assert.equal(parseStep("Ran  cargo test").now, "Running");
   assert.equal(parseStep("I should look at the store first.").kind, "think");
   assert.equal(parseStep("Reading").kind, "think");
+});
+
+test("long commands leave room for the exit status and timer", () => {
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const aside = css.match(/\.steps \.aside \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(aside, /flex:\s*none;/);
+  const target = css.match(/\.steps \.what \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(target, /white-space:\s*nowrap;/);
+  assert.match(target, /text-overflow:\s*ellipsis;/);
+});
+
+// A click must never wrap the command or change the height of a live row.
+test("indented command text stays on one line, never beside the timer", () => {
+  const command = "python3 -c 'if ready:\n    print(" + "value".repeat(160) + ")'";
+  const row = { id: 2, role: "assistant", kind: "step", body: JSON.stringify({
+    type: "step", kind: "term", label: "Ran", target: command, detail: "exit 1", status: "failed",
+  }) };
+  for (const rows of [stepRows([row]), workLog([row], "", { active: true }).log]) {
+    const html = renderToStaticMarkup(<Steps rows={rows} seconds={9} active />);
+    const preview = html.match(/<span class="what truncate" title="[^"]*">([^<]*)<\/span>/)?.[1];
+    assert.doesNotMatch(html, /commandPreview|aria-expanded=/);
+    assert.equal(preview, command.replaceAll("'", "&#x27;"));
+    const aside = html.slice(html.indexOf('class="aside"'));
+    assert.doesNotMatch(aside, /print|value/);
+    assert.match(aside, /exit 1/);
+    assert.match(aside, /9s/);
+  }
 });
 
 test("a finished run folds to how long it took and what it did", () => {
@@ -126,6 +153,17 @@ test("a snapshot catching up with streaming keeps the same reply boundaries", ()
   assert.deepEqual(turnReply(rows, "OpeningPart"), turnReply(rows, ""));
 });
 
+test("partial snapshots and repeated steps never join or duplicate adjacent live answers", () => {
+  const text = (body: string) => ({ role: "agent", kind: "text", body });
+  const rows = [text("one"), { kind: "step" }, text("two"), { kind: "widget" }, text("three")];
+  for (let i = 0; i <= rows.length; i++) {
+    assert.deepEqual(turnReply(rows.slice(0, i), "onetwothree", [3, 6]), ["one", "two", "three"]);
+  }
+  assert.deepEqual(turnReply([text("o")], "onetwo", [3, 6]), ["one", "two"]);
+  assert.deepEqual(turnReply([], "one", [3]), ["one"]);
+  assert.deepEqual(turnReply([text("one")], "onetwo"), ["onetwo"]);
+});
+
 test("traces fold text deltas and leave the transport envelopes out", () => {
   const groups = traceGroups([
     { id: 7, role: "user", kind: "text", body: "Check it" },
@@ -170,6 +208,21 @@ test("a permission mode is kept per provider and a new thread starts in it", () 
   assert.equal(currentMode(null, { claude: "plan" }), undefined, "a CLI without modes shows none");
 });
 
+test("discovering the current ACP mode is not a pick, but choosing that same mode is", () => {
+  const acp: Modes = {
+    provider: "gemini", selected: "code", default: "code",
+    modes: ["code", "ask"].map(id => ({ id, label: id, detail: "", kind: "other" })),
+  };
+  for (const access of [undefined, acp]) {
+    const send = (kept: Record<string, string>) =>
+      modeForSend(currentMode(access, kept, undefined, "gemini"), kept.gemini);
+    assert.equal(send({}), undefined);
+    assert.equal(send({ gemini: "code" }), "code");
+    assert.equal(send({ gemini: "ask" }), "ask");
+  }
+  assert.equal(modeForSend(currentMode(acp, { gemini: "gone" }), "gone"), undefined);
+});
+
 // Grok's Auto model is `auto`, a name the engine once resolved to another agent: a prompt to Grok then went out in
 // Claude's `bypassPermissions` and was refused. The composer asks for its provider's modes and uses only those.
 test("the composer reads and keeps modes for its own provider, never another's", () => {
@@ -183,7 +236,8 @@ test("the composer reads and keeps modes for its own provider, never another's",
       ...text.matchAll(/call\("mode", \{[^}]*\}/g),
       ...text.matchAll(/currentMode\([^)]*\)/g),
     ].map((m) => m[0]);
-    assert.equal(uses.length, 3, `${file}: the modes read, the pick kept and the mode in force`);
+    // Provider settings also read the modes and resolve the default without changing a thread.
+    assert.equal(uses.length, file === "pages.tsx" ? 5 : 3, `${file}: all mode reads, writes and selections`);
     for (const use of uses) assert.match(use, /\bprovider\b/, `${file}: ${use}`);
   }
 });
@@ -236,6 +290,23 @@ const block = (selector: string) => {
 };
 const stepRow = (id: number, event: Record<string, unknown>) =>
   ({ id, role: "assistant", kind: "step", body: JSON.stringify({ type: "step", ...event }) });
+
+test("failed thread messages report attempts without claiming delivery", () => {
+  const attempts = (...statuses: string[]) => stepRows(statuses.map((status, i) => stepRow(i, {
+    kind: "tool", label: "Messaged a thread", target: "Review the changes", status,
+    detail: status === "failed" ? "Thread is still working" : "",
+  })));
+  const log = (...statuses: string[]) => renderToStaticMarkup(<Log rows={attempts(...statuses)} />);
+  assert.match(log("completed"), />Messaged a thread</);
+  assert.match(log("failed"), />Message not sent</);
+  const failed = log("failed", "failed");
+  assert.match(failed, />Message not sent<.*Review the changes.*2 times.*2 failed.*Thread is still working/);
+  for (const mixed of [log("completed", "failed"), log("failed", "completed")])
+    assert.match(mixed, />Tried to message a thread<.*2 times.*1 failed.*Thread is still working/);
+  const live = (status: string) => renderToStaticMarkup(<Steps rows={attempts(status)} seconds={3} active />);
+  assert.match(live("running"), />Messaging a thread</);
+  assert.match(live("failed"), />Message not sent</);
+});
 
 test("a harness wait is a step, and the same wait over and over is one row with a count", () => {
   assert.equal(parseStep("Waited for a thread").kind, "wait");
@@ -376,4 +447,283 @@ test("a stored event is decoded once across steps, live commands and repeated wo
     assert.equal(parse.mock.calls.filter((call) => call.arguments[0] === row.body).length, 1);
   step.body = JSON.stringify({ type: "text", delta: "edited" });
   assert.equal(storedText(step), "edited");
+});
+
+test("a finished turn with previews folds its commentary into the log, and shows each preview and the reply once", () => {
+  // A long Codex turn: progress notes between commands, two file previews, then the answer with a table.
+  let id = 0;
+  const said = (delta: string) => ({ id: ++id, role: "assistant", kind: "text", body: JSON.stringify({ type: "text", delta }) });
+  const ran = (target: string) => stepRow(++id, { kind: "term", label: "Ran", target, id: "c" + id });
+  const preview = (path: string) => [
+    stepRow(++id, { kind: "tool", label: "Previewed", target: path, id: "p" + id }),
+    { id: ++id, role: "assistant", kind: "widget", body: JSON.stringify({ type: "widget", kind: "file", data: { path, title: path } }) },
+  ];
+  const notes = Array.from({ length: 9 }, (_, i) => `I will check part ${i + 1} next.`);
+  const answer = "Done.\n\n| Area | State |\n| --- | --- |\n| Build | clean |";
+  const turn = [
+    { id: ++id, role: "user", kind: "text", body: "Audit the repo" },
+    ...notes.flatMap((note, i) => [said(note), ran(`step ${i + 1}`)]),
+    ...preview("report.md"),
+    ...preview("plan.md"),
+    said(answer),
+  ];
+  const { log, reply, visuals } = workLog(turn, "");
+  assert.deepEqual(reply, [answer], "only the answer stands in the transcript");
+  assert.deepEqual(visuals.map((v) => [v.at, "path" in v.data && v.data.path]), [[0, "report.md"], [0, "plan.md"]],
+    "both previews sit before the answer");
+  const closed = renderToStaticMarkup(<Steps rows={log} seconds={1062} />);
+  assert.match(closed, /Worked for 17m 42s/);
+  for (const note of notes) assert.ok(!closed.includes(note), "folded away: " + note);
+  const opened = renderToStaticMarkup(<Log rows={log} />);
+  const at = notes.map((note) => opened.indexOf(note));
+  assert.ok(at.every((n) => n >= 0), "every note opens out of the fold: " + at);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "in the order it was said");
+  assert.ok(!opened.includes("| Build |"), "the answer is not repeated in the log");
+  // While it runs, every note so far and every step stay in view, in order.
+  const running = workLog(turn.slice(0, -1), "", { active: true });
+  assert.deepEqual(running.reply, []);
+  const live = renderToStaticMarkup(<Steps rows={running.log} seconds={9} active />);
+  const spoken = notes.map((note) => live.indexOf(note));
+  assert.ok(spoken.every((n) => n >= 0), "every note so far is in view: " + spoken);
+  assert.deepEqual([...spoken].sort((a, b) => a - b), spoken);
+  // An answer in parts after the last step keeps every part, around its preview.
+  const parts = workLog([...turn.slice(0, -5), said("Part one."), ...preview("a.md"), said("Part two.")], "");
+  assert.deepEqual(parts.reply, ["Part one.", "Part two."]);
+  assert.deepEqual(parts.visuals.map((v) => v.at), [1]);
+  // A visual the agent drew in its own words stays in the open, even with steps after it.
+  const fence = "```html-live\n<p>chart</p>\n```";
+  const drawn = workLog([turn[0], said("Looking."), ran("ls"), said(fence), ran("pwd"), said("Done.")], "");
+  assert.deepEqual(drawn.reply, [fence, "Done."]);
+  const trailing = [turn[0], said(fence), ran("pwd"), said("Done."), ran("cleanup")];
+  const finished = workLog(trailing, "");
+  assert.deepEqual(finished.reply, [fence, "Done."], "an earlier visual cannot hide the last answer behind cleanup");
+  assert.ok(!finished.log.some((r) => typeof r !== "string" && r.text === "Done."));
+  // During a run the log sits above the visual, so moving later words into it would reverse their order.
+  assert.deepEqual(workLog(trailing, "", { active: true }).reply, [fence, "Done."]);
+  assert.ok(!drawn.log.some((r) => typeof r !== "string" && r.text === fence));
+  assert.ok(drawn.log.some((r) => typeof r !== "string" && r.text === "Looking."));
+});
+
+test("cleanup keeps every part of the final reply around a preview", () => {
+  const turn = [
+    { id: 1, role: "assistant", kind: "text", body: "Looking." },
+    stepRow(2, { kind: "term", label: "Ran", target: "ls", id: "a" }),
+    { id: 3, role: "assistant", kind: "text", body: "Part one." },
+    stepRow(4, { kind: "tool", label: "Previewed", target: "a.md", id: "b" }),
+    { id: 5, role: "assistant", kind: "widget", body: JSON.stringify({ type: "widget", kind: "file", data: { path: "a.md" } }) },
+    { id: 6, role: "assistant", kind: "text", body: "Part two." },
+    stepRow(7, { kind: "term", label: "Ran", target: "cleanup", id: "c" }),
+  ];
+  const done = workLog(turn, "");
+  assert.deepEqual(done.reply, ["Part one.", "Part two."]);
+  assert.deepEqual(done.visuals.map((v) => v.at), [1]);
+  assert.ok(done.log.some((r) => typeof r !== "string" && r.text === "Looking."));
+  const live = workLog(turn.slice(4), "", { active: true });
+  assert.deepEqual(live.reply, ["Part two."]);
+  assert.deepEqual(live.visuals.map((v) => v.at), [0]);
+});
+
+// Changed contract: the transcript guessed an answer from a reply's shape (over 700 characters, a heading, a fence, a
+// table or two list items), which hid a short plain summary and showed a bulleted progress plan as the answer. The split
+// now comes from the phase the agent declares (Codex's `agentMessage.phase`, Claude's response shape), so a report before
+// checks stays an answer when it is declared one. With none declared, T3 Code's rule decides: the last reply stands, and
+// one long answer a thin sign-off follows across a single call stands with it.
+test("a report before a later check stays an answer when declared one, while prose about the next step folds", () => {
+  const text = (body: string, phase?: string) =>
+    ({ role: "assistant", kind: "text", body: JSON.stringify(phase ? { type: "text", delta: body, phase } : { type: "text", delta: body }) });
+  const ran = (id: number) => stepRow(id, { kind: "term", label: "Ran", target: "check " + id });
+  const progress = "I checked the **first** draft. I’ll run the tests next.";
+  const lines = (log: ReturnType<typeof workLog>["log"]) => log.map(row => typeof row === "string" ? row : row.text);
+  const long = "A complete paragraph. ".repeat(40);
+  for (const report of ["## Result\n\nUpdated the plan.", "| Part | Cost |\n|---|---|\n| Ink | 2 |",
+    "1. Order pencils.\n2. Order ink.", long, "```js\nreturn total;\n```"]) {
+    const declared = [text(progress, "commentary"), ran(2), text(report, "partial_answer"), ran(4), text("Checks passed.", "final_answer")];
+    const undeclared = [text(progress), ran(2), text(report), ran(4), text("Checks passed.")];
+    for (const active of [true, false]) {
+      const { log, reply } = workLog(declared, "", { active });
+      assert.deepEqual(reply, [report, "Checks passed."]);
+      assert.deepEqual(lines(log), [progress, "Ran  check 2", "Ran  check 4"]);
+      const kept = !active && report === long;
+      const guessed = workLog(undeclared, "", { active });
+      assert.deepEqual(guessed.reply, kept ? [report, "Checks passed."] : ["Checks passed."]);
+      assert.deepEqual(lines(guessed.log),
+        kept ? [progress, "Ran  check 2", "Ran  check 4"] : [progress, "Ran  check 2", report, "Ran  check 4"]);
+    }
+  }
+});
+
+const phased = (id: number, delta: string, phase?: string) =>
+  ({ id, role: "assistant", kind: "text", body: JSON.stringify(phase ? { type: "text", delta, phase } : { type: "text", delta }) });
+const checked = (id: number) => stepRow(id, { kind: "term", label: "Ran", target: "check " + id, id: "c" + id });
+const asked = { id: 1, role: "user", kind: "text", body: "Fix the parser" };
+const logText = (log: ReturnType<typeof workLog>["log"]) => log.map((row) => typeof row === "string" ? row : row.text);
+
+test("a declared phase decides narration from the answer, live and settled, whatever either looks like", () => {
+  const plan = "- Read the parser\n- Run the tests";
+  const fixed = "The parser is fixed.";
+  const turn = [asked, phased(2, plan, "commentary"), checked(3), phased(4, fixed, "partial_answer"), checked(5),
+    phased(6, "Checks passed.", "final_answer")];
+  for (const active of [true, false]) {
+    const { log, reply } = workLog(turn, "", { active });
+    assert.deepEqual(reply, [fixed, "Checks passed."], "active: " + active);
+    assert.deepEqual(logText(log), [plan, "Ran  check 3", "Ran  check 5"], "active: " + active);
+  }
+  const report = "## Plan\n\n| Step | State |\n|---|---|\n| Read | next |";
+  assert.deepEqual(workLog([asked, phased(2, report, "commentary"), checked(3), phased(4, "Done.", "final_answer")], "").reply,
+    ["Done."], "narration with headings and a table folds");
+});
+
+test("declared narration folds even when it draws a visual", () => {
+  const drawn = "Sketching it first.\n\n```html-live\n<p>draft</p>\n```";
+  const turn = [asked, phased(2, drawn, "commentary"), checked(3), phased(4, "Done.", "final_answer")];
+  for (const active of [true, false]) {
+    const { reply, log } = workLog(turn, "", { active });
+    assert.deepEqual(reply, ["Done."], "active: " + active);
+    assert.deepEqual(logText(log), [drawn, "Ran  check 3"], "active: " + active);
+  }
+});
+
+test("live, each streamed reply goes where its phase says from its first word", () => {
+  const codex = workLog([asked], "Reading.\n\nFixed.", { active: true, breaks: [8], phases: ["commentary", "final_answer"] });
+  assert.deepEqual(codex.reply, ["\n\nFixed."]);
+  assert.deepEqual(logText(codex.log), ["Reading."]);
+  // Claude's words stream in the open until their response calls a tool; its mark then folds them, under the same run.
+  const said = workLog([asked], "Let me look.", { active: true });
+  assert.deepEqual([said.reply, said.replyKeys], [["Let me look."], [0]]);
+  const marked = workLog([asked], "Let me look.", { active: true, phases: ["commentary"] });
+  assert.deepEqual(marked.reply, []);
+  assert.deepEqual(logText(marked.log), ["Let me look."]);
+  const answer = workLog([asked, phased(2, "Let me look.", "commentary"), checked(3)], "Let me look.Found it.",
+    { active: true, breaks: [12], phases: ["commentary"] });
+  assert.deepEqual([answer.reply, answer.replyKeys], [["Found it."], [1]]);
+});
+
+test("a page that joins mid-turn splits the words it streams by phase, and keeps the answer's key as they are stored", () => {
+  // Joined after the first narration and its check were stored: the stream holds only what came since.
+  const before = [asked, phased(2, "Looking.", "commentary"), checked(3)];
+  const live = "Plan: check.\n\nIt works.";
+  const stream = { active: true, breaks: [12], phases: ["commentary", "final_answer"] as ("commentary" | "final_answer")[] };
+  for (const [rows, when] of [
+    [before, "nothing of the stream stored yet"],
+    [[...before, phased(4, "Plan: check.", "commentary")], "its narration stored"],
+    [[...before, phased(4, "Plan: check.", "commentary"), phased(5, "\n\nIt works.", "final_answer")], "all of it stored"],
+  ] as const) {
+    const { reply, replyKeys, log } = workLog([...rows], live, stream);
+    assert.deepEqual([reply, replyKeys], [["\n\nIt works."], [2]], when);
+    assert.deepEqual(logText(log), ["Looking.", "Ran  check 3", "Plan: check."], when);
+  }
+  // Control: stored words that end as the stream begins are no part of it, so none of the stream is dropped.
+  const tests = workLog([asked, phased(2, "Running the tests", "commentary"), checked(3)], "so the parser is fixed.",
+    { active: true, phases: ["final_answer"] });
+  assert.deepEqual(tests.reply, ["so the parser is fixed."]);
+});
+
+test("reconnecting inside an answer keeps its stored suffix once and preserves repeated words", () => {
+  const answer = phased(2, "The parser is fixed.", "final_answer");
+  const stream = { active: true, phases: ["final_answer" as const] };
+  assert.deepEqual(workLog([asked, answer], "is fixed.", stream).reply, ["The parser is fixed."]);
+  assert.deepEqual(workLog([asked, phased(2, "The parser is fixed."), phased(3, "", "final_answer")],
+    "is fixed.", stream).reply, ["The parser is fixed."]);
+  assert.deepEqual(workLog([asked, phased(2, "Good job", "final_answer")], "object ready", stream).reply,
+    ["Good job", "object ready"]);
+  assert.deepEqual(workLog([asked, answer], "is fixed. Again.", stream).reply, ["The parser is fixed. Again."]);
+  assert.deepEqual(workLog([asked, answer, checked(3)], "is fixed.", stream).reply,
+    ["The parser is fixed.", "is fixed."]);
+  assert.deepEqual(workLog([asked, answer], "The parser is fixed.The parser is fixed.", stream).reply,
+    ["The parser is fixed.The parser is fixed."]);
+});
+
+test("a reconnect in narration keeps a single answer as the stored turn catches up", () => {
+  const plan = "Looking at the parser.", suffix = "at the parser.", answer = "\n\nIt is fixed.";
+  const stream = { active: true, breaks: [suffix.length], phases: ["commentary" as const, "final_answer" as const] };
+  const rows = [asked, phased(2, plan), phased(3, "", "commentary"),
+    phased(4, "\n\nIt is "), phased(5, "fixed."), phased(6, "", "final_answer")];
+  for (const turn of [rows.slice(0, 3), rows.slice(0, 4), rows.slice(0, 5), rows,
+    [asked, phased(2, plan, "commentary"), phased(4, answer, "final_answer")]]) {
+    const { reply, replyKeys, log } = workLog(turn, suffix + answer, stream);
+    assert.deepEqual([reply, replyKeys, logText(log)], [[answer], [1], [plan]]);
+  }
+  const other = [asked, phased(2, plan, "commentary"), phased(3, "A different answer.", "final_answer")];
+  assert.deepEqual(workLog(other, suffix + answer, stream).reply, ["A different answer.", answer]);
+});
+
+test("a reconnect at a word boundary retains the rest of a growing reply", () => {
+  const rows = [asked, phased(2, "The parser is fixed.", "final_answer")];
+  assert.deepEqual(workLog(rows, " fixed. Again.", { active: true, phases: ["final_answer"] }).reply,
+    ["The parser is fixed. Again."]);
+});
+
+test("a history page starting with the previous reply's marker still shows its own answer", () => {
+  assert.deepEqual(workLog([phased(2, "", "commentary"), phased(3, "Done.", "final_answer")], "").reply, ["Done."]);
+});
+
+test("adjacent completion marks end only their own reply, including while the store catches up", () => {
+  const turn = [asked, phased(2, "Reading."), phased(3, "", "commentary"), phased(4, "It is "), phased(5, "fixed."),
+    phased(6, "", "final_answer")];
+  for (let i = 1; i <= turn.length; i++) {
+    const result = workLog(turn.slice(0, i), "Reading.It is fixed.",
+      { active: true, breaks: [8], phases: ["commentary", "final_answer"] });
+    assert.deepEqual([result.reply, logText(result.log)], [["It is fixed."], ["Reading."]], String(i));
+  }
+  assert.deepEqual(workLog(turn, "").reply, ["It is fixed."]);
+});
+
+test("a reloaded turn splits as it did live, before and after its pieces fold", () => {
+  // Claude: undeclared pieces, then the mark that names them, as the store keeps them until the reply's end.
+  const claude = [
+    [asked, phased(2, "Let me "), phased(3, "look."), phased(4, "", "commentary"), checked(5),
+      phased(6, "The folder "), phased(7, "is empty."), phased(8, "", "final_answer")],
+    [asked, phased(2, "Let me look.", "commentary"), checked(5), phased(6, "The folder is empty.", "final_answer")],
+  ];
+  // Codex: its narration and its answer one after the other, with nothing between them.
+  const codex = [
+    [asked, phased(2, "Hi ", "commentary"), phased(3, "there.", "commentary"), phased(4, "\n\nWhat next?", "final_answer")],
+    [asked, phased(2, "Hi there.", "commentary"), phased(4, "\n\nWhat next?", "final_answer")],
+  ];
+  for (const [turns, reply, log] of [[claude, ["The folder is empty."], ["Let me look.", "Ran  check 5"]],
+    [codex, ["\n\nWhat next?"], ["Hi there."]]] as const) {
+    for (const turn of turns) for (const active of [true, false]) {
+      const parts = workLog(turn, "", { active });
+      assert.deepEqual([parts.reply, logText(parts.log)], [reply, log], JSON.stringify({ turn, active }));
+    }
+  }
+});
+
+test("with no declared phase the last reply stands, and a thin sign-off keeps the one longer answer before it", () => {
+  const summary = "The parser now accepts empty input and reports the line of a bad token. ".repeat(6).trim();
+  const turn = [asked, phased(2, "Let me look at the parser."), checked(3), phased(4, summary), checked(5), phased(6, "Done.")];
+  const settled = workLog(turn, "");
+  assert.deepEqual(settled.reply, [summary, "Done."]);
+  assert.deepEqual(logText(settled.log), ["Let me look at the parser.", "Ran  check 3", "Ran  check 5"]);
+  assert.deepEqual(workLog(turn, "", { active: true }).reply, ["Done."], "while it runs, only the newest words stand");
+  // Housekeeping calls do not count as work, so a shorter answer before them stays.
+  const brief = "The parser now accepts empty input, reports the line and column of a bad token, keeps the old error text " +
+    "for callers that match on it, and every case has a test, including the empty file and a file that ends inside a string.";
+  const watched = stepRow(5, { kind: "tool", label: "Called", target: "watch", id: "w5", tool: { server: "t3-code", tool: "watch_pull_request" } });
+  assert.deepEqual(workLog([asked, phased(2, brief), watched, phased(6, "Done.")], "").reply, [brief, "Done."]);
+  // Bounded: a short answer across real work, two calls between, a sign-off that is no thin line, interim narration and
+  // a declared phase all leave only the last reply standing.
+  for (const [before, between, last] of [
+    [brief, [checked(3)], "Done."],
+    [summary, [checked(3), checked(5)], "Done."],
+    [summary, [checked(3)], "## Result\n\n- Parser fixed\n- Tests added"],
+    ["Let me check the tests next, then I will run the build to make sure the parser change holds up everywhere it is " +
+      "used, including the import path, the command line tool, and the two services that call it on every request.", [watched], "Done."],
+  ] as const) {
+    assert.deepEqual(workLog([asked, phased(2, before), ...between, phased(6, last)], "").reply, [last], before);
+  }
+  assert.deepEqual(workLog([asked, phased(2, summary, "commentary"), checked(3), phased(6, "Done.", "final_answer")], "").reply, ["Done."]);
+});
+
+test("the last command joins its group as soon as it finishes, including repeat runs", () => {
+  const run = (id: number, status: string) => stepRow(id, { kind: "term", label: "Ran", target: "test", id: String(id), status });
+  const draw = (status: string) => renderToStaticMarkup(
+    <Steps rows={stepRows([run(1, "done"), run(2, "done"), run(3, status)])} seconds={6} active />);
+  const running = draw("running");
+  assert.match(running, />Ran 2 commands</);
+  assert.match(running, />Running</);
+  const done = draw("done");
+  assert.match(done, />Ran 3 commands</);
+  assert.doesNotMatch(done, />Running</);
+  assert.match(done, />Thinking</);
 });

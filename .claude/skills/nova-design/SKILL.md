@@ -19,7 +19,7 @@ Every UI change in Nova (`docs/design/v2/**`, `desktop/src/**`) MUST obey these 
 - **Fictional names only** (never real person names that trip `seq-guards` `no_person`).
 
 ## 2. Finite Color & Status System
-- **85–90% Neutral Canvas:** Cool Obsidian dark (`#0E0E0E`, `#141414`, `#1F1F1F`, `#262626`) and clean light (`#F7F7F7`, `#FFFFFF`, `#F3F3F3`, `#EAEAEA`). Never pure `#000000`.
+- **85–90% Neutral Canvas:** Cool Obsidian dark (`#0A0A0A`, `#101010`, `#1A1A1A`, `#222222`) and clean light (`#F7F7F7`, `#FFFFFF`, `#F3F3F3`, `#EAEAEA`). Never pure `#000000`.
 - **Minimal Shadows:** Tonal surface stepping + subtle hairlines (`rgba(255,255,255,0.07)` / `rgba(0,0,0,0.07)`). Drop shadows ONLY on floating overlays/popovers/sheets — never inline cards or rows.
 - **Condensed Semantic Status Colors:**
   - **Needs you / Plan ready:** Unified attention accent (`--plan` `#A594FF` dark / `#6E56CF` light) — never two competing attention colors for human-gated states.

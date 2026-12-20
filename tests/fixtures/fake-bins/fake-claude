@@ -20,6 +20,28 @@ except ImportError:  # copied alone into a test's own folder, without the helper
     class fake_shot:
         on = staticmethod(lambda: False)
 a = sys.argv[1:]
+def _log_line(path, row):
+    """Append one JSON line to a log other fakes write at the same time: Windows' append mode is not atomic across
+    processes (lines tear and vanish), so each line is written whole under a lock on `<path>.lock`."""
+    data = (json.dumps(row) + "\n").encode("utf-8")
+    lock = os.open(path + ".lock", os.O_RDWR | os.O_CREAT)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0))
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        if os.name == "nt":
+            os.lseek(lock, 0, 0)
+            msvcrt.locking(lock, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(lock)
 # The default home as the real CLI finds it (Node os.homedir): USERPROFILE on Windows, where Git Bash also sets HOME.
 _user_home = lambda: os.environ.get("USERPROFILE", "") if os.name == "nt" else os.environ.get("HOME") or os.environ.get("USERPROFILE", "")
 def load_mcp_config_arg():
@@ -152,7 +174,7 @@ if a[:2] == ["mcp", "remove"]:
 # FAKE_SPAWN_LOG: one JSON line per session process (its pid, argv with --resume, and folder), so a test can count spawns.
 if os.environ.get("FAKE_SPAWN_LOG"):
     _env = {k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}
-    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env, "cwd": os.getcwd()}) + "\n")
+    _log_line(os.environ["FAKE_SPAWN_LOG"], {"pid": os.getpid(), "argv": a, "env": _env, "cwd": os.getcwd()})
 sid = "claude-s1"
 if "--resume" in a:
     sid = a[a.index("--resume") + 1] + ("-fork" if "--fork-session" in a else "")
@@ -174,7 +196,17 @@ def stream_deltas(n):
     n = max(1, min(n, len(t)))
     cut = [len(t) * j // n for j in range(n + 1)]
     return [t[cut[j]:cut[j + 1]] for j in range(n)]
-def _raw(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+# Separate launches can share a session and turn number. Only copies of the same message share its ID.
+launch = os.urandom(8).hex()
+def _raw(o):
+    frame = o.get("event", o)
+    if frame.get("type") in ("assistant", "message_start"):
+        msg = frame["message"]
+        if msg.get("id", "").startswith("msg_"):
+            frame = dict(frame, message=dict(msg, id=f"msg_{launch}-{msg['id'][4:]}"))
+            o = dict(o, event=frame) if "event" in o else frame
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
 # --include-partial-messages: like the real CLI, every text block streams as `stream_event` deltas before its whole
 # `assistant` line (a sub agent's and an error line come whole).
 PARTIAL = "--include-partial-messages" in a
@@ -185,7 +217,7 @@ def pace(ms, until=None):
     if not until: return time.sleep(ms / 1000)
     end = time.monotonic() + ms / 1000
     while not os.path.exists(until) and time.monotonic() < end: time.sleep(min(0.02, max(0, end - time.monotonic())))
-def say(mid, pieces, ms=0, line=None, until=None):
+def say(mid, pieces, ms=0, line=None, until=None, tool=None, wait=None, ends=False):
     """One message as the real CLI streams it with partial messages, in the order a real turn showed: message_start;
     with FAKE_PARTIAL_THINK a thinking block first (thinking deltas, a system thinking_tokens line, its signature); the
     text block's deltas `ms` apart (`pace`, held by `until`), with a rate_limit_event and a system status line among
@@ -193,7 +225,10 @@ def say(mid, pieces, ms=0, line=None, until=None):
     FAKE_PARTIAL_TOOL_MS a tool call whose input streams for that many ms with no gap, and its result after the message;
     message_delta, message_stop.
     With FAKE_PARTIAL_TOOL_UNTIL (a path) the input streams until that file exists, FAKE_PARTIAL_TOOL_MS at most, and a
-    call whose time ran out first runs `late` instead of `ls`."""
+    call whose time ran out first runs `late` instead of `ls`.
+    `tool` ((id, name, input)): the response goes on to that call after its words, as a real one that announces its work
+    does (the caller sends its result); its stop_reason is then tool_use. `wait` runs between the words and the call.
+    `ends`: the response ends the turn, with no FAKE_PARTIAL_TOOL_MS call."""
     _partial({"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant", "content": [], "model": MODEL}})
     whole = lambda c: _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [c]}, "parent_tool_use_id": None, "session_id": sid})
     delta = lambda ix, d: _partial({"type": "content_block_delta", "index": ix, "delta": d})
@@ -217,7 +252,14 @@ def say(mid, pieces, ms=0, line=None, until=None):
     _raw(line or {"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": "".join(pieces)}]},
                   "parent_tool_use_id": None, "session_id": sid})
     _partial({"type": "content_block_stop", "index": ix})
-    tool_ms = int(os.environ.get("FAKE_PARTIAL_TOOL_MS", "0"))
+    if tool:
+        if wait: wait()
+        ix += 1
+        _partial({"type": "content_block_start", "index": ix, "content_block": {"type": "tool_use", "id": tool[0], "name": tool[1], "input": {}}})
+        delta(ix, {"type": "input_json_delta", "partial_json": json.dumps(tool[2])})
+        whole({"type": "tool_use", "id": tool[0], "name": tool[1], "input": tool[2]})
+        _partial({"type": "content_block_stop", "index": ix})
+    tool_ms = 0 if ends else int(os.environ.get("FAKE_PARTIAL_TOOL_MS", "0"))
     if tool_ms:
         ix += 1
         tu = f"tu_partial_{mid}"
@@ -230,10 +272,18 @@ def say(mid, pieces, ms=0, line=None, until=None):
         while time.monotonic() < end and not told(): sys.stdout.write(piece * 200); sys.stdout.flush()
         whole({"type": "tool_use", "id": tu, "name": "Bash", "input": {"command": "late" if until and not told() else "ls"}})
         _partial({"type": "content_block_stop", "index": ix})
-    _partial({"type": "message_delta", "delta": {"stop_reason": "tool_use" if tool_ms else "end_turn"}})
+    _partial({"type": "message_delta", "delta": {"stop_reason": "tool_use" if tool_ms or tool else "end_turn"}})
     _partial({"type": "message_stop"})
     if tool_ms:
         _raw({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": tu, "type": "tool_result", "content": "total 0"}]}, "session_id": sid})
+def act(mid, said, tool, wait=None):
+    """One response that says `said` and goes on to call `tool` ((id, name, input)), under one message id as the real CLI
+    sends it: with partial messages its words stream and its stop_reason is tool_use; without, a whole line per block.
+    `wait` runs between the words and the call."""
+    if PARTIAL: return say(mid, _re.findall(r"\S+\s*|\s+", said) or [""], tool=tool, wait=wait)
+    _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": said}]}, "parent_tool_use_id": None, "session_id": sid})
+    if wait: wait()
+    _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "tool_use", "id": tool[0], "name": tool[1], "input": tool[2]}]}, "parent_tool_use_id": None, "session_id": sid})
 def out(o):
     c = (o.get("message") or {}).get("content") or [] if o.get("type") == "assistant" else []
     if PARTIAL and len(c) == 1 and c[0].get("type") == "text" and not o.get("parent_tool_use_id") and not o.get("error"):
@@ -249,7 +299,7 @@ def log_usage(n):
     d = os.path.join(cfg, "projects", slug)
     os.makedirs(d, exist_ok=True)
     ts = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    uid = f"{os.getpid()}-{n}"  # unique across the sessions of one run (a lead and its helpers share a folder)
+    uid = f"{launch}-{n}"
     line = {"type": "assistant", "sessionId": sid, "timestamp": ts, "requestId": f"req_{uid}", "cwd": os.getcwd(),
             "message": {"id": f"msg_{uid}", "model": MODEL, "role": "assistant",
                         "usage": {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 100}}}
@@ -290,10 +340,10 @@ if "--settings" in a:
         subprocess.run(cmd, shell=True, input=json.dumps(sl), text=True, stdout=subprocess.DEVNULL)
 def _effort(l): return {"supportsEffort": True, "supportedEffortLevels": l}
 FAKE_MODELS = [
-    dict(value="default", resolvedModel="claude-opus-5-5", displayName="Default (recommended)", description="Opus 5.5 \u00b7 Best for everyday, complex tasks", **_effort(["low", "medium", "high", "xhigh", "max"])),
+    dict(value="default", resolvedModel="claude-opus-5-5", displayName="Default (recommended)", description="Opus 5.5 \u00b7 Best for everyday, complex tasks", **_effort(["low", "medium", "high", "xhigh", "max"]), supportsFastMode=True),
     dict(value="sonnet", resolvedModel="claude-sonnet-4-6", displayName="Sonnet", description="Sonnet 4.6 \u00b7 Efficient for routine tasks", **_effort(["low", "medium", "high", "max"])),
     dict(value="haiku", resolvedModel="claude-haiku-4-5", displayName="Haiku", description="Haiku 4.5 \u00b7 Fastest for quick answers", supportsEffort=False),
-    dict(value="opus", resolvedModel="claude-opus-5-5", displayName="Opus", description="Opus 5.5 \u00b7 Best for everyday, complex tasks \u00b7 ~2× usage vs Sonnet", **_effort(["low", "medium", "high", "xhigh", "max"])),
+    dict(value="opus", resolvedModel="claude-opus-5-5", displayName="Opus", description="Opus 5.5 \u00b7 Best for everyday, complex tasks \u00b7 ~2× usage vs Sonnet", **_effort(["low", "medium", "high", "xhigh", "max"]), supportsFastMode=True),
 ]
 inited = [False]
 def init():
@@ -386,8 +436,7 @@ for line in turns:
     if m.get("type") != "user": continue
     text = "".join(c.get("text", "") for c in m["message"]["content"])
     if os.environ.get("FAKE_PROMPT_LOG"):  # every user message as it arrived on stdin: its process and text
-        with open(os.environ["FAKE_PROMPT_LOG"], "a", encoding="utf-8") as f:
-            f.write(json.dumps({"pid": os.getpid(), "text": text}) + "\n")
+        _log_line(os.environ["FAKE_PROMPT_LOG"], {"pid": os.getpid(), "text": text})
     n += 1
     if text.strip() == "/compact":  # Claude Code's own command: a compact boundary, then a result with the smaller context
         out({"type": "system", "subtype": "compact_boundary", "session_id": sid, "compact_metadata": {"trigger": "manual", "pre_tokens": ctx}})
@@ -597,17 +646,13 @@ for line in turns:
         out({"type": "assistant", "message": {"id": f"msg_{n}t", "content": [{"type": "thinking", "thinking": _think}]}})
         _pause()
         for _k, (_said, _tool, _input, _result) in enumerate(_calls):
-            out({"type": "assistant", "message": {"id": f"msg_{n}n{_k}", "content": [{"type": "text", "text": _said}]}})
-            _pause()
             _tu = f"tu_narrate_{n}_{_k}"
-            out({"type": "assistant", "message": {"id": f"msg_{n}c{_k}", "content": [{"type": "tool_use", "id": _tu, "name": _tool, "input": _input}]}})
+            act(f"msg_{n}n{_k}", _said, (_tu, _tool, _input), _pause)
             _pause()
             out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _result}]}})
             if _asks and _k == 0:
-                out({"type": "assistant", "message": {"id": f"msg_{n}k", "content": [{"type": "text", "text": "Running the tests before I go on."}]}})
-                _pause()
                 _tu = f"tu_narrate_{n}_test"
-                out({"type": "assistant", "message": {"id": f"msg_{n}kc", "content": [{"type": "tool_use", "id": _tu, "name": "Bash", "input": {"command": "npm test"}}]}})
+                act(f"msg_{n}k", "Running the tests before I go on.", (_tu, "Bash", {"command": "npm test"}), _pause)
                 _pause()
                 out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "42 passed"}]}})
                 _tu = f"tu_narrate_{n}_ask"
@@ -618,20 +663,25 @@ for line in turns:
                 _said = ", ".join(f"{k}: {v}" for k, v in ((_r.get("updatedInput") or {}).get("answers") or {}).items())
                 out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _said or "No answer.", "is_error": not _said}]}})
                 _pause()
-        # "NARRATE UNTIL <path>": after its last call it says one more line and holds there until that file exists (two
-        # minutes at most), so a capture can shoot a live turn talking after a step, then lets the answer come.
+        # "NARRATE UNTIL <path>": after its last call its answer's first line comes and the answer holds there until that
+        # file exists (two minutes at most), so a capture can shoot a live turn talking after a step, then lets the rest come.
         _hold = _re.search(r"\bNARRATE UNTIL (\S+)", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S))
-        if _hold:
-            out({"type": "assistant", "message": {"id": f"msg_{n}h", "content": [{"type": "text", "text": "Nothing matched, so the brief starts from the notes alone. "}]}})
-            pace(120000, _hold.group(1))
         if _asks:
-            out({"type": "assistant", "message": {"id": f"msg_{n}n9", "content": [{"type": "text", "text": "Reading the notes once more."}]}})
-            _pause()
             _tu = f"tu_narrate_{n}_again"
-            out({"type": "assistant", "message": {"id": f"msg_{n}c9", "content": [{"type": "tool_use", "id": _tu, "name": "Read", "input": {"file_path": os.path.join(os.getcwd(), "NOTES.md")}}]}})
+            act(f"msg_{n}n9", "Reading the notes once more.", (_tu, "Read", {"file_path": os.path.join(os.getcwd(), "NOTES.md")}), _pause)
             _pause()
             out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "No notes yet."}]}})
-        out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": "The research brief is ready: a native serving layer with a pluggable training step."}]}})
+        _brief = "The research brief is ready: a native serving layer with a pluggable training step."
+        if _hold:
+            # The answer's first words, then a hold, then the rest of it: one response that ends the turn.
+            _lead = "Nothing matched, so the brief starts from the notes alone. "
+            if PARTIAL: say(f"msg_{n}a", [_lead, _brief], 120000, until=_hold.group(1))
+            else:
+                out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _lead}]}})
+                pace(120000, _hold.group(1))
+                out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _brief}]}})
+        else:
+            out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _brief}]}})
     elif _says:
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _says}]}})
     elif os.environ.get("FAKE_REPLY_FILE"):
@@ -644,6 +694,12 @@ for line in turns:
         for _k, _pair in enumerate(_pairs if not PARTIAL else []):
             if _k and _ms: time.sleep(_ms / 1000)
             out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": _pair}]}})
+        # FAKE_PARTIAL_ANSWER: after the call those words announced (FAKE_PARTIAL_TOOL_MS), the answer, in a response of
+        # its own that ends the turn.
+        if os.environ.get("FAKE_PARTIAL_ANSWER"):
+            _answer = os.environ["FAKE_PARTIAL_ANSWER"]
+            if PARTIAL: say(f"msg_{n}a", _re.findall(r"\S+\s*|\s+", _answer) or [""], ends=True)
+            else: out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _answer}]}})
     elif fake_shot.on():
         # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo. Its
         # steps are announced as the CLI's own tools (Read, Edit or Write, Bash) with their results; nothing is run.
@@ -808,6 +864,21 @@ for line in turns:
                     os.remove(f)
     if _review_reply:
         out(_review_reply)
+    # Identical questions in one turn. Withdraw one after the first reply and report the actual wire ids.
+    if _re.search(r"^PARALLEL QUESTIONS\s*$", new, _re.M):
+        for k in range(5):
+            out({"type": "control_request", "request_id": f"ask-{k}", "request": {"subtype": "can_use_tool",
+                 "tool_name": "AskUserQuestion", "input": {"questions": [{"question": "Which folder?"}]}}})
+        for k in range(4):
+            reply = json.loads(sys.stdin.readline())
+            if reply.get("type") == "control_request": break
+            r = reply["response"]
+            body = r["response"]
+            value = body["updatedInput"]["answers"]["Which folder?"] if body["behavior"] == "allow" else body["message"]
+            receipt = f"received {r['request_id']} {body['behavior']} [{value}]"
+            out({"type": "assistant", "message": {"id": f"msg_{n}p{k}", "content": [{"type": "text", "text": receipt}]}})
+            if k == 0:
+                out({"type": "control_cancel_request", "request_id": "ask-1"})
     # "ASK <tool> <command>" lines (the completion bench of Oct 29 2026): the agent asks to run each command with that tool
     # (Bash, PowerShell) the way the real CLI asks under its permission prompt, and says what it was told, in order:
     # "ask <k> <tool>: allow|deny", and after a deny what it was told: " told <k>: <message>". Nothing is run.

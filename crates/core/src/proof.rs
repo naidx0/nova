@@ -2029,7 +2029,7 @@ fn reply_after(t: &ThreadFacts, seq: i64) -> String {
         if l.user {
             break;
         }
-        if let Some(AgentEvent::Text { delta }) = &l.ev {
+        if let Some(AgentEvent::Text { delta, .. }) = &l.ev {
             s.push_str(delta);
         }
     }

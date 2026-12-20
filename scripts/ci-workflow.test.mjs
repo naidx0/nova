@@ -280,9 +280,16 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   for (const cmd of [/npm ci --prefix desktop/, /npx tsc --noEmit/, /npm test --prefix desktop/, /npm run build --prefix desktop/]) assert.match(winRun, cmd, `electron-windows: ${cmd}`);
   // Electron 43 downloads its binary on first use; the stamping test needs the real electron.exe before it runs.
   const winSteps = job("electron-windows").steps;
-  const electron = winSteps.findIndex((s) => /^node desktop\/node_modules\/electron\/install\.js$/.test((s.run ?? "").trim()));
+  // CI and local tests now use the same bounded installer. Keep the explicit preflight before the stamping test.
+  const pretest = JSON.parse(fs.readFileSync(path.join(ROOT, "desktop", "package.json"), "utf8")).scripts.pretest;
+  assert.equal(pretest, "node install-electron.mjs");
+  const electron = winSteps.findIndex((s) => s.run?.trim() === pretest &&
+    s["working-directory"] === "${{ env.DEV_DRIVE_WORKSPACE }}/desktop");
   assert.ok(electron > winSteps.findIndex((s) => /npm ci --prefix desktop/.test(s.run ?? "")), "electron-windows: Electron's binary after the install");
   assert.ok(electron < winSteps.findIndex((s) => /npm test --prefix desktop/.test(s.run ?? "")), "electron-windows: and before the tests");
+  assert.equal(winSteps[electron].id, "electron");
+  assert.equal(winSteps.find(s => s.run === "npm test --prefix desktop").if,
+    "${{ !cancelled() && steps.electron.outcome == 'success' }}", "a failed download must not start another pretest");
   for (const line of winRun.split("\n")) assert.ok(!(/cargo nextest run/.test(line) && !/--no-run/.test(line)) && !/cargo test/.test(line), `electron-windows runs no cargo test: ${line}`);
   // The launch budget is the production build's own: vite.config.ts fails a build whose launch chunk passes it.
   const vite = fs.readFileSync(path.join(ROOT, "desktop", "vite.config.ts"), "utf8");
@@ -557,4 +564,34 @@ test("every Windows Dev Drive is big enough for a restored target dir plus a ful
   assert.deepEqual(small(planted), ["j: drive-size 25GB"], "control: a 25 GB Dev Drive is caught");
   assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: {} }] } } }), ["j: drive-size undefined"], "control: the 2 GB default is caught");
   assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": `${MIN_GB}GB` } }] } } }), [], "control: the minimum passes");
+});
+
+test("the desktop installer retries one interrupted Electron fetch and fails closed on other errors", (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nova-install-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const desktop = path.join(ROOT, "desktop");
+  const pretest = JSON.parse(fs.readFileSync(path.join(desktop, "package.json"), "utf8")).scripts.pretest;
+  const [, installer] = /^node ([\w./-]+)$/.exec(pretest) ?? assert.fail("expected the desktop pretest to install Electron");
+  const vendor = "node_modules/electron/install.js";
+  fs.mkdirSync(path.join(dir, "node_modules", "electron"), { recursive: true });
+  if (installer !== vendor) fs.copyFileSync(path.join(desktop, installer), path.join(dir, installer));
+  const attempts = path.join(dir, "attempts");
+  for (const [errors, status, count] of [
+    [[], 0, 1],
+    [["TypeError: fetch failed"], 0, 2],
+    [["TypeError: fetch failed", "TypeError: fetch failed"], 7, 2],
+    [["checksum mismatch"], 7, 1],
+  ]) {
+    fs.writeFileSync(attempts, "");
+    fs.writeFileSync(path.join(dir, vendor), `
+      const fs = require("node:fs");
+      const error = ${JSON.stringify(errors)}[fs.statSync("attempts").size];
+      fs.appendFileSync("attempts", "x");
+      if (error) { console.error(error); process.exit(7); }
+    `);
+    const r = spawnSync(process.execPath, [installer], { cwd: dir, encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, status, r.stderr);
+    assert.equal(fs.statSync(attempts).size, count);
+    if (errors.length) assert.ok(r.stderr.includes(errors[0]));
+  }
 });

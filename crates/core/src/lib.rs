@@ -133,7 +133,7 @@ pub mod writing;
 
 pub use event::{
     scratch_place, AgentCommand, AgentEvent, ExitTermination, StepArea, StepKind, StepPlace,
-    StepStatus, StepTool,
+    StepStatus, StepTool, TextPhase,
 };
 pub use runner::{AgentRun, AgentSpec, RunHandle};
 pub use store::Store;

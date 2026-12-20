@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Fake ACP agent (agentclientprotocol.com v1) over stdio: initialize, session/new, session/prompt
 (agent_message_chunk updates, session/request_permission when the prompt contains "approve"),
-session/cancel, session/fork. "publish" calls the harness artifact and show tools on the first MCP server session/new
-gave it, announcing them as tool calls the way Gemini CLI does (an MCP tool titled "artifact (seq MCP Server)", and
-one titled with its JSON arguments) with updates that carry no title. "perm-edit"/"perm-delete" each raise a
+session/cancel, session/fork. A line starting "publish" calls the harness artifact and show tools on the first MCP
+server session/new gave it, announcing them as tool calls the way Gemini CLI does (an MCP tool titled "artifact (seq
+MCP Server)", and one titled with its JSON arguments) with updates that carry no title. "perm-edit"/"perm-delete" each raise a
 request_permission (kinds edit and delete) and do the file write or delete only when the answer is allow.
 FAKE_PROMPT_LOG: one JSON line per prompt received (pid, session, text), as fake-claude and fake-codex keep.
 session/set_mode is answered and announced; FAKE_MODE_CAPTURE gets one JSON line per mode set.
 FAKE_ACP_CALLS: one line per request method received, in order (a probe proves what it asked and that it sent no prompt)."""
-import json, os, sys
+import json, os, re, sys
 if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
     with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w") as f: f.write("\n".join(sys.argv[1:]))
     os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
@@ -203,7 +203,9 @@ while True:
             update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "fc", "status": "failed",
                          "content": [{"type": "content", "content": {"type": "text", "text": "Exit code 101\nerror: test failed\n"}}]})
         if "mcp" in text: chunk(sid, " mcp=" + json.dumps(mcp, sort_keys=True))
-        if "publish" in text:
+        # A request to publish starts a line ("publish the landing page"); the word inside a rule Nova puts before the
+        # person's words (a linked computer's run opens with the shared-project rule, which "publishes" branches) is not one.
+        if re.search(r"^publish\b", text, re.M):
             if not mcp: chunk(sid, " the artifact tool isn't available here")
             else:
                 import fake_mcp
@@ -282,9 +284,12 @@ while True:
             # Leaving plan mode asks even on a personal run. Ordinary actions keep the agent's defaults.
             leave_plan = "approve leaving plan mode" in text
             title, kind = ("ExitPlanMode", "other") if leave_plan else ("git fetch", "execute")
+            options = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]
+            if "FAKE_ACP_OPTIONS" in os.environ:
+                options = [{"optionId": oid, "name": "Allow once", "kind": kind} for oid, kind in json.loads(os.environ["FAKE_ACP_OPTIONS"])]
             out({"id": 900, "method": "session/request_permission", "params": {"sessionId": sid,
                  "toolCall": {"toolCallId": "tc1", "title": title, "kind": kind},
-                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+                 "options": options}})
             while True:
                 r = read()
                 if r.get("id") == 900 and "method" not in r: break

@@ -170,6 +170,7 @@ fn ask(run: &str, folder: &Path, placed: bool) -> RunRequest {
         place: seq_peer::social::DevicePlace {
             thread: Some("u1".into()),
             folder: placed.then_some(f),
+            repo: None,
             title: Some("Site".into()),
         },
         fetch: FetchConfig::default(),
@@ -567,11 +568,11 @@ fn a_placed_runs_writing_side_thread_is_vetted_by_the_folder_its_worktree_came_f
     (store.lock().unwrap())
         .set_thread_worktree(side, Some((&at, &from)))
         .unwrap();
-    assert_eq!(vet_placed_open(store, side, &copy), Ok(()));
-    assert!(vet_placed_open(store, side, &h.elsewhere).is_err());
+    assert_eq!(vet_placed_open(store, side, &copy, None), Ok(()));
+    assert!(vet_placed_open(store, side, &h.elsewhere, None).is_err());
     h.swap_site();
     assert!(
-        vet_placed_open(store, side, &copy).is_err(),
+        vet_placed_open(store, side, &copy, None).is_err(),
         "its folder swapped out"
     );
 }

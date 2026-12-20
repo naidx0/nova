@@ -265,7 +265,7 @@ export function makeWorld(run, o, script) {
   fs.mkdirSync(path.join(evidence, "shots"), { recursive: true });
   // Signed in, as the fakes' `auth status` reads it (a file's existence; there is no token anywhere).
   for (const c of CLIS) fs.writeFileSync(path.join(world, "home", `.${c}`, ".signed-in"), "");
-  if (!o.firstRun) fs.writeFileSync(path.join(world, "data", "ui-settings.json"), '{"onboarded":true}');
+  if (!o.firstRun) fs.writeFileSync(path.join(world, "data", "first-run.json"), '{"done_at":1}');
   const py = python();
   if (!py) die("no python on PATH: the fake agent CLIs are Python scripts");
   const link = (c, fake) => {

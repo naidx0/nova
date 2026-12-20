@@ -72,7 +72,7 @@ async fn until(s: &mut dyn Session, stop: impl Fn(&AgentEvent) -> bool) -> Vec<A
 fn text(evs: &[AgentEvent]) -> String {
     evs.iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect()
@@ -147,6 +147,93 @@ async fn selected_model_and_effort_reach_claude_and_codex_process_args() {
                 session.close().await;
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn a_model_named_like_a_speed_is_passed_intact_without_enabling_fast_mode() {
+    let model = "seq-speed:fast";
+    assert!(sequence_core::providers::safe_model_id(model));
+    let (mut acct, d) = account("claude", "CLAUDE_CONFIG_DIR");
+    let capture = d.0.join("model-args.txt");
+    acct.env
+        .push(("FAKE_ARG_CAPTURE".into(), capture.to_string_lossy().into()));
+    let mut spec = SessionSpec::new(bin("fake-claude"), acct);
+    spec.args = vec!["--model".into(), model.into()];
+    let mut session = claude::ClaudeSession::start(spec).await.unwrap();
+    let args = captured_args(capture);
+    session.close().await;
+    assert!(args.windows(2).any(|pair| pair == ["--model", model]));
+    assert!(!args.iter().any(|arg| arg == "--settings"));
+    assert!(!sequence_core::providers::safe_model_id(
+        &seq_providers::speed_arg("fast")
+    ));
+}
+
+/// A picked speed reaches each CLI the way it takes one: Claude Code as `fastMode` in its one `--settings`, Codex as
+/// `serviceTier` on `thread/start`. The `seq-speed=` ask is never an argument either CLI sees. Control: with no ask,
+/// neither carries a speed, so the CLI keeps its own default and nothing costs more.
+#[tokio::test]
+async fn a_picked_speed_reaches_claude_as_fast_mode_and_codex_as_its_service_tier() {
+    for asked in [true, false] {
+        let (mut acct, d) = account("claude", "CLAUDE_CONFIG_DIR");
+        let capture = d.0.join("claude-args.txt");
+        acct.env
+            .push(("FAKE_ARG_CAPTURE".into(), capture.to_string_lossy().into()));
+        let mut spec = SessionSpec::new(bin("fake-claude"), acct);
+        spec.args = vec!["--model".into(), "opus".into()];
+        if asked {
+            spec.args.push(seq_providers::speed_arg("fast"));
+        }
+        let mut session = claude::ClaudeSession::start(spec).await.unwrap();
+        let args = captured_args(capture);
+        session.close().await;
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with(seq_providers::SPEED_MARK)),
+            "never an argument: {args:?}"
+        );
+        assert_eq!(
+            args.iter().filter(|a| *a == "--settings").count(),
+            usize::from(asked),
+            "{args:?}"
+        );
+        let fast = args
+            .windows(2)
+            .find(|w| w[0] == "--settings")
+            .map(|w| serde_json::from_str::<serde_json::Value>(&w[1]).unwrap()["fastMode"].clone());
+        assert_eq!(fast, asked.then(|| serde_json::json!(true)), "{args:?}");
+
+        let (mut acct, d) = account("codex", "CODEX_HOME");
+        let (capture, start) = (d.0.join("codex-args.txt"), d.0.join("start.json"));
+        acct.env
+            .push(("FAKE_ARG_CAPTURE".into(), capture.to_string_lossy().into()));
+        acct.env
+            .push(("FAKE_CODEX_START".into(), start.to_string_lossy().into()));
+        let mut spec = SessionSpec::new(bin("fake-codex"), acct);
+        spec.args = vec!["-c".into(), "model=gpt-6.1-sol".into()];
+        if asked {
+            spec.args.push(seq_providers::speed_arg("priority"));
+        }
+        let resume = codex::thread_resume_params(&spec, "previous");
+        let mut session = codex::CodexSession::start(spec).await.unwrap();
+        let args = captured_args(capture);
+        let params: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&start).unwrap()).unwrap();
+        session.close().await;
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with(seq_providers::SPEED_MARK)),
+            "never an argument: {args:?}"
+        );
+        assert_eq!(resume.get("serviceTier"), params.get("serviceTier"));
+        assert_eq!(
+            params.get("serviceTier"),
+            asked.then(|| serde_json::json!("priority")).as_ref(),
+            "{params}"
+        );
     }
 }
 
@@ -584,6 +671,22 @@ async fn codex_app_server_turns_steer_interrupt_fork() {
     s.close().await;
 }
 
+/// "hold" keeps a chat's own turn open in fake-codex, and the prompt that names the chat quotes that request. The naming
+/// turn must still answer: held, it kept its agent slot for the whole naming wait, and two such chats on a 4-slot
+/// machine (the macOS runner) left neither chat's own turn a slot.
+#[tokio::test]
+async fn a_codex_naming_turn_answers_though_the_chat_it_names_holds() {
+    let (acct, _d) = account("codex", "CODEX_HOME");
+    let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))
+        .await
+        .unwrap();
+    let naming = sequence_core::naming::title_prompt("first thread hold", "");
+    s.prompt(&naming).await.unwrap();
+    let evs = until(&mut s, is_done).await;
+    assert_eq!(text(&evs), "First Thread Hold", "{evs:?}");
+    s.close().await;
+}
+
 /// Codex asks to run a tool of the `seq` server with an MCP elicitation. It reaches the host as the approval of
 /// `mcp__seq__<tool>`, as Claude names it, and the host's answer goes back as an elicitation result: before, every such
 /// request was declined at once as a failed step, so a Codex agent could not read the workspace or take a screenshot.
@@ -762,6 +865,54 @@ fn with_seq(mut spec: SessionSpec) -> SessionSpec {
         env: vec![],
     });
     spec
+}
+
+#[tokio::test]
+async fn acp_permission_answers_never_expand_the_decision() {
+    use Decision::{Allow, AllowAlways, Deny};
+    let d = tempdir::Dir::new("acp-options");
+    let mixed = [("reject", "allow_always"), ("allow", "reject_once")];
+    let inverse = [("no", "reject_always"), ("yes", "allow_once")];
+    let mut outcomes = Vec::new();
+    for (options, decision) in [
+        (mixed.as_slice(), Deny),
+        (&mixed, AllowAlways),
+        (&inverse, Allow),
+        (&inverse, AllowAlways),
+        (&mixed, Allow),
+        (&inverse, Deny),
+        (&[("same", "allow_always"), ("same", "allow_once")], Allow),
+        (&[("same", "allow_once"), ("same", "reject_once")], Deny),
+        (&[(" ", "allow_once")], Allow),
+        (&[], Deny),
+    ] {
+        let raw = serde_json::to_string(options).unwrap();
+        let account = acp_account(&d, &[("FAKE_ACP_OPTIONS", &raw)]);
+        let mut s = acp::AcpSession::start(SessionSpec::new(bin("fake-acp"), account))
+            .await
+            .unwrap();
+        s.prompt("approve").await.unwrap();
+        let events = until(&mut s, |e| matches!(e, AgentEvent::Approval { .. })).await;
+        s.respond(&approval_id(&events), decision).await.unwrap();
+        let reply = text(&until(&mut s, is_done).await);
+        outcomes.push(reply.split_once(" outcome=").unwrap().1.to_owned());
+        s.close().await;
+    }
+    assert_eq!(
+        outcomes,
+        [
+            "allow",
+            "reject",
+            "yes",
+            "yes",
+            "cancelled",
+            "cancelled",
+            "cancelled",
+            "cancelled",
+            "cancelled",
+            "cancelled"
+        ]
+    );
 }
 
 #[tokio::test]

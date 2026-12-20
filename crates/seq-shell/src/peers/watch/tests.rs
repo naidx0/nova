@@ -76,7 +76,10 @@ fn a_shell_starts_whole_then_sends_what_changed_and_mends_a_gap_with_the_whole()
 }
 
 fn text(s: &str) -> AgentEvent {
-    AgentEvent::Text { delta: s.into() }
+    AgentEvent::Text {
+        delta: s.into(),
+        phase: None,
+    }
 }
 
 fn stamped(ev: AgentEvent, uid: &str) -> Stamped {
@@ -397,7 +400,7 @@ fn a_run_over_a_frame_reaches_a_watcher_that_joins_mid_turn_in_items_that_fit() 
     assert_eq!(dropped, 0, "every item fits a frame");
     let said: String = (shown.iter())
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect();

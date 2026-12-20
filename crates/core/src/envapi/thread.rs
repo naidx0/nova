@@ -41,7 +41,7 @@ pub struct Page {
 }
 
 /// Thread `uid`, one this computer owns and that is not imported: its id here.
-fn owned(store: &Store, uid: &str) -> Result<i64, ApiError> {
+pub fn owned(store: &Store, uid: &str) -> Result<i64, ApiError> {
     let id = (store.thread_with_uid(uid).map_err(ApiError::invalid)?)
         .ok_or_else(|| ApiError::not_found(NO_THREAD))?;
     if store.imported_key(id)?.is_some() {
@@ -61,6 +61,15 @@ pub fn thread_folder(store: &Store, uid: &str) -> Result<PathBuf, ApiError> {
     (t.worktree.map(|w| w.path).or(t.project))
         .map(PathBuf::from)
         .ok_or_else(|| ApiError::not_found(NO_FOLDER))
+}
+
+/// Keep the owner's spelling for display. Check both names without exposing a link's target.
+pub fn display_folder(folder: &Path) -> Option<&str> {
+    if !folder.is_absolute() || crate::secret_paths::secret_path(folder) {
+        return None;
+    }
+    let real = folder.canonicalize().ok()?;
+    (real.is_dir() && !crate::secret_paths::secret_path(&real)).then_some(folder.to_str()?)
 }
 
 /// The brands of an ISO media file's `ftyp` box (MP4, QuickTime, M4A, AVIF), major first; none when `head` has none.
@@ -154,6 +163,27 @@ pub fn shown_as(name: &Path, head: &[u8]) -> Result<&'static str, ApiError> {
     }
 }
 
+fn thread_roots(root: &Path, own: &[PathBuf]) -> Roots {
+    // An own folder the thread runs inside (a worktree Sequence keeps) does not hide the thread's own files.
+    let own: Vec<PathBuf> = (own.iter().filter_map(|o| real(o)))
+        .filter(|o| !root.starts_with(o))
+        .collect();
+    Roots {
+        home: None,
+        projects: vec![root.to_path_buf()],
+        own,
+    }
+}
+
+/// Check a card's name before following any links. Only an absent, allowed file can use a saved version.
+pub fn output_missing(root: &Path, path: &Path, own: &[PathBuf]) -> Result<bool, ApiError> {
+    thread_roots(root, own).shows(path)?;
+    crate::worktree::refuse_links(root, path).map_err(|_| ApiError::refused(NOT_IN_THREAD))?;
+    path.try_exists()
+        .map(|exists| !exists)
+        .map_err(|_| ApiError::refused(NOT_IN_THREAD))
+}
+
 /// The file `path` names (relative to `folder`, or absolute), open: only a regular file inside `folder` once links are
 /// followed, checked again by the handle, never a secret nor inside one of Sequence's own folders (`own`) below it.
 fn open_in(
@@ -162,15 +192,7 @@ fn open_in(
     own: &[PathBuf],
 ) -> Result<(PathBuf, std::fs::File, std::fs::Metadata), ApiError> {
     let root = real(folder).ok_or_else(|| ApiError::not_found(NO_FOLDER))?;
-    // An own folder the thread runs inside (a worktree Sequence keeps) does not hide the thread's own files.
-    let own: Vec<PathBuf> = (own.iter().filter_map(|o| real(o)))
-        .filter(|o| !root.starts_with(o))
-        .collect();
-    let roots = Roots {
-        home: None,
-        projects: vec![root.clone()],
-        own,
-    };
+    let roots = thread_roots(&root, own);
     let outside = |e: ApiError| match e.message.as_str() {
         OUTSIDE => ApiError::refused(NOT_IN_THREAD),
         _ => e,
@@ -196,18 +218,43 @@ pub fn thread_path(
     path: &str,
     own: &[PathBuf],
 ) -> Result<(PathBuf, std::fs::Metadata, Option<String>), ApiError> {
+    let (real, file, meta) = open_in(folder, path, own)?;
+    let probe = system_probe(&real, file, &meta);
+    Ok((real, meta, probe))
+}
+
+/// Only for an export Nova just materialized inside its private store. No general read access to the store.
+pub fn verified_export(
+    path: &Path,
+    content: &[u8],
+) -> std::io::Result<Option<(std::fs::Metadata, Option<String>)>> {
+    use std::io::{Read, Seek};
+    let mut file = open_exact(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || !meta.permissions().readonly() || meta.len() != content.len() as u64 {
+        return Ok(None);
+    }
+    let mut bytes = vec![0; content.len()];
+    file.read_exact(&mut bytes)?;
+    if bytes != content {
+        return Ok(None);
+    }
+    file.rewind()?;
+    let probe = system_probe(path, file, &meta);
+    Ok(Some((meta, probe)))
+}
+
+fn system_probe(real: &Path, mut file: std::fs::File, meta: &std::fs::Metadata) -> Option<String> {
     use std::io::Read;
-    let (real, mut file, meta) = open_in(folder, path, own)?;
     #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::mode(&meta) & 0o111 != 0 {
-        return Ok((real, meta, None));
+    if std::os::unix::fs::MetadataExt::mode(meta) & 0o111 != 0 {
+        return None;
     }
     let mut head = vec![0; meta.len().min(TEXT_PROBE as u64) as usize];
-    let probe = (file.read_exact(&mut head).is_ok()
-        && opened_path(&file).as_ref() == Some(&real)
-        && opens_with_system(&real, &head))
-    .then(|| crate::proof::sha256_hex(&head));
-    Ok((real, meta, probe))
+    (file.read_exact(&mut head).is_ok()
+        && opened_path(&file).as_deref() == Some(real)
+        && opens_with_system(real, &head))
+    .then(|| crate::proof::sha256_hex(&head))
 }
 
 /// Only a known extension with a matching header. Pages, scripts, shortcuts and unknown types are reveal-only.

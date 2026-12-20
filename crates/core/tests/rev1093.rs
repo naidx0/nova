@@ -14,6 +14,7 @@ fn bare(name: &str, desc: &str) -> Model {
         efforts: vec![],
         recommended: None,
         label: None,
+        speeds: vec![],
     }
 }
 

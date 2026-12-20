@@ -97,41 +97,55 @@ impl Live {
         thread_id: i64,
         depth: u32,
         stop: Option<&mut oneshot::Receiver<()>>,
+        reply_mark: Option<&str>,
     ) -> Result<sequence_core::agent_slots::Slot, String> {
         let slots = sequence_core::agent_slots::global();
         if let Some(slot) = slots.try_acquire(depth) {
             return Ok(slot);
         }
-        let prior = self
-            .store
-            .guard()
-            .thread(thread_id)
-            .ok()
-            .flatten()
-            .map(|t| t.status);
+        // Only signed replies carry a fixed identity. A local thread can sync for the first time while waiting.
+        let current = |s: &sequence_core::Store| {
+            reply_mark.is_none_or(|mark| crate::peers::commands::same_reply(s, thread_id, mark))
+        };
+        let prior = {
+            let s = self.store.guard();
+            if !current(&s) {
+                return Err("The original thread is unavailable.".into());
+            }
+            let prior = s.thread(thread_id).ok().flatten().map(|t| t.status);
+            let _ = s.set_status(thread_id, "queued");
+            prior
+        };
         let restore = |live: &Live| {
             if let Some(status) = prior.as_deref() {
-                let _ = live.store.guard().set_status(thread_id, status);
+                let s = live.store.guard();
+                if current(&s) {
+                    let _ = s.set_status(thread_id, status);
+                }
             }
         };
-        let _ = self.store.guard().set_status(thread_id, "queued");
-        let _ = self.events.send(
-            "thread://agent_slot",
-            json!({"thread_id": thread_id, "running": slots.running(), "cap": slots.cap()}),
-        );
-        let _waiting = slots.waiting(thread_id);
+        let notify = || {
+            let _ = self.events.send(
+                "thread://agent_slot",
+                json!({"thread_id": thread_id, "running": slots.running(), "cap": slots.cap()}),
+            );
+        };
+        let waiting = slots.waiting(thread_id);
+        notify();
+        // Move the future into select so Stop drops its own waiting guard before the next read.
         let acquire = slots.acquire(thread_id, depth);
-        tokio::pin!(acquire);
         let result = if let Some(stop) = stop {
             tokio::select! {
                 biased;
                 _ = stop => Err(OPEN_STOPPED.to_string()),
-                slot = &mut acquire => Ok(slot),
+                slot = acquire => Ok(slot),
             }
         } else {
             Ok(acquire.await)
         };
+        drop(waiting);
         restore(self);
+        notify();
         result
     }
 
@@ -265,7 +279,8 @@ impl Live {
             }
         }
         let extra = failover_args(agent, start.model.as_deref(), start.effort.as_deref());
-        self.open_in(
+        let how = Opening::TakeOver(start.picks_mode);
+        self.open_with(
             agent,
             program,
             thread_id,
@@ -273,8 +288,11 @@ impl Live {
             start.depth,
             extra,
             start.project,
+            how,
+            None,
         )
         .await
+        .map(|opened| opened.session)
     }
 
     /// Whether a thread continues in the vendor's own session when no warm one is kept (the `native_resume` setting in

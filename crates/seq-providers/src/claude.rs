@@ -15,7 +15,7 @@ use sequence_core::event::{
 };
 use sequence_core::failover::is_limit_message;
 use sequence_core::sync::Mutex;
-use sequence_core::{StepKind, StepStatus};
+use sequence_core::{StepKind, StepStatus, TextPhase};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -120,6 +120,14 @@ pub fn transport_args_for(
             }
         }
         v["permissions"] = serde_json::json!({ "deny": deny });
+        Some(v.to_string())
+    } else if crate::speed_ask(&spec.args) == Some("fast") {
+        // The person's pick for this model: fast mode for this session only, never written to their settings.
+        let mut v = (spec.settings.as_deref())
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        v["fastMode"] = Value::Bool(true);
         Some(v.to_string())
     } else {
         spec.settings.clone()
@@ -581,6 +589,8 @@ fn launch(
         tokio::pin!(gone);
         let mut dead = false;
         let mut held = Held::default();
+        // Whether the run's last event (or the held text) is words: a mark of what they were goes only right after them.
+        let mut words = false;
         // The held text's window: one timer, moved when a window opens, never built again per line.
         let window = tokio::time::sleep(TEXT_EVERY);
         tokio::pin!(window);
@@ -622,13 +632,34 @@ fn launch(
                     let _ = sid_tx.send(Some(session_id.clone()));
                 }
                 match ev {
-                    AgentEvent::Text { delta } if partial => {
+                    // A mark of what the words right before it were travels with them, held or sent. With another
+                    // event between, or no words since the turn began, there is nothing for it to mark.
+                    AgentEvent::Text {
+                        delta,
+                        phase: Some(phase),
+                    } if delta.is_empty() => {
+                        if !held.declare(phase)
+                            && words
+                            && tx
+                                .send(AgentEvent::Text {
+                                    delta,
+                                    phase: Some(phase),
+                                })
+                                .await
+                                .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    AgentEvent::Text { delta, .. } if partial => {
+                        words = true;
                         if let Some(due) = held.push(delta, tokio::time::Instant::now()) {
                             window.as_mut().reset(due);
                         }
                     }
                     // Text held back goes first: the reply's words never land after what followed them.
                     ev => {
+                        words = matches!(ev, AgentEvent::Text { .. });
                         if !held.send(&tx).await || tx.send(ev).await.is_err() {
                             return;
                         }
@@ -664,6 +695,8 @@ const TEXT_EVERY: Duration = Duration::from_millis(50);
 #[derive(Default)]
 struct Held {
     text: String,
+    /// What the held words were, once a mark said so before they went.
+    phase: Option<TextPhase>,
     /// When the window the first held delta opened closes.
     due: Option<tokio::time::Instant>,
 }
@@ -680,6 +713,15 @@ impl Held {
         opens
     }
 
+    /// A mark of what the held words are: they go with it. False when nothing is held.
+    fn declare(&mut self, phase: TextPhase) -> bool {
+        if self.text.is_empty() {
+            return false;
+        }
+        self.phase = self.phase.or(Some(phase));
+        true
+    }
+
     /// When the held text is due; none while nothing is held.
     fn due(&self) -> Option<tokio::time::Instant> {
         self.due.filter(|_| !self.text.is_empty())
@@ -691,10 +733,11 @@ impl Held {
         (!self.text.is_empty()).then(|| std::mem::take(&mut self.text))
     }
 
-    /// Sends everything held to the run, if anything is; false once the run has gone.
+    /// Sends everything held to the run, with what a mark said it was, if anything is; false once the run has gone.
     async fn send(&mut self, tx: &mpsc::Sender<AgentEvent>) -> bool {
+        let phase = self.phase.take();
         match self.take() {
-            Some(delta) => tx.send(AgentEvent::Text { delta }).await.is_ok(),
+            Some(delta) => tx.send(AgentEvent::Text { delta, phase }).await.is_ok(),
             None => true,
         }
     }
@@ -834,10 +877,27 @@ fn place_of(
 const SIGNED_OUT: &str = "auth:signed_out";
 /// Where [`map_assistant`] keeps the id of the assistant message whose text was shown last in this turn.
 const SAID: &str = "text:said";
+const USAGE_CALLS: &str = "usage:calls";
 /// Where [`map_partial`] keeps the message whose text streams as partial messages: its `id`, and its text `blocks` in
 /// the order they started, each with its `index`, the `text` its deltas carried, and whether its whole line has come
 /// (`whole`).
 const STREAMED: &str = "text:streamed";
+/// Where [`mark`] keeps the message whose last words were marked, so they are marked once.
+const PHASED: &str = "text:phased";
+
+/// A mark that the words message `id` said last were `phase` (Claude declares none; a response's shape does): one text
+/// event with no words, made when they are the turn's latest words and not marked yet. Words in a response that goes on
+/// to call a tool are commentary, marked as the call starts; words in the response that ends the turn are the answer.
+fn mark(p: &mut HashMap<String, Value>, id: &Value, phase: TextPhase) -> Vec<AgentEvent> {
+    if id.is_null() || p.get(SAID) != Some(id) || p.get(PHASED) == Some(id) {
+        return vec![];
+    }
+    p.insert(PHASED.into(), id.clone());
+    vec![AgentEvent::Text {
+        delta: String::new(),
+        phase: Some(phase),
+    }]
+}
 
 /// What the person reads when Claude Code is signed out: how to sign in, then the CLI's own words.
 fn signed_out_words(said: &str) -> String {
@@ -882,13 +942,34 @@ fn map_event(
                 .unwrap_or_default();
             let input = v.pointer("/request/input").cloned().unwrap_or(Value::Null);
             let label = sequence_core::asks::label_for(tool, &input);
-            pending.lock().unwrap().insert(id.clone(), input.clone());
+            pending
+                .lock()
+                .unwrap()
+                .insert(format!("ask:{id}"), input.clone());
             vec![AgentEvent::Approval {
                 id,
                 label,
                 tool: tool.into(),
                 input,
             }]
+        }
+        Some("control_cancel_request") => {
+            let Some(id) = v["request_id"].as_str() else {
+                return vec![];
+            };
+            if pending
+                .lock()
+                .unwrap()
+                .remove(&format!("ask:{id}"))
+                .is_some()
+            {
+                vec![AgentEvent::ApprovalResolved {
+                    id: id.into(),
+                    decision: Decision::Deny,
+                }]
+            } else {
+                vec![]
+            }
         }
         Some("rate_limit_event") => {
             if v.pointer("/rate_limit_info/status") == Some(&json!("rejected")) {
@@ -908,11 +989,37 @@ fn map_event(
         Some("assistant") => map_assistant(&v, pending),
         Some("user") => map_tool_results(&v, pending),
         Some("result") => {
+            // Words not marked yet when the turn ends well were its answer; only the result knows the turn ended.
+            let ended = v["subtype"] == "success" && v["is_error"] != true;
+            let said = pending.lock().unwrap().get(SAID).cloned();
+            let marked = match said {
+                Some(id) if ended => {
+                    mark(&mut pending.lock().unwrap(), &id, TextPhase::FinalAnswer)
+                }
+                _ => vec![],
+            };
             pending.lock().unwrap().remove(SAID);
+            pending.lock().unwrap().remove(PHASED);
             pending.lock().unwrap().remove(STREAMED);
+            let mut reported = pending.lock().unwrap().remove(USAGE_CALLS);
             let mut out = AgentEvent::parse_lines(line);
             for e in &mut out {
-                if let AgentEvent::Usage { context_window, .. } = e {
+                if let AgentEvent::Usage {
+                    context_window,
+                    calls,
+                    ..
+                } = e
+                {
+                    if let Some(Value::Object(messages)) = reported.take() {
+                        for (id, counts) in messages {
+                            let counts = serde_json::from_value(counts).unwrap_or_else(|_| {
+                                // Even when known counters balance, an id-only block is provisional.
+                                calls.insert(String::new(), [0; 5]);
+                                [0; 5]
+                            });
+                            calls.insert(id, counts);
+                        }
+                    }
                     *context_window = v["modelUsage"]
                         .as_object()
                         .and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())
@@ -937,7 +1044,7 @@ fn map_event(
                     summary: v["result"].as_str().unwrap_or_default().into(),
                 });
             }
-            out
+            marked.into_iter().chain(out).collect()
         }
         _ => AgentEvent::parse_lines(line),
     }
@@ -956,6 +1063,33 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
         return vec![];
     }
     let sub_agent = !v["parent_tool_use_id"].is_null();
+    // Claude emits one assistant line per block. The last usage of each message replaces its earlier counts.
+    if let (false, Some(id)) = (
+        sub_agent,
+        v.pointer("/message/id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty()),
+    ) {
+        let mut pending = pending.lock().unwrap();
+        let messages = pending
+            .entry(USAGE_CALLS.into())
+            .or_insert_with(|| json!({}));
+        let counts = &mut messages[id];
+        if let Some(usage) = v.pointer("/message/usage").filter(|u| u.is_object()) {
+            let n = |k: &str| usage[k].as_u64().unwrap_or(0);
+            let reasoning = usage
+                .pointer("/output_tokens_details/thinking_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| n("thinking_tokens"));
+            *counts = json!([
+                n("input_tokens"),
+                n("output_tokens"),
+                n("cache_creation_input_tokens"),
+                n("cache_read_input_tokens"),
+                reasoning
+            ]);
+        }
+    }
     let mut out = vec![];
     for c in v
         .pointer("/message/content")
@@ -971,11 +1105,12 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
                     // Another message than the one shown before it in the turn (the words after a tool call): a
                     // paragraph of its own, never glued to the last one's full stop (as `codex::Streamed` does).
                     let said = pending.lock().unwrap().insert(SAID.into(), id.clone());
+                    pending.lock().unwrap().remove(PHASED);
                     let delta = match said {
                         Some(last) if last != id => format!("\n\n{t}"),
                         _ => t.into(),
                     };
-                    out.push(AgentEvent::Text { delta });
+                    out.push(AgentEvent::Text { delta, phase: None });
                 }
             }
             Some("thinking") if !sub_agent => {
@@ -985,6 +1120,14 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
                 }
             }
             Some("tool_use") => {
+                if !sub_agent {
+                    let id = v.pointer("/message/id").cloned().unwrap_or(Value::Null);
+                    out.extend(mark(
+                        &mut pending.lock().unwrap(),
+                        &id,
+                        TextPhase::Commentary,
+                    ));
+                }
                 let name = c["name"].as_str().unwrap_or_default();
                 let input = c.get("input").cloned().unwrap_or(Value::Null);
                 let (kind, label, target) = tool_step(name, &input);
@@ -1063,6 +1206,19 @@ fn map_partial(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentE
         Some("content_block_delta") if ev.pointer("/delta/type") == Some(&json!("text_delta")) => {
             said_in_block(&mut p, &ev["index"], text("/delta/text"))
         }
+        // The response goes on to a tool: its words so far were narration, known as the call starts.
+        Some("content_block_start")
+            if ev.pointer("/content_block/type") == Some(&json!("tool_use")) =>
+        {
+            let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
+            mark(&mut p, &id, TextPhase::Commentary)
+        }
+        // A response that ends its turn is not the answer until the turn's result says so: a Stop hook or the CLI can
+        // still go on to more work.
+        Some("message_delta") if ev.pointer("/delta/stop_reason") == Some(&json!("tool_use")) => {
+            let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
+            mark(&mut p, &id, TextPhase::Commentary)
+        }
         _ => vec![],
     }
 }
@@ -1105,7 +1261,8 @@ fn said_in_block(p: &mut HashMap<String, Value>, index: &Value, t: &str) -> Vec<
         Some(last) if last != id => format!("\n\n{delta}"),
         _ => delta,
     };
-    vec![AgentEvent::Text { delta }]
+    p.remove(PHASED);
+    vec![AgentEvent::Text { delta, phase: None }]
 }
 
 /// What of whole text block `t` of message `id` its partial deltas did not show. Blocks come whole in the order they
@@ -1789,7 +1946,7 @@ impl Session for ClaudeSession {
             .pending
             .lock()
             .unwrap()
-            .remove(approval_id)
+            .remove(&format!("ask:{approval_id}"))
             .ok_or_else(|| Error::UnknownRequest(approval_id.into()))?;
         // A vendor ask's Allow carries its input back with the person's answers: the same questions, nothing else.
         let input = match message.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) {
@@ -2122,7 +2279,7 @@ mod tests {
             events
                 .iter()
                 .filter_map(|e| match e {
-                    AgentEvent::Text { delta } => Some(delta.as_str()),
+                    AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                     _ => None,
                 })
                 .collect()
@@ -2147,6 +2304,138 @@ mod tests {
         assert_eq!(said(&next), "Second turn.", "the next turn starts clean");
     }
 
+    /// Each run of text events as one reply: its words, and every phase its pieces declare, in order. Any other event
+    /// ends a reply.
+    fn replies(events: &[AgentEvent]) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = vec![];
+        let mut open = false;
+        for v in events.iter().map(|e| serde_json::to_value(e).unwrap()) {
+            if v["type"] != "text" {
+                open = false;
+                continue;
+            }
+            if !open {
+                out.push(Default::default());
+                open = true;
+            }
+            let reply = out.last_mut().unwrap();
+            reply.0.push_str(v["delta"].as_str().unwrap());
+            reply.1.extend(v["phase"].as_str().map(String::from));
+        }
+        out
+    }
+
+    /// Claude's stream declares no phase; a response's shape does. Words in a response that goes on to call a tool are
+    /// narration, said once the call starts (whole lines: the call's line, in the words' message); words in the response
+    /// that ends the turn are the answer (whole lines: the turn's successful result). Each is a text event with no words
+    /// right after the words it marks. A message with no words is marked nothing, and a turn that was stopped leaves its
+    /// last words undeclared.
+    #[test]
+    fn a_responses_shape_declares_its_words_narration_or_the_answer() {
+        let pending = Mutex::new(HashMap::new());
+        let text = |id: &str, t: &str| {
+            json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[{"type":"text","text":t}]},"session_id":"s","parent_tool_use_id":null}).to_string()
+        };
+        let call = |id: &str, tu: &str| {
+            json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[{"type":"tool_use","id":tu,"name":"Bash","input":{"command":"ls"}}]},"session_id":"s","parent_tool_use_id":null}).to_string()
+        };
+        let result = |id: &str| {
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]},"session_id":"s"}).to_string()
+        };
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#;
+        let stopped = r#"{"type":"result","subtype":"error_during_execution","is_error":false,"result":"interrupted","session_id":"s"}"#;
+        let turn = [
+            text("m1", "Let me check the folder."),
+            call("m1", "t1"),
+            result("t1"),
+            call("m2", "t2"),
+            result("t2"),
+            text("m3", "The folder is empty."),
+            done.to_string(),
+        ];
+        let got: Vec<AgentEvent> = turn.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(
+            replies(&got),
+            [
+                (
+                    "Let me check the folder.".to_string(),
+                    vec!["commentary".to_string()]
+                ),
+                (
+                    "\n\nThe folder is empty.".to_string(),
+                    vec!["final_answer".to_string()]
+                ),
+            ]
+        );
+        let stop: Vec<AgentEvent> = [text("m4", "Still looking"), stopped.to_string()]
+            .iter()
+            .flat_map(|l| map_line(l, &pending))
+            .collect();
+        assert_eq!(replies(&stop), [("Still looking".to_string(), vec![])]);
+
+        // Partial messages: the call's start marks the words before it, while its input still streams.
+        let pending = Mutex::new(HashMap::new());
+        let start = partial(
+            json!({"type":"message_start","message":{"id":"m5","type":"message","role":"assistant","content":[]}}),
+        );
+        let words = partial(
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Looking now."}}),
+        );
+        let opened = partial(
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        );
+        let tool = partial(
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t5","name":"Bash","input":{}}}),
+        );
+        let got: Vec<AgentEvent> = [start, opened, words, tool]
+            .iter()
+            .flat_map(|l| map_line(l, &pending))
+            .collect();
+        assert_eq!(
+            replies(&got),
+            [("Looking now.".to_string(), vec!["commentary".to_string()])]
+        );
+
+        // A response that stops with end_turn is not the answer until the turn ends: a Stop hook or the CLI itself can
+        // go on to more work, and only the turn's result says the last words were the answer.
+        let pending = Mutex::new(HashMap::new());
+        let response = |id: &str, said: &str, stop: &str| {
+            vec![
+                partial(
+                    json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","content":[]}}),
+                ),
+                partial(
+                    json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                ),
+                partial(
+                    json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":said}}),
+                ),
+                partial(json!({"type":"content_block_stop","index":0})),
+                partial(json!({"type":"message_delta","delta":{"stop_reason":stop}})),
+                partial(json!({"type":"message_stop"})),
+            ]
+        };
+        let lines: Vec<String> = [
+            response("m6", "The brief is ready.", "end_turn"),
+            vec![call("m7", "t7"), result("t7")],
+            response("m8", "June leads.", "end_turn"),
+            vec![done.to_string()],
+        ]
+        .concat();
+        let got: Vec<AgentEvent> = lines.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(
+            replies(&got),
+            [
+                ("The brief is ready.".to_string(), vec![]),
+                (
+                    "\n\nJune leads.".to_string(),
+                    vec!["final_answer".to_string()]
+                ),
+            ],
+            "{got:?}"
+        );
+    }
+
     fn partial(event: Value) -> String {
         json!({"type":"stream_event","event":event,"session_id":"s","parent_tool_use_id":null})
             .to_string()
@@ -2156,7 +2445,7 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                AgentEvent::Text { delta } => Some(delta.as_str()),
+                AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                 _ => None,
             })
             .collect()
@@ -2214,7 +2503,13 @@ mod tests {
             end,
             result.to_string(),
         ]);
-        assert_eq!(texts(&rest), ["\n\nDone."], "{rest:?}");
+        // Changed contract (reply phase, CORE-API): the turn's end now declares the words before it the answer with an
+        // empty mark, so the words are unchanged and one mark follows them.
+        assert_eq!(texts(&rest), ["\n\nDone.", ""], "{rest:?}");
+        assert!(
+            matches!(rest.iter().rev().nth(1), Some(AgentEvent::Text { delta, phase: Some(TextPhase::FinalAnswer) }) if delta.is_empty()),
+            "{rest:?}"
+        );
         assert!(
             !rest
                 .iter()
@@ -2287,7 +2582,9 @@ mod tests {
                     tool,
                     text_block("m1", 2, &["Found ", "it."], "Found it."),
                 ]),
-                vec!["Let me ", "look.", "Found ", "it."],
+                // Changed contract (reply phase, CORE-API): the tool call after the first words marks them narration with
+                // an empty Text, so one empty piece sits between the two blocks' words.
+                vec!["Let me ", "look.", "", "Found ", "it."],
             ),
             (
                 "a block of spaces, then the answer",
@@ -2569,6 +2866,39 @@ mod tests {
         texts(&events).into_iter().map(String::from).collect()
     }
 
+    /// A real turn's shape, end to end through the session's reader: one response says what it will do and calls a tool,
+    /// the next answers and ends the turn. The run gets the first reply marked narration and the second the answer, each
+    /// once, with nothing between a reply and its mark, so the store and the page attribute them as the live run did.
+    #[tokio::test]
+    async fn a_session_marks_narration_and_the_answer_once_each() {
+        let got = turn_events(
+            "phase",
+            "Let me check the folder.",
+            &[
+                ("FAKE_REPLY_MS", "0"),
+                ("FAKE_PARTIAL_TOOL_MS", "1"),
+                ("FAKE_PARTIAL_ANSWER", "The folder is empty."),
+            ],
+            |_| {},
+        )
+        .await;
+        let events: Vec<AgentEvent> = got.into_iter().map(|(_, e)| e).collect();
+        assert_eq!(
+            replies(&events),
+            [
+                (
+                    "Let me check the folder.".to_string(),
+                    vec!["commentary".to_string()]
+                ),
+                (
+                    "\n\nThe folder is empty.".to_string(),
+                    vec!["final_answer".to_string()]
+                ),
+            ],
+            "{events:?}"
+        );
+    }
+
     /// Lines that are no event (a block's stop, a whole text block its deltas already showed, a tool call's input as it
     /// streams) never hold the reply's words past their window. fake-claude thinks, streams the reply, then a tool call's
     /// input with no gap until the run has every word (20 s at most): the words reach the run while that input is still
@@ -2590,7 +2920,7 @@ mod tests {
                 ("FAKE_PARTIAL_THINK", "1"),
             ],
             |ev| {
-                if let AgentEvent::Text { delta } = ev {
+                if let AgentEvent::Text { delta, .. } = ev {
                     said.push_str(delta);
                     if said == reply {
                         std::fs::write(&told, "").unwrap();
@@ -2897,7 +3227,7 @@ mod tests {
             .any(|s| s.0 == "Read" && s.1.ends_with("package.json")));
         assert!(evs
             .iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("solid-js"))));
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("solid-js"))));
         assert!(evs.iter().any(|e| matches!(e, AgentEvent::Done { .. })));
         let window = evs.iter().find_map(|e| match e {
             AgentEvent::Usage { context_window, .. } => Some(*context_window),
@@ -3018,7 +3348,7 @@ mod tests {
         // The sub-agent's own commentary is not the answer.
         assert!(!evs
             .iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("sub agent"))));
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("sub agent"))));
         // Edit counts come from the tool input and count only the lines that changed: the edit turns "a b" into "a b c d", so
         // two lines were added and none removed (this assertion first counted every line of both sides, +4 -2, before the
         // workbench lane's patch counts replaced that).
@@ -3852,6 +4182,30 @@ more"})
             Some(1),
             "{v}"
         );
+    }
+
+    /// Fast is the person's own pick for their own runs: it joins the run's statusline settings, and a friend's run
+    /// never spends the person's usage credits on it.
+    #[test]
+    fn fast_joins_the_persons_settings_and_never_a_friends_run() {
+        let settings = |a: &[String]| -> Value {
+            let i = a.iter().position(|x| x == "--settings").unwrap();
+            serde_json::from_str(&a[i + 1]).unwrap()
+        };
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        spec.settings = Some(json!({"statusLine": {"type": "command"}}).to_string());
+        spec.args = vec![crate::speed_arg("fast")];
+        let own = settings(&transport_args_for(&spec, None, false, None));
+        assert_eq!(own["fastMode"], json!(true), "{own}");
+        assert_eq!(own["statusLine"]["type"], "command", "{own}");
+        spec.asks = true;
+        let friend = settings(&transport_args_for(&spec, None, false, None));
+        assert!(friend.get("fastMode").is_none(), "{friend}");
+        // A speed Claude Code does not take is no fast mode.
+        spec.asks = false;
+        spec.args = vec![crate::speed_arg("priority")];
+        let other = settings(&transport_args_for(&spec, None, false, None));
+        assert!(other.get("fastMode").is_none(), "{other}");
     }
 
     /// A path as a permission rule's absolute form: `//` and forward slashes, a Windows drive as `/c/`.

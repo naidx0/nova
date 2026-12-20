@@ -8,6 +8,7 @@
 //! settle ([`Host::settle_open_tasks`]) and continued with their results ([`MAX_CONTINUE`] times at most).
 use crate::{AgentEvent, Decision, ExitTermination, Session};
 use async_trait::async_trait;
+use futures::StreamExt;
 use sequence_core::failover::{
     agent_label, is_limit_message, is_quota_notice, is_rate_limit_message, note_why, pick_next,
     reset_at, Candidate, Why,
@@ -26,6 +27,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 pub trait Host: Send + Sync {
     /// Open a session on `agent`'s CLI for this thread, on that provider's own account.
     async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String>;
+    /// Recheck the host's provider choice immediately before sending a prompt.
+    fn require_provider(&self, _agent: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Decide an approval request from the running session (mode and rules apply).
     async fn approve(&self, tool: &str, input: Value) -> Decision;
     /// [`approve`](Self::approve), with what the agent is told on a denial nobody could answer (a walk-away run's question
@@ -112,6 +117,8 @@ pub struct Failover {
 }
 
 enum End {
+    /// The host withdrew the provider while a continuation was being prepared.
+    Refused(String),
     /// The turn finished (done, stopped, or the session ended).
     Finished,
     /// The agent ran out of usage and `candidates` are the agents to try next (empty only when the host pauses).
@@ -508,7 +515,12 @@ async fn drive_inner(
     // several to stay ready).
     let service = tokio::select! {
         biased;
-        _ = &mut *stop => None,
+        _ = &mut *stop => {
+            *outcome = Outcome::Stopped;
+            session.close().await;
+            emit_exit(out, started, 0, true).await;
+            return text;
+        }
         s = host.service_start(&agent) => s,
     };
     let mut first = service
@@ -520,6 +532,11 @@ async fn drive_inner(
         });
     // Said once, on the switch that moves the start: "Starting on Claude" rather than "Continuing".
     let mut starting = first.is_some();
+    // Consent can change while the host checks connected services. A refusal is not a crash.
+    if let Err(message) = host.require_provider(&agent) {
+        *outcome = prompt_failed(&mut *session, message, stop, out, started).await;
+        return text;
+    }
     // A CLI that cannot take the prompt is a crash like any other: the thread moves on when it may.
     let initial_prompt = match first {
         Some(_) => Some(Ok(())),
@@ -564,22 +581,7 @@ async fn drive_inner(
             }
         }
         if first.is_none() {
-            session.close().await;
-            if stop_requested(stop) {
-                *outcome = Outcome::Stopped;
-                emit_exit(out, started, 0, true).await;
-                return text;
-            }
-            let stopped = tokio::select! {
-                _ = &mut *stop => true,
-                _ = out.send(AgentEvent::Error { message: e.to_string() }) => false,
-            };
-            if stopped || stop_requested(stop) {
-                *outcome = Outcome::Stopped;
-                emit_exit(out, started, 0, true).await;
-                return text;
-            }
-            emit_exit(out, started, 1, false).await;
+            *outcome = prompt_failed(&mut *session, e.to_string(), stop, out, started).await;
             return text;
         }
     }
@@ -609,6 +611,10 @@ async fn drive_inner(
         };
         let mut resumed = false;
         let (message, why, candidates) = match end {
+            End::Refused(message) => {
+                *outcome = prompt_failed(&mut *session, message, stop, out, started).await;
+                return text;
+            }
             End::Finished => break,
             End::Limit {
                 message,
@@ -689,6 +695,10 @@ async fn drive_inner(
                 Some(h) => h(&agent, &text),
                 None => prompt.to_string(),
             };
+            if let Err(message) = host.require_provider(&to) {
+                *outcome = prompt_failed(&mut *s, message, stop, out, started).await;
+                return text;
+            }
             let prompted = tokio::select! {
                 biased;
                 _ = &mut *stop => None,
@@ -780,7 +790,8 @@ async fn drive_inner(
     let mut open = None;
     if keep.is_some()
         && matches!(outcome, Outcome::Finished)
-        && agent == tried[0]
+        // Resuming after a pause resets the candidate list, not the original session key.
+        && !took_over
         && !stop_requested(stop)
     {
         open = Some(session);
@@ -897,6 +908,31 @@ async fn open_next(
         }
     }
     Next::None
+}
+
+/// Finish a failed prompt without a handoff. Stop still wins during shutdown.
+async fn prompt_failed(
+    session: &mut dyn Session,
+    message: String,
+    stop: &mut oneshot::Receiver<()>,
+    out: &mut Out<'_>,
+    started: Instant,
+) -> Outcome {
+    session.close().await;
+    if !stop_requested(stop) {
+        tokio::select! {
+            biased;
+            _ = &mut *stop => {}
+            _ = out.send(AgentEvent::Error { message: message.clone() }) => {}
+        }
+    }
+    if stop_requested(stop) {
+        emit_exit(out, started, 0, true).await;
+        Outcome::Stopped
+    } else {
+        emit_exit(out, started, 1, false).await;
+        Outcome::Failed(message)
+    }
 }
 
 /// Ask the agent to stop its turn, waiting at most [`INTERRUPT_GRACE`]: the caller ends the turn either way.
@@ -1096,46 +1132,89 @@ async fn turn(
                 // answers or a full event queue can block that very reply.
                 let mut events = std::mem::replace(s.events(), mpsc::channel(1).1);
                 let mut overflow = false;
-                let mut replying = false;
-                {
-                    let approval = async {
+                // Only the handoff to the writer waits. Keep polling every ask so an abort
+                // drops its hub registration even while another reply is blocked.
+                let writer = &tokio::sync::Mutex::new(());
+                let ask = |id: String, tool: String, input| {
+                    futures::future::abortable(async move {
                         let (decision, why) = host.approve_why(&tool, input).await;
-                        replying = true;
-                        let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                        (id, decision, why, writer.lock().await)
+                    })
+                };
+                let mut answers = futures::stream::FuturesUnordered::new();
+                let (answer, cancel) = ask(id.clone(), tool, input);
+                answers.push(answer);
+                let mut waiting = std::collections::HashMap::from([(id, cancel)]);
+                let mut bytes = queued_bytes;
+                let mut reply: Option<(String, Decision, Option<String>, _)> = None;
+                // The session has one writer. Keep draining events during each write, and let
+                // each outstanding question finish or be withdrawn by its own provider id.
+                'batch: while !waiting.is_empty() || reply.is_some() {
+                    let writing = reply.is_some();
+                    let current = reply.take();
+                    let send = async {
+                        if let Some((id, decision, why, _guard)) = current {
+                            let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                        }
                     };
-                    tokio::pin!(approval);
+                    tokio::pin!(send);
                     loop {
                         tokio::select! {
                             biased;
-                            _ = &mut *stop => break,
-                            _ = &mut approval => break,
+                            _ = &mut *stop => break 'batch,
+                            _ = &mut send, if writing => break,
+                            Some(answer) = answers.next() => {
+                                let Ok(ready) = answer else { continue };
+                                waiting.remove(&ready.0);
+                                reply = Some(ready);
+                                break;
+                            }
                             event = events.recv() => {
-                                // A persistent session can end a turn without closing its channel.
                                 turn_ended = matches!(event, None | Some(AgentEvent::Exit { .. } | AgentEvent::Done { .. }));
                                 if let Some(ev) = event {
                                     let size = crate::json_to_string(&ev).map_or(usize::MAX, |s| s.len());
-                                    if queued.len() >= DEFERRED_CAP || size > APPROVAL_QUEUE_BYTES - queued_bytes {
+                                    if queued.len() + answers.len() >= DEFERRED_CAP || size > APPROVAL_QUEUE_BYTES - bytes {
                                         overflow = true;
-                                        break;
+                                        break 'batch;
+                                    }
+                                    bytes += size;
+                                    if let AgentEvent::Approval { id, tool, input, .. } = ev {
+                                        let (answer, cancel) = ask(id.clone(), tool, input);
+                                        if let Some(previous) = waiting.insert(id, cancel) {
+                                            previous.abort();
+                                        }
+                                        answers.push(answer);
+                                        continue;
+                                    }
+                                    if let AgentEvent::ApprovalResolved { id, .. } = &ev {
+                                        if let Some(cancel) = waiting.remove(id) {
+                                            cancel.abort();
+                                            if waiting.is_empty() && !writing {
+                                                break 'batch;
+                                            }
+                                            continue;
+                                        }
                                     }
                                     queued_bytes += size;
                                     queued.push_back((ev, size));
                                 }
                                 if turn_ended {
-                                    break;
+                                    break 'batch;
                                 }
                             }
                         }
                     }
                 }
+                drop(answers);
                 *s.events() = events;
                 if stop_requested(stop) {
                     *outcome = Outcome::Stopped;
-                    if !replying {
-                        let _ =
-                            tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny))
-                                .await;
-                    }
+                    let _ = tokio::time::timeout(INTERRUPT_GRACE, async {
+                        for (id, _) in waiting {
+                            let _ = s.respond(&id, Decision::Deny).await;
+                        }
+                    })
+                    .await;
                     interrupt(s).await;
                     return End::Finished;
                 }
@@ -1181,6 +1260,9 @@ async fn turn(
                 }
                 if let Some(next) = next {
                     *continued += 1;
+                    if let Err(message) = host.require_provider(agent) {
+                        return End::Refused(message);
+                    }
                     let prompted = tokio::select! {
                         biased;
                         _ = &mut *stop => {
@@ -1212,7 +1294,7 @@ async fn turn(
                 }
                 return End::Finished;
             }
-            AgentEvent::Text { delta } => {
+            AgentEvent::Text { delta, phase } => {
                 if new_turn && !delta.trim().is_empty() {
                     new_turn = false;
                     if !after_step && !text.trim().is_empty() {
@@ -1224,6 +1306,7 @@ async fn turn(
                             let _ = out
                                 .send(AgentEvent::Text {
                                     delta: "\n".repeat(2 - had),
+                                    phase: None,
                                 })
                                 .await;
                         }
@@ -1237,7 +1320,7 @@ async fn turn(
                     }
                 }
                 text.push_str(&delta);
-                let _ = out.send(AgentEvent::Text { delta }).await;
+                let _ = out.send(AgentEvent::Text { delta, phase }).await;
             }
             AgentEvent::Error { message }
                 if is_limit_message(&message) || is_rate_limit_message(&message) =>
@@ -1401,6 +1484,7 @@ mod timeout_send_tests {
         let (out, mut events) = mpsc::channel(1);
         out.send(AgentEvent::Text {
             delta: "occupy output queue".into(),
+            phase: None,
         })
         .await
         .unwrap();
@@ -1448,11 +1532,15 @@ mod timeout_send_tests {
 mod continuation_stop_tests {
     use super::*;
     use crate::AgentEvent;
+    use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::runs::TaskStatus;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use tokio::sync::Notify;
 
+    type Write = (String, Decision, Option<String>, oneshot::Sender<()>);
+
     struct BlockingContinuation {
+        writes: Option<mpsc::Sender<Write>>,
         events: mpsc::Receiver<AgentEvent>,
         continuation_started: std::sync::Arc<Notify>,
         prompts: AtomicUsize,
@@ -1482,6 +1570,22 @@ mod continuation_stop_tests {
             Ok(())
         }
         async fn respond(&mut self, _id: &str, _decision: Decision) -> crate::Result<()> {
+            Ok(())
+        }
+        async fn respond_with(
+            &mut self,
+            id: &str,
+            decision: Decision,
+            why: Option<&str>,
+        ) -> crate::Result<()> {
+            if let Some(writes) = &self.writes {
+                let (release, blocked) = oneshot::channel();
+                writes
+                    .send((id.into(), decision, why.map(str::to_owned), release))
+                    .await
+                    .unwrap();
+                blocked.await.unwrap();
+            }
             Ok(())
         }
         async fn fork(&mut self) -> crate::Result<String> {
@@ -1528,6 +1632,7 @@ mod continuation_stop_tests {
         let continuation_started = std::sync::Arc::new(Notify::new());
         let interrupted = std::sync::Arc::new(AtomicBool::new(false));
         let session = Box::new(BlockingContinuation {
+            writes: None,
             events: event_rx,
             continuation_started: continuation_started.clone(),
             prompts: AtomicUsize::new(0),
@@ -1596,6 +1701,107 @@ mod continuation_stop_tests {
         }
     }
 
+    #[async_trait]
+    impl Host for ApprovalHub {
+        async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String> {
+            SettlingHost.open(agent, program).await
+        }
+        async fn approve(&self, tool: &str, input: Value) -> Decision {
+            self.request("run", tool, input).await
+        }
+        async fn approve_why(&self, tool: &str, input: Value) -> (Decision, Option<String>) {
+            self.request_driver("run", tool, input).await
+        }
+        fn account_id(&self, agent: &str) -> String {
+            agent.into()
+        }
+        async fn candidates(&self, _current: &str) -> Vec<Candidate> {
+            vec![]
+        }
+    }
+
+    #[tokio::test]
+    async fn withdrawal_during_a_blocked_reply_rejects_late_answers() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        hub.set_run_mode("run", Mode::Ask);
+        let (tx, events) = mpsc::channel(4);
+        let (writes, mut replies) = mpsc::channel(4);
+        let session = Box::new(BlockingContinuation {
+            writes: Some(writes),
+            events,
+            continuation_started: Default::default(),
+            prompts: AtomicUsize::new(0),
+            interrupted: Default::default(),
+        });
+        let (out, _rows) = mpsc::channel(16);
+        let (_stop, mut stop) = oneshot::channel();
+        let run = drive_outcome(&*hub, session, "agent", "initial", None, &out, &mut stop);
+        tokio::pin!(run);
+        let question = |id: &str| AgentEvent::Approval {
+            id: id.into(),
+            label: "Which folder?".into(),
+            tool: "AskUserQuestion".into(),
+            input: serde_json::json!({"questions":[{"question":"Which folder?"}]}),
+        };
+        tx.try_send(question("a")).unwrap();
+        tx.try_send(question("b")).unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        let a = asks.try_recv().unwrap();
+        let b = asks.try_recv().unwrap();
+        assert!(hub.decline_with_reason(&a.id, "skip a"));
+        assert!(futures::poll!(&mut run).is_pending());
+        let (id, decision, why, release) = replies.try_recv().unwrap();
+        assert_eq!(
+            (id.as_str(), decision, why.as_deref()),
+            ("a", Decision::Deny, Some("skip a"))
+        );
+
+        tx.try_send(AgentEvent::ApprovalResolved {
+            id: "b".into(),
+            decision: Decision::Deny,
+        })
+        .unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        assert_eq!(tx.capacity(), tx.max_capacity());
+        let pending = hub.pending_ids();
+        let late = hub.decline_with_reason(&b.id, "too late");
+        assert_eq!((pending, late), (vec![], false));
+
+        // Even an answered question can be withdrawn before its write starts.
+        tx.try_send(question("withdrawn")).unwrap();
+        tx.try_send(question("c")).unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        let withdrawn = asks.try_recv().unwrap();
+        let c = asks.try_recv().unwrap();
+        assert!(hub.respond(&withdrawn.id, Decision::Allow));
+        assert!(futures::poll!(&mut run).is_pending());
+        tx.try_send(AgentEvent::ApprovalResolved {
+            id: "withdrawn".into(),
+            decision: Decision::Deny,
+        })
+        .unwrap();
+        assert!(hub.decline_with_reason(&c.id, "skip c"));
+        assert!(futures::poll!(&mut run).is_pending());
+        assert!(replies.is_empty());
+        release.send(()).unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        let (id, decision, why, release) = replies.try_recv().unwrap();
+        assert_eq!(
+            (id.as_str(), decision, why.as_deref()),
+            ("c", Decision::Deny, Some("skip c"))
+        );
+        release.send(()).unwrap();
+        tx.try_send(AgentEvent::Done {
+            summary: String::new(),
+        })
+        .unwrap();
+        assert_eq!(
+            futures::poll!(&mut run),
+            std::task::Poll::Ready((String::new(), Outcome::Finished))
+        );
+        assert!(replies.is_empty());
+    }
+
     enum ApprovalEnd {
         Exit,
         FailedTurn,
@@ -1607,6 +1813,7 @@ mod continuation_stop_tests {
     async fn ended_during_approval(end: ApprovalEnd) {
         let (tx, events) = mpsc::channel(4);
         let session = Box::new(BlockingContinuation {
+            writes: None,
             events,
             continuation_started: Default::default(),
             prompts: AtomicUsize::new(0),
@@ -1644,6 +1851,7 @@ mod continuation_stop_tests {
         for delta in ["first", "second"] {
             tx.send(AgentEvent::Text {
                 delta: delta.into(),
+                phase: None,
             })
             .await
             .unwrap();
@@ -1667,6 +1875,7 @@ mod continuation_stop_tests {
                     if tx
                         .send(AgentEvent::Text {
                             delta: String::new(),
+                            phase: None,
                         })
                         .await
                         .is_err()
@@ -1714,7 +1923,7 @@ mod continuation_stop_tests {
         assert_eq!(text, "firstsecond");
         let mut deltas = Vec::new();
         while let Ok(event) = rows.try_recv() {
-            if let AgentEvent::Text { delta } = event {
+            if let AgentEvent::Text { delta, .. } = event {
                 deltas.push(delta);
             }
         }
@@ -1962,7 +2171,10 @@ mod keep_tests {
     }
 
     fn text(t: &str) -> AgentEvent {
-        AgentEvent::Text { delta: t.into() }
+        AgentEvent::Text {
+            delta: t.into(),
+            phase: None,
+        }
     }
 
     fn done() -> AgentEvent {
@@ -1972,7 +2184,7 @@ mod keep_tests {
     }
 
     async fn keep_turn(
-        host: &OneOther,
+        host: &dyn Host,
         s: Box<dyn Session>,
         prompt: &str,
         failover: Option<Failover>,
@@ -2198,7 +2410,7 @@ mod keep_tests {
         let sent: String = evs
             .iter()
             .filter_map(|e| match e {
-                AgentEvent::Text { delta } => Some(delta.as_str()),
+                AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                 _ => None,
             })
             .collect();
@@ -2233,12 +2445,129 @@ mod keep_tests {
             let sent: String = evs
                 .iter()
                 .filter_map(|e| match e {
-                    AgentEvent::Text { delta } => Some(delta.as_str()),
+                    AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                     _ => None,
                 })
                 .collect();
             assert_eq!(sent, said, "{ended:?}");
         }
+    }
+
+    struct Withdrawing {
+        other: OneOther,
+        removed: Mutex<Option<String>>,
+        stop: Mutex<Option<oneshot::Sender<()>>>,
+    }
+
+    #[async_trait]
+    impl Host for Withdrawing {
+        async fn service_start(&self, _agent: &str) -> Option<(String, Vec<Candidate>)> {
+            let stop = self.stop.lock().unwrap().take();
+            if let Some(stop) = stop {
+                stop.send(()).unwrap();
+                return std::future::pending().await;
+            }
+            None
+        }
+        fn require_provider(&self, agent: &str) -> Result<(), String> {
+            if self.removed.lock().unwrap().as_deref() == Some(agent) {
+                return Err(format!("removed {agent}"));
+            }
+            Ok(())
+        }
+        async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String> {
+            let session = self.other.open(agent, program).await?;
+            *self.removed.lock().unwrap() = Some(agent.into());
+            Ok(session)
+        }
+        async fn approve(&self, _tool: &str, _input: Value) -> Decision {
+            Decision::Deny
+        }
+        fn account_id(&self, agent: &str) -> String {
+            self.other.account_id(agent)
+        }
+        async fn candidates(&self, current: &str) -> Vec<Candidate> {
+            self.other.candidates(current).await
+        }
+        async fn settle_open_tasks(&self) -> Option<Vec<Settled>> {
+            let mut removed = self.removed.lock().unwrap();
+            if removed.is_some() {
+                return None;
+            }
+            *removed = Some("claude".into());
+            Some(vec![Settled {
+                task_id: "child".into(),
+                status: sequence_core::runs::TaskStatus::Done,
+                result: "child result".into(),
+                receipt: None,
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_during_service_lookup_ends_without_a_prompt() {
+        let (s, probe) = scripted(vec![vec![done()]]);
+        let (tx, stop) = oneshot::channel();
+        let host = Withdrawing {
+            other: plain(),
+            removed: Mutex::new(None),
+            stop: Mutex::new(Some(tx)),
+        };
+        let (_, outcome, kept, _) = keep_turn(&host, s, "first", None, stop).await;
+        assert_eq!(outcome, Outcome::Stopped);
+        assert!(probe.prompts.lock().unwrap().is_empty());
+        assert!(probe.closed.load(Ordering::SeqCst));
+        assert!(kept.is_none());
+    }
+
+    #[tokio::test]
+    async fn withdrawn_successor_never_receives_the_handoff() {
+        let (s, _) = scripted(vec![vec![AgentEvent::Error {
+            message: "Claude AI usage limit reached|1893456000".into(),
+        }]]);
+        let (next, probe) = scripted(vec![vec![done()]]);
+        let host = Withdrawing {
+            other: OneOther {
+                next: Mutex::new(Some(next)),
+            },
+            removed: Mutex::new(None),
+            stop: Mutex::new(None),
+        };
+        let (_tx, limits) = broadcast::channel(1);
+        let failover = Failover {
+            limits,
+            handoff: Box::new(|_, _| "private handoff".into()),
+            on_switch: None,
+        };
+        let (_, outcome, kept, events) =
+            keep_turn(&host, s, "first", Some(failover), no_stop()).await;
+        assert!(probe.prompts.lock().unwrap().is_empty());
+        assert!(probe.closed.load(Ordering::SeqCst));
+        assert!(kept.is_none());
+        assert_eq!(outcome, Outcome::Failed("removed codex".into()));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::ProviderSwitch { .. })));
+    }
+
+    #[tokio::test]
+    async fn withdrawn_lead_never_receives_the_child_result() {
+        let (s, probe) = scripted(vec![vec![done()], vec![done()]]);
+        let host = Withdrawing {
+            other: plain(),
+            removed: Mutex::new(None),
+            stop: Mutex::new(None),
+        };
+        let (_, outcome, kept, events) = keep_turn(&host, s, "first", None, no_stop()).await;
+        assert_eq!(*probe.prompts.lock().unwrap(), ["first"]);
+        assert!(probe.closed.load(Ordering::SeqCst));
+        assert!(kept.is_none());
+        assert_eq!(outcome, Outcome::Failed("removed claude".into()));
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::Done { .. })));
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::Exit { code: Some(1), .. })
+        ));
     }
 
     #[tokio::test]
@@ -2326,7 +2655,10 @@ mod pause_tests {
 
     fn finished(text: &str) -> Vec<AgentEvent> {
         vec![
-            AgentEvent::Text { delta: text.into() },
+            AgentEvent::Text {
+                delta: text.into(),
+                phase: None,
+            },
             AgentEvent::Done {
                 summary: String::new(),
             },
@@ -2522,7 +2854,7 @@ mod pause_tests {
         assert!(ran
             .events
             .iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta == "back on claude")));
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta == "back on claude")));
         assert_eq!(ran.outcome, Outcome::Finished);
     }
 
@@ -2550,6 +2882,32 @@ mod pause_tests {
         assert!(ran.waited < Duration::from_secs(60), "{:?}", ran.waited);
         assert_eq!(errors(&ran.events), 0, "{:?}", ran.events);
         assert_eq!(ran.outcome, Outcome::Finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paused_turn_cannot_park_its_successor_under_the_original_provider() {
+        let host = PauseHost::new(
+            &["claude", "gemini"],
+            true,
+            vec![("gemini", vec![None, Some(finished("on gemini"))])],
+        );
+        host.press.store(true, Ordering::SeqCst);
+        let (fo, _limits) = failover();
+        let (tx, _rx) = mpsc::channel(64);
+        let (_stop_tx, mut stop) = oneshot::channel();
+        let (reply, outcome, kept) = drive_keep(
+            &host,
+            session(limit(4600)),
+            "claude",
+            "go",
+            Some(fo),
+            &tx,
+            &mut stop,
+        )
+        .await;
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(reply, "on gemini");
+        assert!(kept.is_none(), "Gemini would be reused as Claude");
     }
 
     /// No fallback, no action: the notice carries no switch target when every other agent already hit its limit or there
@@ -2659,7 +3017,7 @@ mod pause_tests {
         #[test]
         fn provider_switch_waits_until_current_turn_ends(n in 0usize..6) {
             let mut first: Vec<AgentEvent> = (0..n)
-                .map(|i| AgentEvent::Text { delta: format!("t{i}") })
+                .map(|i| AgentEvent::Text { delta: format!("t{i}"), phase: None })
                 .collect();
             first.extend(limit(5200));
             let host = PauseHost::new(
@@ -2701,7 +3059,7 @@ mod pause_tests {
         #[test]
         fn empty_eligible_graph_emits_error_without_open_or_switch(n in 0usize..4, same in 0usize..3) {
             let mut first: Vec<AgentEvent> = (0..n)
-                .map(|_| AgentEvent::Text { delta: "t".into() })
+                .map(|_| AgentEvent::Text { delta: "t".into(), phase: None })
                 .collect();
             first.extend(limit(5200));
             let order = vec!["claude"; same + 1];

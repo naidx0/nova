@@ -21,6 +21,20 @@ pub struct Model {
     /// Short pill label when `name` is generic (for example "Opus 5.5" for the `default` alias).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// The speeds the CLI advertises for this model, beyond its own default (Codex `model/list` `serviceTiers`, Claude
+    /// Code `supportsFastMode`). Empty: the CLI offers no choice, and a run never asks for one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speeds: Vec<Speed>,
+}
+
+/// One speed a CLI advertises for a model, by its own id and name. Never a tier Nova made up.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Speed {
+    pub id: String,
+    pub name: String,
+    /// What it does and costs, in the CLI's words where it gives some.
+    #[serde(default)]
+    pub desc: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -332,6 +346,7 @@ impl LocalAgent {
                 efforts: vec![],
                 recommended: None,
                 label: None,
+                speeds: vec![],
             }],
             source: static_source(),
             version: None,
@@ -584,7 +599,7 @@ impl Provider {
             return out;
         };
         let mut out = fill(&self.model_args, "{model}", &m.id);
-        if let Some(e) = effort.filter(|e| m.efforts.iter().any(|x| x == e)) {
+        if let Some(e) = effort.filter(|e| safe_model_id(e) && m.efforts.iter().any(|x| x == e)) {
             out.extend(fill(&self.effort_args, "{effort}", e));
         }
         out
@@ -764,9 +779,7 @@ fn delegate_args_in(
     known_only: bool,
 ) -> Result<DelegateRun, String> {
     let model = model.map(str::trim).filter(|m| !m.is_empty());
-    let effort = effort
-        .map(|e| e.trim().to_lowercase())
-        .filter(|e| !e.is_empty());
+    let effort = effort.map(str::trim).filter(|e| !e.is_empty());
     let Some(p) = reg.provider(agent) else {
         return if model.is_some() || effort.is_some() {
             Err(format!("{agent} takes no model or effort from Sequence"))
@@ -791,19 +804,31 @@ fn delegate_args_in(
         ),
         None => None,
     };
+    let listed = id.as_deref().and_then(|i| p.model(i));
+    // Preserve exact provider IDs. Human-written levels like " High " still work.
+    let effort = effort.map(|e| {
+        if listed.is_some_and(|m| m.efforts.iter().any(|level| level == e)) {
+            e.to_string()
+        } else {
+            e.to_lowercase()
+        }
+    });
     if let Some(e) = &effort {
         if p.effort_args.is_empty() {
             return Err(format!("{} takes no effort level", p.name));
         }
-        if !reg.effort_labels.contains_key(e) {
+        if !safe_model_id(e)
+            || (!reg.effort_labels.contains_key(e)
+                && !listed.is_some_and(|m| m.efforts.contains(e)))
+        {
             let known: Vec<&str> = reg.effort_labels.keys().map(|k| k.as_str()).collect();
             return Err(format!(
                 "{e:?} is not an effort level. Use one of: {}",
                 known.join(", ")
             ));
         }
-        if let Some(m) = id.as_deref().and_then(|i| p.model(i)) {
-            if !m.efforts.iter().any(|x| x == e) {
+        if let Some(m) = listed {
+            if !m.efforts.contains(e) {
                 return Err(if m.efforts.is_empty() {
                     format!("{} takes no effort level", m.name)
                 } else {
@@ -1222,6 +1247,30 @@ mod tests {
         }
     }
     #[test]
+    fn an_effort_from_an_old_cache_cannot_turn_on_paid_speed() {
+        let mut p = registry().provider("claude").unwrap().clone();
+        let id = p.models[0].id.clone();
+        p.models[0].efforts = vec!["Deep-v2".into(), "seq-speed=fast".into()];
+        assert_eq!(p.args(&id, Some("seq-speed=fast")), p.args(&id, None));
+        assert!(p.args(&id, Some("Deep-v2")).iter().any(|x| x == "Deep-v2"));
+    }
+
+    #[test]
+    fn delegate_accepts_an_advertised_effort_only_for_its_own_model() {
+        let mut reg = builtin_registry();
+        let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+        let id = p.models[0].id.clone();
+        let other = p.models[1].id.clone();
+        p.models[0].efforts.push("Deep-v2".into());
+        let ask =
+            |model| delegate_args_in_registry(&reg, "claude", Some(model), Some("Deep-v2"), true);
+        let run = ask(&id).unwrap();
+        assert!(run.args.iter().any(|arg| arg == "Deep-v2"));
+        assert!(ask(&other).is_err());
+        assert!(delegate_args_in_registry(&reg, "claude", None, Some("Deep-v2"), true).is_err());
+    }
+
+    #[test]
     fn unlisted_models_pass_through_when_safe() {
         let c = registry().provider("claude").unwrap();
         assert_eq!(
@@ -1411,6 +1460,7 @@ mod tests {
             efforts: vec![],
             recommended: None,
             label: None,
+            speeds: vec![],
         });
         let rows = reg.model_rows();
         let opus = rows

@@ -13,6 +13,7 @@ use crate::{proc, AgentEvent, Decision, Error, LimitSink, Result, Session, Sessi
 use async_trait::async_trait;
 use process_wrap::tokio::ChildWrapper;
 use sequence_core::sync::Mutex;
+use sequence_core::TextPhase;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -183,6 +184,10 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
     let (policy, sandbox) = policy_for(spec);
     p["approvalPolicy"] = json!(policy);
     p["sandbox"] = json!(sandbox);
+    // The person's pick for this model, one of the tiers `model/list` advertised; none keeps Codex's own.
+    if let Some(tier) = crate::speed_ask(&spec.args) {
+        p["serviceTier"] = json!(tier);
+    }
     // Codex reads no MCP server instructions: the environment notice goes in its own developer message.
     if let Some(i) = spec
         .instructions
@@ -298,9 +303,41 @@ struct Streamed {
     held: Vec<(String, String)>,
     /// The agent message whose text was shown last in this turn.
     said: Option<String>,
+    /// A completion mark already closed the item whose words were shown last.
+    marked: bool,
+    last_phase: Option<TextPhase>,
+    /// Each agent message's declared phase (`agentMessage.phase` on `item/started`), for its deltas, which do not carry it.
+    phases: HashMap<String, TextPhase>,
 }
 
 impl Streamed {
+    /// The phase the text a notification shows declares: a started agent message's is kept for its deltas, which name
+    /// the message by `itemId`. `None` for a message that declares none (a legacy model's null).
+    fn phase(&mut self, method: &str, params: &Value) -> Option<TextPhase> {
+        match method {
+            "item/started"
+                if matches!(
+                    params.pointer("/item/type").and_then(Value::as_str),
+                    Some("agentMessage" | "agent_message")
+                ) =>
+            {
+                let id = params.pointer("/item/id").and_then(Value::as_str)?;
+                let phase = params.pointer("/item/phase").and_then(TextPhase::of_wire)?;
+                self.phases.insert(id.into(), phase);
+                None
+            }
+            "item/agentMessage/delta" => {
+                let id = params["itemId"].as_str()?;
+                self.phases.get(id).copied()
+            }
+            "turn/completed" => {
+                self.phases.clear();
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the text this notification shows starts another agent message than the one shown before it in the
     /// turn (a commentary message, then the answer): it then starts a paragraph of its own, never glued to the last
     /// one's full stop ("...help with the project.Hi! What would you like...").
@@ -359,7 +396,21 @@ impl Streamed {
             }
             "item/reasoning/summaryPartAdded" => (self.flush(item), true),
             "item/completed" => match params.pointer("/item/id").and_then(Value::as_str) {
-                Some(id) if self.ids.remove(id) => (self.flush(Some(id)), true),
+                Some(id) if self.ids.remove(id) => {
+                    let mut shown = self.flush(Some(id));
+                    // A message that declares its phase only now marks the words it streamed undeclared.
+                    let declared = params.pointer("/item/phase").and_then(TextPhase::of_wire);
+                    if let Some(phase) = declared.filter(|_| {
+                        self.said.as_deref() == Some(id) && !self.phases.contains_key(id)
+                    }) {
+                        self.marked = true;
+                        shown.push(AgentEvent::Text {
+                            delta: String::new(),
+                            phase: Some(phase),
+                        });
+                    }
+                    (shown, true)
+                }
                 _ => (vec![], false),
             },
             "turn/completed" => {
@@ -973,9 +1024,34 @@ impl CodexSession {
                                 }
                                 continue;
                             }
+                            let declared = method.and_then(|m| streamed.phase(m, &v["params"]));
                             let mut ev = AgentEvent::parse_line(&line);
-                            if let (true, AgentEvent::Text { delta }) = (starts, &mut ev) {
-                                delta.insert_str(0, "\n\n");
+                            if let AgentEvent::Text { delta, phase } = &mut ev {
+                                // A change of declared phase already separates two items. Otherwise close
+                                // the last item explicitly before the next item's unclassified words arrive.
+                                if starts {
+                                    if !streamed.marked
+                                        && TextPhase::continues(
+                                            streamed.last_phase,
+                                            phase.or(declared),
+                                        )
+                                        && tx
+                                            .send(AgentEvent::Text {
+                                                delta: String::new(),
+                                                phase: Some(TextPhase::End),
+                                            })
+                                            .await
+                                            .is_err()
+                                    {
+                                        return;
+                                    }
+                                    delta.insert_str(0, "\n\n");
+                                }
+                                *phase = phase.or(declared);
+                                if !delta.is_empty() {
+                                    streamed.last_phase = *phase;
+                                    streamed.marked = false;
+                                }
                             }
                             if !matches!(ev, AgentEvent::Raw { .. }) && tx.send(ev).await.is_err() {
                                 return;

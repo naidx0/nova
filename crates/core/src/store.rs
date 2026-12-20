@@ -3,6 +3,7 @@
 use crate::artifacts::{Artifact, ArtifactMeta};
 use crate::event::AgentEvent;
 use crate::group::{self, AgentOrigin, Attribution, ChatMember, MemberKind};
+use crate::memlayers::ThreadOwner;
 pub use crate::threadstatus::{status_move, ThreadStatus};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -242,6 +243,123 @@ CREATE TABLE IF NOT EXISTS bot_outward(proposal_id INTEGER PRIMARY KEY, plan TEX
 "#;
 
 const THREAD_COLS: &str = "id,title,agent,status,parent_id,updated_at,kind,project,topic,archived,pinned,(SELECT substr(m.body,1,200) FROM messages m WHERE m.thread_id=threads.id AND m.role='agent' AND m.kind='text' ORDER BY m.id DESC LIMIT 1),worktree,CASE WHEN worktree<>'' THEN (SELECT p.bot||char(31)||p.id FROM bot_actions a JOIN bot_proposals p ON p.id=a.proposal_id WHERE a.thread_id=threads.id) END";
+pub(crate) fn pending_linked_child(c: &Connection, id: i64) -> rusqlite::Result<bool> {
+    c.prepare_cached(
+        "SELECT 1 FROM sync_threads_dirty d JOIN threads t ON t.id=d.id
+         WHERE d.id=?1 AND t.parent_id IS NOT NULL AND t.imported IS NULL
+         AND NOT EXISTS (SELECT 1 FROM sync_thread_owner WHERE id=d.id)",
+    )?
+    .exists([id])
+}
+
+pub(crate) fn linked_conversations(c: &Connection) -> rusqlite::Result<Vec<i64>> {
+    // Keep a copy's edits across replays of the same operation, even after its dirty flag goes.
+    c.execute(
+        "UPDATE sync_thread_owner SET local_base_hash=(
+           SELECT hash FROM mem_ops WHERE kind='thread' AND uid=(
+             SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(sync_thread_owner.id AS TEXT)
+           ) ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1
+         ) WHERE id IN (SELECT id FROM sync_threads_dirty)",
+        [],
+    )?;
+    // Imported history and copies owned elsewhere are never ours to publish.
+    c.execute(
+        "DELETE FROM sync_threads_dirty WHERE EXISTS (SELECT 1 FROM sync_thread_owner o WHERE o.id=sync_threads_dirty.id)
+         OR EXISTS (SELECT 1 FROM threads t WHERE t.id=sync_threads_dirty.id AND t.imported IS NOT NULL)",
+        [],
+    )?;
+    c.prepare_cached(
+        "SELECT d.id FROM sync_threads_dirty d WHERE EXISTS
+         (SELECT 1 FROM messages m WHERE m.thread_id=d.id AND m.uid IS NOT NULL AND m.uid!='')
+         ORDER BY d.id",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
+/// Set once this computer's synced chats were marked to be offered again ([`project_keys_on_open`]).
+const PROJECT_KEYS_RESENT: &str = "sync.thread_project_keys";
+
+/// The chats this computer owns that already synced: not imported, no copy of another computer's chat, no Pilot's DM
+/// (every computer's own, and never with a project), and a `thread` op in the log.
+const OWNED_SYNCED: &str = "SELECT t.id FROM threads t
+  JOIN sync_uids u ON u.kind='thread' AND u.local=CAST(t.id AS TEXT)
+  WHERE t.imported IS NULL
+    AND NOT EXISTS(SELECT 1 FROM sync_thread_owner o WHERE o.id=t.id)
+    AND NOT EXISTS(SELECT 1 FROM app_kv k WHERE k.key='dm.thread.'||t.id)
+    AND EXISTS(SELECT 1 FROM mem_ops m WHERE m.uid=u.uid AND m.kind='thread')";
+
+/// Once per computer, as its store opens: an older build sent a chat's project as memory's key for its folder, or none
+/// when the folder came after the chat's first sync, and nothing sent it again until another edit. Each chat this
+/// computer owns that already synced is marked, its project to be worked out afresh; one whose project is unchanged logs
+/// nothing. Read first, so an up-to-date store opens without the write lock. The marks and the flag share one
+/// savepoint: a stop between them leaves neither, and the next open does it all.
+fn project_keys_on_open(c: &Connection) -> Result<()> {
+    if c.prepare("SELECT 1 FROM app_kv WHERE key=?1")?
+        .exists([PROJECT_KEYS_RESENT])?
+    {
+        return Ok(());
+    }
+    let open = Savepoint::new(c, "project_keys_on_open")?;
+    c.execute(
+        &format!("DELETE FROM sync_thread_project WHERE id IN ({OWNED_SYNCED})"),
+        [],
+    )?;
+    c.execute(
+        &format!("INSERT OR IGNORE INTO sync_threads_dirty(id) {OWNED_SYNCED}"),
+        [],
+    )?;
+    c.execute(
+        "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,'1')",
+        [PROJECT_KEYS_RESENT],
+    )?;
+    open.release()
+}
+
+/// Never close a cycle, even when two linked computers sent contradictory parent links.
+pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::Result<bool> {
+    c.prepare_cached(
+        "WITH RECURSIVE ancestry(id) AS (
+            SELECT ?2 UNION SELECT t.parent_id FROM threads t JOIN ancestry a ON t.id=a.id
+            WHERE t.parent_id IS NOT NULL
+         )
+         SELECT 1 FROM ancestry WHERE id=?1",
+    )?
+    .exists([child, parent])
+}
+
+// A missing row must never mean local when the sidebar predates an unlink or deletion.
+const THREAD_ROUTES: &str = "SELECT t.id, o.device, o.project, o.key, o.guess IS NULL,
+    CASE WHEN o.id IS NULL THEN r.room_uid ELSE
+      (SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(t.id AS TEXT)) END
+    FROM threads t LEFT JOIN sync_thread_owner o ON o.id=t.id
+    LEFT JOIN rooms r ON r.thread_id=t.id WHERE o.dropped IS NULL";
+
+pub struct ThreadRoute {
+    pub owner: Option<ThreadOwner>,
+    /// Local room UUID or, on a copy, its portable thread UID.
+    pub preview_uid: Option<String>,
+}
+
+fn thread_route_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, ThreadRoute)> {
+    let owner = match r.get(1)? {
+        Some(device) => Some(ThreadOwner {
+            device,
+            project: r.get(2)?,
+            key: r.get(3)?,
+            confirmed: r.get(4)?,
+        }),
+        None => None,
+    };
+    Ok((
+        r.get(0)?,
+        ThreadRoute {
+            owner,
+            preview_uid: r.get(5)?,
+        },
+    ))
+}
+
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
     Ok(Thread {
         id: r.get(0)?,
@@ -594,6 +712,56 @@ pub fn placed_run_key(thread: i64) -> String {
     format!("placed_run:{thread}")
 }
 
+/// The linked computer thread `thread` runs on (Run here, New on another computer): its key; empty is this computer.
+pub fn run_on_key(thread: i64) -> String {
+    format!("run_on:{thread}")
+}
+
+/// The folder thread `thread` was started in on a linked computer: that computer's key and the path there,
+/// tab-separated. A path on that computer: this computer never reads it.
+pub fn run_on_folder_key(thread: i64) -> String {
+    format!("run_on_folder:{thread}")
+}
+
+/// The repository that folder is a checkout of, as that computer reported it (`git:host/owner/repo`).
+pub fn run_on_repo_key(thread: i64) -> String {
+    format!("run_on_repo:{thread}")
+}
+
+/// Where a thread started on a linked computer works there ([`run_on_folder_key`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunOnProject {
+    /// That computer's key.
+    pub device: String,
+    /// The folder there.
+    pub folder: String,
+    /// Its project key: the repository that computer reported, else the folder's path hash. Never read from this
+    /// computer's disk.
+    pub project: String,
+}
+
+pub(crate) fn run_on_project_in(c: &Connection, thread: i64) -> Result<Option<RunOnProject>> {
+    let kv = |key: String| -> Result<Option<String>> {
+        c.prepare_cached("SELECT value FROM app_kv WHERE key=?1")?
+            .query_row([key], |r| r.get(0))
+            .optional()
+    };
+    let Some((device, folder)) = kv(run_on_folder_key(thread))?.and_then(|v| {
+        v.split_once('\t')
+            .map(|(k, f)| (k.to_string(), f.to_string()))
+    }) else {
+        return Ok(None);
+    };
+    let project = (kv(run_on_repo_key(thread))?)
+        .filter(|r| r.starts_with("git:"))
+        .unwrap_or_else(|| crate::memlayers::path_key(&folder));
+    Ok(Some(RunOnProject {
+        device,
+        folder,
+        project,
+    }))
+}
+
 /// A project folder as one comparable key: `\\?\` dropped, back slashes as forward slashes, no trailing slash, and on
 /// Windows lower case (ASCII, as SQLite's `lower`). A turn's folder is resolved with `canonicalize` (on Windows
 /// `\\?\C:\...`) while its thread, and the notes written in it, keep the folder as it was picked (`C:\...`): both are one
@@ -801,6 +969,8 @@ CREATE TABLE IF NOT EXISTS threads(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'idle',
   parent_id INTEGER REFERENCES threads(id), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_parent ON threads(parent_id);
+CREATE TABLE IF NOT EXISTS sync_waiting_parent(child INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, parent TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sync_waiting_parent_uid ON sync_waiting_parent(parent);
 -- A receipt survives manual discard. Undo checks the vendor key too, since thread ids can be reused.
 CREATE TABLE IF NOT EXISTS import_receipts(
   key TEXT PRIMARY KEY, batch TEXT NOT NULL, file_key TEXT NOT NULL, thread INTEGER NOT NULL,
@@ -1188,7 +1358,8 @@ const HISTORY_COLS: &str =
 /// 58: a routine with no access only looks. One stored before `access` existed ran with its Pilot's own access; it now
 ///    only looks too (`access: "read"`), and its row says so (`notice`) until the person saves it. A routine run records
 ///    the version of what it does (`routine_runs.rev`, `teammates::routine_rev`).
-pub(crate) const SCHEMA_VERSION: i64 = 58;
+/// 59: a queued prompt's id cannot be reused while a window still holds it or a steer is retrying.
+pub(crate) const SCHEMA_VERSION: i64 = 59;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -1258,10 +1429,16 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     if rows.len() < 2 {
         return Ok(());
     }
-    let mut delta = String::new();
+    // A reply's pieces never declare two phases ([`crate::memlayers::oplog::continues`]): the one they declare is its own.
+    let (mut delta, mut phase) = (String::new(), None);
+    let mut marked = false;
     for (_, body, _) in rows {
         match crate::json_from_str(body) {
-            Ok(AgentEvent::Text { delta: d }) => delta.push_str(&d),
+            Ok(AgentEvent::Text { delta: d, phase: p }) => {
+                marked = d.is_empty() && p.is_some();
+                delta.push_str(&d);
+                phase = phase.or(p.filter(|p| *p != crate::TextPhase::End));
+            }
             _ => return Ok(()),
         }
     }
@@ -1277,8 +1454,16 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     if indexed >= first {
         crate::search::refold(c, thread_id, (first, last), indexed)?;
     }
-    let body = crate::json_to_string(&AgentEvent::Text { delta })
+    let mut body = crate::json_to_string(&AgentEvent::Text { delta, phase })
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    // A mark followed immediately by another text item must survive the fold, even
+    // when one item never declares a phase. A step already separates the replies.
+    if marked && c.query_row(
+        "SELECT kind='text' AND role='agent' FROM messages WHERE thread_id=?1 AND id>?2 ORDER BY id LIMIT 1",
+        params![thread_id, last], |r| r.get::<_, bool>(0),
+    ).optional()?.unwrap_or(false) {
+        body = c.query_row("SELECT json_set(?1,'$.reply_end',json('true'))", [body], |r| r.get(0))?;
+    }
     c.execute(
         "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
         params![last, body, started],
@@ -1570,6 +1755,15 @@ fn init(conn: &Connection) -> Result<()> {
     }
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_thread_project(
+           id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, project TEXT NOT NULL);
+         CREATE TRIGGER IF NOT EXISTS threads_sync_project AFTER UPDATE OF project ON threads
+         BEGIN
+           DELETE FROM sync_thread_project WHERE id=NEW.id;
+           INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id);
+         END;",
+    )?;
     conn.execute_batch(crate::rooms::TRIGGERS_V55)?;
     // Side tables shipped after version 55 was stamped. Read first: an up-to-date store must not take the
     // write lock. A missing table, trigger, or summary is created here.
@@ -1580,6 +1774,8 @@ fn init(conn: &Connection) -> Result<()> {
     // A copy's owner keeps its machine key (`ThreadOwner::key`) and whether it is only a guess from a message's writer:
     // columns older stores gain on open, and an older store's owners are read off the log once.
     crate::memlayers::oplog::owners_on_open(conn)?;
+    // Once: a chat an older build synced keeps the project it sent until offered again.
+    project_keys_on_open(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS native_gate_queue(
            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2386,6 +2582,19 @@ ALTER TABLE memory_v12 RENAME TO memory;"
                 [crate::teammates::ACCESS_NOTICE],
             )?;
         }
+        if v < 59 {
+            // Keep existing ids: pending origins, permission modes and open windows refer to them.
+            conn.execute_batch(
+                "ALTER TABLE turn_queue RENAME TO turn_queue_old;
+                 CREATE TABLE turn_queue(
+                   id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+                   text TEXT NOT NULL, position INTEGER NOT NULL, created_at INTEGER NOT NULL, who TEXT);
+                 INSERT INTO turn_queue(id,thread_id,text,position,created_at,who)
+                   SELECT id,thread_id,text,position,created_at,who FROM turn_queue_old;
+                 DROP TABLE turn_queue_old;
+                 CREATE INDEX turn_queue_thread ON turn_queue(thread_id, position);",
+            )?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
     };
@@ -3001,6 +3210,7 @@ impl Store {
             None,
             &AgentEvent::Text {
                 delta: text.to_string(),
+                phase: None,
             },
         );
     }
@@ -3177,6 +3387,37 @@ impl Store {
         let id = self.insert_thread(title, agent, parent_id, kind, project, "idle")?;
         tx.release()?;
         Ok(id)
+    }
+
+    /// A new thread that runs on the linked computer `device`, in `folder` there when one was picked, a checkout of
+    /// `repo` (`git:host/owner/repo`) as that computer reported it. The thread and where it runs are one transaction:
+    /// nothing is made when any part fails, and its first `thread` op already names that repository.
+    pub fn create_thread_on(
+        &self,
+        title: &str,
+        agent: &str,
+        kind: &str,
+        folder: Option<&str>,
+        device: &str,
+        repo: Option<&str>,
+    ) -> Result<i64> {
+        kind_ok(kind)?;
+        let tx = Savepoint::new(&self.conn, "new_thread_on")?;
+        let id = self.insert_thread(title, agent, None, kind, folder, "idle")?;
+        self.set_kv(&run_on_key(id), device)?;
+        if let Some(folder) = folder {
+            self.set_kv(&run_on_folder_key(id), &format!("{device}\t{folder}"))?;
+            if let Some(repo) = repo {
+                self.set_kv(&run_on_repo_key(id), repo)?;
+            }
+        }
+        tx.release()?;
+        Ok(id)
+    }
+
+    /// Where thread `id` works on the linked computer it was started on, if it was ([`RunOnProject`]).
+    pub fn run_on_project(&self, id: i64) -> Result<Option<RunOnProject>> {
+        run_on_project_in(&self.conn, id)
     }
 
     /// Inside the caller's transaction, give a new local thread its room's identity before it can sync.
@@ -3558,8 +3799,16 @@ impl Store {
         }
         for (g, _) in gone.iter().rev() {
             tx.execute("DELETE FROM drafts WHERE route=?1", [format!("t{g}")])?;
+            tx.execute(
+                "DELETE FROM app_kv WHERE key IN (SELECT 'thread.app_url.' || room_uid FROM rooms WHERE thread_id=?1)",
+                [g],
+            )?;
             for key in [
+                format!("thread.app_url.{g}"),
                 placed_run_key(*g),
+                run_on_key(*g),
+                run_on_folder_key(*g),
+                run_on_repo_key(*g),
                 crate::teammates::dm_thread_key(*g),
                 crate::resume::key(*g),
                 context_key(*g),
@@ -3580,7 +3829,7 @@ impl Store {
             ] {
                 tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
             }
-            // Its queued turns' modes, kept by queue id: the rows go with the thread, their ids are given out again.
+            // Its queued turns' modes, kept by queue id: the rows go with the thread.
             let queued: Vec<i64> = tx
                 .prepare_cached("SELECT id FROM turn_queue WHERE thread_id=?1")?
                 .query_map([g], |r| r.get(0))?
@@ -4084,9 +4333,29 @@ impl Store {
         }
         Ok(out)
     }
+    /// Current mesh routes. Only a present row without an owner can be local.
+    pub fn thread_routes(&self) -> Result<std::collections::HashMap<i64, ThreadRoute>> {
+        let mut st = self.conn.prepare_cached(THREAD_ROUTES)?;
+        let rows = st.query_map([], thread_route_row)?;
+        rows.collect()
+    }
+
+    /// Recheck a preview against the same live rows as the mesh, including on cached listeners.
+    pub fn preview_route(&self, id: i64) -> Result<Option<ThreadRoute>> {
+        self.conn
+            .prepare_cached(&format!("{THREAD_ROUTES} AND t.id=?1"))?
+            .query_row([id], thread_route_row)
+            .optional()
+            .map(|route| route.map(|(_, row)| row))
+    }
+
     pub fn threads(&self) -> Result<Vec<Thread>> {
+        // A linked child waiting for its parent has no local parent_id yet. Keep its history
+        // available by id without listing it as a lead.
         let mut s = self.conn.prepare_cached(&format!(
-            "SELECT {THREAD_COLS} FROM threads WHERE {} AND {} ORDER BY updated_at DESC, id DESC",
+            "SELECT {THREAD_COLS} FROM threads WHERE {} AND {}
+             AND NOT EXISTS (SELECT 1 FROM sync_waiting_parent WHERE child=threads.id)
+             ORDER BY updated_at DESC, id DESC",
             crate::memlayers::oplog::not_dropped("threads.id"),
             crate::memlayers::oplog::not_dropped("threads.parent_id"),
         ))?;
@@ -4184,6 +4453,15 @@ impl Store {
             batch.write(self, thread_id)?;
         }
         Ok(())
+    }
+
+    /// The id of thread `thread_id`'s newest row, whoever wrote it (a batch still held is not written yet).
+    pub fn newest_message_id(&self, thread_id: i64) -> Result<Option<i64>> {
+        self.conn.query_row(
+            "SELECT MAX(id) FROM messages WHERE thread_id=?1",
+            [thread_id],
+            |r| r.get(0),
+        )
     }
 
     pub fn add_message(&self, thread_id: i64, role: &str, kind: &str, body: &str) -> Result<i64> {
@@ -4530,6 +4808,7 @@ impl Store {
             for delta in deltas {
                 let body = crate::json_to_string(&AgentEvent::Text {
                     delta: delta.clone(),
+                    phase: None,
                 })
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 insert.execute(params![thread_id, body, t])?;
@@ -4590,6 +4869,7 @@ impl Store {
             for delta in deltas {
                 let body = crate::json_to_string(&AgentEvent::Text {
                     delta: delta.clone(),
+                    phase: None,
                 })
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 insert.execute(params![thread_id, body, at])?;
@@ -7208,7 +7488,10 @@ mod tests {
         let t = w.create_thread("a", "claude", None).unwrap();
         let r = Store::open_read_only(&db).unwrap();
         assert_eq!(r.runlog_root(), w.runlog_root());
-        let said = AgentEvent::Text { delta: "hi".into() };
+        let said = AgentEvent::Text {
+            delta: "hi".into(),
+            phase: None,
+        };
         let _ = r.record_event(t, "claude", "d0", &said);
         let _ = r.prepare_continue(t, "codex", "other");
         let log = crate::runlog::RunLog::at(w.runlog_root().unwrap());
@@ -7619,6 +7902,7 @@ mod tests {
         };
         let answer = AgentEvent::Text {
             delta: "Ready.".into(),
+            phase: None,
         };
         s.record_run_event_id("run-a", t, "claude", "d0", &thought)
             .unwrap();
@@ -7676,7 +7960,10 @@ mod tests {
         let s = Store::memory_db().unwrap();
         let deltas: Vec<String> = (0..200).map(|i| format!("d{i} ")).collect();
         let whole = deltas.concat();
-        let text = |d: &String| AgentEvent::Text { delta: d.clone() };
+        let text = |d: &String| AgentEvent::Text {
+            delta: d.clone(),
+            phase: None,
+        };
         let ran = s.create_thread("run", "claude", None).unwrap();
         for d in &deltas[..100] {
             s.record_run_event_id("r", ran, "claude", "d0", &text(d))
@@ -7700,6 +7987,153 @@ mod tests {
         assert_eq!(reply_rows(&s, bare), (1, whole));
     }
 
+    /// A reply's declared phase (Codex's `agentMessage.phase`, Claude's from its response's shape) is stored with its
+    /// words, so a reloaded or synced thread tells narration from the answer as the live run did. The fold keeps it; a
+    /// piece with no words declares the reply it ends (Claude learns it after the words); a piece that declares another
+    /// phase than the reply before it starts a reply of its own even with nothing between (Codex's commentary message,
+    /// then its answer); and each reply travels to the person's other computers as one message, phase and all.
+    #[test]
+    fn a_declared_phase_is_kept_by_the_fold_and_a_new_phase_starts_a_reply() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        let record = |json: &str| {
+            let ev = crate::json_from_str::<AgentEvent>(json).unwrap();
+            s.record_run_event_id("r", t, "codex", "d0", &ev).unwrap();
+        };
+        record(r#"{"type":"text","delta":"Let me check "}"#);
+        record(r#"{"type":"text","delta":"the folder."}"#);
+        record(r#"{"type":"text","delta":"","phase":"commentary"}"#);
+        record(
+            r#"{"type":"step","kind":"term","label":"Ran","target":"ls","status":"done","id":"c1"}"#,
+        );
+        record(r#"{"type":"text","delta":"Checking ","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"once more.","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"\n\nAll ","phase":"final_answer"}"#);
+        record(r#"{"type":"text","delta":"done.","phase":"final_answer"}"#);
+        record(r#"{"type":"done","summary":""}"#);
+        let texts: Vec<serde_json::Value> = s
+            .messages(t, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "text")
+            .map(|m| serde_json::from_str(&m.body).unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                serde_json::json!({"type": "text", "delta": "Let me check the folder.", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "Checking once more.", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "\n\nAll done.", "phase": "final_answer"}),
+            ]
+        );
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.body)
+            .collect();
+        assert_eq!(travelled.len(), 3, "one message per reply: {travelled:?}");
+        for (body, phase) in travelled
+            .iter()
+            .zip(["commentary", "commentary", "final_answer"])
+        {
+            assert!(
+                body.contains(&format!("\\\"phase\\\":\\\"{phase}\\\"")),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn adjacent_completion_marks_keep_two_replies_and_two_sync_messages() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        for (delta, phase) in [
+            ("Looking.", None),
+            ("", Some("commentary")),
+            ("It is ", None),
+            ("fixed.", None),
+            ("", Some("final_answer")),
+        ] {
+            let e = serde_json::json!({"type":"text", "delta":delta, "phase":phase});
+            s.record_run_event_id("r", t, "codex", "d0", &serde_json::from_value(e).unwrap())
+                .unwrap();
+        }
+        s.record_run_event_id(
+            "r",
+            t,
+            "codex",
+            "d0",
+            &AgentEvent::Done {
+                summary: String::new(),
+            },
+        )
+        .unwrap();
+        let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
+        let sent: Vec<_> = ops
+            .iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"kind\":\"text\""))
+            .collect();
+        assert_eq!(sent.len(), 2);
+        for (op, (words, phase)) in sent
+            .iter()
+            .zip([("Looking.", "commentary"), ("It is fixed.", "final_answer")])
+        {
+            assert!(
+                op.body.contains(words) && op.body.contains(phase),
+                "{}",
+                op.body
+            );
+        }
+        assert_eq!(s.last_answer(t).unwrap().as_deref(), Some("It is fixed."));
+    }
+
+    /// A reply's phase is the one its pieces declared, so words declaring another phase start a reply of their own even
+    /// when undeclared words sit between them: commentary, undeclared words, then the answer are two replies, and the
+    /// answer keeps its phase in the store and on the person's other computers.
+    #[test]
+    fn undeclared_words_never_join_two_declared_phases_into_one_reply() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        let record = |json: &str| {
+            let ev = crate::json_from_str::<AgentEvent>(json).unwrap();
+            s.record_run_event_id("r", t, "codex", "d0", &ev).unwrap();
+        };
+        record(r#"{"type":"text","delta":"A","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"B"}"#);
+        record(r#"{"type":"text","delta":"C","phase":"final_answer"}"#);
+        record(r#"{"type":"done","summary":""}"#);
+        let texts: Vec<serde_json::Value> = s
+            .messages(t, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "text")
+            .map(|m| serde_json::from_str(&m.body).unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                serde_json::json!({"type": "text", "delta": "AB", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "C", "phase": "final_answer"}),
+            ]
+        );
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.body)
+            .collect();
+        assert_eq!(travelled.len(), 2, "one message per reply: {travelled:?}");
+        assert!(
+            travelled[1].contains("\\\"phase\\\":\\\"final_answer\\\""),
+            "{travelled:?}"
+        );
+    }
+
     /// A reply's uid is bound when its first row is written, so its live events can carry it while it streams. It is the
     /// uid of the one row the reply is folded into and of the `msg` operation that row travels as; the next reply gets
     /// its own.
@@ -7713,6 +8147,7 @@ mod tests {
         assert_eq!(s.reply_uid(t).unwrap(), None, "no reply yet");
         let text = AgentEvent::Text {
             delta: "Hello ".into(),
+            phase: None,
         };
         s.record_run_event_id("r", t, "claude", "d0", &text)
             .unwrap();
@@ -7806,7 +8241,7 @@ mod tests {
             .filter_map(|o| {
                 let m: serde_json::Value = serde_json::from_str(&o.body).unwrap();
                 match crate::json_from_str(m["body"].as_str()?).ok()? {
-                    AgentEvent::Text { delta } => Some((o.uid, delta)),
+                    AgentEvent::Text { delta, .. } => Some((o.uid, delta)),
                     _ => None,
                 }
             })
@@ -7838,7 +8273,10 @@ mod tests {
     }
 
     fn says(d: &str) -> AgentEvent {
-        AgentEvent::Text { delta: d.into() }
+        AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        }
     }
 
     /// A run and a Pilot answering in a group (its rows have an author and no run) stream into one thread at once, their
@@ -8349,11 +8787,21 @@ mod tests {
                 "what a reply is",
                 concat!("SELECT ", crate::memlayers::oplog::continues!("?1")).to_string(),
             ),
-            ("the binding trigger", trigger_when(&s, "messages_uid_bind")),
+            (
+                "the binding trigger",
+                trigger_when(&s, "messages_reply_start"),
+            ),
             ("reply_uid_of", REPLY_UID_OF.to_string()),
         ] {
             let p = plan(&s, &sql);
-            assert_eq!(p.matches(by_id).count(), 2, "{what}:\n{p}");
+            // Changed contract: a reply's phase is looked up past its undeclared pieces, which finds their runs too, so
+            // the count of lookups is no longer two. What this guards is unchanged: each one goes through the index.
+            let runs = p
+                .lines()
+                .filter(|l| l.starts_with("SEARCH r ") || l.starts_with("SCAN r"))
+                .count();
+            assert!(runs >= 2, "{what}:\n{p}");
+            assert_eq!(p.matches(by_id).count(), runs, "{what}:\n{p}");
             assert!(!p.lines().any(|l| l == "SCAN r"), "{what}:\n{p}");
         }
         let p = plan(&s, WAITING_REPLIES);
@@ -8670,7 +9118,7 @@ mod tests {
         for i in 0..200 {
             let delta = format!("d{i} ");
             whole.push_str(&delta);
-            let body = crate::json_to_string(&AgentEvent::Text { delta }).unwrap();
+            let body = crate::json_to_string(&AgentEvent::Text { delta, phase: None }).unwrap();
             s.add_message(t, "agent", "text", &body).unwrap();
         }
         // Changed contract (one reply rule): rows this build writes start a reply at their first row, and the sweep folds
@@ -8953,7 +9401,10 @@ mod tests {
                 thread,
                 "claude",
                 "d0",
-                &AgentEvent::Text { delta: "B".into() },
+                &AgentEvent::Text {
+                    delta: "B".into(),
+                    phase: None,
+                },
             )
             .unwrap()
             .unwrap();
@@ -9346,10 +9797,8 @@ mod tests {
             );
         }
         let fresh = s.queue_add_as(kept, "next", None).unwrap();
-        assert!(
-            own.contains(&fresh.id),
-            "a freed queue id is given out again"
-        );
+        // Schema 59 retires even ids freed by a cascading thread deletion.
+        assert!(own.iter().all(|id| *id < fresh.id));
         assert_eq!(s.queue_take_next(kept).unwrap().unwrap().id, theirs.id);
         assert_eq!(
             s.take_next_mode(kept),
@@ -9385,8 +9834,7 @@ mod tests {
     }
 
     /// A queued turn sent for a run keeps that run's origin with its own row, so two wakes queued on one thread each
-    /// take their own (one slot per thread let one lead's wake run with another's seat); a person's message given a
-    /// removed row's id keeps none of it, nor its mode; a record that does not read back is held to the floor.
+    /// take their own. A person's message never inherits an old origin or mode, and a corrupt record fails closed.
     #[test]
     fn a_queued_turns_origin_goes_with_its_own_row_and_never_to_a_reused_id() {
         use crate::approval::{Mode, Origin};
@@ -9427,8 +9875,20 @@ mod tests {
             )
             .unwrap();
         assert!(s.queue_remove(gone.id).unwrap());
+        // Schema 59 retires the id. Plant pre-upgrade metadata at the next id to keep testing its cleanup.
+        let next = gone.id + 1;
+        s.set_kv(
+            &crate::turnqueue::queue_origin_key(next),
+            &serde_json::to_string(&friend).unwrap(),
+        )
+        .unwrap();
+        s.set_kv(
+            &crate::turnqueue::queue_mode_key(next),
+            &serde_json::to_string(&Mode::Skip).unwrap(),
+        )
+        .unwrap();
         let mine = s.queue_add_as(t, "mine", None).unwrap();
-        assert_eq!(mine.id, gone.id, "the removed row's id is given out again");
+        assert_eq!(mine.id, next);
         let (_, o) = s.queue_take_next_with_origin(t).unwrap().unwrap();
         assert_eq!(o, None, "the person's message is nobody else's");
         assert_eq!(s.take_next_mode(t), None, "nor in another's mode");
@@ -9804,7 +10264,10 @@ mod tests {
                 thread,
                 "claude",
                 "d0",
-                &AgentEvent::Text { delta: "A".into() },
+                &AgentEvent::Text {
+                    delta: "A".into(),
+                    phase: None,
+                },
             )
             .unwrap();
         }
@@ -9837,7 +10300,10 @@ mod tests {
             thread,
             "claude",
             "d0",
-            &AgentEvent::Text { delta: "A".into() },
+            &AgentEvent::Text {
+                delta: "A".into(),
+                phase: None,
+            },
         )
         .unwrap();
         assert!(s
@@ -10016,6 +10482,7 @@ mod tests {
             "d0",
             &AgentEvent::Text {
                 delta: "partial".into(),
+                phase: None,
             },
         )
         .unwrap();
@@ -10571,6 +11038,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn upgrading_the_queue_keeps_pending_ids_and_never_recycles_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.db");
+        let s = Store::open(&path).unwrap();
+        let t = s.create_thread("Draft", "claude", None).unwrap();
+        s.conn
+            .execute_batch(
+                "DROP TABLE turn_queue;
+                 CREATE TABLE turn_queue(
+                   id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+                   text TEXT NOT NULL, position INTEGER NOT NULL, created_at INTEGER NOT NULL, who TEXT);
+                 CREATE INDEX turn_queue_thread ON turn_queue(thread_id, position);
+                 PRAGMA user_version=58;",
+            )
+            .unwrap();
+        let first = s.queue_add(t, "Earlier").unwrap();
+        let last = s.queue_add_as(t, "Again", Some("PR watch")).unwrap();
+        let before = s.queue_reorder(t, &[last.id, first.id]).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.queue_list(t).unwrap(), before);
+        assert!(s.queue_remove(last.id).unwrap());
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let repeat = s.queue_add_as(t, "Again", Some("PR watch")).unwrap();
+        assert!(repeat.id > last.id);
+        assert_eq!(s.queue_list(t).unwrap()[0].id, first.id);
+    }
+
     const CHAT_TABLES: [&str; 4] = ["thread_seen", "goals", "turn_queue", "turn_next"];
 
     fn tables(s: &Store) -> Vec<String> {
@@ -11040,6 +11537,7 @@ mod tests {
             reasoning_tokens: 0,
             context_tokens: used,
             context_window: window,
+            calls: Default::default(),
             cost_micro_usd: None,
         };
         assert_eq!(s.thread_context(t), None, "control: no usage yet");

@@ -175,9 +175,20 @@ pub fn named_in(words: &str) -> Vec<(&'static str, &'static str)> {
 /// callers run it off the UI thread) and the servers Codex's own `config.toml` sets up. Each service's agents come
 /// in [`fallback_order`], which is also the order a run falls back through them.
 pub(crate) async fn through(live: &crate::live::Live) -> Vec<(&'static str, &'static str)> {
-    let list = crate::subscription::claude_list(live)
-        .await
-        .unwrap_or_default();
+    connections(live, live.require_provider("claude").is_ok()).await
+}
+
+async fn connections(
+    live: &crate::live::Live,
+    probe_claude: bool,
+) -> Vec<(&'static str, &'static str)> {
+    let list = if probe_claude {
+        crate::subscription::claude_list(live)
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     let found = [
         ("claude", claude_services(&list)),
         ("codex", codex_services(&codex_servers(live))),
@@ -324,7 +335,8 @@ impl crate::Api {
     /// ([`through`]; seconds: callers run it off the UI thread).
     pub async fn tools_through(&self) -> Vec<(&'static str, &'static str)> {
         match self.live.get() {
-            Some(live) => through(live).await,
+            // An explicit Settings scan can still discover a provider before Add.
+            Some(live) => connections(live, true).await,
             None => Vec::new(),
         }
     }

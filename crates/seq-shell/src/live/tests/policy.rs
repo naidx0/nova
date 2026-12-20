@@ -508,7 +508,7 @@ async fn a_turn_that_edits_without_a_check_settles_not_verified_with_the_reason(
     .await;
     assert_eq!(t.outcome, fo::Outcome::Finished, "{}", t.text);
     let notice = live
-        .settle_turn(thread, &t.run_id, None, &t.outcome, &t.text)
+        .settle_turn(thread, &t.run_id, None, &t.outcome, &t.text, None)
         .await;
     let c = notice.summary.completion.clone().expect("the run's record");
     assert!(!c.verified, "{c:?}");
@@ -531,7 +531,7 @@ async fn a_turn_that_edits_without_a_check_settles_not_verified_with_the_reason(
     let checked = format!("fix it again\n{edit}\nTOOL Bash {{\"command\": \"cargo test\"}}");
     let t = chat_turn(live, thread, "claude", &claude, &checked, vec![]).await;
     let notice = live
-        .settle_turn(thread, &t.run_id, None, &t.outcome, &t.text)
+        .settle_turn(thread, &t.run_id, None, &t.outcome, &t.text, None)
         .await;
     let c = notice.summary.completion.expect("the run's record");
     assert!(c.verified && c.reason.is_none(), "{c:?}");

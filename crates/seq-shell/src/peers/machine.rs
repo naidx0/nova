@@ -205,6 +205,14 @@ pub struct RunRequest {
     pub hosted: bool,
 }
 
+impl RunRequest {
+    pub(crate) fn continuation(&self) -> Option<&seq_peer::PilotEnvelope> {
+        self.envelope
+            .as_ref()
+            .filter(|e| e.route == seq_peer::PilotRoute::Continue)
+    }
+}
+
 struct Hosted {
     s: HostSession,
     t: Box<dyn Transport>,
@@ -1615,7 +1623,7 @@ impl Machine {
     }
 
     /// The roster of `chat` from whichever session holds it here (a member's before its first snapshot: none).
-    fn chat_roster(&self, chat: &str) -> Option<&seq_peer::roster::Roster> {
+    pub(super) fn chat_roster(&self, chat: &str) -> Option<&seq_peer::roster::Roster> {
         self.hosted
             .get(chat)
             .map(|h| h.s.roster())
@@ -1975,9 +1983,9 @@ impl Machine {
             .map(|(c, h)| (c, &h.meta))
             .chain(self.joined.iter().map(|(c, j)| (c, &j.meta)))
             .filter(|(c, m)| {
-                // A link's chat with no work folder is taken too, and fails at once (538); never held.
-                m.project.as_ref().is_some_and(|p| p.is_dir())
-                    || (self.hosted.contains_key(*c) && self.device_of_chat(c).is_some())
+                // Either end of a device link can receive a signed checkout. queue_runs validates
+                // that placement or refuses a missing folder before starting anything.
+                m.project.as_ref().is_some_and(|p| p.is_dir()) || self.device_of_chat(c).is_some()
             })
             .map(|(c, _)| c.clone())
             .collect()
@@ -2037,9 +2045,13 @@ impl Machine {
                 };
             let run = run_id(&p.message_id, &p.agent);
             let key = format!("{}/{run}", p.chat_id);
+            // A signed continuation only names a thread. The runner resolves it in the owner's store.
+            let continuation = envelope
+                .as_ref()
+                .is_some_and(|e| e.route == seq_peer::PilotRoute::Continue);
             // Started again at launch: where its ask placed it, kept with the run (a verified envelope already fills
             // `folder`, so merge any missing fields from the saved placement without overriding the envelope's folder).
-            if let Some(saved) = self.placed.get(&key) {
+            if let Some(saved) = self.placed.get(&key).filter(|_| !continuation) {
                 if place.thread.is_none() {
                     place.thread.clone_from(&saved.thread);
                 }
@@ -2048,6 +2060,9 @@ impl Machine {
                 }
                 if place.folder.is_none() {
                     place.folder.clone_from(&saved.folder);
+                }
+                if place.repo.is_none() {
+                    place.repo.clone_from(&saved.repo);
                 }
             }
             let asked = place.clone();
@@ -2109,11 +2124,12 @@ impl Machine {
             if let Some(why) = refused {
                 self.stream_refused(&p.chat_id, &run, &p.agent, &why);
             }
-            if self.device_of_chat(&p.chat_id).is_some() {
+            if !continuation && self.device_of_chat(&p.chat_id).is_some() {
                 let why = match placed {
                     Some(Err(why)) => Some(why),
                     _ => self.work_folder_refusal(project.as_deref()),
-                };
+                }
+                .or_else(|| not_the_repository(place.repo.as_deref(), project.as_deref()));
                 if let Some(why) = why {
                     self.dev.no_folder.push((p.chat_id.clone(), run, why));
                     continue;
@@ -2518,6 +2534,17 @@ impl Machine {
         self.send_shown(chat, run, &agent, hosted, shown, now);
         if done {
             self.run_done(chat, run, now);
+        }
+    }
+
+    /// The original project is only known after the store lookup, before any agent event.
+    pub(super) fn protect_reply_folder(&mut self, req: &RunRequest, folder: &Path) {
+        let display = self
+            .chat_meta(&req.chat_id)
+            .map(|m| m.display())
+            .unwrap_or_default();
+        if let Some(a) = self.active.get_mut(&(req.chat_id.clone(), req.run.clone())) {
+            a.stream = Stream::new(Hide::new(Some(folder), &display, self.home.as_deref()));
         }
     }
 
@@ -3089,6 +3116,8 @@ impl Machine {
                 again: false,
                 joins,
             });
+            // Let the maker in now, not at the next pump: its yes can come first, and its dial is the only one.
+            self.sync_links();
             return true;
         }
         false
@@ -4347,7 +4376,7 @@ fn post_refused_outcome(why: &seq_peer::wire::Refusal) -> PeerOutcome {
 /// A run's answer so far: the text members were shown (already scrubbed), up to the size of one message.
 pub(crate) fn add_text(text: &mut String, shown: &[AgentEvent]) {
     for e in shown {
-        if let AgentEvent::Text { delta } = e {
+        if let AgentEvent::Text { delta, .. } = e {
             if text.len() < seq_peer::wire::MAX_TEXT_BYTES {
                 text.push_str(delta);
             }
@@ -5130,4 +5159,14 @@ mod pilot_presence_tests {
         assert_eq!(heard[0].status, seq_peer::RunPresenceStatus::Working);
         assert_eq!(heard[0].step.as_deref(), Some("reading the diff"));
     }
+}
+
+/// Why a prompt whose folder was reported as the repository `repo` (`host/owner/repo`) does not run in `folder` here:
+/// the folder is no longer a checkout of it (a fork or another clone took its place). Read from this computer's own folder.
+fn not_the_repository(repo: Option<&str>, folder: Option<&Path>) -> Option<String> {
+    let (repo, folder) = (repo?, folder?);
+    let here = sequence_core::memlayers::project_key(&folder.to_string_lossy());
+    (sequence_core::memlayers::project_repo(&here) != format!("git:{repo}")).then(|| {
+        format!("The folder on that computer is no longer a checkout of {repo}. Open the repository there again, then start a new thread.")
+    })
 }

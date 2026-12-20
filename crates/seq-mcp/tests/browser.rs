@@ -1220,6 +1220,90 @@ const TOOLS: [&str; 8] = [
     "browser_write",
 ];
 
+#[tokio::test]
+async fn find_tools_describes_only_the_searchable_catalog() {
+    let full = Caps {
+        preview: true,
+        actions: true,
+        research: true,
+        ..browser_caps()
+    };
+    for caps in [
+        Caps {
+            team: true,
+            ..browser_caps()
+        },
+        full,
+        Caps {
+            browser: false,
+            ..full
+        },
+        Caps {
+            preview: false,
+            ..full
+        },
+        Caps {
+            actions: false,
+            ..full
+        },
+        Caps {
+            research: false,
+            ..full
+        },
+        Caps::default(),
+        Caps {
+            read_only: true,
+            ..full
+        },
+        Caps { dm: true, ..full },
+    ] {
+        let (t, _, _) = tool(Decision::Allow);
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let server =
+            HarnessServer::new(Arc::new(WithBrowser(t, caps)), caller(), DEFAULT_MAX_DEPTH);
+        tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+        let c = C.serve(b).await.unwrap();
+        let listed = c.list_all_tools().await.unwrap();
+        let find = listed.iter().find(|t| t.name == "find_tools");
+        let visible = !caps.dm
+            && !caps.read_only
+            && (caps.browser || caps.preview || caps.actions || caps.research);
+        assert_eq!(find.is_some(), visible, "{caps:?}");
+        assert_eq!(
+            listed.iter().any(|t| t.name == "use_tool"),
+            visible,
+            "{caps:?}"
+        );
+        let Some(find) = find else { continue };
+        let description = find.description.as_deref().unwrap();
+        assert!(description.contains("use_tool"), "{description}");
+        // An unmatched query returns every searchable name.
+        let result = c
+            .call_tool(
+                CallToolRequestParams::new("find_tools")
+                    .with_arguments(json!({"query": "qxj vtzz"}).as_object().unwrap().clone()),
+            )
+            .await
+            .unwrap();
+        let names = &result.content[0].as_text().unwrap().text;
+        for (label, name, enabled) in [
+            ("browser", "browser_open", caps.browser),
+            ("preview", "preview_inspect", caps.preview),
+            ("project action", "project_actions", caps.actions),
+            ("research", "parallax_investigate", caps.research),
+            ("Parallax", "parallax_investigate", caps.research),
+            ("Witness", "witness_verify", caps.research),
+        ] {
+            assert_eq!(names.contains(name), enabled, "{name} in {names}");
+            assert_eq!(
+                description.contains(label),
+                enabled,
+                "{label} in {description}"
+            );
+        }
+    }
+}
+
 /// Lane C1: the eight tools defer behind `find_tools`/`use_tool`, so their cards reach an agent only on a search.
 /// What `find_tools` hands back for them stays under the same 2,560 bytes. The control plants a long description
 /// in one card and the same measure must catch it.
@@ -1479,6 +1563,20 @@ async fn use_tool_calls_only_the_deferred_browser_tools() {
     }
     // A name that is not one of the browser's deferred tools is refused before that tool runs.
     let c = serve(browser_caps(), t.clone()).await;
+    for name in [
+        "preview_inspect",
+        "project_actions",
+        "parallax_investigate",
+        "witness_verify",
+    ] {
+        let r = c.call_tool(use_tool(name)).await.unwrap();
+        assert_eq!(r.is_error, Some(true));
+        assert!(r.content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains(&format!("Refused {name}")));
+    }
     let r = c.call_tool(use_tool("memory")).await.unwrap();
     assert_eq!(r.is_error, Some(true));
     let text = r.content[0].as_text().unwrap().text.clone();

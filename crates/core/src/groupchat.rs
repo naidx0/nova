@@ -7,7 +7,7 @@ use crate::goals::{GoalState, GoalStep, Owner, StepState as GoalsStep};
 use crate::group::{AgentOrigin, ChatMember, MemberKind};
 use crate::store::{now, Store};
 use crate::teammates::{profile, Teammate};
-use crate::AgentEvent;
+use crate::{AgentEvent, TextPhase};
 use crate::{AgentRun, AgentSpec};
 use rusqlite::params;
 use serde::Serialize;
@@ -1477,8 +1477,11 @@ pub struct MemberModel {
 impl MemberModel {
     /// The flags the agent's CLI starts with for this model and effort (none for an agent the registry does not know).
     pub fn args(&self, agent: &str) -> Vec<String> {
-        crate::providers::registry()
-            .provider(agent)
+        self.args_in(crate::providers::registry(), agent)
+    }
+
+    pub fn args_in(&self, reg: &crate::providers::Registry, agent: &str) -> Vec<String> {
+        reg.provider(agent)
             .map(|p| p.args(&self.model, self.effort.as_deref()))
             .unwrap_or_default()
     }
@@ -1817,17 +1820,39 @@ pub fn spawn_run(
     agent: &str,
     pilot: Option<&Teammate>,
 ) -> Result<crate::providers::DelegateRun, String> {
-    let m = spawn_model(s, Some(lead), agent, pilot);
+    spawn_run_in(crate::providers::registry(), s, lead, agent, pilot)
+}
+
+/// [`spawn_run`] against `reg`: the app passes the models this computer's CLIs reported.
+pub fn spawn_run_in(
+    reg: &crate::providers::Registry,
+    s: &Store,
+    lead: i64,
+    agent: &str,
+    pilot: Option<&Teammate>,
+) -> Result<crate::providers::DelegateRun, String> {
+    let m = spawn_model_in(reg, s, Some(lead), agent, pilot);
     let (model, effort) = match &m {
         Some(m) => (Some(m.model.as_str()), m.effort.as_deref()),
         None => (None, None),
     };
-    crate::providers::delegate_args(agent, model, effort)
+    crate::providers::delegate_args_in_registry(reg, agent, model, effort, false)
 }
 
 /// [`spawn_run`]'s model: the Pilot's own, then Settings' default for `agent` (`lead`'s workspace, then Main; Main with
 /// no lead), then its first listed. `None`: an agent the registry does not list.
 pub fn spawn_model(
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    pilot: Option<&Teammate>,
+) -> Option<MemberModel> {
+    spawn_model_in(crate::providers::registry(), s, lead, agent, pilot)
+}
+
+/// [`spawn_model`] against `reg`.
+pub fn spawn_model_in(
+    reg: &crate::providers::Registry,
     s: &Store,
     lead: Option<i64>,
     agent: &str,
@@ -1849,7 +1874,7 @@ pub fn spawn_model(
         added: &[],
         shown: true,
     };
-    default_model(&ask, crate::providers::registry()).map(|(_, m)| m)
+    default_model(&ask, reg).map(|(_, m)| m)
 }
 
 /// The model and effort a delegation runs (the `delegate` tool, in the app and in the standalone server; `seqd brief`
@@ -1864,22 +1889,51 @@ pub fn delegate_default(
     effort: Option<&str>,
     readonly: bool,
 ) -> (Option<String>, Option<String>) {
+    delegate_default_in(
+        crate::providers::registry(),
+        s,
+        lead,
+        agent,
+        model,
+        effort,
+        readonly,
+    )
+}
+
+/// [`delegate_default`] against `reg`.
+pub fn delegate_default_in(
+    reg: &crate::providers::Registry,
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    readonly: bool,
+) -> (Option<String>, Option<String>) {
     let named = model.map(str::trim).filter(|m| !m.is_empty());
     let asked = (named.map(str::to_string), effort.map(str::to_string));
     if named.is_some() || readonly {
         return asked;
     }
-    let Some(m) = spawn_model(s, lead, agent, None) else {
+    let Some(m) = spawn_model_in(reg, s, lead, agent, None) else {
         return asked;
     };
     // The model is defaulted, not asked: an asked effort it does not list gives way to its recommended one.
-    let listed = crate::providers::registry()
+    let listed = reg
         .provider(agent)
         .and_then(|p| p.model(&m.model))
         .map(|x| (x.efforts.clone(), x.recommended.clone()));
     // A level as the lead wrote it (" High "); a word that is no level at all stays, for `delegate_args` to refuse.
-    let level = asked.1.as_deref().map(|e| e.trim().to_lowercase());
-    let level = level.filter(|e| crate::providers::registry().effort_labels.contains_key(e));
+    let level = asked.1.as_deref().map(str::trim).and_then(|id| {
+        if listed
+            .as_ref()
+            .is_some_and(|(levels, _)| levels.iter().any(|e| e == id))
+        {
+            return Some(id.to_string());
+        }
+        let lower = id.to_lowercase();
+        reg.effort_labels.contains_key(&lower).then_some(lower)
+    });
     let effort = match (level, asked.1, listed) {
         (Some(e), _, Some((efforts, recommended))) if !efforts.contains(&e) => recommended,
         (Some(e), ..) => Some(e),
@@ -2166,7 +2220,7 @@ pub async fn run_reply_with(
     while let Some(e) = run.events.recv().await {
         on(&e);
         match e {
-            AgentEvent::Text { delta } => said.push_str(&delta),
+            AgentEvent::Text { delta, .. } => said.push_str(&delta),
             AgentEvent::Raw { line } if spec.plain => {
                 said.push_str(&line);
                 said.push('\n');
@@ -2410,30 +2464,61 @@ fn reaches_room(e: &AgentEvent, peer: bool) -> bool {
     }
 }
 
-/// The words a run ends on: what it said after its last step, else its last words before one. In a room these are the
-/// Pilot's report; what it said on the way is its thinking, kept in its own chat.
+/// The words a run ends on: the answer it declared last (`TextPhase`), else what it said after its last step, else its
+/// last words before one. In a room these are the Pilot's report; what it said on the way is its thinking, kept in its
+/// own chat. Words of another declared phase end the words before them as a step does (Codex's narration, then the
+/// answer with nothing between).
 #[derive(Default)]
 struct Words {
     now: String,
+    /// The phase `now` declares: the first its pieces declare.
+    phase: Option<TextPhase>,
     last: String,
+    /// The newest words the run declared an answer, once they ended.
+    answer: Option<String>,
 }
 
 impl Words {
     fn note(&mut self, e: &AgentEvent) {
         match e {
-            AgentEvent::Text { delta } => self.now.push_str(delta),
-            AgentEvent::Step { .. } if !self.now.trim().is_empty() => {
-                self.last = std::mem::take(&mut self.now)
+            AgentEvent::Text { delta, phase } => {
+                if delta.is_empty() && phase.is_some() {
+                    self.phase = self.phase.or(*phase);
+                    self.close();
+                    return;
+                }
+                if !TextPhase::continues(self.phase, *phase) {
+                    self.close();
+                }
+                self.now.push_str(delta);
+                self.phase = self.phase.or(*phase);
             }
+            AgentEvent::Step { .. } => self.close(),
             _ => {}
         }
     }
 
+    /// The words so far ended: a step, or words of another phase, follow them.
+    fn close(&mut self) {
+        let phase = self.phase.take();
+        if self.now.trim().is_empty() {
+            self.now.clear();
+            return;
+        }
+        let said = std::mem::take(&mut self.now);
+        if phase.is_some_and(TextPhase::answers) {
+            self.answer = Some(said.clone());
+        }
+        self.last = said;
+    }
+
     fn end(self) -> String {
-        let said = if self.now.trim().is_empty() {
-            self.last
-        } else {
-            self.now
+        let narration = self.phase == Some(TextPhase::Commentary);
+        let said = match (self.now.trim().is_empty() || narration, self.answer) {
+            (false, _) => self.now,
+            (true, Some(answer)) => answer,
+            (true, None) if !self.now.trim().is_empty() => self.now,
+            (true, None) => self.last,
         };
         said.trim().to_string()
     }
@@ -2952,6 +3037,7 @@ where
                 &m,
                 &AgentEvent::Text {
                     delta: body.clone(),
+                    phase: None,
                 },
             );
         }
@@ -3034,6 +3120,7 @@ where
                     m,
                     &AgentEvent::Text {
                         delta: said.clone(),
+                        phase: None,
                     },
                 );
                 out.push(Reply {
@@ -3118,6 +3205,7 @@ where
                 m,
                 &AgentEvent::Text {
                     delta: body.clone(),
+                    phase: None,
                 },
             );
         }
@@ -3240,6 +3328,7 @@ mod tests {
             .unwrap();
         let said = AgentEvent::Text {
             delta: "Checking the form first.".into(),
+            phase: None,
         };
         s.keep_event_by(t, &said, Some("mate:atlas")).unwrap();
         s.add_message_by(
@@ -3412,7 +3501,7 @@ mod tests {
                             .map_or_else(|| t.id.clone(), |m| m.id.clone());
                         s.keep_event_by(self.thread, ev, Some(&by)).unwrap();
                     }
-                    if let AgentEvent::Text { delta } = ev {
+                    if let AgentEvent::Text { delta, .. } = ev {
                         said.push_str(delta);
                     }
                     on(ev);
@@ -3432,7 +3521,10 @@ mod tests {
     /// steps before the marker. Control: a reply in words stays, as the row the run kept.
     #[tokio::test]
     async fn a_kept_run_that_only_reacts_leaves_no_message() {
-        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let text = |d: &str| AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        };
         let done = || AgentEvent::Done {
             summary: String::new(),
         };
@@ -3552,6 +3644,102 @@ mod tests {
             ],
             "a reply in words is the row its run kept, once"
         );
+    }
+
+    /// A Pilot's post is the answer its run declared: Codex's narration and the answer right after it, with no step
+    /// between, post the answer alone, not the two joined, and two Pilots each post theirs under their own name.
+    /// Control: words that declare nothing post what the run said after its last step, as before.
+    #[tokio::test]
+    async fn a_pilots_post_is_its_declared_answer_not_the_narration_before_it() {
+        use crate::TextPhase;
+        let said = |d: &str, phase: Option<TextPhase>| AgentEvent::Text {
+            delta: d.into(),
+            phase,
+        };
+        let done = || AgentEvent::Done {
+            summary: String::new(),
+        };
+        let pilot = |id: &str, name: &str| -> Teammate {
+            serde_json::from_value(
+                serde_json::json!({ "id": id, "name": name, "agent": "codex", "model": "gpt-6-luna" }),
+            )
+            .unwrap()
+        };
+        let pilots = [pilot("wren", "Wren"), pilot("ivy", "Ivy")];
+        let post = |tag: &str, events: Vec<AgentEvent>| {
+            let pilots = pilots.clone();
+            let tag = tag.to_string();
+            async move {
+                let s = store(&tag);
+                for p in &pilots {
+                    s.put_teammate(p).unwrap();
+                }
+                let t = s
+                    .create_thread_as("Fix login", "codex", None, "chat", Some("/tmp/repo"))
+                    .unwrap();
+                s.add_thread_person(t, "me", "Bank").unwrap();
+                let s = crate::sync::Mutex::new(s);
+                let runner = Keeps {
+                    store: &s,
+                    thread: t,
+                    events,
+                };
+                let r = chat_turn_run(
+                    |f| f(&s.lock().unwrap()),
+                    &chat_id_of(t),
+                    t,
+                    "me",
+                    "@wren @ivy fix the form",
+                    &[],
+                    runner,
+                    |_, _| {},
+                )
+                .await
+                .unwrap();
+                let mut posts: Vec<_> =
+                    r.iter().map(|r| (r.name.clone(), r.body.clone())).collect();
+                posts.sort();
+                posts
+            }
+        };
+        let answer = post(
+            "post-declared",
+            vec![
+                said("Looking at the form.", Some(TextPhase::Commentary)),
+                said("\n\nThe form is fixed.", Some(TextPhase::FinalAnswer)),
+                done(),
+            ],
+        )
+        .await;
+        let each = |said: &str| {
+            [
+                ("Ivy".to_string(), said.to_string()),
+                ("Wren".to_string(), said.to_string()),
+            ]
+        };
+        assert_eq!(
+            answer,
+            each("The form is fixed."),
+            "each under its own name"
+        );
+        let late = post(
+            "post-late",
+            vec![
+                said("Looking.", None),
+                said("", Some(TextPhase::Commentary)),
+                said("The form is fixed.", None),
+                said("", Some(TextPhase::FinalAnswer)),
+                done(),
+            ],
+        )
+        .await;
+        assert_eq!(late, each("The form is fixed."));
+        let plain = post(
+            "post-undeclared",
+            vec![said("The form ", None), said("is fixed.", None), done()],
+        )
+        .await;
+        assert_eq!(plain, each("The form is fixed."));
     }
 
     /// T59: only an asked plan plans; a plain mention of a coding agent does not.
@@ -5230,6 +5418,21 @@ Signup form shipped; copy review open."
             (None, None),
             "an unlisted agent"
         );
+    }
+
+    #[test]
+    fn a_defaulted_model_preserves_the_case_of_its_advertised_effort() {
+        let s = Store::memory_db().unwrap();
+        let mut reg = crate::providers::registry().clone();
+        let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+        let m = &mut p.models[0];
+        m.efforts = vec!["High".into(), "low".into()];
+        m.recommended = Some("low".into());
+        let v = serde_json::json!({ "default_model": { "provider": "claude", "model": m.id } });
+        s.app_settings_set(None, &v).unwrap();
+        let ask = |e| delegate_default_in(&reg, &s, None, "claude", None, Some(e), false).1;
+        assert_eq!(ask("High").as_deref(), Some("High"));
+        assert_eq!(ask("xhigh").as_deref(), Some("low"));
     }
 
     /// A delegation that names no model but an effort the defaulted model does not list runs that model's recommended

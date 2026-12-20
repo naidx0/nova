@@ -1338,7 +1338,10 @@ Tests pass.";
             output_bytes: None,
             tool: None,
         };
-        let text = |t: &str| AgentEvent::Text { delta: t.into() };
+        let text = |t: &str| AgentEvent::Text {
+            delta: t.into(),
+            phase: None,
+        };
         // A fake child's run, persisted the way the live pump persists events, then settled the way
         // `settlement::finish` does (no opted-in gates here, so `checks` is empty).
         let run = |kid: i64, run_id: &str, events: Vec<AgentEvent>| {

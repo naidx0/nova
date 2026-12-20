@@ -381,7 +381,7 @@ impl Live {
             }
         }
         let extra = match (
-            sequence_core::providers::registry().provider(agent),
+            Api::run_models_for(Some(self)).provider(agent),
             reviewer.model.as_deref(),
         ) {
             (Some(p), Some(m)) => p.args(m, reviewer.effort.as_deref()),
@@ -413,14 +413,16 @@ impl Live {
                 .map(String::from),
             );
         }
+        self.require_provider(agent)?;
         spec.keepalive.push(Arc::new(slot));
         let mut session = seq_providers::open(spec).await.map_err(|_| NOT_FINISHED)?;
         let mut text = String::new();
         let read = async {
+            self.require_provider(agent).map_err(|_| NOT_FINISHED)?;
             session.prompt(&prompt).await.map_err(|_| NOT_FINISHED)?;
             while let Some(event) = session.events().recv().await {
                 match event {
-                    AgentEvent::Text { delta } => {
+                    AgentEvent::Text { delta, .. } => {
                         if text.len() + delta.len() > 1024 * 1024 {
                             return Err(NOT_FINISHED);
                         }
@@ -553,6 +555,7 @@ impl Api {
                 provider,
                 thread_id: Some(thread.to_string()),
                 project: None,
+                project_remote: None,
                 machine: None,
                 model,
                 effort,

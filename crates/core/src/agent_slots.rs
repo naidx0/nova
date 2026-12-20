@@ -3,14 +3,13 @@
 //! dozens of CLIs. Every agent CLI holds a [`Slot`] for as long as its process lives; a turn past the cap waits, never
 //! fails, and reads as waiting ([`AgentSlots::is_waiting`]) so the page can say "waiting for a free slot".
 //!
-//! A parent's CLI keeps its slot while it waits for its children, so a turn at depth `d` takes a slot only when
-//! `MAX_DEPTH - d` stay free after it: the deepest level (which waits on nobody) can always get the last one, and every
-//! tree finishes. That is why the cap is never below [`MIN_CAP`].
+//! A parent keeps its slot while waiting for children. At each depth d, at least MAX_DEPTH - d slots must be free
+//! or held deeper than d. Thus if the deepest live CLI needs a child, there is room at the next depth. A leaf
+//! waits on no descendants. Progress assumes runnable CLIs finish and idle holders can be reclaimed.
 use crate::sync::Mutex;
 use crate::threadtools::MAX_DEPTH;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -99,13 +98,18 @@ pub fn global() -> &'static Arc<AgentSlots> {
 
 struct State {
     cap: usize,
-    running: usize,
     /// The most slots ever held at once (tests, measurements).
     peak: usize,
     /// Threads with a turn waiting for a slot, and how many.
     waiting: HashMap<i64, usize>,
-    /// Live slot records, weakly: a probe can reap one whose process is gone though its handle lives.
-    slots: Vec<Weak<SlotInner>>,
+    /// One record per live process. Renewal gets a fresh record so an old probe can only release its own slot.
+    slots: Vec<Arc<SlotInner>>,
+}
+
+impl State {
+    fn index_of(&self, inner: &Arc<SlotInner>) -> Option<usize> {
+        self.slots.iter().position(|s| Arc::ptr_eq(s, inner))
+    }
 }
 
 /// What a waiting turn calls to free an idle CLI's slot: `Some(true)` when it began closing one, `Some(false)` when it
@@ -122,42 +126,45 @@ pub struct AgentSlots {
 pub type DeadProbe = Box<dyn Fn() -> bool + Send + Sync>;
 
 struct SlotInner {
-    released: AtomicBool,
+    depth: usize,
     dead: Mutex<Option<DeadProbe>>,
 }
 
 /// One running agent CLI's claim; the slot frees when its process exits ([`Slot::release`], ticket 1091), when its
 /// death probe is reaped, or when it drops, whichever is first, and only once.
-pub struct Slot(Arc<AgentSlots>, Arc<SlotInner>);
+pub struct Slot(Arc<AgentSlots>, Mutex<Arc<SlotInner>>);
 
 impl Slot {
     /// Free the slot now (the CLI has exited) though the claim lives on; a second call, and the drop after it, do nothing.
     pub fn release(&self) {
-        release_inner(&self.0, &self.1);
+        self.0.release_inner(&self.1.lock().unwrap());
     }
     /// Register the process liveness probe a waiting cap reaps by. The probe must never block; when the holder's lock
     /// is busy it answers alive, so a close in progress is never mistaken for a leak.
     pub fn watch_dead(&self, dead: DeadProbe) {
-        *self.1.dead.lock().unwrap() = Some(dead);
+        let inner = self.1.lock().unwrap().clone();
+        *inner.dead.lock().unwrap() = Some(dead);
+    }
+    /// A fork replaces the CLI at the same delegation depth, even after its old process exited.
+    pub async fn renew_for_fork(&self) -> bool {
+        let depth = self.1.lock().unwrap().depth;
+        self.renew(0, depth as u32).await
     }
     /// Count this claim again after [`Slot::release`] (a dead session's CLI started anew: a fork), waiting for a slot at
     /// `depth` like [`AgentSlots::acquire`]; a claim still counted is left as it is. True when it was counted again.
     pub async fn renew(&self, thread: i64, depth: u32) -> bool {
-        if !self.1.released.load(Ordering::SeqCst) {
+        let old = self.1.lock().unwrap().clone();
+        if self.0.state.lock().unwrap().index_of(&old).is_some() {
             return false;
         }
-        let fresh = self.0.acquire(thread, depth).await;
-        // The count `fresh` took moves to this claim: its drop frees nothing, this one's release frees it.
-        fresh.1.released.store(true, Ordering::SeqCst);
-        self.1.released.store(false, Ordering::SeqCst);
+        let mut fresh = self.0.acquire(thread, depth).await;
+        let mut current = self.1.lock().unwrap();
+        if !Arc::ptr_eq(&current, &old) {
+            return false;
+        }
+        // Move the whole claim, including its depth. Dropping the already released record is a no-op.
+        std::mem::swap(&mut *current, fresh.1.get_mut().unwrap());
         true
-    }
-}
-
-fn release_inner(slots: &AgentSlots, inner: &SlotInner) {
-    if !inner.released.swap(true, Ordering::SeqCst) {
-        slots.state.lock().unwrap().running -= 1;
-        slots.freed.notify_waiters();
     }
 }
 
@@ -187,7 +194,6 @@ impl AgentSlots {
         Arc::new(AgentSlots {
             state: Mutex::new(State {
                 cap: cap.max(1),
-                running: 0,
                 peak: 0,
                 waiting: HashMap::new(),
                 slots: Vec::new(),
@@ -200,24 +206,20 @@ impl AgentSlots {
     pub fn on_wait(&self, hook: Reclaim) {
         self.reclaim.lock().unwrap().push(hook);
     }
+    fn release_inner(&self, inner: &Arc<SlotInner>) -> bool {
+        let mut st = self.state.lock().unwrap();
+        let Some(index) = st.index_of(inner) else {
+            return false;
+        };
+        st.slots.swap_remove(index);
+        drop(st);
+        self.freed.notify_waiters();
+        true
+    }
     /// Free every slot whose process probe says its holder is gone; whether one was reaped. Runs ahead of the warm
     /// pool's LRU close: a dead CLI's own slot comes back without evicting a live warm session.
     fn reap_dead(&self) -> bool {
-        let live = {
-            let mut st = self.state.lock().unwrap();
-            let mut live = Vec::new();
-            st.slots.retain(|weak| {
-                let Some(inner) = weak.upgrade() else {
-                    return false;
-                };
-                if inner.released.load(Ordering::SeqCst) {
-                    return false;
-                }
-                live.push(inner);
-                true
-            });
-            live
-        };
+        let live = self.state.lock().unwrap().slots.clone();
         let mut reaped = false;
         for inner in live {
             let dead = inner
@@ -226,13 +228,9 @@ impl AgentSlots {
                 .unwrap()
                 .as_ref()
                 .is_some_and(|probe| probe());
-            if dead && !inner.released.swap(true, Ordering::SeqCst) {
-                self.state.lock().unwrap().running -= 1;
-                reaped = true;
+            if dead {
+                reaped |= self.release_inner(&inner);
             }
-        }
-        if reaped {
-            self.freed.notify_waiters();
         }
         reaped
     }
@@ -254,7 +252,7 @@ impl AgentSlots {
         self.state.lock().unwrap().cap
     }
     pub fn running(&self) -> usize {
-        self.state.lock().unwrap().running
+        self.state.lock().unwrap().slots.len()
     }
     pub fn peak(&self) -> usize {
         self.state.lock().unwrap().peak
@@ -285,18 +283,27 @@ impl AgentSlots {
     }
     /// A slot for a CLI at `depth` now, or `None` when it would not leave the deeper levels their reserve.
     pub fn try_acquire(self: &Arc<Self>, depth: u32) -> Option<Slot> {
-        let reserve = MAX_DEPTH.saturating_sub(depth as usize);
+        let depth = (depth as usize).min(MAX_DEPTH);
         let mut st = self.state.lock().unwrap();
-        (st.running + 1 + reserve <= st.cap).then(|| {
-            st.running += 1;
-            st.peak = st.peak.max(st.running);
-            let inner = Arc::new(SlotInner {
-                released: AtomicBool::new(false),
-                dead: Mutex::new(None),
-            });
-            st.slots.push(Arc::downgrade(&inner));
-            Slot(self.clone(), inner)
-        })
+        let mut counts = [0usize; MAX_DEPTH + 1];
+        counts[depth] = 1;
+        for slot in &st.slots {
+            counts[slot.depth] += 1;
+        }
+        let mut through = 0;
+        for (level, count) in counts.into_iter().enumerate() {
+            through += count;
+            if through > st.cap.saturating_sub(MAX_DEPTH - level) {
+                return None;
+            }
+        }
+        let inner = Arc::new(SlotInner {
+            depth,
+            dead: Mutex::new(None),
+        });
+        st.slots.push(inner.clone());
+        st.peak = st.peak.max(st.slots.len());
+        Some(Slot(self.clone(), Mutex::new(inner)))
     }
     /// A standalone session has no chat to mark queued and never waits for a child.
     pub async fn acquire_unthreaded(self: &Arc<Self>) -> Slot {
@@ -383,6 +390,71 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_parent_can_resume_with_two_live_children() {
+        let s = AgentSlots::new(4);
+        let parent = s.try_acquire(0).unwrap();
+        let children = [s.try_acquire(1).unwrap(), s.try_acquire(1).unwrap()];
+        drop(parent);
+        assert_eq!(s.running(), 2);
+        let resumed = s.try_acquire(0).expect("children already hold their slots");
+        assert!(s.try_acquire(0).is_none());
+        assert!(s.try_acquire(1).is_none());
+        let leaf = s.try_acquire(2).expect("a grandchild can still run");
+        assert_eq!(s.running(), 4);
+        drop((children, resumed, leaf));
+        assert_eq!(s.running(), 0);
+    }
+
+    #[test]
+    fn every_admission_order_respects_each_depth_limit() {
+        fn visit(s: &Arc<AgentSlots>, mut counts: [usize; 3]) {
+            let cap = s.cap();
+            for depth in 0..=MAX_DEPTH {
+                counts[depth] += 1;
+                let [roots, children, leaves] = counts;
+                let fits = roots <= cap.saturating_sub(2)
+                    && roots + children < cap
+                    && roots + children + leaves <= cap;
+                let slot = s.try_acquire(depth as u32);
+                assert_eq!(slot.is_some(), fits, "cap {cap}, counts {counts:?}");
+                if let Some(slot) = slot {
+                    visit(s, counts);
+                    drop(slot);
+                }
+                counts[depth] -= 1;
+                assert_eq!(s.running(), counts.iter().sum::<usize>());
+                assert!(s.peak() <= cap);
+            }
+        }
+        for cap in 1..=MIN_CAP + 1 {
+            visit(&AgentSlots::new(cap), [0; 3]);
+        }
+    }
+
+    #[tokio::test]
+    async fn renewal_counts_the_new_depth_and_only_the_new_process_probe() {
+        let s = AgentSlots::new(4);
+        let slot = s.try_acquire(0).unwrap();
+        slot.watch_dead(Box::new(|| true));
+        slot.release();
+        assert!(slot.renew(1, 1).await);
+        assert!(!slot.renew(1, 0).await);
+        assert!(!s.reap_dead(), "the previous process exited");
+        let roots = [s.try_acquire(0).unwrap(), s.try_acquire(0).unwrap()];
+        assert!(s.try_acquire(1).is_none());
+        let standalone = s.acquire_unthreaded().await;
+        assert!(s.try_acquire(u32::MAX).is_none());
+        slot.watch_dead(Box::new(|| true));
+        assert!(s.reap_dead());
+        assert_eq!(s.running(), 3);
+        let child = s.try_acquire(1).unwrap();
+        slot.release();
+        assert_eq!(s.running(), 4);
+        drop((slot, roots, child, standalone));
+        assert_eq!(s.running(), 0);
+    }
+
     #[tokio::test]
     async fn a_top_level_turn_leaves_room_for_the_levels_below() {
         let s = AgentSlots::new(4);
@@ -423,7 +495,7 @@ mod tests {
     /// the warm-session reclaim hook is not asked to evict anything for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_dead_holder_is_reaped_before_the_warm_pool_is_evicted() {
-        use std::sync::atomic::AtomicBool;
+        use std::sync::atomic::{AtomicBool, Ordering};
         let s = AgentSlots::new(1);
         let depth = MAX_DEPTH as u32;
         let dead = Arc::new(AtomicBool::new(false));

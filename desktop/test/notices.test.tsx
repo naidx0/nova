@@ -281,9 +281,9 @@ test("an error out of its place is the background notice, and the composer's own
   assert.match(main, /\{composerError && <p className="composerAlert" role="alert">\{composerError\}<\/p>\}/);
   // The composer's six: a picture it cannot take and a paste that failed at launch or after, said at once; and local
   // pictures to another computer, a switch it cannot make and a send that failed, said by the send only while the
-  // visit that sent is in front.
+  // visit that sent is in front and its session is still active. Logout can leave the same visit in front.
   assert.equal([...main.matchAll(/sayInComposer\((?!""|what\))/g)].length, 3);
-  assert.match(main, /const say = \(what: string\) => void \(place\.current\.visit === visit && sayInComposer\(what\)\);/);
+  assert.match(main, /const say = \(what: string\) => void \(!session\.aborted && place\.current\.visit === visit && sayInComposer\(what\)\);/);
   assert.equal([...main.matchAll(/\bsay\((?!what)/g)].length, 3);
   assert.match(main, /function editDraft\(\) \{[^}]*sayInComposer\(""\);/, "cleared on the next edit");
   const alert = sets('[role="alert"]');
@@ -442,7 +442,7 @@ async function inToaster(run: (w: {
   // The DOM's constructors too, as a browser has them: Sonner's focus handler asks `instanceof HTMLElement`.
   const constructors = ["HTMLElement", "Element", "Node"];
   const saved = { window: g.window, document: g.document, matchMedia: g.matchMedia, requestAnimationFrame: g.requestAnimationFrame,
-    ...Object.fromEntries(constructors.map((name) => [name, g[name]])) };
+    cancelAnimationFrame: g.cancelAnimationFrame, ...Object.fromEntries(constructors.map((name) => [name, g[name]])) };
   for (const name of constructors) g[name] = dom.window[name];
   // jsdom lays nothing out: the toaster is as wide as a wide window's title box gives it, so a notice reads as its
   // line. A test that narrows it stubs its own.
@@ -455,7 +455,18 @@ async function inToaster(run: (w: {
   g.window = dom.window;
   g.document = dom.window.document;
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-  g.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
+  // A busy window can still be waiting for a frame when a timer fires.
+  const frames = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  g.requestAnimationFrame = (fn: FrameRequestCallback) => {
+    frames.set(++next, fn);
+    return next;
+  };
+  g.cancelAnimationFrame = (id: number) => frames.delete(id);
+  const frame = () => {
+    const now = dom.window.performance.now();
+    for (const [id, fn] of [...frames]) if (frames.delete(id)) fn(now);
+  };
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const { Toasts, loadToasts } = await import("../src/message_base");
   const { createRoot } = await import("react-dom/client");
@@ -463,22 +474,27 @@ async function inToaster(run: (w: {
   const root = createRoot(host);
   await loadToasts();
   await React.act(async () => root.render(<Toasts theme="light" />));
+  const settle = (ms = 120) => React.act(async () => {
+    // Keep the window for the asynchronous raise and Sonner's publication timer.
+    await new Promise<void>((r) => setTimeout(r, ms));
+    frame(); // Sonner publishes the dismissal.
+    frame(); // Its subscriber marks the old toast for removal.
+  });
   // Sonner's store outlives a window: each test starts with none of the last one's notices.
   (await import("sonner")).toast.dismiss();
-  await React.act(() => new Promise<void>((r) => setTimeout(r, 120)));
+  await settle();
   try {
     await run({
       host, dom,
       shown: () => [...host.querySelectorAll("[data-sonner-toast]:not([data-removed=true])")].map((t) => t.textContent),
-      // Sonner applies a dismissal two animation frames later.
-      settle: (ms = 120) => React.act(() => new Promise<void>((r) => setTimeout(r, ms))),
+      settle,
       focus: (on) => void (focused = on),
     });
   } finally {
     // Sonner removes a dismissed notice a moment later: let it, while this window is still the one React reaches.
     (await import("sonner")).toast.dismiss();
     for (let i = 0; i < 40 && host.querySelector("[data-sonner-toast]"); i++)
-      await React.act(() => new Promise<void>((r) => setTimeout(r, 50)));
+      await settle(50);
     await React.act(() => root.unmount());
     dom.window.close();
     Object.assign(g, saved);

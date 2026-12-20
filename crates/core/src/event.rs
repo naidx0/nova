@@ -197,6 +197,48 @@ pub enum ExitTermination {
     Stopped,
 }
 
+/// What a reply's words are to its turn, as the agent declares it: Codex's `agentMessage.phase` (on `item/started`, before
+/// its first delta), or Claude's response shape (words in a response that goes on to call a tool are commentary; words in
+/// the response that ends the turn are the final answer). A text event without one is undeclared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextPhase {
+    /// Narration mid-turn: more work may follow.
+    Commentary,
+    /// Answer text that stands, though more output or work may follow it.
+    PartialAnswer,
+    /// The turn's answer.
+    FinalAnswer,
+    /// An empty item boundary without a new declaration. Never a phase on words.
+    End,
+}
+
+impl TextPhase {
+    /// A phase as the wire names it; anything else (null, a phase a newer agent adds) is undeclared.
+    pub fn of_wire(v: &Value) -> Option<Self> {
+        serde_json::from_value(v.clone())
+            .ok()
+            .filter(|p| *p != Self::End)
+    }
+
+    /// A stored or received phase: one this build cannot read is undeclared, and the words stay.
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        Ok(serde_json::from_value(Value::deserialize(d)?).ok())
+    }
+
+    /// Whether words of this phase are an answer that stands (`partial_answer` or `final_answer`), not narration.
+    pub fn answers(self) -> bool {
+        matches!(self, Self::PartialAnswer | Self::FinalAnswer)
+    }
+
+    /// Whether words declared `next` continue a reply declared `reply`: unless both are declared and differ. A reply's
+    /// phase is the first one its pieces declare, kept past undeclared pieces, so undeclared words never join two phases
+    /// (the store, the live run and the page join pieces by this one rule).
+    pub fn continues(reply: Option<Self>, next: Option<Self>) -> bool {
+        reply.is_none() || next.is_none() || reply == next
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
@@ -277,6 +319,15 @@ pub enum AgentEvent {
     },
     Text {
         delta: String,
+        /// The phase the agent declared for the reply these words belong to ([`TextPhase`]); `None` when undeclared. A
+        /// piece with no words declares the phase of the words right before it (Claude's shows only once the response
+        /// calls a tool or ends the turn).
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "TextPhase::read"
+        )]
+        phase: Option<TextPhase>,
     },
     /// A tool call is waiting on the human (Allow / Reject / Always allow).
     Approval {
@@ -344,6 +395,10 @@ pub enum AgentEvent {
         context_tokens: u64,
         #[serde(default)]
         context_window: u64,
+        /// Local reconciliation only. Each call id maps to input, output, cache writes, cache reads and reasoning.
+        /// An empty key marks incomplete counters, so the turn total stays authoritative.
+        #[serde(skip)]
+        calls: std::collections::BTreeMap<String, [u64; 5]>,
         /// What the provider says the turn cost, in millionths of a US dollar (Claude `result.total_cost_usd`); `None` when it
         /// does not say, never a guess.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -453,7 +508,7 @@ impl AgentEvent {
         match self {
             AgentEvent::Step { label, target, .. } if target.is_empty() => label.clone(),
             AgentEvent::Step { label, target, .. } => format!("{label} {target}"),
-            AgentEvent::Text { delta } => delta.clone(),
+            AgentEvent::Text { delta, .. } => delta.clone(),
             AgentEvent::Done { summary } => summary.clone(),
             AgentEvent::Error { message } => message.clone(),
             other => format!("{other:?}"),
@@ -479,7 +534,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
             "turn/plan/updated" => Some(AgentEvent::Plan {
                 items: codex_plan_items(params),
             }),
-            "thread/tokenUsage/updated" => codex_usage(params.get("tokenUsage")?),
+            "thread/tokenUsage/updated" => codex_usage(params),
             "thread/started" => Some(AgentEvent::Session {
                 session_id: params
                     .pointer("/thread/id")
@@ -495,6 +550,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
             }),
             "item/agentMessage/delta" => Some(AgentEvent::Text {
                 delta: s(params, "delta"),
+                phase: None,
             }),
             // The app-server reports a failed turn (usage limit, auth, ...) as an `error`
             // notification; one it is about to retry is not an error yet.
@@ -524,6 +580,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                     Some("text") => {
                         return Some(AgentEvent::Text {
                             delta: s(c, "text"),
+                            phase: None,
                         });
                     }
                     Some("thinking") => {
@@ -625,6 +682,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                         + lg("cache_read_input_tokens")
                         + lg("cache_creation_input_tokens"),
                     context_window: 0,
+                    calls: Default::default(),
                     cost_micro_usd: v
                         .get("total_cost_usd")
                         .and_then(Value::as_f64)
@@ -653,6 +711,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                 reasoning_tokens: g("reasoning_output_tokens"),
                 context_tokens: 0,
                 context_window: 0,
+                calls: Default::default(),
                 cost_micro_usd: None,
             })
         }
@@ -751,16 +810,35 @@ pub fn edit_patch(tool: &str, input: &Value) -> Option<(String, u32, u32)> {
 /// The usage of Codex's last model call (app-server `thread/tokenUsage/updated`: `last` is that call, `total` the thread's
 /// sum so far). Codex counts cached input inside `inputTokens`; here it is the cache reads and the input is the rest, as
 /// for Claude and for Codex's own logs (seq-usage `codex_line`). The context is the call's whole prompt.
-fn codex_usage(usage: &Value) -> Option<AgentEvent> {
+fn codex_usage(params: &Value) -> Option<AgentEvent> {
+    let usage = params.get("tokenUsage")?;
     let last = usage.get("last")?;
     let g = |k: &str| last.get(k).and_then(Value::as_u64).unwrap_or(0);
     let (input, cached) = (g("inputTokens"), g("cachedInputTokens"));
+    let input_tokens = input.saturating_sub(cached);
+    let output = g("outputTokens");
+    let reasoning = g("reasoningOutputTokens");
+    let mut calls = std::collections::BTreeMap::new();
+    // The rollout uses the same thread and cumulative count for this call, even on a limits-only repeat.
+    if let (Some(thread), Some(total)) = (
+        params["threadId"].as_str().filter(|s| !s.is_empty()),
+        usage
+            .pointer("/total/totalTokens")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0),
+    ) {
+        calls.insert(
+            format!("codex:{thread}:{total}"),
+            [input_tokens, output, 0, cached, reasoning],
+        );
+    }
     Some(AgentEvent::Usage {
-        input_tokens: input.saturating_sub(cached),
-        output_tokens: g("outputTokens"),
+        calls,
+        input_tokens,
+        output_tokens: output,
         cache_read_tokens: cached,
         cache_creation_tokens: 0,
-        reasoning_tokens: g("reasoningOutputTokens"),
+        reasoning_tokens: reasoning,
         context_tokens: input,
         context_window: usage
             .get("modelContextWindow")
@@ -896,6 +974,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
     match item.get("type").and_then(Value::as_str)? {
         "agent_message" | "agentMessage" => Some(AgentEvent::Text {
             delta: s(item, "text"),
+            phase: item.get("phase").and_then(TextPhase::of_wire),
         }),
         "reasoning" => {
             // The app-server sends `summary` (what the model shows of its reasoning) and `content` (the raw reasoning,
@@ -2422,6 +2501,10 @@ mod tests {
     fn codex_token_usage_is_the_last_calls_usage() {
         let l = r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u","tokenUsage":{"total":{"totalTokens":9000,"inputTokens":8000,"cachedInputTokens":6000,"outputTokens":1000,"reasoningOutputTokens":400},"last":{"totalTokens":1650,"inputTokens":1200,"cachedInputTokens":800,"outputTokens":450,"reasoningOutputTokens":300},"modelContextWindow":272000}}}"#;
         let parsed = AgentEvent::parse_line(l);
+        assert!(serde_json::to_value(&parsed)
+            .unwrap()
+            .get("calls")
+            .is_none());
         assert_eq!(
             serde_json::to_value(&parsed).unwrap()["reasoning_tokens"],
             300,
@@ -2437,6 +2520,7 @@ mod tests {
                 reasoning_tokens: 300,
                 context_tokens: 1200,
                 context_window: 272_000,
+                calls: [("codex:t:9000".into(), [400, 450, 0, 800, 300])].into(),
                 cost_micro_usd: None,
             }
         );
@@ -2464,7 +2548,41 @@ mod tests {
         let l = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
         assert_eq!(
             AgentEvent::parse_line(l),
-            AgentEvent::Text { delta: "ok".into() }
+            AgentEvent::Text {
+                delta: "ok".into(),
+                phase: None
+            }
         );
+    }
+
+    /// A text event keeps the phase its agent declared on the wire, stored and sent on; a whole Codex message that did not
+    /// stream carries its item's own. No phase, null, or a phase this build does not know is undeclared: the event stays
+    /// (never Raw) and says nothing it was not told.
+    #[test]
+    fn a_text_event_carries_its_declared_phase() {
+        let json = |ev: &AgentEvent| serde_json::to_value(ev).unwrap();
+        for phase in ["commentary", "partial_answer", "final_answer"] {
+            let line = format!(r#"{{"type":"text","delta":"ok","phase":"{phase}"}}"#);
+            assert_eq!(
+                json(&AgentEvent::parse_line(&line)),
+                serde_json::json!({"type": "text", "delta": "ok", "phase": phase})
+            );
+            let item = format!(
+                r#"{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m","text":"ok","phase":"{phase}"}}}}}}"#
+            );
+            assert_eq!(json(&AgentEvent::parse_line(&item))["phase"], phase);
+        }
+        for line in [
+            r#"{"type":"text","delta":"ok"}"#,
+            r#"{"type":"text","delta":"ok","phase":null}"#,
+            r#"{"type":"text","delta":"ok","phase":"summary"}"#,
+            r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m","text":"ok","phase":null}}}"#,
+        ] {
+            assert_eq!(
+                json(&AgentEvent::parse_line(line)),
+                serde_json::json!({"type": "text", "delta": "ok"}),
+                "{line}"
+            );
+        }
     }
 }

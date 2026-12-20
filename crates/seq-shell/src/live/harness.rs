@@ -80,6 +80,31 @@ impl AppHarness {
         }
     }
 
+    /// DM launches route code elsewhere. A separate plan or Pilot read restriction
+    /// still bars proposals, even if a caller goes straight to the socket.
+    fn routine_pilot(
+        &self,
+        s: &Store,
+        caller: &Caller,
+        thread: i64,
+        id: &str,
+    ) -> Option<sequence_core::teammates::Teammate> {
+        let hub = &self.0.hub;
+        let run = &caller.run_id;
+        if caller.depth != 0
+            || !own_seat(hub, run, false)
+            || hub.run_read_only(run)
+            || hub.run_pilot_id(run).as_deref() != Some(id)
+            || crate::dm::dm_thread(s, id) != Some(thread)
+        {
+            return None;
+        }
+        s.teammate(id).ok().flatten().filter(|t| {
+            t.device.is_none()
+                && t.pilot.permission != Some(sequence_core::pilots::Permission::ReadOnly)
+        })
+    }
+
     /// The caller's lead thread, for a run still under the delegation depth cap.
     fn lead_within_depth(&self, caller: &Caller) -> Result<i64, HarnessError> {
         if caller.depth >= seq_mcp::DEFAULT_MAX_DEPTH {
@@ -600,10 +625,15 @@ impl Harness for AppHarness {
                 self.0.computer.get().is_some(),
             )
         };
-        // A teammate's direct message reads the workspace and nothing else (UI wave 2 slice 10).
-        let dm = mapped_run_thread(&self.0.runs, &caller.run_id)
+        let (dm, routine) = mapped_run_thread(&self.0.runs, &caller.run_id)
             .ok()
-            .is_some_and(|t| crate::dm::teammate_of(&self.0.store.guard(), t).is_some());
+            .and_then(|thread| {
+                let s = self.0.store.guard();
+                let id = crate::dm::teammate_of(&s, thread)?;
+                let pilot = self.routine_pilot(&s, caller, thread, &id);
+                Some((true, pilot.is_some_and(|t| t.routine.is_none())))
+            })
+            .unwrap_or_default();
         // The person's own chats, read-only, for the person's own seat and a bot's run (scoped); never a routine's, a brief's,
         // a peer's or a teammate's direct message's (`chat_access`).
         let chats = mapped_run_thread(&self.0.runs, &caller.run_id).is_ok()
@@ -622,6 +652,7 @@ impl Harness for AppHarness {
             teammate,
             worktree,
             dm,
+            routine,
             chats,
             team,
             brain,
@@ -1353,6 +1384,8 @@ impl Harness for AppHarness {
             .map_err(HarnessError::Failed);
         }
         let asked_agent = !task.agent.trim().is_empty();
+        // The models this computer's CLIs reported, read before any store lock.
+        let reg = crate::Api::run_models_for(Some(&live));
         // No agent named (a Pilot on Codex got Claude Code): the caller's own agent, model and effort as
         // its turn was opened; a model named alone picks its own CLI.
         let own;
@@ -1407,14 +1440,11 @@ impl Harness for AppHarness {
                     added: &[],
                     shown: false,
                 };
-                let found = sequence_core::groupchat::default_model(
-                    &ask,
-                    sequence_core::providers::registry(),
-                );
+                let found = sequence_core::groupchat::default_model(&ask, &reg);
                 let m = match found.map(|(_, m)| m) {
                     Some(m) => m,
                     None => {
-                        let names: Vec<String> = sequence_core::providers::registry()
+                        let names: Vec<String> = reg
                             .provider(&agent)
                             .map(|p| p.models.iter().map(|m| m.name.clone()).collect())
                             .unwrap_or_default();
@@ -1460,7 +1490,8 @@ impl Harness for AppHarness {
             true => {
                 let (model, effort) = {
                     let s = live.store.guard();
-                    sequence_core::groupchat::delegate_default(
+                    sequence_core::groupchat::delegate_default_in(
+                        &reg,
                         &s,
                         Some(ask_in),
                         &task.agent,
@@ -1481,7 +1512,7 @@ impl Harness for AppHarness {
         let (agent, run) = match &mate {
             Some(t) => (t.agent.clone(), {
                 let s = live.store.guard();
-                sequence_core::groupchat::spawn_run(&s, ask_in, &t.agent, Some(t))
+                sequence_core::groupchat::spawn_run_in(&reg, &s, ask_in, &t.agent, Some(t))
                     .map_err(HarnessError::Failed)?
             }),
             // The model and effort the lead asked for, or the reason they cannot be honoured (before anything is made).
@@ -1708,7 +1739,6 @@ impl Harness for AppHarness {
     ) -> Result<Value, HarnessError> {
         use sequence_core::teammates as tm;
         let caller = &self.at(caller);
-        self.require_seated_caller(caller)?;
         let thread = self.lead_of(caller)?;
         let fail = |m: &str| HarnessError::Failed(m.into());
         // Read before the store is held below: the lock is not re-entrant.
@@ -1718,9 +1748,6 @@ impl Harness for AppHarness {
                 return Err(fail(
                     "This Pilot already has a routine. Change it in its Details.",
                 ));
-            }
-            if t.device.is_some() {
-                return Err(fail(crate::routines::READ_ONLY_HERE));
             }
             let r = tm::Routine {
                 every_minutes: Some(a.every_minutes),
@@ -1732,16 +1759,16 @@ impl Harness for AppHarness {
             };
             tm::check_routine_at(None, &r, crate::routines::now_ms()).map_err(|m| fail(&m))
         };
+        let pilot = |s: &Store| {
+            crate::dm::teammate_of(s, thread)
+                .and_then(|id| self.routine_pilot(s, caller, thread, &id))
+                .ok_or_else(|| fail("routine_set is for a local Pilot's own chat"))
+        };
         let (id, name) = {
             let s = self.0.store.guard();
-            let id = crate::dm::teammate_of(&s, thread)
-                .ok_or_else(|| fail("routine_set is for a Pilot's own chat"))?;
-            let t = s
-                .teammate(&id)
-                .map_err(|e| fail(&e.to_string()))?
-                .ok_or_else(|| fail("That Pilot is gone."))?;
+            let t = pilot(&s)?;
             draft(&t)?;
-            (id, t.name)
+            (t.id, t.name)
         };
         let ask = json!({
             "pilot": name, "prompt": a.prompt, "every_minutes": a.every_minutes, "access": "read"
@@ -1759,10 +1786,10 @@ impl Harness for AppHarness {
         // added by hand while the card was open, is never overwritten.
         let saved = {
             let s = self.0.store.guard();
-            let mut t = s
-                .teammate(&id)
-                .map_err(|e| fail(&e.to_string()))?
-                .ok_or_else(|| fail("That Pilot is gone."))?;
+            let mut t = pilot(&s)?;
+            if t.id != id {
+                return Err(fail("The Pilot changed while waiting for approval."));
+            }
             t.routine = Some(draft(&t)?);
             s.put_teammate(&t).map_err(|e| fail(&e.to_string()))?;
             t
@@ -1812,6 +1839,7 @@ impl Harness for AppHarness {
             Ok(ask)
         })
         .await?;
+        let reg = crate::Api::run_models_for(Some(&live));
         let (t, packed, resume_prompt, run, folder) = {
             let s = live.store.guard();
             let t =
@@ -1854,10 +1882,12 @@ impl Harness for AppHarness {
                     .map_err(HarnessError::Failed)?;
             }
             let (model, effort) = sequence_core::team::asked_of(&s, thread_id);
-            let run = sequence_core::providers::delegate_args(
+            let run = sequence_core::providers::delegate_args_in_registry(
+                &reg,
                 &t.agent,
                 model.as_deref(),
                 effort.as_deref(),
+                false,
             )
             .map_err(HarnessError::Failed)?;
             let mem: Vec<_> = s
@@ -2976,12 +3006,19 @@ pub(super) const MACHINE_TEAMMATE_REFUSED: &str =
 pub(super) const MACHINE_READ_ONLY_REFUSED: &str =
     "A read only sub-thread runs on this computer only: a linked computer is sent an approval mode, not the read only hold.";
 
-/// Why run `run_id` may not send work to a linked computer, or `None`: a friend's run, a run another computer started
-/// here, and a run that only reads may not.
+/// Only a personal reply bound to an owner thread can send work on from a linked computer.
+/// A guest, a delegated child and a read-only run cannot.
 fn machine_refused(live: &Live, run_id: &str) -> Option<&'static str> {
     if live.hub.is_friend(run_id) {
         Some(FRIEND_COMPUTER_REFUSED)
-    } else if live.hub.is_peer(run_id) {
+    } else if live.hub.is_peer(run_id)
+        && !(live.hub.is_device(run_id)
+            && live
+                .starts
+                .guard()
+                .get(run_id)
+                .is_some_and(|s| s.reply_mark.is_some()))
+    {
         Some(PEER_COMPUTER_REFUSED)
     } else if live.hub.run_read_only(run_id) {
         Some(READ_ONLY_COMPUTER_REFUSED)
@@ -3048,11 +3085,21 @@ fn machine_pick(
     if !row.agents.iter().any(|a| a.provider == provider) {
         return Err(failed(format!("{} does not offer {provider}.", row.name)));
     }
-    let model = (model.map(|m| crate::peers::runner::sent_model(&row.name, &provider, &m)))
-        .transpose()
-        .map_err(failed)?;
-    sequence_core::providers::delegate_args(&provider, model.as_deref(), effort.as_deref())
-        .map_err(failed)?;
+    // The target can have newer CLI models and effort levels. Preserve an exact id the
+    // built-in list does not know, and let only the target authorize it.
+    let model =
+        model.map(|m| crate::peers::runner::sent_model(&row.name, &provider, &m).unwrap_or(m));
+    if model.as_deref().is_some_and(|m| {
+        !sequence_core::providers::safe_model_id(m)
+            || sequence_core::providers::agent_for(&provider, Some(m)) != provider
+    }) || effort
+        .as_deref()
+        .is_some_and(|e| !sequence_core::providers::safe_model_id(e))
+    {
+        return Err(failed(
+            "Choose a valid model and effort for that computer.".into(),
+        ));
+    }
     Ok(crate::peers::devices::DevicePick {
         provider,
         model,

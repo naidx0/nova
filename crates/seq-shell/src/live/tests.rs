@@ -51,7 +51,7 @@ async fn turn(s: &mut Box<dyn Session>) -> (String, Vec<AgentEvent>) {
             .await
             .unwrap()
             .unwrap();
-        if let AgentEvent::Text { delta } = &ev {
+        if let AgentEvent::Text { delta, .. } = &ev {
             text.push_str(delta);
         }
         let end = matches!(ev, AgentEvent::Done { .. } | AgentEvent::Error { .. });

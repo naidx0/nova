@@ -387,7 +387,7 @@ async fn rev1261_non_driver_question_leaves_no_stranded_reason() {
     live.hub.set_run_peer(run, Mode::Ask);
     let hub = live.hub.clone();
     let browser = tokio::spawn(async move {
-        hub.request(
+        hub.request_why(
             run,
             "browser",
             json!({"action": "submit", "url": "https://example.com/form"}),
@@ -402,7 +402,9 @@ async fn rev1261_non_driver_question_leaves_no_stranded_reason() {
         api.decline_pending(3, &q.id, "no, use curl instead"),
         Some(q.id.clone())
     );
-    assert_eq!(browser.await.unwrap(), Decision::Deny);
+    let (decision, refusal) = browser.await.unwrap();
+    assert_eq!(decision, Decision::Deny);
+    assert!(!refusal.unwrap().contains("use curl"));
     // The driver's next question on the run, denied on its card.
     let hub = live.hub.clone();
     let card = tokio::spawn(async move {
@@ -698,4 +700,123 @@ async fn mcp_card_waiters_share_a_pick_even_if_registration_loses_the_race() {
         assert!(waiter.now_or_never().expect("missed pick").unwrap());
     }
     assert!(live.card_waiters.guard().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_provider_asks_wait_for_one_answer_per_call() {
+    let dir = scratch("provider-asks");
+    for (agent, mode, prompt, denied) in [
+        (
+            "claude",
+            "default",
+            "ASK Bash echo qa-probe",
+            "ask 0 Bash: deny",
+        ),
+        ("codex", "auto", "approve", "decision=decline"),
+        ("gemini", "ask", "approve", "outcome=reject"),
+    ] {
+        let program = match agent {
+            "gemini" => fake_with_env(&dir, "fake-acp", &[("FAKE_ACP_MODES", "code".into())]),
+            _ => fake_with_env(&dir, &format!("fake-{agent}"), &[]),
+        };
+        let mut app = live_app(&dir, vec![(agent, program.clone())]);
+        let live = &app.live;
+        let thread = thread_of(live, agent);
+        live.store
+            .guard()
+            .set_thread_permission_mode(thread, agent, mode)
+            .unwrap();
+        let turn = chat_turn(live, thread, agent, &program, prompt, vec![]);
+        tokio::pin!(turn);
+        let q = tokio::select! {
+            q = app._asks.recv() => q.unwrap(),
+            done = &mut turn => panic!("{agent} finished without asking: {}", done.text),
+        };
+        assert_eq!(live.hub.pending_ids(), std::slice::from_ref(&q.id));
+        assert!(live.hub.respond(&q.id, Decision::Deny));
+        assert!(!live.hub.respond(&q.id, Decision::Allow));
+        let done = turn.await;
+        assert!(done.text.contains(denied), "{agent}: {}", done.text);
+        assert!(live.hub.pending_ids().is_empty());
+        assert!(app._asks.try_recv().is_err());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_provider_asks_fail_closed_when_the_listener_leaves() {
+    let dir = scratch("provider-disconnect");
+    let program = fake_bin("fake-claude");
+    let TestApp {
+        live,
+        _asks: mut asks,
+        ..
+    } = live_app(&dir, vec![("claude", program.clone())]);
+    let thread = thread_of(&live, "claude");
+    live.store
+        .guard()
+        .set_thread_permission_mode(thread, "claude", "default")
+        .unwrap();
+    let run = "ask-disconnect";
+    live.hub.set_run_mode(run, Mode::Skip);
+    let mut opened = live
+        .open_chat("claude", program, thread, run, vec![], None)
+        .await
+        .unwrap();
+    let input = json!({"command": "echo qa-probe"});
+    let request = || live.hub.request_driver(run, "Bash", input.clone());
+    let pending = request();
+    tokio::pin!(pending);
+    let q = tokio::select! {
+        q = asks.recv() => q.unwrap(),
+        done = &mut pending => panic!("resolved before disconnect: {done:?}"),
+    };
+    drop(asks);
+    let soon = std::time::Duration::from_secs(2);
+    assert_eq!(
+        tokio::time::timeout(soon, pending).await.unwrap().0,
+        Decision::Deny
+    );
+    assert!(!live.hub.respond(&q.id, Decision::Allow));
+    assert_eq!(
+        tokio::time::timeout(soon, request()).await.unwrap().0,
+        Decision::Deny
+    );
+    assert!(live.hub.pending_ids().is_empty());
+    assert_eq!(
+        live.hub.request(run, "Bash", input.clone()).await,
+        Decision::Allow
+    );
+    opened.session.close().await;
+    live.run_guard(run).finish().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_auto_provider_calls_still_run_without_a_card() {
+    let dir = scratch("provider-full-auto");
+    let program = fake_bin("fake-claude");
+    let mut app = live_app(&dir, vec![("claude", program.clone())]);
+    for mode in [None, Some("bypassPermissions")] {
+        let thread = thread_of(&app.live, "claude");
+        if let Some(mode) = mode {
+            app.live
+                .store
+                .guard()
+                .set_thread_permission_mode(thread, "claude", mode)
+                .unwrap();
+        }
+        let done = chat_turn(
+            &app.live,
+            thread,
+            "claude",
+            &program,
+            "ASK Bash echo qa-probe",
+            vec![],
+        )
+        .await;
+        assert!(done.text.contains("ask 0 Bash: allow"), "{}", done.text);
+        assert!(app._asks.try_recv().is_err());
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

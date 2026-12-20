@@ -273,6 +273,93 @@ fn linking_a_device_adds_no_thread_mem_ops() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn linked_conversations_keep_their_project_and_settlement_without_copying_empty_threads() {
+    let net = MemNetwork::new();
+    let (a, b) = (Pc::new("state-a", mem(&net)), Pc::new("state-b", mem(&net)));
+    let folder = a.dir.join("work");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    std::fs::write(
+        folder.join(".git/config"),
+        "[remote \"origin\"]\nurl = https://example.org/team/app.git\n",
+    )
+    .unwrap();
+    let (id, draft) = {
+        let s = a.store.lock().unwrap();
+        assert!(!s.auto_thread_backfill());
+        let draft = s.create_thread("Empty draft", "claude", None).unwrap();
+        let id = s
+            .create_thread_as("Review", "codex", None, "chat", folder.to_str())
+            .unwrap();
+        s.add_message(id, "user", "text", "check").unwrap();
+        s.set_thread_settled(id, true, now_ms()).unwrap();
+        // An existing profile may have replayed the messages before joining a circle.
+        s.mem_rebuild().unwrap();
+        (id, draft)
+    };
+    circle(&[&a, &b]);
+    let ha = spawn(a.store.clone(), a.heard.clone(), a.peers.clone()).unwrap();
+    let hb = spawn(b.store.clone(), b.heard.clone(), b.peers.clone()).unwrap();
+    let received = || {
+        let s = b.store.lock().unwrap();
+        let t = s
+            .threads()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == "Review")?;
+        let owner = s.thread_owner(t.id).unwrap()?;
+        let settled = s
+            .thread_marks()
+            .unwrap()
+            .get(&t.id)
+            .is_some_and(|m| m.settled_at.is_some());
+        Some((t.id, owner, settled))
+    };
+    assert!(wait(10, || received().is_some()));
+    quiet(&[&ha, &hb], Duration::from_millis(300));
+    let (copy, owner, settled) = received().unwrap();
+    assert!(settled, "history must not return as active work");
+    assert_eq!(owner.key, Some(a.key.to_hex()));
+    assert_eq!(owner.project.as_deref(), Some("git:example.org/team/app"));
+    assert_eq!(b.store.lock().unwrap().threads().unwrap().len(), 1);
+    a.store
+        .lock()
+        .unwrap()
+        .set_thread_settled(id, false, now_ms())
+        .unwrap();
+    assert!(wait(10, || received()
+        .is_some_and(|(t, _, done)| t == copy && !done)));
+    quiet(&[&ha, &hb], Duration::from_millis(300));
+    assert_eq!(
+        b.store.lock().unwrap().messages(copy, 0, 10).unwrap().len(),
+        1
+    );
+    let receiver = b.device();
+    assert!(
+        !b.store
+            .lock()
+            .unwrap()
+            .mem_ops_since(&receiver, 0)
+            .unwrap()
+            .iter()
+            .any(|op| op.kind == "thread"),
+        "the receiver must not echo a copy"
+    );
+    {
+        let s = a.store.lock().unwrap();
+        s.set_thread_pinned(draft, true).unwrap();
+        s.add_message(draft, "user", "text", "ready").unwrap();
+    }
+    assert!(wait(10, || b
+        .store
+        .lock()
+        .unwrap()
+        .threads()
+        .unwrap()
+        .iter()
+        .any(|t| t.title == "Empty draft" && t.pinned)));
+}
+
 /// A thread made on one computer is held on the other with the key of the computer that owns it, as the circle names
 /// that computer's device.
 #[test]
@@ -629,4 +716,52 @@ fn boot_loads_memory_from_the_snapshot_and_folds_only_the_tail() {
         SNAPSHOT_EVERY + 25,
         "a snapshot this machine's key did not sign gives a full replay"
     );
+}
+
+#[test]
+fn desktop_profile_upgrade_only_repairs_the_matching_peer_name() {
+    use serde_json::json;
+    for (old, expected) in [("A/B", "Me"), ("Willow", "Willow"), ("C/D", "C/D")] {
+        let mut m = Machine::with_db(
+            crate::peers::store::PeerDb::memory().unwrap(),
+            &MemVault::default(),
+            "Aster",
+            mem(&MemNetwork::new()),
+            1,
+        )
+        .unwrap();
+        m.set_profile(old, "available", Some("Drawing"), None, 2)
+            .unwrap();
+        let peers = Arc::new(PeersApp::on(m));
+        let store = Mutex::new(Store::memory_db().unwrap());
+        store
+            .lock()
+            .unwrap()
+            .set_kv(
+                "desktop.preferences",
+                &json!({"profile":{"name":"A/B"}}).to_string(),
+            )
+            .unwrap();
+        let check = |name: &str| {
+            name_peers(&store, &peers).unwrap();
+            peers
+                .with_quiet(|m| {
+                    assert_eq!(m.me().name, name);
+                    assert_eq!(m.social.profile().name, name);
+                    assert_eq!(m.social.profile().activity.as_deref(), Some("Drawing"));
+                    Ok(())
+                })
+                .unwrap();
+        };
+        check(expected);
+        for (p, name) in [(json!({"name":"River"}), "River"), (json!({}), expected)] {
+            store
+                .lock()
+                .unwrap()
+                .save_desktop_preferences(&json!({"profile":p}))
+                .unwrap();
+            check(name);
+        }
+        check(expected);
+    }
 }

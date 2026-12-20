@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { areaOf, QueryStore, type EventArea, type Identity } from "./queries";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { areaOf, QueryStore, type EventArea, type Identity, type Stream } from "./queries";
 export type { EventArea } from "./queries";
 import type { Profile } from "./profile";
 export type Data = Record<string, any>;
@@ -18,6 +18,7 @@ export type Imported = { provider: string; model: string; folder: string | null;
 export type ThreadMention = { thread_uid: string };
 export type Thread = {
   thread_uid?: string;
+  machine_key?: string | null;
   machine_transport?: string;
   imported?: boolean;
   id: string;
@@ -26,6 +27,7 @@ export type Thread = {
   workspace: string;
   /** Its folder on this computer; empty for a copy of another computer's thread. */
   folder?: string;
+  copy?: boolean;
   /** Its project's identity on every computer: `git:host/owner/repo`, `path:<hash>` for a folder with no remote. */
   repo?: string;
   pinned: boolean;
@@ -61,6 +63,8 @@ export type Model = {
   efforts: string[];
   recommended?: string;
   label?: string;
+  /** Speeds the CLI advertises beyond its own default, by its own ids and names. */
+  speeds?: { id: string; name: string; desc: string }[];
 };
 /** One installed CLI on Settings > Providers: its version against the newest the background check found. */
 export type CliUpdate = {
@@ -70,11 +74,13 @@ export type CliUpdate = {
   available: boolean;
   auto: boolean;
   can_update: boolean;
+  update_note?: string | null;
 };
 export type Provider = {
   id: string;
   name: string;
   models: Model[];
+  bin?: string[];
   login?: string[];
   source?: string;
   plan: string;
@@ -103,11 +109,7 @@ export function modelLabels(models: Model[]) {
   return names;
 }
 // Display names only. Keep the provider's exact effort IDs for requests and defaults.
-export function effortLabel(effort: string, levels: string[]) {
-  if (levels.join() === "low,medium,high,xhigh,max") {
-    if (effort === "xhigh") return "Max";
-    if (effort === "max") return "Ultracode";
-  }
+export function effortLabel(effort: string) {
   if (effort === "xhigh") return "X-high";
   return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
@@ -123,6 +125,11 @@ export const samePick = (provider: { id: string } | undefined, model: { id: stri
   provider?.id === p.id && model?.id === m.id;
 // Bare ids hide only picker rows. Removing the card also hides the provider when it is the current pick.
 export const removedProvider = (id: string) => "removed:" + id;
+// The catalog is for Add. A saved removal wins over both explicit additions and older account records.
+export function localProviders(models: DesktopRpc["models"][1] | undefined, prefs: Prefs) {
+  const added = new Set([...(models?.configured || []), ...(prefs.added || [])]);
+  return (models?.providers || []).filter(p => added.has(p.id) && !prefs.hidden?.includes(removedProvider(p.id)));
+}
 // The providers the model picker lists: every one the person has not hidden, and the one the thread runs on. A model
 // is hidden as "<provider>/<model>" (Settings > Providers), except the one the thread runs on.
 export function visibleProviders<P extends { id: string; models?: Model[] }>(
@@ -208,6 +215,8 @@ export type TurnArtifact = {
   thread?: string;
 };
 export type Panel = {
+  // A diff reached from a turn, including View source from its preview.
+  turn?: { id: number; thread?: string; folder?: string };
   tool: string;
   name?: string;
   // The line Files opens its file at.
@@ -223,6 +232,8 @@ export type Panel = {
   // A file drawn by its type (a picture, a PDF, a film, a sound, a table, JSON, a notebook): read from where the thread
   // runs, or drawn from `source` when it is an artifact's own text (file_preview.tsx).
   path?: string;
+  // A published preview can share its display path with a file or another artifact.
+  artifactId?: number;
   // The project action run the Terminal shows in front.
   run?: number;
 };
@@ -239,6 +250,7 @@ export const initial = {
   hidden: [] as string[],
 };
 export type Prefs = typeof initial & {
+  added?: string[];
   profile?: Profile;
   lowPower?: boolean;
   keybinds?: Record<string, string>;
@@ -282,9 +294,9 @@ declare global {
 }
 export const { call } = window.nova;
 export const queries = new QueryStore(call);
-export function useLive<T>(thread: string | undefined, select: (text?: string) => T) {
+export function useLive<T>(thread: string | undefined, select: (stream?: Stream) => T) {
   const live = useMemo(() => queries.live(thread || ""), [thread]);
-  const read = () => select(live.getSnapshot()?.text);
+  const read = () => select(live.getSnapshot());
   return useSyncExternalStore(live.subscribe, read, read);
 }
 
@@ -304,6 +316,22 @@ export function useQuery<T = Data>(
   }, [query, revision]);
   return { key: query.key, revision: snapshot ? revision : -1, data: snapshot?.data as T | undefined,
     error: snapshot?.error, position: snapshot?.position };
+}
+// One query per target, each its own subscription, so a slow target holds up none of the others.
+export function useEach<T = Data>(method: string, targets: Data[]) {
+  const handles = useMemo(() => targets.map(p => queries.query(method, p)), [method, JSON.stringify(targets)]);
+  const last = useRef<({ data?: T; error?: string } | undefined)[]>([]);
+  const subscribe = useCallback((fn: () => void) => {
+    const offs = handles.map(h => h.subscribe(fn));
+    return () => offs.forEach(off => off());
+  }, [handles]);
+  const read = useCallback(() => {
+    const now = handles.map(h => h.getSnapshot());
+    if (now.length !== last.current.length || now.some((s, i) => s !== last.current[i])) last.current = now;
+    return last.current;
+  }, [handles]);
+  const answers = useSyncExternalStore(subscribe, read, read);
+  return { answers, refresh: () => handles.forEach(h => h.refresh()) };
 }
 export const reason = (err: unknown) => String(err).split("Error: ").at(-1)!;
 const names: Record<string, string> = {
@@ -516,10 +544,16 @@ export type CostRollup = {
   unpriced_models: string[];
   providers: Data[];
 };
+export type AccountUsage = {
+  provider: string;
+  account_id: string;
+  account_label: string;
+} & Record<"d1" | "d7" | "d30" | "d90", Pick<CostRollup, "tokens" | "usd" | "unpriced_tokens">>;
 export type UsageSnapshot = {
   summary: {
     daily: number[];
     daily_models: Record<string, number>[];
+    accounts: AccountUsage[];
     d7: CostRollup;
     d30: CostRollup;
     d90: CostRollup;
@@ -730,6 +764,7 @@ export type RoutineRow = {
   looks: boolean;
   /** Its Pilot is Read only, so the routine cannot make changes. */
   pilot_reads_only: boolean;
+  pilot_local: boolean | null;
 };
 export type RoutineTemplate = { id: string; name: string; blurb: string; routine: Routine };
 export type TurnChanges = {
@@ -745,7 +780,14 @@ type ModelPick = { provider: string; model: string; effort: string };
 export type Defaults = {
   default: (Omit<ModelPick, "effort"> & { effort: string | null }) | null;
   efforts: Record<string, string>;
+  /** The speed picked per `provider/model`, only one the model advertises now. */
+  speeds?: Record<string, string>;
 };
+/** The speed picked for `m` on this computer, while its CLI still advertises it; "" is the CLI's own default. */
+export function keptSpeed(defaults: Defaults | undefined, p: Provider, m: Model): string {
+  const id = defaults?.speeds?.[p.id + "/" + m.id] || "";
+  return m.speeds?.some((s) => s.id === id) ? id : "";
+}
 type SearchResult = {
   threads: Thread[];
   pilots: Pilot[];
@@ -809,8 +851,17 @@ export type ConnectMachine = {
   this: boolean;
   /** 96-bit code, six groups of four. Absent on another computer's pending row: it is read off that computer. */
   fingerprint?: string;
+  /** Another computer's pending row: true when this computer already links it (by GitHub account or pairing code),
+   *  so one Allow admits it (`connect.allow`). */
+  linked?: boolean;
   state: "Active" | "Pending" | "Revoked";
   online: boolean;
+  /** The one state the row shows, derived in the bridge (docs/CORE-API.md); absent on a row from before Connect. */
+  status?: "this" | "online" | "connecting" | "allow" | "waiting" | "offline" | "update" | "removed";
+  /** Why it is in that state and what to do, one plain sentence. */
+  reason?: string;
+  /** When the device link last heard from it (ms), when known. */
+  seen_at?: number | null;
   transport: "Direct P2P" | "Relay" | null;
   rtt_ms: number | null;
   os: string | null;
@@ -868,15 +919,15 @@ export type ConnectStart =
   | { provider: "github" | "google" }
   | { provider: "email"; email: string };
 export type ConnectChallenge =
-  | { provider: "github"; verification_uri: string; user_code: string; interval: number; expires_in: number }
+  | { provider: "github"; attempt: string; verification_uri: string; user_code: string; interval: number; expires_in: number }
   | { provider: "email" }
   | { provider: "google"; client_id: string };
-export type ConnectPoll = { code?: string; credential?: string };
-/** The sign-ins the account server set up (`connect.auth`, its /health); null when it does not say. */
+export type ConnectPoll = { attempt: string; phase: "prepare" | "commit" } | { code: string } | { credential: string };
+/** Only a successful legacy health check returns null. A failed check rejects. */
 export type SignInMethod = ConnectStart["provider"];
-export type ConnectAuth = { auth: SignInMethod[] | null };
+export type ConnectAuth = { auth: SignInMethod[] | "unset" | null };
 export type ConnectResult =
-  | { pending: true; interval: number }
+  | { pending: true; interval: number; ready?: true }
   | { pending: false; status: ConnectStatus };
 
 type Fields = Record<string, string>;
@@ -945,11 +996,13 @@ export interface DesktopRpc {
   "connect.status": [NoArgs, ConnectStatus];
   "connect.auth": [NoArgs, ConnectAuth];
   "connect.signin_start": [ConnectStart, ConnectChallenge];
+  "connect.signin_cancel": [{ attempt: string }, null];
   "connect.signin_poll": [ConnectPoll, ConnectResult];
   "connect.machines": [NoArgs, ConnectMachine[]];
   "connect.admit": [{ key: string; code: string }, ConnectStatus];
+  "connect.allow": [{ key: string }, ConnectStatus];
   "connect.revoke": [{ key: string }, ConnectStatus];
-  "connect.port_forward": [{ key: string; port: number }, { url: string }];
+  "connect.port_forward": [{ key: string; port: number; thread?: string; preview_uid?: string }, { url: string }];
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
   "connect.update": [{ key: string; version: string }, { queued: boolean }];
   "connect.ping": [{ key: string }, ConnectPing];
@@ -996,6 +1049,7 @@ export interface DesktopRpc {
   detail: [
     { thread: string },
     {
+      preview_uid?: string | null;
       imported?: Imported | null;
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
       detail: Data & { subagents: Subagent[]; limit: LimitHold | null };
@@ -1025,6 +1079,7 @@ export interface DesktopRpc {
   post: [{ thread: string; text: string; project?: string }, unknown];
   processes: [{ thread: string }, Data[]];
   project: [{ name: string; path: string }, Home["projects"]];
+  project_checkouts: [NoArgs, { projects: { name: string; path: string; remote: string | null }[] }];
   provider_code_login: [{ provider: string }, null];
   provider_code_cancel: [{ provider: string }, null];
   provider_code_submit: [{ provider: string; code: string }, null];
@@ -1032,6 +1087,7 @@ export interface DesktopRpc {
     ModelPick & {
       thread_id?: string;
       project?: string;
+      project_remote?: string;
       machine?: string;
       worktree?: boolean;
       permission_mode?: string;
@@ -1082,6 +1138,7 @@ export interface DesktopRpc {
     NoArgs,
     {
       providers: Provider[];
+      configured: string[];
       defaults: Defaults;
       accounts: { provider: string; accounts: Data[] }[];
     },
@@ -1112,9 +1169,12 @@ export interface DesktopRpc {
     ),
     Account,
   ];
-  accounts_connect: [{ provider: string }, null];
-  accounts_connect_own: [{ provider: string }, null];
-  accounts_sign_in_again: [{ account_id: string }, null];
+  accounts_connect: [{ provider: string; request: string }, null];
+  accounts_connect_own: [{ provider: string; request: string }, null];
+  accounts_unfinished: [{}, { id: string; provider: string; name: string }[]];
+  accounts_recover: [{ account_id: string }, null];
+  accounts_confirm_login: [{ account_id: string; request: string }, null];
+  accounts_sign_in_again: [{ account_id: string; request: string }, null];
   accounts_read_plans: [NoArgs, number];
   accounts_pin: [{ thread: string; account_id: string }, Pin];
   accounts_pinned: [{ thread: string }, Pin | null];
@@ -1124,6 +1184,13 @@ export interface DesktopRpc {
   changes: [ProjectScope, Change[]];
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
+  owner_folder: [{ thread: string; machine_key: string }, string | null];
+  owner_models: [{ thread: string; machine_key: string }, {
+    providers: Pick<Provider, "id" | "name" | "source" | "models">[];
+    current: { agent: string; model?: string; effort?: string } | null;
+    effort_labels: Record<string, string>;
+  } | null];
+  owner_dev_actions: [{ thread: string; machine_key: string; folder: string }, number | null];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
   output_handler_roots: [NoArgs, string[]];
   output_file: [OutputRef, DesktopRpc["file_locate"][1] & { root: string; stored?: boolean }];
@@ -1476,7 +1543,7 @@ export interface DesktopRpc {
   memory_recalled: [{ thread_id: number }, Array<Data>];
   memory_restore: [{ id: number }, MemoryNote | null];
   memory_scan_secrets: [{ body: string }, Data];
-  models_refresh: [{ force?: boolean | null }, { providers: Provider[] }];
+  models_refresh: [{ force?: boolean | null; providers?: string[] }, { providers: Provider[] }];
   name_thread: [
     { thread_id: number; prompt: string; reply: string },
     { title: string | null; topic: string },
@@ -1707,9 +1774,13 @@ export interface DesktopRpc {
   update_check: [{ current: string }, Data];
   usage_by_person: [{ from: number; to: number }, Array<Data>];
   v2_memory_snapshot: [NoArgs, MemorySnapshot];
-  v2_mesh_threads: [NoArgs, Data];
+  v2_mesh_threads: [{ preview_thread?: string }, Data];
   v2_set_model_effort: [
     { provider: string; model: string; effort: string },
+    null,
+  ];
+  v2_set_model_speed: [
+    { provider: string; model: string; speed: string; machine?: string; thread_id?: string },
     null,
   ];
   workspace_link_project: [
@@ -1745,11 +1816,13 @@ export const connect = {
   status: () => rpc("connect.status"),
   auth: () => rpc("connect.auth"),
   signin_start: (params: ConnectStart) => rpc("connect.signin_start", params),
-  signin_poll: (params: ConnectPoll = {}) => rpc("connect.signin_poll", params),
+  signin_cancel: (attempt: string) => rpc("connect.signin_cancel", { attempt }),
+  signin_poll: (params: ConnectPoll) => rpc("connect.signin_poll", params),
   machines: () => rpc("connect.machines"),
   admit: (key: string, code: string) => rpc("connect.admit", { key, code }),
+  allow: (key: string) => rpc("connect.allow", { key }),
   revoke: (key: string) => rpc("connect.revoke", { key }),
-  port_forward: (key: string, port: number) => rpc("connect.port_forward", { key, port }),
+  port_forward: (key: string, port: number, thread?: string, preview_uid?: string) => rpc("connect.port_forward", { key, port, thread, preview_uid }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
   ping: (key: string) => rpc("connect.ping", { key }),
   invite_start: () => rpc("connect.invite_start"),
@@ -1768,6 +1841,11 @@ export const memory = () => rpc("memory");
 export const skills = (project?: string) => rpc("skills", { project });
 export const artifacts = (thread?: string, before?: number) =>
   rpc("artifacts", { thread, before });
+export async function readHtmlPage(thread: string, path: string) {
+  const file = await rpc("thread_file", { thread, path });
+  if (file.mime !== "text/html") throw Error("This file is not an HTML page.");
+  return new TextDecoder().decode(Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0)));
+}
 export const plugins = () => rpc("plugins");
 export const turnChanges = (thread: string) => rpc("turnChanges", { thread });
 export const search = (

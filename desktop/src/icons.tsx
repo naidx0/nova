@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { loop } from "./motion";
-import { initialOf, isPhoto, type Profile } from "./profile";
+import { initialOf, isPhoto, isPortrait, type Profile } from "./profile";
 
 // Phosphor Regular paths from the Brand Book and Round 18 ICONS maps.
 export function glyph(path: string) {
@@ -66,6 +66,23 @@ export const FolderOpen = glyph(
 export const Monitor = glyph(
   "M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24h72v16H96a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16H136V200h72a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40ZM48,56H208a8,8,0,0,1,8,8v80H40V64A8,8,0,0,1,48,56ZM208,184H48a8,8,0,0,1-8-8V160H216v16A8,8,0,0,1,208,184Z",
 );
+const Laptop = glyph(
+  "M232,168h-8V72a24,24,0,0,0-24-24H56A24,24,0,0,0,32,72v96H24a8,8,0,0,0-8,8v16a24,24,0,0,0,24,24H216a24,24,0,0,0,24-24V176A8,8,0,0,0,232,168ZM48,72a8,8,0,0,1,8-8H200a8,8,0,0,1,8,8v96H48ZM224,192a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8v-8H224ZM152,88a8,8,0,0,1-8,8H112a8,8,0,0,1,0-16h32A8,8,0,0,1,152,88Z",
+);
+const Server = glyph(
+  "M208,136H48a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V152A16,16,0,0,0,208,136Zm0,64H48V152H208v48Zm0-160H48A16,16,0,0,0,32,56v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V56A16,16,0,0,0,208,40Zm0,64H48V56H208v48ZM192,80a12,12,0,1,1-12-12A12,12,0,0,1,192,80Zm0,96a12,12,0,1,1-12-12A12,12,0,0,1,192,176Z",
+);
+export function machineIcon(form?: string | null) {
+  switch (form?.trim()) {
+    case "laptop": return Laptop;
+    case "monitor":
+    case "desktop": return Monitor;
+    case "server": return Server;
+    case "phone": return Phone;
+    case "tablet": return Tablet;
+    default: return Computer;
+  }
+}
 export function MachineBadge({ name }: { name?: string }) {
   return name ? (
     <span className="machineBadge" title={"Runs on " + name}>
@@ -286,12 +303,12 @@ export const Worktree = glyph(
   "M224,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H80a8,8,0,0,1-8-8V95a32,32,0,1,0-16,0v17a24,24,0,0,0,24,24h40v25a32,32,0,1,0,16,0V136h40a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,224,64ZM48,64A16,16,0,1,1,64,80,16,16,0,0,1,48,64Zm96,128a16,16,0,1,1-16-16A16,16,0,0,1,144,192ZM192,80a16,16,0,1,1,16-16A16,16,0,0,1,192,80Z",
 );
 
-// The person's face: their photo, else their name's initial, else the pixel portrait (Round 18 davSvg orb at its
-// native 28px grid). A stored value that is not a photo is never drawn.
+// A photo wins. Keep the name's initial until the person chooses a pixel portrait.
 export function Avatar({ profile }: { profile?: Profile }) {
   const photo = profile?.photo;
   if (isPhoto(photo)) return <img className="avatar" src={photo} alt="" draggable={false} />;
-  const initial = initialOf(profile?.name || "");
+  const portrait = profile?.portrait;
+  const initial = !isPortrait(portrait) && initialOf(profile?.name || "");
   if (initial)
     return (
       <span className="avatar initial" aria-hidden="true">
@@ -301,6 +318,7 @@ export function Avatar({ profile }: { profile?: Profile }) {
   return (
     <svg
       className="avatar"
+      data-portrait={portrait === "black" ? "black" : "purple"}
       viewBox="0 0 28 28"
       width="28"
       height="28"

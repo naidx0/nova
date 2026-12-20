@@ -27,64 +27,6 @@ fn thread_of(req: &seq_shell::v2_bridge::V2PromptRequest) -> Option<i64> {
     req.thread_id.as_deref()?.trim().parse().ok()
 }
 
-/// Bridge sends to an open thread go one at a time, so the queue row a send adds is the one row that is new since the
-/// queue as it stood just before: two equal messages never claim one row.
-static SENDING: sequence_core::sync::Mutex<()> = sequence_core::sync::Mutex::new(());
-
-/// Send `req`. When it was queued behind a running turn, also the id of its own queue row; `None` when it started a
-/// turn, or when another sender queued the same words at the same moment (then it stays queued, never misdirected).
-fn send(api: &Arc<Api>, req: seq_shell::v2_bridge::V2PromptRequest) -> R<(String, Option<i64>)> {
-    let Some(tid) = thread_of(&req) else {
-        return Ok((api.v2_send_prompt(req)?, None));
-    };
-    let _one = SENDING.lock().map_err(e)?;
-    let ids = |q: Vec<sequence_core::turnqueue::QueueItem>| q.into_iter().map(|q| q.id);
-    let before: Vec<i64> = ids(api.queue_list(tid).map_err(|e| e.message)?).collect();
-    let text = req.text.trim().to_owned();
-    let sent = api.v2_send_prompt(req)?;
-    // The send happened: a failed read after it leaves the message queued rather than failing a done write.
-    let new: Vec<i64> = api
-        .queue_list(tid)
-        .map(|q| {
-            q.into_iter()
-                .filter(|q| !before.contains(&q.id) && q.who.is_none() && q.text.trim() == text)
-                .map(|q| q.id)
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok((sent, (new.len() == 1).then(|| new[0])))
-}
-
-/// A message sent while the thread's turn runs lands in its queue (`v2_send_prompt`), and the desktop has no open chat
-/// to send that queue when the turn ends. So it steers its own row `row`: first in line, the running turn stopped
-/// (`queue_send_queued`), and, once that turn has ended, claimed and sent as the next turn with its live events.
-fn steer(api: &Arc<Api>, tid: i64, row: i64, req: seq_shell::v2_bridge::V2PromptRequest) -> R<()> {
-    use seq_shell::chat::SendVerb;
-    api.queue_send_queued(tid, row, SendVerb::Steer)
-        .map_err(|e| e.message)?;
-    let api = api.clone();
-    seq_shell::rt::spawn(async move {
-        // Competing steers wait for their own launch without removing or re-queuing each other's rows.
-        for _ in 0..600 {
-            match api.v2_try_send_queued(req.clone(), row) {
-                Ok(true) => return,
-                Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
-                Err(why) => {
-                    if let Ok(db) = api.store.lock() {
-                        let _ = db.add_message(tid, "agent", "error", &why);
-                    }
-                    api.events.emit(
-                        "thread://event",
-                        json!({"thread_id":tid,"event":{"type":"error","message":why}}),
-                    );
-                    return;
-                }
-            }
-        }
-    });
-    Ok(())
-}
-
 pub fn dispatch(
     api: &Arc<Api>,
     login: CodeLogin,
@@ -106,7 +48,11 @@ pub fn dispatch(
         let live = api.live.get().ok_or("No peer runtime")?;
         let consent = p["consent"] == true && start;
         if live.peers.get().is_none() && consent {
-            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+            crate::boot::start_peers(
+                live,
+                peer_start.clone().ok_or("No peer runtime")?,
+                crate::boot::PeerMode::Pairing,
+            )?;
         }
         let peers = live.peers.get().ok_or("Peer consent required")?;
         if !peers.with(|m| Ok(m.consented()))? {
@@ -123,7 +69,11 @@ pub fn dispatch(
     let device_peers = |consent: bool| {
         let live = api.live.get().ok_or("No peer runtime")?;
         if live.peers.get().is_none() {
-            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+            crate::boot::start_peers(
+                live,
+                peer_start.clone().ok_or("No peer runtime")?,
+                crate::boot::PeerMode::Pairing,
+            )?;
         }
         let peers = live.peers.get().ok_or("No peer runtime")?;
         if consent && !peers.with(|m| Ok(m.consented()))? {
@@ -131,7 +81,7 @@ pub fn dispatch(
         }
         Ok::<_, String>(peers)
     };
-    Ok(match method {
+    let result = match method {
         "devices_pair" => {
             device_peers(true)?;
             crate::engine::dispatch(api, method, &p)?
@@ -200,10 +150,12 @@ pub fn dispatch(
         "connect.auth" | "connect.status" | "connect.machines" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
-        "connect.signin_start" | "connect.signin_poll" => {
+        "connect.signin_start" | "connect.signin_poll" | "connect.signin_cancel" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
-        "connect.admit" | "connect.revoke" => crate::connect::dispatch(api, &connect, method, &p)?,
+        "connect.admit" | "connect.allow" | "connect.revoke" => {
+            crate::connect::dispatch(api, &connect, method, &p)?
+        }
         "connect.port_forward" | "connect.handoff" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
@@ -236,6 +188,15 @@ pub fn dispatch(
                     let once = api.approval_terms(q.id()).and_then(|terms| terms.once);
                     json!({"item":item,"fields":fields,"vendor":vendor,"once":once})
                 })
+                // A linked computer's question waits here too (B2), answered through `answer` with Approve or Deny.
+                .chain(api.device_questions().iter().map(|q| {
+                    json!({
+                        "item":{"id":q.waiting().id,"thread_id":q.thread_id,"label":q.label,"tool":"device","input":null},
+                        "fields":null,"vendor":false,
+                        "once":format!("Asked on {}. Your answer covers this request only.", q.name),
+                        "device":{"key":q.key,"name":q.name}
+                    })
+                }))
                 .collect::<Vec<_>>();
             let snap = api.sidebar_summary_snapshot();
             let mut workbench = json!(&*api.v2_workbench_snapshot()?);
@@ -261,9 +222,7 @@ pub fn dispatch(
                 "pending":pending
             })
         }
-        "models" => {
-            json!({"providers":Api::list_models().providers,"defaults":api.v2_model_defaults()?,"accounts":api.accounts_list()?})
-        }
+        "models" => views::models(api)?,
         "default" => json!(api.v2_set_default_model(s("provider")?, s("model")?, s("effort")?)?),
         "account" => {
             let a = api.accounts_use_default(&s("provider")?, &s("label")?, &s("model")?)?;
@@ -275,6 +234,10 @@ pub fn dispatch(
             s("name")?,
             s("path")?
         ))?),
+        "project_checkouts" => {
+            let projects = api.reads(|db| sequence_core::envapi::projects_list(db).map_err(e))?;
+            json!({ "projects": projects })
+        }
         "thread" => json!({"row":api.store.lock().map_err(e)?.thread(id()?).map_err(e)?}),
         "detail" => {
             let pilot = {
@@ -328,8 +291,21 @@ pub fn dispatch(
                 ))
             })?;
             const VISIBLE: i64 = 2000;
+            let identity = || -> R<_> {
+                Ok(api
+                    .store
+                    .lock()
+                    .map_err(e)?
+                    .preview_route(tid)
+                    .map_err(e)?
+                    .and_then(|r| r.preview_uid))
+            };
+            let preview_uid = identity()?;
             let mut rows =
                 api.thread_messages(tid, imported.as_ref().map(|_| VISIBLE + 1), None)?;
+            if preview_uid != identity()? {
+                return Err("This thread changed while it was opening.".into());
+            }
             if let Some(source) = &mut imported {
                 if rows.len() > VISIBLE as usize {
                     rows.remove(0);
@@ -350,7 +326,7 @@ pub fn dispatch(
                     }
                 }
             }
-            json!({"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
+            json!({"preview_uid":preview_uid,"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
         }
         "artifact" => {
             let id = p["id"].as_i64().ok_or("Missing artifact")?;
@@ -396,13 +372,10 @@ pub fn dispatch(
                 if seq_shell::peers::session::send_if_shared(api, tid, &req)? {
                     return Ok(json!(tid.to_string()));
                 }
+            } else {
+                return Ok(json!(api.v2_send_prompt(req)?));
             }
-            let (tid, row) = send(api, req.clone())?;
-            if let (Some(t), Some(row)) = (thread_of(&req), row) {
-                // The message is queued already, so the send stands: a row another sender took is sent by it.
-                let _ = steer(api, t, row, req);
-            }
-            json!(tid)
+            json!(api.v2_send_prompt_with_queue(req)?.0.to_string())
         }
         m if m.starts_with("preview.") => crate::preview::dispatch(api, m, &p)?,
         m if m.starts_with("actions.") => crate::actions::dispatch(api, m, &p)?,
@@ -459,7 +432,19 @@ pub fn dispatch(
         "action" => {
             json!(api.v2_thread_action(s("thread")?, from_value(p["action"].clone()).map_err(e)?)?)
         }
-        "access" => json!(api.v2_permission_modes(thread, s("model")?, s("provider").ok())?),
+        "access" => {
+            let app = Arc::clone(api);
+            json!(api.v2_permission_modes(
+                thread,
+                s("model")?,
+                s("provider").ok(),
+                move |agent| {
+                    Ok(views::refresh_providers(&app, None)?
+                        .iter()
+                        .any(|id| id == agent))
+                }
+            )?)
+        }
         "mode" => json!(api.v2_set_permission_mode(
             s("thread")?,
             s("model")?,
@@ -469,6 +454,10 @@ pub fn dispatch(
         "answer" => {
             let tid = id()?;
             let key = s("id")?;
+            if key.starts_with("device:") {
+                api.device_question_answer_in(tid, &key, &s("decision")?)?;
+                return Ok(json!(true));
+            }
             let q = api
                 .approvals_pending()
                 .into_iter()
@@ -658,18 +647,40 @@ pub fn dispatch(
             } else {
                 s("provider")?
             };
+            let request = s("request")?;
+            if request.is_empty() || request.len() > 128 {
+                return Err("Invalid sign-in request".into());
+            }
             let progress = match method {
-                "accounts_connect" => api.accounts_connect(&key)?,
-                "accounts_connect_own" => api.accounts_connect_own(&key)?,
+                "accounts_connect" => api.accounts_connect(&key, request.clone())?,
+                "accounts_connect_own" => api.accounts_connect_own(&key, request.clone())?,
                 _ => api.accounts_sign_in_again(&key)?,
             };
             let events = api.events.clone();
             seq_shell::rt::spawn(async move {
                 while let Ok(step) = progress.recv().await {
-                    events.emit("accounts://connect", json!({"id":key,"progress":step}));
+                    events.emit(
+                        "accounts://connect",
+                        json!({"id":key,"request":request,"progress":step}),
+                    );
                 }
                 crate::usage_watch::notify_accounts_changed();
             });
+            Value::Null
+        }
+        "accounts_unfinished" => json!(api
+            .accounts_unfinished()?
+            .into_iter()
+            .map(|(id, provider, name)| json!({"id":id, "provider":provider, "name":name}))
+            .collect::<Vec<_>>()),
+        "accounts_recover" => {
+            api.accounts_recover(&s("account_id")?)?;
+            crate::usage_watch::notify_accounts_changed();
+            Value::Null
+        }
+        "accounts_confirm_login" => {
+            api.accounts_confirm_login(&s("account_id")?, &s("request")?)?;
+            crate::usage_watch::notify_accounts_changed();
             Value::Null
         }
         "accounts_read_plans" => json!(api.accounts_read_plans()?.recv_blocking().map_err(e)?),
@@ -870,6 +881,22 @@ pub fn dispatch(
             Some(h) => files::read_remote(api, &h, &s("name")?)?,
             None => files::read(&folder()?, &s("name")?)?,
         },
+        "owner_folder" => json!(seq_shell::peers::thread_files::owner_folder(
+            api,
+            id()?,
+            &s("machine_key")?
+        )),
+        "owner_dev_actions" => json!(seq_shell::peers::thread_files::owner_dev_actions(
+            api,
+            id()?,
+            &s("machine_key")?,
+            &s("folder")?
+        )),
+        "owner_models" => json!(seq_shell::peers::thread_files::owner_models(
+            api,
+            id()?,
+            &s("machine_key")?
+        )),
         "thread_file" => files::thread_file(api, &p)?,
         "file_locate" => files::locate(api, &p)?,
         "output_file" => files::output(api, &p)?,
@@ -888,6 +915,9 @@ pub fn dispatch(
             seq_shell::peers::thread_files::attachments_dir().as_deref(),
         )?,
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
+        "account_signout" | "account_set_url" => {
+            connect.registry_change(|| crate::engine::dispatch(api, method, &p))?
+        }
         _ => {
             let result = crate::engine::dispatch(api, method, &p)?;
             if matches!(
@@ -903,13 +933,145 @@ pub fn dispatch(
             }
             result
         }
-    })
+    };
+    if matches!(
+        method,
+        "account"
+            | "accounts_add"
+            | "accounts_remove"
+            | "accounts_adopt_login"
+            | "accounts_confirm_login"
+            | "accounts_recover"
+            | "oauth_finish"
+            | "provider_install_remove"
+            | "provider_program_set"
+    ) {
+        if let Some(live) = api.live.get() {
+            views::refresh_offers(live);
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use seq_shell::sidebar::{LastMessage, SidebarSnapshot};
     use serde_json::json;
+
+    #[test]
+    fn send_steers_only_its_own_row_when_another_writer_queues_the_same_words() {
+        use crate::room_tests::{call, start};
+        use sequence_core::{changes::Change, store::Store};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        call(&app, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
+        let writer = Store::open(app.paths.store.join("sequence.db")).unwrap();
+        let words = "Same words";
+        let threads = ["Draft", "Review"].map(|title| {
+            let tid = writer.create_thread(title, "codex", None).unwrap();
+            writer.set_status(tid, "running").unwrap();
+            writer.queue_add(tid, words).unwrap();
+            tid
+        });
+        // Interleave a second connection after the insert, before send gets its receipt.
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.api
+            .store
+            .lock()
+            .unwrap()
+            .set_change_hook(move |change| {
+                let Change::Queue { thread_id } = *change else {
+                    return;
+                };
+                let rows = writer.queue_list(thread_id).unwrap();
+                if let [first, ours] = rows.as_slice() {
+                    let theirs = writer.queue_add(thread_id, words).unwrap();
+                    tx.send((thread_id, [ours.id, first.id, theirs.id]))
+                        .unwrap();
+                }
+            });
+        let ready = std::sync::Barrier::new(threads.len());
+        let request = |tid: i64| json!({"thread_id":tid.to_string(), "project":root.path(), "model":"", "effort":"", "text":words});
+        let send = |tid: i64| {
+            ready.wait();
+            assert_eq!(call(&app, "send", request(tid)).unwrap(), tid.to_string());
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| send(threads[0]));
+            send(threads[1]);
+        });
+        app.api.store.lock().unwrap().set_change_hook(|_| {});
+        let expected: std::collections::HashMap<_, _> = rx.try_iter().collect();
+        for tid in threads {
+            let queue = app.api.queue_list(tid).unwrap();
+            assert_eq!(
+                queue.iter().map(|q| q.id).collect::<Vec<_>>(),
+                expected[&tid],
+                "only the bridge's own row moves to the front"
+            );
+            // A cancelled steer must never claim an identical neighbour.
+            assert!(app.api.queue_remove(queue[0].id).unwrap());
+            let db = app.api.store.lock().unwrap();
+            // A running turn finishes in Done before the steer retries.
+            db.set_status(tid, "done").unwrap();
+            // Hold the start slot exactly as a concurrent retry can after the turn finishes.
+            let start = app.api.runs.reserve_start(tid).unwrap();
+            drop(db);
+            let retry = |id| {
+                let req = serde_json::from_value(request(tid)).unwrap();
+                app.api.v2_try_send_queued(req, id).unwrap()
+            };
+            assert!(!retry(queue[1].id), "a queued neighbour still needs a turn");
+            assert!(retry(queue[0].id), "a removed row needs no turn");
+            drop(start);
+            let req = serde_json::from_value(request(tid)).unwrap();
+            assert!(app.api.v2_try_send_queued(req, queue[0].id).unwrap());
+            let left = app.api.queue_list(tid).unwrap();
+            assert_eq!(
+                left.iter().map(|q| q.id).collect::<Vec<_>>(),
+                &expected[&tid][1..]
+            );
+        }
+    }
+
+    #[test]
+    fn project_checkouts_reads_the_local_remote_on_demand() {
+        use crate::room_tests::{call, start};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        let folder = root.path().join("studio");
+        std::fs::create_dir(&folder).unwrap();
+        let rows = call(&app, "project", json!({"name":"Studio","path":folder})).unwrap();
+        let checkouts = || call(&app, "project_checkouts", json!({})).unwrap();
+        assert_eq!(
+            checkouts(),
+            json!({"projects":[{"name":"Studio","path":folder,"remote":null}]})
+        );
+
+        std::fs::create_dir(folder.join(".git")).unwrap();
+        std::fs::write(
+            folder.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://example.com/Team/Studio.git\n",
+        )
+        .unwrap();
+        assert_eq!(
+            checkouts(),
+            json!({"projects":[{"name":"Studio","path":folder,"remote":"example.com/team/studio"}]})
+        );
+        let home = call(&app, "home", json!({})).unwrap();
+        assert_eq!(home["projects"], rows);
+        assert!(home["projects"][0].get("remote").is_none());
+    }
 
     /// `home` gives each channel and Pilot its newest message, found by the channel's thread or the Pilot's DM.
     #[test]
@@ -981,6 +1143,88 @@ mod tests {
         };
         assert_eq!(read(own).unwrap(), "draft");
         assert!(read(other).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn access_probes_a_detected_acp_cli_only_after_add() {
+        use crate::{
+            boot,
+            room_tests::{call, fake_bin},
+        };
+        use std::{
+            fs,
+            os::unix::fs::{symlink, PermissionsExt},
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let cli = dir.join("agy");
+        let log = dir.join("agy.log");
+        fs::write(&log, "").unwrap();
+        // Count every launch, including the version check before the ACP handshake.
+        symlink(fake_bin("fake-acp"), dir.join("agy.fake")).unwrap();
+        fs::write(
+            &cli,
+            r#"#!/bin/sh
+echo "$*" >> "$0.log"
+export FAKE_ACP_MODES=1 FAKE_ACP_CALLS="$0.log"
+exec "$0.fake" "$@"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.to_str().unwrap().to_owned();
+        let mut registry = sequence_core::providers::builtin_registry();
+        registry.providers.retain(|p| p.id == "antigravity");
+        let app = boot::boot_with_seqd(
+            boot::open_store(boot::Paths {
+                store: dir.join("app"),
+                data: dir.join("data"),
+                home: dir.to_owned(),
+                guard_id: None,
+            })
+            .unwrap(),
+            Some(Box::new(move || {
+                sequence_core::detect::detect_in(&registry, &path)
+            })),
+            None,
+            dir.join("seqd"),
+            false,
+        )
+        .unwrap();
+        let access = |args| call(&app, "access", args).unwrap();
+        let save = |hidden| {
+            call(
+                &app,
+                "settings.save",
+                json!({"patch":{"added":["antigravity"],"hidden":[hidden]}}),
+            )
+            .unwrap()
+        };
+        let launches = || fs::read_to_string(&log).unwrap();
+        let fresh = access(json!({"model":"antigravity"}));
+        assert_eq!(launches(), "");
+        assert!(fresh.is_null());
+        save("removed:antigravity");
+        let args = json!({"model":"auto","provider":"antigravity"});
+        let removed = access(args.clone());
+        assert_eq!(launches(), "");
+        assert!(removed.is_null());
+        // Unreadable choices fail closed without affecting static modes.
+        app.api
+            .store
+            .lock()
+            .unwrap()
+            .set_kv("desktop.preferences", r#"{"added":true}"#)
+            .unwrap();
+        assert!(call(&app, "access", args.clone()).is_err());
+        assert_eq!(access(json!({"model":"codex"}))["selected"], "full-access");
+        assert_eq!(launches(), "");
+        // Hiding just the picker row still permits discovery.
+        save("antigravity");
+        assert_eq!(access(args)["selected"], "code");
+        assert_eq!(launches(), "--version\nacp\ninitialize\nsession/new\n");
     }
 
     /// `access` and `mode` take the composer's provider: a model id another agent also lists (`auto`) reads and keeps
