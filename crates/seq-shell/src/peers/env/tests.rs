@@ -1864,6 +1864,19 @@ fn linked_model_catalog_needs_admission_and_names_the_owners_seat() {
             assert!(p.get(private).is_none(), "{private} crossed");
         }
     }
+    {
+        let st = studio.store.lock().unwrap();
+        let t = sequence_core::envapi::thread::owned(&st, &uid).unwrap();
+        let ws = st.create_workspace("Studio", "me").unwrap().id;
+        st.set_thread_workspace(t, &ws).unwrap();
+        st.set_workspace_policy(
+            &ws,
+            "me",
+            &sequence_core::workspace_policy::WorkspacePolicy::closed(),
+        )
+        .unwrap();
+    }
+    assert!(read().unwrap().providers.is_empty(), "workspace bars Codex");
     let wrong = laptop.key.to_hex();
     assert_eq!(
         crate::peers::thread_files::owner_models(&api, copy, &wrong),
