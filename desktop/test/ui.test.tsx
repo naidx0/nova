@@ -452,7 +452,7 @@ test("the permission mode sits beside effort's bolt in the picker, and opens the
   assert.match(head, /<button class="pickReset"[^>]*disabled=""/);
   const bare = renderToStaticMarkup(<picker.PickHead level="High" model="Opus" modes={false} showModes={none} list={none} />);
   assert.doesNotMatch(bare, /class="pickMode"|Permissions/);
-  const slots = renderToStaticMarkup(<app.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
+  const slots = renderToStaticMarkup(<picker.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
   assert.match(slots, /^<div class="modeSlots" role="radiogroup" aria-label="Permissions">/);
   assert.deepEqual([...slots.matchAll(/role="radio" data-kind="(\w+)" aria-checked="(\w+)"/g)].map((m) => m[1] + ":" + m[2]),
     ["ask:false", "plan:true", "full:false"]);

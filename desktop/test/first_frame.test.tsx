@@ -1593,7 +1593,11 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
       { id: "old", name: "Original", efforts: ["low"] },
       { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "high"], recommended: "high" },
     ];
-    engine.ownerModels = { "4": { provider: "codex", model: "old", effort: "low", models } };
+    engine.ownerModels = { "4": {
+      current: { agent: "codex", model: "old", effort: "low" },
+      providers: [{ id: "codex", name: "Codex", models },
+        { id: "claude", name: "Claude", models: [{ id: "else", name: "Other provider", efforts: [] }] }],
+    } };
     const copy = { workspace: "Studio", status: "Idle", copy: true, agent: "codex", machine_transport: "direct", machine_name: "Desk", machine_key: "desk" };
     engine.startEngine([{ ...copy, id: "4", title: "Trace" }, { ...copy, id: "5", title: "Another" }]);
   });
@@ -1621,8 +1625,21 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
   assert.deepEqual([payload.thread_id, payload.provider, payload.model, payload.effort], ["4", "codex", "gpt-6.2-sol", "high"]);
   assert.equal(payload.permission_mode, undefined);
   assert.equal(await app.evaluate(() => (globalThis as any).savedDefault), undefined);
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.finish();
+  });
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ state: "detached" });
+  await button.filter({ hasText: "Original" }).waitFor({ timeout: 3000 });
+  await app.evaluate(() => {
+    const host = (globalThis as any).ownerModels["4"].current;
+    host.model = "gpt-6.2-sol";
+    host.effort = "high";
+  });
+  await deliver({ app, page }, [{ topic: "peers://device_done", payload: { thread_id: 4, ok: true } }]);
+  await button.filter({ hasText: "GPT-6.2 Sol" }).waitFor({ timeout: 3000 });
   await page.locator(".threadLink").getByText("Another", { exact: true }).click();
-  await button.waitFor({state:"hidden",timeout:3000});
+  await button.waitFor({ state: "hidden", timeout: 3000 });
 });
 
 test("remote follow-ups use the thread host key even if the controller lacks that provider", async t => {

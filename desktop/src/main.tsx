@@ -60,7 +60,6 @@ import {
   GitHub,
   Reset,
   ProjectMark,
-  ModeGlyph,
   patterns,
   tones,
   toneName,
@@ -69,7 +68,7 @@ import {
 import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { Menu, Item, currentMode, modeForSend, pointOf, under, type Mode, type Modes, type Point } from "./menu";
+import { Menu, Item, currentMode, modeForSend, pointOf, under, type Modes, type Point } from "./menu";
 import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
@@ -180,6 +179,7 @@ const Session = lazy(() => import("./session"));
 // The model picker draws only once it is opened: it loads after the first paint.
 const loadPicker = () => import("./picker");
 const Picker = lazy(() => loadPicker().then((m) => ({ default: m.ModelPicker })));
+const ModeSlots = lazy(() => loadPicker().then((m) => ({ default: m.ModeSlots })));
 const ModelPicker = (props: React.ComponentProps<typeof import("./picker").ModelPicker>) => (
   <Suspense fallback={null}>
     <Picker {...props} />
@@ -419,54 +419,6 @@ function leave(row: Element | null, then: () => Promise<unknown>) {
     .catch(() => {})
     .then(then)
     .then(() => setTimeout(() => el.isConnected && back(), 4000), back);
-}
-// A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
-// the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
-export function ModeSlots({ access, current, pick, step }: {
-  access: Modes;
-  current: Mode;
-  pick: (id: string) => void;
-  step: (id: string) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("[aria-checked=true]")?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <div
-      ref={ref}
-      className="modeSlots"
-      role="radiogroup"
-      aria-label="Permissions"
-      onKeyDown={(e) => {
-        if (e.key !== "Tab" || !e.shiftKey) return;
-        e.preventDefault();
-        e.stopPropagation();
-        step(access.modes[(access.modes.findIndex((m) => m.id === current.id) + 1) % access.modes.length].id);
-      }}
-    >
-      {access.modes.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          className="item"
-          role="radio"
-          data-kind={m.kind}
-          aria-checked={m.id === current.id}
-          data-current={m.id === current.id || undefined}
-          title={m.detail}
-          onClick={() => pick(m.id)}
-        >
-          <ModeGlyph kind={m.kind} />
-          <span className="itemText">
-            <span className="truncate">{m.label}</span>
-            <small className="truncate">{m.detail}</small>
-          </span>
-          {m.id === current.id && <Check className="itemCheck" />}
-        </button>
-      ))}
-    </div>
-  );
 }
 export { olderModels };
 function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
@@ -1082,7 +1034,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const hostModels = copied && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
   const threadChoice = kept?.thread === thread ? kept?.pick : undefined;
-  const defaults = copied ? threadChoice || hostModels :
+  const defaults = copied ? threadPick(hostModels?.current, threadChoice) :
     (lands === "thread" ? threadPick(seat, threadChoice, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
   // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
@@ -1093,9 +1045,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
   const choices = useMemo(() => {
     // A synced conversation keeps its owner's seat, including models only that CLI knows.
-    if (copied) return hostModels?.models?.length && hostModels.provider === current?.agent
-      ? [{ id: hostModels.provider, name: label(hostModels.provider), plan: "", models: hostModels.models }]
-      : [];
+    if (copied) {
+      const host = hostModels?.providers?.find(p => p.id === hostModels.current?.agent);
+      return host?.models.length && host.id === current?.agent ? [{ ...host, plan: "" }] : [];
+    }
     const list = remote
       ? offered(catalog, chosen?.providers || []).filter(p => !seat?.agent || p.id === seat.agent)
       : visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model);
