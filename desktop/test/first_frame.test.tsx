@@ -2889,7 +2889,8 @@ test("Settings finds Motion, shows this installation and distinguishes an offlin
   assert.equal(await page.locator("html").getAttribute("data-motion"), "low");
   await search.fill("version");
   await page.locator(".sheet nav").getByText("General").click();
-  await page.getByText("Nova 0.3.9", { exact: false }).first().waitFor();
+  // Use the same product name as the rest of the first-frame checks.
+  await page.getByText(productName + " 0.3.9", { exact: false }).first().waitFor();
   const check = page.getByRole("button", { name: "Check for updates" });
   await app.evaluate(() => { (globalThis as any).feedOffline = true; });
   await check.click();

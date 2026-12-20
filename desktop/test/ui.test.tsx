@@ -876,7 +876,8 @@ test("the reply sets on whole-pixel lines, and a step that settles rises in on t
   // is now in the run's list, so each rises in there as it lands, and the live line does not.
   assert.match(rule(".steps.live > .stepList > :is(.step, .stack, .said, .thought)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
   const live = renderToStaticMarkup(<Steps rows={["Ran  ls", "Ran  cargo test"]} seconds={1} active />);
-  assert.match(live, /^<div class="steps live" aria-live="polite"><div class="stepList"><div class="step" data-kind="run">/);
+  // The expanded disclosure now precedes the same direct child list. The active line still sits outside it.
+  assert.match(live, /^<div class="steps live" aria-live="polite"><button type="button" class="head" aria-expanded="true"><svg [^]*?<\/svg><span>Steps<\/span><span class="tally truncate">Ran 2 commands<\/span><\/button><div class="stepList"><div class="step" data-kind="run">/);
   assert.match(live, /<\/div><\/div><div class="step now" data-kind="run">/, "the live line stands outside the list");
   const enter = css.slice(css.indexOf("@keyframes enter {"), css.indexOf("\n}", css.indexOf("@keyframes enter {")));
   assert.deepEqual([...enter.matchAll(/\n\s*([a-z-]+):/g)].map((m) => m[1]).sort(), ["opacity", "transform"]);
@@ -2040,7 +2041,8 @@ test("New thread on a computer that runs none of the picked agents says so and d
     "Studio runs none of the agents set up here. Choose another computer.");
   // A remote follow-up needs the saved key even after a different new-thread destination was picked.
   assert.match(source, /const remoteKey = thread \? current\?\.machine_key : machine === "local" \? undefined : machine;/);
-  assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
+  // Only an existing copy may use its confirmed thread route. A new thread still requires an active machine.
+  assert.match(source, /const chosen = copied && remoteKey && thread\s+\? copyOwner\(machines, remoteKey, thread, !detail\.error && link\.status\?\.bound \? hostState : undefined\)\s+: remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
   // A synced reply needs an online host instead of a local model. Other coding prompts still require a pick.
