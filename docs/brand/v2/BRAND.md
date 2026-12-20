@@ -417,7 +417,10 @@ Never recolour it with an accent, stretch it or add effects.
   model.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
-- Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
+- The rail shows up to three concentric rings, one per reporting plan, filled clockwise from the top.
+  Each shows the least remaining quota across that plan’s windows in `--t2`, switching to `--warn` at 20% or less.
+  When more than three plans report, show the three with the least left.
+- Detailed usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
 ### Inline file chips and links

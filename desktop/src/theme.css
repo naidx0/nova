@@ -870,11 +870,6 @@ main,
   --row: var(--sel);
   background: var(--row);
 }
-/* Another computer runs this thread: a still hairline inside the row's edge, never violet and never moving, so
-   running and needs-you keep their own marks. */
-.threadRow[data-hosted] {
-  box-shadow: inset 0 0 0 var(--hairline) var(--line2);
-}
 .threadRow .threadLink {
   display: flex;
   flex-direction: column;
@@ -1618,26 +1613,19 @@ footer .footMeters:last-child {
 footer[inert] {
   visibility: hidden;
 }
-/* The rail's usage: a solid bar per plan, its fill scaled by transform from the left. */
-.rail .railBar {
-  position: relative;
-  display: block;
-  width: 28px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: var(--pill);
-  background: var(--s3);
+.rail .railRings {
+  width: calc(2 * var(--space-16));
+  height: calc(2 * var(--space-16));
+  transform: rotate(-90deg);
 }
-.rail .railBar > i {
-  position: absolute;
-  inset: 0;
-  background: var(--t2);
-  transform: scaleX(var(--v));
-  transform-origin: left;
-  transition: transform var(--t-panel) var(--settle);
+.railRings circle {
+  stroke: var(--s3);
 }
-.rail .railBar[data-high] > i {
-  background: var(--warn);
+.railRings [stroke-dasharray] {
+  stroke: var(--t2);
+}
+.railRings [data-high] [stroke-dasharray] {
+  stroke: var(--warn);
 }
 .rail .railLeft {
   margin-top: -2px;
