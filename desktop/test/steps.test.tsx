@@ -727,3 +727,12 @@ test("the last command joins its group as soon as it finishes, including repeat 
   assert.doesNotMatch(done, />Running</);
   assert.match(done, />Thinking</);
 });
+
+test("a live run can fold its history and keep the current step visible", () => {
+  const draw = (open?: boolean) => renderToStaticMarkup(<Steps rows={run} seconds={5} active
+    shared={{ first: true, all: run, open, set() {} }} />);
+  assert.match(draw(), /aria-expanded="true"/);
+  assert.match(draw(false), /aria-expanded="false"/);
+  assert.doesNotMatch(draw(false), /crates\/live.rs/);
+  assert.match(draw(false), /cargo test/);
+});

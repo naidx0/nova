@@ -20,7 +20,7 @@ type Entry = {
   archived?: boolean;
 };
 // A live reply: its text, where a step or another phase split it (`breaks`), and the phase each part declared, by part.
-export type Stream = { text: string; breaks?: number[]; phases?: Phase[]; ended?: boolean; after?: number; finished?: boolean; author?: string };
+export type Stream = { text: string; steps?: Data[]; breaks?: number[]; phases?: Phase[]; ended?: boolean; after?: number; finished?: boolean; author?: string };
 
 // A text event's words joined to the live reply. A phase other than the part's own starts a part of its own; a mark with
 // no words names the part it ends, and nothing when no words came since the last boundary.
@@ -43,7 +43,7 @@ function said(prior: Stream | undefined, event: Data) {
       phases[at] = phase;
     }
   }
-  return { text: text + event.delta, breaks, phases, ended: mark || (!event.delta && prior?.ended) };
+  return { text: text + event.delta, ...(prior?.steps && { steps: prior.steps }), breaks, phases, ended: mark || (!event.delta && prior?.ended) };
 }
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
 const answerKey = (thread: string, id: string) => JSON.stringify([thread, id]);
@@ -261,7 +261,7 @@ export class QueryStore {
       // A room sends done before its report text, which may still be waiting for a frame.
       const stream = this.pending.get(id) ?? this.streams.get(id);
       if (detail?.thread_id === id && detail.turn_started_at_ms == null && stream
-        && persisted(stream, result.data.messages)) {
+        && ((stream.finished && !stream.text && stream.steps) || persisted(stream, result.data.messages))) {
         this.pending.delete(id);
         this.turns.delete(id);
         this.publish(id);
@@ -431,6 +431,21 @@ export class QueryStore {
           if (this.pending.has(id)) this.pending.set(id, next);
           else this.publish(id, next);
         }
+      }
+      // A watched command arrives before its synced message. Update the same row in place on completion.
+      if (payload.watched && event?.type === "step" && !this.paused) {
+        const prior = this.pending.get(id) ?? this.streams.get(id);
+        const live = prior?.finished ? undefined : prior;
+        const steps = [...(live?.steps ?? [])];
+        const at = event.id ? steps.findIndex(s => s.call === event.id) : -1;
+        const row = { id: -1 - steps.length, created_at: Date.now(), role: "assistant", kind: "step",
+          call: event.id, body: JSON.stringify(event) };
+        if (at < 0) steps.push(row);
+        else steps[at] = { ...steps[at], body: row.body };
+        const next = { text: "", ...live, steps };
+        this.pending.delete(id);
+        this.publish(id, next);
+        return;
       }
       if (endsStream(event)) {
         this.finish(id);

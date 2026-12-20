@@ -338,7 +338,7 @@ impl Api {
                 m.queued += 1;
                 continue;
             }
-            let status = row_status(t, summary, false);
+            let status = row_status(&t.status, summary, false);
             if matches!(
                 status,
                 V2ThreadStatus::Working | V2ThreadStatus::Waiting | V2ThreadStatus::NeedsYou

@@ -496,7 +496,11 @@ function Diff({ more }: { more: string }) {
 function Thought({ text }: { text: string }) {
   const [open, set] = useState(false);
   return (
-    <div className="thought">
+    <div className="thought" onClick={(e) => {
+      if ((e.target as Element).closest("button") || window.getSelection()?.isCollapsed === false) return;
+      e.stopPropagation();
+      set(!open);
+    }}>
       <button type="button" className="step" data-kind="think" aria-expanded={open} onClick={() => set(!open)}>
         <Brain />
         <span className="verb">Thought</span>
@@ -664,7 +668,12 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
 }) {
   const [local, set] = useState<boolean>();
   const state = shared ? shared.open : local;
-  const open = !!state;
+  const open = state ?? !!active;
+  const foldFromRow = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest("button, a, input, textarea, [role=button]")) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    (shared?.set ?? set)(!open);
+  };
   const clock = useClock(!!active && !writing && !hideThinking, seconds);
   if (hideThinking || (!rows.length && (!active || writing))) return null;
   if (!active && shared && !shared.first && !open) return null;
@@ -693,15 +702,17 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
   if (active) {
     const current = parsed.at(-1)?.commandStatus === "done" ? undefined : steps.at(-1);
     const done = writing || !current ? steps : steps.slice(0, -1);
+    const thought = current?.kind === "think" && current.text;
     return (
-      <div className="steps live" aria-live="polite">
-        {!!done.length && <List steps={done} root={root} />}
-        {waiting ?? (!writing && <Row key="now" step={current ?? thinking} clock={clock} root={root} />)}
+      <div className="steps live" aria-live="polite" onClick={foldFromRow}>
+        {(!!done.length || !!thought) && (!shared || shared.first) && toggle("Steps", tally(shared ? shared.all.map(toStep) : parsed))}
+        {open && !!done.length && <List steps={done} root={root} />}
+        {waiting ?? (!writing && <Row key="now" step={thought && !open ? thinking : current ?? thinking} clock={clock} root={root} />)}
       </div>
     );
   }
   return (
-    <div className="steps">
+    <div className="steps" onClick={foldFromRow}>
       {(!shared || shared.first) && toggle(seconds > 0 ? "Worked for " + duration(seconds) : "Steps",
         tally(shared && shared.all.length !== rows.length ? shared.all.map(toStep) : parsed))}
       {fold(steps)}

@@ -60,6 +60,10 @@ before(async () => {
       }
       if (op === "archived_threads" && global.archivedImport) return [{id:"8",title:"Review notes"}];
       if (op === "restore_thread" && global.archivedImport) return true;
+      if (op === "watch_threads") {
+        global.watches = args.threads;
+        return true;
+      }
       if (op === "detail" && global.importedMessages) return {
         detail:{thread_id:args.thread}, messages:global.importedMessages, imported:{provider:"claude",model:"test",folder:global.archivedImport?.path || "/studio"}
       };
@@ -231,7 +235,11 @@ before(async () => {
         return [{ id: "review", name: "Review crew", description: "Reviews each change", team_file: { pilots: [] } }];
       return {};
     });
-    ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
+    ipcMain.handle("update", (_, op) => {
+      if (op === "version") return "0.3.9";
+      if (op === "refresh" && global.feedOffline) throw Error("Offline");
+      return op === "resume" && theme === "dark" ? { page: "Usage" } : null;
+    });
     ipcMain.handle("roomLink", () => theme === "dark" ? "sequence://join/abcd-efgh-ijkl-mnop" : undefined);
     ipcMain.handle("connectLink", () => {});
     ipcMain.handle("connectCheck", (_, host) => "https://" + host);
@@ -2828,4 +2836,66 @@ test("a side thread opens its own preview even with a local parent", async t => 
   assert.equal(await app.evaluate(() => (globalThis as any).previewThread), "2");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).forwarded),
     { key:"mac", port:4321, thread:"2", preview_uid:"remote-child" });
+});
+
+test("a hosted command streams before sync, folds by row, and leaves on tab switch", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.catalog = { providers: [], configured: [], defaults: {} };
+    engine.hosts = [{ key: "pc", name: "Desk", form: "desktop", online: true }];
+    engine.messages = [{ id: 1, role: "user", kind: "text", body: "Check build", created_at: Date.now() }];
+    engine.startEngine([
+      { id: "1", title: "Desk build", workspace: "Studio", machine_name: "Desk", machine_transport: "direct", folder: "", copy: true, status: "Idle", machine_key: "pc" },
+      { id: "2", title: "Other work", workspace: "Studio", machine_transport: "local", folder: "/studio", status: "Idle" },
+    ]);
+  });
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.locator(".threadLink").getByText("Desk build").click();
+  await page.locator(".transcript .prompt").waitFor();
+  const watches = (length: number) => app.evaluate(async (_, n) => {
+    const engine = globalThis as any;
+    for (let i = 0; i < 100 && engine.watches?.length !== n; i++) await new Promise(r => setTimeout(r, 20));
+    return engine.watches;
+  }, length);
+  assert.deepEqual(await watches(1), ["1"]);
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    for (const event of [
+      { type: "step", id: "read", kind: "read", label: "Read", target: "result.txt", status: "done" },
+      { type: "step", id: "build", kind: "term", label: "Run", target: "cargo test", status: "running" },
+    ]) win.webContents.send("event", { topic: "thread://event", payload: { thread_id: "1", watched: true, event } });
+  });
+  const live = page.locator(".steps.live");
+  await live.locator(".waitingOn .shimmer").waitFor({ timeout: 3000 });
+  await live.getByText("result.txt").click({ timeout: 3000 });
+  assert.equal(await live.locator(".head").getAttribute("aria-expanded"), "false");
+  await live.getByText("cargo test").click();
+  await live.getByText("result.txt").waitFor();
+  await page.locator(".threadLink").getByText("Other work").click();
+  await page.locator("header").getByText("Other work").waitFor();
+  assert.deepEqual(await watches(0), []);
+});
+
+test("Settings finds Motion, shows this installation and distinguishes an offline check from up to date", async t => {
+  const { app, page } = await threadPair(t);
+  await page.getByTitle("Settings", { exact: true }).click();
+  const search = page.getByPlaceholder("Search settings");
+  await search.fill("motion");
+  await page.locator(".sheet nav").getByText("Appearance").click();
+  await page.getByLabel("Low power motion").click();
+  assert.equal(await page.locator("html").getAttribute("data-motion"), "low");
+  await search.fill("version");
+  await page.locator(".sheet nav").getByText("General").click();
+  // Use the same product name as the rest of the first-frame checks.
+  await page.getByText(productName + " 0.3.9", { exact: false }).first().waitFor();
+  const check = page.getByRole("button", { name: "Check for updates" });
+  await app.evaluate(() => { (globalThis as any).feedOffline = true; });
+  await check.click();
+  await page.getByText(/check for updates. Try again/).waitFor();
+  await app.evaluate(() => { (globalThis as any).feedOffline = false; });
+  await check.click();
+  await page.getByText(/up to date/).first().waitFor();
 });

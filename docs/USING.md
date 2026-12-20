@@ -311,7 +311,9 @@ To group threads within Pinned, Active and Settled, turn on **Thread options > G
 
 ### Replying from another computer
 
-Update both computers and keep the computer that owns the thread online.
+Update both computers and keep the computer that owns the thread online. Open a synced thread to follow its
+reply and commands live. Click **Steps** or a work row to fold the history. The current command stays visible.
+If a computer looks offline, open **Settings > Computers & Mesh** and choose **Refresh computers**.
 
 - Send a message. The original computer runs it in the thread’s project folder, with its provider account,
   permissions, model and effort. You can reply without installing that provider here.
@@ -364,8 +366,9 @@ use a token of your own, open **Use an access token instead**.
 
 ## Updates
 
-Nova checks for updates at startup and every four hours while it is open. When a release is available,
-select the cloud button above Usage in the sidebar to see the version and release notes.
+Open **Settings > General** to see the installed version and choose **Check for updates**. Nova also checks
+at startup, every four hours and when you return to the window at least 15 minutes after the last check.
+When a release is available, select the cloud button above Usage in the sidebar to see the version and release notes.
 
 Choose **Update this computer** to install it. Nova verifies the download, restarts and reopens your thread.
 Closing the update window leaves your current version installed.

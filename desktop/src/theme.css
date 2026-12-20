@@ -2161,6 +2161,9 @@ article .mdLink[aria-disabled="true"] {
    one line happening now shimmers. */
 /* One rhythm for every line of a run: rows 28px tall, 2px apart, an icon column 15px wide, and no margins of their
    own on prose or thoughts, so a wait, a command, a thought and a sentence sit the same distance apart. */
+.steps:has(.head) {
+  cursor: pointer;
+}
 .steps {
   display: flex;
   flex-direction: column;
@@ -2184,7 +2187,7 @@ article .mdLink[aria-disabled="true"] {
   text-align: left;
 }
 .steps .head {
-  align-self: flex-start;
+  align-self: stretch;
   max-width: calc(100% + 4px);
   color: var(--t2);
 }
