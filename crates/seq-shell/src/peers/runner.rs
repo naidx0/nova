@@ -47,7 +47,8 @@ impl RunPlan {
 
 /// A linked turn uses the host's catalog. ACP agents do not need CLI model flags.
 pub(super) fn resolve_machine(live: &crate::live::Live, plan: &mut RunPlan) -> Result<(), String> {
-    let reg = crate::Api::models_for(Some(live));
+    // Existing linked agents can still run when hidden from the new-thread picker.
+    let reg = crate::Api::run_models_for(Some(live));
     let model = reg
         .provider(&plan.provider)
         .and_then(|p| {
