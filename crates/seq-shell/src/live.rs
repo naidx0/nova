@@ -1004,6 +1004,9 @@ impl Live {
             .chosen_providers()?
             .is_some_and(|ids| !ids.iter().any(|id| id == agent))
         {
+            if self.headless_providers.get().is_some() {
+                return Err(format!("This host does not allow {agent}. Check --providers on the computer running Connect."));
+            }
             return Err(format!(
                 "Add {agent} in Settings on this computer before starting a run."
             ));
