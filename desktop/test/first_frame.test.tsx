@@ -147,7 +147,7 @@ before(async () => {
           throw Error("Mac offline");
         }
       }
-      if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
+      if (op === "detail" && global.pilot && args.thread === "9") return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
       if (op === "models_refresh") {
         global.refreshed = args.providers;
         if (global.slowCatalog) await new Promise((_, reject) => global.failCatalog = () => {
@@ -872,27 +872,50 @@ async function hideDefault(t: TestContext) {
   return { app, page, model, settings };
 }
 
-test("Pilot DM input gives a short draft extra room and grows above the controls with an image", async t => {
+test("Pilot DM drafts match the thread composer and grow below an attached image", async t => {
   const { app, page, box, commit } = await open(t, "light");
+  await page.setViewportSize({ width: 1600, height: 680 });
   await commit();
   await app.evaluate(() => {
     const engine = globalThis as any;
     engine.pilot = { id: "scout", name: "Scout", role: "Reviews changes", agent: "claude", model: "one" };
-    engine.startEngine();
+    engine.startEngine([{ id: "1", title: "Review", workspace: "Studio", status: "Idle" }]);
   });
+  // A short Pilot draft now shares the thread's one-line pill, including its responsive control row.
+  const measure = async (width: number) => {
+    await page.locator(".chat:not(.new)").evaluate((chat, w) => {
+      chat.style.boxSizing = "content-box";
+      chat.style.maxWidth = w + "px";
+    }, width);
+    await box.fill("Review this");
+    const short = await box.evaluate(el => {
+      const composer = el.closest(".composer")!;
+      const frame = composer.getBoundingClientRect();
+      const style = getComputedStyle(composer);
+      const controls = [...composer.querySelectorAll("textarea, .add, .model, .send")].map(item => {
+        const rect = item.getBoundingClientRect();
+        return [rect.top - frame.top, rect.height];
+      });
+      return { height: frame.height, controls, radius: style.borderRadius, fill: style.backgroundColor };
+    });
+    await box.fill("Review this\nCheck spacing\nSuggest edits");
+    const draft = (await box.boundingBox())!;
+    assert.ok(draft.height > short.controls[0][1]);
+    assert.equal(await box.evaluate(el => el.scrollHeight), draft.height);
+    return { short, height: draft.height };
+  };
+  await page.locator(".threadLink").getByText("Review", { exact: true }).click();
+  const narrow = await measure(500);
+  const wide = await measure(620);
+  assert.equal(wide.short.height, 44);
+  assert.ok(narrow.short.height > wide.short.height);
   await page.getByTitle("Workspace", { exact: true }).click();
   await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
   await page.locator(".profile").waitFor();
   await attachPicture({ page, box });
-  for (const width of [1024, 1440]) {
-    await page.setViewportSize({ width, height: 680 });
-    await box.fill("Review this");
-    const short = (await box.boundingBox())!;
-    assert.ok(short.height >= 36, `Pilot input at ${width} is only ${short.height}px tall`);
-    await box.fill("Review this\nCheck spacing\nSuggest edits");
+  for (const [width, thread] of [[500, narrow], [620, wide]] as const) {
+    assert.deepEqual(await measure(width), thread);
     const draft = (await box.boundingBox())!;
-    assert.ok(draft.height > short.height);
-    assert.equal(await box.evaluate(el => el.scrollHeight), draft.height);
     const strip = (await page.locator(".draftImages").boundingBox())!;
     assert.ok(strip.y + strip.height <= draft.y);
   }
