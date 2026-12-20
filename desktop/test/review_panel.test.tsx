@@ -59,7 +59,9 @@ test("a row says its severity, title, why, place and fix, and where it stands", 
   const row = (f: ReviewFinding, chosen = false) =>
     renderToStaticMarkup(<review.Row f={f} chosen={chosen} toggle={() => {}} open={() => {}} />);
   const open = row(finding("f1", { severity: "P1", start: 2, end: 3, fix: "Apply it once." }), true);
-  assert.match(open, /data-sev="P1"[^>]*>P1</);
+  // Changed expectation: severity reads as a word in its colour (Must fix, Worth a look, Note), never a P1 chip, as the
+  // Review tool's approved design asks; the review's own P1 to P3 stay its data.
+  assert.match(open, /data-sev="P1"[^>]*>Must fix</);
   assert.match(open, /<b>Title f1<\/b>/);
   assert.match(open, /<p>Why f1<\/p>/);
   assert.match(open, />src\/cart.js:2-3</);
