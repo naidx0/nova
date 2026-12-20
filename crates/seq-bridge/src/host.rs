@@ -62,7 +62,7 @@ pub async fn run(listener: TcpListener) -> R<()> {
         endpoint::Endpoint::publish(&app.paths, listener.local_addr().map_err(e)?.port(), &key)
             .map_err(e)?;
     let admission = Admission::new();
-    let (events, _) = broadcast::channel::<Message>(128);
+    let (events, _) = broadcast::channel(128);
     {
         let mut clients = FuturesUnordered::new();
         let mut upgrades = FuturesUnordered::new();
@@ -93,11 +93,15 @@ pub async fn run(listener: TcpListener) -> R<()> {
                     }
                 }
                 Ok((topic, payload)) = app.events.recv() => {
+                    let watched = if topic == "thread://event" && payload["watched"] == true {
+                        let Some(thread) = payload["thread_id"].as_i64() else { continue };
+                        Some(thread)
+                    } else { None };
                     let frame = event_frame(&app.api, &topic, payload);
-                    let _ = events.send(Message::Text(frame.to_string().into()));
+                    let _ = events.send((watched, Message::Text(frame.to_string().into())));
                 }
                 Some(frame) = output.recv() => {
-                    let _ = events.send(Message::Text(frame.to_string().into()));
+                    let _ = events.send((None, Message::Text(frame.to_string().into())));
                 }
             }
         }
@@ -118,7 +122,7 @@ async fn window(
     app: &boot::Booted,
     admission: &Admission,
     terminals: &terminal::Terminals,
-    mut events: broadcast::Receiver<Message>,
+    mut events: broadcast::Receiver<(Option<i64>, Message)>,
     hello: &Value,
 ) -> bool {
     let (tx, mut rx) = mpsc::channel::<Value>(128);
@@ -127,7 +131,8 @@ async fn window(
         let mut shutdown = false;
         let frame = tokio::select! {
             event = events.recv() => match event {
-                Ok(frame) => frame,
+                Ok((Some(thread), _)) if !window.watches.0.contains_key(&thread) => continue,
+                Ok((_, frame)) => frame,
                 Err(_) => break,
             },
             Some(reply) = rx.recv() => Message::Text(reply.to_string().into()),

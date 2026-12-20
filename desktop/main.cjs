@@ -567,7 +567,11 @@ app.on("before-quit", (event) => {
   if (!held) child.once("exit", () => app.quit());
   held = true;
 });
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => {
+  // A renderer can close the last window without a BrowserWindow close event.
+  stop();
+  app.quit();
+});
 if (process.argv.includes("--stop-host")) {
   host.stop(engineEnv()).then(() => app.exit(0), () => app.exit(1));
 } else if (!app.requestSingleInstanceLock()) app.quit();

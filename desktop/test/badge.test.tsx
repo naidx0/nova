@@ -15,13 +15,15 @@ const require = createRequire(new URL("main.cjs", desktop));
 const bridgeName = "nova";
 // product-copy: end
 
-function load(file: string, platform: string, modules: Record<string, unknown>) {
+function load(file: string, platform: string, modules: Record<string, unknown>, argv: string[] = []) {
   runInNewContext(readFileSync(new URL(file, desktop), "utf8"), {
     Buffer,
     console,
     AbortSignal,
+    setTimeout,
+    clearTimeout,
     __dirname: fileURLToPath(desktop),
-    process: { platform, execPath: "/electron", argv: [], env: { NOVA_DISABLE_UPDATE_CHECK: "1" } },
+    process: { platform, execPath: "/electron", argv, env: { NOVA_DISABLE_UPDATE_CHECK: "1" } },
     require: (name: string) => name in modules ? modules[name] : require(name),
     window: { addEventListener() {} },
   }, { filename: file });
@@ -30,6 +32,7 @@ function load(file: string, platform: string, modules: Record<string, unknown>) 
 async function startHost(
   platform: string, delay: boolean | "fail" | "early" = false,
   modules: Record<string, unknown> = {}, clearStorageData?: () => Promise<void>,
+  persistent = false,
 ) {
   let ready!: () => void;
   let shown = false;
@@ -63,6 +66,10 @@ async function startHost(
     requestSingleInstanceLock: () => true,
     whenReady: async () => {},
     quit() {
+      if (persistent) {
+        quit.emit("before-quit", { preventDefault() {} });
+        return;
+      }
       if (delay === "fail" || delay === "early") calls.push("quit");
       else throw new Error("mock host could not start");
     },
@@ -70,6 +77,13 @@ async function startHost(
     setBadgeCount: (count: number) => calls.push(count),
   });
   class Socket extends EventEmitter {
+    static OPEN = 1;
+    readyState = Socket.OPEN;
+    send(frame: string) {
+      const { id, method } = JSON.parse(frame);
+      calls.push(method);
+      queueMicrotask(() => this.emit("message", JSON.stringify({ id, result: true })));
+    }
     constructor() {
       super();
       ready = () => { this.emit("open"); };
@@ -101,9 +115,10 @@ async function startHost(
       return lines;
     } },
     ws: Socket,
+    "./host.cjs": { attachOrSpawn: async () => new Socket() },
     "./updater.cjs": { poll() {} },
     ...modules,
-  });
+  }, persistent ? [] : ["--ephemeral"]);
   await new Promise<void>((resolve) => setImmediate(resolve));
   if (delay === "early") {
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -114,8 +129,24 @@ async function startHost(
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   const sender = { sender: contents, senderFrame: frame };
-  return { calls, handlers, sender, win, rpc: () => handlers.get("rpc")!(sender, "home"), quit: () => quit.emit("before-quit") };
+  return { calls, handlers, sender, win, rpc: () => handlers.get("rpc")!(sender, "home"),
+    quit: () => quit.emit("before-quit", { preventDefault() {} }),
+    closeLast: () => quit.emit("window-all-closed") };
 }
+
+test("last window detaches even without a close event, only explicit Quit stops the host", async () => {
+  const start = () => startHost("win32", false, {}, undefined, true);
+  const last = await start();
+  assert.throws(() => last.handlers.get("rpc")!(last.sender, "host.stop"), /Unexpected method/);
+  last.closeLast();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(last.calls, []);
+  await assert.rejects(last.rpc(), /Engine disconnected/);
+  const explicit = await start();
+  explicit.quit();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(explicit.calls, ["host.stop"]);
+});
 
 // Notifications are popups only. Neither unread Pilot messages nor approvals should badge the app icon.
 test("the host keeps popup IPC without a Dock, taskbar or app badge", async () => {

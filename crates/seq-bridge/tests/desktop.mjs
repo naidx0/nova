@@ -141,7 +141,16 @@ test("persistent host authenticates, keeps a PTY across detach and stops cleanly
   const h = await persistent(t);
   const { port, host_generation, pid } = h.descriptor;
   assert.match(host_generation, /^[a-f0-9]{32}$/);
-  if (process.platform !== "win32") assert.equal(statSync(h.path).mode & 0o777, 0o600);
+  if (process.platform === "win32") {
+    const ps = join(h.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const acl = execFileSync(ps, ["-NoProfile", "-Command",
+      "$acl = Get-Acl -LiteralPath $env:DESCRIPTOR; $acl.AreAccessRulesProtected; $acl.Access.Count; $acl.Sddl"],
+    { env: { ...h.env, DESCRIPTOR: h.path }, windowsHide: true, encoding: "utf8" });
+    assert.match(acl, /True\s+1\s+.*D:P\(A;;FA;;;OW\)/);
+  } else {
+    assert.equal(statSync(h.path).mode & 0o777, 0o600);
+    assert.equal(statSync(join(h.env.SEQUENCE_DATA, "host.sock")).mode & 0o777, 0o600);
+  }
   assert.equal(JSON.stringify(h.descriptor).match(/[a-f0-9]{64}/), null);
   const bad = new WebSocket("ws://127.0.0.1:" + port);
   await assert.rejects(once(bad, "open"), /403/);
@@ -1362,7 +1371,7 @@ test("research catalog, install, toggle and verification cross the desktop bridg
 });
 
 test("PR panel, job log and one engine-held merge round trip through desktop IPC", async (t) => {
-  const { call, env, project } = await chosenSession(t);
+  const { call, env, project, events } = await chosenSession(t);
   const root = env.SEQUENCE_DEBUG_PROFILE;
   const world = join(root, "pr.json");
   const fake = resolve("tests/fixtures/fake-bins/fake-gh-pr");
@@ -1425,6 +1434,11 @@ test("PR panel, job log and one engine-held merge round trip through desktop IPC
   assert.ok(merge.rev > started.rev);
   assert.equal((await call("pr_merge", ask)).state, "merged", "a second ask answers the same state");
   assert.deepEqual(merges(), [`pr merge ${url} --squash --match-head-commit ${head}`]);
+  // A panel read can see merged while the background confirmation is still starting gh on Windows.
+  const confirmed = () => events.some(e => e.topic === "thread://pr_merge" && e.payload.merge.state === "merged");
+  for (let i = 0; i < 100 && !confirmed(); i++) await delay(50);
+  assert.ok(confirmed(), "the background merge finished before closing the bridge");
+  assert.equal((await call("thread_pr_panel", { thread_id })).status.state, "merged");
 });
 
 test("every desktop IPC method has a TypeScript contract and a Rust handler", () => {

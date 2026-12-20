@@ -1,4 +1,4 @@
-// Only Electron's main process can reach the host discovery channel.
+// Discovery stays in Electron's main process. The renderer only sees desktop RPCs.
 const { spawn } = require("node:child_process");
 const { once, on } = require("node:events");
 const { readFile } = require("node:fs/promises");
@@ -23,7 +23,7 @@ async function attach(env) {
     throw Error("Invalid host descriptor");
   const path = process.platform === "win32" ? "\\\\.\\pipe\\nova-" + host_generation : join(data, "host.sock");
   const signal = AbortSignal.timeout(2500);
-  const pipe = createConnection(path);
+  const pipe = createConnection(path).setEncoding("utf8");
   let socket;
   try {
     let line = "";

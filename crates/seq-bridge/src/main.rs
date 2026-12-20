@@ -281,8 +281,8 @@ impl Window {
             })
             .await
             .unwrap_or_else(|_| Err("Command failed".into()));
-            drop(permit);
             let _ = tx.send(response(id, result)).await;
+            drop(permit);
         });
         None
     }
