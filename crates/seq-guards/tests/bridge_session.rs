@@ -108,7 +108,7 @@ const ELECTRON_FACTS: &[&str] = &[
     "event.preventDefault();",
     "if (!held) child.once(\"exit\", () => app.quit());",
     "else if (running()) child.once(\"exit\", () => app.exit(1));",
-    "win.webContents.on(\"render-process-gone\", () => app.quit());",
+    "win.webContents.on(\"render-process-gone\", () => { stop(); app.quit(); });",
     // request() refuses a closed socket: no answer travels after the loss.
     "if (socket.readyState !== WebSocket.OPEN) throw Error(\"Engine unavailable\");",
     // The preview: its own session, no shell preload, nothing but web, blob and data URLs, and for a PDF only its own
@@ -183,16 +183,21 @@ fn the_bridge_session_model_matches_the_code() {
         terminals < receiver,
         "{BRIDGE}: the reply receiver must drop before the terminals"
     );
-    // One listener in the whole bridge.
+    // One TCP listener. Persistent discovery also has a local, same-user Unix socket.
     for file in std::fs::read_dir(seq_guards::repo_root().join("crates/seq-bridge/src")).unwrap() {
         let path = file.unwrap().path();
         let src = std::fs::read_to_string(&path).unwrap();
         let binds = src.matches("::bind(").count();
-        let expected = usize::from(path.ends_with("main.rs"));
+        let expected = usize::from(path.ends_with("main.rs") || path.ends_with("endpoint.rs"));
+        if path.ends_with("endpoint.rs") {
+            assert!(src.contains("tokio::net::UnixListener::bind(&path)"));
+            assert!(src.contains("peer.uid() == uid"));
+            assert!(src.contains(".reject_remote_clients(true)"));
+        }
         assert_eq!(
             binds,
             expected,
-            "{}: a listener outside main.rs",
+            "{}: unexpected listener count",
             path.display()
         );
     }

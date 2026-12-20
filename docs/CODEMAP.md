@@ -31,7 +31,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/` | sequence-core: events, runner, approvals, store, memory, context, groups; pure Rust, no Tauri |
 | `crates/daemon/` | seqd, the headless sidecar: run, mcp, mcp-approve, brief, connector-run, gate-hook, ticket, JSON subcommands |
 | `crates/seq-accounts/` | accounts per provider with isolated config homes, thread pins and sign-in status |
-| `crates/seq-bridge/` | Private loopback JSON-RPC server and event stream for the desktop parent |
+| `crates/seq-bridge/` | Private loopback JSON-RPC server and event stream for the desktop |
 | `crates/seq-clis/` | agent CLI detection, latest versions, updates with rollback and pin |
 | `crates/seq-corpus-net/` | the sealed corpus channel between computers: per-key access grants (all or named ACL tags), budget-capped search answers merged across hosts, paged document reads |
 | `crates/seq-guards/` | tests that scan the tree for repo rules (no middle dot, no token reads, ToS lint, no network in seqd); no dependencies |
@@ -207,8 +207,10 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/actions.rs` | One-click project actions: the commands a project offers (its files, its `.nova/actions.json`), run and stopped for the person, an agent and a new worktree's setup |
 | `crates/seq-bridge/src/boot.rs` | Profile selection, single instance, store startup and shell services |
 | `crates/seq-bridge/src/connect.rs` | Headless enrollment and the Connect RPCs for sign-in, admissions, fleet, previews and handoff |
+| `crates/seq-bridge/src/endpoint.rs` | Profile discovery and owner-only local IPC for authenticating desktop connections |
 | `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |
 | `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution; a thread another computer runs reads its files from there |
+| `crates/seq-bridge/src/host.rs` | Persistent desktop runtime, client attachment, approval handling and shutdown |
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
 | `crates/seq-bridge/src/device_tests.rs` | Linking two fresh computers through the bridge starts peer chats on demand, and the saved display name is the name peers see |
 | `crates/seq-bridge/src/room_tests.rs` | Live coding sessions, isolated room invitations, admission, message delivery and restart without accounts |
@@ -217,7 +219,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/session_bench_tests.rs` | A live coding guest's read-only files, changes, terminal and preview through the session, closed on removal and unsharing |
 | `crates/seq-bridge/src/teach.rs` | Validates and writes personal skills and project rules exported by the Browser recorder |
 | `crates/seq-bridge/src/teach_fs.rs` | Opens export directories without following links and publishes documents inside them |
-| `crates/seq-bridge/src/terminal.rs` | Terminal PTYs, one owner per socket so a blocked paste never holds up resize or close |
+| `crates/seq-bridge/src/terminal.rs` | Host-owned terminal PTYs with a single attached writer and independent resize and close |
 | `crates/seq-bridge/src/usage_watch.rs` | Watch local usage files and notify the desktop of updated rollups |
 | `crates/seq-bridge/src/views.rs` | Settings, usage meters, machines and search views assembled for the desktop |
 

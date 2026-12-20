@@ -1,4 +1,4 @@
-//! One owner per socket serializes PTY operations. A blocked paste never holds up resize or close.
+//! One host worker serializes PTY operations. Each request reserves its own window's reply slot.
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use seq_shell::{e, Api, R};
 use serde_json::{json, Value};
@@ -12,7 +12,9 @@ use std::{
 use tokio::sync::mpsc::Sender;
 
 struct Session {
-    thread: Option<(i64, std::path::PathBuf)>,
+    root: std::path::PathBuf,
+    thread: Option<i64>,
+    owner: Sender<Value>,
     child: Box<dyn Child + Send + Sync>,
     master: Box<dyn MasterPty + Send>,
     input: mpsc::SyncSender<String>,
@@ -137,7 +139,14 @@ pub(crate) fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
     event("terminal://exit", "");
 }
 
-fn open(api: &Api, p: &Value, id: String, tx: Sender<Value>) -> R<Session> {
+fn open(
+    sessions: &mut HashMap<String, Session>,
+    api: &Api,
+    p: &Value,
+    id: String,
+    tx: Sender<Value>,
+    owner: &Sender<Value>,
+) -> R<Value> {
     let (root, _) = crate::files::command_scope(api, p)?;
     if !root.is_absolute() || !root.is_dir() {
         return Err("Project folder unavailable".into());
@@ -148,14 +157,28 @@ fn open(api: &Api, p: &Value, id: String, tx: Sender<Value>) -> R<Session> {
         .map(str::parse)
         .transpose()
         .map_err(e)?;
+    if p["resume"] == true {
+        if let Some((existing, session)) = sessions
+            .iter_mut()
+            .find(|(_, s)| s.owner.is_closed() && s.thread == thread && s.root == root)
+        {
+            session.master.resize(size).map_err(e)?;
+            session.owner = owner.clone();
+            return Ok(json!(existing));
+        }
+    }
+    if sessions.len() >= 16 {
+        return Err("Too many terminals".into());
+    }
     if let Some(thread) = thread {
         seq_shell::peers::session_bench::terminal_opened(thread, &id);
     }
-    let tail = id.clone();
-    let mut session = spawn(&root, size, id, tx)
-        .inspect_err(|_| seq_shell::peers::session_bench::terminal_closed(&tail))?;
-    session.thread = thread.map(|id| (id, root));
-    Ok(session)
+    let mut session = spawn(&root, size, id.clone(), tx)
+        .inspect_err(|_| seq_shell::peers::session_bench::terminal_closed(&id))?;
+    session.thread = thread;
+    session.owner = owner.clone();
+    sessions.insert(id, session);
+    Ok(Value::Null)
 }
 
 /// The person's shell in `root` under a pseudoterminal of `size`, its output streamed as `id`'s events.
@@ -191,7 +214,9 @@ fn spawn(root: &std::path::Path, size: PtySize, id: String, tx: Sender<Value>) -
     drop(pair.slave);
     let (input, rx) = mpsc::sync_channel::<String>(32);
     let session = Session {
+        root: root.to_owned(),
         thread: None,
+        owner: tx.clone(),
         child,
         master: pair.master,
         input,
@@ -223,20 +248,26 @@ fn dispatch(
     method: &str,
     p: &Value,
     tx: &Sender<Value>,
+    owner: &Sender<Value>,
 ) -> R<Value> {
     let id = p["id"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 80)
         .ok_or("Invalid terminal id")?;
+    if method != "terminal.open" {
+        if let Some(session) = sessions.get_mut(id) {
+            if !session.owner.is_closed() && !session.owner.same_channel(owner) {
+                return Err("Terminal belongs to another window".into());
+            }
+            session.owner = owner.clone();
+        }
+    }
     match method {
         "terminal.open" => {
             if sessions.contains_key(id) {
                 return Err("Terminal already open".into());
             }
-            if sessions.len() >= 16 {
-                return Err("Too many terminals".into());
-            }
-            sessions.insert(id.into(), open(api, p, id.into(), tx.clone())?);
+            return open(sessions, api, p, id.into(), tx.clone(), owner);
         }
         "terminal.close" => {
             sessions.remove(id);
@@ -253,9 +284,9 @@ fn dispatch(
                 .filter(|d| d.len() <= 262144)
                 .ok_or("Invalid terminal input")?;
             let session = sessions.get(id).ok_or("Terminal closed")?;
-            if let Some((thread, root)) = &session.thread {
-                let (current, _) = seq_shell::peers::thread_files::command_folder(api, *thread)?;
-                if current != *root {
+            if let Some(thread) = session.thread {
+                let (current, _) = seq_shell::peers::thread_files::command_folder(api, thread)?;
+                if current != session.root {
                     return Err("Project folder changed. Open a new terminal.".into());
                 }
             }
@@ -269,14 +300,22 @@ fn dispatch(
     Ok(Value::Null)
 }
 
+type Request = (
+    u64,
+    String,
+    Value,
+    Sender<Value>,
+    tokio::sync::mpsc::OwnedPermit<Value>,
+);
+
 pub struct Terminals {
-    requests: Option<mpsc::SyncSender<(u64, String, Value)>>,
+    requests: Option<mpsc::SyncSender<Request>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Terminals {
     pub fn start(api: Arc<Api>, tx: Sender<Value>) -> R<Self> {
-        let (requests, rx) = mpsc::sync_channel::<(u64, String, Value)>(64);
+        let (requests, rx) = mpsc::sync_channel::<Request>(64);
         let worker = thread::Builder::new()
             .spawn(move || {
                 let mut sessions = HashMap::<String, Session>::new();
@@ -294,11 +333,9 @@ impl Terminals {
                         }
                     };
                     sessions.retain(|_, s| matches!(s.child.try_wait(), Ok(None)));
-                    if let Some((id, method, p)) = request {
-                        let result = dispatch(&mut sessions, &api, &method, &p, &tx);
-                        if tx.blocking_send(crate::response(id, result)).is_err() {
-                            break;
-                        }
+                    if let Some((id, method, p, owner, reply)) = request {
+                        let result = dispatch(&mut sessions, &api, &method, &p, &tx, &owner);
+                        reply.send(crate::response(id, result));
                     }
                 }
             })
@@ -308,11 +345,15 @@ impl Terminals {
             worker: Some(worker),
         })
     }
-    pub fn submit(&self, id: u64, method: String, params: Value) -> R<()> {
+    pub fn submit(&self, id: u64, method: String, params: Value, tx: Sender<Value>) -> R<()> {
+        let reply = tx
+            .clone()
+            .try_reserve_owned()
+            .map_err(|_| "Window busy or closed")?;
         self.requests
             .as_ref()
             .ok_or("Terminal closed")?
-            .try_send((id, method, params))
+            .try_send((id, method, params, tx, reply))
             .map_err(|_| "Terminal busy or closed".into())
     }
 }

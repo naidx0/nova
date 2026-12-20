@@ -55,7 +55,7 @@ if (win) {
 copy(bridge, join(bin, "seq-bridge" + suffix));
 copy(daemon, join(bin, "seqd" + suffix));
 mkdirSync(resources, { recursive: true });
-for (const f of ["main.cjs", "room_links.cjs", "notices.cjs", "preload.cjs", "google.cjs", "preview.cjs", "output.cjs", "teach_capture.cjs", "updater.cjs", "icons", "dist", "node_modules/ws"])
+for (const f of ["main.cjs", "host.cjs", "room_links.cjs", "notices.cjs", "preload.cjs", "google.cjs", "preview.cjs", "output.cjs", "teach_capture.cjs", "updater.cjs", "icons", "dist", "node_modules/ws"])
   copy(join(src, f), join(resources, f));
 writeFileSync(
   join(resources, "package.json"),

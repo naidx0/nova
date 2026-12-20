@@ -6469,10 +6469,33 @@ The object above is a valid `PresenceEvent`. The heartbeat `Machine::broadcast_p
 
 ## Electron transport
 
-The desktop parent starts seq-bridge and supplies a fresh 32-byte random value encoded as hex over stdin.
-The first stdout line is an ephemeral IPv4 loopback port. Only one WebSocket upgrade at / is accepted.
-It requires the matching Authorization bearer value and no Origin header. The parent holds both pipes
-open and terminates the process on window close. Neither the renderer nor a preview receives the value.
+Both launch modes bind IPv4 loopback on a fresh port. A WebSocket upgrade at / requires the matching
+Authorization bearer and no Origin header. Neither the renderer nor a preview receives the value.
+
+- Ephemeral (default for the bridge, source launches and debug profiles, or explicitly `--ephemeral`).
+  Electron gives the bridge 32 random bytes encoded as hex over stdin, reads the port from stdout and
+  holds both pipes open. The bridge accepts one socket. Losing that socket or stdin ends the engine.
+- Persistent (packaged desktop with the normal profile, or `--persist` with an explicit debug profile).
+  Electron tries to attach before starting a detached `seq-bridge --persist`. The host holds the store
+  and data directory locks and atomically publishes owner-only `<data>/host.json` with
+  `{port,pid,host_generation,profile}`. The generation is 16 fresh random bytes in hex. Profile is the
+  absolute debug profile or null. A same-user Unix socket at `<data>/host.sock` or a protected local
+  Windows pipe named `nova-<host_generation>` returns one JSON line with those fields, the absolute
+  `data` directory and the per-host 32-byte hex `credential`. Only this local channel carries the
+  credential to Electron. A stale file confers no ownership. OS locks release on exit and the next
+  lock holder replaces stale discovery state.
+
+Two control methods take empty params on a persistent connection. These are restricted to the main
+process in Electron. `host.hello` returns `{host_generation,pid}`, checked against discovery before use.
+`host.stop` returns true on acceptance and ends the host, stopping runs, warm sessions, project actions
+and PTYs. Explicit Quit or `--stop-host` requests this. Closing the last window only detaches. There is
+no idle shutdown in this mode. Runs, warm sessions (within their usual limits), PTYs and project actions
+continue. The last disconnect ends the preview server and GitHub sign-in and denies pending asks.
+New approval requests while detached are denied. Existing permission policies still govern which calls ask.
+
+Each authenticated window has its own watches, Connect state and reply queue. Up to eight sockets follow
+a bounded stream of live events. A lagging client disconnects and must reload snapshots with `home`,
+`thread` and `detail` and set its watches again. No missed RPC or terminal input is replayed.
 
 The parent sends JSON-RPC 2.0 requests with a numeric id, a method and an object of params. A reply
 carries the same id and either result or an error with code -32000 and message. Live notifications
@@ -6605,11 +6628,14 @@ use a string `thread` while shell operations take numeric `thread_id`.
   file a turn wrote or edited (kind `code` with a path, not a picture): Files changed lists it, and the thread's
   page still has it. `artifact({id})` reopens the content.
 - `terminal.open` takes a unique id, cols, rows and a stored project or thread. A thread's worktree wins.
+  With `resume:true`, it can claim a detached shell in the same thread and working folder and return its
+  existing id. A fresh shell returns null and uses the supplied id. Only the attached owner can write,
+  resize or close. Output resumes live without reconstructing earlier screen contents.
   `terminal.write` takes id and UTF-8 data. A thread terminal refuses new input when the thread runs elsewhere or
   its working folder has changed. Close remains available. `terminal.resize` takes id, cols and rows. Each dimension is 1 to 1000.
   The client subscribes before opening, processes VT control sequences and replies to cursor queries.
   `terminal://data` streams id and data. `terminal://exit` identifies the ended session. `terminal.close` takes
-  the id. Losing the authenticated socket or parent pipe closes all sessions. On Windows each shell runs in its own
+  the id. Ending the host closes all sessions. On Windows each shell runs in its own
   kill-on-close job: closing its session or ending the bridge ends everything it started, detached processes
   included. A shell that cannot be put in its job is ended and the open fails.
 - `preview.detect` takes a stored project or thread and returns `{dev, server, link}`. `dev` is the project's dev

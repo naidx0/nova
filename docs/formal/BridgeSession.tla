@@ -1,4 +1,5 @@
 ---------------------------- MODULE BridgeSession ----------------------------
+(* One ephemeral launch only. Persistent mode has a separate lifetime.      *)
 (* One launch of the desktop app: Electron's main process (desktop/main.cjs) *)
 (* and the engine it spawns, seq-bridge (crates/seq-bridge/src/main.rs).     *)
 (*                                                                            *)
