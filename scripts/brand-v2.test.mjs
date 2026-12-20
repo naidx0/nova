@@ -195,3 +195,42 @@ test("every colour token has a dark value, save the avatar tile's fixed ground",
   const { "--plan": _, ...dark } = TOKENS.dark;
   assert.deepEqual(unpaired(TOKENS.light, dark), ["--plan"]);
 });
+
+/** WCAG relative luminance of a `#rrggbb` colour. */
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+/** Each quiet text token against each surface it sits on whose contrast is under `min`. */
+function lowContrast(theme, min) {
+  const out = [];
+  for (const text of ["--t2", "--t3", "--quiet"])
+    for (const ground of ["--bg", "--bg2", "--s1", "--s2", "--sel", "--hov", "--card18", "--pop"]) {
+      const ratio = contrast(theme[text], theme[ground]);
+      if (ratio < min) out.push(`${text} on ${ground} ${ratio.toFixed(2)}`);
+    }
+  return out;
+}
+
+test("secondary, tertiary and muted text read clearly on every surface and row state, in both themes", () => {
+  // 5:1 leaves headroom over WCAG AA (4.5:1) for the 11.5 to 12px metadata the sidebar draws in --t3.
+  assert.deepEqual(lowContrast(TOKENS.light, 5), [], "light");
+  assert.deepEqual(lowContrast(TOKENS.dark, 5), [], "dark");
+  // Negative control: the old tertiary text on a hovered card falls short.
+  assert.deepEqual(lowContrast({ ...TOKENS.light, "--t3": "#6e6e6e" }, 5).length > 0, true);
+});
+
+test("the dark ground is a deep obsidian that steps up by tone, never pure black", () => {
+  const d = TOKENS.dark;
+  const steps = ["--bg2", "--bg", "--s1", "--s2", "--s3"].map((k) => luminance(d[k]));
+  for (let i = 1; i < steps.length; i++) assert.ok(steps[i] > steps[i - 1], `dark step ${i} is lighter than the one under it`);
+  assert.ok(steps[0] > 0, "never pure black");
+  // Deeper than the first v2 obsidian (#141414 window, #0e0e0e sidebar).
+  assert.ok(luminance(d["--bg"]) < luminance("#141414") && luminance(d["--bg2"]) < luminance("#0e0e0e"));
+  assert.equal(d["--pop"], d["--bg"], "menus sit on the window's own ground");
+});

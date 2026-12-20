@@ -133,8 +133,8 @@ test("a remote thread whose computer is off names it, says what still works and 
   assert.match(main, /computers=\{\(\) => go\("Machines"\)\} \/>\s*<Transcript\s+key=\{thread\}/);
 });
 
-test("a sidebar row whose computer is not online mutes that computer's name and says offline; an online one does not", async () => {
-  const { OwnerName, ownerOffline } = await import("../src/connect");
+test("a sidebar row whose computer is not online says offline; an online one and a local one do not", async () => {
+  const { ownerOffline } = await import("../src/connect");
   const fleet = [
     { key: "pine", online: false }, { key: "birch", online: true }, { key: "here", this: true, online: true },
   ];
@@ -145,13 +145,10 @@ test("a sidebar row whose computer is not online mutes that computer's name and 
   // A local thread, or a fleet not read yet, marks nothing.
   assert.equal(ownerOffline(fleet, null, true), false);
   assert.equal(ownerOffline([], "pine", false), false);
-  const off = renderToStaticMarkup(<OwnerName name="Pine" offline />);
-  assert.equal(off, '<span class="truncate muted">Pine</span><span class="ownerOffline">offline</span>');
-  const on = renderToStaticMarkup(<OwnerName name="Birch" offline={false} />);
-  assert.equal(on, '<span class="truncate">Birch</span>');
-  // The row draws it, and the open synced row names its repository instead of an error when the path is unread.
+  // The row draws the word alone, never the computer's name; the open synced row names its repository.
   const main = source("src/main.tsx");
-  assert.match(main, /<OwnerName name=\{t\.machine_name \|\| "This computer"\}\s+offline=\{ownerOffline\(machines, t\.machine_key, fleetRead\)\} \/>/);
+  assert.match(main, /const offline = ownerOffline\(machines, t\.machine_key, fleetRead\);/);
+  assert.match(main, /\{hosted && offline && <span className="ownerOffline">offline<\/span>\}/);
   assert.doesNotMatch(main, /Folder unavailable/);
 });
 
