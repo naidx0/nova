@@ -2087,9 +2087,12 @@ impl Machine {
                     Some(kinds) => kinds.iter().any(|k| k == a),
                     None => self.dev.agents.iter().any(|(id, _, _)| id == a),
                 };
-                sequence_core::providers::shown(a)
-                    && available
-                    && allowed.is_none_or(|ids| ids.iter().any(|id| id == a))
+                // Existing desktops may explicitly use a legacy provider hidden from new setups.
+                available
+                    && allowed.map_or_else(
+                        || sequence_core::providers::shown(a),
+                        |ids| ids.iter().any(|id| id == a),
+                    )
             });
         if allowed.is_some() {
             self.set_withdrawn_agents(withdrawn);

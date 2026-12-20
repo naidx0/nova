@@ -6480,8 +6480,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   It applies removals before scanning for CLIs and withdraws all offers if the choices cannot be read.
   Saving a choice never starts peer services.
   Before opening a thread the host refuses a withdrawn provider, even for an ask restored after restart.
-  Linked hosts offer detected, visible built-in providers only. Desktop choices and any headless
-  `--providers` list narrow those offers. Local custom launch definitions stay private.
+  Linked hosts offer detected built-in providers. Desktop choices may include a previously configured
+  legacy provider. Headless discovery and `--providers` use only visible providers. Custom launch definitions stay private.
 - Desktop calls to `accounts_connect`, `accounts_connect_own` and `accounts_sign_in_again` include a unique
   `request` string (1 to 128 bytes). `accounts://connect` echoes it. For a new login the still-open Add dialog
   acknowledges the connected step with `accounts_confirm_login({account_id, request})`. Until then the account
