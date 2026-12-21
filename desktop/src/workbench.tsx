@@ -1229,25 +1229,29 @@ const stateIcon: Record<string, React.ComponentType> = {
   Stopped: Square,
 };
 // One hold per visible copy. A side panel change keeps the primary watch and its stream cursor.
-export function WatchThreads({ thread, side }: { thread: string; side?: string }) {
+export function WatchThreads({ thread, side, online, retry }: {
+  thread: string; side?: string; online: boolean; retry: number;
+}) {
   useEffect(() => () => { void rpc("watch_threads", { threads: [] }).catch(() => {}); }, []);
   useEffect(() => {
     const threads = side ? [thread, side] : [thread];
-    let closed = false, retry: ReturnType<typeof setTimeout>;
-    const watch = () => {
-      clearTimeout(retry);
-      void rpc("watch_threads", { threads }).then(ready => {
-        if (ready === false && !closed) retry = setTimeout(watch, 3000);
-      }, () => {});
+    let attempt = 0, timer: ReturnType<typeof setTimeout>;
+    const watch = async () => {
+      clearTimeout(timer);
+      const current = ++attempt;
+      const ready = await rpc("watch_threads", { threads }).catch(() => false);
+      if (current !== attempt) return;
+      if (!ready) timer = setTimeout(watch, 3000);
+      else for (const id of threads) queries.refresh(["detail", "owner_models"], id);
     };
-    watch();
-    const off = window.nova.listen(({ topic }) => { if (topic === "online") watch(); });
+    void watch();
+    const off = window.nova.listen(({ topic }) => { if (topic === "online") void watch(); });
     return () => {
-      closed = true;
-      clearTimeout(retry);
+      attempt++;
+      clearTimeout(timer);
       off();
     };
-  }, [thread, side]);
+  }, [thread, side, online, retry]);
   return null;
 }
 

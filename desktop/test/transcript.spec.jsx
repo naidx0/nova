@@ -1621,6 +1621,68 @@ test("done between frames finishes the paragraph without replacing selected word
   expect(host.querySelector("p").firstChild).toBe(node);
 });
 
+test("large prose deltas advance every frame and snap on reduced motion or settlement", async () => {
+  const media = { matches: false };
+  vi.stubGlobal("matchMedia", () => media);
+  const frames = new Map();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", fn => { frames.set(++id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", key => frames.delete(key));
+  vi.spyOn(performance, "now").mockReturnValue(1000);
+  const render = (text, streaming = true) => act(async () => root.render(<Reply text={text} streaming={streaming} />));
+  const line = "Start" + " a long batch: café 🌏".repeat(80);
+  await render("Start");
+  await render(line);
+  for (const ms of [16, 32, 48]) {
+    const previous = host.textContent;
+    expect(frames.size).toBe(1);
+    const [advance] = frames.values();
+    frames.clear();
+    await act(async () => advance(1000 + ms));
+    expect(host.textContent.startsWith(previous)).toBe(true);
+    expect(host.textContent.length).toBeGreaterThan(previous.length);
+    expect(host.textContent.length).toBeLessThan(line.length);
+    expect(line.startsWith(host.textContent)).toBe(true);
+    expect(host.textContent.isWellFormed()).toBe(true);
+  }
+  media.matches = true;
+  await act(async () => [...frames.values()].forEach(fn => fn(1064)));
+  expect(host.textContent).toBe(line);
+  await render(line + line);
+  expect(host.textContent).toBe(line + line);
+  media.matches = false;
+  await render(line.repeat(3));
+  expect(host.textContent.length).toBeLessThan(line.length * 3);
+  await render(line.repeat(3), false);
+  expect(host.textContent).toBe(line.repeat(3));
+  expect(frames.size).toBe(0);
+});
+
+test("command previews remove only launchers and failed rows disclose the raw inputs", async () => {
+  const { Steps, stripShellWrapper } = await import("../src/message");
+  for (const shell of ["/bin/bash -lc", "/bin/zsh -lc", "bash -lc", "sh -c", "powershell -NoProfile -Command"])
+    expect(stripShellWrapper(shell + " '  git status  '")).toBe("git status");
+  expect(stripShellWrapper('bash -lc "echo ok"')).toBe("echo ok");
+  expect(stripShellWrapper("echo sh -c 'pwd'")).toBe("echo sh -c 'pwd'");
+  expect(stripShellWrapper("bash script.sh")).toBe("bash script.sh");
+  const command = "/bin/bash -lc 'npm test'";
+  const error = "schema error " + "invalid field ".repeat(60).trim();
+  const rows = [{ text: "Used  update_plan  " + error, failed: true },
+    { text: "Ran  " + command, command, detail: error, failed: true },
+    { text: "Ran  " + command, command, commandStatus: "running" }];
+  await act(async () => root.render(<Steps active seconds={4} rows={rows} />));
+  expect(host.textContent).not.toContain(error);
+  expect(host.querySelector(".now .what").textContent).toBe("npm test");
+  const failed = host.querySelectorAll(".step[data-failed]");
+  expect(failed[0].textContent).toContain("update_plan");
+  expect(failed[1].textContent).toContain("npm test");
+  for (const row of failed) {
+    await act(async () => row.click());
+    expect(row.nextElementSibling.textContent).toContain(error);
+  }
+  expect(failed[1].nextElementSibling.textContent).toContain(command);
+});
+
 test("Retry connection runs once while pending and the banner clears when the host returns", async () => {
   const pending = Promise.withResolvers();
   const check = vi.fn(() => pending.promise), computers = vi.fn();

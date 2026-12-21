@@ -35,7 +35,7 @@ test("long commands leave room for the exit status and timer", () => {
   assert.match(target, /text-overflow:\s*ellipsis;/);
 });
 
-// A click must never wrap the command or change the height of a live row.
+// Failed commands now open below the row. The preview and timer still stay on one line.
 test("indented command text stays on one line, never beside the timer", () => {
   const command = "python3 -c 'if ready:\n    print(" + "value".repeat(160) + ")'";
   const row = { id: 2, role: "assistant", kind: "step", body: JSON.stringify({
@@ -44,8 +44,8 @@ test("indented command text stays on one line, never beside the timer", () => {
   for (const rows of [stepRows([row]), workLog([row], "", { active: true }).log]) {
     const html = renderToStaticMarkup(<Steps rows={rows} seconds={9} active />);
     const preview = html.match(/<span class="what truncate" title="[^"]*">([^<]*)<\/span>/)?.[1];
-    assert.doesNotMatch(html, /commandPreview|aria-expanded=/);
-    assert.equal(preview, command.replaceAll("'", "&#x27;"));
+    assert.match(html, /<button[^>]*data-failed="true"[^>]*aria-expanded="false"/);
+    assert.equal(preview, command.split("\n")[0].replaceAll("'", "&#x27;") + "…");
     const aside = html.slice(html.indexOf('class="aside"'));
     assert.doesNotMatch(aside, /print|value/);
     assert.match(aside, /exit 1/);
