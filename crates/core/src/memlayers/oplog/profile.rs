@@ -60,6 +60,7 @@ pub(super) fn decode(body: &str) -> Option<super::PrefBody> {
     let doc: super::PrefBody = serde_json::from_str(body).ok()?;
     match doc.key.as_str() {
         KEY if valid(&doc.patch) && serde_json::from_str::<DesktopOp>(body).is_ok() => Some(doc),
+        super::PROJECT_STYLES if !super::valid_styles(&doc.patch) => None,
         key if !key.is_empty() && !key.starts_with("desktop.") => Some(doc),
         _ => None,
     }

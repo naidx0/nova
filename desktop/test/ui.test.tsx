@@ -2588,3 +2588,16 @@ test("shared project folders merge across hosts without borrowing execution sett
     assert.deepEqual(choices.map(c => [c.label, c.path]), [["Nova Studio", mac.folder]]);
   }
 });
+
+test("the picker uses the same case and mark key on either side, even before a folder has a remote", () => {
+  const pc = { name: "Nova", path: "C:\\dev\\Nova", remote: null };
+  const mac = { name: "nova", path: "/work/nova", remote: null };
+  const peer = (project: typeof pc) => [{ key: "other", name: "Other", projects: [project] }];
+  for (const [here, there] of [[pc, mac], [mac, pc]]) {
+    const choices = app.projectChoices([here], peer(there));
+    assert.deepEqual(choices.map(p => [p.label, p.styleKey, p.path]), [["Nova", "name:nova", here.path]]);
+  }
+  const remote = "github.com/team/nova";
+  const since = app.projectChoices([mac], [{ key: "pc", name: "PC", projects: [{ ...pc, remote }] }]);
+  assert.deepEqual(since.map(p => [p.styleKey, p.path, p.origin]), [["git:" + remote, mac.path, undefined]]);
+});

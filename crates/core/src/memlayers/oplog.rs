@@ -497,6 +497,8 @@ struct ThreadBody {
     origin: Option<String>,
     /// Its project by the portable key ([`project_key`]); the folder's path stays on its computer.
     project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_leaf: Option<String>,
 }
 
 /// Whether row `$m` is an agent's streamed text piece still waiting for the log: an agent text row with no uid whose body
@@ -701,14 +703,12 @@ fn thread_project_key(
     c: &rusqlite::Connection,
     id: i64,
     parent: Option<i64>,
+    folder: Option<&str>,
 ) -> rusqlite::Result<Option<String>> {
-    let folder: Option<String> = c
-        .prepare_cached("SELECT project FROM threads WHERE id=?1")?
-        .query_row([id], |r| r.get(0))?;
     // A remote task inherits its lead's folder. Neither thread should look it up on this disk.
     for source in [Some(id), parent].into_iter().flatten() {
         if let Some(there) = crate::store::run_on_project_in(c, source)? {
-            if folder.as_deref() == Some(there.folder.as_str()) {
+            if folder == Some(there.folder.as_str()) {
                 return Ok(Some(there.project));
             }
         }
@@ -723,7 +723,7 @@ fn thread_project_key(
     let Some(folder) = folder.filter(|f| !f.trim().is_empty()) else {
         return Ok(None);
     };
-    let key = project_key(&folder);
+    let key = project_key(folder);
     c.execute(
         "INSERT INTO sync_thread_project(id,project) VALUES(?1,?2)",
         params![id, key],
@@ -745,10 +745,11 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         bool,
         Option<i64>,
         Option<String>,
+        Option<String>,
     );
     let row: Option<Row> = c
         .query_row(
-            "SELECT title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent_id, imported
+            "SELECT title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent_id, imported, project
              FROM threads WHERE id=?1",
             [id],
             |r| {
@@ -764,6 +765,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
                     r.get(8)?,
                     r.get(9)?,
                     r.get(10)?,
+                    r.get(11)?,
                 ))
             },
         )
@@ -780,6 +782,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         archived,
         parent_id,
         None,
+        folder,
     )) = row
     else {
         return Ok(None);
@@ -802,21 +805,33 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     // op); a thread made here is this computer's, in its folder's project.
     let owner = c
         .query_row(
-            "SELECT device, project, guess IS NOT NULL FROM sync_thread_owner WHERE id=?1",
+            "SELECT device, project, guess IS NOT NULL, project_leaf FROM sync_thread_owner WHERE id=?1",
             [id],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, bool>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             },
         )
         .optional()?;
-    let (origin, project) = match (&dm, owner) {
-        (Some(_), _) | (None, Some((_, _, true))) => (None, None),
-        (None, Some((device, project, false))) => (Some(device), project),
-        (None, None) => (Some(device(c)?), thread_project_key(c, id, parent_id)?),
+    let (origin, project, project_leaf) = match (&dm, owner) {
+        (Some(_), _) | (None, Some((_, _, true, _))) => (None, None, None),
+        (None, Some((device, project, false, leaf))) => (Some(device), project, leaf),
+        (None, None) => {
+            let project = thread_project_key(c, id, parent_id, folder.as_deref())?;
+            let mut leaf = None;
+            if project.as_deref().is_some_and(|k| k.starts_with("path:")) {
+                leaf = folder
+                    .as_deref()
+                    .and_then(|f| f.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next())
+                    .filter(|s| valid_leaf(s))
+                    .map(str::to_owned);
+            }
+            (Some(device(c)?), project, leaf)
+        }
     };
     Ok(Some(ThreadBody {
         title,
@@ -832,6 +847,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         dm,
         origin,
         project,
+        project_leaf,
     }))
 }
 
@@ -1171,15 +1187,22 @@ fn home(
     }))
 }
 
+fn valid_leaf(s: &str) -> bool {
+    Store::valid_desktop_name(s) && !s.contains(['/', '\\', ':']) && !matches!(s, "." | "..")
+}
+
+struct NamedOwner {
+    device: String,
+    project: Option<String>,
+    leaf: Option<String>,
+}
+
 /// The owner thread `uid`'s `thread` ops name, read off the log alone so every computer holding the same ops agrees
 /// whatever order they came in: of its ops in the log's order, the first that names an owner (`origin`) names it, and
 /// after that only an op from the owner names another (it hands the thread over). An op that names none (a copy that
 /// only guesses, an older build) changes nothing. `None` when no op names one. The owner and its project's key.
-fn named_owner(
-    c: &rusqlite::Connection,
-    uid: &str,
-) -> rusqlite::Result<Option<(String, Option<String>)>> {
-    let mut owner: Option<(String, Option<String>)> = None;
+fn named_owner(c: &rusqlite::Connection, uid: &str) -> rusqlite::Result<Option<NamedOwner>> {
+    let mut owner: Option<NamedOwner> = None;
     let mut ops = c.prepare_cached(&format!(
         "SELECT device, body FROM mem_ops WHERE uid=?1 AND kind='thread' {ORDER}"
     ))?;
@@ -1191,10 +1214,17 @@ fn named_owner(
         let (None, Some(origin)) = (b.dm, b.origin) else {
             continue;
         };
-        if owner.as_ref().is_some_and(|(o, _)| *o != by) {
+        if owner.as_ref().is_some_and(|o| o.device != by) {
             continue;
         }
-        owner = Some((origin, b.project));
+        let leaf = b.project_leaf.filter(|s| {
+            valid_leaf(s) && b.project.as_deref().is_some_and(|k| k.starts_with("path:"))
+        });
+        owner = Some(NamedOwner {
+            device: origin,
+            project: b.project,
+            leaf,
+        });
     }
     Ok(owner)
 }
@@ -1206,13 +1236,13 @@ fn fold_owner(c: &rusqlite::Connection, uid: &str, id: i64, dm: bool) -> rusqlit
     let named = if dm { None } else { named_owner(c, uid)? };
     match named {
         None if !dm => {}
-        Some((o, project)) if o != device(c)? => {
+        Some(o) if o.device != device(c)? => {
             c.execute(
-                "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
-                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project, guess=NULL,
+                "INSERT INTO sync_thread_owner(id,device,project,project_leaf) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project, project_leaf=excluded.project_leaf, guess=NULL,
                    key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END,
                    dropped=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.dropped END",
-                params![id, o, project],
+                params![id, o.device, o.project, o.leaf],
             )?;
         }
         _ => {
@@ -1245,6 +1275,7 @@ pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
             ("guess", "INTEGER"),
             ("dropped", "INTEGER"),
             ("local_base_hash", "TEXT"),
+            ("project_leaf", "TEXT"),
         ] {
             if !c
                 .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
@@ -1605,16 +1636,96 @@ fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Resul
 
 mod profile;
 
+const PROJECT_STYLES: &str = "project.styles";
+
+fn valid_mark(v: &serde_json::Value) -> bool {
+    const TONES: &[&str] = &[
+        "--mark-slate",
+        "--mark-azure",
+        "--mark-indigo",
+        "--mark-violet",
+        "--mark-rose",
+        "--mark-ember",
+        "--mark-amber",
+        "--mark-moss",
+        "--mark-jade",
+        "--mark-cyan",
+    ];
+    const PATTERNS: &[&str] = &[
+        "ring", "diamond", "hex", "triangle", "grid", "slash", "node", "orbit", "cube", "bolt",
+        "compass", "layers", "spark", "prism", "wave", "bracket",
+    ];
+    v.as_object().is_some_and(|m| m.len() == 2)
+        && v["tone"].as_str().is_some_and(|s| TONES.contains(&s))
+        && v["pattern"].as_str().is_some_and(|s| PATTERNS.contains(&s))
+}
+
+fn valid_styles(patch: &serde_json::Value) -> bool {
+    let Some(fields) = patch.as_object() else {
+        return false;
+    };
+    for (field, entries) in fields {
+        let Some(map) = entries.as_object().filter(|m| !m.is_empty()) else {
+            return false;
+        };
+        for (key, v) in map {
+            let portable = key
+                .strip_prefix("git:")
+                .is_some_and(|r| r.len() <= 512 && repo_identity(r).as_deref() == Some(r))
+                || key
+                    .strip_prefix("name:")
+                    .is_some_and(|n| valid_leaf(n) && n == n.to_lowercase());
+            let valid = match field.as_str() {
+                "names" => v.as_str().is_some_and(valid_leaf),
+                "marks" | "legacy" => valid_mark(v),
+                _ => false,
+            };
+            if !portable || !valid {
+                return false;
+            }
+        }
+    }
+    !fields.is_empty()
+}
+
+impl Store {
+    pub fn project_styles(&self) -> rusqlite::Result<serde_json::Value> {
+        Ok(serde_json::Value::Object(stored_doc(
+            &self.conn,
+            PROJECT_STYLES,
+        )?))
+    }
+
+    pub fn save_project_styles(&self, patch: &serde_json::Value) -> rusqlite::Result<()> {
+        if !valid_styles(patch) {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut doc = self.project_styles()?;
+        for (field, entries) in patch.as_object().unwrap() {
+            for (key, value) in entries.as_object().unwrap() {
+                doc[field][key] = value.clone();
+            }
+        }
+        self.set_kv(PROJECT_STYLES, &doc.to_string())?;
+        pref_logged(&tx, PROJECT_STYLES, patch)?;
+        tx.commit()?;
+        self.changed(crate::changes::Change::Settings { workspace: None });
+        Ok(())
+    }
+}
+
 /// The settings documents the log carries (`pref` ops), each with the fields one may hold: the person's
 /// preferences, not the machine's. Every `settings.main` key is classified portable or machine-bound
 /// ([`LOCAL_KEYS`]; a test keeps the split total over `settings::KEYS`). Everything else stays on this machine:
 /// `settings.setup` progress, `settings.workspace.<id>` overrides (the id is a local slug, workspaces do not
 /// sync yet), `sandboxes`, `pilots.defaults` and every other `app_kv` row — credentials, local paths, provider
 /// secrets and machine-bound values never enter the log.
-pub(crate) const SYNCED: [(&str, &[&str]); 3] = [
+pub(crate) const SYNCED: [(&str, &[&str]); 4] = [
     ("settings.main", &SYNCED_MAIN),
     ("settings.notify", &NOTIFY_FIELDS),
     ("settings.privacy", &PRIVACY_FIELDS),
+    (PROJECT_STYLES, &["names", "marks", "legacy"]),
 ];
 
 /// Every `settings.main` key the log carries.
@@ -2554,6 +2665,8 @@ pub struct ThreadOwner {
     pub confirmed: bool,
     /// The thread's project by its portable key ([`project_key`]), when it has one.
     pub project: Option<String>,
+    #[serde(skip)]
+    pub project_leaf: Option<String>,
     /// Its machine key (hex), as the device circle named `device` when the sync first saw it; kept after.
     pub key: Option<String>,
 }
@@ -2598,7 +2711,7 @@ impl Store {
     pub fn thread_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
         self.conn
             .query_row(
-                "SELECT device, project, key, guess IS NULL FROM sync_thread_owner WHERE id=?1",
+                "SELECT device, project, key, guess IS NULL, project_leaf FROM sync_thread_owner WHERE id=?1",
                 [id],
                 |r| {
                     Ok(ThreadOwner {
@@ -2606,6 +2719,7 @@ impl Store {
                         project: r.get(1)?,
                         key: r.get(2)?,
                         confirmed: r.get(3)?,
+                        project_leaf: r.get(4)?,
                     })
                 },
             )
@@ -2619,7 +2733,7 @@ impl Store {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT id, device, project, key, guess IS NULL FROM sync_thread_owner WHERE dropped IS NULL",
+                "SELECT id, device, project, key, guess IS NULL, project_leaf FROM sync_thread_owner WHERE dropped IS NULL",
             )
             .map_err(db)?;
         let rows = st
@@ -2631,6 +2745,7 @@ impl Store {
                         project: r.get(2)?,
                         key: r.get(3)?,
                         confirmed: r.get(4)?,
+                        project_leaf: r.get(5)?,
                     },
                 ))
             })

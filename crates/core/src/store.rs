@@ -297,7 +297,7 @@ const OWNED_SYNCED: &str = "SELECT t.id FROM threads t
 /// nothing. Read first, so an up-to-date store opens without the write lock. The marks and the flag share one
 /// savepoint: a stop between them leaves neither, and the next open does it all.
 fn project_keys_on_open(c: &Connection) -> Result<()> {
-    if c.prepare("SELECT 1 FROM app_kv WHERE key=?1")?
+    if c.prepare("SELECT 1 FROM app_kv WHERE key=?1 AND value='2'")?
         .exists([PROJECT_KEYS_RESENT])?
     {
         return Ok(());
@@ -312,7 +312,7 @@ fn project_keys_on_open(c: &Connection) -> Result<()> {
         [],
     )?;
     c.execute(
-        "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,'1')",
+        "INSERT OR REPLACE INTO app_kv(key,value) VALUES(?1,'2')",
         [PROJECT_KEYS_RESENT],
     )?;
     open.release()
@@ -333,7 +333,7 @@ pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::
 // A missing row must never mean local when the sidebar predates an unlink or deletion.
 const THREAD_ROUTES: &str = "SELECT t.id, o.device, o.project, o.key, o.guess IS NULL,
     CASE WHEN o.id IS NULL THEN r.room_uid ELSE
-      (SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(t.id AS TEXT)) END
+      (SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(t.id AS TEXT)) END, o.project_leaf
     FROM threads t LEFT JOIN sync_thread_owner o ON o.id=t.id
     LEFT JOIN rooms r ON r.thread_id=t.id WHERE o.dropped IS NULL";
 
@@ -348,6 +348,7 @@ fn thread_route_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, ThreadRoute
         Some(device) => Some(ThreadOwner {
             device,
             project: r.get(2)?,
+            project_leaf: r.get(6)?,
             key: r.get(3)?,
             confirmed: r.get(4)?,
         }),

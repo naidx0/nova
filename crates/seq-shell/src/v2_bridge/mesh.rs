@@ -29,7 +29,7 @@ pub struct V2MeshThread {
 /// One project: every thread in one repository (or one folder, or none).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct V2MeshProject {
-    /// `git:host/owner/repo`, `path:<hash>` for a folder with no remote, or empty for threads with no project.
+    /// `git:host/owner/repo`, `name:<leaf>` for linked folders, `path:<hash>` for a folder with no remote, or empty for threads with no project.
     pub id: String,
     /// The repository's name (`nova`), the folder's, `Folder on <computer>` for another computer's folder with no
     /// remote, or `No project`.
@@ -139,7 +139,7 @@ impl Api {
         preview: Option<i64>,
     ) -> R<V2MeshThreads> {
         // A thread number can be reused. Never join old titles or folders to a new routing table.
-        let (updated, routes, elsewhere) = self.reads(|s| -> R<_> {
+        let (updated, routes, elsewhere, styles) = self.reads(|s| -> R<_> {
             let before = s.change_mark().map_err(crate::e)?;
             let updated = (snap.change_mark != Some(before))
                 .then(|| crate::sidebar::build_sidebar_snapshot(s));
@@ -181,7 +181,12 @@ impl Api {
             if before != s.change_mark().map_err(crate::e)? {
                 return Err("Threads changed while checking their computers. Try again.".into());
             }
-            Ok((updated, routes, elsewhere))
+            Ok((
+                updated,
+                routes,
+                elsewhere,
+                s.project_styles().map_err(crate::e)?,
+            ))
         })?;
         let snap = updated.as_ref().unwrap_or(snap);
         if !machines.iter().any(|m| m.this) {
@@ -238,6 +243,8 @@ impl Api {
 
         let mut projects: Vec<V2MeshProject> = vec![];
         let mut by_machine: Vec<Vec<V2MeshProject>> = vec![vec![]; machines.len()];
+        let mut entries = Vec::new();
+        let mut groups = HashMap::<String, ProjectGroup>::new();
         for t in rows {
             let summary = snap.summary_by_thread.get(&t.id);
             let owner = routes[&t.id].owner.as_ref();
@@ -312,9 +319,49 @@ impl Api {
                 this_machine: owner.is_none() && machine.this,
                 updated_at: t.updated_at,
             };
-            let name = || project_name(&id, folder, &machine.name);
-            add(&mut projects, &id, name, row.clone());
-            add(&mut by_machine[at], &id, name, row);
+            let leaf = owner.and_then(|o| o.project_leaf.as_deref()).or(folder);
+            let name = project_name(&id, leaf, &machine.name);
+            let group = if id.starts_with("git:") || leaf.is_some() {
+                let key = name.to_lowercase();
+                let g = groups.entry(key.clone()).or_default();
+                if id.starts_with("git:") {
+                    g.ambiguous |= g.repo.replace(id.clone()).is_some_and(|old| old != id);
+                } else {
+                    g.ambiguous |= g
+                        .folders
+                        .insert(at, id.clone())
+                        .is_some_and(|old| old != id);
+                }
+                if g.label.is_empty() || name < g.label {
+                    g.label.clone_from(&name);
+                }
+                Some(key)
+            } else {
+                None
+            };
+            entries.push((at, id, name, group, row));
+        }
+        for (at, mut id, mut name, group, row) in entries {
+            let mut style = id.clone();
+            if let Some(key) = group {
+                let g = &groups[&key];
+                if !g.ambiguous {
+                    if let Some(repo) = &g.repo {
+                        id.clone_from(repo);
+                        style.clone_from(repo);
+                        name = project_name(repo, None, "");
+                    } else {
+                        style = format!("name:{key}");
+                        if g.folders.len() > 1 {
+                            id.clone_from(&style);
+                        }
+                        name.clone_from(&g.label);
+                    }
+                }
+            }
+            let label = || styles["names"][&style].as_str().unwrap_or(&name).to_owned();
+            add(&mut projects, &id, label, row.clone());
+            add(&mut by_machine[at], &id, label, row);
         }
         sort(&mut projects);
         let machines = machines
@@ -336,6 +383,14 @@ impl Api {
     }
 }
 
+#[derive(Default)]
+struct ProjectGroup {
+    repo: Option<String>,
+    folders: HashMap<usize, String>,
+    label: String,
+    ambiguous: bool,
+}
+
 /// What a project is called: a git repository by its last path part, a folder here by its name, another computer's
 /// folder by that computer.
 fn project_name(id: &str, folder: Option<&str>, machine: &str) -> String {
@@ -345,14 +400,9 @@ fn project_name(id: &str, folder: Option<&str>, machine: &str) -> String {
     if id.is_empty() {
         return NO_PROJECT.into();
     }
-    match folder.and_then(|f| {
-        std::path::Path::new(f.trim_end_matches(['/', '\\']))
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-    }) {
-        Some(n) => n,
-        None => format!("Folder on {machine}"),
-    }
+    folder
+        .map(super::path_basename)
+        .unwrap_or_else(|| format!("Folder on {machine}"))
 }
 
 fn add(
@@ -553,6 +603,39 @@ mod tests {
             "only the Mac's own thread under the Mac"
         );
         assert_eq!(mac_nova_rows[0].thread_id, mac_fix.to_string());
+    }
+
+    #[test]
+    fn shared_project_folders_keep_their_hosts_and_only_send_the_leaf() {
+        let mut pc = Store::memory_db().unwrap();
+        pc.set_auto_thread_backfill(true);
+        pc.create_thread_as("Windows", "codex", None, "chat", Some(r"C:\dev\Nova"))
+            .unwrap();
+        let mac = Store::memory_db().unwrap();
+        mac.create_thread_as("Mac", "claude", None, "chat", Some("/Users/example/nova"))
+            .unwrap();
+        let device = pc.mem_device().unwrap();
+        let ops = pc.mem_ops_since(&device, 0).unwrap();
+        assert!(!ops.iter().any(|o| o.body.contains("dev\\")));
+        mac.mem_apply(&ops).unwrap();
+        mac.key_thread_owners(|d| (d == device).then(|| "pc-key".to_string()))
+            .unwrap();
+        let api = api(mac);
+        let snap = api.v2_workbench_snapshot().unwrap();
+        let copy = snap.threads.iter().find(|t| t.title == "Windows").unwrap();
+        assert_eq!(copy.workspace, "Nova");
+        assert!(copy.copy && copy.folder.is_empty());
+        let mesh = api.mesh_threads_with(vec![]).unwrap();
+        assert_eq!(mesh.projects.len(), 1);
+        assert_eq!(mesh.projects[0].threads.len(), 2);
+        assert_eq!(
+            mesh.projects[0]
+                .threads
+                .iter()
+                .filter(|t| t.this_machine)
+                .count(),
+            1
+        );
     }
 
     /// The sidebar filed a thread under its folder's last name, so a Mac worktree folder called `main` showed as "main"

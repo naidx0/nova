@@ -661,9 +661,12 @@ blocking pool).
   `project`. A thread started here on a linked computer's folder takes the repository that computer reported
   (`project_remote`), else the folder's path hash. One git repository is one project on every computer, whatever its remote's spelling or the folder's
   path, so `projects` holds one `nova` with this computer's and the linked computers' threads, each naming its
-  computer. `id` is `git:host/owner/repo`, `path:<hash>` (a folder with no remote: one per folder) or empty (no
-  folder). `name` is the repository's last path part, a folder's name here, `Folder on <computer>` for another
-  computer's folder with no remote, or `No project`; `remote` is `host/owner/repo` for a git project.
+  computer. For display, folders across computers with the same lowercased basename join one unambiguous
+  repository or each other. Different Git remotes and ambiguous folders on a single computer stay separate.
+  `id` is `git:host/owner/repo`, `name:<lowercase basename>` for joined folders, `path:<hash>` for a single folder,
+  or empty for no folder. `name` uses the shared override, then the repository or folder name, with
+  `Folder on <computer>` for old copies without a name and `No project` for unfiled threads.
+  These display matches grant no file access and do not select a checkout. `remote` is `host/owner/repo` for a git project.
 - `machines` is Machine / Project: this computer first, the linked ones in Devices order, then unlisted ones; each with
   only its own threads by the same projects. `live_runs` counts a linked computer's working and needs-you Pilot runs
   from its heartbeat (`0` for this one and while peer chats are off).
@@ -5441,7 +5444,7 @@ The same chain carries the person's other state, each kind folded by its own rul
   never echoes back. Its run status,
   folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
   id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
-  the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
+  the path). For a path hash, optional `project_leaf` carries just the folder basename for display. A Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
   thread keeps whose it is (`sync_thread_owner`), read off the log alone, so every computer holding the same ops agrees
   whatever order they came in: of the thread's `thread` ops in the log's order (hlc, device, seq), the first that names
   an owner (`origin`) names it, and after that only an op from the owner names another (it hands the thread over; a
@@ -5470,6 +5473,7 @@ The same chain carries the person's other state, each kind folded by its own rul
   `Store::thread_owners()` gives every copy still in the thread list (`dropped` null) as `{ id: ThreadOwner }`
   in one read.
 - `pref` (uid: the document's): `{ key, patch }`, a settings write minus the keys that name the machine.
+  `project.styles` carries changes to the shared project display settings described below.
   `desktop.profile` is a projection only. Its nonempty patch accepts only `name` (the display name below, excluding
   slashes, backslashes and data URLs) and the `portrait` and `art` choices from `settings.save` below. A field set to `null` clears it.
   An omitted field stays unchanged. Duplicate envelope and profile fields are refused before storage and relay.
@@ -6529,6 +6533,11 @@ use a string `thread` while shell operations take numeric `thread_id`.
   Add provider can recover an unfinished local sign-in. `accounts_unfinished` returns only `[{id, provider, name}]`
   for idle providers. `accounts_recover({account_id})` explicitly adds one of those accounts, which may still
   need sign-in. Until recovery, ordinary account lookup and launch by ID also exclude that account.
+- `settings` includes `projectStyles`. Send `settings.save({patch:{projectStyles}})` separately, with one or more
+  maps keyed by canonical `git:host/owner/repo` or `name:<lowercase basename>`. `names` holds display names
+  (1 to 64 characters, no path separators or colon), `marks` holds `{pattern,tone}` from the project picker,
+  and `legacy` holds migrated local marks, used only until an explicit mark exists. Each map entry follows
+  preference log order (hybrid clock, device, sequence). A change emits `settings://changed`.
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
   preference, key bindings, `added` (provider IDs chosen on this computer) and `hidden`. The latter string array accepts `<provider>` and `<provider>/<model>` to hide
   picker entries, and `removed:<provider>` to also hide the Settings card and exclude the provider from new chats

@@ -2234,3 +2234,26 @@ fn checkout_binding_follows_remote_tasks_into_sync() {
         assert_eq!(owner.project.as_deref(), Some(repo), "{title}");
     }
 }
+
+#[test]
+fn shared_project_preferences_converge_in_log_order_and_keep_other_projects() {
+    let a = thread_store();
+    let b = thread_store();
+    let save = |s: &Store, name: &str| {
+        s.save_project_styles(&json!({"names":{"name:nova":name}}))
+            .unwrap()
+    };
+    save(&a, "NOVA");
+    save(&b, "Nova");
+    b.save_project_styles(&json!({"names":{"git:github.com/team/lib":"Library"}}))
+        .unwrap();
+    sync(&b, &a);
+    sync(&a, &b);
+    assert_eq!(a.project_styles().unwrap(), b.project_styles().unwrap());
+    save(&a, "Nova Studio");
+    sync(&a, &b);
+    assert_eq!(
+        b.project_styles().unwrap(),
+        json!({"names":{"name:nova":"Nova Studio","git:github.com/team/lib":"Library"}})
+    );
+}
