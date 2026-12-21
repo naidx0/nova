@@ -2657,8 +2657,16 @@ test("coloured code numbers and review severities read at 4.5:1 or more on their
   assert.ok(ratio(paint("var(--u0)", tokens("light")), paint("#ffffff", tokens("light"))) < 4.5);
 });
 
-test("Add stands out on the composer and lifts on hover", () => {
-  const add = rule(".composeBar .add");
+test("Add and disabled Send share a resting circle while enabled Send stays solid", () => {
+  const circle = rule(".composeBar .add,\n.composeBar .send");
+  assert.equal(px(circle, "width"), 30);
+  assert.equal(px(circle, "height"), 30);
+  assert.match(circle, /border-radius: 50%/);
+  const add = rule(".composeBar .add,\n.composeBar .send:disabled");
+  assert.equal(css.match(/\.send:disabled/g)?.length, 1, "existing chats must use the same resting rule");
+  const primary = rule("button.primary,\nbutton.primary:hover");
+  assert.match(primary, /background: var\(--t1\)/);
+  assert.match(primary, /color: var\(--bg\)/);
   assert.match(add, /background: var\(--s2\)/);
   assert.match(add, /color: var\(--t1\)/);
   assert.match(add, /border: 1px solid var\(--line2\)/);
