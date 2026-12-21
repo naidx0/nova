@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webFrame } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 // Cmd (macOS) or Ctrl with =, +, - or 0, keypad included, zooms the window. A terminal or editor that already
 // handled the key keeps it. Handling the key here also keeps macOS's View menu from zooming a second time.
 const zoomStep = { "=": 0.5, "+": 0.5, "-": -0.5, _: -0.5, 0: 0 };
@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld("nova", {
     paste = undefined;
     return ipcRenderer.invoke("clipboardImage");
   },
+  filePath: (file) => webUtils.getPathForFile(file),
   saveImage: (bytes) => ipcRenderer.invoke("saveImage", bytes),
   roomLink: () => ipcRenderer.invoke("roomLink"),
   connectLink: () => ipcRenderer.invoke("connectLink"),

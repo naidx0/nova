@@ -2800,6 +2800,21 @@ article .mdLink[aria-disabled="true"] {
   padding: var(--cz-in);
   border-radius: 22px;
 }
+.sideComposer .composeBar {
+  display: contents;
+}
+.sideComposer .model {
+  max-width: 32%;
+  background: transparent;
+  font-size: var(--f12);
+  padding-inline: 8px;
+}
+.sideComposer .model b { font-weight: 500; }
+.sideComposer .model:disabled { opacity: 1; }
+.sideComposer .send:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
 .sideComposer textarea {
   flex: 1;
   width: auto;

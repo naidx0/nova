@@ -526,6 +526,9 @@ export class QueryStore {
           entry.archived = false;
           this.invalidate(entry);
         }
+      } else if (id && topic === "thread://archived" && payload.source === "sweep") {
+        // Idle cleanup archives finished children while their parent still lists them.
+        this.refresh(["detail"], id);
       } else if (id) this.forget(id);
       // Deletion cascades to descendants whose IDs can be reused. The event only names the root.
       if (topic === "thread://deleted") {
@@ -534,7 +537,7 @@ export class QueryStore {
       }
       return this.refresh(["home", "archived_threads"]);
     }
-    if (topic === "thread://report" || topic === "thread://settlement") {
+    if (topic === "thread://report" || topic === "thread://settlement" || topic === "thread://done") {
       // Settlement precedes the report that names the parent. An open lead already lists its children.
       for (const entry of this.entries.values()) {
         if (entry.method !== "detail" || !entry.listeners.size) continue;
