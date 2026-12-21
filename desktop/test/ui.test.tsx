@@ -1675,11 +1675,15 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   // control. It now wears the chat composer's own box and round send, with nothing under it.
   assert.match(box, /^<form class="composer sideComposer"/);
   assert.match(box, /aria-label="Message Fix the flaky test"/);
-  assert.match(box, /placeholder="Steer this side thread"/);
-  assert.match(box, /<button type="submit" class="primary send" aria-label="Send" disabled="">/, "nothing to send yet");
-  assert.doesNotMatch(box, /composeBar|footer|branch/i, "no strip under it");
+  assert.match(box, /placeholder="Message side thread..."/);
+  // An empty running composer puts Stop in the send slot.
+  assert.match(box, /class="primary send" title="Stop"/);
+  assert.match(box, /class="add" title="Attach files"/);
   assert.match(renderToStaticMarkup(<bench.SideComposer title="x" running={false} send={async () => {}} />),
-    /placeholder="Follow up on this side thread"/);
+    /<button type="submit" class="primary send" aria-label="Send" disabled="">/);
+  assert.doesNotMatch(box, /footer|branch/i, "no strip under it");
+  assert.match(renderToStaticMarkup(<bench.SideComposer title="x" running={false} send={async () => {}} />),
+    /placeholder="Send a follow-up..."/);
   // The fill, edge and focus are .composer's own (light and dark); the corners, inset and send match the chat's.
   const side = rule(".sideComposer"), chat = rule(".chat:not(.new) .composer");
   assert.equal(side.match(/\n\s*border-radius: ([^;]+);/)?.[1], chat.match(/\n\s*border-radius: ([^;]+);/)?.[1]);

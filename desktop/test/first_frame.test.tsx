@@ -139,6 +139,11 @@ before(async () => {
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
+      if (global.worker && op === "detail") return args.thread === "1"
+        ? { messages: [{id:1, role:"user", kind:"text", body:"Check the release notes."}],
+            detail: { thread_id:"1", subagents:[global.worker] } }
+        : { messages:[{id:2, role:"agent", kind:"text", body:global.worker.done ? "All links verified." : "Checking links."}],
+            detail:{ thread_id:"2", seat:{ agent:"claude", model:"one", effort:"high" } } };
       if (global.sidePreview) {
         if (op === "thread_sessions") return [];
         if (op === "detail") global.detailReads?.push(args.thread);
@@ -2982,6 +2987,75 @@ test("Swarm reads a worker only on selection and preserves the parent scroll, dr
     const input = e as HTMLTextAreaElement;
     return [input.value, input.selectionStart, input.selectionEnd];
   }), ["Keep this draft", 2, 8]);
+});
+
+test("a side thread stays readable through completion and idle archive, reopens and sends attachments", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setSize(1520, 820);
+    const engine = globalThis as any;
+    engine.worker = { id:"2", title:"Check links", model:"one", running:true, done:false };
+    engine.catalog = { configured:["claude"], providers:[{ id:"claude", name:"Test", models:[
+      { id:"one", name:"One", efforts:["low", "high"] }, { id:"two", name:"Two", efforts:[] },
+    ] }], defaults:{} };
+    engine.startEngine([{ id:"1", title:"Release notes", workspace:"Studio", folder:"/studio", status:"Idle" }]);
+  });
+  await page.locator(".threadLink").getByText("Release notes", { exact:true }).click();
+  const show = async () => {
+    await page.getByTitle("1 side thread", { exact:true }).click();
+    await page.getByText("Check links", { exact:true }).first().click();
+  };
+  await show();
+  const drawer = page.locator(".bench");
+  const box = drawer.locator("textarea");
+  await drawer.getByText("Checking links.").waitFor();
+  const capture = async (state: string) => {
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
+      await page.screenshot({ path: join(desktop, "../target/proof/desktop/shots/side-" + state + "-" + theme + ".png") });
+    }
+  };
+  await capture("running");
+  const stop = await drawer.locator('.sideComposer .send[title="Stop"]').count();
+  await box.fill("Check once more");
+  await app.evaluate(({ BrowserWindow }) => {
+    Object.assign((globalThis as any).worker, { running:false, done:true });
+    BrowserWindow.getAllWindows()[0].webContents.send("event", { topic:"thread://done", payload:{thread_id:2} });
+  });
+  await drawer.getByText("All links verified.").waitFor();
+  await capture("finished");
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.send("event", {
+      topic:"thread://archived", payload:{thread_id:2, archived:true, source:"sweep"},
+    });
+  });
+  await drawer.getByTitle("Close side thread").hover();
+  assert.equal(await drawer.getByText("All links verified.").count(), 1);
+  assert.equal(await box.inputValue(), "Check once more");
+  assert.equal(stop, 1);
+  await drawer.getByTitle("Close side thread").click();
+  await show();
+  await drawer.getByText("All links verified.").waitFor();
+  assert.equal(await box.getAttribute("placeholder"), "Send a follow-up...");
+  await drawer.locator(".model").click();
+  await page.getByText("Two", {exact:true}).click();
+  const chooser = page.waitForEvent("filechooser");
+  await drawer.getByTitle("Attach files").click();
+  await (await chooser).setFiles(join(desktop, "package.json"));
+  await box.evaluate(input => {
+    const data = new DataTransfer();
+    data.items.add(new File(["image"], "links.png", { type:"image/png" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData:data, bubbles:true, cancelable:true }));
+  });
+  await drawer.getByLabel("Remove links.png").waitFor();
+  await box.fill("first");
+  await box.press("Enter");
+  await drawer.locator(".send:disabled").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.thread_id, "2");
+  assert.equal(payload.model, "two");
+  assert.equal(payload.text, "first\n@" + join(desktop, "package.json") + "\n@/studio/image.png");
 });
 
 test("a side thread opens its own preview even with a local parent", async t => {

@@ -71,11 +71,12 @@ test("inspect, answer, steer and stop the chosen worker, then return to the same
       Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Try again");
       input.dispatchEvent(new window.Event("input", { bubbles: true }));
     });
-    await act(async () => document.querySelector<HTMLButtonElement>(".sideComposer button")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>(".sideComposer button.send")!.click());
   };
   await send();
   assert.ok(calls.some(([m, p]) => m === "send" && p.thread_id === "2" && p.text === "Try again"));
-  await click("Stop side thread");
+  // Stop shares the send slot when there is no steer to send.
+  await act(async () => document.querySelector<HTMLButtonElement>('.sideComposer .send[title="Stop"]')!.click());
   assert.ok(calls.some(([m, p]) => m === "stopChild" && p.thread === "1" && p.id === "2"));
   await click("Task 4");
   await send();
