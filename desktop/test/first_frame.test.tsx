@@ -1781,7 +1781,11 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
         { id: "claude", name: "Claude", models: [{ id: "else", name: "Other provider", efforts: [] }] }],
     } };
     const copy = { workspace: "Studio", status: "Idle", copy: true, agent: "codex", machine_transport: "direct", machine_name: "Desk", machine_key: "desk" };
-    engine.startEngine([{ ...copy, id: "4", title: "Trace" }, { ...copy, id: "5", title: "Another" }]);
+    engine.startEngine([
+      { ...copy, repo: "path:pc", id: "4", title: "Trace" },
+      { ...copy, repo: "path:pc", id: "5", title: "Another" },
+      { workspace: "studio", repo: "path:mac", folder: "/work/studio", status: "Idle", id: "6", title: "Mac work", machine_transport: "local" },
+    ]);
   });
   if (theme === "dark") {
     await page.getByTitle("Account", { exact: true }).click();
@@ -1789,6 +1793,10 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   }
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Group by project", { exact: true }).click();
+  assert.deepEqual(await page.locator(".projectGroup").allTextContents(), ["Studio"]);
+  assert.deepEqual(await page.locator("details .rowTitle").allTextContents(), ["Trace", "Another", "Mac work"]);
   await page.locator(".threadLink").getByText("Trace", { exact: true }).click();
   const button = page.locator(".composeBar .model");
   await button.filter({ hasText: "Original" }).click({ timeout: 4000 });

@@ -2353,16 +2353,20 @@ test("project marks follow the origin and its copy, with an independent fork and
   assert.deepEqual(read(fork.folder), { key: fork.repo, mark: ring });
   assert.equal(read("/c/atlas").key, "folder:/c/atlas");
   const local = { ...atlas, repo: "path:abc", folder: "C:\\work\\atlas" };
-  assert.equal(app.projectMarks([local], [], {})(local.folder).key, local.repo);
+  // The raw key still identifies a checkout. Only the display key follows its name across computers.
+  assert.equal(app.sidebarKey(local), local.repo);
+  assert.equal(app.projectMarks([local], [], {})(local.folder).key, "name:atlas");
   const copyOnly = app.projectMarks([{ ...synced, folder: atlas.folder }], [], {});
   assert.equal(copyOnly(atlas.folder).key, "folder:/a/atlas");
 });
 
 test("a folder hash only identifies a project on its own computer", () => {
   const here = { ...atlas, repo: "path:abc" };
-  const there = { ...synced, repo: here.repo, machine_key: "desk" };
-  const third = { ...there, machine_key: "laptop" };
+  const there = { ...synced, workspace: "different", repo: here.repo, machine_key: "desk" };
+  const third = { ...there, workspace: "third", machine_key: "laptop" };
   const mark = app.projectMarks([here, there, third], [], { [here.repo]: cube });
+  assert.notEqual(app.sidebarKey(here), app.sidebarKey(there));
+  assert.notEqual(app.sidebarKey(there), app.sidebarKey(third));
   assert.notEqual(mark(here).key, mark(there).key);
   assert.notEqual(mark(there).key, mark(third).key);
   assert.equal(mark(there).key, mark({ ...there }).key);
@@ -2564,4 +2568,23 @@ test("coloured code numbers and review severities read at 4.5:1 or more on their
   assert.deepEqual(short, []);
   // Negative control: the clay alone, on white, falls short.
   assert.ok(ratio(paint("var(--u0)", tokens("light")), paint("#ffffff", tokens("light"))) < 4.5);
+});
+
+test("shared project folders merge across hosts without borrowing execution settings", () => {
+  const pc = { workspace: "Nova", folder: "C:\\dev\\Nova", repo: "path:pc", machine_key: "pc", agent: "codex", model: "a" };
+  const mac = { workspace: "nova", folder: "/Users/example/nova", repo: "path:mac", machine_key: "", agent: "claude", model: "b" };
+  for (const rows of [[pc, mac], [mac, pc]]) {
+    const styles = { marks: { "name:nova": cube }, names: { "name:nova": "Nova Studio" } };
+    const resolve = app.projectMarks(rows, [], { "path:mac": ring }, styles);
+    assert.deepEqual(resolve(pc), resolve(mac));
+    assert.deepEqual(resolve(pc), { key: "name:nova", mark: cube });
+    const label = app.groupLabels(rows, styles);
+    assert.deepEqual(rows.map(label), ["Nova Studio", "Nova Studio"]);
+    assert.equal(new Set(rows.map(app.groupLabels(rows))).size, 1);
+    assert.deepEqual([pc, mac].map(t => [t.machine_key, t.agent, t.model]), [["pc", "codex", "a"], ["", "claude", "b"]]);
+    const choices = app.projectChoices([{ name: "nova", path: mac.folder }], [
+      { key: "pc", name: "PC", projects: [{ name: "Nova", path: pc.folder, remote: null }] },
+    ], styles);
+    assert.deepEqual(choices.map(c => [c.label, c.path]), [["Nova Studio", mac.folder]]);
+  }
 });
