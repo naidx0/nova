@@ -1149,6 +1149,7 @@ async fn turn(
                 // answers or a full event queue can block that very reply.
                 let mut events = std::mem::replace(s.events(), mpsc::channel(1).1);
                 let mut overflow = false;
+                let mut write_error = None;
                 // Only the handoff to the writer waits. Keep polling every ask so an abort
                 // drops its hub registration even while another reply is blocked.
                 let writer = &tokio::sync::Mutex::new(());
@@ -1171,15 +1172,22 @@ async fn turn(
                     let current = reply.take();
                     let send = async {
                         if let Some((id, decision, why, _guard)) = current {
-                            let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                            return s.respond_with(&id, decision, why.as_deref()).await;
                         }
+                        Ok(())
                     };
                     tokio::pin!(send);
                     loop {
                         tokio::select! {
                             biased;
                             _ = &mut *stop => break 'batch,
-                            _ = &mut send, if writing => break,
+                            result = &mut send, if writing => {
+                                if let Err(err) = result {
+                                    write_error = Some(err);
+                                    break 'batch;
+                                }
+                                break;
+                            }
                             Some(answer) = answers.next() => {
                                 let Ok(ready) = answer else { continue };
                                 waiting.remove(&ready.0);
@@ -1224,8 +1232,15 @@ async fn turn(
                 }
                 drop(answers);
                 *s.events() = events;
-                if stop_requested(stop) {
-                    *outcome = Outcome::Stopped;
+                let stopped = stop_requested(stop);
+                if stopped || write_error.is_some() {
+                    if let Some(err) = write_error.filter(|_| !stopped) {
+                        let message = format!("Could not send the approval response to {}: {err}. Start a new turn to retry.", agent_label(agent));
+                        *outcome = Outcome::Failed(message.clone());
+                        let _ = out.send(AgentEvent::Error { message }).await;
+                    } else {
+                        *outcome = Outcome::Stopped;
+                    }
                     let _ = tokio::time::timeout(INTERRUPT_GRACE, async {
                         for (id, _) in waiting {
                             let _ = s.respond(&id, Decision::Deny).await;
@@ -1601,7 +1616,7 @@ mod continuation_stop_tests {
                     .send((id.into(), decision, why.map(str::to_owned), release))
                     .await
                     .unwrap();
-                blocked.await.unwrap();
+                blocked.await.map_err(|_| crate::Error::Closed)?;
             }
             Ok(())
         }
@@ -1735,6 +1750,50 @@ mod continuation_stop_tests {
         async fn candidates(&self, _current: &str) -> Vec<Candidate> {
             vec![]
         }
+    }
+
+    #[tokio::test]
+    async fn failed_approval_write_ends_the_turn_and_withdraws_other_questions() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        hub.set_run_mode("run", Mode::Ask);
+        let (tx, events) = mpsc::channel(4);
+        let (writes, mut replies) = mpsc::channel(4);
+        let session = Box::new(BlockingContinuation {
+            writes: Some(writes),
+            events,
+            continuation_started: Default::default(),
+            prompts: AtomicUsize::new(0),
+            interrupted: Default::default(),
+        });
+        let (out, mut rows) = mpsc::channel(16);
+        let (_stop, mut stop) = oneshot::channel();
+        let run = drive_outcome(&*hub, session, "agent", "initial", None, &out, &mut stop);
+        tokio::pin!(run);
+        for id in ["a", "b"] {
+            tx.try_send(AgentEvent::Approval {
+                id: id.into(),
+                label: "Which folder?".into(),
+                tool: "AskUserQuestion".into(),
+                input: serde_json::json!({"questions":[{"question":"Which folder?"}]}),
+            })
+            .unwrap();
+        }
+        assert!(futures::poll!(&mut run).is_pending());
+        let first = asks.try_recv().unwrap();
+        let other = asks.try_recv().unwrap();
+        assert!(hub.respond(&first.id, Decision::Allow));
+        assert!(futures::poll!(&mut run).is_pending());
+        drop(replies.try_recv().unwrap().3);
+        assert!(matches!(
+            futures::poll!(&mut run),
+            std::task::Poll::Ready((_, Outcome::Failed(_)))
+        ));
+        assert!(!hub.respond(&other.id, Decision::Allow));
+        assert!(hub.pending_ids().is_empty());
+        assert!(
+            matches!(rows.try_recv(), Ok(AgentEvent::Error { message }) if message.contains("approval"))
+        );
+        assert!(matches!(rows.try_recv(), Ok(AgentEvent::Exit { .. })));
     }
 
     #[tokio::test]

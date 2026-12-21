@@ -698,7 +698,8 @@ impl CodexSession {
             .approvals
             .lock()
             .unwrap()
-            .remove(approval_id)
+            .get(approval_id)
+            .cloned()
             .ok_or_else(|| Error::UnknownRequest(approval_id.into()))?;
         let v2 = reply == Reply::V2;
         let d = match (decision, v2) {
@@ -731,7 +732,9 @@ impl CodexSession {
             })
             .await;
         self.write(json!({"jsonrpc":"2.0","id":rpc_id,"result":result}))
-            .await
+            .await?;
+        self.approvals.lock().unwrap().remove(approval_id);
+        Ok(())
     }
     pub async fn start(spec: SessionSpec) -> Result<Self> {
         let (mut child, tail) = proc::spawn_tailed(&spec, &["app-server".to_string()])?;

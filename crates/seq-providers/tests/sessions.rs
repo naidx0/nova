@@ -680,6 +680,22 @@ async fn a_claude_that_dies_mid_session_ends_with_its_stderr_tail() {
 }
 
 #[tokio::test]
+async fn codex_failed_approval_write_does_not_consume_the_request() {
+    let (acct, _d) = account("codex", "CODEX_HOME");
+    let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))
+        .await
+        .unwrap();
+    s.prompt("approve").await.unwrap();
+    let id = approval_id(&until(&mut s, |ev| matches!(ev, AgentEvent::Approval { .. })).await);
+    s.close().await;
+    until(&mut s, |ev| matches!(ev, AgentEvent::Exit { .. })).await;
+    for _ in 0..2 {
+        let err = s.respond(&id, Decision::Deny).await.unwrap_err();
+        assert!(matches!(err, seq_providers::Error::Closed), "{err:?}");
+    }
+}
+
+#[tokio::test]
 async fn codex_app_server_turns_steer_interrupt_fork() {
     let (acct, d) = account("codex", "CODEX_HOME");
     let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))
