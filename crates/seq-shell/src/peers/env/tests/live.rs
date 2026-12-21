@@ -182,6 +182,50 @@ async fn until_within(what: &str, wait: Duration, mut done: impl FnMut() -> bool
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_a_remote_turn_releases_its_stream_before_reopening() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let window = window_of(&here);
+    let copy = copy_of(&laptop, &uid);
+    let first = here.watch_thread(copy);
+    let second = here.watch_thread(copy);
+    until("watch started", || there.watched.load(SeqCst) == 1).await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Reading")).await.unwrap();
+    until("live words", || window.text(copy) == "Reading").await;
+    drop(first);
+    second.check();
+    tx.send(text(" now")).await.unwrap();
+    until("second window still live", || {
+        window.text(copy) == "Reading now"
+    })
+    .await;
+    assert!(!window.ended(copy));
+    assert_eq!(here.watching(), 1);
+    drop(second);
+    until("watch stopped", || there.watched.load(SeqCst) == 0).await;
+    two_passes(&here).await;
+    assert!(
+        window.ended(copy),
+        "the renderer still holds an unfinished stream"
+    );
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    sync(&studio, &laptop);
+    let _again = here.watch_thread(copy);
+    until("watch reattached", || there.watched.load(SeqCst) == 1).await;
+    assert!(here.live_uids(copy).is_empty());
+}
+
 /// The laptop holds the studio's thread open before its turn starts, the phone opens it mid-turn: each shows the
 /// words as they come, the same turn in the end (a step and the words after it included), and the turn's end only
 /// once the device sync has brought its messages, so the finished turn shows once. Closing the windows lets every
@@ -1885,6 +1929,15 @@ async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again
 /// Controls: the studio served none of its old watches after the restart, and its ends were lost.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_watch_its_computer_forgot_with_no_link_event_is_watched_again() {
+    forgotten_watch(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopening_a_forgotten_watch_recovers_before_the_idle_ping() {
+    forgotten_watch(true).await;
+}
+
+async fn forgotten_watch(reopen: bool) {
     let net = MemNetwork::new();
     let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
     circle(&[&laptop, &studio]);
@@ -1917,7 +1970,12 @@ async fn a_held_watch_its_computer_forgot_with_no_link_event_is_watched_again() 
         },
     )
     .await;
-    let within = Duration::from_millis((KEEP_MS + PROBE_MS) as u64) + WAIT;
+    let _second = reopen.then(|| here.watch_thread(lc));
+    let within = if reopen {
+        Duration::from_millis(2 * PROBE_MS as u64)
+    } else {
+        Duration::from_millis((KEEP_MS + PROBE_MS) as u64) + WAIT
+    };
     until_within(
         "the laptop watches the studio's thread again",
         within,

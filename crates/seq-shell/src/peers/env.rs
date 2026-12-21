@@ -131,10 +131,19 @@ type Opens = Arc<Mutex<Vec<(u64, Option<i64>)>>>;
 /// A window's hold on a thread it shows live ([`EnvHandle::watch_thread`]): dropping it stops the watch.
 #[must_use = "the watch stops when this is dropped"]
 pub struct ThreadWatch {
+    copy: i64,
     token: u64,
     opens: Opens,
     open: Arc<AtomicU64>,
     wake: Wake,
+}
+
+impl ThreadWatch {
+    /// Recheck an existing hold without replacing its cursor or replaying its stream.
+    pub fn check(&self) {
+        lock(&self.opens).push((self.token, Some(self.copy)));
+        self.wake.notify();
+    }
 }
 
 impl Drop for ThreadWatch {
@@ -250,14 +259,15 @@ impl EnvHandle {
     pub fn watch_thread(&self, copy: i64) -> ThreadWatch {
         let token = self.tokens.fetch_add(1, SeqCst);
         self.open.fetch_add(1, SeqCst);
-        (self.opens.lock().unwrap_or_else(|e| e.into_inner())).push((token, Some(copy)));
-        self.wake.notify();
-        ThreadWatch {
+        let hold = ThreadWatch {
+            copy,
             token,
             opens: self.opens.clone(),
             open: self.open.clone(),
             wake: self.wake.clone(),
-        }
+        };
+        hold.check();
+        hold
     }
 
     /// The device sync brought rows from another computer: a copy the shells named before it was here may read their
@@ -1121,8 +1131,14 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             for (token, copy) in opens {
                 if let Some(copy) = copy {
                     if let Some(o) = view.threads.get_mut(&copy) {
-                        o.holds.insert(token);
-                        o.reshow();
+                        if o.holds.insert(token) {
+                            o.reshow();
+                        }
+                        // A restarted peer may have lost both feeds without a link event.
+                        o.w.check(at, &view.starting);
+                        if let Some(sh) = view.shells.get_mut(&o.owner) {
+                            sh.w.check(at, &view.starting);
+                        }
                     } else {
                         pending.entry(copy).or_default().insert(token);
                     }
@@ -1146,11 +1162,13 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                     if confirmed_owner(&lock(&store), copy) == Some(o.owner) {
                         return true;
                     }
-                    if o.drop_live() || !o.out.is_empty() {
-                        ended_copies.push(copy);
-                    }
                     pending.insert(copy, std::mem::take(&mut o.holds));
                     view.restatus = true;
+                }
+                // No more events will reach this copy. End its cached stream even if the
+                // owner finishes while the window is showing a different thread.
+                if o.drop_live() || !o.out.is_empty() {
+                    ended_copies.push(copy);
                 }
                 if let (Some(id), Some((_, t))) = (o.w.watch, chan.as_mut()) {
                     ep.unwatch(&mut **t, id);

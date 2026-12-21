@@ -727,7 +727,9 @@ pub(crate) fn on_device_event(
                         let mut event = ev.clone();
                         event["id"] = Value::String(super::devices::device_ask_id(chat, run, id));
                         live.remote_event(t, &event);
-                    } else {
+                    } else if v["task_id"].is_string() {
+                        // Only delegated children stream here. A continuation already has the
+                        // owner's watch, which reconciles its deltas with synced message UIDs.
                         live.remote_event(t, ev);
                     }
                 }

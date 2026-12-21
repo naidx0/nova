@@ -121,7 +121,7 @@ test("a remote thread whose computer is off names it, says what still works and 
   // The open thread draws it with its computer's name, and Retry connection re-reads Connect's status.
   const main = source("src/main.tsx");
   assert.match(main, /<OfflineBanner host=\{detail\.data\?\.host\} name=\{chosen\?\.name \|\| \(current as Data\)\?\.machine_name\}/);
-  assert.match(main, /check=\{async \(\) => \{[\s\S]*?await connect\.ping\(remoteKey\)[\s\S]*?await link\.refreshStatus\(\);\s*queries\.refresh\(\["machines", "detail"\], thread\);/);
+  assert.match(main, /check=\{async \(\) => \{[\s\S]*?await connect\.ping\(remoteKey\)[\s\S]*?await link\.refreshStatus\(\);\s*retryWatch\(n => n \+ 1\);\s*queries\.refresh\(\["home", "machines", "detail"\], thread\);/);
   assert.match(main, /computers=\{\(\) => go\("Machines"\)\} \/>\s*<Transcript\s+key=\{thread\}/);
 });
 
