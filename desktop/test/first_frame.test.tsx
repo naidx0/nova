@@ -3004,7 +3004,7 @@ test("a side thread stays readable through completion and idle archive, reopens 
   await page.locator(".threadLink").getByText("Release notes", { exact:true }).click();
   const show = async () => {
     await page.getByTitle("1 side thread", { exact:true }).click();
-    await page.getByText("Check links", { exact:true }).first().click();
+    await page.locator(".menu").getByText("Check links", { exact:true }).click();
   };
   await show();
   const drawer = page.locator(".bench");
