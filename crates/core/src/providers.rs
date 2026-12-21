@@ -605,6 +605,26 @@ impl Provider {
         out
     }
 
+    // agy combines the two ACP selects in one CLI id. The cached list can also lag
+    // a rollout, so let the live session confirm these known ids before prompting.
+    fn agy_model_id(&self, id: &str) -> bool {
+        let Some((base, level)) = id.rsplit_once('-') else {
+            return false;
+        };
+        if self
+            .model(base)
+            .is_some_and(|m| m.efforts.iter().any(|e| e == level))
+        {
+            return safe_model_id(id);
+        }
+        match base {
+            "gemini-helium" | "gemini-hydrogen" | "gemini-carbon" | "gemini-4-neon"
+            | "gemini-4-hydrogen" => matches!(level, "low" | "medium" | "high" | "xhigh"),
+            "gemini-4-argon" | "gemini-4-carbon" => matches!(level, "low" | "medium" | "high"),
+            _ => false,
+        }
+    }
+
     /// The model id a request names, the way a lead agent writes it: an id or alias (`haiku`, `claude-haiku-5-5`), a name
     /// or pill label from this registry ("Opus 5.5", "GPT-6 Luna"), with or without the vendor's word ("Claude Haiku 5.5"),
     /// or for Claude a family and version ("Haiku 5.5" is `claude-haiku-5-5`). `None` when it names nothing this provider
@@ -626,7 +646,7 @@ impl Provider {
         if t.is_empty() {
             return None;
         }
-        if self.model(t).is_some() {
+        if self.model(t).is_some() || (self.id == "antigravity" && self.agy_model_id(t)) {
             return Some(t.to_string());
         }
         let norm = |s: &str| {
