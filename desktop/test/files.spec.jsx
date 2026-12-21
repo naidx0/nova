@@ -444,3 +444,33 @@ test("Run again is available only in the folder that owns the selected action", 
   await act(async () => root.render(<TerminalTool scope={{ project: "/a" }} run={34} theme="light" open={open} />));
   expect(host.querySelector(".runHead")?.textContent).toContain("build /a");
 });
+
+test("a failed thread watch retries, follows the owner back and cancels stale retries", async () => {
+  const { WatchThreads } = await import("../src/workbench");
+  const { queries } = await import("../src/api");
+  const refresh = vi.spyOn(queries, "refresh");
+  vi.useFakeTimers();
+  onTestFinished(() => { refresh.mockRestore(); vi.useRealTimers(); });
+  const calls = [];
+  window.nova.call.mockImplementation(async (method, { threads }) => {
+    expect(method).toBe("watch_threads");
+    calls.push(threads);
+    if (calls.length === 1) throw Error("bridge restarting");
+    return calls.length !== 4;
+  });
+  const showWatch = (thread, online, retry = 0) => act(async () => {
+    root.render(<WatchThreads thread={thread} side="8" online={online} retry={retry} />);
+  });
+  await showWatch("7", false);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(calls).toEqual([["7", "8"], ["7", "8"]]);
+  refresh.mockClear();
+  await showWatch("7", true);
+  expect(calls).toHaveLength(3);
+  for (const id of ["7", "8"]) expect(refresh).toHaveBeenCalledWith(expect.arrayContaining(["detail"]), id);
+  await showWatch("7", true, 1);
+  expect(calls).toHaveLength(4);
+  await showWatch("9", true, 1);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(calls.slice(4)).toEqual([["9", "8"]]);
+});

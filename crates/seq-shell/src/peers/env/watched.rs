@@ -35,6 +35,18 @@ pub(super) struct Watched {
 }
 
 impl Watched {
+    /// Bring the next keepalive forward on reopen. An unanswered start can time out
+    /// early, but must not be pinged before the owner has registered it.
+    pub fn check(&mut self, at: i64, starting: &[u64]) {
+        self.retry_at = at;
+        if let Some(id) = self.watch {
+            self.probe.get_or_insert(at + PROBE_MS);
+            if !starting.contains(&id) && self.ping.is_none() {
+                self.keep = Some(at);
+            }
+        }
+    }
+
     /// Its probe, its ask's answer and its next ask, as they stand at `at`: one further ahead than it can be (the clock
     /// was set back) waits only as long as it can from now.
     fn timers(&self, at: i64) -> [Option<i64>; 3] {
