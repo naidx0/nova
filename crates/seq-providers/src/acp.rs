@@ -404,7 +404,7 @@ impl WhereOnce {
 
 fn text_of(b: &ContentBlock) -> Option<String> {
     match b {
-        ContentBlock::Text(t) => (!t.text.trim().is_empty()).then(|| t.text.clone()),
+        ContentBlock::Text(t) => (!t.text.is_empty()).then(|| t.text.clone()),
         _ => None,
     }
 }
@@ -1156,9 +1156,9 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
         SessionUpdate::AgentMessageChunk(c) => {
             text_of(&c.content).map(|delta| AgentEvent::Text { delta, phase: None })
         }
-        SessionUpdate::AgentThoughtChunk(c) => {
-            text_of(&c.content).map(|text| AgentEvent::Thinking { text })
-        }
+        SessionUpdate::AgentThoughtChunk(c) => text_of(&c.content)
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| AgentEvent::Thinking { text }),
         SessionUpdate::ToolCall(t) => Some(tool_step(
             t.title.clone(),
             t.tool_call_id.to_string(),
@@ -2576,6 +2576,26 @@ mod tests {
         )));
         assert_eq!((got.0, got.1.as_str()), (StepKind::Tool, "Showed links"));
     }
+    #[test]
+    fn message_chunk_boundaries_preserve_whitespace() {
+        for chunks in [
+            vec!["one two"],
+            vec!["one", " ", "two"],
+            vec!["```", "\n", "    ", "one", "\n", "```"],
+        ] {
+            let mut text = String::new();
+            for chunk in &chunks {
+                let update = SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                    ContentBlock::Text(TextContent::new(*chunk)),
+                ));
+                if let Some(AgentEvent::Text { delta, .. }) = map_update(&update) {
+                    text.push_str(&delta);
+                }
+            }
+            assert_eq!(text, chunks.concat());
+        }
+    }
+
     /// Antigravity can announce a call bare and send its title only in a later update with no status.
     /// The row takes the late title, never a blank or the internal call id; empty thought chunks make no event.
     #[test]
