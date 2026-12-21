@@ -1571,3 +1571,45 @@ fn reconciliation_claude_id_without_usage_matches_transcript() {
         assert!(equal.iter().any(|e| matches!(e, AgentEvent::Usage {calls,..} if calls.contains_key("") && calls.contains_key("b"))));
     }
 }
+
+#[tokio::test]
+async fn context_signal_stores_the_first_reading_after_compaction() {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let tid = store
+        .lock()
+        .unwrap()
+        .create_thread("Test", "codex", None)
+        .unwrap();
+    let (tx, rx) = mpsc::channel(8);
+    for line in [
+        r#"{"type":"usage","context_tokens":900,"context_window":1000}"#,
+        r#"{"method":"item/started","params":{"item":{"type":"contextCompaction"}}}"#,
+        r#"{"method":"item/completed","params":{"item":{"type":"contextCompaction"}}}"#,
+        r#"{"type":"usage","context_tokens":120}"#,
+        r#"{"type":"usage","context_tokens":180}"#,
+    ] {
+        tx.send(AgentEvent::parse_line(line)).await.unwrap();
+    }
+    drop(tx);
+    pump_events(
+        store.clone(),
+        None,
+        tid,
+        "codex".into(),
+        "test".into(),
+        |_| "test".into(),
+        rx,
+        |_| true,
+    )
+    .await;
+    let s = store.lock().unwrap();
+    let rows = s.messages(tid, 0, 20).unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(),
+        ["compaction", "compaction", "compaction_reading"]
+    );
+    let body = |i: usize| serde_json::from_str::<serde_json::Value>(&rows[i].body).unwrap();
+    assert_eq!(body(1)["before"], 900);
+    assert_eq!(body(2)["tokens"], 120);
+    assert_eq!(s.thread_context(tid), Some((180, 1000)));
+}

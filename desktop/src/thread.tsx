@@ -7,7 +7,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, readHtmlPage, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import type { Position } from "./queries";
 import type { Phase } from "./message_base";
-import { Avatar, ChevronDown, ChevronRight } from "./icons";
+import { Avatar, ChevronDown, ChevronRight, Shimmer } from "./icons";
 import {
   ArtifactChip,
   artifactsByTurn,
@@ -211,7 +211,7 @@ const TurnSection = memo(function TurnSection({
   agents = [], stopAgents, stopAgent, stopTurn,
 }: TurnProps) {
   const channel = !!conversation;
-  const { log, reply, replyKeys, replyRows, visuals, flow, writing } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const { log, reply, replyKeys, replyRows, visuals, flow, writing, compacting } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
   const [expanded, expand] = useState<boolean>();
   const [preview, select] = useState<{ id: number; path?: string; stored?: boolean; request?: number }>();
   const visual = ({ key, data }: TurnVisual) => "html" in data
@@ -251,8 +251,15 @@ const TurnSection = memo(function TurnSection({
   const lastWork = flow.findLastIndex(part => typeof part === "object" && "from" in part);
   // The same keyed list holds streaming and stored words, even as a later command arrives.
   const content = flow.map((part, index) => {
+    if (typeof part !== "number" && "boundary" in part) return (
+      <div className="compacted num" key={"compact" + part.boundary}>
+        Compacted context
+        {part.before != null && part.after != null && part.before > part.after &&
+          <span>{part.before.toLocaleString("en-US")} → {part.after.toLocaleString("en-US")}</span>}
+      </div>
+    );
     if (typeof part !== "number") return "from" in part
-      ? steps(part.from, part.to, index === lastWork && (!writing || !!waiting.length || !!command))
+      ? steps(part.from, part.to, !compacting && index === lastWork && (!writing || !!waiting.length || !!command))
       : visual(part);
     const i = part;
     return (
@@ -267,7 +274,7 @@ const TurnSection = memo(function TurnSection({
       />
     );
   });
-  if (active && !writing && lastWork < 0 && !channel) content.push(steps(0, 0, true));
+  if (active && !compacting && !writing && lastWork < 0 && !channel) content.push(steps(0, 0, true));
   // Files and switches sit between the work and the final answer.
   if (edits.has(first.id) || switches) content.splice(lastWork + 1, 0,
     <Fragment key="changes">
@@ -523,7 +530,9 @@ export const Transcript = memo(function Transcript({
             user={false} inline={!conversation} streaming={working && !finished && i === shown.length - 1}
             rise={!!conversation} />
         ))}
-        {(working || leaving) && conversation?.pilot ? (
+        {parts?.compacting ? (
+          <div role="status" className="working"><Shimmer text="Compacting context" /></div>
+        ) : (working || leaving) && conversation?.pilot ? (
           <PilotLive
             turn={now}
             writing={!!live || (leaving && replied)}

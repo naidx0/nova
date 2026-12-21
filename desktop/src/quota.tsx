@@ -24,9 +24,10 @@ export function Figure({ value, format, suffix = "" }: { value: number; format?:
 
 type Props = { limits: Data[]; open: () => void };
 
-function Gauge({ label, percent, suffix = "%", alternate, description, provider, open, expanded, mark, tick }: {
+function Gauge({ label, percent, suffix = "%", alternate, breakdown, description, provider, open, expanded, mark, tick }: {
   tick?: number;
   mark?: number;
+  breakdown?: React.ReactNode;
   label?: string; percent?: number; suffix?: string; alternate?: string; description: string;
   provider?: string; open: () => void; expanded: boolean;
 }) {
@@ -43,6 +44,7 @@ function Gauge({ label, percent, suffix = "%", alternate, description, provider,
         {percent === undefined ? "—" : percent + suffix}
       </span>
       {alternate && <span className="gaugeAlt">{alternate}</span>}
+      {breakdown && <span className="contextTip num" aria-hidden>{breakdown}</span>}
     </button>
   );
 }
@@ -135,7 +137,8 @@ function QuotaBar({ provider, name, left, even, text = left + "% left" }: {
 // The tokens at which a provider's CLI compacts a session by itself, at its
 // default: Claude Code keeps 33K free under its window, Codex compacts at nine
 // tenths. A value the engine reports wins; other CLIs do not compact.
-export function compactAt(provider?: string, max?: number, reported?: number) {
+export function compactAt(provider?: string, max?: number, reported?: number | null) {
+  if (reported === null) return;
   if (reported && reported > 0) return reported;
   if (!max || max <= 0) return;
   if (provider?.startsWith("claude")) return max > 33000 ? max - 33000 : undefined;
@@ -348,6 +351,9 @@ export function Footer({
   const context = contextPercent(detail);
   const compact = compactAt(provider, detail?.context_max, detail?.context_compact);
   const mark = compact && detail?.context_max ? compact / detail.context_max : undefined;
+  const tokens = context === undefined ? "" :
+    detail!.context_used.toLocaleString("en-US") + " of " + detail!.context_max.toLocaleString("en-US") + " tokens";
+  const threshold = compact ? "Auto-compact at " + compact.toLocaleString("en-US") : "";
   const tip =
     context === undefined
       ? "Context window unavailable"
@@ -360,7 +366,8 @@ export function Footer({
       <Gauge provider={id} percent={plan} suffix="% left" tick={tick === undefined ? undefined : 100 - tick}
         alternate={highest?.resets_at > now ? span(highest.resets_at - now) : undefined}
         description={describe(plans)} open={open} expanded={expanded} />
-      {detail && <Gauge label="Context" percent={context} description={tip} mark={mark}
+      {detail && <Gauge label="Context" percent={context} description={[tip, tokens, threshold].filter(Boolean).join(". ")} mark={mark}
+        breakdown={tokens && <><strong>{tokens}</strong>{threshold}</>}
         alternate={context === undefined ? undefined :
           (shortCount(detail.context_used) + " / " + shortCount(detail.context_max)).toLowerCase()}
         open={open} expanded={expanded} />}

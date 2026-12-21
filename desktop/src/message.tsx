@@ -1273,10 +1273,13 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   const log: StepInput[] = [];
   // Numbers index replies so a selected report stays mounted as work settles. Step ranges index the
   // same log the duration line counts, so two command groups never join across a report.
-  const flow: (number | TurnVisual | { from: number; to: number })[] = [];
+  type Boundary = { boundary: number; before?: number; after?: number };
+  let boundary: Boundary | undefined;
+  let compacting = false;
+  const flow: (number | TurnVisual | Boundary | { from: number; to: number })[] = [];
   const reply: string[] = [], replyKeys: number[] = [], replyRows: (Data | undefined)[] = [];
   // Keep the final answer, including previews, together after cleanup and the files changed.
-  const final: (number | TurnVisual)[] = [];
+  const final: (number | TurnVisual | Boundary)[] = [];
   const show = (at: number) => {
     const target = !active && starts[at] > end ? final : flow;
     target.push(reply.length);
@@ -1303,6 +1306,19 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   let run = 0;
   let afterVisual = false;
   rows.forEach((m, i) => {
+    if (m.kind === "compaction") {
+      const event = parsedBody(m);
+      compacting = event?.running === true;
+      if (event?.running === false) {
+        boundary = { boundary: m.id, before: event.before, after: event.after };
+        (!active && i > end ? final : flow).push(boundary);
+      }
+      return;
+    }
+    if (m.kind === "compaction_reading" && boundary) {
+      boundary.after = parsedBody(m)?.tokens;
+      return;
+    }
     const visual = drawn.get(i);
     if (visual) {
       afterVisual = true;
@@ -1321,7 +1337,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   flow.push(...final);
   while (run < words.length) sort(run++);
   const writing = typeof flow.at(-1) === "number";
-  return { rows, log, reply, replyKeys, replyRows, visuals, flow, writing };
+  return { rows, log, reply, replyKeys, replyRows, visuals, flow, writing, compacting: active && compacting };
 }
 
 // Tool starts and results share a call id, even when other calls finish in between.
