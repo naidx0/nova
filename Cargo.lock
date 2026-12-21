@@ -4974,6 +4974,7 @@ dependencies = [
  "seq-accounts",
  "seq-clis",
  "seq-mcp",
+ "seq-remote",
  "seq-shell",
  "seq-usage",
  "seq-vault",
@@ -5150,6 +5151,21 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "seq-remote"
+version = "0.4.1"
+dependencies = [
+ "getrandom 0.4.3",
+ "iroh",
+ "miniz_oxide 0.9.1",
+ "n0-future",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

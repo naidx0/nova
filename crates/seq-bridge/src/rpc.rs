@@ -301,8 +301,10 @@ pub fn dispatch(
                     .and_then(|r| r.preview_uid))
             };
             let preview_uid = identity()?;
-            let mut rows =
-                api.thread_messages(tid, imported.as_ref().map(|_| VISIBLE + 1), None)?;
+            // A phone asks for the end of a long thread, then for earlier pages.
+            let page = p["limit"].as_i64().filter(|_| imported.is_none());
+            let limit = imported.as_ref().map(|_| VISIBLE + 1).or(page);
+            let mut rows = api.thread_messages(tid, limit, p["before"].as_i64())?;
             if preview_uid != identity()? {
                 return Err("This thread changed while it was opening.".into());
             }

@@ -8,6 +8,7 @@ mod endpoint;
 mod engine;
 mod files;
 mod host;
+mod phone;
 mod preview;
 mod project_history;
 #[cfg(test)]

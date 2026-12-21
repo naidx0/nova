@@ -10,6 +10,7 @@ seq-shell = { path = "../seq-shell", features=["peers"] }
 sequence-core = { path="../core" }
 seq-clis = { path="../seq-clis" }
 seq-mcp = { path="../seq-mcp" }
+seq-remote = { path="../seq-remote" }
 serde_json.workspace = true
 jiff.workspace = true
 tokio.workspace = true
