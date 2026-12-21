@@ -153,6 +153,7 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 /// Events kept for a stalled consumer before further non-terminal ones are dropped; Done, Error and Exit are always kept.
 const DEFERRED_CAP: usize = 4096;
+const INCOMPLETE: &str = "The output queue filled up. This transcript is incomplete.";
 const APPROVAL_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 
 /// The drive's output: the run's bounded event queue, plus the events held back in order while its consumer is stalled.
@@ -160,7 +161,7 @@ struct Out<'a> {
     tx: &'a mpsc::Sender<AgentEvent>,
     grace: Duration,
     deferred: std::collections::VecDeque<AgentEvent>,
-    dropped: usize,
+    incomplete: bool,
     /// The last `Session` event (vendor session id and model) passed on, for a later turn on a kept session to repeat.
     last_session: Option<AgentEvent>,
 }
@@ -171,7 +172,7 @@ impl<'a> Out<'a> {
             tx,
             grace,
             deferred: Default::default(),
-            dropped: 0,
+            incomplete: false,
             last_session: None,
         }
     }
@@ -195,14 +196,31 @@ impl<'a> Out<'a> {
     }
 
     fn hold(&mut self, ev: AgentEvent) {
+        if let (
+            Some(AgentEvent::Text { delta, phase }),
+            AgentEvent::Text {
+                delta: next,
+                phase: next_phase,
+            },
+        ) = (self.deferred.back_mut(), &ev)
+        {
+            // Bound each merged chunk and never cross a commentary/final answer boundary.
+            if phase == next_phase && delta.len() + next.len() <= 64 * 1024 {
+                delta.push_str(next);
+                return;
+            }
+        }
         let terminal = matches!(
             ev,
             AgentEvent::Done { .. } | AgentEvent::Error { .. } | AgentEvent::Exit { .. }
         );
         if terminal || self.deferred.len() < DEFERRED_CAP {
             self.deferred.push_back(ev);
-        } else {
-            self.dropped += 1;
+        } else if !self.incomplete {
+            self.incomplete = true;
+            self.deferred.push_back(AgentEvent::Error {
+                message: INCOMPLETE.into(),
+            });
         }
     }
 
@@ -235,12 +253,6 @@ impl<'a> Out<'a> {
     fn hand_off(&mut self) {
         if self.flush() {
             return;
-        }
-        if self.dropped > 0 {
-            eprintln!(
-                "[live] output consumer stalled: {} events were dropped, the final ones are kept",
-                self.dropped
-            );
         }
         let tx = self.tx.clone();
         let rest = std::mem::take(&mut self.deferred);
@@ -1000,6 +1012,11 @@ async fn turn(
     let mut queued_bytes = 0usize;
     let mut turn_ended = false;
     loop {
+        if out.incomplete {
+            *outcome = Outcome::Failed(INCOMPLETE.into());
+            interrupt(s).await;
+            return End::Finished;
+        }
         let ev = tokio::select! {
             biased;
             _ = &mut *stop => { *outcome = Outcome::Stopped; interrupt(s).await; return End::Finished; }
@@ -2210,6 +2227,70 @@ mod keep_tests {
         let (tx, rx) = oneshot::channel();
         std::mem::forget(tx);
         rx
+    }
+
+    #[tokio::test]
+    async fn stalled_output_keeps_every_delta_in_order() {
+        let chunks: Vec<_> = (0..5000).map(|i| format!("{i}\n")).collect();
+        let events: Vec<_> = chunks.iter().map(|s| text(s)).chain([done()]).collect();
+        let (s, _) = scripted_with_capacity(vec![events], chunks.len() + 1);
+        let (said, outcome, _, events) = keep_turn(&plain(), s, "go", None, no_stop()).await;
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(said, chunks.concat());
+        let delivered: String = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Text { delta, .. } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(delivered.len(), said.len());
+        assert_eq!(delivered, said);
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("stream.db");
+        let store = sequence_core::Store::open(&db).unwrap();
+        let thread = store.create_thread("stream", "claude", None).unwrap();
+        for event in &events {
+            store.record_event(thread, "claude", "d0", event).unwrap();
+        }
+        drop(store);
+        let reopened = sequence_core::Store::open(&db).unwrap();
+        let stored: String = reopened
+            .messages(thread, 0, 5002)
+            .unwrap()
+            .iter()
+            .filter_map(|row| match AgentEvent::parse_line(&row.body) {
+                AgentEvent::Text { delta, .. } => Some(delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stored, said);
+        assert!(matches!(
+            events.as_slice(),
+            [.., AgentEvent::Done { .. }, AgentEvent::Exit { .. }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn stalled_output_reports_non_coalescible_overflow() {
+        let mut events = vec![
+            AgentEvent::Thinking {
+                text: "thinking".into()
+            };
+            5000
+        ];
+        events.push(done());
+        let (s, _) = scripted_with_capacity(vec![events], 5001);
+        let (_, outcome, kept, events) = keep_turn(&plain(), s, "go", None, no_stop()).await;
+        assert!(matches!(outcome, Outcome::Failed(_)));
+        assert!(kept.is_none());
+        assert!(events.iter().any(
+            |ev| matches!(ev, AgentEvent::Error { message } if message.contains("incomplete"))
+        ));
+        assert!(!events
+            .iter()
+            .any(|ev| matches!(ev, AgentEvent::Done { .. })));
     }
 
     #[tokio::test]
