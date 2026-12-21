@@ -333,6 +333,148 @@ header .chTile {
   color: var(--t3);
   font-weight: 500;
 }
+/* Capability against list price. A model of the person's own is a disc of the grain in its provider's colour, its area
+   the tokens they ran through it, around a solid core on the exact spot; one they do not use is a small quiet dot. */
+.frontPlot {
+  position: relative;
+  touch-action: pan-y;
+}
+.frontPlot svg {
+  position: absolute;
+  inset: 0;
+}
+.frontPlot text {
+  font-size: var(--f12);
+  font-variant-numeric: tabular-nums;
+  fill: var(--t3);
+}
+.frontRule {
+  stroke: var(--line);
+}
+/* The frontier is a row of the grain's round dots. */
+.frontLine {
+  fill: none;
+  stroke: var(--t2);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-dasharray: 0 5;
+}
+.frontLead {
+  stroke: var(--t3);
+}
+.frontMark {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--u1);
+  opacity: 0.7;
+  transform: translate(-50%, -50%);
+}
+.frontMark[data-own] {
+  background: var(--bg);
+  opacity: 1;
+}
+.frontMark[data-own]::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 4px);
+  border-radius: 50%;
+  background: var(--quota);
+}
+.frontMark .grain {
+  position: absolute;
+  inset: 0;
+  --amount: 0.6;
+  --ink: var(--quota);
+  border-radius: 50%;
+}
+.frontMark[data-active] {
+  opacity: 1;
+  outline: 2px solid var(--t1);
+  outline-offset: 2px;
+}
+.frontName {
+  position: absolute;
+  font-size: var(--f12);
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--t3);
+  /* A rule or the frontier passing behind a name breaks around it. */
+  -webkit-text-stroke: 4px var(--bg);
+  paint-order: stroke fill;
+  z-index: 50;
+  pointer-events: none;
+}
+.frontName[data-own] {
+  font-weight: 500;
+  color: var(--t1);
+}
+.frontPlot .frontTip {
+  z-index: 60;
+  font-size: var(--f12);
+}
+.frontTip dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 16px;
+  margin: 6px 0 0;
+}
+.frontTip dt,
+.frontTip small {
+  color: var(--t2);
+}
+.frontTip dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.frontTip small {
+  display: block;
+  margin-top: 6px;
+  font-size: var(--f12);
+}
+.legend .frontKey {
+  --amount: 0.6;
+  --ink: var(--quota);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+.legend .frontKeyDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--u1);
+  opacity: 0.7;
+}
+.legend .frontKeyLine {
+  width: 22px;
+  height: 2px;
+  border-radius: 0;
+  background: radial-gradient(circle, var(--t2) 1px, transparent 1px) 0 0 / 5px 2px;
+}
+.frontAxis,
+.frontNote {
+  margin: 4px 0 0;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.frontAxis {
+  text-align: center;
+}
+.frontNote {
+  margin-top: 8px;
+}
+.frontLink {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--t2);
+  text-decoration: underline;
+  text-decoration-color: var(--line2);
+  text-underline-offset: 3px;
+}
 .breakdown {
   width: 100%;
   margin-top: 8px;

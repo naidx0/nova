@@ -326,7 +326,8 @@ set by its amount (what is read, `--amount: 0.4` inline), its pitch and its ink.
   over to the grain in reverse Bayer order by 25%; a meter or a strip at 0% is its ghost grid. At 100% it is one solid
   fill with no dots.
 - **One ink.** `--t1` while running, `--t3` once finished. Usage bars keep their provider's colour as a solid fill,
-  never as grain.
+  never as grain. The capability chart is the one place the grain takes a provider's colour: each disc's area is the
+  tokens it measures.
 - **The ripple runs only while work runs** (`data-running`): 24 px bands every 3.2 s ease each dot, as on the effort
   track, and no dot switches on or off. Done (`data-done`) stops it and closes the dots into solid over `--t-fold` on
   `--soft`, then holds still.
@@ -539,6 +540,12 @@ keeps the brand.
   model.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
+- Capability and price, on Tokens, sets each model's published score against its blended list price on a log scale. A
+  model the person used is a disc of the grain in its provider's colour, its area their tokens in the range, with a
+  solid core on the exact spot and its name beside it; one they did not use is a 6 px `--u1` dot. The frontier is a
+  stepped row of round dots. Names never cover each other: one with no room beside its mark moves off on a hairline,
+  and one with no room at all is left to the mark's details.
+  It always reads as list prices, never as a bill, names its score source and date, and counts the models it leaves out.
 - Each Run on row gives the computer's state (Online in `--add-text`, or when it went offline) and what runs there now
   (a Ring and the thread's title). An offline computer stays listed, dimmed, and cannot be chosen.
 - A computer's memory, in the Run on menu, is a 4 px `--t2` bar under its reading (`6.2 of 16 GB`): neutral, never a

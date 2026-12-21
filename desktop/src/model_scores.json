@@ -1,0 +1,44 @@
+{
+  "datasets": [
+    {
+      "name": "Epoch Capabilities Index",
+      "publisher": "Epoch AI",
+      "url": "https://epoch.ai/eci",
+      "data_url": "https://epoch.ai/data/eci_scores.csv",
+      "as_of": "2026-12-21",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "note": "Copied unchanged from the CSV, keyed by Nova's price ids; low and high are the published confidence interval.",
+      "scores": {
+        "claude-fable-5": { "name": "Claude Fable 5", "score": 163.64, "low": 161.35, "high": 166.24 },
+        "claude-fable-5-1": { "name": "Claude Fable 5.1", "score": 166.24, "low": 163.63, "high": 169.19 },
+        "claude-haiku-4-5": { "name": "Claude Haiku 4.5", "score": 141.92, "low": 140.14, "high": 143.58 },
+        "claude-haiku-5-5": { "name": "Claude Haiku 5.5", "score": 160.05, "low": 157.97, "high": 162.32 },
+        "claude-opus-4-1": { "name": "Claude Opus 4.1", "score": 144.29, "low": 142.53, "high": 145.99 },
+        "claude-opus-4-5": { "name": "Claude Opus 4.5", "score": 151.14, "low": 149.66, "high": 152.66 },
+        "claude-opus-4-6": { "name": "Claude Opus 4.6", "score": 155.99, "low": 154.31, "high": 157.84 },
+        "claude-opus-4-7": { "name": "Claude Opus 4.7", "score": 156.92, "low": 155.2, "high": 158.92 },
+        "claude-opus-4-8": { "name": "Claude Opus 4.8", "score": 159.58, "low": 157.57, "high": 161.83 },
+        "claude-opus-5": { "name": "Claude Opus 5", "score": 164.25, "low": 161.77, "high": 166.97 },
+        "claude-opus-5-5": { "name": "Claude Opus 5.5", "score": 168.29, "low": 165.48, "high": 171.56 },
+        "claude-sonnet-4": { "name": "Claude Sonnet 4", "score": 142.02, "low": 140.39, "high": 143.5 },
+        "claude-sonnet-4-5": { "name": "Claude Sonnet 4.5", "score": 147.15, "low": 145.72, "high": 148.63 },
+        "claude-sonnet-4-6": { "name": "Claude Sonnet 4.6", "score": 151.88, "low": 150.28, "high": 153.6 },
+        "claude-sonnet-5": { "name": "Claude Sonnet 5", "score": 156.73, "low": 154.88, "high": 158.76 },
+        "claude-sonnet-5-5": { "name": "Claude Sonnet 5.5", "score": 165.92, "low": 163.32, "high": 168.8 },
+        "gpt-5": { "name": "GPT-5", "score": 150.0 },
+        "gpt-5-mini": { "name": "GPT-5 mini", "score": 145.85, "low": 144.25, "high": 147.4 },
+        "gpt-5-nano": { "name": "GPT-5 nano", "score": 138.88, "low": 136.95, "high": 140.77 },
+        "gpt-5-pro": { "name": "GPT-5 Pro", "score": 151.48, "low": 149.46, "high": 153.54 },
+        "gpt-5.5": { "name": "GPT-5.5", "score": 160.15, "low": 158.16, "high": 162.34 },
+        "gpt-5.6-luna": { "name": "GPT-5.6 Luna", "score": 156.63, "low": 154.88, "high": 158.57 },
+        "gpt-5.6-sol": { "name": "GPT-5.6 Sol", "score": 162.89, "low": 160.66, "high": 165.4 },
+        "gpt-5.6-terra": { "name": "GPT-5.6 Terra", "score": 160.52, "low": 158.37, "high": 162.84 },
+        "gpt-6-astra": { "name": "GPT-6 Astra", "score": 169.43, "low": 166.54, "high": 172.73 },
+        "gpt-6-luna": { "name": "GPT-6 Luna", "score": 156.81, "low": 155.05, "high": 158.75 },
+        "gpt-6-sol": { "name": "GPT-6 Sol", "score": 163.79, "low": 161.42, "high": 166.43 },
+        "gpt-6.1-sol": { "name": "GPT-6.1 Sol", "score": 168.02, "low": 165.2, "high": 171.22 }
+      }
+    }
+  ]
+}
