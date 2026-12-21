@@ -322,6 +322,21 @@ test("reads and commands have separate counted lines while edits and failures st
   ]).map((r) => typeof r === "string" ? r : r.failed).join(), "true,false,true");
 });
 
+test("failed delegation and tool previews fit the row and keep the full error", () => {
+  const error = "Antigravity has no model helium. Use one of: " + "gemini-4-neon-high, ".repeat(20).trim();
+  for (const label of ["Delegated to antigravity", "Ran"]) {
+    const row = renderToStaticMarkup(<Steps active seconds={1}
+      rows={[{ text: label + "  " + error + "  " + "W".repeat(35), failed: true }]} />);
+    assert.match(row, /data-failed="true" type="button" aria-expanded="false"/);
+    assert.ok(row.includes(`<span class="what truncate" title="${error}">${error}</span>`));
+  }
+  const preview = rule(".steps .what");
+  for (const style of ["min-width: 0", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap"])
+    assert.ok(preview.includes(style), style);
+  assert.match(rule(".steps .stepDetail"), /white-space: pre-wrap;\s+overflow-wrap: anywhere/);
+  assert.match(rule(".steps .aside:has(.truncate)"), /max-width: 35%/);
+});
+
 test("a repeated command is one line with how many of its runs failed", () => {
   const [step] = group([{ text: "Ran  cargo test", failed: true }, { text: "Ran  cargo test" }, { text: "Ran  cargo test" }]
     .map((r) => ({ ...parseStep(r.text), failed: r.failed, failures: r.failed ? 1 : undefined })));
@@ -1675,11 +1690,15 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   // control. It now wears the chat composer's own box and round send, with nothing under it.
   assert.match(box, /^<form class="composer sideComposer"/);
   assert.match(box, /aria-label="Message Fix the flaky test"/);
-  assert.match(box, /placeholder="Steer this side thread"/);
-  assert.match(box, /<button type="submit" class="primary send" aria-label="Send" disabled="">/, "nothing to send yet");
-  assert.doesNotMatch(box, /composeBar|footer|branch/i, "no strip under it");
+  assert.match(box, /placeholder="Message side thread..."/);
+  // An empty running composer puts Stop in the send slot.
+  assert.match(box, /class="primary send" title="Stop"/);
+  assert.match(box, /class="add" title="Attach files"/);
   assert.match(renderToStaticMarkup(<bench.SideComposer title="x" running={false} send={async () => {}} />),
-    /placeholder="Follow up on this side thread"/);
+    /<button type="submit" class="primary send" aria-label="Send" disabled="">/);
+  assert.doesNotMatch(box, /footer|branch/i, "no strip under it");
+  assert.match(renderToStaticMarkup(<bench.SideComposer title="x" running={false} send={async () => {}} />),
+    /placeholder="Send a follow-up..."/);
   // The fill, edge and focus are .composer's own (light and dark); the corners, inset and send match the chat's.
   const side = rule(".sideComposer"), chat = rule(".chat:not(.new) .composer");
   assert.equal(side.match(/\n\s*border-radius: ([^;]+);/)?.[1], chat.match(/\n\s*border-radius: ([^;]+);/)?.[1]);

@@ -605,6 +605,26 @@ impl Provider {
         out
     }
 
+    // agy combines the two ACP selects in one CLI id. The cached list can also lag
+    // a rollout, so let the live session confirm these known ids before prompting.
+    fn agy_model_id(&self, id: &str) -> bool {
+        let Some((base, level)) = id.rsplit_once('-') else {
+            return false;
+        };
+        if self
+            .model(base)
+            .is_some_and(|m| m.efforts.iter().any(|e| e == level))
+        {
+            return safe_model_id(id);
+        }
+        match base {
+            "gemini-helium" | "gemini-hydrogen" | "gemini-carbon" | "gemini-4-neon"
+            | "gemini-4-hydrogen" => matches!(level, "low" | "medium" | "high" | "xhigh"),
+            "gemini-4-argon" | "gemini-4-carbon" => matches!(level, "low" | "medium" | "high"),
+            _ => false,
+        }
+    }
+
     /// The model id a request names, the way a lead agent writes it: an id or alias (`haiku`, `claude-haiku-5-5`), a name
     /// or pill label from this registry ("Opus 5.5", "GPT-6 Luna"), with or without the vendor's word ("Claude Haiku 5.5"),
     /// or for Claude a family and version ("Haiku 5.5" is `claude-haiku-5-5`). `None` when it names nothing this provider
@@ -626,7 +646,7 @@ impl Provider {
         if t.is_empty() {
             return None;
         }
-        if self.model(t).is_some() {
+        if self.model(t).is_some() || (self.id == "antigravity" && self.agy_model_id(t)) {
             return Some(t.to_string());
         }
         let norm = |s: &str| {
@@ -794,12 +814,13 @@ fn delegate_args_in(
         Some(m) => Some(
             p.resolve_model_in(m, !known_only || p.models.is_empty())
                 .ok_or_else(|| {
-                    let known: Vec<String> = p.models.iter().map(|x| x.id.clone()).collect();
-                    format!(
-                        "{} has no model {m:?}. Use one of: {}",
-                        p.name,
-                        known.join(", ")
-                    )
+                    let known: Vec<_> = p.models.iter().take(4).map(|x| x.id.as_str()).collect();
+                    let mut choices = known.join(", ");
+                    let remaining = p.models.len() - known.len();
+                    if remaining > 0 {
+                        choices.push_str(&format!(" and {remaining} more"));
+                    }
+                    format!("{} has no model {m:?}. Use one of: {choices}", p.name)
                 })?,
         ),
         None => None,
@@ -1253,6 +1274,28 @@ mod tests {
         p.models[0].efforts = vec!["Deep-v2".into(), "seq-speed=fast".into()];
         assert_eq!(p.args(&id, Some("seq-speed=fast")), p.args(&id, None));
         assert!(p.args(&id, Some("Deep-v2")).iter().any(|x| x == "Deep-v2"));
+    }
+
+    #[test]
+    fn unknown_model_previews_four_choices_and_counts_the_rest() {
+        for (count, suffix) in [(4, ""), (23, " and 19 more")] {
+            let mut reg = builtin_registry();
+            let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+            p.models = (1..=count)
+                .map(|i| Model {
+                    id: format!("model-{i}"),
+                    ..p.models[0].clone()
+                })
+                .collect();
+            let err =
+                delegate_args_in_registry(&reg, "claude", Some("missing"), None, true).unwrap_err();
+            assert_eq!(
+                err,
+                format!(
+                    "Claude Code has no model \"missing\". Use one of: model-1, model-2, model-3, model-4{suffix}"
+                )
+            );
+        }
     }
 
     #[test]

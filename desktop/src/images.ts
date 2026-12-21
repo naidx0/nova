@@ -1,3 +1,7 @@
+export const imageWarning = "Choose PNG, JPEG, WebP or GIF images up to 25 MB each.";
+export const invalidImages = (files: File[]) =>
+  files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type));
+
 export function imageFiles(data: DataTransfer) {
   const files = Array.from(data.files).filter((f) => f.type.startsWith("image/"));
   // Chromium can expose the same clipboard file through two different wrappers.

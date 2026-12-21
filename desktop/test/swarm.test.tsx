@@ -71,11 +71,12 @@ test("inspect, answer, steer and stop the chosen worker, then return to the same
       Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Try again");
       input.dispatchEvent(new window.Event("input", { bubbles: true }));
     });
-    await act(async () => document.querySelector<HTMLButtonElement>(".sideComposer button")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>(".sideComposer button.send")!.click());
   };
   await send();
   assert.ok(calls.some(([m, p]) => m === "send" && p.thread_id === "2" && p.text === "Try again"));
-  await click("Stop side thread");
+  // Stop shares the send slot when there is no steer to send.
+  await act(async () => document.querySelector<HTMLButtonElement>('.sideComposer .send[title="Stop"]')!.click());
   assert.ok(calls.some(([m, p]) => m === "stopChild" && p.thread === "1" && p.id === "2"));
   await click("Task 4");
   await send();
@@ -92,4 +93,23 @@ test("inspect, answer, steer and stop the chosen worker, then return to the same
   assert.ok(body().includes("Task 3") && !body().includes("Task 7"));
   await click("2 more");
   assert.ok(body().includes("Task 8"));
+});
+
+test("ending the session during an image save cancels the side send", async t => {
+  const { queries } = await import("../src/api");
+  const root = createRoot(document.getElementById("app")!);
+  t.after(() => act(async () => root.unmount()));
+  const before = calls.length;
+  window.nova.saveImage = async () => {
+    queries.cancelSubmissions();
+    return "/studio/links.png";
+  };
+  await act(async () => root.render(<SideControls thread="1" child={worker(2)} questions={[]} report={assert.fail} swarm={false} />));
+  const paste = new window.Event("paste", { bubbles:true, cancelable:true });
+  Object.assign(paste, { clipboardData: { files: [new File(["image"], "links.png", { type:"image/png" })] } });
+  await act(async () => { document.querySelector("textarea")!.dispatchEvent(paste); });
+  const send = document.querySelector<HTMLButtonElement>(".sideComposer .send")!;
+  assert.equal(send.disabled, false);
+  await act(async () => send.click());
+  assert.equal(calls.slice(before).some(([method]) => method === "send"), false);
 });

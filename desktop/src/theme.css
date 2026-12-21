@@ -2127,6 +2127,7 @@ article .mdLink[aria-disabled="true"] {
 }
 .steps .head,
 .steps .step {
+  max-width: calc(100% + 4px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2143,7 +2144,6 @@ article .mdLink[aria-disabled="true"] {
 }
 .steps .head {
   align-self: stretch;
-  max-width: calc(100% + 4px);
   color: var(--t2);
 }
 .steps :is(.head, button.step):not(:disabled):hover,
@@ -2225,6 +2225,11 @@ article .mdLink[aria-disabled="true"] {
   font-size: var(--f12);
   color: var(--t3);
   white-space: nowrap;
+}
+.steps .aside:has(.truncate) {
+  min-width: 0;
+  max-width: 35%;
+  flex-shrink: 1;
 }
 /* A step repeated in a row is one line, its count a quiet badge. */
 .steps .aside em {
@@ -2797,6 +2802,10 @@ article .mdLink[aria-disabled="true"] {
 }
 /* The prompt box under a side thread mirrors the chat's composer: .composer's own fill, edge and focus, the chat
    composer's corners, inset and round send, and nothing under it. */
+.bench:has(> .sideComposer), .swarmInspector {
+  --cz-in: 7px;
+  container-type: inline-size;
+}
 .sideComposer {
   --cz-in: 7px;
   display: flex;
@@ -2805,6 +2814,21 @@ article .mdLink[aria-disabled="true"] {
   gap: 6px;
   padding: var(--cz-in);
   border-radius: 22px;
+}
+.sideComposer .composeBar {
+  display: contents;
+}
+.sideComposer .model {
+  max-width: 32%;
+  background: transparent;
+  font-size: var(--f12);
+  padding-inline: 8px;
+}
+.sideComposer .model b { font-weight: 500; }
+.sideComposer .model:disabled { color: var(--t1); }
+.sideComposer .send:disabled {
+  background: var(--s2);
+  color: var(--quiet);
 }
 .sideComposer textarea {
   flex: 1;
@@ -2823,6 +2847,17 @@ article .mdLink[aria-disabled="true"] {
   padding: 0;
   border-radius: 50%;
   flex: none;
+}
+@container (max-width: 500px) {
+  .sideComposer {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    row-gap: 0;
+  }
+  .sideComposer textarea { grid-area: 1 / 1 / 2 / -1; width: 100%; padding-inline: 10px; }
+  .sideComposer .add { grid-area: 2 / 1; }
+  .sideComposer .model { grid-area: 2 / 3; max-width: 40cqi; }
+  .sideComposer .send { grid-area: 2 / 4; }
 }
 .working > .spin {
   color: var(--t1);
