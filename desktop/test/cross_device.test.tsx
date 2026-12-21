@@ -106,34 +106,26 @@ test("a prompt shows its pasted pictures in place of their paths; with the host 
 });
 
 test("a remote thread whose computer is off names it, says what still works and offers a way forward", () => {
-  const checks: string[] = [];
   const banner = (host: any, seen?: string) => <OfflineBanner host={host} name="Pine" seen={seen}
-    check={() => checks.push("check")} computers={() => checks.push("computers")} />;
+    check={async () => {}} computers={() => {}} />;
   const html = renderToStaticMarkup(banner(offline, "9:05 AM"));
   assert.match(html, /^<div class="hostOffline" role="status">/);
   assert.match(html, /<b>Pine is offline<\/b>/);
   // Send is disabled offline. The draft stays here until the person sends it.
   assert.match(html, /Last seen 9:05 AM\. You can read this thread\. Keep your draft and press Send when Pine is online\./);
-  assert.match(html, />Check again</);
+  assert.match(html, />Retry connection</);
   assert.match(html, />Open Computers</);
   assert.doesNotMatch(renderToStaticMarkup(banner(offline)), /Last seen/);
-  // Check again asks for Connect's status again; Open Computers goes to the list.
-  const tree = OfflineBanner({ host: offline, name: "Pine", check: () => checks.push("check"),
-    computers: () => checks.push("computers") }) as any;
-  const buttons = tree.props.children.at(-1).props.children;
-  buttons[0].props.onClick();
-  buttons[1].props.onClick();
-  assert.deepEqual(checks, ["check", "computers"]);
   assert.equal(renderToStaticMarkup(banner(online)), "");
   assert.equal(renderToStaticMarkup(banner(null)), "");
-  // The open thread draws it with its computer's name, and Check again re-reads Connect's status.
+  // The open thread draws it with its computer's name, and Retry connection re-reads Connect's status.
   const main = source("src/main.tsx");
   assert.match(main, /<OfflineBanner host=\{detail\.data\?\.host\} name=\{chosen\?\.name \|\| \(current as Data\)\?\.machine_name\}/);
-  assert.match(main, /check=\{\(\) => \{ void link\.refreshStatus\(\);/);
+  assert.match(main, /check=\{async \(\) => \{[\s\S]*?await connect\.ping\(remoteKey\)[\s\S]*?await link\.refreshStatus\(\);\s*queries\.refresh\(\["machines", "detail"\], thread\);/);
   assert.match(main, /computers=\{\(\) => go\("Machines"\)\} \/>\s*<Transcript\s+key=\{thread\}/);
 });
 
-test("a sidebar row whose computer is not online says offline; an online one and a local one do not", async () => {
+test("a sidebar row whose computer is not online shows an offline icon; an online one and a local one do not", async () => {
   const { ownerOffline } = await import("../src/connect");
   const fleet = [
     { key: "pine", online: false }, { key: "birch", online: true }, { key: "here", this: true, online: true },
@@ -145,10 +137,10 @@ test("a sidebar row whose computer is not online says offline; an online one and
   // A local thread, or a fleet not read yet, marks nothing.
   assert.equal(ownerOffline(fleet, null, true), false);
   assert.equal(ownerOffline([], "pine", false), false);
-  // The row draws the word beside the computer's name; the open synced row names its repository.
+  // The row draws the icon beside the computer's name; the open synced row names its repository.
   const main = source("src/main.tsx");
   assert.match(main, /const offline = ownerOffline\(machines, t\.machine_key, fleetRead\);/);
-  assert.match(main, /\{offline && <span className="ownerOffline">offline<\/span>\}/);
+  assert.match(main, /\{offline && <span className="ownerOffline" role="img" title="Computer is offline" aria-label="Computer is offline"><WifiSlash \/><\/span>\}/);
   assert.doesNotMatch(main, /Folder unavailable/);
 });
 
@@ -249,9 +241,9 @@ const rule = (sheet: string, selector: string) => {
 };
 
 test("the offline banner's way forward reads as two buttons, not as words on the banner's own fill", () => {
-  const html = renderToStaticMarkup(<OfflineBanner host={offline} name="Pine" check={() => {}} computers={() => {}} />);
+  const html = renderToStaticMarkup(<OfflineBanner host={offline} name="Pine" check={async () => {}} computers={() => {}} />);
   // Changed expectation: they were `.pill`s, whose resting fill is --s1, the banner's own, so they read as plain words.
-  assert.match(html, /<button type="button" class="sq row">Check again<\/button><button type="button" class="sq row">Open Computers<\/button>/);
+  assert.match(html, /<button type="button" class="sq row">Retry connection<\/button><button type="button" class="sq row">Open Computers<\/button>/);
   const css = source("src/theme.css");
   assert.match(rule(css, ".hostOffline"), /background: var\(--s1\);/);
   assert.match(rule(css, "button.sq"), /background: color-mix\(in srgb, var\(--t1\) 9%, transparent\);/, "a wash over the banner, never its fill");

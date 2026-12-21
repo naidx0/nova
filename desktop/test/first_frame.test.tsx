@@ -1299,14 +1299,18 @@ test("linked sidebar rows show computer names, forms and offline state without o
       const s = getComputedStyle(r);
       return [s.boxShadow, s.animationName, s.borderWidth];
     }), ["none", "none", "0px"], title);
-    assert.equal(await host(title).locator("svg").count(), 1, title);
+    // Only the offline computer adds a second glyph beside its hardware icon.
+    assert.equal(await host(title).locator("svg").count(), title === "Build" ? 2 : 1, title);
   }
   assert.match(await icon("Build") || "", /^M232,168h-8V72/, "offline laptop");
   assert.match(await icon("Review") || "", /^M208,40H48A24/, "monitor");
   assert.match(await icon("Plan") || "", /^M224,72H208V64/, "generic computer");
   assert.equal(await icon("Unresolved"), await icon("Plan"));
   assert.equal(await icon("Local"), await icon("Review"));
-  assert.equal(await host("Build").innerText(), "Studio\noffline");
+  assert.equal(await host("Build").innerText(), "Studio");
+  const offline = host("Build").getByRole("img", { name: "Computer is offline" });
+  assert.equal(await offline.getAttribute("title"), "Computer is offline");
+  assert.equal(await offline.locator("svg").count(), 1);
   for (const title of ["Review", "Plan", "Unresolved"])
     assert.equal(await host(title).innerText(), "Studio", title);
   assert.equal(await host("Local").innerText(), "This computer");

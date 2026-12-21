@@ -91,16 +91,27 @@ export const Host = createContext<ThreadHost | null | undefined>(null);
 // At the top of a thread another computer runs while that computer cannot be reached: who it is, when it was last
 // seen, what still works here, and a way forward. Nothing here implies a live link.
 export function OfflineBanner({ host, name, seen, check, computers }: {
-  host?: ThreadHost | null; name?: string; seen?: string; check: () => void; computers: () => void;
+  host?: ThreadHost | null; name?: string; seen?: string; check: () => Promise<void>; computers: () => void;
 }) {
+  const [retrying, setRetrying] = useState(false);
   if (!host || host.online) return null;
+  async function retry() {
+    setRetrying(true);
+    try {
+      await check();
+    } finally {
+      setRetrying(false);
+    }
+  }
   return (
     <div className="hostOffline" role="status">
       <b>{(name || "The other computer") + " is offline"}</b>
       <span>{(seen ? "Last seen " + seen + ". " : "") + "You can read this thread. Keep your draft and press Send when " +
         (name || "it") + " is online."}</span>
       <div className="hostOfflineActions">
-        <button type="button" className="sq row" onClick={check}>Check again</button>
+        <button type="button" className="sq row" disabled={retrying} onClick={retry}>
+          {retrying ? "Retrying…" : "Retry connection"}
+        </button>
         <button type="button" className="sq row" onClick={computers}>Open Computers</button>
       </div>
     </div>

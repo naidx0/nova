@@ -502,8 +502,8 @@ test("renderer token parity catches a missing variable and a wrong dark palette"
   const contract=readFileSync(resolve("docs/design/v2/GPUI-CONTRACT.md"),"utf8");
   const css=readFileSync(resolve("desktop/src/theme.css"),"utf8");
   assert.ok(cssTokenReport(contract,css).fixed);
-  // Changed expectation: the dark ground is now #101010, so the planted wrong palette replaces that value.
-  const planted = css.replace("--bg: #101010","--bg: #123456");
+  // Changed expectation: the dark ground is now #0b0b0b, so the planted wrong palette replaces that value.
+  const planted = css.replace("--bg: #0b0b0b","--bg: #123456");
   assert.notEqual(planted, css, "the plant lands");
   for (const broken of [css.replace("--bg:", "--removed:"), planted]) {
     assert.ok(cssTokenReport(contract,broken).mismatches.some(m=>m.token==="--bg"));

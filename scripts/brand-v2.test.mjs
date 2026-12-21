@@ -251,8 +251,8 @@ test("the dark ground is a deep obsidian that steps up by tone, never pure black
   const steps = ["--bg2", "--bg", "--s1", "--s2", "--s3"].map((k) => luminance(d[k]));
   for (let i = 1; i < steps.length; i++) assert.ok(steps[i] > steps[i - 1], `dark step ${i} is lighter than the one under it`);
   assert.ok(steps[0] > 0, "never pure black");
-  // Deeper than the first v2 obsidian (#141414 window, #0e0e0e sidebar).
-  assert.ok(luminance(d["--bg"]) < luminance("#141414") && luminance(d["--bg2"]) < luminance("#0e0e0e"));
+  // Keep the window and sidebar below the previous obsidian tones.
+  assert.ok(luminance(d["--bg"]) < luminance("#101010") && luminance(d["--bg2"]) < luminance("#0a0a0a"));
   assert.equal(d["--pop"], d["--bg"], "menus sit on the window's own ground");
 });
 
