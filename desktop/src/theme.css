@@ -2818,10 +2818,6 @@ article .mdLink[aria-disabled="true"] {
 }
 .sideComposer .model b { font-weight: 500; }
 .sideComposer .model:disabled { color: var(--t1); }
-.sideComposer .send:disabled {
-  background: var(--s2);
-  color: var(--quiet);
-}
 .sideComposer textarea {
   flex: 1;
   width: auto;
