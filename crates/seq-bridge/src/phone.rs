@@ -28,8 +28,9 @@ use tokio::{
     time::timeout,
 };
 
-/// Where the phone page is served. The code travels in the fragment, which is never sent to it.
-pub const PAGE: &str = "https://naidx0.github.io/nova/";
+/// Where the phone page is served: GitHub Pages under a name of its own, so no other site shares the browser storage
+/// that holds a device's key. The code travels in the fragment, which is never sent to it.
+pub const PAGE: &str = "https://go.trysequence.app/";
 const LABEL: &str = "phone-access";
 /// Devices one computer remembers, and phones connected at once. The host keeps window places for the desktop.
 const MAX_DEVICES: usize = 16;
