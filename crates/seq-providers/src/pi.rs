@@ -13,10 +13,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, Mutex as AMutex};
 
-type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<std::result::Result<Value, String>>>>>;
+type Answer = oneshot::Sender<std::result::Result<Value, String>>;
+type Pending = Arc<Mutex<HashMap<String, (bool, Answer)>>>;
 
 fn fail_pending(pending: &Pending, why: &str) {
-    for (_, tx) in pending.lock().unwrap().drain() {
+    for (_, (_, tx)) in pending.lock().unwrap().drain() {
         let _ = tx.send(Err(why.into()));
     }
 }
@@ -193,9 +194,11 @@ impl PiSession {
         let (tx, events) = mpsc::channel(256);
         let init_events = tx.clone();
         let p2 = pending.clone();
+        let dialog_stdin = stdin.clone();
         let tail2 = tail.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
+            let mut handled = false;
             loop {
                 match lines.next_line().await {
                     Ok(Some(line)) => {
@@ -214,7 +217,8 @@ impl PiSession {
                         };
                         if v["type"].as_str() == Some("response") {
                             if let Some(id) = v["id"].as_str() {
-                                if let Some(answer) = p2.lock().unwrap().remove(id) {
+                                let pending = p2.lock().unwrap().remove(id);
+                                if let Some((prompt, answer)) = pending {
                                     let result = if v["success"].as_bool() == Some(true) {
                                         Ok(v.get("data").cloned().unwrap_or(Value::Null))
                                     } else {
@@ -223,8 +227,38 @@ impl PiSession {
                                             .unwrap_or("Pi command failed")
                                             .to_string())
                                     };
+                                    if prompt {
+                                        handled = result
+                                            .as_ref()
+                                            .is_ok_and(|data| data["disposition"] == "handled");
+                                    }
                                     let _ = answer.send(result);
+                                    if prompt && handled {
+                                        let _ = tx
+                                            .send(AgentEvent::Done {
+                                                summary: String::new(),
+                                            })
+                                            .await;
+                                    }
                                 }
+                            }
+                            continue;
+                        }
+                        // A handled command may also be followed by a settlement for the same prompt.
+                        if handled && v["type"] == "agent_settled" {
+                            continue;
+                        }
+                        if v["type"] == "extension_ui_request"
+                            && matches!(v["method"].as_str(), Some("select" | "input" | "editor"))
+                        {
+                            let cancel = json!({"type":"extension_ui_response","id":v["id"],"cancelled":true});
+                            if Self::write_command(&dialog_stdin, cancel).await.is_err() {
+                                let _ = tx
+                                    .send(AgentEvent::Error {
+                                        message: "Could not cancel the Pi dialog.".into(),
+                                    })
+                                    .await;
+                                break;
                             }
                             continue;
                         }
@@ -305,11 +339,11 @@ impl PiSession {
         Ok(s)
     }
 
-    async fn send_command(&mut self, command: Value) -> Result<()> {
+    async fn write_command(stdin: &AMutex<ChildStdin>, command: Value) -> Result<()> {
         let mut line =
             crate::json_to_string(&command).map_err(|e| Error::Protocol(e.to_string()))?;
         line.push('\n');
-        let mut stdin = self.stdin.lock().await;
+        let mut stdin = stdin.lock().await;
         stdin.write_all(line.as_bytes()).await.map_err(Error::Spawn)
     }
 
@@ -317,8 +351,12 @@ impl PiSession {
         let id = format!("seq-{}", self.next.fetch_add(1, Ordering::SeqCst));
         command["id"] = json!(id);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id.clone(), tx);
-        if let Err(e) = self.send_command(command).await {
+        let prompt = command["type"] == "prompt";
+        self.pending
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (prompt, tx));
+        if let Err(e) = Self::write_command(&self.stdin, command).await {
             self.pending.lock().unwrap().remove(&id);
             return Err(e);
         }
@@ -360,11 +398,14 @@ impl Session for PiSession {
 
     async fn respond(&mut self, approval_id: &str, decision: Decision) -> Result<()> {
         // Pi's extension_ui_response is input to the host, not an RPC command: it has no response of its own.
-        self.send_command(json!({
-            "type": "extension_ui_response",
-            "id": approval_id,
-            "confirmed": matches!(decision, Decision::Allow | Decision::AllowAlways),
-        }))
+        Self::write_command(
+            &self.stdin,
+            json!({
+                "type": "extension_ui_response",
+                "id": approval_id,
+                "confirmed": matches!(decision, Decision::Allow | Decision::AllowAlways),
+            }),
+        )
         .await
     }
 
