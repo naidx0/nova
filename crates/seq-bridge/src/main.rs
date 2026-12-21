@@ -285,13 +285,15 @@ impl Window {
         let api = app.api.clone();
         let peers = app.peer_start.clone();
         tokio::spawn(async move {
-            let job = spawn_blocking(move || {
-                let call = |p| rpc::dispatch(&api, login, connect, peers, &method, p);
-                match &phone {
-                    None => call(params),
-                    Some(session) => session.run(&api, &method, params, call),
-                }
-            });
+            let job = if let Some(session) = phone {
+                spawn_blocking(move || {
+                    session.run(&api, &method, params, |p| {
+                        rpc::dispatch(&api, login, connect, peers, &method, p)
+                    })
+                })
+            } else {
+                spawn_blocking(move || rpc::dispatch(&api, login, connect, peers, &method, params))
+            };
             let result = job.await.unwrap_or_else(|_| Err("Command failed".into()));
             let _ = tx.send(response(id, result)).await;
             drop(permit);

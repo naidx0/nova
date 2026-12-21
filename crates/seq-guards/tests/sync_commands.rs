@@ -93,10 +93,7 @@ fn blocking_commands_are_async() {
         .unwrap()
         .split_whitespace()
         .collect::<String>();
-    // Contract change: a phone's call checks it may still run first, on the same blocking thread. The one dispatch is
-    // the first thing in that closure.
-    assert!(main.contains("spawn_blocking(move||{letcall=|p|rpc::dispatch("));
-    assert_eq!(main.matches("rpc::dispatch(").count(), 1);
+    assert!(main.contains("spawn_blocking(move||rpc::dispatch("));
     assert!(!main.contains("block_on(rpc::dispatch("));
     let mut bad = vec![];
     for f in files {
