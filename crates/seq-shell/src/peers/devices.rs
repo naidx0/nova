@@ -14094,7 +14094,7 @@ mod tests {
         assert!(run_thread(&peers, &store, &run, "codex", &folder).is_err());
         assert_eq!(store.lock().unwrap().threads().unwrap().len(), 1);
         // Capture the owner's actual watch input separately from the parallel link stream.
-        let watched = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let watched = std::sync::Arc::new(sequence_core::sync::Mutex::new(String::new()));
         let words = watched.clone();
         let _watch = live.taps.watch(
             original,

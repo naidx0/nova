@@ -2653,11 +2653,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                 <>
                   <OfflineBanner host={detail.data?.host} name={chosen?.name || (current as Data)?.machine_name}
                     seen={seenWords(link.rows.find((m) => m.key === current?.machine_key)?.seen_at)}
-                    check={() => {
-                      void link.refreshStatus();
-                      retryWatch(n => n + 1);
-                      queries.refresh(["home", "machines", "detail", "owner_models"], thread);
-                    }}
+                    check={() => { void link.refreshStatus(); retryWatch(n => n + 1); queries.refresh(["home", "machines", "detail"], thread); }}
                     computers={() => go("Machines")} />
                   <Transcript
                     key={thread}

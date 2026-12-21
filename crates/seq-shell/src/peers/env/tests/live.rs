@@ -202,14 +202,17 @@ async fn leaving_a_remote_turn_releases_its_stream_before_reopening() {
     tx.send(text("Reading")).await.unwrap();
     until("live words", || window.text(copy) == "Reading").await;
     drop(first);
+    second.check();
     tx.send(text(" now")).await.unwrap();
     until("second window still live", || {
         window.text(copy) == "Reading now"
     })
     .await;
     assert!(!window.ended(copy));
+    assert_eq!(here.watching(), 1);
     drop(second);
     until("watch stopped", || there.watched.load(SeqCst) == 0).await;
+    two_passes(&here).await;
     assert!(
         window.ended(copy),
         "the renderer still holds an unfinished stream"
