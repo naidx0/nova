@@ -2141,7 +2141,6 @@ article .mdLink[aria-disabled="true"] {
 }
 .steps .head {
   align-self: stretch;
-  max-width: calc(100% + 4px);
   color: var(--t2);
 }
 .steps :is(.head, button.step):not(:disabled):hover,
@@ -2223,6 +2222,11 @@ article .mdLink[aria-disabled="true"] {
   font-size: var(--f12);
   color: var(--t3);
   white-space: nowrap;
+}
+.steps .aside:has(.truncate) {
+  min-width: 0;
+  max-width: 35%;
+  flex-shrink: 1;
 }
 /* A step repeated in a row is one line, its count a quiet badge. */
 .steps .aside em {
