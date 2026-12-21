@@ -427,9 +427,9 @@ function leave(row: Element | null, then: () => Promise<unknown>) {
 }
 export { olderModels };
 type Mark = { pattern: string; tone: string };
-const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
+const projectName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 type MarkThread = Pick<Thread, "workspace" | "folder" | "repo" | "copy" | "machine_key" | "thread_uid"> & { id?: string };
-function sidebarKey(t: MarkThread) {
+export function sidebarKey(t: MarkThread) {
   if (t.repo?.startsWith("git:")) return t.repo;
   // A path hash can be identical on unrelated computers. An unconfirmed copy has no reliable folder here.
   if (t.copy || t.machine_key) {
@@ -464,15 +464,50 @@ function repoLabel(remote: string, clash: boolean) {
   return clash && owner ? owner + "/" + projectName(remote) : projectName(remote);
 }
 
-export function groupLabels(threads: MarkThread[]) {
-  const name = (t: MarkThread) => projectName(t.repo?.startsWith("git:") ? t.repo : t.workspace);
-  const keys = new Map<string, Set<string>>();
-  for (const t of threads) keys.set(name(t), (keys.get(name(t)) || new Set()).add(sidebarKey(t)));
-  return (t: MarkThread) => t.repo?.startsWith("git:") ? repoLabel(t.repo.slice(4), keys.get(name(t))!.size > 1) : name(t);
+type Styles = NonNullable<Prefs["projectStyles"]>;
+const byName = (name: string) => "name:" + projectName(name).toLowerCase();
+const portable = (key: string) => key.startsWith("git:") || key.startsWith("name:");
+
+// A name can bridge a folder and one repository, never two known forks or two folders on one host.
+function projectIndex(threads: MarkThread[], styles: Styles) {
+  const groups = new Map<string, { repos: Set<string>; folders: Map<string, string>; label: string; clash: boolean }>();
+  for (const t of threads) {
+    if (!t.repo) continue;
+    const git = t.repo.startsWith("git:");
+    const label = projectName(git ? t.repo : t.workspace);
+    const name = byName(label);
+    const g = groups.get(name) || { repos: new Set<string>(), folders: new Map<string, string>(), label, clash: false };
+    groups.set(name, g);
+    if (git) g.repos.add(t.repo);
+    const host = t.machine_key || (t.copy ? t.thread_uid : "") || "";
+    if (g.folders.has(host) && g.folders.get(host) !== t.repo) g.clash = true;
+    g.folders.set(host, t.repo);
+    if (label < g.label) g.label = label;
+  }
+  return (t: MarkThread) => {
+    const exact = sidebarKey(t);
+    const git = exact.startsWith("git:");
+    const label = projectName(git ? exact : t.workspace);
+    const name = byName(label);
+    const g = groups.get(name);
+    const unique = t.repo && g && g.repos.size <= 1 && !g.clash;
+    const key = unique ? g.repos.values().next().value || name : exact;
+    const base = unique ? (key === name ? g.label : projectName(key))
+      : git ? repoLabel(exact.slice(4), !!g) : label;
+    // A folder may have been customized before the first Git checkout joined.
+    const alias = unique ? name : key;
+    const mark = styles.marks?.[key] || styles.marks?.[alias] || styles.legacy?.[key] || styles.legacy?.[alias];
+    return { key, label: styles.names?.[key] || styles.names?.[alias] || base, mark };
+  };
+}
+
+export function groupLabels(threads: MarkThread[], styles: Styles = {}) {
+  const identify = projectIndex(threads, styles);
+  return (t: MarkThread) => identify(t).label;
 }
 
 export type ProjectChoice = {
-  id: string; label: string; hint?: string; path?: string; paths: string[]; origin?: string;
+  mark?: Mark; styleKey: string; id: string; label: string; hint?: string; path?: string; paths: string[]; origin?: string;
   hosts: { key: string; path: string }[];
 };
 // One choice per repository across this computer and the linked ones. This computer's checkouts of one repository are
@@ -481,30 +516,42 @@ export type ProjectChoice = {
 export function projectChoices(
   local: { name: string; path: string; remote?: string | null; used?: number }[],
   linked: { key: string; name: string; projects?: Checkouts["projects"] }[],
+  styles: Styles = {},
 ): ProjectChoice[] {
-  type Row = { name: string; here: { path: string; used: number }[]; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] };
+  const identity = (p: typeof local[number], machine_key?: string) => ({
+    workspace: p.name, repo: p.remote ? "git:" + p.remote : "folder:" + p.path, machine_key,
+  });
+  const identify = projectIndex([
+    ...local.map(p => identity(p)),
+    ...linked.flatMap(h => (h.projects || []).map(p => identity(p, h.key))),
+  ], styles);
+  type Row = ReturnType<typeof identify> & { here: { path: string; used: number }[]; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] };
   const rows: Row[] = [];
   for (const p of local) {
     const remote = p.remote || undefined, here = { path: p.path, used: p.used || 0 };
     const row = remote && rows.find(r => r.remote === remote);
     if (row) row.here.push(here);
-    else rows.push({ name: remote ? projectName(remote) : p.name, here: [here], remote, hosts: [], on: [] });
+    else rows.push({ ...identify(identity(p)), here: [here], remote, hosts: [], on: [] });
   }
   for (const host of linked) for (const p of host.projects || []) {
-    if (!p.remote || !p.path.trim() || local.some(l => l.remote === p.remote)) continue;
-    let row = rows.find(r => !r.here.length && r.remote === p.remote);
-    if (!row) rows.push(row = { name: projectName(p.remote), here: [], remote: p.remote, hosts: [], on: [] });
+    if (!p.remote || !p.path.trim()) continue;
+    const project = identify(identity(p, host.key));
+    let row = rows.find(r => r.key === project.key);
+    if (row?.here.length) continue;
+    if (!row) rows.push(row = { ...project, here: [], remote: p.remote, hosts: [], on: [] });
     if (!row.hosts.some(h => h.key === host.key)) {
       row.hosts.push({ key: host.key, path: p.path });
       row.on.push(host.name);
     }
   }
   return rows.map(r => {
-    const same = rows.filter(q => q !== r && q.name === r.name);
+    const same = rows.filter(q => q !== r && byName(q.label) === byName(r.label));
     const paths = [...r.here].sort((a, b) => b.used - a.used).map(h => h.path);
     return {
       id: r.remote ? "git:" + r.remote : paths[0],
-      label: r.remote ? repoLabel(r.remote, same.some(q => q.remote !== r.remote)) : r.name,
+      styleKey: r.key,
+      label: r.label,
+      mark: r.mark,
       hint: !paths.length ? r.on.join(", ") : !r.remote && same.some(q => !q.remote) ? paths[0] : undefined,
       path: paths[0],
       paths,
@@ -514,27 +561,36 @@ export function projectChoices(
   });
 }
 
-export function projectMarks(threads: MarkThread[], projects: { path: string }[], marks: Record<string, Mark>) {
+export function projectMarks(threads: MarkThread[], projects: { path: string }[], marks: Record<string, Mark>, styles: Styles = {}) {
+  const identify = projectIndex(threads, styles);
   const local = new Map<string, MarkThread>();
+  const migrated: Record<string, Mark> = {};
   const names = new Map<string, string | null>();
   function remember(name: string, key: string) {
     names.set(name, names.has(name) && names.get(name) !== key ? null : key);
   }
   for (const t of threads) {
     if (!t.copy && !t.machine_key && t.folder) local.set(t.folder, t);
-    remember(projectName(t.workspace), sidebarKey(t));
+    remember(byName(t.workspace), identify(t).key);
   }
   for (const { path } of projects) {
-    if (!local.has(path)) remember(projectName(path), "folder:" + path);
+    if (!local.has(path)) remember(byName(path), "folder:" + path);
   }
-  return (project: MarkThread | string) => {
-    const t = typeof project === "string" ? local.get(project) || { workspace: project } : project;
-    const key = sidebarKey(t);
+  for (const t of threads) {
+    const { key, mark: shared } = identify(t);
     const name = projectName(t.workspace);
-    // Old versions saved only the name. Never assign it to two different projects.
-    const legacy = names.get(name) === key && Object.hasOwn(marks, name) && marks[name];
-    return { key, mark: marks[key] || legacy || autoMark(key) };
-  };
+    const mark = marks[sidebarKey(t)] || (names.get(byName(name)) === key && Object.hasOwn(marks, name) && marks[name]);
+    if (portable(key) && !shared && mark &&
+        patterns.includes(mark.pattern) && tones.includes(mark.tone)) migrated[key] = mark;
+  }
+  function resolve(project: MarkThread | string) {
+    const t = typeof project === "string" ? local.get(project) || { workspace: project } : project;
+    const { key, mark: shared } = identify(t);
+    const name = projectName(t.workspace);
+    const legacy = names.get(byName(name)) === key && Object.hasOwn(marks, name) && marks[name];
+    return { key, mark: shared || migrated[key] || marks[key] || legacy || autoMark(key) };
+  }
+  return Object.assign(resolve, { migrated });
 }
 // Repository identity groups rows. Only this thread's own local folder can resolve links.
 export function rootOf(thread: Thread | undefined) {
@@ -672,6 +728,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     stored(localStorage.getItem("projectMarks")),
   );
   function setMark(key: string, mark: Mark) {
+    if (portable(key)) {
+      setPrefs(last => ({ ...last, projectStyles: { ...last.projectStyles, marks: { ...last.projectStyles?.marks, [key]: mark } } }));
+      saveStyles({ marks: { [key]: mark } });
+    }
     const next = { ...marks, [key]: mark };
     setMarks(next);
     localStorage.setItem("projectMarks", JSON.stringify(next));
@@ -734,6 +794,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     added: undefined,
   }));
   const profileRevision = useRef(0);
+  function saveStyles(projectStyles: Styles) {
+    void call("settings.save", { patch: { projectStyles } }).catch(e => notice.background("fail", reason(e)));
+  }
   useEffect(() => {
     localStorage.setItem("appearance", JSON.stringify(prefs));
   }, [prefs]);
@@ -749,7 +812,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       (p) => {
         if (current) {
           const fresh = revision === profileRevision.current;
-          setPrefs((last) => ({ ...last, ...p, profile: fresh ? p.profile : last.profile }));
+          setPrefs((last) => ({ ...last, ...p, profile: fresh ? p.profile : last.profile, projectStyles: fresh ? p.projectStyles : last.projectStyles }));
           configure(true);
         }
       },
@@ -826,8 +889,16 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
-  const markOf = useMemo(() => projectMarks(home.workbench.threads, home.projects, marks),
-    [home.workbench.threads, home.projects, marks]);
+  const markOf = useMemo(() => projectMarks(home.workbench.threads, home.projects, marks, prefs.projectStyles),
+    [home.workbench.threads, home.projects, marks, prefs.projectStyles]);
+  const migrating = useRef(new Set<string>());
+  useEffect(() => {
+    if (!prefs.projectStyles) return;
+    const legacy = Object.fromEntries(Object.entries(markOf.migrated).filter(([key]) => !migrating.current.has(key)));
+    if (!Object.keys(legacy).length) return;
+    for (const key of Object.keys(legacy)) migrating.current.add(key);
+    saveStyles({ legacy });
+  }, [markOf, prefs.projectStyles]);
   const [historyFailure, setHistoryFailure] = useState("");
   const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "setup" | "visible" | "background">();
   const popupOpen = useRef(false);
@@ -867,8 +938,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
     const byShelf: Thread[][] = [[], [], []];
     for (const t of rows) byShelf[t.pinned ? 0 : t.settled ? 2 : 1].push(t);
-    return { rows, groupLabel: groupLabels(rows), byShelf };
-  }, [home.workbench.threads, channels]);
+    return { rows, groupLabel: groupLabels(rows, prefs.projectStyles), byShelf };
+  }, [home.workbench.threads, channels, prefs.projectStyles]);
+  const displayName = (t: MarkThread) => projectName(groupLabel(t));
   const models = useQuery<DesktopRpc["models"][1]>("models");
   const catalog = models.data?.providers || [];
   const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
@@ -943,7 +1015,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   const projectOptions = useMemo(() => projectChoices(
     home.projects.map(p => ({ ...p, remote: checkoutByPath.get(p.path)?.remote, used: used.get(p.path) })),
     linkedHosts.map((m, i) => ({ key: m.key, name: m.name, projects: linked.answers[i]?.data?.projects })),
-  ), [home.projects, checkoutByPath, used, linked.answers, JSON.stringify(linkedHosts.map(m => [m.key, m.name]))]);
+    prefs.projectStyles,
+  ), [home.projects, prefs.projectStyles, checkoutByPath, used, linked.answers, JSON.stringify(linkedHosts.map(m => [m.key, m.name]))]);
   // Before any pick, the first repository here, in its most recent checkout.
   const localPath = elsewhere ? undefined : project || projectOptions.find(p => p.path)?.path || home.projects[0]?.path;
   const localCheckout = localPath ? checkoutByPath.get(localPath) : undefined;
@@ -956,7 +1029,12 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       repo(localPath, localCheckout.remote);
     }
   }, [newThread, elsewhere, text, localPath, checkout?.remote, localCheckout?.remote]);
-  const projectTitle = origin ? projectName(origin) : "";
+  const selectedProject = projectOptions.find(p => localPath ? p.paths.includes(localPath) : origin && p.origin === origin);
+  const projectTitle = origin ? projectName(selectedProject?.label || origin) : "";
+  function choiceMark(p: ProjectChoice) {
+    const key = p.styleKey;
+    return p.mark || marks[key] || (!portable(key) && p.path ? markOf(p.path).mark : autoMark(key));
+  }
   // This computer's checkouts of the chosen repository, offered in the computer step when there are several.
   const localCheckouts = (localPath && projectOptions.find(p => p.paths.includes(localPath))?.paths) || [];
   const [destination, locate] = useState<{ key: string; origin: string; path: string }>();
@@ -1405,10 +1483,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     };
     const unlisten = window.nova.listen(({ topic, payload }) => {
       if (topic === "settings://changed") {
-        // Only refresh the profile. A later edit or read supersedes this reply.
+        // Refresh only portable fields. A later edit or read supersedes this reply.
         const revision = ++profileRevision.current;
-        void call<Partial<Prefs>>("settings").then(({ profile }) => {
-          if (revision === profileRevision.current) setPrefs((last) => ({ ...last, profile }));
+        void call<Partial<Prefs>>("settings").then(({ profile, projectStyles }) => {
+          if (revision === profileRevision.current) setPrefs((last) => ({ ...last, profile, projectStyles }));
         });
       }
       if (topic === "room-link") return void restored.then(takeLink);
@@ -1543,10 +1621,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     }
     groups.set("Files", docs);
     if (!/^thread:/i.test(typed)) groups.set("Threads", ranked(rows.filter((t) => t.id !== thread && t.thread_uid &&
-      !selected.some(c => c.thread_uid === t.thread_uid)), typed, (t) => [t.title, t.workspace])
+      !selected.some(c => c.thread_uid === t.thread_uid)), typed, (t) => [t.title, t.workspace, displayName(t)])
       .slice(0, 12)
       .map((t) => ({
-        label: t.title, hint: "Thread " + t.id + (t.workspace ? " in " + t.workspace : ""), icon: MessageSquare,
+        label: t.title, hint: "Thread " + t.id + (t.workspace ? " in " + displayName(t) : ""), icon: MessageSquare,
         ...(coding && !guest && (thread ? current?.machine_transport : machine) === "local"
           ? { chip: { id: t.id, title: t.title, thread_uid: t.thread_uid! } }
           : { insert: "thread:" + t.id + " " + JSON.stringify(t.title) }),
@@ -1793,7 +1871,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     if (groupByProject) {
       // One group per repository (`repo`), so two that share a name stay apart; it is shown by its name.
       for (const t of items) {
-        const key = t.repo || t.folder ? sidebarKey(t) : "unfiled:" + t.id;
+        const key = t.repo || t.folder ? markOf(t).key : "unfiled:" + t.id;
         if (!projects.has(key)) projects.set(key, []);
         projects.get(key)!.push(t);
       }
@@ -1839,7 +1917,17 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
           </button>
           {popup === "Mark" && marking === t.id && (
             <Menu label="Project mark" keepOpenOnPick className="markMenu" close={() => menu("")}>
-              <div className="menu-h truncate">{t.workspace.split(/[\\/]/).at(-1)}</div>
+              {portable(key) ? <input className="w-full rounded-(--r-xs) bg-(--s1) px-2 py-1 text-(--t1)" aria-label="Project display name" title="Rename project" maxLength={64}
+                key={displayName(t)} defaultValue={displayName(t)}
+                onKeyDown={e => {
+                  if (e.key === "Escape") e.currentTarget.value = displayName(t);
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                onBlur={e => {
+                  const name = e.currentTarget.value.trim();
+                  if (name && name !== displayName(t)) saveStyles({ names: { [key]: name } });
+                  e.currentTarget.value = displayName(t);
+                }} /> : <div className="menu-h truncate">{displayName(t)}</div>}
               <div className="markGrid" role="radiogroup" aria-label="Tone">
                 {tones.map((tone) => (
                   <button key={tone} type="button" role="radio" aria-label={toneName(tone)} title={toneName(tone)}
@@ -1865,7 +1953,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
             onClick={() => go("Thread", t.id)}
           >
             <span className="rowMeta">
-              <span className="truncate grow">{projectName(t.workspace)}</span>
+              <span className="truncate grow">{displayName(t)}</span>
               {state !== "Idle" && <span className={"status " + state}>
                 <Status status={state} />
                 {live ? <Shimmer text={state} /> : state === "NeedsYou" ? "Needs you" : state}
@@ -2085,7 +2173,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                 error: changes.error,
                 hidden: !!popup,
                 traces: messages,
-                project: current && { name: projectName(current.workspace), branch: branchName, mark: markOf(current).mark },
+                project: current && { name: displayName(current), branch: branchName, mark: markOf(current).mark },
               }}
             >
               {!inspecting && inspector}
@@ -2701,9 +2789,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                         linked.refresh();
                         menu("Project");
                       }}>
-                        {origin || localPath ? <ProjectMark {...markOf(origin ? { workspace: projectTitle, repo: "git:" + origin, folder: localPath ?? "" } : localPath!).mark} /> : <Repo />}
+                        {selectedProject ? <ProjectMark {...choiceMark(selectedProject)} /> : <Repo />}
                         <span className="truncate">
-                          {projectTitle || home.projects.find((p) => p.path === localPath)?.name || "Choose repo"}
+                          {projectTitle || selectedProject?.label || home.projects.find((p) => p.path === localPath)?.name || "Choose repo"}
                         </span>
                         <ChevronDown />
                       </button>
@@ -2743,7 +2831,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                     {projectOptions.map((p) => (
                       <Item
                         key={p.id}
-                        icon={Repo}
+                        icon={() => <ProjectMark {...choiceMark(p)} />}
                         label={p.label}
                         hint={p.hint}
                         title={p.path}

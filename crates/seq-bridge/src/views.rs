@@ -85,6 +85,13 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
         .unwrap_or_default();
     if let Some(patch) = patch {
         let patch = patch.as_object().ok_or("Expected settings object")?;
+        if let Some(styles) = patch.get("projectStyles").filter(|_| patch.len() == 1) {
+            db.save_project_styles(styles).map_err(e)?;
+            drop(db);
+            api.events
+                .emit("settings://changed", json!({"desktop":true}));
+            return settings(api, None);
+        }
         // Every key is checked before anything is written: a wrong one changes nothing.
         for (key, value) in patch {
             if !valid_setting(key, value) && !valid_continuity(key, value) {
@@ -121,6 +128,7 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
             .emit("settings://changed", json!({"desktop":true}));
         return settings(api, None);
     }
+    prefs.insert("projectStyles".into(), db.project_styles().map_err(e)?);
     // Leave malformed data on disk for repair, but never pass it to the profile editor.
     if let Some(profile) = prefs.get_mut("profile") {
         if let Some(fields) = profile.as_object_mut() {

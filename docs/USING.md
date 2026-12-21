@@ -306,6 +306,9 @@ computer the one you used last is chosen first. A fork with the same name stays 
 Without a Git remote, choosing another computer uses its work folder.
 
 Each sidebar row shows the project and the name and icon of the computer that runs the thread.
+Click the project icon to change the display name, color or pattern on all linked computers. The display name
+leaves the folder name unchanged. Folders such as `Nova` and `nova` on different computers group together
+when the name identifies one project. Different Git remotes stay separate.
 If that computer is offline, the row says **offline**. Open **Files** for the folder.
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 

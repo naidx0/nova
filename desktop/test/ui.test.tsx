@@ -2332,6 +2332,56 @@ const synced = { ...atlas, folder: "", copy: true };
 const cube = { pattern: "cube", tone: "--mark-azure" };
 const ring = { pattern: "ring", tone: "--mark-rose" };
 
+test("shared project folders merge across hosts without borrowing execution settings", () => {
+  const pc = { workspace: "Comet", folder: "C:\\dev\\Comet", repo: "path:pc", machine_key: "pc", agent: "codex", model: "a" };
+  const mac = { workspace: "comet", folder: "/Users/example/comet", repo: "path:mac", machine_key: "", agent: "claude", model: "b" };
+  for (const rows of [[pc, mac], [mac, pc]]) {
+    const styles = { marks: { "name:comet": cube }, names: { "name:comet": "Comet Studio" } };
+    const resolve = app.projectMarks(rows, [], { "path:mac": ring }, styles);
+    assert.deepEqual(resolve(pc), resolve(mac));
+    assert.deepEqual(resolve(pc), { key: "name:comet", mark: cube });
+    const label = app.groupLabels(rows, styles);
+    assert.deepEqual(rows.map(label), ["Comet Studio", "Comet Studio"]);
+    assert.equal(new Set(rows.map(app.groupLabels(rows))).size, 1);
+    assert.deepEqual([pc, mac].map(t => [t.machine_key, t.agent, t.model]), [["pc", "codex", "a"], ["", "claude", "b"]]);
+    const choices = app.projectChoices([{ name: "comet", path: mac.folder }], [
+      { key: "pc", name: "PC", projects: [{ name: "Comet", path: pc.folder, remote: null }] },
+    ], styles);
+    assert.deepEqual(choices.map(c => [c.label, c.path]), [["Comet Studio", mac.folder]]);
+  }
+});
+
+test("the picker uses the same case and mark key on either side, even before a folder has a remote", () => {
+  const pc = { name: "Comet", path: "C:\\dev\\Comet", remote: null };
+  const mac = { name: "comet", path: "/work/comet", remote: null };
+  const peer = (project: typeof pc) => [{ key: "other", name: "Other", projects: [project] }];
+  for (const [here, there] of [[pc, mac], [mac, pc]]) {
+    const choices = app.projectChoices([here], peer(there));
+    assert.deepEqual(choices.map(p => [p.label, p.styleKey, p.path]), [["Comet", "name:comet", here.path]]);
+  }
+  const remote = "github.com/team/comet";
+  const since = app.projectChoices([mac], [{ key: "pc", name: "PC", projects: [{ ...pc, remote }] }]);
+  assert.deepEqual(since.map(p => [p.styleKey, p.path, p.origin]), [["git:" + remote, mac.path, undefined]]);
+});
+
+test("an unambiguous Git checkout inherits the folder appearance picked before linking", () => {
+  const local = { workspace: "comet", folder: "/work/comet", repo: "git:github.com/team/comet" };
+  const copy = { workspace: "Comet", folder: "", repo: "path:pc", copy: true, machine_key: "pc" };
+  const styles = { marks: { "name:comet": cube }, names: { "name:comet": "Comet Studio" } };
+  const unreported = { ...copy, copy: false, machine_key: "", folder: "/else/comet" };
+  const apart = app.projectMarks([local, unreported], [], {});
+  assert.notEqual(apart(local).key, apart(unreported).key);
+  const rows = [local, copy];
+  const read = app.projectMarks(rows, [], {}, styles);
+  assert.deepEqual(read(local), { key: local.repo, mark: cube });
+  assert.deepEqual(read(copy), read(local));
+  assert.deepEqual(rows.map(app.groupLabels(rows, styles)), ["Comet Studio", "Comet Studio"]);
+  const fork = { ...local, repo: "git:github.com/other/comet" };
+  assert.equal(app.groupLabels([...rows, fork], styles)(fork), "other/comet");
+  const explicit = { marks: { ...styles.marks, [local.repo]: ring } };
+  assert.deepEqual(app.projectMarks(rows, [], {}, explicit)(copy).mark, ring);
+});
+
 test("project marks separate same-name folders even before a repository is known", () => {
   const a = { workspace: "atlas", folder: "/a/atlas" };
   const b = { workspace: "atlas", folder: "/b/atlas" };
@@ -2354,16 +2404,20 @@ test("project marks follow the origin and its copy, with an independent fork and
   assert.deepEqual(read(fork.folder), { key: fork.repo, mark: ring });
   assert.equal(read("/c/atlas").key, "folder:/c/atlas");
   const local = { ...atlas, repo: "path:abc", folder: "C:\\work\\atlas" };
-  assert.equal(app.projectMarks([local], [], {})(local.folder).key, local.repo);
+  // The raw key still identifies a checkout. Only the display key follows its name across computers.
+  assert.equal(app.sidebarKey(local), local.repo);
+  assert.equal(app.projectMarks([local], [], {})(local.folder).key, "name:atlas");
   const copyOnly = app.projectMarks([{ ...synced, folder: atlas.folder }], [], {});
   assert.equal(copyOnly(atlas.folder).key, "folder:/a/atlas");
 });
 
 test("a folder hash only identifies a project on its own computer", () => {
   const here = { ...atlas, repo: "path:abc" };
-  const there = { ...synced, repo: here.repo, machine_key: "desk" };
-  const third = { ...there, machine_key: "laptop" };
+  const there = { ...synced, workspace: "different", repo: here.repo, machine_key: "desk" };
+  const third = { ...there, workspace: "third", machine_key: "laptop" };
   const mark = app.projectMarks([here, there, third], [], { [here.repo]: cube });
+  assert.notEqual(app.sidebarKey(here), app.sidebarKey(there));
+  assert.notEqual(app.sidebarKey(there), app.sidebarKey(third));
   assert.notEqual(mark(here).key, mark(there).key);
   assert.notEqual(mark(there).key, mark(third).key);
   assert.equal(mark(there).key, mark({ ...there }).key);

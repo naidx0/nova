@@ -57,6 +57,8 @@ before(async () => {
       global.setupCalls?.push(op);
       if (op === "settings" && global.waitSettings)
         return new Promise(resolve => global.releaseSettings = () => resolve({}));
+      if (op === "settings" && global.styles) return { projectStyles: global.styles };
+      if (op === "settings.save" && args.patch.projectStyles) global.stylePatch = args.patch.projectStyles;
       if (op === "first_run") return { done: !!global.skipped };
       if (op === "first_run_set_done") { global.skipped = args.done; return null; }
       if (op === "history.batches") return global.batches || [];
@@ -1787,7 +1789,11 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
         { id: "claude", name: "Claude", models: [{ id: "else", name: "Other provider", efforts: [] }] }],
     } };
     const copy = { workspace: "Studio", status: "Idle", copy: true, agent: "codex", machine_transport: "direct", machine_name: "Desk", machine_key: "desk" };
-    engine.startEngine([{ ...copy, id: "4", title: "Trace" }, { ...copy, id: "5", title: "Another" }]);
+    engine.startEngine([
+      { ...copy, repo: "path:pc", id: "4", title: "Trace" },
+      { ...copy, repo: "path:pc", id: "5", title: "Another" },
+      { workspace: "studio", repo: "path:mac", folder: "/work/studio", status: "Idle", id: "6", title: "Mac work", machine_transport: "local" },
+    ]);
   });
   if (theme === "dark") {
     await page.getByTitle("Account", { exact: true }).click();
@@ -1795,6 +1801,30 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   }
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Group by project", { exact: true }).click();
+  assert.deepEqual(await page.locator(".projectGroup").allTextContents(), ["Studio"]);
+  assert.deepEqual(await page.locator("details .rowTitle").allTextContents(), ["Trace", "Another", "Mac work"]);
+  await app.evaluate(() => {
+    (globalThis as any).styles = {
+      names: { "name:studio": "Studio Shared" },
+      marks: { "name:studio": { pattern: "cube", tone: "--mark-azure" } },
+    };
+  });
+  await deliver({ app, page }, [{ topic: "settings://changed", payload: { kind: "settings" } }]);
+  await page.locator(".projectGroup").getByText("Studio Shared", { exact: true }).waitFor();
+  assert.equal(await page.locator("details .projectMark[data-kind=cube]").count(), 4);
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Group by project", { exact: true }).click();
+  await page.locator(".markPick").first().click();
+  const name = page.getByLabel("Project display name");
+  assert.equal(await name.inputValue(), "Studio Shared");
+  await page.waitForFunction(() => document.querySelector(".markMenu")?.getAnimations().length === 0);
+  await page.screenshot({ path: fileURLToPath(new URL("../../target/proof/desktop/shots/project-name-" + theme + ".png", import.meta.url)) });
+  await name.fill("Shared Studio");
+  await name.press("Enter");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).stylePatch), { names: { "name:studio": "Shared Studio" } });
   await page.locator(".threadLink").getByText("Trace", { exact: true }).click();
   const button = page.locator(".composeBar .model");
   await button.filter({ hasText: "Original" }).click({ timeout: 4000 });

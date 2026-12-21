@@ -923,7 +923,9 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
                 "key",
                 "guess",
                 "dropped",
-                "local_base_hash"
+                "local_base_hash",
+                // A copy can display the shared folder name without a local path.
+                "project_leaf"
             ]
         );
         let device: String = s
@@ -1969,8 +1971,19 @@ fn linked_project_follows_folder_edits_without_rekeying_memory() {
     pc.set_thread_project(t, https.to_str()).unwrap();
     assert_eq!(send(), 1);
     assert_eq!(project().as_deref(), Some("git:example.org/team/other"));
-    pc.set_thread_project(t, dir.path().to_str()).unwrap();
+    // The leaf is now shared for display. Keep the random parent as a canary for any path disclosure.
+    let plain = dir.path().join("Notes");
+    std::fs::create_dir(&plain).unwrap();
+    pc.set_thread_project(t, plain.to_str()).unwrap();
     assert_eq!(send(), 1);
+    assert_eq!(
+        mac.thread_owner(copy)
+            .unwrap()
+            .unwrap()
+            .project_leaf
+            .as_deref(),
+        Some("Notes")
+    );
     let key = project().unwrap();
     assert!(key.starts_with("path:"));
     assert!(!key.contains(dir.path().to_str().unwrap()));
@@ -1984,6 +1997,7 @@ fn linked_project_follows_folder_edits_without_rekeying_memory() {
     pc.set_thread_project(t, None).unwrap();
     assert_eq!(send(), 1);
     assert_eq!(project(), None);
+    assert_eq!(mac.thread_owner(copy).unwrap().unwrap().project_leaf, None);
     assert_eq!(pc.thread_owner(t).unwrap(), None);
     mac.log_linked_conversations().unwrap();
     assert_eq!(sync(&mac, &pc), 0);
@@ -2233,4 +2247,30 @@ fn checkout_binding_follows_remote_tasks_into_sync() {
         let owner = mac.thread_owner(titled(&mac, title)).unwrap().unwrap();
         assert_eq!(owner.project.as_deref(), Some(repo), "{title}");
     }
+}
+
+#[test]
+fn shared_project_preferences_converge_in_log_order_and_keep_other_projects() {
+    let a = thread_store();
+    let b = thread_store();
+    let save = |s: &Store, name: &str| {
+        s.save_project_styles(&json!({"names":{"name:nova":name}}))
+            .unwrap()
+    };
+    save(&a, "NOVA");
+    save(&b, "Nova");
+    b.save_project_styles(&json!({"names":{"git:github.com/team/lib":"Library"}}))
+        .unwrap();
+    sync(&b, &a);
+    sync(&a, &b);
+    assert_eq!(a.project_styles().unwrap(), b.project_styles().unwrap());
+    a.settings_reset().unwrap();
+    sync(&a, &b);
+    assert_eq!(a.project_styles().unwrap(), b.project_styles().unwrap());
+    save(&a, "Nova Studio");
+    sync(&a, &b);
+    assert_eq!(
+        b.project_styles().unwrap(),
+        json!({"names":{"name:nova":"Nova Studio","git:github.com/team/lib":"Library"}})
+    );
 }

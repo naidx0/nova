@@ -1302,7 +1302,9 @@ impl Api {
                     .is_none_or(|ids| ids.contains(&t.id)),
                 thread_uid: summary.map(|r| r.room_uid.clone()),
                 id: t.id.to_string(),
-                workspace: workspace_for_thread(t, repo, &snap.thread_workspaces),
+                workspace: owner
+                    .and_then(|o| o.project_leaf.clone())
+                    .unwrap_or_else(|| workspace_for_thread(t, repo, &snap.thread_workspaces)),
                 folder: folder.unwrap_or_default(),
                 copy: owner.is_some(),
                 repo: repo.unwrap_or_default().to_string(),

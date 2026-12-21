@@ -284,7 +284,9 @@ export const initial = {
   // Picker exclusions (provider or provider/model) and removed cards (removed:provider).
   hidden: [] as string[],
 };
+type ProjectMarks = Record<string, { pattern: string; tone: string }>;
 export type Prefs = typeof initial & {
+  projectStyles?: { marks?: ProjectMarks; legacy?: ProjectMarks; names?: Record<string, string> };
   added?: string[];
   profile?: Profile;
   lowPower?: boolean;

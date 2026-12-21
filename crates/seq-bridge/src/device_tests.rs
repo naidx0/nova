@@ -1732,3 +1732,32 @@ fn desktop_profile_private_name_survives_first_link_and_boot() {
     stop(b);
     stop(a);
 }
+
+#[test]
+fn shared_project_edits_reach_linked_windows_without_provider_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    link(&a, &b);
+    choices(&a, json!({"added":["codex"]}));
+    let mark = json!({"pattern":"cube","tone":"--mark-azure"});
+    choices(&a, json!({"projectStyles":{"marks":{"name:nova":mark}}}));
+    let read = |app: &crate::boot::Booted| call(app, "settings", json!({})).unwrap();
+    wait(|| read(&b)["projectStyles"]["marks"]["name:nova"] == mark);
+    assert!(read(&b)["added"].is_null());
+    choices(
+        &b,
+        json!({"projectStyles":{"names":{"name:nova":"Nova Studio"}}}),
+    );
+    wait(|| read(&a)["projectStyles"]["names"]["name:nova"] == "Nova Studio");
+    assert_eq!(read(&a)["projectStyles"]["marks"]["name:nova"], mark);
+    for bad in [
+        json!({"names":{"folder:/private/nova":"Nova"}}),
+        json!({"marks":{"name:nova":{"pattern":"cube","tone":"red"}}}),
+    ] {
+        assert!(call(&a, "settings.save", json!({"patch":{"projectStyles":bad}})).is_err());
+    }
+    stop(b);
+    stop(a);
+}
