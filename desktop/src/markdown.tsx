@@ -412,18 +412,21 @@ function layout(list: string[], settled: number, startedLive: boolean): Part[] {
   }
   return out;
 }
-// Spend at most a few frames on a burst of ordinary prose. Each new delivery
-// catches up to the previous one, so a fast provider never builds a playback queue.
+// Pace only parsed prose. A new delivery pays off the last one, and even a large
+// paste catches up within eight frames at 60 Hz. Never split a grapheme.
 function proseStops(previous: string, text: string) {
   const added = text.length - previous.length;
-  if (added < 5 || added > 512 || !text.startsWith(previous)) return [];
-  const tail = text.slice(previous.length);
-  if (!/^[\p{L}\p{M}\p{N} ,.!?'’“”]+$/u.test(tail) ||
+  if (added < 5 || !previous || !text.startsWith(previous) ||
       typeof document === "undefined" || document.documentElement.dataset.motion === "low" ||
       matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
-  const words = [...tail.matchAll(/\S+(?= +\S)/g)].map(m => previous.length + m.index + m[0].length);
-  const stride = Math.ceil((words.length + 1) / 5);
-  return words.filter((_, i) => (i + 1) % stride === 0);
+  const tail = new Intl.Segmenter().segment(text.slice(previous.length));
+  const stride = Math.ceil(added / 9);
+  const stops: number[] = [];
+  for (let i = stride; i < added; i += stride) {
+    const at = tail.containing(i)!.index;
+    if (at && previous.length + at !== stops.at(-1)) stops.push(previous.length + at);
+  }
+  return stops;
 }
 
 function Paragraph({ children }: React.PropsWithChildren) {
@@ -435,9 +438,11 @@ function Paragraph({ children }: React.PropsWithChildren) {
   useLayoutEffect(() => {
     if (!streaming || !batch.stops.length) return;
     const start = performance.now();
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
     let frame = requestAnimationFrame(advance);
     function advance(now: number) {
-      const next = Math.min(batch.stops.length, Math.max(0, Math.floor((now - start) / 20)));
+      const next = motion.matches ? batch.stops.length
+        : Math.min(batch.stops.length, Math.max(0, Math.round((now - start) * 60 / 1000)));
       setStep(next);
       if (next < batch.stops.length) frame = requestAnimationFrame(advance);
     }

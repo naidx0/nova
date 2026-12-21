@@ -2171,8 +2171,27 @@ article .mdLink[aria-disabled="true"] {
   height: 14px;
   margin: 0 1px 0 0;
 }
+.steps.live > .stepList + .now {
+  margin-left: 16px;
+}
+.steps .stepDetail {
+  margin: 0;
+  padding: 8px;
+  max-height: 12lh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--f12)/1.4 var(--mono);
+  background: var(--s1);
+  border-radius: var(--r-sm);
+  user-select: text;
+}
 .steps .verb {
   flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .steps .what {
   min-width: 0;

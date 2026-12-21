@@ -522,7 +522,14 @@ function Picture({ src }: { src: string }) {
   if (failed) return null;
   return <img className="stepPicture" src={src} alt="" loading="lazy" decoding="async" onError={() => fail(true)} />;
 }
+// Display only. Keep the original invocation for inspection and grouping.
+export function stripShellWrapper(command: string) {
+  const inner = command.trim().replace(
+    /^(?:\S*[\\/])?(?:(?:ba|z)?sh(?:\.exe)?\s+-(?:l?c|cl)|(?:powershell|pwsh)(?:\.exe)?\s+(?:-NoProfile\s+)?-Command)\s+/i, "");
+  return (inner === command.trim() ? inner : inner.replace(/^(['"])([\s\S]*)\1$/, "$2")).trim();
+}
 function Row({ step, clock, root }: { step: Step; clock?: number; root?: string }) {
+  const [open, setOpen] = useState(false);
   const host = useContext(Host);
   const now = clock !== undefined;
   if (step.said) return <div className="said"><Message user={false} text={step.text} /></div>;
@@ -533,7 +540,12 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
     : step.kind === "wait" ? Ping
     : Ring;
   // A live thought streams under its line instead of repeating its first words beside it.
-  const what = step.kind === "think" ? (now ? "" : step.text.split("\n")[0]) : step.what;
+  const raw = step.kind === "think" ? (now ? "" : step.text) : step.what;
+  const preview = step.kind === "run" ? stripShellWrapper(raw) : raw;
+  const what = preview.split(/\r?\n/, 1)[0] + (preview.includes("\n") ? "…" : "");
+  const long = step.more.length > 36 || step.more.includes("\n");
+  const expandable = step.failed || long || preview !== raw || what !== preview;
+  const Line = expandable ? "button" : "div";
   const shot = step.kind === "read" && picture.test(step.what) && step.what;
   const src = shot && !host && fileUrl(shot, root);
   const failedMessage = step.failed && step.verb === "Messaged a thread";
@@ -542,22 +554,25 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
     : step.failed && step.kind === "think" ? "Failed" : step.verb;
   return (
     <>
-      <div className={now ? "step now" : "step"} data-kind={step.kind} data-failed={step.failed || undefined}>
+      <Line className={now ? "step now" : "step"} data-kind={step.kind} data-failed={step.failed || undefined}
+        {...(expandable && { type: "button" as const, "aria-expanded": open, onClick: () => setOpen(!open) })}>
         <Glyph />
         {now && !failedMessage ? <Shimmer className="verb" text={step.now} />
           : <span className="verb">{verb}</span>}
         {what && (
-          <span className="what truncate" title={what}>
+          <span className="what truncate" title={raw}>
             {what}
           </span>
         )}
         <span className="aside">
           {(step.n ?? 1) > 1 && <em>{step.n} times</em>}
           {(step.n ?? 1) > 1 && !!step.failures && <em className="bad">{step.failures} failed</em>}
-          {step.more && <Diff more={step.more} />}
+          {step.more && !long && <Diff more={step.more} />}
           {clock !== undefined && <span className="num">{duration(clock)}</span>}
         </span>
-      </div>
+        {expandable && <ChevronRight className="caret" />}
+      </Line>
+      {expandable && open && <pre className="stepDetail">{[raw, step.more].filter(Boolean).join("\n")}</pre>}
       {now && step.kind === "think" && step.text && (
         <p className="liveThought">{step.text.slice(-2400)}</p>
       )}
@@ -670,7 +685,7 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
   const state = shared ? shared.open : local;
   const open = state ?? !!active;
   const foldFromRow = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest("button, a, input, textarea, [role=button]")) return;
+    if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest("button, a, input, textarea, pre, [role=button]")) return;
     if (window.getSelection()?.isCollapsed === false) return;
     (shared?.set ?? set)(!open);
   };
@@ -700,7 +715,7 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
     </div>
   );
   if (active) {
-    const current = parsed.at(-1)?.commandStatus === "done" ? undefined : steps.at(-1);
+    const current = parsed.at(-1)?.commandStatus === "done" || parsed.at(-1)?.failed ? undefined : steps.at(-1);
     const done = writing || !current ? steps : steps.slice(0, -1);
     const thought = current?.kind === "think" && current.text;
     return (
@@ -847,7 +862,7 @@ export function runningCommand(turn: Data[]): Background | undefined {
   const command = String(event.target || event.label || "");
   const first = event.id ? turn.find((r) => r.kind === "step" && r.run_id === row.run_id && callId(r) === event.id) : row;
   return {
-    id: "command:" + (event.id ?? row.id), kind: "command", title: command, detail: command,
+    id: "command:" + (event.id ?? row.id), kind: "command", title: stripShellWrapper(command), detail: command,
     output: event.detail || undefined, since: (first ?? row).created_at,
   };
 }
