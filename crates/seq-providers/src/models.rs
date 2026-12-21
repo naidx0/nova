@@ -1385,6 +1385,70 @@ mod tests {
         assert!(Cache::load(&path).modes.is_empty(), "an older cache loads");
     }
 
+    #[test]
+    fn antigravity_delegation_accepts_current_ids_and_acp_discoveries() {
+        let mut cache = Cache::default();
+        cache.providers.insert(
+            "antigravity".into(),
+            CacheEntry {
+                at_ms: 0,
+                version: None,
+                models: parse_acp_session(&json!({"models":{"availableModels":[
+                    {"modelId":"gemini-4-neon-high","name":"Gemini 4 Neon High"},
+                    {"modelId":"agy-next","name":"Future model"}
+                ]}, "configOptions":[
+                    {"type":"select","category":"thought_level","options":[{"value":"deep"}]}
+                ]})),
+            },
+        );
+        let reg = merged(
+            sequence_core::providers::registry(),
+            &cache,
+            &BTreeMap::new(),
+        );
+        let delegate = |id: &str| {
+            sequence_core::providers::delegate_args_for_in_registry(
+                &reg,
+                "antigravity",
+                Some(id),
+                None,
+                false,
+            )
+        };
+        assert!(seq_usage::pricing::price("gemini-helium-high").is_none());
+        assert_eq!(
+            delegate("agy-next-deep").unwrap().args,
+            ["seq-acp:model=agy-next-deep"]
+        );
+        for id in [
+            "gemini-helium-high",
+            "gemini-helium-medium",
+            "gemini-helium-low",
+            "gemini-helium-xhigh",
+            "gemini-hydrogen-high",
+            "gemini-carbon-medium",
+            "gemini-4-neon-xhigh",
+            "gemini-4-hydrogen-low",
+            "gemini-4-carbon-high",
+            "gemini-4-argon-medium",
+            "agy-next",
+        ] {
+            assert_eq!(delegate(id).unwrap().args, [format!("seq-acp:model={id}")]);
+        }
+        assert_eq!(
+            delegate("Future model").unwrap().model.as_deref(),
+            Some("agy-next")
+        );
+        for bad in [
+            "agy-invented",
+            "agy-next-invalid",
+            "gemini-helium-max",
+            "gemini-helium-high;",
+        ] {
+            assert!(delegate(bad).unwrap_err().contains("has no model"));
+        }
+    }
+
     /// 1035: a CLI list that names a model by its bare family ("Fable") reaches the pickers by its exact name.
     #[test]
     fn a_cached_bare_family_is_shown_by_its_exact_name() {

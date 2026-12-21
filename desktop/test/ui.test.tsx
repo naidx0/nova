@@ -322,6 +322,21 @@ test("reads and commands have separate counted lines while edits and failures st
   ]).map((r) => typeof r === "string" ? r : r.failed).join(), "true,false,true");
 });
 
+test("failed delegation and tool previews fit the row and keep the full error", () => {
+  const error = "Antigravity has no model helium. Use one of: " + "gemini-4-neon-high, ".repeat(20).trim();
+  for (const label of ["Delegated to antigravity", "Ran"]) {
+    const row = renderToStaticMarkup(<Steps active seconds={1}
+      rows={[{ text: label + "  " + error + "  " + "W".repeat(35), failed: true }]} />);
+    assert.match(row, /data-failed="true" type="button" aria-expanded="false"/);
+    assert.ok(row.includes(`<span class="what truncate" title="${error}">${error}</span>`));
+  }
+  const preview = rule(".steps .what");
+  for (const style of ["min-width: 0", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap"])
+    assert.ok(preview.includes(style), style);
+  assert.match(rule(".steps .stepDetail"), /white-space: pre-wrap;\s+overflow-wrap: anywhere/);
+  assert.match(rule(".steps .aside:has(.truncate)"), /max-width: 35%/);
+});
+
 test("a repeated command is one line with how many of its runs failed", () => {
   const [step] = group([{ text: "Ran  cargo test", failed: true }, { text: "Ran  cargo test" }, { text: "Ran  cargo test" }]
     .map((r) => ({ ...parseStep(r.text), failed: r.failed, failures: r.failed ? 1 : undefined })));
