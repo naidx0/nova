@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import pricing from "../../crates/seq-usage/src/pricing.json";
+// product-copy: begin
+import list from "../../crates/seq-usage/src/pricing.json";
+// product-copy: end
 import data from "../src/model_scores.json";
 
 // The bridge the app's modules look for when they load: nothing here calls it.
@@ -76,7 +78,7 @@ test("every dataset names its source, its date and its terms, and every score is
   }
 });
 
-const crowd = Object.keys(pricing.models).map((id, i) => ({ id, tokens: 1000 * (i + 1) }));
+const crowd = Object.keys(list.models).map((id, i) => ({ id, tokens: 1000 * (i + 1) }));
 const overlap = (a: any, b: any) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 test("labels never cover each other or leave the plot, from a phone's width up", () => {
@@ -125,7 +127,7 @@ test("the chart says what it plots, whose scores they are and that these are lis
   assert.match(html, /Epoch Capabilities Index/);
   assert.match(html, /Epoch AI/);
   assert.match(html, /CC BY 4\.0/);
-  for (const iso of [data.datasets[0].as_of, pricing.snapshot]) {
+  for (const iso of [data.datasets[0].as_of, list.snapshot]) {
     const [y, m, d] = iso.split("-").map(Number);
     const month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[m - 1];
     assert.ok(html.includes(`as of ${month} ${d}, ${y}`), iso);
@@ -137,7 +139,7 @@ test("the chart says what it plots, whose scores they are and that these are lis
   // The text equivalent has the person's own models with every number the chart draws.
   const table = html.slice(html.indexOf("<table"), html.indexOf("</table>"));
   assert.match(table, /Claude Opus 5\.5/);
-  const rate = pricing.models["claude-opus-5-5"];
+  const rate = list.models["claude-opus-5-5"];
   assert.ok(table.includes(data.datasets[0].scores["claude-opus-5-5"].score.toFixed(1)));
   assert.ok(table.includes("$" + ((3 * rate.input + rate.output) / 4).toFixed(2)));
   assert.match(table, /3M|3\.0M/);

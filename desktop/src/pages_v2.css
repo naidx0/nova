@@ -337,11 +337,14 @@ header .chTile {
    the tokens they ran through it, around a solid core on the exact spot; one they do not use is a small quiet dot. */
 .frontPlot {
   position: relative;
+  height: var(--tall);
   touch-action: pan-y;
 }
 .frontPlot svg {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
 }
 .frontPlot text {
   font-size: var(--f12);
@@ -364,6 +367,8 @@ header .chTile {
 }
 .frontMark {
   position: absolute;
+  z-index: var(--layer);
+  aspect-ratio: 1;
   border-radius: 50%;
   background: var(--u1);
   opacity: 0.7;

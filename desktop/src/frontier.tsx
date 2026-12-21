@@ -126,14 +126,14 @@ const day = (iso: string) =>
 const used = (p: FrontierPoint) => (p.tokens ? shortCount(p.tokens) + " tokens" : "Not used");
 
 function Tip({ mark, width }: { mark: Mark; width: number }) {
-  const gap = mark.size / 2 + 10;
+  const off = mark.size / 2 + 10;
   const right = mark.x < width / 2;
   // Beside the mark where a side has room for it, else under or over it.
-  const beside = (right ? width - mark.x : mark.x) - gap >= TIP;
+  const beside = (right ? width - mark.x : mark.x) - off >= TIP;
   const low = mark.y > 200;
   const place = beside
-    ? { top: Math.max(96, mark.y), translate: "0 -50%", ...(right ? { left: mark.x + gap } : { right: width - mark.x + gap }) }
-    : { top: low ? mark.y - gap : mark.y + gap, translate: low ? "0 -100%" : "0", left: Math.max(0, Math.min(width - TIP, mark.x - TIP / 2)) };
+    ? { top: Math.max(96, mark.y), translate: "0 -50%", ...(right ? { left: mark.x + off } : { right: width - mark.x + off }) }
+    : { top: low ? mark.y - off : mark.y + off, translate: low ? "0 -100%" : "0", left: Math.max(0, Math.min(width - TIP, mark.x - TIP / 2)) };
   return (
     <div role="tooltip" className="tooltip frontTip" style={{ width: TIP, ...place }}>
       <b>{mark.name}</b>
@@ -184,12 +184,12 @@ function Plot({ points, period }: { points: FrontierPoint[]; period: string }) {
       className="frontPlot"
       role="group"
       aria-label={"Score against list price, " + period + ". A table of your models follows."}
-      style={{ height: plot.bottom + 28 }}
+      style={{ "--tall": plot.bottom + 28 + "px" } as React.CSSProperties}
       onPointerMove={point}
       onPointerDown={point}
       onPointerLeave={() => show(undefined)}
     >
-      <svg aria-hidden="true" style={{ width, height: plot.bottom + 28 }}>
+      <svg aria-hidden="true">
         <text x={0} y={12}>{source.name}</text>
         {rows.map((r) => (
           <g key={r.v}>
@@ -216,8 +216,8 @@ function Plot({ points, period }: { points: FrontierPoint[]; period: string }) {
           role="img"
           tabIndex={m.id === at ? 0 : -1}
           aria-label={`${m.name}: score ${m.score.toFixed(1)}, ${usd(m.price)} per million tokens, ${used(m)}${m.frontier ? ", on the frontier" : ""}`}
-          style={{ left: m.x, top: m.y, width: m.size, height: m.size,
-            zIndex: m.tokens ? 1 + marks.filter((o) => o.size > m.size).length : 0 }}
+          style={{ left: m.x, top: m.y, width: m.size,
+            "--layer": m.tokens ? 1 + marks.filter((o) => o.size > m.size).length : 0 } as React.CSSProperties}
           onFocus={() => {
             move(m.id);
             show(m.id);
