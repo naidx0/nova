@@ -1309,6 +1309,8 @@ async fn a_declared_phase_reaches_the_page_per_piece_and_the_store_per_reply() {
     for e in [
         json!({"type": "text", "delta": "Looking "}),
         json!({"type": "text", "delta": "around."}),
+        // A context snapshot between a streamed block and its phase is not a reply boundary.
+        json!({"type": "context", "context_tokens": 42, "context_window": 200000}),
         json!({"type": "text", "delta": "", "phase": "commentary"}),
         json!({"type": "step", "kind": "read", "label": "Read", "target": "a.rs", "status": "done", "id": "t1"}),
         json!({"type": "text", "delta": "", "phase": "final_answer"}),

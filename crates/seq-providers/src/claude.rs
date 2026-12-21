@@ -1267,7 +1267,7 @@ fn map_partial(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentE
     match ev["type"].as_str() {
         Some("message_start") => {
             let id = ev.pointer("/message/id").cloned().unwrap_or(Value::Null);
-            p.insert(STREAMED.into(), json!({"id": id, "blocks": []}));
+            p.insert(STREAMED.into(), json!({"id": id, "blocks": [], "model": ev["message"]["model"], "usage": ev["message"]["usage"]}));
             context_snapshot(&ev["message"], &mut p)
                 .into_iter()
                 .collect()
@@ -1289,9 +1289,23 @@ fn map_partial(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentE
         }
         // A response that ends its turn is not the answer until the turn's result says so: a Stop hook or the CLI can
         // still go on to more work.
-        Some("message_delta") if ev.pointer("/delta/stop_reason") == Some(&json!("tool_use")) => {
-            let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
-            mark(&mut p, &id, TextPhase::Commentary)
+        Some("message_delta") => {
+            let mut out = vec![];
+            if ev.pointer("/delta/stop_reason") == Some(&json!("tool_use")) {
+                let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
+                out.extend(mark(&mut p, &id, TextPhase::Commentary));
+            }
+            // The delta reports cumulative output. Keep the prompt from this message's start.
+            if let (Some(start), Some(output)) =
+                (p.get(STREAMED), ev["usage"]["output_tokens"].as_u64())
+            {
+                if start["usage"].is_object() {
+                    let mut message = json!({"model":start["model"], "usage":start["usage"]});
+                    message["usage"]["output_tokens"] = json!(output);
+                    out.extend(context_snapshot(&message, &mut p));
+                }
+            }
+            out
         }
         _ => vec![],
     }
@@ -3308,6 +3322,37 @@ mod tests {
             _ => None,
         });
         assert_eq!(window, Some(1_000_000));
+    }
+
+    #[test]
+    fn context_signal_delta_replaces_generated_tokens_without_rebilling() {
+        let events = map_all(
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m","usage":{"input_tokens":7,"cache_read_input_tokens":30,"output_tokens":1}}}}
+{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":18}}}
+{"type":"result","usage":{"output_tokens":18}}"#,
+        );
+        assert!(matches!(
+            events[0],
+            AgentEvent::Context {
+                context_tokens: 38,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[1],
+            AgentEvent::Context {
+                context_tokens: 55,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[2],
+            AgentEvent::Usage {
+                context_tokens: 55,
+                output_tokens: 18,
+                ..
+            }
+        ));
     }
 
     #[test]

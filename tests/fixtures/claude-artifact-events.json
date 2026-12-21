@@ -5,12 +5,27 @@
     "model": "claude-opus-5-5"
   },
   {
+    "type": "context",
+    "context_tokens": 12055,
+    "context_window": 1000000
+  },
+  {
     "type": "thinking",
     "text": "Read the design, build the page, publish it."
   },
   {
+    "type": "context",
+    "context_tokens": 12063,
+    "context_window": 1000000
+  },
+  {
     "type": "text",
     "delta": "I will read the Figma frame, build the pricing page and publish it."
+  },
+  {
+    "type": "context",
+    "context_tokens": 12073,
+    "context_window": 1000000
   },
   {
     "type": "text",
@@ -43,6 +58,11 @@
     }
   },
   {
+    "type": "context",
+    "context_tokens": 14061,
+    "context_window": 1000000
+  },
+  {
     "type": "step",
     "kind": "term",
     "label": "Ran",
@@ -62,6 +82,11 @@
     "output_hash": "5b77a454ac11b7e064fc4c0bf75205a7bafeb270773ed2c518cc5918f851b000"
   },
   {
+    "type": "context",
+    "context_tokens": 15103,
+    "context_window": 1000000
+  },
+  {
     "type": "step",
     "kind": "tool",
     "label": "Published artifact",
@@ -77,6 +102,11 @@
     "status": "done",
     "id": "toolu_a10",
     "output_hash": "510511743935d9e23b71c017caf734c1ffe26d04a7c700ab47c247344d27809b"
+  },
+  {
+    "type": "context",
+    "context_tokens": 16083,
+    "context_window": 1000000
   },
   {
     "type": "step",
@@ -96,6 +126,11 @@
     "output_hash": "00c7f3e73160599f0fc66ab3d5ddb1cc66665b289fdc1496dd3daac615ec0031"
   },
   {
+    "type": "context",
+    "context_tokens": 16555,
+    "context_window": 1000000
+  },
+  {
     "type": "step",
     "kind": "tool",
     "label": "Listed artifacts",
@@ -113,6 +148,11 @@
     "output_hash": "0ea9a58f58afcfa156528d10ae27a8bf48e5b6049944352212b214de501b6f5a"
   },
   {
+    "type": "context",
+    "context_tokens": 17163,
+    "context_window": 1000000
+  },
+  {
     "type": "text",
     "delta": "\n\nPublished the **Pricing page** artifact.\n\n1. Three plan cards from the Figma frame, the team plan highlighted.\n2. The build step failed (`vite` is not installed), so the page is plain HTML.\n3. Open it at https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000001 or see [the plan notes](https://example.com/notes).\n\n```bash\nnpm i -D vite\n```"
   },
@@ -128,7 +168,7 @@
     "cache_read_tokens": 17000,
     "cache_creation_tokens": 240,
     "reasoning_tokens": 0,
-    "context_tokens": 0,
+    "context_tokens": 17163,
     "context_window": 1000000,
     "cost_micro_usd": 31200
   },

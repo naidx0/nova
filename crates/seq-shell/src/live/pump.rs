@@ -697,7 +697,10 @@ pub(super) async fn pump_events_hiding_inner(
             continue;
         }
         // Any other event ends the window: the words before it are stored before it is.
-        said = false;
+        // Meter snapshots leave no transcript row, so the next phase can still mark those words.
+        if !matches!(ev, AgentEvent::Context { .. }) {
+            said = false;
+        }
         held.keep().map_err(|err| unsaved(&emit, err))?;
         process_live_event(
             ev,
