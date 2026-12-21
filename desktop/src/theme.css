@@ -2259,6 +2259,34 @@ article .mdLink[aria-disabled="true"] {
 .steps .stepList > :first-child {
   margin-top: 4px;
 }
+.agentPlan .tally {
+  margin-left: auto;
+  font-size: var(--f12);
+  font-variant-numeric: tabular-nums;
+}
+.agentPlan ul {
+  margin: 0;
+  padding: 0 0 0 23px;
+}
+.agentPlan li {
+  display: flex;
+  gap: 8px;
+  color: var(--t2);
+  font-size: var(--f13);
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.agentPlan li svg {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin-top: 0.4em;
+  color: var(--t3);
+}
+.agentPlan li[data-status="active"],
+.agentPlan li[data-status="active"] svg {
+  color: var(--t1);
+}
 .steps .thought .step {
   width: calc(100% + 12px);
   color: var(--t2);
