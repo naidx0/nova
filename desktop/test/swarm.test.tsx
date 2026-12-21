@@ -27,8 +27,10 @@ const worker = (id: number, running = false): Subagent => ({
 });
 const pending = [{ item: { thread_id: 3, id: "ask", label: "Run tests?", tool: "shell" } }];
 const lead = { id: "1", title: "Ship routes", agent: "Lead", elapsed_secs: 20 };
-const relays = [{ id: "a", from_id: "3", to_id: "2", message: "Review routes" },
-  { id: "b", from_id: "1", to_id: "3", message: "Check tests" }];
+const trace = { from_name: "Review", to_name: "Test", to_is_pilot: false, timestamp: "now",
+  status: "Delivered" as const, reply: null, pr_number: null };
+const relays = [{ ...trace, id: "a", from_id: "3", to_id: "2", message: "Review routes" },
+  { ...trace, id: "b", from_id: "1", to_id: "3", message: "Check tests" }];
 function Scene({ agents }: { agents: Subagent[] }) {
   const [selected, select] = useState<string | undefined>("");
   const child = agents.find(a => a.id === selected);
