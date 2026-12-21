@@ -467,7 +467,7 @@ const byName = (name: string) => "name:" + projectName(name).toLowerCase();
 const portable = (key: string) => key.startsWith("git:") || key.startsWith("name:");
 
 // A name can bridge a folder and one repository, never two known forks or two folders on one host.
-function projectIndex(threads: MarkThread[]) {
+function projectIndex(threads: MarkThread[], styles: Styles) {
   const groups = new Map<string, { repos: Set<string>; folders: Map<string, string>; label: string; clash: boolean }>();
   for (const t of threads) {
     if (!t.repo) continue;
@@ -477,12 +477,10 @@ function projectIndex(threads: MarkThread[]) {
     const g = groups.get(name) || { repos: new Set<string>(), folders: new Map<string, string>(), label, clash: false };
     groups.set(name, g);
     if (git) g.repos.add(t.repo);
-    else {
-      const host = t.machine_key || (t.copy ? t.thread_uid : "") || "";
-      if (g.folders.has(host) && g.folders.get(host) !== t.repo) g.clash = true;
-      g.folders.set(host, t.repo);
-      if (label < g.label) g.label = label;
-    }
+    const host = t.machine_key || (t.copy ? t.thread_uid : "") || "";
+    if (g.folders.has(host) && g.folders.get(host) !== t.repo) g.clash = true;
+    g.folders.set(host, t.repo);
+    if (label < g.label) g.label = label;
   }
   return (t: MarkThread) => {
     const exact = sidebarKey(t);
@@ -490,23 +488,24 @@ function projectIndex(threads: MarkThread[]) {
     const label = projectName(git ? exact : t.workspace);
     const name = byName(label);
     const g = groups.get(name);
-    if (!g || !t.repo) return { key: exact, label };
-    if (g.repos.size > 1 || g.clash) return { key: exact, label: git ? repoLabel(exact.slice(4), true) : label };
-    const key = g.repos.values().next().value || name;
-    return { key, label: key === name ? g.label : projectName(key) };
+    const unique = t.repo && g && g.repos.size <= 1 && !g.clash;
+    const key = unique ? g.repos.values().next().value || name : exact;
+    const base = unique ? (key === name ? g.label : projectName(key))
+      : git ? repoLabel(exact.slice(4), !!g) : label;
+    // A folder may have been customized before the first Git checkout joined.
+    const alias = unique ? name : key;
+    const mark = styles.marks?.[key] || styles.marks?.[alias] || styles.legacy?.[key] || styles.legacy?.[alias];
+    return { key, label: styles.names?.[key] || styles.names?.[alias] || base, mark };
   };
 }
 
 export function groupLabels(threads: MarkThread[], styles: Styles = {}) {
-  const identify = projectIndex(threads);
-  return (t: MarkThread) => {
-    const { key, label } = identify(t);
-    return styles.names?.[key] || label;
-  };
+  const identify = projectIndex(threads, styles);
+  return (t: MarkThread) => identify(t).label;
 }
 
 export type ProjectChoice = {
-  styleKey: string; id: string; label: string; hint?: string; path?: string; paths: string[]; origin?: string;
+  mark?: Mark; styleKey: string; id: string; label: string; hint?: string; path?: string; paths: string[]; origin?: string;
   hosts: { key: string; path: string }[];
 };
 // One choice per repository across this computer and the linked ones. This computer's checkouts of one repository are
@@ -523,8 +522,8 @@ export function projectChoices(
   const identify = projectIndex([
     ...local.map(p => identity(p)),
     ...linked.flatMap(h => (h.projects || []).map(p => identity(p, h.key))),
-  ]);
-  type Row = { key: string; label: string; here: { path: string; used: number }[]; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] };
+  ], styles);
+  type Row = ReturnType<typeof identify> & { here: { path: string; used: number }[]; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] };
   const rows: Row[] = [];
   for (const p of local) {
     const remote = p.remote || undefined, here = { path: p.path, used: p.used || 0 };
@@ -549,7 +548,8 @@ export function projectChoices(
     return {
       id: r.remote ? "git:" + r.remote : paths[0],
       styleKey: r.key,
-      label: styles.names?.[r.key] || r.label,
+      label: r.label,
+      mark: r.mark,
       hint: !paths.length ? r.on.join(", ") : !r.remote && same.some(q => !q.remote) ? paths[0] : undefined,
       path: paths[0],
       paths,
@@ -560,7 +560,7 @@ export function projectChoices(
 }
 
 export function projectMarks(threads: MarkThread[], projects: { path: string }[], marks: Record<string, Mark>, styles: Styles = {}) {
-  const identify = projectIndex(threads);
+  const identify = projectIndex(threads, styles);
   const local = new Map<string, MarkThread>();
   const migrated: Record<string, Mark> = {};
   const names = new Map<string, string | null>();
@@ -575,18 +575,18 @@ export function projectMarks(threads: MarkThread[], projects: { path: string }[]
     if (!local.has(path)) remember(byName(path), "folder:" + path);
   }
   for (const t of threads) {
-    const { key } = identify(t);
+    const { key, mark: shared } = identify(t);
     const name = projectName(t.workspace);
     const mark = marks[sidebarKey(t)] || (names.get(byName(name)) === key && Object.hasOwn(marks, name) && marks[name]);
-    if (portable(key) && !styles.marks?.[key] && !styles.legacy?.[key] && mark &&
+    if (portable(key) && !shared && mark &&
         patterns.includes(mark.pattern) && tones.includes(mark.tone)) migrated[key] = mark;
   }
   function resolve(project: MarkThread | string) {
     const t = typeof project === "string" ? local.get(project) || { workspace: project } : project;
-    const { key } = identify(t);
+    const { key, mark: shared } = identify(t);
     const name = projectName(t.workspace);
     const legacy = names.get(byName(name)) === key && Object.hasOwn(marks, name) && marks[name];
-    return { key, mark: styles.marks?.[key] || styles.legacy?.[key] || migrated[key] || marks[key] || legacy || autoMark(key) };
+    return { key, mark: shared || migrated[key] || marks[key] || legacy || autoMark(key) };
   }
   return Object.assign(resolve, { migrated });
 }
@@ -1026,11 +1026,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     }
   }, [newThread, elsewhere, text, localPath, checkout?.remote, localCheckout?.remote]);
   const selectedProject = projectOptions.find(p => localPath ? p.paths.includes(localPath) : origin && p.origin === origin);
-  const projectTitle = origin ? prefs.projectStyles?.names?.["git:" + origin] || projectName(origin) : "";
+  const projectTitle = origin ? projectName(selectedProject?.label || origin) : "";
   function choiceMark(p: ProjectChoice) {
     const key = p.styleKey;
-    return prefs.projectStyles?.marks?.[key] || prefs.projectStyles?.legacy?.[key] ||
-      marks[key] || (!portable(key) && p.path ? markOf(p.path).mark : autoMark(key));
+    return p.mark || marks[key] || (!portable(key) && p.path ? markOf(p.path).mark : autoMark(key));
   }
   // This computer's checkouts of the chosen repository, offered in the computer step when there are several.
   const localCheckouts = (localPath && projectOptions.find(p => p.paths.includes(localPath))?.paths) || [];

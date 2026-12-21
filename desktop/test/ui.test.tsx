@@ -2331,6 +2331,56 @@ const synced = { ...atlas, folder: "", copy: true };
 const cube = { pattern: "cube", tone: "--mark-azure" };
 const ring = { pattern: "ring", tone: "--mark-rose" };
 
+test("shared project folders merge across hosts without borrowing execution settings", () => {
+  const pc = { workspace: "Nova", folder: "C:\\dev\\Nova", repo: "path:pc", machine_key: "pc", agent: "codex", model: "a" };
+  const mac = { workspace: "nova", folder: "/Users/example/nova", repo: "path:mac", machine_key: "", agent: "claude", model: "b" };
+  for (const rows of [[pc, mac], [mac, pc]]) {
+    const styles = { marks: { "name:nova": cube }, names: { "name:nova": "Nova Studio" } };
+    const resolve = app.projectMarks(rows, [], { "path:mac": ring }, styles);
+    assert.deepEqual(resolve(pc), resolve(mac));
+    assert.deepEqual(resolve(pc), { key: "name:nova", mark: cube });
+    const label = app.groupLabels(rows, styles);
+    assert.deepEqual(rows.map(label), ["Nova Studio", "Nova Studio"]);
+    assert.equal(new Set(rows.map(app.groupLabels(rows))).size, 1);
+    assert.deepEqual([pc, mac].map(t => [t.machine_key, t.agent, t.model]), [["pc", "codex", "a"], ["", "claude", "b"]]);
+    const choices = app.projectChoices([{ name: "nova", path: mac.folder }], [
+      { key: "pc", name: "PC", projects: [{ name: "Nova", path: pc.folder, remote: null }] },
+    ], styles);
+    assert.deepEqual(choices.map(c => [c.label, c.path]), [["Nova Studio", mac.folder]]);
+  }
+});
+
+test("the picker uses the same case and mark key on either side, even before a folder has a remote", () => {
+  const pc = { name: "Nova", path: "C:\\dev\\Nova", remote: null };
+  const mac = { name: "nova", path: "/work/nova", remote: null };
+  const peer = (project: typeof pc) => [{ key: "other", name: "Other", projects: [project] }];
+  for (const [here, there] of [[pc, mac], [mac, pc]]) {
+    const choices = app.projectChoices([here], peer(there));
+    assert.deepEqual(choices.map(p => [p.label, p.styleKey, p.path]), [["Nova", "name:nova", here.path]]);
+  }
+  const remote = "github.com/team/nova";
+  const since = app.projectChoices([mac], [{ key: "pc", name: "PC", projects: [{ ...pc, remote }] }]);
+  assert.deepEqual(since.map(p => [p.styleKey, p.path, p.origin]), [["git:" + remote, mac.path, undefined]]);
+});
+
+test("an unambiguous Git checkout inherits the folder appearance picked before linking", () => {
+  const local = { workspace: "nova", folder: "/work/nova", repo: "git:github.com/team/nova" };
+  const copy = { workspace: "Nova", folder: "", repo: "path:pc", copy: true, machine_key: "pc" };
+  const styles = { marks: { "name:nova": cube }, names: { "name:nova": "Nova Studio" } };
+  const unreported = { ...copy, copy: false, machine_key: "", folder: "/else/nova" };
+  const apart = app.projectMarks([local, unreported], [], {});
+  assert.notEqual(apart(local).key, apart(unreported).key);
+  const rows = [local, copy];
+  const read = app.projectMarks(rows, [], {}, styles);
+  assert.deepEqual(read(local), { key: local.repo, mark: cube });
+  assert.deepEqual(read(copy), read(local));
+  assert.deepEqual(rows.map(app.groupLabels(rows, styles)), ["Nova Studio", "Nova Studio"]);
+  const fork = { ...local, repo: "git:github.com/other/nova" };
+  assert.equal(app.groupLabels([...rows, fork], styles)(fork), "other/nova");
+  const explicit = { marks: { ...styles.marks, [local.repo]: ring } };
+  assert.deepEqual(app.projectMarks(rows, [], {}, explicit)(copy).mark, ring);
+});
+
 test("project marks separate same-name folders even before a repository is known", () => {
   const a = { workspace: "atlas", folder: "/a/atlas" };
   const b = { workspace: "atlas", folder: "/b/atlas" };
@@ -2568,36 +2618,4 @@ test("coloured code numbers and review severities read at 4.5:1 or more on their
   assert.deepEqual(short, []);
   // Negative control: the clay alone, on white, falls short.
   assert.ok(ratio(paint("var(--u0)", tokens("light")), paint("#ffffff", tokens("light"))) < 4.5);
-});
-
-test("shared project folders merge across hosts without borrowing execution settings", () => {
-  const pc = { workspace: "Nova", folder: "C:\\dev\\Nova", repo: "path:pc", machine_key: "pc", agent: "codex", model: "a" };
-  const mac = { workspace: "nova", folder: "/Users/example/nova", repo: "path:mac", machine_key: "", agent: "claude", model: "b" };
-  for (const rows of [[pc, mac], [mac, pc]]) {
-    const styles = { marks: { "name:nova": cube }, names: { "name:nova": "Nova Studio" } };
-    const resolve = app.projectMarks(rows, [], { "path:mac": ring }, styles);
-    assert.deepEqual(resolve(pc), resolve(mac));
-    assert.deepEqual(resolve(pc), { key: "name:nova", mark: cube });
-    const label = app.groupLabels(rows, styles);
-    assert.deepEqual(rows.map(label), ["Nova Studio", "Nova Studio"]);
-    assert.equal(new Set(rows.map(app.groupLabels(rows))).size, 1);
-    assert.deepEqual([pc, mac].map(t => [t.machine_key, t.agent, t.model]), [["pc", "codex", "a"], ["", "claude", "b"]]);
-    const choices = app.projectChoices([{ name: "nova", path: mac.folder }], [
-      { key: "pc", name: "PC", projects: [{ name: "Nova", path: pc.folder, remote: null }] },
-    ], styles);
-    assert.deepEqual(choices.map(c => [c.label, c.path]), [["Nova Studio", mac.folder]]);
-  }
-});
-
-test("the picker uses the same case and mark key on either side, even before a folder has a remote", () => {
-  const pc = { name: "Nova", path: "C:\\dev\\Nova", remote: null };
-  const mac = { name: "nova", path: "/work/nova", remote: null };
-  const peer = (project: typeof pc) => [{ key: "other", name: "Other", projects: [project] }];
-  for (const [here, there] of [[pc, mac], [mac, pc]]) {
-    const choices = app.projectChoices([here], peer(there));
-    assert.deepEqual(choices.map(p => [p.label, p.styleKey, p.path]), [["Nova", "name:nova", here.path]]);
-  }
-  const remote = "github.com/team/nova";
-  const since = app.projectChoices([mac], [{ key: "pc", name: "PC", projects: [{ ...pc, remote }] }]);
-  assert.deepEqual(since.map(p => [p.styleKey, p.path, p.origin]), [["git:" + remote, mac.path, undefined]]);
 });

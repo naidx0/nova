@@ -326,12 +326,11 @@ impl Api {
                 let g = groups.entry(key.clone()).or_default();
                 if id.starts_with("git:") {
                     g.ambiguous |= g.repo.replace(id.clone()).is_some_and(|old| old != id);
-                } else {
-                    g.ambiguous |= g
-                        .folders
-                        .insert(at, id.clone())
-                        .is_some_and(|old| old != id);
                 }
+                g.ambiguous |= g
+                    .by_host
+                    .insert(at, id.clone())
+                    .is_some_and(|old| old != id);
                 if g.label.is_empty() || name < g.label {
                     g.label.clone_from(&name);
                 }
@@ -349,10 +348,13 @@ impl Api {
                     if let Some(repo) = &g.repo {
                         id.clone_from(repo);
                         style.clone_from(repo);
-                        name = project_name(repo, None, "");
+                        name = styles["names"][format!("name:{key}")]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| project_name(repo, None, ""));
                     } else {
                         style = format!("name:{key}");
-                        if g.folders.len() > 1 {
+                        if g.by_host.len() > 1 {
                             id.clone_from(&style);
                         }
                         name.clone_from(&g.label);
@@ -386,7 +388,7 @@ impl Api {
 #[derive(Default)]
 struct ProjectGroup {
     repo: Option<String>,
-    folders: HashMap<usize, String>,
+    by_host: HashMap<usize, String>,
     label: String,
     ambiguous: bool,
 }
