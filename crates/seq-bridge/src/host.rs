@@ -18,9 +18,10 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 
-/// A phone locks its screen or loses signal in the middle of a question. Its last window stays an approver this long;
-/// then nobody can answer and every question is denied, as when a desktop window goes.
-const PHONE_GRACE: Duration = Duration::from_secs(10 * 60);
+/// With a paired phone a person can still come back to a question after the last window goes, so questions wait this
+/// long, a night's sleep. Then nobody is there and every one is denied, as at once when no phone is paired. Waiting
+/// allows nothing: the agent stays stopped at its question.
+const AWAY: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// One frame for every window. `thread` is set for a thread's streamed events.
 #[derive(Clone)]
@@ -165,8 +166,8 @@ pub async fn run(listener: TcpListener) -> R<()> {
                 Some(end) = clients.next(), if !clients.is_empty() => {
                     if end == End::Shutdown { break; }
                     if clients.is_empty() {
-                        if end == End::Phone {
-                            grace = Some(Box::pin(tokio::time::sleep(PHONE_GRACE)));
+                        if phones.paired() {
+                            grace = Some(Box::pin(tokio::time::sleep(AWAY)));
                         } else {
                             detach(&app, &mut transient);
                         }
@@ -208,7 +209,7 @@ fn attach(app: &boot::Booted, transient: &mut Transient) {
     *transient = Some((preview::Teardown, seq_shell::github_app::here::closes()));
 }
 
-/// The last window went: nobody is there to approve.
+/// The last window went and no phone can come back: nobody is there to approve.
 fn detach(app: &boot::Booted, transient: &mut Transient) {
     app.detached.store(true, Ordering::Release);
     deny_pending(app);
@@ -229,8 +230,7 @@ impl Drop for Code<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum End {
     Shutdown,
-    Desk,
-    Phone,
+    Gone,
 }
 
 // A stalled writer or a missed broadcast disconnects only that window. A fresh attach reads snapshots.
@@ -253,7 +253,6 @@ async fn window(
     // Each phone has calls of its own to spend: a slow one never takes the desktop's or another phone's.
     let own = is_phone.then(|| Admission::of(6, 2));
     let admission = own.as_ref().unwrap_or(admission);
-    let gone = if is_phone { End::Phone } else { End::Desk };
     loop {
         let mut shutdown = false;
         let text: Arc<str> = tokio::select! {
@@ -261,13 +260,13 @@ async fn window(
                 Ok(f) if f.watched && !f.thread.is_some_and(|t| window.watches.0.contains_key(&t)) => continue,
                 Ok(f) if is_phone && !phone::hears(&f.topic, f.thread, &open) => continue,
                 Ok(f) => f.text,
-                Err(_) => return gone,
+                Err(_) => return End::Gone,
             },
             Some(reply) = rx.recv() => reply.to_string().into(),
             packet = wire.next() => {
-                let Some(frame) = packet else { return gone };
+                let Some(frame) = packet else { return End::Gone };
                 if line.as_ref().is_some_and(|l| l.session.ended()) {
-                    return gone;
+                    return End::Gone;
                 }
                 let reply = match request(&frame) {
                     Ok((id, method, params)) if is_phone && !phone::may(&method, &params) => {
@@ -310,7 +309,7 @@ async fn window(
             return End::Shutdown;
         }
         if !sent {
-            return gone;
+            return End::Gone;
         }
     }
 }

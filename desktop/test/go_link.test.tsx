@@ -86,6 +86,17 @@ test("a computer that says no is not asked again, and its reason is kept", async
   assert.equal(dials.length, 0);
 });
 
+test("a computer with no room for another phone is tried again until there is some", async () => {
+  const { link, dials } = computer("refused: Too many phones are connected to this computer right now.");
+  const read = link.call("home");
+  void link.run();
+  await tick(20);
+  assert.equal(link.state.at, "online");
+  dials[0].answer(dials[0].sent[0].id, "threads");
+  assert.equal(await read, "threads");
+  link.end();
+});
+
 test("the same large read runs at most once a second; other reads and other threads do not wait", async () => {
   const { link, dials } = computer();
   void link.run();
