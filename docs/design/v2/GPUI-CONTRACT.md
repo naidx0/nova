@@ -33,11 +33,11 @@ Custom properties, last assignment. Light and dark are `html[data-mode=light]` a
 |---|---|---|---|---|
 | `--sans` | `'Geist', system-ui, sans-serif` (`round-18.html:12`) | same | | `typeface` UI face. Philosophy names weights 400, 500 and 600 (`PHILOSOPHY.md:72`). Round 18 also computes 450 |
 | `--mono` | `'Geist Mono', ui-monospace, monospace` (`round-18.html:12`) | same | | `nova_kit::mono` |
-| `--bg` | `#ffffff` (`round-18.html:14`) | `#101010` (theme.css; round 18 had `#141414`) | | `Theme::bg` light `0xffffff`, dark `0x141414` (`theme.rs:122`, `theme.rs:204`) |
-| `--bg2` | `#f7f7f7` (`round-18.html:14`) | `#0a0a0a` (theme.css; round 18 had `#0e0e0e`) | | Light `Theme::sidebar` `0xf7f7f7` (`theme.rs:123`). Dark `Theme::sidebar` `0x0e0e0e` (`theme.rs:209`). This is the rail and list ground (`.rail`, `.list` use `--bg2`, `round-18.html:116`, `round-18.html:127`) |
-| `--s1` | `#f3f3f3` (`round-18.html:14`) | `#1a1a1a` (theme.css; round 18 had `#1f1f1f`) | | `Theme::fill` / `bubble`: light `0xf3f3f3`, dark `0x1f1f1f`. The V1 composer grey (dark `#242424`) is not `--s1`, and no v2 box is drawn with it |
-| `--s2` | `#eaeaea` (`round-18.html:14`) | `#222222` (theme.css; round 18 had `#262626`) | | Light `Theme::selected` `0xeaeaea` (`theme.rs:134`). Dark `Theme::selected` `0x262626` (`theme.rs:221`) |
-| `--s3` | `#dfdfdf` (`round-18.html:14`) | `#2c2c2c` (theme.css; round 18 had `#303030`) | | `Theme::fill_strong`: an off slot in a computer's meter, a quiet button pressed on a grey card |
+| `--bg` | `#ffffff` (`round-18.html:14`) | `#0b0b0b` (theme.css; round 18 had `#141414`) | | `Theme::bg` light `0xffffff`, dark `0x141414` (`theme.rs:122`, `theme.rs:204`) |
+| `--bg2` | `#f7f7f7` (`round-18.html:14`) | `#070707` (theme.css; round 18 had `#0e0e0e`) | | Light `Theme::sidebar` `0xf7f7f7` (`theme.rs:123`). Dark `Theme::sidebar` `0x0e0e0e` (`theme.rs:209`). This is the rail and list ground (`.rail`, `.list` use `--bg2`, `round-18.html:116`, `round-18.html:127`) |
+| `--s1` | `#f3f3f3` (`round-18.html:14`) | `#141414` (theme.css; round 18 had `#1f1f1f`) | | `Theme::fill` / `bubble`: light `0xf3f3f3`, dark `0x1f1f1f`. The V1 composer grey (dark `#242424`) is not `--s1`, and no v2 box is drawn with it |
+| `--s2` | `#eaeaea` (`round-18.html:14`) | `#1c1c1c` (theme.css; round 18 had `#262626`) | | Light `Theme::selected` `0xeaeaea` (`theme.rs:134`). Dark `Theme::selected` `0x262626` (`theme.rs:221`) |
+| `--s3` | `#dfdfdf` (`round-18.html:14`) | `#262626` (theme.css; round 18 had `#303030`) | | `Theme::fill_strong`: an off slot in a computer's meter, a quiet button pressed on a grey card |
 | `--line` | `rgba(0,0,0,.07)` (`round-18.html:14`) | `rgba(255,255,255,.08)` (theme.css; round 18 had `rgba(255,255,255,.07)`) | | `Theme::line`, the v2 hairline. The V1 hairline keeps the brand book's ink at 6% in light (`tokens.json`), so v2 draws with its own field |
 | `--line2` | `rgba(0,0,0,.13)` (`round-18.html:14`) | `rgba(255,255,255,.14)` (theme.css; round 18 had `rgba(255,255,255,.13)`) | | `Theme::line2` |
 | `--t1` | `#141414` (`round-18.html:14`) | `#f5f5f5` (`round-18.html:13`) | | `Theme::text1` (`theme.rs:160`, `theme.rs:247`) |
