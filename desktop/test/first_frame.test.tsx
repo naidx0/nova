@@ -138,7 +138,11 @@ before(async () => {
       if (op === "home") return { projects: global.fresh ? [] : global.localProjects || [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
-      if (op === "dm") return { thread_id: "9" };
+      if (op === "dm") return { thread_id: "9", project: global.pilotFolder };
+      if (op === "thread_file" && global.guide) {
+        global.guideRead = args;
+        return { mime: "text/plain", data: Buffer.from("Guide contents").toString("base64") };
+      }
       if (global.worker && op === "thread_sessions") return [];
       if (global.worker && op === "detail") return args.thread === "1"
         ? { messages: [{id:1, role:"user", kind:"text", body:"Check the release notes."}],
@@ -153,7 +157,7 @@ before(async () => {
             { id: "2", title: "Remote child", machine_name: "Studio Mac" }
           ] }
         } : {
-          preview_uid: "remote-child", detail: {thread_id: "2"}, messages: [
+          preview_uid: "remote-child", host: {thread:"2",online:true}, detail: {thread_id: "2"}, messages: global.guide || [
             {id:1, role:"user", kind:"text", body:"Show the site"},
             {id:2, role:"agent", kind:"text", body:"[Preview site](http://localhost:4321/docs)"}
           ]
@@ -170,7 +174,7 @@ before(async () => {
           throw Error("Mac offline");
         }
       }
-      if (op === "detail" && global.pilot && args.thread === "9") return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
+      if (op === "detail" && global.pilot && args.thread === "9") return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: global.guide || [] };
       if (op === "models_refresh") {
         global.refreshed = args.providers;
         if (global.slowCatalog) await new Promise((_, reject) => global.failCatalog = () => {
@@ -3154,4 +3158,37 @@ test("Settings finds Motion, shows this installation and distinguishes an offlin
   await app.evaluate(() => { (globalThis as any).feedOffline = false; });
   await check.click();
   await page.getByText(/up to date/).first().waitFor();
+});
+
+for (const view of ["Pilot", "remote", "drawer", "Swarm"]) test("inline guide opens on its own thread in " + view, async t => {
+  const { app, page, commit } = await open(t, "light");
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await commit();
+  await app.evaluate((_, view) => {
+    const engine = globalThis as any;
+    engine.guide = [
+      { id: 1, role: "user", kind: "text", body: "Which tool?" },
+      { id: 2, role: "agent", kind: "text", body: "([when to use which](docs/when-to-use-which.md))" },
+    ];
+    if (view === "Pilot") {
+      engine.pilot = { id: "scout", name: "Scout", role: "Reviewer", agent: "claude", model: "one" };
+      engine.pilotFolder = "/pilot";
+    } else if (view === "remote") engine.messages = engine.guide;
+    else engine.sidePreview = true;
+    engine.startEngine([{ id: "1", title: "Parent", workspace: "Studio", status: "Idle", copy: view === "remote" }]);
+  }, view);
+  await page.locator(".threadLink").getByText("Parent", { exact: true }).click();
+  if (view === "Pilot") {
+    await page.getByTitle("Workspace", { exact: true }).click();
+    await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
+  } else if (view === "Swarm" || view === "drawer") {
+    await page.getByTitle(view === "Swarm" ? "Swarm" : "1 side thread", { exact: true }).click();
+    await page.getByText("Remote child", { exact: true }).first().click();
+  }
+  const guide = page.getByRole("link", { name: "when to use which" });
+  await guide.press("Enter");
+  await page.locator(".benchPane").getByText("Guide contents").waitFor({ timeout: 3000 });
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).guideRead),
+    { thread: view === "Pilot" ? "9" : view === "remote" ? "1" : "2",
+      project: view === "Pilot" ? "/pilot" : undefined, path: "docs/when-to-use-which.md" });
 });

@@ -112,7 +112,7 @@ function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }
   const plain = typeof children === "string" || (Array.isArray(children) && children.every(c => typeof c === "string"));
   const words = plain ? face?.label ?? text : undefined;
   const folder = face?.mark === "folder";
-  const disabled = face?.missing || folder;
+  const disabled = face?.missing || folder || (!files && !!face?.mark && face.mark !== "github");
   const Mark = face?.mark && marks[face.mark];
   const mark = Mark && <Mark className="linkMark" />;
   // The mark keeps the first letter on its line, so it never ends one alone.
@@ -201,7 +201,11 @@ const plugins = [gfm],
     pre: Code,
     code: InlineCode,
     a: Link,
-    img: ({ alt }: { alt?: string }) => <span>{alt}</span>,
+    img: function Embed({ src, alt }: { src?: string; alt?: string }) {
+      // An image inside a link belongs to that link. Never fetch a reply's images on render.
+      const nested = useContext(PlainCode);
+      return !src || nested ? <span>{alt}</span> : <Link href={src}>{alt || src}</Link>;
+    },
   };
 // A reply is drawn block by block so that, while it streams, only its last block is parsed again each frame: the
 // blocks before it keep their text, so React skips them and their DOM (and any selection in it) is left alone.

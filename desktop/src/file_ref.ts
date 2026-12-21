@@ -56,6 +56,8 @@ export function linkedFile(href: string, files: readonly string[], root?: string
   } catch {
     return null;
   }
+  // Reject traversal before looking for a listed worktree suffix.
+  if (target.startsWith("//") || target.split("/").includes("..") || /[\x00-\x1f]/.test(target)) return null;
   const url = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(target);
   if (url) target = url[1].replace(/^\/([a-z]:\/)/i, "$1");
   if (/^(?:[a-z]:)?\//i.test(target)) {

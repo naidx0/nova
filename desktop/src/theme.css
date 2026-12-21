@@ -2072,6 +2072,12 @@ article .linkHost {
   font: var(--f12) var(--mono);
   color: var(--warn);
 }
+article .mdLink:not([aria-disabled]) {
+  cursor: pointer;
+}
+article .mdLink:not([aria-disabled]):hover {
+  text-decoration-thickness: 2px;
+}
 /* A file the project cannot open: quiet, and nothing to press. */
 article .mdLink[aria-disabled="true"] {
   color: var(--t3);
@@ -2855,10 +2861,6 @@ article .mdLink[aria-disabled="true"] {
 }
 .sideComposer .model b { font-weight: 500; }
 .sideComposer .model:disabled { color: var(--t1); }
-.sideComposer .send:disabled {
-  background: var(--s2);
-  color: var(--quiet);
-}
 .sideComposer textarea {
   flex: 1;
   width: auto;
