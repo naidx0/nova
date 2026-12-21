@@ -696,6 +696,21 @@ async fn codex_failed_approval_write_does_not_consume_the_request() {
 }
 
 #[tokio::test]
+async fn codex_completion_appends_only_a_proven_suffix() {
+    let (acct, _d) = account("codex", "CODEX_HOME");
+    let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))
+        .await
+        .unwrap();
+    s.prompt("complete streamed items").await.unwrap();
+    let events = until(&mut s, is_done).await;
+    s.close().await;
+    assert_eq!(text(&events), "same\n\nhello\n\nwhole\n\nshown");
+    assert!(events
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Text { delta, phase: Some(_) } if delta == "lo")));
+}
+
+#[tokio::test]
 async fn codex_app_server_turns_steer_interrupt_fork() {
     let (acct, d) = account("codex", "CODEX_HOME");
     let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))

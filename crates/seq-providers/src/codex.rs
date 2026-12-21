@@ -299,7 +299,7 @@ fn forward_limits(sink: &Option<LimitSink>, body: &Value) {
 /// `item/completed`, the turn's end) and then shown whole.
 #[derive(Default)]
 struct Streamed {
-    ids: HashSet<String>,
+    prefixes: HashMap<String, String>,
     held: Vec<(String, String)>,
     /// The agent message whose text was shown last in this turn.
     said: Option<String>,
@@ -352,7 +352,7 @@ impl Streamed {
             {
                 let id = params.pointer("/item/id").and_then(Value::as_str);
                 // Its deltas were shown: the whole item is not shown again.
-                if id.is_some_and(|id| self.ids.contains(id)) {
+                if id.is_some_and(|id| self.prefixes.contains_key(id)) {
                     return false;
                 }
                 (id, params.pointer("/item/text").and_then(Value::as_str))
@@ -377,8 +377,10 @@ impl Streamed {
         let item = params["itemId"].as_str();
         match method {
             "item/agentMessage/delta" => {
-                if let Some(id) = item {
-                    self.ids.insert(id.into());
+                if let (Some(id), Some(delta)) =
+                    (item, params["delta"].as_str().filter(|d| !d.is_empty()))
+                {
+                    self.prefixes.entry(id.into()).or_default().push_str(delta);
                 }
                 (vec![], false)
             }
@@ -387,7 +389,7 @@ impl Streamed {
                     item.unwrap_or_default(),
                     params["delta"].as_str().unwrap_or_default(),
                 );
-                self.ids.insert(id.into());
+                self.prefixes.entry(id.into()).or_default();
                 match self.held.iter_mut().find(|(i, _)| i == id) {
                     Some((_, text)) => text.push_str(delta),
                     None => self.held.push((id.into(), delta.into())),
@@ -396,8 +398,29 @@ impl Streamed {
             }
             "item/reasoning/summaryPartAdded" => (self.flush(item), true),
             "item/completed" => match params.pointer("/item/id").and_then(Value::as_str) {
-                Some(id) if self.ids.remove(id) => {
+                Some(id) => {
+                    let Some(prefix) = self.prefixes.remove(id) else {
+                        return (vec![], false);
+                    };
                     let mut shown = self.flush(Some(id));
+                    // Reasoning has no message prefix. A divergent completion cannot safely be appended.
+                    if !prefix.is_empty()
+                        && matches!(
+                            params["item"]["type"].as_str(),
+                            Some("agentMessage" | "agent_message")
+                        )
+                    {
+                        if let Some(suffix) = params["item"]["text"]
+                            .as_str()
+                            .and_then(|full| full.strip_prefix(&prefix))
+                            .filter(|s| !s.is_empty())
+                        {
+                            shown.push(AgentEvent::Text {
+                                delta: suffix.into(),
+                                phase: self.phases.get(id).copied(),
+                            });
+                        }
+                    }
                     // A message that declares its phase only now marks the words it streamed undeclared.
                     let declared = params.pointer("/item/phase").and_then(TextPhase::of_wire);
                     if let Some(phase) = declared.filter(|_| {
@@ -414,7 +437,7 @@ impl Streamed {
                 _ => (vec![], false),
             },
             "turn/completed" => {
-                self.ids.clear();
+                self.prefixes.clear();
                 (self.flush(None), false)
             }
             _ => (vec![], false),
