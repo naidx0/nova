@@ -1084,6 +1084,8 @@ pub(crate) mod tests {
         run_git(root, &["init", "-q"]).unwrap();
         std::fs::write(root.join(".gitignore"), "secret.env\n").unwrap();
         std::fs::write(root.join("secret.env"), "hidden\n").unwrap();
+        // In place before the first list: a new file reaches a kept one only once the watcher tells.
+        std::fs::write(root.join("late.env"), "hidden\n").unwrap();
         #[cfg(unix)]
         let linked = std::os::unix::fs::symlink("secret.env", root.join("link.txt"));
         #[cfg(windows)]
@@ -1092,7 +1094,6 @@ pub(crate) mod tests {
             let shown = patch(root, "link.txt");
             assert!(shown.is_err(), "{shown:?}");
         }
-        std::fs::write(root.join("late.env"), "hidden\n").unwrap();
         assert!(
             patch(root, "late.env").is_ok(),
             "control: new and not ignored"
