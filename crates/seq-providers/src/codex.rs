@@ -769,6 +769,7 @@ impl CodexSession {
                 let mut streamed = Streamed::default();
                 // The thread and its running total at the last usage shown: Codex sends the same usage again when only
                 // its rate limits changed, and a repeat would count the call twice.
+                let mut compacted = false;
                 let mut counted: Option<(String, u64)> = None;
                 let mut lines = BufReader::new(stdout).lines();
                 let gone = gone(alive);
@@ -957,6 +958,25 @@ impl CodexSession {
                                     (p["threadId"].as_str().unwrap_or_default().to_string(), t)
                                 });
                                 if key.is_some() && key == counted {
+                                    // A revised window or post-compaction reading is not a second charge.
+                                    if let AgentEvent::Usage {
+                                        context_tokens,
+                                        context_window,
+                                        ..
+                                    } = AgentEvent::parse_line(&line)
+                                    {
+                                        if context_tokens > 0
+                                            && tx
+                                                .send(AgentEvent::Context {
+                                                    context_tokens,
+                                                    context_window,
+                                                })
+                                                .await
+                                                .is_err()
+                                        {
+                                            return;
+                                        }
+                                    }
                                     continue;
                                 }
                                 counted = key;
@@ -1026,6 +1046,15 @@ impl CodexSession {
                             }
                             let declared = method.and_then(|m| streamed.phase(m, &v["params"]));
                             let mut ev = AgentEvent::parse_line(&line);
+                            // Older servers also send thread/compacted for the same item.
+                            match &ev {
+                                AgentEvent::Compaction { running: false, .. } if compacted => {
+                                    continue
+                                }
+                                AgentEvent::Compaction { running, .. } => compacted = !running,
+                                _ if method == Some("turn/started") => compacted = false,
+                                _ => {}
+                            }
                             if let AgentEvent::Text { delta, phase } = &mut ev {
                                 // A change of declared phase already separates two items. Otherwise close
                                 // the last item explicitly before the next item's unclassified words arrive.
@@ -1214,6 +1243,14 @@ impl Session for CodexSession {
     async fn prompt(&mut self, text: &str) -> Result<()> {
         // Codex compacts with its own call, which runs as a turn (`turn/started` .. `turn/completed`).
         if text.trim() == crate::COMPACT {
+            let _ = self
+                .tx
+                .send(AgentEvent::Compaction {
+                    running: true,
+                    before: None,
+                    after: None,
+                })
+                .await;
             return self
                 .call("thread/compact/start", json!({"threadId": self.thread()?}))
                 .await

@@ -1759,6 +1759,23 @@ test("reopening a finished run shows the latest stored agent plan under Steps", 
   expect([...host.querySelectorAll(".agentPlan li")].map(item => item.textContent)).toEqual(planItems.map(i => i.text));
 });
 
+test("compaction settles in place and an interrupted start never claims success", async () => {
+  const boundary = (id, running) => ({ id, role: "agent", kind: "compaction", created_at: id,
+    body: JSON.stringify({ type: "compaction", running, before: 164000, after: running ? null : 18000 }) });
+  const messages = [{ id: 1, role: "user", kind: "text", body: "Review", created_at: 1 }, boundary(2, true)];
+  const draw = working => act(async () => root.render(<Transcript messages={[...messages]} working={working}
+    changes={[]} artifacts={[]} open={vi.fn()} live="" />));
+  await draw(true);
+  expect(host.querySelector(".shimmer")?.textContent).toBe("Compacting context");
+  await draw(false);
+  expect(host.textContent).not.toMatch(/Compact/);
+  messages.push(boundary(3, false));
+  await draw(true);
+  expect(host.textContent).not.toContain("Compacting context");
+  expect(host.textContent).toContain("Compacted context");
+  expect(host.textContent).toContain("164,000 → 18,000");
+});
+
 test("parenthesized file links and embeds activate once without navigating the renderer", async () => {
   const open = vi.fn(), follow = vi.fn();
   const text = "([when to use which](docs/when-to-use-which.md)) ![chart](plot.png) ![](page.html) " +

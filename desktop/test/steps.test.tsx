@@ -736,3 +736,48 @@ test("a live run can fold its history and keep the current step visible", () => 
   assert.doesNotMatch(draw(false), /crates\/live.rs/);
   assert.match(draw(false), /cargo test/);
 });
+
+const acpTool = (label: string, status = "done") => ({
+  role: "assistant", kind: "step", body: JSON.stringify({ type: "step", kind: "tool", label, status }),
+});
+
+test("ACP File titles batch as reads and keep the original path on compact previews", () => {
+  const path = "../../../../tmp/foo.png";
+  const files = [acpTool("File ../../dev/tests/chart_test.py"), acpTool("File " + path)];
+  const html = renderToStaticMarkup(<Log rows={stepRows(files)} />);
+  assert.match(html, /aria-expanded="false"[^]*Read 2 files/);
+  assert.match(html, /title="\.\.\/\.\.\/\.\.\/\.\.\/tmp\/foo.png">\/tmp\/foo.png</);
+  const single = renderToStaticMarkup(<Log rows={stepRows([files[0], acpTool("File broken.py", "failed")])} />);
+  assert.match(single, /title="\.\.\/\.\.\/dev\/tests\/chart_test.py">dev\/tests\/chart_test.py</);
+  assert.match(single, /data-failed="true"/);
+  assert.doesNotMatch(single, /Read 2 files/);
+  assert.equal(parseStep("File a report tomorrow.").kind, "think");
+});
+
+test("ACP MCP titles use the ordinary tool verb and target", () => {
+  const rows = stepRows([acpTool("MCP Tool memory_query")]);
+  assert.match(renderToStaticMarkup(<Log rows={rows} />), /class="verb">Used<[^]*>memory_query</);
+  assert.match(renderToStaticMarkup(<Steps rows={rows} seconds={1} active />), />Using</);
+});
+
+test("long command and tool rows fit the column and ellipsize their labels", () => {
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const rule = (selector: string) => css.split(selector + " {")[1].split("}")[0];
+  for (const property of ["min-width: 0;", "max-width: 100%;", "overflow: hidden;"])
+    assert.ok(rule(".steps .step").includes(property), property);
+  for (const selector of [".steps .verb", ".steps .what"])
+    for (const property of ["overflow: hidden;", "white-space: nowrap;", "text-overflow: ellipsis;"])
+      assert.ok(rule(selector).includes(property), selector + property);
+  const cmd = "cd ~/dev && git log --stat -8 && cat " + "a".repeat(500);
+  const html = renderToStaticMarkup(<Log rows={["Ran  " + cmd, ...stepRows([acpTool(cmd)])]} />);
+  assert.match(html, /class="what truncate" title="cd /);
+  assert.match(html, /class="verb">cd /);
+});
+
+test("live Thinking trims the edges and keeps just one paragraph break across updates", () => {
+  const rows = ["\n\n\nFirst\nline.\r\n \r\n", "\n\nSecond.\n\n\n\nThird.\n\n"];
+  const html = renderToStaticMarkup(<Steps rows={rows} seconds={1} active />);
+  assert.match(html, /class="liveThought">First\nline\.\n\nSecond\.\n\nThird\.</);
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  assert.match(css, /\.steps \.liveThought \{[^}]*margin: 0 0 var\(--space-4\) var\(--space-6\);/);
+});

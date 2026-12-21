@@ -214,6 +214,7 @@ pub struct V2ThreadDetail {
     /// both values are zero until a window is reported.
     pub context_used: u64,
     pub context_max: u64,
+    pub context_compact: Option<u64>,
     pub usage_label: Option<String>,
     pub usage_pct: Option<u8>,
     /// The thread's agent's plan limits, one per account that reported one, for bars with no number.
@@ -848,6 +849,7 @@ fn build_thread_detail(
         pr,
         context_used,
         context_max,
+        context_compact: None,
         usage_label,
         usage_pct,
         limits: limit_bars(plan_limits, &seat.agent),
@@ -1398,7 +1400,22 @@ impl Api {
             });
 
         let data = self.live.get().map(|l| l.data.clone());
-        self.reads(move |s| build_thread_detail(s, data, tid, usage_label, usage_pct, &plan_limits))
+        let mut detail = self.reads(move |s| {
+            build_thread_detail(s, data, tid, usage_label, usage_pct, &plan_limits)
+        })?;
+        let provider = detail
+            .seat
+            .agent
+            .split(['@', ':', '-', '/'])
+            .next()
+            .unwrap_or_default();
+        if detail.context_max > 0 && seq_providers::compacts(provider) {
+            detail.context_compact = match self.live.get() {
+                Some(live) => live.compact_at(tid, provider, detail.context_max),
+                None => seq_providers::compact_at(provider, detail.context_max, &|_| None),
+            };
+        }
+        Ok(detail)
     }
 
     /// Submit a live composer prompt, creating a new thread or routing to an existing `thread_id`.
@@ -2426,6 +2443,10 @@ mod tests {
         };
         let d = api.v2_thread_detail(tid.to_string()).unwrap();
         assert_eq!((d.context_used, d.context_max), (52_000, 1_000_000));
+        assert_eq!(
+            serde_json::to_value(&d).unwrap()["context_compact"],
+            967_000
+        );
         let bare = api
             .store
             .lock()

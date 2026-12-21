@@ -1554,8 +1554,47 @@ footer .footMeters:last-child {
   opacity: 0.65;
 }
 .footMeters .mark {
-  width: 1px;
-  background: var(--t3);
+  width: 2px;
+  background: var(--t1);
+  opacity: 1;
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.contextTip {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 2;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--s1);
+  color: var(--t2);
+  box-shadow: var(--shadow);
+  text-align: left;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.contextTip strong {
+  color: var(--t1);
+  font-weight: 500;
+}
+.footMeters[aria-expanded="false"]:is(:hover, :focus-visible) .contextTip {
+  display: grid;
+  gap: 4px;
+}
+.compacted {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t3);
+  font-size: var(--f12);
+}
+.compacted::before,
+.compacted::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line2);
 }
 .gaugePace {
   border-left: 1px dotted var(--t3);
@@ -2112,6 +2151,8 @@ article .mdLink[aria-disabled="true"] {
   cursor: pointer;
 }
 .steps {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2119,7 +2160,8 @@ article .mdLink[aria-disabled="true"] {
 }
 .steps .head,
 .steps .step {
-  max-width: calc(100% + 4px);
+  max-width: 100%;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2252,6 +2294,7 @@ article .mdLink[aria-disabled="true"] {
   min-height: 0;
 }
 .steps .stepList {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2341,7 +2384,7 @@ article .mdLink[aria-disabled="true"] {
   flex-direction: column;
   justify-content: flex-end;
   max-height: var(--thought-height);
-  margin: 2px 0 6px 6px;
+  margin: 0 0 var(--space-4) var(--space-6);
   padding-left: 14px;
   border-left: 1px solid var(--line);
   overflow: hidden;

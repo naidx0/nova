@@ -369,6 +369,11 @@ const eventKinds: Record<string, StepKind> = {
 };
 // A step event whose label no verb above knows still reads as a step of its kind: label, target and detail.
 function asStep(text: string, kind?: string): Step {
+  // ACP can put the action and target together in a free-form tool title.
+  if (kind === "tool" || kind === "read") {
+    const title = /^(File|MCP Tool) +(?=\S)/.exec(text);
+    if (title) return { ...parseStep((title[1] === "File" ? "Read" : "Used") + "  " + text.slice(title[0].length)), text };
+  }
   const step = parseStep(text);
   if (step.kind !== "think" || !kind || kind === "think") return step;
   const [label, what = "", ...more] = text.split(/ {2,}/);
@@ -539,6 +544,14 @@ export function stripShellWrapper(command: string) {
     /^(?:\S*[\\/])?(?:(?:ba|z)?sh(?:\.exe)?\s+-(?:l?c|cl)|(?:powershell|pwsh)(?:\.exe)?\s+(?:-NoProfile\s+)?-Command)\s+/i, "");
   return (inner === command.trim() ? inner : inner.replace(/^(['"])([\s\S]*)\1$/, "$2")).trim();
 }
+function stepPreview(step: Step, raw: string) {
+  if (step.kind === "run") return stripShellWrapper(raw);
+  if (step.kind === "read" && raw.startsWith("../")) {
+    const path = raw.replace(/^(?:\.\.\/)+/, "");
+    return path.startsWith("tmp/") ? "/" + path : path || raw;
+  }
+  return raw;
+}
 function Row({ step, clock, root }: { step: Step; clock?: number; root?: string }) {
   const [open, setOpen] = useState(false);
   const host = useContext(Host);
@@ -571,7 +584,7 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
     : Ring;
   // A live thought streams under its line instead of repeating its first words beside it.
   const raw = step.kind === "think" ? (now ? "" : step.text) : step.what;
-  const preview = step.kind === "run" ? stripShellWrapper(raw) : raw;
+  const preview = stepPreview(step, raw);
   const what = preview.split(/\r?\n/, 1)[0] + (preview.includes("\n") ? "…" : "");
   const long = step.more.length > 36 || step.more.includes("\n");
   const expandable = step.failed || long || preview !== raw || what !== preview;
@@ -604,7 +617,7 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
       </Line>
       {expandable && open && <pre className="stepDetail">{[raw, step.more].filter(Boolean).join("\n")}</pre>}
       {now && step.kind === "think" && step.text && (
-        <p className="liveThought">{step.text.slice(-2400)}</p>
+        <p className="liveThought">{step.text.slice(-2400).trim().replace(/\r?\n(?:[ \t]*\r?\n){2,}/g, "\n\n")}</p>
       )}
       {src && <Picture key={src} src={src} />}
       {/* Read from the computer that runs the thread; it comes with the Markdown renderer, loaded after first paint. */}
@@ -614,13 +627,14 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
 }
 function Stack({ item, root }: { item: Batch; root?: string }) {
   const [open, set] = useState(false);
+  const last = item.steps.at(-1)!;
   const Glyph = glyphs[item.steps.every((s) => s.kind === item.kind) ? item.kind : "search"];
   return (
     <div className="stack">
       <button type="button" className="step" data-kind={item.kind} aria-expanded={open} onClick={() => set(!open)}>
         <Glyph />
         <span className="verb">{looked(item.steps)}</span>
-        {item.kind !== "run" && <span className="what truncate">{item.steps.at(-1)!.what}</span>}
+        {item.kind !== "run" && <span className="what truncate" title={last.what}>{stepPreview(last, last.what)}</span>}
         <ChevronRight className="caret" />
       </button>
       <div className="fold" data-open={open} inert={!open}>
@@ -1273,10 +1287,13 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   const log: StepInput[] = [];
   // Numbers index replies so a selected report stays mounted as work settles. Step ranges index the
   // same log the duration line counts, so two command groups never join across a report.
-  const flow: (number | TurnVisual | { from: number; to: number })[] = [];
+  type Boundary = { boundary: number; before?: number; after?: number };
+  let boundary: Boundary | undefined;
+  let compacting = false;
+  const flow: (number | TurnVisual | Boundary | { from: number; to: number })[] = [];
   const reply: string[] = [], replyKeys: number[] = [], replyRows: (Data | undefined)[] = [];
   // Keep the final answer, including previews, together after cleanup and the files changed.
-  const final: (number | TurnVisual)[] = [];
+  const final: (number | TurnVisual | Boundary)[] = [];
   const show = (at: number) => {
     const target = !active && starts[at] > end ? final : flow;
     target.push(reply.length);
@@ -1303,6 +1320,19 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   let run = 0;
   let afterVisual = false;
   rows.forEach((m, i) => {
+    if (m.kind === "compaction") {
+      const event = parsedBody(m);
+      compacting = event?.running === true;
+      if (event?.running === false) {
+        boundary = { boundary: m.id, before: event.before, after: event.after };
+        (!active && i > end ? final : flow).push(boundary);
+      }
+      return;
+    }
+    if (m.kind === "compaction_reading" && boundary) {
+      boundary.after = parsedBody(m)?.tokens;
+      return;
+    }
     const visual = drawn.get(i);
     if (visual) {
       afterVisual = true;
@@ -1321,7 +1351,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   flow.push(...final);
   while (run < words.length) sort(run++);
   const writing = typeof flow.at(-1) === "number";
-  return { rows, log, reply, replyKeys, replyRows, visuals, flow, writing };
+  return { rows, log, reply, replyKeys, replyRows, visuals, flow, writing, compacting: active && compacting };
 }
 
 // Tool starts and results share a call id, even when other calls finish in between.
