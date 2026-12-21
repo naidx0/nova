@@ -233,13 +233,13 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#ffffff` | `#101010` | the window and the chat canvas |
-| `--bg2` | `#f7f7f7` | `#0a0a0a` | the sidebar and recessed ground |
-| `--s1` | `#f3f3f3` | `#1a1a1a` | the first raised step: flat cards, inputs |
-| `--s2` | `#eaeaea` | `#222222` | the second step: hover on a card, pressed, nested |
-| `--s3` | `#dfdfdf` | `#2c2c2c` | the third step: strongest fill, the track of a usage bar |
+| `--bg` | `#ffffff` | `#0b0b0b` | the window and the chat canvas |
+| `--bg2` | `#f7f7f7` | `#070707` | the sidebar and recessed ground |
+| `--s1` | `#f3f3f3` | `#141414` | the first raised step: flat cards, inputs |
+| `--s2` | `#eaeaea` | `#1c1c1c` | the second step: hover on a card, pressed, nested |
+| `--s3` | `#dfdfdf` | `#262626` | the third step: strongest fill, the track of a usage bar |
 | `--card18` | `#f9f9f9` | `#151515` | list groups |
-| `--pop` | `#ffffff` | `#101010` | menus, popovers and, at 52%, glass sheets |
+| `--pop` | `#ffffff` | `#0b0b0b` | menus, popovers and, at 52%, glass sheets |
 | `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.08)` | hairlines |
 | `--line2` | `rgba(0, 0, 0, 0.13)` | `rgba(255, 255, 255, 0.14)` | stronger hairlines, outlines at rest |
 | `--t1` | `#141414` | `#f5f5f5` | primary text, active titles, the primary action's fill |

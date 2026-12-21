@@ -85,10 +85,10 @@
 
 /* Dark is designed, not inverted: the ground goes near black and the one grey lifts above it. */
 :root[data-mode='dark'] {
-  --ground: #101010;
-  --sidebar: #0a0a0a;
-  --grey: #1a1a1a;
-  --selected: #222222;
+  --ground: #0b0b0b;
+  --sidebar: #070707;
+  --grey: #141414;
+  --selected: #1c1c1c;
   --text: #f5f5f5;
   --text2: #bdbdbd;
   --text3: #999999;
