@@ -156,11 +156,11 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #101010;
-  --bg2: #0a0a0a;
-  --s1: #1a1a1a;
-  --s2: #222222;
-  --s3: #2c2c2c;
+  --bg: #0b0b0b;
+  --bg2: #070707;
+  --s1: #141414;
+  --s2: #1c1c1c;
+  --s3: #262626;
   --line: rgba(255, 255, 255, 0.08);
   --line2: rgba(255, 255, 255, 0.14);
   --t1: #f5f5f5;
@@ -188,7 +188,7 @@
   --thumb18: #f5f5f5;
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --quiet: #adadad;
-  --pop: #101010;
+  --pop: #0b0b0b;
   --pop-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
   --mark-slate: #98a8bd;
   --mark-azure: #6ea4ff;
@@ -804,10 +804,10 @@ main,
   height: 14px;
   width: 14px;
 }
-/* A row whose computer is not online says so in one word. The row keeps its own state. */
 .rowMeta .ownerOffline {
+  display: inline-flex;
   flex: none;
-  color: var(--quiet);
+  color: var(--warn);
 }
 /* The agent's mark closes a thread row's bottom line, pinned right under the time; the computer keeps the left. */
 .rowMeta .glyph {
@@ -1433,13 +1433,19 @@ input::placeholder {
   justify-content: center;
   flex: none;
 }
-.composeBar .add,
+.composeBar .add {
+  border: 1px solid var(--line2);
+  background: var(--s2);
+  color: var(--t1);
+}
+.composeBar .add:not(:disabled):hover,
+.composeBar .add[aria-expanded="true"] {
+  background: var(--s3);
+}
 .model {
   background: var(--s1);
 }
-.composeBar .add:not(:disabled):hover,
 .model:not(:disabled):hover,
-.composeBar .add[aria-expanded="true"],
 .model[aria-expanded="true"] {
   background: var(--s2);
 }
@@ -1587,8 +1593,8 @@ footer[inert] {
   visibility: hidden;
 }
 .rail .railRings {
-  width: calc(2 * var(--space-16));
-  height: calc(2 * var(--space-16));
+  width: calc(2 * var(--space-12));
+  height: calc(2 * var(--space-12));
   transform: rotate(-90deg);
 }
 .railRings circle {

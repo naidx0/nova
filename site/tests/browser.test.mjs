@@ -405,8 +405,8 @@ test('the desktop landing tells the story in a live workspace and switches theme
     const light = await surface();
     await page.getByRole('button', { name: 'Switch to dark' }).click();
     assert.equal(await page.getAttribute('html', 'data-mode'), 'dark');
-    // The dark ground is the app's --bg, #101010, since the app's dark palette went darker.
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('#workspace .window')).backgroundColor === 'rgb(16, 16, 16)');
+    // The site follows the app's deeper --bg (#0b0b0b).
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#workspace .window')).backgroundColor === 'rgb(11, 11, 11)');
     assert.notEqual(await surface(), light);
     await page.locator('.hero a[href="#project"]').click();
     assert.equal(new URL(page.url()).hash, '#project');

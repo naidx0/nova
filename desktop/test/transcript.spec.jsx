@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { queries, useQuery } from "../src/api";
 import { QueryStore } from "../src/queries";
-import { Host, notice } from "../src/message_base";
+import { Host, notice, OfflineBanner } from "../src/message_base";
 import { Approval, Transcript } from "../src/thread";
 import { Station } from "../src/pages";
 import { ReviewPanel } from "../src/review_panel";
@@ -1620,6 +1620,25 @@ test("done between frames finishes the paragraph without replacing selected word
   expect(host.textContent).toBe(line);
   expect(window.getSelection().toString()).toBe("Hello");
   expect(host.querySelector("p").firstChild).toBe(node);
+});
+
+test("Retry connection runs once while pending and the banner clears when the host returns", async () => {
+  const pending = Promise.withResolvers();
+  const check = vi.fn(() => pending.promise), computers = vi.fn();
+  const draw = online => act(() => {
+    root.render(<OfflineBanner host={{ thread: "7", online }} check={check} computers={computers} />);
+  });
+  draw(false);
+  act(() => action("Retry connection").click());
+  expect(action("Retrying…").disabled).toBe(true);
+  act(() => action("Retrying…").click());
+  expect(check).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve());
+  expect(action("Retry connection").disabled).toBe(false);
+  act(() => action("Open Computers").click());
+  expect(computers).toHaveBeenCalledTimes(1);
+  draw(true);
+  expect(host.querySelector(".hostOffline")).toBeNull();
 });
 
 const planItems = [
