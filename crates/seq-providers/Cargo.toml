@@ -30,7 +30,7 @@ path = "tests/friend_env.rs"
 agent-client-protocol = { version = "3.4", features = ["unstable_session_fork"] }
 async-trait = "0.1.92"
 futures = "0.3.34"
-sequence-core = { version = "0.4.0", path = "../core" }
+sequence-core = { version = "0.4.1", path = "../core" }
 process-wrap = { version = "10", features = ["tokio1"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -46,7 +46,7 @@ seq-providers = { path = ".", features = ["test-support"] }
 # A paused clock (`start_paused`) for the pause tests in failover.rs.
 tokio = { workspace = true, features = ["test-util"] }
 jiff.workspace = true
-seq-usage = { version = "0.4.0", path = "../seq-usage" }
+seq-usage = { version = "0.4.1", path = "../seq-usage" }
 proptest = "1"
 tempfile = "3"
 

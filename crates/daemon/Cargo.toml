@@ -17,12 +17,12 @@ path = "src/main.rs"
 async-trait = "0.1.92"
 futures = "0.3.34"
 jiff.workspace = true
-seq-accounts = { version = "0.4.0", path = "../seq-accounts" }
-seq-clis = { version = "0.4.0", path = "../seq-clis" }
-seq-mcp = { version = "0.4.0", path = "../seq-mcp" }
-seq-providers = { version = "0.4.0", path = "../seq-providers" }
-seq-usage = { version = "0.4.0", path = "../seq-usage" }
-seq-vault = { version = "0.4.0", path = "../seq-vault" }
+seq-accounts = { version = "0.4.1", path = "../seq-accounts" }
+seq-clis = { version = "0.4.1", path = "../seq-clis" }
+seq-mcp = { version = "0.4.1", path = "../seq-mcp" }
+seq-providers = { version = "0.4.1", path = "../seq-providers" }
+seq-usage = { version = "0.4.1", path = "../seq-usage" }
+seq-vault = { version = "0.4.1", path = "../seq-vault" }
 sequence-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
