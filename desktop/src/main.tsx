@@ -2055,6 +2055,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       key={child.id}
       messages={sideData.data?.messages || []}
       liveId={child.id}
+      thread={child.id}
       position={sideData.position}
       working={child.running && !sideQuestions.length}
       artifacts={sideData.data?.artifacts || []}
@@ -2516,8 +2517,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
           {!!children.length && (
             <Suspense fallback={null}>
               <SideThreads agents={children} pending={home.pending} open={p => { selectWorker(undefined); open(p); }} />
-              <button className="tb" title="Swarm" aria-pressed={inspecting}
-                onClick={inspecting ? () => selectWorker(undefined) : openSwarm}><GitBranch />Swarm</button>
+              {current && <button className="tb" title="Swarm" aria-pressed={inspecting}
+                onClick={inspecting ? () => selectWorker(undefined) : openSwarm}><GitBranch />Swarm</button>}
             </Suspense>
           )}
           {!detail.data?.imported && coding && !guest && scope.project && (
@@ -2561,13 +2562,13 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               className="tb"
               title="Overview"
               data-overview
-              aria-pressed={!panel && (roomy ? overview : !!drawer)}
+              aria-pressed={!inspecting && !panel && (roomy ? overview : !!drawer)}
               onMouseEnter={() => !roomy && !panel && peekOverview(true)}
               onMouseLeave={() => !roomy && peekOverview(false)}
               onClick={() => {
                 selectWorker(undefined);
                 if (panel) open(undefined);
-                reveal(!!panel || !(roomy ? overview : drawer === "open"));
+                reveal(inspecting || !!panel || !(roomy ? overview : drawer === "open"));
               }}
             >
               <PanelRight />

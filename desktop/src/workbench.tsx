@@ -1251,7 +1251,6 @@ export function WatchThreads({ thread, side }: { thread: string; side?: string }
   return null;
 }
 
-// The prompt box under a side thread: Enter sends, Shift+Enter breaks the line.
 export function SideControls({ thread, child, questions, report, swarm }: {
   thread: string;
   child: Subagent;
@@ -1281,6 +1280,7 @@ export function SideControls({ thread, child, questions, report, swarm }: {
   </>;
 }
 
+// The prompt box under a side thread: Enter sends, Shift+Enter breaks the line.
 export function SideComposer({ title, running, send }: {
   title: string;
   running: boolean;

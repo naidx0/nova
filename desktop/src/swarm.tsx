@@ -42,11 +42,10 @@ export default function Swarm({ lead, agents, detail, pending, selected, select,
   const waiting = count("Waiting");
   const finished = count("Done") + count("Failed") + count("Stopped");
   // Reserve space for every unsettled or selected worker before filling the remaining slots in creation order.
-  const foldable = ({ child, state }: typeof rows[number]) => child.done && state !== "Needs you" && child.id !== selected;
-  const settled = rows.filter(foldable);
+  const settled = rows.filter(({ child, state }) => child.done && state !== "Needs you" && child.id !== selected);
   const hidden = Math.min(settled.length, Math.max(0, rows.length - 4));
   const folded = new Set(settled.slice(settled.length - hidden));
-  const traces = detail.relays?.filter(r => selected && (r.from_id === selected || r.to_id === selected));
+  const traces = detail.relays?.filter(r => selected && (r.from_id === selected || r.to_id === selected || r.id === "handoff-" + selected));
   const stop = async () => {
     ask(false);
     report("");
@@ -80,42 +79,44 @@ export default function Swarm({ lead, agents, detail, pending, selected, select,
             <b className="block truncate">Lead{lead.agent && " / " + lead.agent}</b>
             <span className="block truncate">{step ? [step.label, step.target].filter(Boolean).join(" ") : running ? "Working" : "Idle"}</span>
           </div>
-          <span className="num">{detail.turn_started_at_ms ? elapsed(detail.turn_started_at_ms, now) : duration(lead.elapsed_secs)}</span>
+          {(detail.turn_started_at_ms || !!lead.elapsed_secs) &&
+            <span className="num">{detail.turn_started_at_ms ? elapsed(detail.turn_started_at_ms, now) : duration(lead.elapsed_secs)}</span>}
         </div>
         {rows.map(row => {
           if (!all && folded.has(row)) return null;
           const { child, session, state } = row;
-          const activity = approvals.get(child.id) || session?.latest || child.model;
+          const activity = session?.latest || approvals.get(child.id) || child.model;
           return <button key={child.id} className="swarmRow" aria-pressed={selected === child.id} onClick={() => select(child.id)}>
             <BotIcon />
             <div className="grow min-w-0">
               <b className="block truncate">{child.title || session?.agent || child.model}</b>
-              <span className="block truncate" title={activity}>{activity}</span>
+              <span className={state === "Running" ? "shimmer truncate max-w-full" : "block truncate"} title={activity}>{activity}</span>
               <MachineBadge name={child.machine_name || session?.machine_name} />
             </div>
             <span className="swarmState">
-              <span className={state.replace(" ", "")}>
+              <span className={state === "Needs you" ? "NeedsYou" : state}>
                 {state === "Needs you" && <AlertCircle />}
                 {state === "Running" && rings++ < 2 && <Ring />}
                 {state}
               </span>
-              <span className="num">{child.started_at_ms ? elapsed(child.started_at_ms, now) : duration(child.elapsed_secs)}</span>
+              {(child.running || !!child.elapsed_secs) &&
+                <span className="num">{child.started_at_ms ? elapsed(child.started_at_ms, now) : duration(child.elapsed_secs)}</span>}
             </span>
           </button>;
         })}
         {!!hidden && <button className="swarmMore" onClick={() => expand(!all)}>{all ? "Show less" : hidden + " more"}</button>}
-        {!!traces?.length && <div className="swarmRelays">
-          <b>Relays</b>
+      </div>
+      {children && <section className="swarmInspector" aria-label="Worker inspector">
+        <button className="swarmBack" onClick={() => select("")}><ArrowLeft />Back to swarm</button>
+        {children}
+        {!!traces?.length && <details className="swarmRelays" open>
+          <summary>Relays</summary>
           {traces.map(r => <div key={r.id}>
             <span>{r.from_name || r.from_id} → {r.to_name || r.to_id} / {r.status}</span>
             <p>{r.message}</p>
             {r.reply && <p>{r.reply.join(" / ")}</p>}
           </div>)}
-        </div>}
-      </div>
-      {children && <section className="swarmInspector" aria-label="Worker inspector">
-        <button className="swarmBack" onClick={() => select("")}><ArrowLeft />Back to swarm</button>
-        {children}
+        </details>}
       </section>}
     </div>
   </section>;

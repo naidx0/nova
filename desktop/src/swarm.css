@@ -84,14 +84,17 @@ button.swarmRow::after {
 .swarmState > span {
   gap: var(--space-6);
 }
-.swarmMore, .swarmRelays {
+.swarmMore {
   margin-left: var(--control-lg);
 }
 .swarmRelays {
-  display: grid;
-  gap: var(--space-12);
-  padding: var(--space-16) var(--space-12);
+  max-height: var(--inline-preview-height);
+  overflow: auto;
+  flex: none;
   overflow-wrap: anywhere;
+}
+.swarmRelays > div {
+  margin-top: var(--space-8);
 }
 .swarmRelays span {
   font-size: var(--f12);
@@ -107,6 +110,10 @@ button.swarmRow::after {
   border-left: var(--hairline) solid var(--line);
   gap: var(--space-8);
   overflow: auto;
+}
+.swarmInspector .approval.ask {
+  box-shadow: none;
+  background: var(--planw);
 }
 .swarmInspector > button {
   align-self: flex-start;
