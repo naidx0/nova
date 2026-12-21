@@ -14093,6 +14093,17 @@ mod tests {
         assert!(resolve(tempfile::tempdir().unwrap().path()).is_err());
         assert!(run_thread(&peers, &store, &run, "codex", &folder).is_err());
         assert_eq!(store.lock().unwrap().threads().unwrap().len(), 1);
+        // Capture the owner's actual watch input separately from the parallel link stream.
+        let watched = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let words = watched.clone();
+        let _watch = live.taps.watch(
+            original,
+            std::sync::Arc::new(move |stamp| {
+                if let AgentEvent::Text { delta, .. } = &stamp.ev {
+                    words.lock().unwrap().push_str(delta);
+                }
+            }),
+        );
         super::super::commands::start_run(live, peers.clone(), run.clone());
         // Wait for this fake CLI turn to commit, then sync the owner's actual messages twice.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
@@ -14154,6 +14165,34 @@ mod tests {
             assert!(
                 rows.iter().any(|m| m.role == "agent" && m.kind == "text"),
                 "{rows:?}"
+            );
+        }
+        // The watch streams the owner's reply. The link's parallel delivery must not
+        // append it to the same window again, even when the receipt beats sync.
+        {
+            let heard = heard.lock().unwrap();
+            assert!(heard.iter().any(|(name, v)| name == "peers://device_run"
+                && v["thread_id"] == copy
+                && v["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["type"] == "text")));
+            let direct: String = heard
+                .iter()
+                .filter(|(name, v)| {
+                    name == "thread://event"
+                        && v["thread_id"] == copy
+                        && v["event"]["type"] == "text"
+                })
+                .filter_map(|(_, v)| v["event"]["delta"].as_str())
+                .collect();
+            let watch = watched.lock().unwrap();
+            assert!(!watch.is_empty());
+            assert_eq!(
+                format!("{watch}{direct}"),
+                *watch,
+                "only the watch supplies reply text"
             );
         }
         // Once the receipt has landed, a follow-up can start. Stop addresses that exact turn.
