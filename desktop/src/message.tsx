@@ -5,6 +5,8 @@ import { inlineData, WIDGET_MAX, reasons, type InlineV1 } from "./inline_ui";
 import {
   Artifact,
   Brain,
+  CheckCircle,
+  ModeGlyph,
   Clock,
   Dots,
   Wave,
@@ -256,8 +258,10 @@ export const Message = memo(function Message({
     </>
   );
 });
-export type StepKind = "read" | "search" | "edit" | "run" | "web" | "tool" | "agent" | "wait" | "think";
+type PlanItem = { text: string; status: "pending" | "active" | "done" };
+export type StepKind = "plan" | "read" | "search" | "edit" | "run" | "web" | "tool" | "agent" | "wait" | "think";
 export type Step = {
+  plan?: PlanItem[];
   kind: StepKind;
   verb: string;
   now: string;
@@ -276,7 +280,7 @@ export type Step = {
 // A step as the transcript hands it over: its stored text, whether the agent reported it failed, and whether it is
 // words the agent said on the way.
 // `kind` is the step event's own kind: a row the agent ran as a step is a step, never prose, whatever its label says.
-export type StepInput = string | { text: string; failed?: boolean; said?: boolean; commandStatus?: string; kind?: string; command?: string; detail?: string };
+export type StepInput = string | { plan?: PlanItem[]; text: string; failed?: boolean; said?: boolean; commandStatus?: string; kind?: string; command?: string; detail?: string };
 // Drivers write a step as "Label  target  detail" with a past-tense label; the
 // first word names the glyph and the present tense the live line says.
 const verbs: Record<string, [StepKind, string]> = {
@@ -331,6 +335,7 @@ const verbs: Record<string, [StepKind, string]> = {
 // Steps that hand work to another thread or subagent, in the words the drivers write them (crates/core/src/event.rs).
 const handoff = /^(Delegated\b|Started a (thread|subagent)\b|Opened a sub-thread\b|Messaged a thread\b)/;
 export const glyphs: Record<StepKind, React.ComponentType> = {
+  plan: () => <ModeGlyph kind="plan" />,
   read: FileCode2,
   search: Search,
   edit: SquarePen,
@@ -374,6 +379,7 @@ const directive = /^[ \t]*::[a-z][\w-]*\{[^}\n]*\}[ \t]*(?:\r?\n|$)/gm;
 export const withoutDirectives = (text: string) => text.replace(directive, "");
 const toStep = (row: StepInput): Step => {
   if (typeof row === "string") return parseStep(row);
+  if (row.plan) return { kind: "plan", verb: row.text, now: row.text, what: "", more: "", text: row.text, plan: row.plan };
   if (row.said)
     return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: withoutDirectives(row.text), said: true };
   const step = asStep(row.text, row.kind);
@@ -391,9 +397,14 @@ const eventKind = (row: Data): string | undefined => {
 const rowStep = (row: Data) => asStep(storedText(row), eventKind(row));
 // A failed tool call, an error, or a call the person declined: the row a transcript must never fold away.
 const failedRow = (row: Data) => row.kind === "error" || parsedBody(row)?.status === "failed";
-const work = (m: Data) => m.role !== "user" && ["step", "thinking", "error"].includes(m.kind);
+const work = (m: Data) => m.role !== "user" && ["step", "plan", "thinking", "error"].includes(m.kind);
 // Two spaces separate display fields but can also indent a command. Keep its original boundaries.
 function stepInput(row: Data, text: string) {
+  if (row.kind === "plan") {
+    const items = parsedBody(row)?.items;
+    const plan = Array.isArray(items) ? items.filter(i => typeof i?.text === "string" && i.text.trim()) : [];
+    return { text: plan.length ? "Updated the plan" : "", plan };
+  }
   const kind = eventKind(row);
   const base = { text, failed: failedRow(row), kind };
   const event = kind === "term" && parsedBody(row);
@@ -415,7 +426,7 @@ export function group(steps: Step[]) {
     const p = out.at(-1);
     if (p && s.kind === "think" && p.kind === "think" && !s.failed && !p.failed && !s.said && !p.said)
       p.text += "\n\n" + s.text;
-    else if (p && s.kind !== "think" && p.kind === s.kind && p.verb === s.verb && p.what === s.what &&
+    else if (p && !s.plan && s.kind !== "think" && p.kind === s.kind && p.verb === s.verb && p.what === s.what &&
         p.commandStatus !== "running" && s.commandStatus !== "running") {
       p.n = (p.n ?? 1) + 1;
       p.more = s.more || p.more;
@@ -525,6 +536,25 @@ function Picture({ src }: { src: string }) {
 function Row({ step, clock, root }: { step: Step; clock?: number; root?: string }) {
   const host = useContext(Host);
   const now = clock !== undefined;
+  if (step.plan) return (
+    <div className="agentPlan">
+      <div className="step">
+        <ModeGlyph kind="plan" />{step.verb}
+        <span className="tally">{step.plan.filter(i => i.status === "done").length} of {step.plan.length} done</span>
+      </div>
+      <ul>{step.plan.map(({ text, status }, i) => (
+        <li key={i} data-status={status}>
+          {status === "done" ? <CheckCircle role="img" aria-hidden={false} aria-label="Done" /> : (
+            <svg viewBox="0 0 16 16" role="img" aria-label={status === "active" ? "Active" : "Pending"}>
+              <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" />
+              {status === "active" && <path d="M8 2a6 6 0 0 1 0 12Z" fill="currentColor" />}
+            </svg>
+          )}
+          {text}
+        </li>
+      ))}</ul>
+    </div>
+  );
   if (step.said) return <div className="said"><Message user={false} text={step.text} /></div>;
   if (step.kind === "think" && !now && !step.failed) return <Thought text={step.text} />;
   const Glyph = !now ? glyphs[step.kind]
@@ -700,7 +730,7 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
     </div>
   );
   if (active) {
-    const current = parsed.at(-1)?.commandStatus === "done" ? undefined : steps.at(-1);
+    const current = parsed.at(-1)?.plan || parsed.at(-1)?.commandStatus === "done" ? undefined : steps.at(-1);
     const done = writing || !current ? steps : steps.slice(0, -1);
     const thought = current?.kind === "think" && current.text;
     return (
@@ -1269,7 +1299,8 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     if (i === starts[run]) return sort(run++);
     if (!work(m)) return;
     const text = storedText(m);
-    if (text) note(stepInput(m, text));
+    const step = stepInput(m, text);
+    if (step.text) note(step);
   });
   flow.push(...final);
   while (run < words.length) sort(run++);
@@ -1283,17 +1314,17 @@ export function mergeSteps(rows: Data[]) {
   const merged: Data[] = [];
   for (const row of rows) {
     if (row.role === "user") calls.clear();
-    if (row.kind === "step") {
-      const id = callId(row);
-      if (id) {
-        const key = JSON.stringify([row.run_id, id]);
-        const prior = calls.get(key);
-        if (prior !== undefined) {
-          merged[prior] = row;
-          continue;
-        }
-        calls.set(key, merged.length);
+    const plan = row.kind === "plan";
+    const id = row.kind === "step" && callId(row);
+    if (plan || id) {
+      const key = JSON.stringify([row.run_id, plan ? null : id]);
+      const prior = calls.get(key);
+      if (prior !== undefined) {
+        // A plan replaces the whole list at its first position, even across intervening tools.
+        merged[prior] = plan ? { ...merged[prior], body: row.body } : row;
+        continue;
       }
+      calls.set(key, merged.length);
     }
     merged.push(row);
   }

@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { queries, useQuery } from "../src/api";
+import { QueryStore } from "../src/queries";
 import { Host, notice } from "../src/message_base";
 import { Approval, Transcript } from "../src/thread";
 import { Station } from "../src/pages";
@@ -1619,4 +1620,60 @@ test("done between frames finishes the paragraph without replacing selected word
   expect(host.textContent).toBe(line);
   expect(window.getSelection().toString()).toBe("Hello");
   expect(host.querySelector("p").firstChild).toBe(node);
+});
+
+const planItems = [
+  { text: "Read the navigation", status: "done" },
+  { text: "Build the menu", status: "active" },
+  { text: "Run the tests", status: "pending" },
+];
+const planRow = (id, items) => ({
+  id, created_at: id, role: "agent", kind: "plan", body: JSON.stringify({ type: "plan", items }),
+});
+const planPrompt = { id: 1, created_at: 1, role: "user", kind: "text", body: "Add a menu" };
+const drawPlan = (messages, working) => act(async () => root.render(
+  <Transcript thread="7" messages={messages} working={working} live="" artifacts={[]} open={vi.fn()} />));
+
+test("a live agent plan refreshes detail and stays at its first step through whole-list updates", async () => {
+  let messages = [planPrompt];
+  const store = new QueryStore(async () => ({ messages }));
+  const detail = store.query("detail", { thread: "7" });
+  onTestFinished(detail.subscribe(() => {}));
+  const draw = async () => {
+    await vi.waitFor(() => expect(detail.getSnapshot()?.data.messages).toEqual(messages));
+    await drawPlan(detail.getSnapshot().data.messages, true);
+  };
+  await draw();
+  expect(host.textContent).not.toContain("Updated the plan");
+  const update = async row => {
+    messages = [...messages, row];
+    store.dispatch("thread://event", { thread_id: 7, event: JSON.parse(row.body) });
+    await draw();
+  };
+  await update(planRow(2, planItems));
+  const plan = host.querySelector(".steps .agentPlan");
+  expect(plan?.textContent).toContain("Updated the plan");
+  expect(plan.textContent).toContain("1 of 3 done");
+  expect(plan.querySelector('[aria-label="Done"] path')).toBeTruthy();
+  expect(plan.querySelector('[aria-label="Active"] circle + path')).toBeTruthy();
+  expect(plan.querySelector('[aria-label="Pending"] circle:only-child')).toBeTruthy();
+  await update({ id: 3, role: "agent", kind: "step", created_at: 3,
+    body: JSON.stringify({ type: "step", label: "Read", target: "menu.ts" }) });
+  await update(planRow(4, [{ text: "Verify the menu", status: "active" }]));
+  expect(host.querySelectorAll(".agentPlan")).toHaveLength(1);
+  expect(host.querySelector(".agentPlan")).toBe(plan);
+  expect(plan.textContent).toContain("0 of 1 done");
+  expect(plan.textContent).toContain("Verify the menu");
+  expect(plan.textContent).not.toContain("Build the menu");
+  expect(host.textContent.indexOf("menu.ts")).toBeGreaterThan(host.textContent.indexOf("Verify the menu"));
+  await update(planRow(5, []));
+  expect(host.querySelector(".agentPlan")).toBeNull();
+});
+
+test("reopening a finished run shows the latest stored agent plan under Steps", async () => {
+  await drawPlan([planPrompt, planRow(2, planItems.slice(0, 1)), planRow(3, planItems)], false);
+  await act(async () => host.querySelector(".steps .head").click());
+  expect(host.querySelectorAll(".agentPlan")).toHaveLength(1);
+  expect(host.textContent).toContain("1 of 3 done");
+  expect([...host.querySelectorAll(".agentPlan li")].map(item => item.textContent)).toEqual(planItems.map(i => i.text));
 });

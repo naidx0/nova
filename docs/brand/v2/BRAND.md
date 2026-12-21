@@ -706,11 +706,11 @@ Designs approved from prototypes, not yet in the app. Each was rated, refined ag
 tokens and surfaces. Build it to these rules; when it ships, give its parts blueprint rows above and take its entry out
 of this section. The brand book's To build chapter shows each one.
 
-### Agent plan in a run (a pitch for the streaming work)
+### Agent plan in a run
 
 - The engine already carries an agent's plan as one whole-list `plan` event (`docs/CORE-API.md`): Claude Code's
   `TodoWrite`, or its `TaskCreate` and `TaskUpdate` calls folded into one list; Codex's `turn/plan/updated`; an ACP
-  agent's `plan`. It is stored with the thread like a step. The desktop does not draw it yet.
+  agent's `plan`. It is stored with the thread like a step.
 - Draw it only when the agent writes one, as one "Updated the plan" row among the steps with "3 of 5 done" at its
   right and the agent's list under it, updated in place. Nova never makes a plan of its own.
 - A done item is a check in `--t3`, the one in hand `--t1` with a half circle, the rest open circles. It holds still.
