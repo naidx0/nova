@@ -360,9 +360,14 @@ export const pickScope = (thread?: string, newThread?: boolean) =>
 export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: ProjectFileList | null, own: ProjectFileList | null = null) =>
   child.parent_folder ? files : own;
 // A listing helps match short names, but the thread can read an explicit path while it loads or on another computer.
-export function threadFiles(list: string[] | undefined, root: string | undefined, scoped: boolean, open: (p: Panel) => void): ProjectFileList | null {
-  return list || scoped ? { list: list ?? [], root, open: (name, line) => open({ tool: "Files", name, line,
-    ...(!line && /\.html?$/i.test(name) ? { page: true } : {}) }) } : null;
+export function threadFiles(list: string[] | undefined, root: string | undefined, scoped: boolean, show: (p: Panel) => void): ProjectFileList | null {
+  if (!list && !scoped) return null;
+  // A link to a line always opens source. A link to the whole HTML page opens the sandboxed browser.
+  const open = (p: Panel & { name: string }) => show(!p.line && /\.html?$/i.test(p.name) ? { ...p, page: true } : p);
+  return {
+    list: list ?? [], root,
+    open: (name: string, line?: number) => open({ tool: "Files", name, line }),
+  };
 }
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
@@ -1207,7 +1212,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   );
   const childHost = sideData.data?.host;
   const childList = useQuery<string[]>(child && !child.parent_folder && !guest && sideData.data && !childHost ? "files" : "", { thread: child?.id });
-  const childFiles = child && !guest && sideData.data ? threadFiles(childList.data, undefined, true,
+  const childRoot = child && rootOf(home.workbench.threads.find(t => t.id === child.id));
+  const childFiles = child && !guest && sideData.data ? threadFiles(childList.data, childRoot, true,
     p => open({ ...p, thread: child.id, fileHost: childHost })) : null;
   const messages: Data[] = detail.data?.messages || [];
   const edits = useQuery<{ id: number; files: Change[] }[]>(
@@ -2168,7 +2174,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
             <Workbench
               {...{
                 panel,
-                scope,
+                scope: pilot ? { thread, project: pilotFolder } : scope,
                 teachProject: project,
                 working: running,
                 open,

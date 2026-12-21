@@ -680,7 +680,7 @@ function LinkedPage({ thread, path, hidden, children }: React.PropsWithChildren<
 export function Files({ scope, prefs, rev, name, line, request, changes, select, hidden }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   // The panel that named `name`: each click opens a new one, so the same file named again is shown again.
-  request?: object;
+  request?: Panel;
   changes: Change[]; select: (path?: string) => void;
   // The tab is out of sight: a PDF's view, drawn over the window, steps aside.
   hidden: boolean;
@@ -788,7 +788,7 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
         </div>
         {selected && (
           <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
-            {request && "page" in request && request.page && scope.thread && !scope.session && selected === name ? (
+            {request?.page && scope.thread && !scope.session && selected === name ? (
               <LinkedPage key={JSON.stringify([scope.thread, selected])} thread={scope.thread} path={selected} hidden={hidden}>
                 {edit(selected, head(selected))}
               </LinkedPage>
