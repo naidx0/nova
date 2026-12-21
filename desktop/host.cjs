@@ -14,7 +14,8 @@ function dataDir(env) {
 }
 
 // The profile file has no credential. The host supplies it only through an OS user-restricted channel.
-async function attach(env) {
+async function attach(env, cancellation) {
+  cancellation?.throwIfAborted();
   const data = dataDir(env);
   const { port, pid, host_generation, profile } = JSON.parse(await readFile(join(data, "host.json"), "utf8"));
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isInteger(pid) || pid < 1 ||
@@ -22,7 +23,9 @@ async function attach(env) {
       profile !== (env.SEQUENCE_DEBUG_PROFILE ? resolve(env.SEQUENCE_DEBUG_PROFILE) : null))
     throw Error("Invalid host descriptor");
   const path = process.platform === "win32" ? "\\\\.\\pipe\\nova-" + host_generation : join(data, "host.sock");
-  const signal = AbortSignal.timeout(2500);
+  const timeout = AbortSignal.timeout(2500);
+  const signal = cancellation ? AbortSignal.any([cancellation, timeout]) : timeout;
+  signal.throwIfAborted();
   const pipe = createConnection(path).setEncoding("utf8");
   let socket;
   try {
@@ -52,27 +55,38 @@ async function attach(env) {
   }
 }
 
-async function attachOrSpawn(binary, env) {
+async function attachOrSpawn(binary, env, cancellation) {
   try {
-    return await attach(env);
+    return await attach(env, cancellation);
   } catch {
-    // Only the store lock winner can replace a stale descriptor. Never kill a PID read from disk.
-    const host = spawn(binary, ["--persist"], { env, windowsHide: true, detached: true, stdio: "ignore" });
-    let failed;
-    host.on("error", err => { failed = err; });
-    host.unref();
-    const until = Date.now() + 15000;
-    do {
-      await delay(100);
-      if (failed) throw failed;
+    cancellation?.throwIfAborted();
+  }
+  // Only the store lock winner can replace a stale descriptor. Never kill a PID read from disk.
+  const host = spawn(binary, ["--persist"], { env, windowsHide: true, detached: true, stdio: "ignore" });
+  const exited = new AbortController();
+  const signal = cancellation ? AbortSignal.any([cancellation, exited.signal]) : exited.signal;
+  const onExit = (code, reason) => exited.abort(Error("Persistent host exited with " + (reason ?? code)));
+  host.once("error", err => exited.abort(err));
+  host.once("exit", onExit);
+  host.unref();
+  // Keychain approval can hold up publication indefinitely. Bound each handshake, not the live child's startup.
+  try {
+    while (true) {
+      await delay(100, undefined, { signal });
+      if (host.exitCode !== null || host.signalCode !== null) onExit(host.exitCode, host.signalCode);
       try {
-        return await attach(env);
-      } catch (err) {
-        if (Date.now() >= until) throw err;
+        return await attach(env, signal);
+      } catch {
+        signal.throwIfAborted();
       }
-    } while (true);
+    }
+  } catch (err) {
+    throw signal.reason ?? err;
+  } finally {
+    host.off("exit", onExit);
   }
 }
+
 async function control(socket, method, signal) {
   socket.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method, params: {} }));
   for await (const [bytes] of on(socket, "message", { signal })) {

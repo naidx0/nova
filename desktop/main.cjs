@@ -97,6 +97,7 @@ let paneThread = null;
 // The PDF the preview view may show (previewDocument): its private file's URL, and the folder that holds it.
 let documentUrl, documentFolder, documentRequest;
 const pending = new Map();
+const discovery = new AbortController();
 function stop(quit) {
   if (closing) return;
   // Explicit Quit arrives before the window closes. An ordinary close already detached.
@@ -114,6 +115,7 @@ function stop(quit) {
     return;
   }
   closing = true;
+  discovery.abort();
   google?.cancel();
   for (const call of pending.values())
     call.reject(new Error("Engine disconnected"));
@@ -149,7 +151,7 @@ async function engine() {
     process.platform === "win32" ? "seq-bridge.exe" : "seq-bridge",
   );
   if (persistent) {
-    socket = await host.attachOrSpawn(binary, engineEnv());
+    socket = await host.attachOrSpawn(binary, engineEnv(), discovery.signal);
     if (closing) return socket.terminate();
   } else {
     await ephemeralEngine(binary);
