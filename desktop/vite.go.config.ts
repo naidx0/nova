@@ -1,5 +1,5 @@
 // The phone page (go/): the app's own components over the encrypted link to a computer. Built apart from the desktop
-// window, into dist-go/. `node scripts/remote-web.mjs` makes go/wasm first.
+// window, into target/phone-page. `node scripts/remote-web.mjs` makes go/dist first.
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -19,6 +19,6 @@ const csp = (): Plugin => ({
 export default defineConfig({
   root: fileURLToPath(new URL("./go", import.meta.url)),
   base: "./",
-  build: { outDir: "../dist-go", emptyOutDir: true, target: "es2022" },
+  build: { outDir: "../../target/phone-page", emptyOutDir: true, target: "es2022" },
   plugins: [react(), tailwind(), csp()],
 });

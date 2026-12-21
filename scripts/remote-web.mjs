@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Builds the phone page: crates/seq-remote as WebAssembly with its JavaScript, into desktop/go/wasm (never committed),
-// then desktop/dist-go. Needs the wasm32-unknown-unknown target, a clang that can aim at it (ring has C in it) and the
+// Builds the phone page: crates/seq-remote as WebAssembly with its JavaScript, into desktop/go/dist (never committed),
+// then target/phone-page. Needs the wasm32-unknown-unknown target, a clang that can aim at it (ring has C in it) and the
 // wasm-bindgen CLI of the version in Cargo.lock.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -29,6 +29,6 @@ if (!found.stdout?.includes(version)) {
 }
 run("cargo", ["build", "--locked", "--release", "-p", "seq-remote", "--target", "wasm32-unknown-unknown"]);
 const out = process.env.CARGO_TARGET_DIR ? process.env.CARGO_TARGET_DIR.replace(/\/?$/, "/") : root + "target/";
-run(bindgen, ["--target", "web", "--out-dir", root + "desktop/go/wasm", out + "wasm32-unknown-unknown/release/seq_remote.wasm"]);
+run(bindgen, ["--target", "web", "--out-dir", root + "desktop/go/dist", out + "wasm32-unknown-unknown/release/seq_remote.wasm"]);
 if (!process.argv.includes("--wasm-only"))
   run(process.execPath, [root + "desktop/node_modules/vite/bin/vite.js", "build", "--config", "vite.go.config.ts"], root + "desktop");

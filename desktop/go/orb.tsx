@@ -54,5 +54,5 @@ export function Orb({ linked = false }: { linked?: boolean }) {
     draw(0);
     return () => cancelAnimationFrame(frame);
   }, []);
-  return <canvas ref={canvas} className="orb" style={{ width: W * CELL, height: H * CELL }} aria-hidden />;
+  return <canvas ref={canvas} className="orb" style={{ width: W * CELL }} aria-hidden />;
 }

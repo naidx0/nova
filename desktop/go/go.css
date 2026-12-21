@@ -529,6 +529,7 @@ iframe.made {
   padding-inline: 18px;
 }
 .orb {
+  aspect-ratio: 96 / 56;
   max-width: 100%;
   color: var(--t1);
   image-rendering: pixelated;

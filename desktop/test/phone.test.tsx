@@ -18,7 +18,7 @@ const NOW = Date.UTC(2026, 11, 21);
 const draw = (status?: Partial<PhoneStatus>) => renderToStaticMarkup(<PhoneView now={NOW} busy={false} copied={false}
   connect={noop} copy={noop} turn={noop} forget={noop}
   status={status && { on: true, listening: true, error: null, devices: [], code: null, ...status }} />);
-const link = "https://naidx0.github.io/nova/#" + "a".repeat(64) + "." + "b".repeat(32) + ".use1-1.relay.n0.iroh.link";
+const link = "https://studio.example.github.io/a/#" + "a".repeat(64) + "." + "b".repeat(32) + ".use1-1.relay.n0.iroh.link";
 
 test("the longest link a computer makes fits a code a camera can read", () => {
   assert.ok(encode(link).version <= 10);

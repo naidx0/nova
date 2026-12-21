@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { endsIn, QrTile } from "./add_device";
 import { reason, rpc, subscribe, type PhoneStatus } from "./api";
+import { useNow } from "./message";
 import { Row, Toggle } from "./pages";
 
 // Settings > Phone: one code, scanned once. The phone's browser then opens this computer's threads over a link that is
@@ -54,7 +55,7 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
           ))}
         </section>
       </>}
-      <p className="muted">This computer runs everything. A public relay passes the encrypted traffic and cannot read it.</p>
+      <p className="muted mt-3!">This computer runs everything. A public relay passes the encrypted traffic and cannot read it.</p>
     </>
   );
 }
@@ -64,11 +65,10 @@ export default function PhoneSettings() {
   const [busy, hold] = useState(false);
   const [error, fail] = useState("");
   const [copied, mark] = useState(false);
-  const [now, tick] = useState(Date.now);
   const ask = (call: Promise<PhoneStatus>) => {
     hold(true);
     fail("");
-    call.then(set, (e) => fail(reason(e))).finally(() => { tick(Date.now()); hold(false); });
+    call.then(set, (e) => fail(reason(e))).finally(() => hold(false));
   };
   useEffect(() => {
     const read = () => rpc("phone.status").then(set, (e) => fail(reason(e)));
@@ -78,12 +78,9 @@ export default function PhoneSettings() {
     return () => { off(); void rpc("phone.code_close").catch(() => {}); };
   }, []);
   const until = status?.code?.until_ms;
-  useEffect(() => {
-    mark(false);
-    if (!until) return;
-    const t = setInterval(() => tick(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [until]);
+  // The clock starts with the code, so its first reading may be older than the code.
+  const now = Math.max(useNow(!!until), Date.now());
+  useEffect(() => mark(false), [until]);
   return <PhoneView status={status} now={now} busy={busy} error={error} copied={copied}
     connect={() => ask(rpc("phone.code"))}
     copy={(link) => void navigator.clipboard.writeText(link).then(() => mark(true))}

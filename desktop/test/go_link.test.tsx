@@ -101,7 +101,7 @@ test("the same large read runs at most once a second; other reads and other thre
 });
 
 test("a code is read out of a link, and a device names itself", () => {
-  assert.equal(codeIn(" https://naidx0.github.io/nova/#ab.cd.relay.example \n"), "ab.cd.relay.example");
+  assert.equal(codeIn(" https://phone.example/go/#ab.cd.relay.example \n"), "ab.cd.relay.example");
   assert.equal(codeIn("ab.cd.relay.example"), "ab.cd.relay.example");
   assert.equal(deviceName("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)", 5), "iPhone");
   assert.equal(deviceName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 5), "iPad");

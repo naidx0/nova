@@ -26,11 +26,10 @@ crates/seq-id         the optional account registry (coordination, never data); 
 crates/seq-idd        `seq-idd`: the account registry served over HTTP on loopback
 crates/seq-peer       peer group chats: signed envelopes, sessions, files, end-to-end sealing, transports
 crates/seq-relay      `seq-relay`: a small self-hostable relay for peer chats (stores nothing)
-crates/seq-remote     phone and browser access: pairing, the encrypted link and its WebAssembly client
+crates/seq-remote   the phone page's encrypted link; desktop/go
 crates/seq-vault      this machine's own secrets in the OS credential store; never a file, no network
 crates/seq-guards     source scans that enforce the rules below
 crates/seq-bridge     authenticated desktop WebSocket and Rust engine startup
-desktop/go/           the phone page over that link (built by scripts/remote-web.mjs into desktop/dist-go)
 desktop/              Electron host and sandboxed React client; desktop/src/theme.css holds every UI token
 docs/brand/v2/        the app's brand book (BRAND.md) and its tokens (tokens.json, equal to theme.css)
 tests/fixtures        fake-agent, fake-bins/ (fake-claude, fake-codex, fake-acp), usage and http fixtures

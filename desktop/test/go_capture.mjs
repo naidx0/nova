@@ -29,7 +29,7 @@ env.PATH += delimiter + dirname(git);
 env.GIT_CONFIG_NOSYSTEM = "1";
 env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : "/dev/null";
 const project = join(world, "Studio");
-const g = (...a) => execFileSync(git, ["-C", project, "-c", "user.name=Nova", "-c", "user.email=nova@example.invalid", ...a]);
+const g = (...a) => execFileSync(git, ["-C", project, "-c", "user.name=Studio", "-c", "user.email=studio@example.invalid", ...a]);
 writeFileSync(join(project, "header.css"), ".header { height: 64px; }\n");
 g("init", "-q", "-b", "main");
 g("add", "header.css");
@@ -55,7 +55,7 @@ const server = createServer((req, res) => {
   const path = new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html");
   try {
     res.setHeader("content-type", type[extname(path)] ?? "application/octet-stream");
-    res.end(readFileSync(join(root, "desktop/dist-go", path)));
+    res.end(readFileSync(join(root, "target/phone-page", path)));
   } catch {
     res.writeHead(404).end();
   }

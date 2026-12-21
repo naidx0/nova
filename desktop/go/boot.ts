@@ -1,6 +1,6 @@
 // The phone page starts here. It gives the app's own code the `window.nova` it calls, over the link to one computer
 // (link.ts), then draws the app. A scanned code is read from the address and taken out of it at once.
-import init, { device_key, read_code, Remote } from "./wasm/seq_remote.js";
+import init, { device_key, read_code, Remote } from "./dist/seq_remote.js";
 import { Link, type LinkState, type Wire } from "./link";
 import { codeIn, current, deviceKey, deviceName, remember, type Computer } from "./store";
 
