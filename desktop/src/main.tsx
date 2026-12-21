@@ -906,6 +906,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   const moving = machines.filter((m) => (m.this || m.online) && m.running?.[0]?.status === "Working")
     .slice(0, 3).map((m) => m.key);
   const current = home.workbench.threads.find((t) => t.id === thread);
+  const [watchRetry, retryWatch] = useState(0);
   const hostState = detail.data?.host;
   const copied = !!current?.copy && !shared;
   const targets = link.status?.bound ? destinations(link.rows) : [];
@@ -2247,7 +2248,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
         <div className="grow" />
         <Suspense fallback={null}>
           {launch && <UpdateHost thread={thread} page={page} />}
-          {copied && thread && <WatchThreads thread={thread} side={child?.id} />}
+          {copied && thread && <WatchThreads thread={thread} side={child?.id} online={!!chosen?.online} retry={watchRetry} />}
         </Suspense>
         <Quota limits={limits} providers={providers} open={() => go("Usage")} />
         <button
@@ -2652,7 +2653,11 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                 <>
                   <OfflineBanner host={detail.data?.host} name={chosen?.name || (current as Data)?.machine_name}
                     seen={seenWords(link.rows.find((m) => m.key === current?.machine_key)?.seen_at)}
-                    check={() => { void link.refreshStatus(); queries.refresh(["detail"], thread); }}
+                    check={() => {
+                      void link.refreshStatus();
+                      retryWatch(n => n + 1);
+                      queries.refresh(["home", "machines", "detail", "owner_models"], thread);
+                    }}
                     computers={() => go("Machines")} />
                   <Transcript
                     key={thread}

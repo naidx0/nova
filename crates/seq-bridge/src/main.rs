@@ -177,7 +177,10 @@ impl Watches {
                 return Ok(json!(false));
             };
             for id in ids {
-                self.0.entry(id).or_insert_with(|| env.watch_thread(id));
+                self.0
+                    .entry(id)
+                    .and_modify(|hold| hold.check())
+                    .or_insert_with(|| env.watch_thread(id));
             }
         }
         Ok(json!(true))
