@@ -2172,17 +2172,6 @@ article .mdLink[aria-disabled="true"] {
 /* A live glyph fills its whole box where an icon keeps a margin inside its own, so it draws at 14px in the icon's
    15px place, on whole pixels: the same optical size, and the words never move when the step finishes. */
 .steps .step > .spin,
-@container (max-width: 500px) {
-  .sideComposer {
-    display: grid;
-    grid-template-columns: auto 1fr auto auto;
-    row-gap: 0;
-  }
-  .sideComposer textarea { grid-area: 1 / 1 / 2 / -1; width: 100%; padding-inline: 10px; }
-  .sideComposer .add { grid-area: 2 / 1; }
-  .sideComposer .model { grid-area: 2 / 3; max-width: 40cqi; }
-  .sideComposer .send { grid-area: 2 / 4; }
-}
 .working > .spin {
   width: 14px;
   height: 14px;
@@ -2847,6 +2836,17 @@ article .mdLink[aria-disabled="true"] {
   padding: 0;
   border-radius: 50%;
   flex: none;
+}
+@container (max-width: 500px) {
+  .sideComposer {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    row-gap: 0;
+  }
+  .sideComposer textarea { grid-area: 1 / 1 / 2 / -1; width: 100%; padding-inline: 10px; }
+  .sideComposer .add { grid-area: 2 / 1; }
+  .sideComposer .model { grid-area: 2 / 3; max-width: 40cqi; }
+  .sideComposer .send { grid-area: 2 / 4; }
 }
 .working > .spin {
   color: var(--t1);
