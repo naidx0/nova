@@ -1323,12 +1323,17 @@ export function SideComposer({ title, running, send, stop, provider, model, effo
     setBusy(true);
     report("");
     try {
+      const session = queries.submissionSession;
       const paths = files.filter(f => !f.type.startsWith("image/")).map(f => {
         const path = window.nova.filePath(f);
         return "@" + (/\s/.test(path) ? JSON.stringify(path) : path);
       });
       const text = await imagePrompt([say.trim(), ...paths].filter(Boolean).join("\n"),
-        files.filter(f => f.type.startsWith("image/")), window.nova.saveImage);
+        files.filter(f => f.type.startsWith("image/")), bytes => {
+          session.throwIfAborted();
+          return window.nova.saveImage(bytes);
+        });
+      if (session.aborted) return;
       await send(text, running ? undefined : pick);
       type("");
       setFiles([]);
