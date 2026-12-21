@@ -2,7 +2,7 @@
 // (link.ts), then draws the app. A scanned code is read from the address and taken out of it at once.
 import init, { device_key, read_code, Remote } from "./dist/seq_remote.js";
 import { Link, type LinkState, type Wire } from "./link";
-import { codeIn, current, deviceKey, deviceName, remember, type Computer } from "./store";
+import { codeIn, current, deviceKey, deviceName, remember, use, type Computer } from "./store";
 
 const ready = init();
 const scanned = location.hash.length > 1 ? codeIn(location.hash) : "";
@@ -17,6 +17,7 @@ export async function pairing(text: string) {
 
 export type Session = { computer?: Computer; link?: Link; bad?: string };
 export function connect(computer: Computer, secret?: string) {
+  use(computer.host);
   const link = new Link(async () => {
     await ready;
     const wire = await Remote.connect(deviceKey(device_key), computer.host, computer.relay ?? undefined, deviceName(), secret) as Wire;

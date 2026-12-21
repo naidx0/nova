@@ -12,7 +12,7 @@ export type Wire = {
 };
 export type LinkState = { at: "connecting" | "online" | "away" | "refused"; why?: string; name?: string };
 
-const WRITES = new Set(["action", "answer", "restore_thread", "send", "stop", "stopChild", "thread_mark_seen"]);
+const WRITES = new Set(["action", "answer", "send", "stop", "stopChild"]);
 // A relay carries about 120 KB a second, so the two large reads run at most once in this long however often they are due.
 const HEAVY = new Set(["detail", "home"]);
 const GAP = 1000;
@@ -28,6 +28,8 @@ const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 export class Link {
   state: LinkState = { at: "connecting" };
   private wire?: Wire;
+  /** Ends the wait on the open connection, whether or not its own read ever returns. */
+  private over?: () => void;
   private ids = 0;
   private calls = new Map<number, Call>();
   private sending: Promise<void> = Promise.resolve();
@@ -73,13 +75,16 @@ export class Link {
       }
       if (this.ended) return void wire.close().catch(() => {});
       this.tries = 0;
+      // Only what waited through the drop is asked again: a screen that hears "online" asks for itself.
+      const waited = [...this.calls.values()];
+      const over = new Promise<void>((done) => (this.over = done));
       this.wire = wire;
       this.sending = Promise.resolve();
       this.set({ at: "online", name: JSON.parse(wire.welcome).host });
       if (this.open.length) void this.call("watch_threads", { threads: this.open }).catch(() => {});
-      for (const c of [...this.calls.values()]) if (c.method !== "watch_threads") this.put(c);
+      waited.forEach((c) => this.put(c));
       this.tell({ topic: "online" });
-      await this.read(wire);
+      await Promise.race([this.read(wire), over]);
       this.drop(wire);
       await this.rest();
     }
@@ -94,6 +99,7 @@ export class Link {
   private async read(wire: Wire) {
     try {
       for (let text; (text = await wire.next()) !== undefined; ) {
+        if (this.wire !== wire) return;
         const msg = JSON.parse(text);
         if (msg.id == null) {
           if (msg.method === "event") this.tell(msg.params);
@@ -113,6 +119,7 @@ export class Link {
   private drop(wire: Wire) {
     if (this.wire !== wire) return;
     this.wire = undefined;
+    this.over?.();
     void wire.close().catch(() => {});
     for (const [id, c] of this.calls)
       if (WRITES.has(c.method) || c.method === "watch_threads") {
@@ -138,11 +145,11 @@ export class Link {
     if (!wire) return;
     const text = JSON.stringify({ jsonrpc: "2.0", id: c.id, method: c.method, params: c.params });
     this.sending = this.sending
-      .then(() => wire.send(text))
+      .then(() => (this.wire === wire ? wire.send(text) : undefined))
       .catch((e) => {
-        // Too long to send is this call's own fault. Anything else ends the read loop, which settles what is open.
-        if (!said(e).includes("too long") || !this.calls.delete(c.id)) return;
-        c.no(e as Error);
+        // Too long to send is this call's own fault. After any other the stream may hold half a frame, so it is done.
+        if (!said(e).includes("too long")) return this.drop(wire);
+        if (this.calls.delete(c.id)) c.no(e as Error);
       });
   }
 
@@ -176,14 +183,13 @@ export class Link {
     const wire = this.wire;
     const alive = this.call("watch_threads", { threads: this.open }).then(() => true, () => true);
     if (await Promise.race([alive, wait(WAKE).then(() => false)])) return;
-    void wire.close().catch(() => {});
     this.drop(wire);
-    this.wake?.();
   }
 
   end() {
     this.ended = true;
     this.wake?.();
+    this.over?.();
     void this.wire?.close().catch(() => {});
   }
 }

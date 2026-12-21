@@ -17,12 +17,12 @@ if (llvm) {
   env.AR_wasm32_unknown_unknown ??= `${llvm}/llvm-ar${exe}`;
 }
 function run(bin, args, cwd = root) {
-  const r = spawnSync(bin, args, { cwd, env, stdio: "inherit" });
+  const r = spawnSync(bin, args, { cwd, env, stdio: "inherit", windowsHide: true });
   if (r.error) throw new Error(`${bin}: ${r.error.message}`);
   if (r.status) process.exit(r.status);
 }
 const bindgen = process.env.WASM_BINDGEN || "wasm-bindgen";
-const found = spawnSync(bindgen, ["--version"], { encoding: "utf8" });
+const found = spawnSync(bindgen, ["--version"], { encoding: "utf8", windowsHide: true });
 if (!found.stdout?.includes(version)) {
   console.error(`remote-web: needs wasm-bindgen ${version} (cargo install wasm-bindgen-cli --version ${version} --locked), found ${found.stdout?.trim() || "none"}`);
   process.exit(1);

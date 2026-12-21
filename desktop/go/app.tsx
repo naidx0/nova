@@ -6,7 +6,7 @@ import "./go.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { call, effortLabel, modelLabels, queries, reason, rpc, useLive, useQuery, type Data, type DesktopRpc, type Home,
-  type Panel, type Provider, type Subagent, type Thread, type TurnArtifact, type UsageSnapshot } from "../src/api";
+  type Panel, type Provider, type Change, type Subagent, type Thread, type TurnArtifact, type UsageSnapshot } from "../src/api";
 import { Activity, Archive, ArrowLeft, ArrowUp, Check, CheckCircle, ChevronDown, ChevronRight, Computer as ComputerIcon,
   Dots, Ellipsis, Pin, Plus, Ring, Shimmer, Square, Trash, WifiSlash, X } from "../src/icons";
 import { duration, Follow, notice, Toasts } from "../src/message_base";
@@ -15,8 +15,11 @@ import { ago, rowState, type RowState } from "../src/row_state";
 import { Approval, Transcript } from "../src/thread";
 import type { Session } from "./boot";
 import type { Link } from "./link";
+import { Changes, Count, sum } from "./changes";
+import { extended, joined, type Page } from "./history";
 import { Orb } from "./orb";
-import { choose, forget, saved } from "./store";
+import { Sky, type Moon } from "./sky";
+import { choose, forget, saved, slot } from "./store";
 import { PasteCode } from "./welcome";
 
 const Reply = lazy(() => import("../src/markdown"));
@@ -29,14 +32,14 @@ const words: Record<RowState, string> = { NeedsYou: "Needs you", Working: "Worki
 // When this device last opened each thread: a finished one says Done here until it is read here.
 const seenAt = (): Record<string, number> => {
   try {
-    return JSON.parse(localStorage.getItem("nova-go-seen") || "{}") || {};
+    return JSON.parse(localStorage.getItem(slot("seen")) || "{}") || {};
   } catch {
     return {};
   }
 };
 function see(id: string) {
   const all = Object.entries({ ...seenAt(), [id]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 200);
-  localStorage.setItem("nova-go-seen", JSON.stringify(Object.fromEntries(all)));
+  localStorage.setItem(slot("seen"), JSON.stringify(Object.fromEntries(all)));
 }
 const asked = (home: Home | undefined, id: string) => (home?.pending ?? []).filter((q) => String(q.item.thread_id) === id);
 const refreshThread = (id?: string) => queries.refresh(["home", "detail"], id);
@@ -107,6 +110,12 @@ function Threads({ home, error, go, link, computers }: {
     groups[s === "NeedsYou" ? 0 : s === "Working" || s === "Waiting" ? 1 : 2][1].push(t);
   }
   const hidden = all.filter((t) => t.settled).length;
+  // The newest dozen fit the sky with room between them; what waits on the person always does.
+  const key = JSON.stringify([...groups[0][1], ...groups[1][1], ...groups[2][1]].filter((t) => !t.settled).slice(0, 12)
+    .map((t): Moon => ({ id: t.id, title: t.title, state: rowState(t, asked(home, t.id).length > 0, seen[t.id]) })));
+  const moons = useMemo<Moon[]>(() => JSON.parse(key), [key]);
+  const [needs, works] = [groups[0][1].length, groups[1][1].length];
+  const word = !home ? "" : needs ? needs + (needs === 1 ? " needs you" : " need you") : works ? works + " working" : "All quiet";
   return (
     <>
       <header className="goBar">
@@ -120,6 +129,10 @@ function Threads({ home, error, go, link, computers }: {
       <main className="goScroll list">
         {!home && !error && <div className="hush"><Dots /> Reading your threads</div>}
         {error && !home && <p role="alert">{error}</p>}
+        {!!moons.length && <div className="skyBox">
+          <Sky moons={moons} online={state.at === "online"} open={(id) => go({ page: "thread", id })} />
+          <h1 data-needs={needs > 0}>{word}{needs > 0 && works > 0 && <small>{works} working</small>}</h1>
+        </div>}
         {groups.map(([name, rows]) => !!rows.length && (
           <section key={name} data-group={name}>
             <h2>{name}<span>{rows.length}</span></h2>
@@ -166,7 +179,7 @@ function Computers({ close }: { close: () => void }) {
 function Composer({ thread, seat, running, sent }: {
   thread: string; seat?: Data; running: boolean; sent: (text?: string) => void;
 }) {
-  const draft = "nova-go-draft-" + thread;
+  const draft = slot("draft-" + thread);
   const [text, type] = useState(() => sessionStorage.getItem(draft) ?? "");
   const [busy, hold] = useState(false);
   const write = (v: string) => { type(v); sessionStorage.setItem(draft, v); };
@@ -208,14 +221,22 @@ function Composer({ thread, seat, running, sent }: {
   );
 }
 
-type Detail = DesktopRpc["detail"][1];
+type Detail = DesktopRpc["detail"][1] & Page;
 function ThreadView({ id, home, go, back, link }: { id: string; home?: Home; go: Go; back: () => void; link: Link }) {
-  const [limit, more] = useState(PAGE);
-  const read = useQuery<Detail>("detail", { thread: id, limit });
-  // Asking for more history reads again under another key: what is on screen stays until it is in.
-  const kept = useRef<Detail>(undefined);
-  if (read.data) kept.current = read.data;
-  const data = read.data ?? kept.current;
+  const read = useQuery<Detail>("detail", { thread: id, limit: PAGE });
+  const data = read.data;
+  const [older, addOlder] = useState<Page>();
+  const [reading, wait] = useState(false);
+  const shown = useRef<Page>(undefined);
+  const history = useMemo(() => {
+    const kept = older && shown.current ? extended(shown.current, older) : shown.current;
+    return (shown.current = data ? joined(kept, data) : kept);
+  }, [data, older]);
+  const earlier = () => {
+    wait(true);
+    call<Detail>("detail", { thread: id, limit: PAGE * 2, before: history!.messages[0].id }).then(addOlder, fail)
+      .finally(() => wait(false));
+  };
   const stream = useLive(id, (v) => v);
   const [pending, setPending] = useState<{ text: string; after: number }>();
   const [menu, setMenu] = useState(false);
@@ -227,12 +248,16 @@ function ThreadView({ id, home, go, back, link }: { id: string; home?: Home; go:
   useEffect(() => { see(id); return () => see(id); }, [id, row?.last_at_ms]);
   useEffect(() => { if (pending && saidLast > pending.after) setPending(undefined); }, [saidLast]);
   const steps = stream?.finished ? undefined : stream?.steps;
-  const messages = useMemo(() => [...(data?.messages ?? []), ...(steps ?? []),
+  const messages = useMemo(() => [...(history?.messages ?? []), ...(steps ?? []),
     ...(pending ? [{ id: Number.MAX_SAFE_INTEGER, role: "user", body: pending.text, created_at: Date.now() }] : [])],
-    [data?.messages, steps, pending]);
+    [history, steps, pending]);
   const running = row?.status === "Working" || row?.status === "Waiting" || !!pending
     || data?.detail.turn_started_at_ms != null || !!(stream && !stream.finished && (stream.text || stream.steps?.length));
   const agents: Subagent[] = data?.detail.subagents ?? [];
+  const stepped = !!data?.messages.some((m) => m.kind === "step");
+  const turns = useQuery<{ id: number; files: Change[] }[]>(stepped ? "turnChanges" : "", { thread: id });
+  const changed = useQuery<Change[]>(data && !data.host ? "changes" : "", { thread: id });
+  const [add, del] = sum(changed.data ?? []);
   const fail = (e: unknown) => notice.background("fail", reason(e));
   const stopOne = (child: string) => void call("stopChild", { thread: id, id: child }).then(() => refreshThread(id), fail);
   const title = row?.title || agentTitle(home, id) || "Thread";
@@ -242,6 +267,8 @@ function ThreadView({ id, home, go, back, link }: { id: string; home?: Home; go:
         <button className="round" title="Back" onClick={back}><ArrowLeft /></button>
         <span className="goHead"><b className="truncate">{title}</b>
           <small className="truncate">{[row?.workspace, row?.branch].filter(Boolean).join("  ")}</small></span>
+        {!!changed.data?.length && <button className="diffPill" onClick={() => open({ tool: "Changes" })}
+          aria-label={changed.data.length + " files changed"}><Count add={add} del={del} /></button>}
         <button className="round" title="Thread actions" onClick={() => setMenu(true)}><Ellipsis /></button>
       </header>
       <Away link={link} />
@@ -249,12 +276,12 @@ function ThreadView({ id, home, go, back, link }: { id: string; home?: Home; go:
         <div className="goThread">
           {!data && !read.error && <div className="hush"><Dots /> Opening the thread</div>}
           {read.error && !data && <p role="alert">{read.error}</p>}
-          {data && (data.messages.length >= limit) && (
-            <button className="more" onClick={() => more(limit + PAGE * 2)}>Show earlier messages</button>
+          {history?.earlier && (
+            <button className="more" disabled={reading} onClick={earlier}>{reading ? <Dots /> : "Show earlier messages"}</button>
           )}
           {data && <Transcript key={id} thread={id} messages={messages} position={read.position}
             live={stream?.text || ""} breaks={stream?.breaks} phases={stream?.phases} finished={stream?.finished}
-            working={running && !questions.length} artifacts={data.artifacts as unknown as TurnArtifact[]} agents={agents} open={open}
+            working={running && !questions.length} turns={turns.data} artifacts={data.artifacts as unknown as TurnArtifact[]} agents={agents} open={open}
             stopAgents={() => agents.filter((a) => a.running).forEach((a) => stopOne(a.id))} stopAgent={stopOne}
             stopTurn={() => void rpc("stop", { thread: id }).then(() => refreshThread(id), fail)} />}
         </div>
@@ -265,7 +292,7 @@ function ThreadView({ id, home, go, back, link }: { id: string; home?: Home; go:
           sent={(text) => setPending(text ? { text, after: saidLast } : undefined)} />
       </div>
       {menu && <Actions row={row} id={id} agents={agents} go={go} back={back} close={() => setMenu(false)} />}
-      {panel && <Shown panel={panel} close={() => open(undefined)} />}
+      {panel && <Shown panel={panel} thread={id} close={() => open(undefined)} />}
     </>
   );
 }
@@ -304,12 +331,13 @@ function Actions({ row, id, agents, go, back, close }: {
 }
 
 // What a turn made, read on the phone. A page is drawn with no scripts; a file of the project opens on the computer.
-function Shown({ panel, close }: { panel: Panel; close: () => void }) {
+function Shown({ panel, thread, close }: { panel: Panel; thread: string; close: () => void }) {
   return (
     <Sheet title={panel.name || panel.tool} close={close}>
       {panel.html ? <iframe className="made" sandbox="" srcDoc={panel.html} title={panel.name} />
         : panel.markdown ? <article className="made"><Suspense fallback={<Dots />}><Reply text={panel.markdown} /></Suspense></article>
         : panel.source ? <pre className="made">{panel.source}</pre>
+        : panel.tool === "Changes" ? <Changes thread={thread} start={panel.name} />
         : <p className="note">Open this one on the computer.</p>}
     </Sheet>
   );
@@ -317,8 +345,8 @@ function Shown({ panel, close }: { panel: Panel; close: () => void }) {
 
 function NewThread({ home, go, back }: { home?: Home; go: Go; back: () => void }) {
   const models = useQuery<DesktopRpc["models"][1]>("models");
-  const [text, type] = useState(() => sessionStorage.getItem("nova-go-new") ?? "");
-  const [picked, pickProject] = useState(() => localStorage.getItem("nova-go-project") ?? "");
+  const [text, type] = useState(() => sessionStorage.getItem(slot("new")) ?? "");
+  const [picked, pickProject] = useState(() => localStorage.getItem(slot("project")) ?? "");
   const [choice, pickModel] = useState<string>();
   const [effort, pickEffort] = useState<string>();
   const [worktree, isolate] = useState(false);
@@ -342,8 +370,8 @@ function NewThread({ home, go, back }: { home?: Home; go: Go; back: () => void }
     try {
       const id = await rpc("send", { project: project.path, machine: "local", worktree, provider: seat.p.id, model: seat.m.id,
         effort: level, text: text.trim() });
-      sessionStorage.removeItem("nova-go-new");
-      localStorage.setItem("nova-go-project", project.path);
+      sessionStorage.removeItem(slot("new"));
+      localStorage.setItem(slot("project"), project.path);
       queries.refresh(["home"]);
       go({ page: "thread", id: String(id) });
     } catch (e) {
@@ -359,7 +387,7 @@ function NewThread({ home, go, back }: { home?: Home; go: Go; back: () => void }
       </header>
       <main className="goScroll fresh">
         <textarea autoFocus value={text} aria-label="What to do" placeholder="What should we build?"
-          onChange={(e) => { type(e.target.value); sessionStorage.setItem("nova-go-new", e.target.value); }} />
+          onChange={(e) => { type(e.target.value); sessionStorage.setItem(slot("new"), e.target.value); }} />
         <div className="picks">
           <label><small>Project</small>
             <select value={project?.path} onChange={(e) => pickProject(e.target.value)}>
@@ -430,6 +458,12 @@ function App({ link }: { link: Link }) {
     return () => window.removeEventListener("popstate", moved);
   }, []);
   useEffect(() => { if (place.page !== "thread") link.watch([]); }, [place.page]);
+  // On the home screen the icon counts what waits on the person, where the phone allows it.
+  const waiting = new Set(home.data?.pending.map((q) => String(q.item.thread_id))).size;
+  useEffect(() => {
+    document.title = waiting ? "(" + waiting + ") Nova" : "Nova";
+    if ("setAppBadge" in navigator) void navigator.setAppBadge(waiting).catch(() => {});
+  }, [waiting]);
   const go: Go = (to) => {
     // A thread just started takes the place of the form that started it.
     if (place.page === "new" && to.page === "thread") history.replaceState({ ...to, deep: history.state?.deep }, "");

@@ -14,6 +14,13 @@ const read = (): Saved => {
 const write = (s: Saved) => localStorage.setItem("nova-go", JSON.stringify(s));
 
 export const saved = read;
+
+// Thread ids and folders belong to one computer, so what is kept about them does too: a draft never shows, or is sent,
+// on another one. Set once, when the page connects.
+let at = "";
+export const use = (host: string) => void (at = host);
+const slots = (host: string) => "nova-go-" + host.slice(0, 16) + "-";
+export const slot = (name: string) => slots(at) + name;
 export function deviceKey(make: () => string) {
   const s = read();
   if (!s.key) write({ ...s, key: (s.key = make()) });
@@ -31,6 +38,8 @@ export function forget(host: string) {
   const s = read();
   const computers = s.computers.filter((c) => c.host !== host);
   write({ ...s, computers, current: s.current === host ? computers[0]?.host : s.current });
+  for (const box of [localStorage, sessionStorage])
+    for (const key of Object.keys(box)) if (key.startsWith(slots(host))) box.removeItem(key);
 }
 export const current = () => {
   const s = read();

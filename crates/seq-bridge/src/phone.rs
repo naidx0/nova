@@ -10,12 +10,23 @@ use seq_remote::pairing::Pairing;
 use seq_remote::ticket::{hex, SECRET};
 use seq_remote::wire::{read, write, Hello, Welcome, HELLO, TO_HOST, VERSION};
 use seq_remote::Ticket;
-use seq_shell::{e, R};
+use seq_shell::{e, Api, R};
 use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
-use tokio::{sync::mpsc, time::timeout};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, OwnedSemaphorePermit, Semaphore},
+    time::timeout,
+};
 
 /// Where the phone page is served. The code travels in the fragment, which is never sent to it.
 pub const PAGE: &str = "https://naidx0.github.io/nova/";
@@ -24,36 +35,162 @@ const LABEL: &str = "phone-access";
 const MAX_DEVICES: usize = 16;
 pub const MAX_LIVE: usize = 4;
 const HANDSHAKE: Duration = Duration::from_secs(10);
+const RELAY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 10_000 });
 /// A phone on a slow relay gets this long to take a frame before its connection is dropped.
 const TAKE: Duration = Duration::from_secs(30);
 
-/// What a phone may ask for: read threads and usage, drive a thread, answer a question. Never settings, accounts,
-/// credentials, connectors, pairing, terminals or this computer's other files.
-pub const CALLS: &[&str] = &[
-    "access",
-    "action",
-    "answer",
-    "archived_threads",
-    "artifact",
-    "changes",
-    "detail",
-    "home",
-    "machine_models",
-    "machines",
-    "models",
-    "owner_models",
-    "restore_thread",
-    "runs",
-    "search",
-    "send",
-    "stop",
-    "stopChild",
-    "thread",
-    "thread_mark_seen",
-    "turnChanges",
-    "usage",
-    "watch_threads",
+/// The largest reply a phone is sent, and the most bytes that may wait for one slow phone.
+const REPLY: usize = 8 * 1024 * 1024;
+/// The messages of one page of a thread: the bytes they may take, and how many.
+const PAGE_BYTES: usize = 4 * 1024 * 1024;
+const PAGE_ROWS: i64 = 200;
+pub const ELSEWHERE: &str = "Do this on the computer.";
+
+/// What a phone may ask for, each with the arguments it may give: read threads and usage, drive a thread, answer a
+/// question. Never settings, accounts, credentials, connectors, pairing, terminals or this computer's other files. An
+/// argument that is not listed refuses the call. A call that takes `thread` must name one, so it never falls back to a
+/// folder; only a new thread says where it starts.
+pub const CALLS: &[(&str, &[&str])] = &[
+    ("action", &["thread", "action"]),
+    ("answer", &["thread", "id", "decision", "reason", "answers"]),
+    ("artifact", &["thread", "id"]),
+    ("changes", &["thread"]),
+    ("detail", &["thread", "limit", "before"]),
+    ("home", &[]),
+    ("models", &[]),
+    ("patch", &["thread", "name"]),
+    (
+        "send",
+        &[
+            "thread_id",
+            "project",
+            "machine",
+            "worktree",
+            "provider",
+            "model",
+            "effort",
+            "text",
+        ],
+    ),
+    ("stop", &["thread"]),
+    ("stopChild", &["thread", "id"]),
+    ("turnChanges", &["thread"]),
+    ("usage", &[]),
+    ("watch_threads", &["threads"]),
 ];
+
+/// Whether a phone may make this call with these arguments.
+pub fn may(method: &str, p: &Value) -> bool {
+    let Some((_, args)) = CALLS.iter().find(|(m, _)| *m == method) else {
+        return false;
+    };
+    let known = match p {
+        Value::Null => true,
+        Value::Object(o) => o
+            .iter()
+            .all(|(k, v)| v.is_null() || args.contains(&k.as_str())),
+        _ => false,
+    };
+    let id = |v: &Value| {
+        v.as_str()
+            .and_then(|t| t.parse().ok())
+            .is_some_and(|n: i64| n > 0)
+    };
+    known
+        && (!args.contains(&"thread") || id(&p["thread"]))
+        && (method != "send"
+            || if p["thread_id"].is_null() {
+                // Which folders: `registered`, once the store can be read.
+                p["project"].is_string() && (p["machine"].is_null() || p["machine"] == "local")
+            } else {
+                // A thread keeps its folder, its computer and what it may do.
+                id(&p["thread_id"])
+                    && p["project"].is_null()
+                    && p["machine"].is_null()
+                    && p["worktree"] != true
+            })
+}
+
+/// A phone's right to act, taken back the moment the person removes it or turns phone access off. A call that waits for
+/// a thread asks again before it runs.
+#[derive(Clone, Default)]
+pub struct Session(Arc<AtomicBool>);
+
+impl Session {
+    pub fn ended(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn end(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Run a call the phone may make, and keep from its reply what a phone has no use for.
+    pub fn run(
+        &self,
+        api: &Api,
+        method: &str,
+        mut p: Value,
+        call: impl FnOnce(Value) -> R<Value>,
+    ) -> R<Value> {
+        if method == "send" && p["thread_id"].is_null() {
+            let path = p["project"].as_str().unwrap_or_default();
+            if !api.projects_list()?.iter().any(|row| row.path == path) {
+                return Err("Add that project on the computer first.".into());
+            }
+        }
+        let rows = p["limit"].as_i64().unwrap_or(PAGE_ROWS).clamp(1, PAGE_ROWS);
+        if method == "detail" {
+            p["limit"] = json!(rows);
+        }
+        if self.ended() {
+            return Err(ELSEWHERE.into());
+        }
+        let mut out = call(p)?;
+        match method {
+            "detail" => page(&mut out, rows as usize),
+            "models" => {
+                if let Some(o) = out.as_object_mut() {
+                    o.retain(|k, _| matches!(k.as_str(), "providers" | "configured" | "defaults"));
+                }
+            }
+            _ => {}
+        }
+        Ok(out)
+    }
+}
+
+/// Keep the newest messages that fit one page. `earlier` says the phone can ask for the ones `before` the first.
+fn page(detail: &mut Value, rows: usize) {
+    let cut = detail["imported"]["truncated"] == true;
+    let Some(messages) = detail["messages"].as_array_mut() else {
+        return;
+    };
+    let mut bytes = 0;
+    let keep = (messages.iter().rev().take(rows))
+        .take_while(|m| {
+            bytes += m.to_string().len();
+            bytes <= PAGE_BYTES
+        })
+        .count()
+        // One message larger than a page still goes, up to the largest reply.
+        .max(1)
+        .min(messages.len());
+    let earlier = cut || messages.len() >= rows || keep < messages.len();
+    messages.drain(..messages.len() - keep);
+    detail["earlier"] = json!(earlier);
+}
+
+/// A reply as it goes to a phone. One the link cannot carry becomes that call's own error, not a dropped connection.
+pub fn frame(reply: Value) -> String {
+    let text = reply.to_string();
+    if text.len() <= REPLY {
+        return text;
+    }
+    json!({"jsonrpc":"2.0","id":reply["id"],"error":{"code":-32000,
+        "message":"This is too long to send to a phone. Open it on the computer."}})
+    .to_string()
+}
 
 /// Whether a phone that has `open` threads on screen hears `topic`. Streamed text goes only to the thread it shows.
 pub fn hears(topic: &str, thread: Option<i64>, open: &[i64]) -> bool {
@@ -93,11 +230,36 @@ struct Saved {
 #[derive(Default)]
 struct State {
     saved: Saved,
+    /// Whether a code is open; `link` is that code as the person sees it.
     codes: Pairing,
-    code: Option<(String, i64)>,
+    link: Option<(String, i64)>,
+    /// Counts codes asked for and closed. One that is still being made when a later step came is never opened.
+    asked: u64,
     listening: Option<Listening>,
-    live: HashMap<String, Vec<Connection>>,
+    live: HashMap<String, Vec<(Connection, Session)>>,
     last_error: Option<String>,
+}
+
+impl State {
+    fn close_code(&mut self) {
+        self.asked += 1;
+        self.codes.close();
+        self.link = None;
+    }
+
+    /// End every connection of one device, or of all.
+    fn cut(&mut self, key: Option<&str>) {
+        self.live.retain(|k, all| {
+            if key.is_some_and(|key| key != k) {
+                return true;
+            }
+            for (conn, session) in all {
+                session.end();
+                conn.close(403u32.into(), b"ended");
+            }
+            false
+        });
+    }
 }
 
 struct Listening {
@@ -108,7 +270,26 @@ struct Listening {
 /// One paired phone, connected. `window` in host.rs reads requests from `rx` and writes frames to `tx`.
 pub struct Phone {
     pub rx: mpsc::Receiver<String>,
-    pub tx: mpsc::Sender<String>,
+    tx: mpsc::Sender<(String, OwnedSemaphorePermit)>,
+    room: Arc<Semaphore>,
+    pub session: Session,
+}
+
+impl Phone {
+    /// Queue a frame, waiting while a slow phone has [`REPLY`] bytes to take. False once the phone is gone.
+    pub async fn send(&self, text: String) -> bool {
+        let Ok(room) = u32::try_from(text.len().min(REPLY)) else {
+            return false;
+        };
+        let place = tokio::select! {
+            place = self.room.clone().acquire_many_owned(room) => place,
+            () = self.tx.closed() => return false,
+        };
+        match place {
+            Ok(place) => self.tx.send((text, place)).await.is_ok(),
+            Err(_) => false,
+        }
+    }
 }
 
 type Bind = Box<dyn Fn() -> futures_util::future::BoxFuture<'static, R<Endpoint>> + Send + Sync>;
@@ -184,6 +365,7 @@ impl Phones {
 
     /// Listen again after a restart when the person left it on.
     pub async fn resume(self: &Arc<Self>) {
+        let _turn = self.switch.lock().await;
         if self.with(|s| s.saved.on) {
             let _ = self.listen().await;
         }
@@ -194,45 +376,48 @@ impl Phones {
     }
 
     /// Change what is saved: on disk first, so a device is never forgotten only in memory.
-    fn save(&self, f: impl FnOnce(&mut Saved)) -> R<()> {
-        self.with(|s| {
-            let mut next = s.saved.clone();
-            f(&mut next);
-            let tmp = self.file.with_extension("tmp");
-            std::fs::write(&tmp, serde_json::to_vec(&next).map_err(e)?).map_err(e)?;
-            std::fs::rename(&tmp, &self.file).map_err(e)?;
-            s.saved = next;
-            Ok(())
-        })
+    fn save(&self, s: &mut State, f: impl FnOnce(&mut Saved)) -> R<()> {
+        let mut next = s.saved.clone();
+        f(&mut next);
+        let tmp = self.file.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_vec(&next).map_err(e)?).map_err(e)?;
+        std::fs::rename(&tmp, &self.file).map_err(e)?;
+        s.saved = next;
+        Ok(())
     }
 
-    pub async fn call(self: &Arc<Self>, method: &str, p: &Value) -> R<Value> {
-        match method {
-            "phone.status" => {}
-            "phone.set" => {
-                let on = p["on"].as_bool().ok_or("Missing on")?;
-                self.set(on).await?;
+    /// Answer a `phone.*` command. Asking for a code and closing it take their turn here, before the first wait, so a
+    /// sheet closed while its code is being made leaves none open.
+    pub fn call(
+        self: &Arc<Self>,
+        method: &str,
+        p: &Value,
+    ) -> impl std::future::Future<Output = R<Value>> + Send + 'static {
+        let turn = self.with(|s| {
+            if matches!(method, "phone.code" | "phone.code_close") {
+                s.close_code();
             }
-            "phone.code" => {
-                self.set(true).await?;
-                self.open_code().await?;
+            s.asked
+        });
+        let (this, method, p) = (Arc::clone(self), method.to_owned(), p.clone());
+        async move {
+            match method.as_str() {
+                "phone.status" | "phone.code_close" => {}
+                "phone.set" => this.set(p["on"].as_bool().ok_or("Missing on")?).await?,
+                "phone.code" => {
+                    this.set(true).await?;
+                    this.open_code(turn).await?;
+                }
+                "phone.forget" => this.forget(p["key"].as_str().ok_or("Missing key")?)?,
+                _ => return Err("Unknown command".into()),
             }
-            "phone.code_close" => self.with(|s| {
-                s.codes.close();
-                s.code = None;
-            }),
-            "phone.forget" => self.forget(p["key"].as_str().ok_or("Missing key")?)?,
-            _ => return Err("Unknown command".into()),
+            Ok(this.status())
         }
-        Ok(self.status())
     }
 
     fn status(&self) -> Value {
         let now = now_ms();
         self.with(|s| {
-            if !s.codes.is_open(now) {
-                s.code = None;
-            }
             let devices: Vec<_> = (s.saved.devices.iter())
                 .map(|d| {
                     json!({"key":d.key,"name":d.name,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
@@ -244,7 +429,7 @@ impl Phones {
                 "listening": s.listening.is_some(),
                 "error": s.last_error,
                 "devices": devices,
-                "code": s.code.as_ref().map(|(link, until)| json!({
+                "code": s.link.as_ref().filter(|_| s.codes.is_open(now)).map(|(link, until)| json!({
                     "link": link,
                     "until_ms": until,
                 })),
@@ -254,27 +439,33 @@ impl Phones {
 
     async fn set(self: &Arc<Self>, on: bool) -> R<()> {
         let _turn = self.switch.lock().await;
-        if on {
+        let turned = if on {
             self.listen().await?;
-            if !self.with(|s| s.saved.on) {
-                self.save(|s| s.on = true)?;
-            }
+            self.with(|s| {
+                if s.saved.on {
+                    Ok(())
+                } else {
+                    self.save(s, |d| d.on = true)
+                }
+            })
         } else {
-            self.save(|s| s.on = false)?;
-            let was = self.with(|s| {
-                s.codes.close();
-                s.code = None;
+            self.with(|s| {
+                self.save(s, |d| d.on = false)?;
+                s.close_code();
                 s.last_error = None;
-                s.live.clear();
-                s.listening.take()
-            });
-            if let Some(l) = was {
+                s.cut(None);
+                Ok(())
+            })
+        };
+        if !self.with(|s| s.saved.on) {
+            // Off, or an on that could not be kept: nothing listens.
+            if let Some(l) = self.with(|s| s.listening.take()) {
                 l.task.abort();
                 l.ep.close().await;
             }
         }
         (self.emit)();
-        Ok(())
+        turned
     }
 
     async fn listen(self: &Arc<Self>) -> R<()> {
@@ -298,12 +489,12 @@ impl Phones {
         }
     }
 
-    async fn open_code(&self) -> R<()> {
+    async fn open_code(&self, turn: u64) -> R<()> {
         let ep = self
             .with(|s| s.listening.as_ref().map(|l| l.ep.clone()))
             .ok_or("Phone access is off")?;
         // The relay makes the first dial quick. Without one the phone looks the key up.
-        let _ = timeout(HANDSHAKE, ep.online()).await;
+        let _ = timeout(RELAY, ep.online()).await;
         let mut secret = [0; SECRET];
         getrandom::fill(&mut secret).map_err(e)?;
         let ticket = Ticket {
@@ -312,67 +503,89 @@ impl Phones {
             secret,
         };
         self.with(|s| {
+            if s.asked != turn || s.listening.is_none() {
+                return;
+            }
             let until = s.codes.open(secret, now_ms());
-            s.code = Some((format!("{PAGE}#{ticket}"), until));
+            s.link = Some((format!("{PAGE}#{ticket}"), until));
         });
         Ok(())
     }
 
     fn forget(&self, key: &str) -> R<()> {
-        self.save(|s| s.devices.retain(|d| d.key != key))?;
-        for conn in self.with(|s| s.live.remove(key)).unwrap_or_default() {
-            conn.close(403u32.into(), b"forgotten");
-        }
+        self.with(|s| {
+            self.save(s, |d| d.devices.retain(|d| d.key != key))?;
+            s.cut(Some(key));
+            Ok::<_, String>(())
+        })?;
         (self.emit)();
         Ok(())
     }
 
-    /// Whether this key may come in: paired before, or holding the open code now.
-    fn admit(&self, key: &str, hello: &Hello) -> R<()> {
+    /// Let this connection in if its key was paired before or it holds the open code. One step under one lock: a phone
+    /// removed, or access turned off, while it says hello is not among the live ones afterwards.
+    fn admit(&self, key: &str, hello: &Hello, conn: &Connection) -> R<Session> {
         let now = now_ms();
-        if hello.v != VERSION {
-            return Err("Nova on this computer and on your phone are different versions. Update Nova on the computer, then reload this page.".into());
-        }
-        let known = self.with(|s| s.saved.devices.iter().any(|d| d.key == key));
-        if known {
-            return self.save(|s| {
-                for d in s.devices.iter_mut().filter(|d| d.key == key) {
-                    d.seen_ms = now;
+        self.with(|s| {
+            if !s.saved.on {
+                return Err("Phone access is off on the computer.".into());
+            }
+            if hello.v != VERSION {
+                return Err("Nova on this computer and on your phone are different versions. Update Nova on the computer, then reload this page.".into());
+            }
+            if s.live.values().map(Vec::len).sum::<usize>() >= MAX_LIVE {
+                return Err(FULL.into());
+            }
+            if s.saved.devices.iter().any(|d| d.key == key) {
+                self.save(s, |saved| {
+                    for d in saved.devices.iter_mut().filter(|d| d.key == key) {
+                        d.seen_ms = now;
+                    }
+                })?;
+            } else {
+                let said = hello.pair.as_ref().ok_or(
+                    "This device is not paired with the computer any more. Scan a new code.",
+                )?;
+                if s.saved.devices.len() >= MAX_DEVICES {
+                    return Err("The computer has 16 paired devices. Remove one there first.".into());
                 }
-            });
-        }
-        let Some(said) = &hello.pair else {
-            return Err(
-                "This device is not paired with the computer any more. Scan a new code.".into(),
-            );
-        };
-        if self.with(|s| s.saved.devices.len()) >= MAX_DEVICES {
-            return Err("The computer has 16 paired devices. Remove one there first.".into());
-        }
-        if !self.with(|s| s.codes.redeem(said, now)) {
-            return Err("That code was used or ran out. Show a new one on the computer.".into());
-        }
-        let name: String = hello
-            .name
-            .trim()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(40)
-            .collect();
-        self.save(|s| {
-            s.devices.push(Device {
-                key: key.to_owned(),
-                name: if name.is_empty() {
-                    "Phone".into()
-                } else {
-                    name
-                },
-                added_ms: now,
-                seen_ms: now,
-            })
+                if !s.codes.redeem(said, now) {
+                    return Err("That code was used or ran out. Show a new one on the computer.".into());
+                }
+                let name: String = (hello.name.trim().chars())
+                    .filter(|c| !c.is_control())
+                    .take(40)
+                    .collect();
+                self.save(s, |saved| {
+                    saved.devices.push(Device {
+                        key: key.to_owned(),
+                        name: if name.is_empty() { "Phone".into() } else { name },
+                        added_ms: now,
+                        seen_ms: now,
+                    })
+                })?;
+            }
+            let session = Session::default();
+            (s.live.entry(key.to_owned()).or_default()).push((conn.clone(), session.clone()));
+            Ok(session)
         })
     }
+
+    /// The connection ended.
+    fn left(&self, key: &str, conn: &Connection) {
+        self.with(|s| {
+            if let Some(v) = s.live.get_mut(key) {
+                v.retain(|(c, _)| c.stable_id() != conn.stable_id());
+                if v.is_empty() {
+                    s.live.remove(key);
+                }
+            }
+        });
+        (self.emit)();
+    }
 }
+
+const FULL: &str = "Too many phones are connected to this computer right now.";
 
 async fn accept(phones: Arc<Phones>, ep: Endpoint) {
     let mut greeting = futures_util::stream::FuturesUnordered::new();
@@ -405,19 +618,14 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
     let Some(hello) = hello else {
         return conn.close(400u32.into(), b"hello");
     };
-    let mut answer = phones.admit(&key, &hello);
-    // Reserve the window before saying welcome.
-    let place = phones
-        .joined
-        .clone()
-        .try_reserve_owned()
-        .ok()
-        .filter(|_| phones.with(|s| s.live.values().map(Vec::len).sum::<usize>() < MAX_LIVE));
-    if answer.is_ok() && place.is_none() {
-        answer = Err("Too many phones are connected to this computer right now.".into());
-    }
+    // A place among the windows first: a phone there is no room for does not spend the code.
+    let place = phones.joined.clone().try_reserve_owned();
+    let answer = match &place {
+        Ok(_) => phones.admit(&key, &hello, &conn),
+        Err(_) => Err(FULL.into()),
+    };
     let welcome = match &answer {
-        Ok(()) => Welcome {
+        Ok(_) => Welcome {
             v: VERSION,
             host: (phones.name)(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -425,29 +633,33 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         },
         Err(why) => Welcome::refuse(why),
     };
-    let Ok(bytes) = serde_json::to_vec(&welcome) else {
-        return;
+    let told = match serde_json::to_vec(&welcome) {
+        Ok(bytes) => matches!(
+            timeout(HANDSHAKE, write(&mut send, &bytes)).await,
+            Ok(Ok(()))
+        ),
+        Err(_) => false,
     };
-    if write(&mut send, &bytes).await.is_err() {
-        return;
-    }
-    let (Ok(()), Some(place)) = (answer, place) else {
+    let (Ok(session), Ok(place)) = (answer, place) else {
         // Let the refusal arrive before the connection goes.
         let _ = send.finish();
-        let _ = send.stopped().await;
+        let _ = timeout(HANDSHAKE, send.stopped()).await;
         return conn.close(403u32.into(), b"refused");
     };
+    if !told {
+        conn.close(400u32.into(), b"hello");
+        return phones.left(&key, &conn);
+    }
 
     let (to_host, rx) = mpsc::channel::<String>(16);
-    let (tx, mut to_phone) = mpsc::channel::<String>(64);
-    phones.with(|s| {
-        s.live.entry(key.clone()).or_default().push(conn.clone());
-        // The code that let this phone in is spent.
-        s.code = None;
-    });
+    let (tx, mut to_phone) = mpsc::channel(64);
     (phones.emit)();
-    place.send(Phone { rx, tx });
-    let id = conn.stable_id();
+    place.send(Phone {
+        rx,
+        tx,
+        room: Arc::new(Semaphore::new(REPLY)),
+        session,
+    });
     tokio::spawn(async move {
         let reads = async {
             while let Ok(Some(b)) = read(&mut recv, TO_HOST).await {
@@ -460,7 +672,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
             }
         };
         let writes = async {
-            while let Some(text) = to_phone.recv().await {
+            while let Some((text, _place)) = to_phone.recv().await {
                 match timeout(TAKE, write(&mut send, text.as_bytes())).await {
                     Ok(Ok(())) => {}
                     _ => break,
@@ -470,15 +682,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         // Either half ending ends the phone's window: dropping `to_host` is its end of input.
         tokio::select! { _ = reads => {}, _ = writes => {} }
         conn.close(0u32.into(), b"done");
-        phones.with(|s| {
-            if let Some(v) = s.live.get_mut(&key) {
-                v.retain(|c| c.stable_id() != id);
-                if v.is_empty() {
-                    s.live.remove(&key);
-                }
-            }
-        });
-        (phones.emit)();
+        phones.left(&key, &conn);
     });
 }
 
@@ -574,7 +778,7 @@ mod tests {
         let mut window = b.joined.recv().await.unwrap();
         write(&mut link.send, b"ask").await.unwrap();
         assert_eq!(window.rx.recv().await.unwrap(), "ask");
-        window.tx.send("reply".into()).await.unwrap();
+        assert!(window.send("reply".into()).await);
         assert_eq!(read(&mut link.recv, 100).await.unwrap().unwrap(), b"reply");
 
         let other = local(3, false).await;
@@ -604,10 +808,134 @@ mod tests {
             .call("phone.forget", &json!({"key": device_key(&phone)}))
             .await
             .unwrap();
+        assert!(window.session.ended(), "what it asked for no longer runs");
         link.conn.closed().await;
         assert!(window.rx.recv().await.is_none());
         let why = b.dial(&phone, None).await.err().unwrap();
         assert!(why.contains("not paired"), "{why}");
+    }
+
+    /// The phone says hello again at the moment it is removed: whichever comes first, it is not left connected.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_phone_removed_while_it_says_hello_is_not_left_connected() {
+        let mut b = bench().await;
+        let phone = local(2, false).await;
+        let key = device_key(&phone);
+        for _ in 0..20 {
+            let first = b.dial(&phone, Some(b.code())).await.unwrap();
+            first.conn.close(0u32.into(), b"");
+            let mut old = b.joined.recv().await.unwrap();
+            assert!(old.rx.recv().await.is_none());
+            let forget = json!({ "key": key });
+            let (_, forgot) =
+                tokio::join!(b.dial(&phone, None), b.phones.call("phone.forget", &forget));
+            forgot.unwrap();
+            assert!(!b.phones.with(|s| s.live.contains_key(&key)));
+            while let Ok(w) = b.joined.try_recv() {
+                assert!(w.session.ended());
+            }
+        }
+    }
+
+    /// Turned off while the app is still starting to listen after a restart: it does not listen.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn off_wins_over_a_start_still_under_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("phone.json");
+        std::fs::write(&file, r#"{"on":true}"#).unwrap();
+        let ep = local(1, true).await;
+        let (began, go) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let (b, g) = (began.clone(), go.clone());
+        let (phones, _rx) = Phones::new(
+            file,
+            Box::new(String::new),
+            Box::new(move || {
+                let (ep, b, g) = (ep.clone(), b.clone(), g.clone());
+                Box::pin(async move {
+                    b.notify_one();
+                    g.notified().await;
+                    Ok(ep)
+                })
+            }),
+            Box::new(|| {}),
+        );
+        let start = tokio::spawn({
+            let phones = phones.clone();
+            async move { phones.resume().await }
+        });
+        began.notified().await;
+        let off = tokio::spawn(phones.call("phone.set", &json!({"on": false})));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        go.notify_one();
+        start.await.unwrap();
+        let status = off.await.unwrap().unwrap();
+        assert_eq!(
+            (&status["on"], &status["listening"]),
+            (&json!(false), &json!(false))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_on_that_cannot_be_kept_does_not_listen() {
+        let dir = tempfile::tempdir().unwrap();
+        let (phones, _rx) = phones(&dir.path().join("gone"), local(1, true).await);
+        assert!(phones
+            .call("phone.set", &json!({"on": true}))
+            .await
+            .is_err());
+        assert_eq!(phones.status()["listening"], false);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_code_closed_while_it_is_made_never_opens() {
+        let b = bench().await;
+        let making = b.phones.call("phone.code", &Value::Null);
+        let closed = b.phones.call("phone.code_close", &Value::Null).await;
+        assert_eq!(closed.unwrap()["code"], Value::Null);
+        assert_eq!(making.await.unwrap()["code"], Value::Null);
+        assert!(!b.phones.with(|s| s.codes.is_open(now_ms())));
+        // Control: one nobody closes is shown.
+        let shown = b.phones.call("phone.code", &Value::Null).await.unwrap();
+        assert!(shown["code"]["link"].as_str().unwrap().starts_with(PAGE));
+    }
+
+    /// The code on screen is the code that works: a phone that knows its way in does not hide it, and its use does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_code_on_screen_is_the_code_that_works() {
+        let b = bench().await;
+        let (one, two) = (local(2, false).await, local(3, false).await);
+        let first = b.dial(&one, Some(b.code())).await.unwrap();
+        first.conn.close(0u32.into(), b"");
+        let shown = b.phones.call("phone.code", &Value::Null).await.unwrap();
+        let link = shown["code"]["link"].as_str().unwrap().to_owned();
+        b.dial(&one, None).await.unwrap();
+        assert_eq!(b.phones.status()["code"]["link"], json!(link));
+        let ticket: Ticket = link.split('#').nth(1).unwrap().parse().unwrap();
+        b.dial(&two, Some(hex(&ticket.secret))).await.unwrap();
+        assert_eq!(b.phones.status()["code"], Value::Null);
+    }
+
+    /// A phone that stops taking frames holds a bounded number of bytes, and letting go of one makes room again.
+    #[tokio::test]
+    async fn a_slow_phone_holds_a_bounded_number_of_bytes() {
+        let (tx, mut taken) = mpsc::channel(64);
+        let phone = Phone {
+            rx: mpsc::channel(1).1,
+            tx,
+            room: Arc::new(Semaphore::new(REPLY)),
+            session: Session::default(),
+        };
+        assert!(phone.send("x".repeat(REPLY)).await);
+        let soon = Duration::from_millis(50);
+        assert!(timeout(soon, phone.send("y".into())).await.is_err());
+        drop(taken.recv().await);
+        assert!(timeout(soon, phone.send("y".into())).await.unwrap());
+        let waits = phone.send("z".repeat(REPLY));
+        let (sent, ()) = tokio::join!(waits, async { drop(taken) });
+        assert!(!sent, "a phone that left ends the wait");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -673,23 +1001,124 @@ mod tests {
     fn a_phone_cannot_reach_settings_accounts_or_pairing() {
         for word in [
             "account", "sign", "setting", "connect", "mcp", "plugin", "skill", "terminal", "phone",
-            "device", "host.", "pair", "provider", "env", "key", "install", "update", "read",
-            "file",
+            "device", "host.", "pair", "provider", "env", "key", "install", "update", "file",
+            "mode",
         ] {
-            let hit = CALLS.iter().find(|c| {
-                c.contains(word)
-                    && !matches!(
-                        **c,
-                        "thread"
-                            | "watch_threads"
-                            | "archived_threads"
-                            | "restore_thread"
-                            | "thread_mark_seen"
-                    )
-            });
+            let hit = (CALLS.iter()).find(|(c, _)| c.contains(word) && *c != "models");
             assert_eq!(hit, None, "{word}");
         }
-        assert!(CALLS.contains(&"send"), "control");
+        assert!(may("home", &Value::Null), "control");
+        assert!(!may("settings", &Value::Null));
+    }
+
+    #[test]
+    fn a_phone_names_a_thread_and_gives_only_what_the_call_takes() {
+        let yes = |m: &str, p: Value| assert!(may(m, &p), "{m} {p}");
+        let no = |m: &str, p: Value| assert!(!may(m, &p), "{m} {p}");
+        yes("changes", json!({"thread":"4"}));
+        no("changes", json!({}));
+        no("changes", json!({"thread":""}));
+        no("changes", json!({"thread":"4","project":"C:/secret"}));
+        no("changes", json!(["4"]));
+        no("artifact", json!({"id":3}));
+
+        let old = json!({"thread_id":"4","text":"go","model":"m","effort":"","worktree":false});
+        let new = json!({"project":"/p","machine":"local","text":"go","model":"m","effort":"","worktree":true});
+        yes("send", old.clone());
+        yes("send", new.clone());
+        let with = |base: &Value, k: &str, v: Value| {
+            let mut p = base.clone();
+            p[k] = v;
+            p
+        };
+        for base in [&old, &new] {
+            no(
+                "send",
+                with(base, "permission_mode", json!("bypassPermissions")),
+            );
+            no("send", with(base, "project_remote", json!("host/path")));
+            no("send", with(base, "mentions", json!([{"id": 1}])));
+            no("send", with(base, "machine", json!("another")));
+        }
+        no("send", with(&old, "project", json!("/p")));
+        no("send", with(&old, "worktree", json!(true)));
+        no("send", with(&old, "thread_id", json!("nonsense")));
+        no("send", with(&old, "thread_id", Value::Null));
+    }
+
+    #[test]
+    fn a_phone_starts_threads_only_in_a_project_of_this_computer() {
+        let (_dir, api) = crate::engine::test_api();
+        (api.store.lock().unwrap())
+            .add_project("p", "Site", "/site")
+            .unwrap();
+        let session = Session::default();
+        let send = |path: &str| {
+            session.run(&api, "send", json!({"project":path,"text":"go"}), |_| {
+                Ok(json!("5"))
+            })
+        };
+        assert!(send("/etc").unwrap_err().contains("Add that project"));
+        assert_eq!(send("/site").unwrap(), "5");
+        session.end();
+        assert_eq!(
+            send("/site").unwrap_err(),
+            ELSEWHERE,
+            "removed while it waited"
+        );
+    }
+
+    #[test]
+    fn a_phone_reads_a_thread_in_pages_the_link_can_carry() {
+        let (_dir, api) = crate::engine::test_api();
+        let read = |sizes: &[usize], limit: i64| {
+            let messages: Vec<_> = (sizes.iter().enumerate())
+                .map(|(id, n)| json!({"id":id,"body":"x".repeat(*n)}))
+                .collect();
+            let out = Session::default()
+                .run(&api, "detail", json!({"thread":"1","limit":limit}), |p| {
+                    assert!(p["limit"].as_i64().unwrap() <= PAGE_ROWS);
+                    Ok(json!({ "messages": messages }))
+                })
+                .unwrap();
+            let ids: Vec<_> = (out["messages"].as_array().unwrap().iter())
+                .map(|m| m["id"].as_u64().unwrap())
+                .collect();
+            (ids, out["earlier"] == true)
+        };
+        assert_eq!(read(&[5, 5, 5], 60), (vec![0, 1, 2], false));
+        assert_eq!(read(&[5, 5, 5], 2), (vec![1, 2], true));
+        let mb = 1024 * 1024;
+        assert_eq!(read(&[mb, 3 * mb, mb / 2], 9000), (vec![1, 2], true));
+        assert_eq!(
+            read(&[5, 5 * mb], 60),
+            (vec![1], true),
+            "never an empty page"
+        );
+        assert_eq!(read(&[], 60), (vec![], false));
+    }
+
+    #[test]
+    fn a_reply_too_long_for_the_link_is_that_calls_error() {
+        let big = frame(json!({"jsonrpc":"2.0","id":7,"result":"x".repeat(REPLY)}));
+        let big: Value = serde_json::from_str(&big).unwrap();
+        assert_eq!(big["id"], 7);
+        assert!(big["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("too long"));
+        assert_eq!(frame(json!({"id":7})), r#"{"id":7}"#);
+    }
+
+    #[test]
+    fn a_phone_is_not_told_the_accounts() {
+        let (_dir, api) = crate::engine::test_api();
+        let all = json!({"providers":[],"configured":["claude"],"defaults":{},"accounts":[{"label":"work"}]});
+        let out = Session::default().run(&api, "models", json!({}), |_| Ok(all));
+        assert_eq!(
+            out.unwrap(),
+            json!({"providers":[],"configured":["claude"],"defaults":{}})
+        );
     }
 
     #[test]

@@ -291,7 +291,7 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 2. Point the phone's camera at the code and open the link. Your threads appear.
 
 Read threads as they run, answer an agent's question, reply, stop a turn, start a thread and see your usage. There is no
-account to make and nothing to install. To keep Nova beside your other apps, use the browser's **Add to Home Screen**. An
+account to make and nothing to install. To keep Nova beside your other apps, use the browser's "Add to Home Screen". An
 iPhone keeps that copy apart from the browser, so select **Copy link** in Settings and paste it there once.
 
 Your computer runs everything, so it has to be awake and online. Closing Nova's window is fine. The connection is

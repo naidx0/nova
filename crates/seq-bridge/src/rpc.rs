@@ -905,6 +905,7 @@ pub fn dispatch(
             &api.thread_messages(id()?, None, None)?,
         ),
         "changes" => files::changes_kept(&folder()?)?,
+        "patch" => files::patch(&folder()?, &s("name")?)?,
         "read" => match files::host(api, &p)? {
             Some(h) => files::read_remote(api, &h, &s("name")?)?,
             None => files::read(&folder()?, &s("name")?)?,

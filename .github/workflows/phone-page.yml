@@ -40,6 +40,7 @@ jobs:
           targets: wasm32-unknown-unknown
       # The version is the one in Cargo.lock; scripts/remote-web.mjs refuses any other.
       - name: wasm-bindgen
+        shell: bash
         run: |
           name=wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/wb.tgz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$name.tar.gz"

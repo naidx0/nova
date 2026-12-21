@@ -119,7 +119,8 @@ impl Remote {
             .transpose()
     }
 
-    pub async fn close(self) {
+    /// End the connection. A read under way ends with it, so this must not need the object to itself.
+    pub async fn close(&self) {
         self.conn.close(VarInt::from_u32(0), b"done");
         self.ep.close().await;
     }

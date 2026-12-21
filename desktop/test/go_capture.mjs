@@ -34,6 +34,9 @@ writeFileSync(join(project, "header.css"), ".header { height: 64px; }\n");
 g("init", "-q", "-b", "main");
 g("add", "header.css");
 g("commit", "-qm", "Start");
+// What the agents changed since, for the diff.
+writeFileSync(join(project, "header.css"), ".header {\n  position: sticky;\n  top: 0;\n  height: 64px;\n}\n");
+writeFileSync(join(project, "header.test.js"), "test(\"a short page keeps its header\", async () => {\n  await open(\"/short\");\n  expect(header().top).toBe(0);\n});\n");
 
 const exe = join(root, "target/debug/seq-bridge" + (process.platform === "win32" ? ".exe" : ""));
 const socket = await attachOrSpawn(exe, env);
@@ -78,7 +81,8 @@ try {
   const pick = { provider: "claude", model: claude.models[0].id };
   const start = (text, extra = {}) => desk("send", { project, machine: "local", worktree: false, provider: pick.provider, model: pick.model, effort: "medium", text, ...extra });
   await start("Keep the header in place while the page scrolls", { permission_mode: "default" });
-  await start("Write the release notes for this week");
+  for (const text of ["Write the release notes for this week", "Find why the search is slow", "Tidy the settings page",
+    "Add a dark theme to the docs", "Check the checkout form on a small screen"]) await start(text);
   await desk("project", { name: "Studio", path: project }).catch(() => {});
   assert.equal((await desk("phone.status")).on, false, "phone access starts off");
 
@@ -166,9 +170,23 @@ try {
   if (await allow.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
     await wait(400);
     await shoot("5-question");
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("heading", { name: "1 needs you", level: 1 }).waitFor();
+    await wait(500);
+    await shoot("5-needs-you");
+    // The moon that waits is a button of its own.
+    await page.locator('.goRow[data-state="NeedsYou"]').click();
     await allow.click();
     await page.locator(".approval").waitFor({ state: "detached", timeout: 15_000 });
   } else assert.fail("the agent's question never reached the phone");
+  await page.locator(".diffPill").click({ timeout: 15_000 });
+  await page.getByText("header.test.js").waitFor();
+  await wait(400);
+  await shoot("5-changes");
+  await page.getByRole("button", { name: "header.css" }).click();
+  await page.locator('.hunks [data-kind="add"]').first().waitFor();
+  await shoot("5-diff");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Thread actions" }).click();
   await wait(500);
   await shoot("5-actions");

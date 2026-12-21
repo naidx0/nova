@@ -106,9 +106,12 @@ struct Admission {
 }
 impl Admission {
     fn new() -> Self {
+        Self::of(16, 8)
+    }
+    fn of(calls: usize, control: usize) -> Self {
         Admission {
-            calls: std::sync::Arc::new(tokio::sync::Semaphore::new(16)),
-            control: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
+            calls: std::sync::Arc::new(tokio::sync::Semaphore::new(calls)),
+            control: std::sync::Arc::new(tokio::sync::Semaphore::new(control)),
         }
     }
     /// A permit for `method` now, or the busy reply for call `id`.
@@ -260,6 +263,7 @@ impl Window {
         terminals: &terminal::Terminals,
         tx: &tokio::sync::mpsc::Sender<Value>,
         req: (u64, String, Value),
+        phone: Option<phone::Session>,
     ) -> Option<Value> {
         let (id, method, params) = req;
         if method == "watch_threads" {
@@ -281,8 +285,13 @@ impl Window {
         let api = app.api.clone();
         let peers = app.peer_start.clone();
         tokio::spawn(async move {
-            let job =
-                spawn_blocking(move || rpc::dispatch(&api, login, connect, peers, &method, params));
+            let job = spawn_blocking(move || {
+                let call = |p| rpc::dispatch(&api, login, connect, peers, &method, p);
+                match &phone {
+                    None => call(params),
+                    Some(session) => session.run(&api, &method, params, call),
+                }
+            });
             let result = job.await.unwrap_or_else(|_| Err("Command failed".into()));
             let _ = tx.send(response(id, result)).await;
             drop(permit);
@@ -348,7 +357,7 @@ async fn run() -> R<()> {
                 if !frame.is_text(){continue}
 
                 match request(frame.to_text().unwrap_or_default()) {
-                    Ok(req)=>match window.dispatch(&app,&admission,&terminals,&tx,req) {
+                    Ok(req)=>match window.dispatch(&app,&admission,&terminals,&tx,req,None) {
                         Some(reply)=>reply,
                         None=>continue,
                     },

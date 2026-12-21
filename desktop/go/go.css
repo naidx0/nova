@@ -210,6 +210,115 @@ body {
   letter-spacing: -0.01em;
   color: var(--t1);
 }
+.skyBox {
+  position: relative;
+  margin: 0 -8px 4px;
+}
+.sky {
+  display: block;
+  width: 100%;
+  height: 174px;
+  color: var(--t1);
+  touch-action: pan-y;
+  image-rendering: pixelated;
+}
+.skyBox h1 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 8px 16px 0;
+  font-size: 26px;
+  font-weight: 550;
+  letter-spacing: -0.04em;
+}
+.skyBox h1[data-needs="true"] {
+  color: var(--plan);
+}
+.skyBox small {
+  font-size: 15px;
+  font-weight: 450;
+  letter-spacing: -0.02em;
+  color: var(--t3);
+}
+.goCount {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font: 450 var(--f12) / 1 var(--mono);
+}
+.goCount i {
+  font-style: normal;
+}
+.diffPill {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--pill);
+  background: var(--s1);
+}
+.goSheet .path {
+  min-width: 0;
+  font: 450 var(--f13) / 1.4 var(--mono);
+}
+/* A long path keeps its file name in view: the front gives way. */
+.goSheet .path.truncate {
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.hunks {
+  max-height: 66dvh;
+  margin-inline: -12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.hunks > div {
+  min-width: max-content;
+  padding-block: 4px 12px;
+}
+.hunks > div > div {
+  display: flex;
+  min-height: 20px;
+  font: 400 var(--f12) / 20px var(--mono);
+}
+.hunks i {
+  position: sticky;
+  left: 0;
+  flex: none;
+  width: 44px;
+  padding-right: 10px;
+  text-align: right;
+  font-style: normal;
+  color: var(--t3);
+  background: var(--pop);
+}
+.hunks code {
+  padding: 0 16px 0 4px;
+  background: none;
+  border-radius: 0;
+  line-height: inherit;
+  white-space: pre;
+}
+.hunks [data-kind="add"] {
+  background: var(--okw);
+}
+.hunks [data-kind="del"] {
+  background: var(--badw);
+}
+.hunks [data-kind="add"] i {
+  color: var(--add-text);
+}
+.hunks [data-kind="del"] i {
+  color: var(--del-text);
+}
+.hunks > div > [data-kind="hunk"]:first-child:has(code:empty) {
+  display: none;
+}
+.hunks [data-kind="hunk"],
+.hunks [data-kind="note"] {
+  margin-top: 8px;
+  color: var(--t3);
+}
 .hush {
   display: flex;
   align-items: center;
@@ -513,6 +622,7 @@ iframe.made {
   text-wrap: pretty;
 }
 .hello small {
+  text-wrap: balance;
   max-width: 40ch;
   font-size: var(--f12);
   color: var(--t3);

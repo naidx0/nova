@@ -513,6 +513,53 @@ pub fn changes_kept(root: &Path) -> R<Value> {
     }
     Ok((*KEPT.get(root, changes)?).clone())
 }
+/// One changed file as a patch with three lines of context, for a window too narrow or too far away for both whole
+/// files. Only a file [`changes`] lists has one, so a name never reaches the rest of the folder. `cut`: the end is missing.
+pub fn patch(root: &Path, name: &str) -> R<Value> {
+    const MOST: usize = 256 * 1024;
+    let listed = changes_kept(root)?;
+    let row = listed
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["name"] == name))
+        .ok_or("That file has no changes now.")?;
+    let literal = format!(":(literal){name}");
+    let diff = |base| {
+        git(
+            root,
+            &[
+                "diff",
+                "--relative",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "-U3",
+                base,
+                "--",
+                &literal,
+            ],
+        )
+    };
+    let mut text = diff("HEAD").or_else(|_| diff("4b825dc642cb6eb9a060e54bf8d69288fbee4904"))?;
+    if text.is_empty() {
+        // Git has no patch for a file it does not track yet: every line of it is new.
+        let new = file(root, name)?;
+        text = format!("@@ -0,0 +1,{} @@\n", new.lines().count());
+        for line in new.lines() {
+            text.push('+');
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let cut = text.len() > MOST;
+    if cut {
+        text.truncate(text.floor_char_boundary(MOST));
+        text.truncate(text.rfind('\n').map_or(0, |i| i + 1));
+    }
+    // The hunks alone: the header repeats the name.
+    let from = text.find("@@ ").unwrap_or(text.len());
+    Ok(json!({"add": row["add"], "del": row["del"], "text": &text[from..], "cut": cut}))
+}
 pub fn read(root: &Path, name: &str) -> R<Value> {
     if !Path::new(name)
         .components()
@@ -967,6 +1014,42 @@ pub(crate) mod tests {
     pub(super) fn git(root: &Path, args: &[&str]) -> R<String> {
         GITS.with(|n| n.set(n.get() + 1));
         run_git(root, args)
+    }
+
+    #[test]
+    fn a_patch_is_only_of_a_changed_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |args: &[&str]| run_git(root, args).unwrap();
+        run(&["init", "-q"]);
+        std::fs::write(root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(root.join("same.txt"), "quiet\n").unwrap();
+        run(&["add", "."]);
+        run(&[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "start",
+        ]);
+        std::fs::write(root.join("a.txt"), "one\n2\nthree\n").unwrap();
+        std::fs::write(root.join("[new].txt"), "hello\n").unwrap();
+        let edited = patch(root, "a.txt").unwrap();
+        assert_eq!(edited["add"], 1);
+        let text = edited["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("@@ ") && text.contains("\n-two\n+2\n"),
+            "{text}"
+        );
+        assert_eq!(
+            patch(root, "[new].txt").unwrap()["text"],
+            "@@ -0,0 +1,1 @@\n+hello\n"
+        );
+        for name in ["same.txt", "../a.txt", ".git/config", "none.txt"] {
+            assert!(patch(root, name).is_err(), "{name}");
+        }
     }
 
     /// A folder is listed once while nothing under it changes (git's own folder included); a file created or removed

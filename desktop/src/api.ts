@@ -1238,6 +1238,8 @@ export interface DesktopRpc {
   branches: [ProjectScope, string[]];
   files: [ProjectScope, string[]];
   changes: [ProjectScope, Change[]];
+  /** One changed file's hunks with three lines of context; `cut` when the end is missing. */
+  patch: [ProjectScope & { name: string }, { add: number | null; del: number | null; text: string; cut: boolean }];
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   owner_folder: [{ thread: string; machine_key: string }, string | null];

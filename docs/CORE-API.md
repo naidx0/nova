@@ -3448,11 +3448,16 @@ first frame is `Hello { v, name, pair? }`, the answer `Welcome { v, host, versio
 u32 length, its top bit set when the body is deflated, then the body: at most 1 MiB to the host and 16 MiB to the phone.
 A code works once and for ten minutes, and five wrong secrets close it. Afterwards the device's own key lets it in.
 
-A phone may make only the calls in `phone::CALLS`: read threads, models, machines and usage; send, stop, answer and
-file threads. Every other call answers "Do this on the computer." It hears `thread://`, `threads://`, `queue://`,
+A phone may make only the calls in `phone::CALLS`, each with only the arguments listed there: read threads, their
+changed files, models and usage; send, stop, answer and file threads. Anything else answers "Do this on the computer."
+It names a thread, never a folder. `send` to a thread takes no project, computer, worktree or permission mode; a new
+thread needs a `project` this computer has added. `patch { thread, name }` returns `{ add, del, text, cut }`, the hunks
+of one file that `changes` lists now, at most 256 KiB. `models` leaves out `accounts`. Removing a phone or turning
+access off ends its connections and every call that has not started. It hears `thread://`, `threads://`, `queue://`,
 `usage://` and `providers://` events and `peers://device_question`, and the streamed `thread://event` only for the
 threads it named last in `watch_threads` (at most two). `detail` takes `limit` and `before` (a message id) to read a long
-thread in pages. While a phone is connected an agent's question waits for it. After the last one leaves, a question
+thread in pages: at most 200 messages and 4 MiB, with `earlier: true` when there are more before the first. A reply over
+8 MiB is that call's error. Each phone has six calls of its own at once, and two more for stop and answer. While a phone is connected an agent's question waits for it. After the last one leaves, a question
 waits ten minutes for it to come back, then is denied.
 
 ## Connectors: the person's own MCP servers for every agent

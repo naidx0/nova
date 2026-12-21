@@ -62,12 +62,15 @@ impl Wire {
                 timeout(Duration::from_secs(3), ws.send(Message::Text(text.into()))).await,
                 Ok(Ok(()))
             ),
-            Wire::Phone(p) => p.tx.send(text.to_owned()).await.is_ok(),
+            Wire::Phone(p) => p.send(text.to_owned()).await,
         }
     }
 
-    fn is_phone(&self) -> bool {
-        matches!(self, Wire::Phone(_))
+    fn phone(&self) -> Option<phone::Session> {
+        match self {
+            Wire::Desk(_) => None,
+            Wire::Phone(p) => Some(p.session.clone()),
+        }
     }
 }
 
@@ -233,7 +236,11 @@ async fn window(
     let mut window = Window::default();
     // The threads a phone shows: it hears their streams and no others.
     let mut open: Vec<i64> = Vec::new();
-    let is_phone = wire.is_phone();
+    let session = wire.phone();
+    let is_phone = session.is_some();
+    // Each phone has calls of its own to spend: a slow one never takes the desktop's or another phone's.
+    let own = is_phone.then(|| Admission::of(6, 2));
+    let admission = own.as_ref().unwrap_or(admission);
     let gone = if is_phone { End::Phone } else { End::Desk };
     loop {
         let mut shutdown = false;
@@ -244,12 +251,15 @@ async fn window(
                 Ok(f) => f.text,
                 Err(_) => return gone,
             },
-            Some(reply) = rx.recv() => reply.to_string().into(),
+            Some(reply) = rx.recv() => if is_phone { phone::frame(reply) } else { reply.to_string() }.into(),
             packet = wire.next() => {
                 let Some(frame) = packet else { return gone };
+                if session.as_ref().is_some_and(phone::Session::ended) {
+                    return gone;
+                }
                 let reply = match request(&frame) {
-                    Ok((id, method, _)) if is_phone && !phone::CALLS.contains(&method.as_str()) => {
-                        response(id, Err("Do this on the computer.".into()))
+                    Ok((id, method, params)) if is_phone && !phone::may(&method, &params) => {
+                        response(id, Err(phone::ELSEWHERE.into()))
                     }
                     Ok((id, method, _)) if method == "host.hello" => response(id, Ok(hello.clone())),
                     Ok((id, method, _)) if method == "host.stop" => {
@@ -257,10 +267,9 @@ async fn window(
                         response(id, Ok(json!(true)))
                     }
                     Ok((id, method, params)) if method.starts_with("phone.") => {
-                        let (phones, tx) = (phones.clone(), tx.clone());
+                        let (answer, tx) = (phones.call(&method, &params), tx.clone());
                         tokio::spawn(async move {
-                            let result = phones.call(&method, &params).await;
-                            let _ = tx.send(response(id, result)).await;
+                            let _ = tx.send(response(id, answer.await)).await;
                         });
                         continue;
                     }
@@ -271,7 +280,7 @@ async fn window(
                                 .take(2)
                                 .collect();
                         }
-                        match window.dispatch(app,admission,terminals,&tx,req) {
+                        match window.dispatch(app, admission, terminals, &tx, req, session.clone()) {
                             Some(reply) => reply,
                             None => continue,
                         }
