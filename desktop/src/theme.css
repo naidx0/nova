@@ -1433,7 +1433,8 @@ input::placeholder {
   justify-content: center;
   flex: none;
 }
-.composeBar .add {
+.composeBar .add,
+.composeBar .send:disabled {
   border: 1px solid var(--line2);
   background: var(--s2);
   color: var(--t1);
@@ -1454,11 +1455,6 @@ input::placeholder {
 }
 .composeBar .add[aria-expanded="true"] svg {
   transform: rotate(45deg);
-}
-.composeBar .send:disabled {
-  background: var(--t1);
-  color: var(--bg);
-  opacity: 0.85;
 }
 .model {
   color: var(--t1);
@@ -1682,10 +1678,6 @@ footer[inert] {
 }
 .chat:not(.new) .model b {
   font-weight: 500;
-}
-.chat:not(.new) .send:disabled {
-  background: var(--s2);
-  color: var(--quiet);
 }
 .conversation .transcript {
   display: flex;
