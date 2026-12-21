@@ -3066,15 +3066,14 @@ test("a side thread stays readable through completion and idle archive, reopens 
   await drawer.getByLabel("Remove links.png").waitFor();
   await box.fill("first");
   await box.press("Enter");
-  await app.evaluate(() => new Promise<void>(resolve => {
-    const engine = globalThis as any;
-    if (engine.payload) resolve();
-    else engine.sendStarted = resolve;
-  }));
+  await drawer.getByRole("alert").filter({ hasText:"Test refusal" }).waitFor();
+  assert.equal(await box.inputValue(), "first");
+  assert.equal(await drawer.getByLabel("Remove links.png").count(), 1);
   const payload = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(payload.thread_id, "2");
   assert.equal(payload.model, "two");
-  assert.equal(payload.text, "first\n@" + join(desktop, "package.json") + "\n@/studio/image.png");
+  const path = join(desktop, "package.json");
+  assert.equal(payload.text, "first\n@" + (/\s/.test(path) ? JSON.stringify(path) : path) + "\n@/studio/image.png");
 });
 
 test("a side thread opens its own preview even with a local parent", async t => {
