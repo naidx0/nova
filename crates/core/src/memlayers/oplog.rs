@@ -699,6 +699,24 @@ fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String
 }
 
 /// Resolve Git once per folder assignment. Memory's stable uid may predate the checkout.
+fn thread_project(
+    c: &rusqlite::Connection,
+    id: i64,
+    parent: Option<i64>,
+) -> rusqlite::Result<(Option<String>, Option<String>)> {
+    let folder: Option<String> = c
+        .prepare_cached("SELECT project FROM threads WHERE id=?1")?
+        .query_row([id], |r| r.get(0))?;
+    let project = thread_project_key(c, id, parent, folder.as_deref())?;
+    let leaf = folder
+        .as_deref()
+        .filter(|_| project.as_deref().is_some_and(|k| k.starts_with("path:")))
+        .and_then(|f| f.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next())
+        .filter(|s| valid_leaf(s))
+        .map(str::to_owned);
+    Ok((project, leaf))
+}
+
 fn thread_project_key(
     c: &rusqlite::Connection,
     id: i64,
@@ -745,11 +763,10 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         bool,
         Option<i64>,
         Option<String>,
-        Option<String>,
     );
     let row: Option<Row> = c
         .query_row(
-            "SELECT title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent_id, imported, project
+            "SELECT title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent_id, imported
              FROM threads WHERE id=?1",
             [id],
             |r| {
@@ -765,7 +782,6 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
                     r.get(8)?,
                     r.get(9)?,
                     r.get(10)?,
-                    r.get(11)?,
                 ))
             },
         )
@@ -782,7 +798,6 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         archived,
         parent_id,
         None,
-        folder,
     )) = row
     else {
         return Ok(None);
@@ -821,15 +836,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         (Some(_), _) | (None, Some((_, _, true, _))) => (None, None, None),
         (None, Some((device, project, false, leaf))) => (Some(device), project, leaf),
         (None, None) => {
-            let project = thread_project_key(c, id, parent_id, folder.as_deref())?;
-            let mut leaf = None;
-            if project.as_deref().is_some_and(|k| k.starts_with("path:")) {
-                leaf = folder
-                    .as_deref()
-                    .and_then(|f| f.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next())
-                    .filter(|s| valid_leaf(s))
-                    .map(str::to_owned);
-            }
+            let (project, leaf) = thread_project(c, id, parent_id)?;
             (Some(device(c)?), project, leaf)
         }
     };
@@ -1688,6 +1695,27 @@ fn valid_styles(patch: &serde_json::Value) -> bool {
     !fields.is_empty()
 }
 
+// Project appearance has its own lifetime, independent of a reset of the settings documents.
+fn fold_styles(c: &rusqlite::Connection, patch: &serde_json::Value) -> rusqlite::Result<()> {
+    let mut doc = stored_doc(c, PROJECT_STYLES)?;
+    for (field, entries) in patch.as_object().ok_or(rusqlite::Error::InvalidQuery)? {
+        let map = doc
+            .entry(field.clone())
+            .or_insert_with(|| serde_json::Value::Object(Default::default()))
+            .as_object_mut()
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        map.extend(
+            entries
+                .as_object()
+                .ok_or(rusqlite::Error::InvalidQuery)?
+                .clone(),
+        );
+    }
+    c.execute("INSERT INTO app_kv(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (PROJECT_STYLES, serde_json::Value::Object(doc).to_string()))?;
+    Ok(())
+}
+
 impl Store {
     pub fn project_styles(&self) -> rusqlite::Result<serde_json::Value> {
         Ok(serde_json::Value::Object(stored_doc(
@@ -1701,13 +1729,7 @@ impl Store {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let tx = self.conn.unchecked_transaction()?;
-        let mut doc = self.project_styles()?;
-        for (field, entries) in patch.as_object().unwrap() {
-            for (key, value) in entries.as_object().unwrap() {
-                doc[field][key] = value.clone();
-            }
-        }
-        self.set_kv(PROJECT_STYLES, &doc.to_string())?;
+        fold_styles(&tx, patch)?;
         pref_logged(&tx, PROJECT_STYLES, patch)?;
         tx.commit()?;
         self.changed(crate::changes::Change::Settings { workspace: None });
@@ -1721,11 +1743,10 @@ impl Store {
 /// `settings.setup` progress, `settings.workspace.<id>` overrides (the id is a local slug, workspaces do not
 /// sync yet), `sandboxes`, `pilots.defaults` and every other `app_kv` row — credentials, local paths, provider
 /// secrets and machine-bound values never enter the log.
-pub(crate) const SYNCED: [(&str, &[&str]); 4] = [
+pub(crate) const SYNCED: [(&str, &[&str]); 3] = [
     ("settings.main", &SYNCED_MAIN),
     ("settings.notify", &NOTIFY_FIELDS),
     ("settings.privacy", &PRIVACY_FIELDS),
-    (PROJECT_STYLES, &["names", "marks", "legacy"]),
 ];
 
 /// Every `settings.main` key the log carries.
@@ -1786,6 +1807,10 @@ pub(crate) fn pref_logged(
 ) -> rusqlite::Result<()> {
     if key == profile::KEY {
         if !profile::valid(patch) {
+            return Ok(());
+        }
+    } else if key == PROJECT_STYLES {
+        if !valid_styles(patch) {
             return Ok(());
         }
     } else if SYNCED.iter().all(|(k, _)| *k != key) {
@@ -2367,6 +2392,9 @@ impl Fold {
             let Some(p) = profile::decode(body) else {
                 return Ok(());
             };
+            if p.key == PROJECT_STYLES {
+                return fold_styles(c, &p.patch);
+            }
             if p.key == profile::KEY {
                 return profile::fold(c, &p.patch);
             }

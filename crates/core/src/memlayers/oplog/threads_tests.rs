@@ -2250,6 +2250,9 @@ fn shared_project_preferences_converge_in_log_order_and_keep_other_projects() {
     sync(&b, &a);
     sync(&a, &b);
     assert_eq!(a.project_styles().unwrap(), b.project_styles().unwrap());
+    a.settings_reset().unwrap();
+    sync(&a, &b);
+    assert_eq!(a.project_styles().unwrap(), b.project_styles().unwrap());
     save(&a, "Nova Studio");
     sync(&a, &b);
     assert_eq!(
