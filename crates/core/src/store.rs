@@ -1592,6 +1592,8 @@ fn ends_reply(ev: &AgentEvent) -> bool {
             | AgentEvent::Approval { .. }
             | AgentEvent::ApprovalResolved { .. }
             | AgentEvent::Error { .. }
+            | AgentEvent::Compaction { .. }
+            | AgentEvent::CompactionReading { .. }
             | AgentEvent::Widget { .. }
             | AgentEvent::Failover { .. }
             | AgentEvent::ProviderSwitch { .. }
@@ -6103,6 +6105,8 @@ impl Store {
             | AgentEvent::Approval { .. }
             | AgentEvent::ApprovalResolved { .. }
             | AgentEvent::Error { .. }
+            | AgentEvent::Compaction { .. }
+            | AgentEvent::CompactionReading { .. }
             | AgentEvent::Widget { .. }
             | AgentEvent::Failover { .. }
             | AgentEvent::ProviderSwitch { .. }
@@ -6172,6 +6176,7 @@ impl Store {
                 }
                 Ok(None)
             }
+            AgentEvent::Context { .. } => self.keep_context(thread_id, ev).map(|_| None),
             AgentEvent::Usage {
                 input_tokens,
                 output_tokens,
@@ -6225,12 +6230,22 @@ impl Store {
             context_tokens,
             context_window,
             ..
+        }
+        | AgentEvent::Context {
+            context_tokens,
+            context_window,
+            ..
         } = ev
         {
-            if *context_tokens > 0 && *context_window > 0 {
+            let window = if *context_window > 0 {
+                *context_window
+            } else {
+                self.thread_context(thread_id).unwrap_or_default().1
+            };
+            if (*context_tokens > 0 || matches!(ev, AgentEvent::Context { .. })) && window > 0 {
                 self.set_kv(
                     &context_key(thread_id),
-                    &format!("{context_tokens}/{context_window}"),
+                    &format!("{context_tokens}/{window}"),
                 )?;
             }
         }
@@ -7076,6 +7091,8 @@ impl Store {
             | AgentEvent::Approval { .. }
             | AgentEvent::ApprovalResolved { .. }
             | AgentEvent::Error { .. }
+            | AgentEvent::Compaction { .. }
+            | AgentEvent::CompactionReading { .. }
             | AgentEvent::Widget { .. }
             | AgentEvent::Failover { .. }
             | AgentEvent::ProviderSwitch { .. }
@@ -7121,6 +7138,7 @@ impl Store {
                 }
                 Ok(None)
             }
+            AgentEvent::Context { .. } => self.keep_context(thread_id, ev).map(|_| None),
             AgentEvent::Usage {
                 input_tokens,
                 output_tokens,
@@ -7199,6 +7217,8 @@ impl Store {
             AgentEvent::Text { .. }
             | AgentEvent::Step { .. }
             | AgentEvent::Error { .. }
+            | AgentEvent::Compaction { .. }
+            | AgentEvent::CompactionReading { .. }
             | AgentEvent::Widget { .. }
             | AgentEvent::Failover { .. }
             | AgentEvent::ProviderSwitch { .. }
@@ -11646,6 +11666,13 @@ mod tests {
             s.thread_context(t),
             Some((90_000, 200_000)),
             "the newest wins"
+        );
+        s.record_event_id(t, "claude", "d1", &usage(30_000, 0))
+            .unwrap();
+        assert_eq!(
+            s.thread_context(t),
+            Some((30_000, 200_000)),
+            "reuse the last window"
         );
         assert_eq!(s.thread_context(other), None, "only that thread");
     }

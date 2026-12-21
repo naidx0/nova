@@ -590,6 +590,8 @@ pub(super) async fn pump_events_hiding_inner(
         last: None,
     };
     let mut pending = None;
+    let mut before_compact = None;
+    let mut awaiting_reading = false;
     // Whether the last event was words: a mark of what they were (a text event with a phase and no words) marks
     // nothing after any other event.
     let mut said = false;
@@ -605,10 +607,41 @@ pub(super) async fn pump_events_hiding_inner(
             },
             (None, None) => rx.recv().await,
         };
-        let Some(ev) = next else {
+        let Some(mut ev) = next else {
             break;
         };
-        match &ev {
+        match &mut ev {
+            AgentEvent::Compaction {
+                running,
+                before,
+                after,
+            } => {
+                let current = store
+                    .guard()
+                    .thread_context(thread_id)
+                    .map(|(used, _)| used);
+                if *running {
+                    before_compact = current;
+                } else {
+                    *before = before.or(before_compact.take()).or(current);
+                    if let Some(tokens) = *after {
+                        pending = Some(AgentEvent::Context {
+                            context_tokens: tokens,
+                            context_window: 0,
+                        });
+                    }
+                }
+                awaiting_reading = !*running && after.is_none();
+            }
+            AgentEvent::Context { context_tokens, .. }
+            | AgentEvent::Usage { context_tokens, .. }
+                if awaiting_reading && *context_tokens > 0 =>
+            {
+                awaiting_reading = false;
+                pending = Some(AgentEvent::CompactionReading {
+                    tokens: *context_tokens,
+                });
+            }
             AgentEvent::Done { .. } => finished = true,
             AgentEvent::Error { .. } | AgentEvent::Failover { .. } => terminal_failed = true,
             AgentEvent::Exit {

@@ -2629,3 +2629,12 @@ test("Add stands out on the composer and lifts on hover", () => {
   assert.match(rule('.composeBar .add:not(:disabled):hover,\n.composeBar .add[aria-expanded="true"]'), /background: var\(--s3\)/);
   assert.match(rule(".rowMeta .ownerOffline"), /color: var\(--warn\)/);
 });
+
+test("the context reading exposes exact counts and honors disabled compaction", () => {
+  const show = (context_compact: number | null) => renderToStaticMarkup(<Footer limits={[]} provider="claude" open={() => {}}
+    detail={{ context_max: 200000, context_used: 149876, context_compact }} />);
+  assert.match(show(150000), /149,876 of 200,000 tokens/);
+  assert.match(show(150000), /Auto-compact at 150,000/);
+  assert.doesNotMatch(show(null), /class="mark"|Auto-compact/);
+  assert.match(rule(".gaugeFill"), /transition: width var\(--t-panel\) var\(--soft\)/);
+});

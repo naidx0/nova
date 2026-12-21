@@ -699,6 +699,11 @@ async fn compact_reaches_codex_as_its_own_thread_compact_call() {
         "no turn of the words: {calls:?}"
     );
     assert!(!text(&evs).contains("/compact"), "{evs:?}");
+    let states: Vec<_> = evs
+        .iter()
+        .filter_map(|e| serde_json::to_value(e).unwrap()["running"].as_bool())
+        .collect();
+    assert_eq!(states, [true, false]);
     s.close().await;
 }
 
@@ -720,7 +725,7 @@ async fn a_turn_that_ended_before_its_start_was_answered_is_not_running() {
 
 /// 0.7: `thread/tokenUsage/updated` is a Usage event for the model call it reports (`last`): input without the cached
 /// part, the cached part as cache reads, the output with its reasoning break-out (inside output, never added again),
-/// the call's prompt as the context and the model's window. Codex sends the same numbers again when only its rate
+/// the call's input and output as the context and the model's window. Codex sends the same numbers again when only its rate
 /// limits changed; that repeat is not counted twice.
 #[tokio::test]
 async fn codex_token_usage_is_one_usage_event_per_model_call() {
@@ -750,8 +755,8 @@ async fn codex_token_usage_is_one_usage_event_per_model_call() {
     assert_eq!(
         usage,
         [
-            &call(400, 450, 800, 300, 1200, 1650),
-            &call(100, 100, 1900, 0, 2000, 3750)
+            &call(400, 450, 800, 300, 1650, 1650),
+            &call(100, 100, 1900, 0, 2100, 3750)
         ]
     );
     assert_eq!(

@@ -877,6 +877,8 @@ fn place_of(
 const SIGNED_OUT: &str = "auth:signed_out";
 /// Where [`map_assistant`] keeps the id of the assistant message whose text was shown last in this turn.
 const SAID: &str = "text:said";
+const LAST_CONTEXT: &str = "usage:context";
+const LAST_MODEL: &str = "usage:model";
 const USAGE_CALLS: &str = "usage:calls";
 /// Where [`map_partial`] keeps the message whose text streams as partial messages: its `id`, and its text `blocks` in
 /// the order they started, each with its `index`, the `text` its deltas carried, and whether its whole line has come
@@ -983,6 +985,22 @@ fn map_event(
         Some("control_response") => vec![],
         Some("system") => match v.get("subtype").and_then(Value::as_str) {
             None | Some("init") => AgentEvent::parse_lines(line),
+            Some("status") if v["status"] == "compacting" && v["parent_tool_use_id"].is_null() => {
+                vec![AgentEvent::Compaction {
+                    running: true,
+                    before: None,
+                    after: None,
+                }]
+            }
+            Some("compact_boundary") if v["parent_tool_use_id"].is_null() => {
+                pending.lock().unwrap().remove(LAST_CONTEXT);
+                let meta = &v["compact_metadata"];
+                vec![AgentEvent::Compaction {
+                    running: false,
+                    before: meta["pre_tokens"].as_u64(),
+                    after: meta["post_tokens"].as_u64(),
+                }]
+            }
             Some(_) => vec![],
         },
         Some("stream_event") => map_partial(&v, pending),
@@ -1001,10 +1019,13 @@ fn map_event(
             pending.lock().unwrap().remove(SAID);
             pending.lock().unwrap().remove(PHASED);
             pending.lock().unwrap().remove(STREAMED);
+            let model = pending.lock().unwrap().remove(LAST_MODEL);
+            let snapshot = pending.lock().unwrap().remove(LAST_CONTEXT);
             let mut reported = pending.lock().unwrap().remove(USAGE_CALLS);
             let mut out = AgentEvent::parse_lines(line);
             for e in &mut out {
                 if let AgentEvent::Usage {
+                    context_tokens,
                     context_window,
                     calls,
                     ..
@@ -1020,9 +1041,24 @@ fn map_event(
                             calls.insert(id, counts);
                         }
                     }
+                    if *context_tokens == 0 {
+                        *context_tokens = snapshot.as_ref().and_then(Value::as_u64).unwrap_or(0);
+                    }
+                    // A helper model can have a much larger window than the conversation.
                     *context_window = v["modelUsage"]
                         .as_object()
-                        .and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())
+                        .and_then(|models| {
+                            let main = model
+                                .as_ref()
+                                .and_then(Value::as_str)
+                                .and_then(|m| models.get(m))
+                                .or_else(|| {
+                                    (models.len() == 1)
+                                        .then(|| models.values().next())
+                                        .flatten()
+                                })?;
+                            main["contextWindow"].as_u64()
+                        })
                         .unwrap_or(0);
                 }
                 if let AgentEvent::Error { message } = e {
@@ -1048,6 +1084,36 @@ fn map_event(
         }
         _ => AgentEvent::parse_lines(line),
     }
+}
+
+// A snapshot is not another billable call. The result still owns the turn totals.
+fn context_snapshot(message: &Value, pending: &mut HashMap<String, Value>) -> Option<AgentEvent> {
+    let model = message["model"].as_str().unwrap_or_default();
+    if !model.is_empty() {
+        pending.insert(LAST_MODEL.into(), json!(model));
+    }
+    let usage = message.get("usage")?;
+    let tokens = [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "output_tokens",
+    ]
+    .iter()
+    .filter_map(|k| usage[*k].as_u64())
+    .fold(0u64, u64::saturating_add);
+    if tokens == 0 || pending.insert(LAST_CONTEXT.into(), json!(tokens)) == Some(json!(tokens)) {
+        return None;
+    }
+    let window = if model.starts_with("claude-") {
+        crate::models::claude_context(model, model)
+    } else {
+        0
+    };
+    Some(AgentEvent::Context {
+        context_tokens: tokens,
+        context_window: window,
+    })
 }
 
 fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
@@ -1091,6 +1157,12 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
         }
     }
     let mut out = vec![];
+    if !sub_agent {
+        out.extend(context_snapshot(
+            &v["message"],
+            &mut pending.lock().unwrap(),
+        ));
+    }
     for c in v
         .pointer("/message/content")
         .and_then(Value::as_array)
@@ -1196,7 +1268,9 @@ fn map_partial(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentE
         Some("message_start") => {
             let id = ev.pointer("/message/id").cloned().unwrap_or(Value::Null);
             p.insert(STREAMED.into(), json!({"id": id, "blocks": []}));
-            vec![]
+            context_snapshot(&ev["message"], &mut p)
+                .into_iter()
+                .collect()
         }
         Some("content_block_start")
             if ev.pointer("/content_block/type") == Some(&json!("text")) =>
@@ -3237,6 +3311,28 @@ mod tests {
     }
 
     #[test]
+    fn context_signal_claude_tracks_main_call_and_boundaries() {
+        let events = map_all(
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"main","usage":{"input_tokens":2,"cache_read_input_tokens":80,"cache_creation_input_tokens":8}}}}
+{"type":"assistant","message":{"id":"a","model":"main","usage":{"input_tokens":2,"cache_read_input_tokens":80,"cache_creation_input_tokens":8,"output_tokens":5}}}
+{"type":"assistant","parent_tool_use_id":"tool","message":{"model":"side","usage":{"input_tokens":900}}}
+{"type":"result","usage":{"input_tokens":500},"modelUsage":{"main":{"contextWindow":200000},"side":{"contextWindow":1000000}}}
+{"type":"system","subtype":"status","status":"compacting"}
+{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":95,"post_tokens":18}}"#,
+        );
+        let rows = serde_json::to_value(events).unwrap();
+        assert_eq!(rows[0]["context_tokens"], 90);
+        assert_eq!(rows[1]["context_tokens"], 95);
+        assert_eq!(rows[2]["type"], "usage");
+        assert_eq!(rows[2]["context_tokens"], 95);
+        assert_eq!(rows[2]["context_window"], 200000);
+        assert_eq!(rows[2]["input_tokens"], 500);
+        assert_eq!(rows[4]["running"], true);
+        assert_eq!(rows[5]["before"], 95);
+        assert_eq!(rows[5]["after"], 18);
+    }
+
+    #[test]
     fn the_context_is_the_last_calls_prompt_with_cache_writes_counted() {
         // The real run's result: input 6, cache read 118,336 and cache write 63,869 summed over its calls; its last call
         // sent 2 + 63,490 read + 379 written. The meter read "2 of 1M" when only input and cache reads were counted.
@@ -3264,7 +3360,7 @@ mod tests {
             .expect("a usage event");
         assert_eq!(
             usage,
-            (6, 118_336, 63_869, 154, 2 + 63_490 + 379, 1_000_000)
+            (6, 118_336, 63_869, 154, 2 + 63_490 + 379 + 55, 1_000_000)
         );
     }
 

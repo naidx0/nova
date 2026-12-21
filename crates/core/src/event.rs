@@ -374,6 +374,20 @@ pub enum AgentEvent {
         key: String,
         body: String,
     },
+    /// A live model-call snapshot, independent of billable usage.
+    Context {
+        context_tokens: u64,
+        context_window: u64,
+    },
+    Compaction {
+        running: bool,
+        before: Option<u64>,
+        after: Option<u64>,
+    },
+    /// First measured context after a boundary that did not include a count.
+    CompactionReading {
+        tokens: u64,
+    },
     Usage {
         #[serde(default)]
         input_tokens: u64,
@@ -389,7 +403,7 @@ pub enum AgentEvent {
         /// does not break them out. Never added to output: it is already counted there.
         #[serde(default)]
         reasoning_tokens: u64,
-        /// How full the context is now: the prompt of the turn's last model call (input, cache read and cache write of
+        /// How full the context is now: the last call including output (input, output, cache read and cache write of
         /// Claude's last `usage.iterations` entry). 0 when the agent does not say; the totals above add up every call.
         #[serde(default)]
         context_tokens: u64,
@@ -529,6 +543,11 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
     if let (Some(method), None) = (v.get("method").and_then(Value::as_str), v.get("id")) {
         let params = v.get("params")?;
         return match method {
+            "thread/compacted" => Some(AgentEvent::Compaction {
+                running: false,
+                before: None,
+                after: None,
+            }),
             "item/completed" => codex_item(params.get("item")?),
             "item/started" => codex_started(params.get("item")?),
             "turn/plan/updated" => Some(AgentEvent::Plan {
@@ -658,7 +677,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
             }
             if u.is_some() {
                 // Emit usage; the runner emits Exit afterwards. Summary text arrives via assistant events.
-                // The context is the last call's prompt; the totals sum every call of the turn.
+                // The context is the last call including output; the totals sum every call of the turn.
                 let last = u
                     .and_then(|u| u.get("iterations"))
                     .and_then(Value::as_array)
@@ -679,8 +698,9 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                         .and_then(Value::as_u64)
                         .unwrap_or(0),
                     context_tokens: lg("input_tokens")
-                        + lg("cache_read_input_tokens")
-                        + lg("cache_creation_input_tokens"),
+                        .saturating_add(lg("cache_read_input_tokens"))
+                        .saturating_add(lg("cache_creation_input_tokens"))
+                        .saturating_add(lg("output_tokens")),
                     context_window: 0,
                     calls: Default::default(),
                     cost_micro_usd: v
@@ -809,7 +829,7 @@ pub fn edit_patch(tool: &str, input: &Value) -> Option<(String, u32, u32)> {
 
 /// The usage of Codex's last model call (app-server `thread/tokenUsage/updated`: `last` is that call, `total` the thread's
 /// sum so far). Codex counts cached input inside `inputTokens`; here it is the cache reads and the input is the rest, as
-/// for Claude and for Codex's own logs (seq-usage `codex_line`). The context is the call's whole prompt.
+/// for Claude and for Codex's own logs (seq-usage `codex_line`). The context is the call's input and output.
 fn codex_usage(params: &Value) -> Option<AgentEvent> {
     let usage = params.get("tokenUsage")?;
     let last = usage.get("last")?;
@@ -839,7 +859,7 @@ fn codex_usage(params: &Value) -> Option<AgentEvent> {
         cache_read_tokens: cached,
         cache_creation_tokens: 0,
         reasoning_tokens: reasoning,
-        context_tokens: input,
+        context_tokens: g("totalTokens").max(input.saturating_add(output)),
         context_window: usage
             .get("modelContextWindow")
             .and_then(Value::as_u64)
@@ -940,6 +960,13 @@ pub fn codex_file_steps(item: &Value) -> Vec<AgentEvent> {
 /// A message or reasoning shows when it streams or completes, so its start shows nothing.
 fn codex_started(item: &Value) -> Option<AgentEvent> {
     match item.get("type").and_then(Value::as_str)? {
+        "contextCompaction" | "context_compaction" => {
+            return Some(AgentEvent::Compaction {
+                running: true,
+                before: None,
+                after: None,
+            })
+        }
         "commandExecution" | "command_execution" | "mcpToolCall" | "mcp_tool_call"
         | "fileChange" | "file_change" => {}
         _ => return None,
@@ -953,6 +980,16 @@ fn codex_started(item: &Value) -> Option<AgentEvent> {
 
 /// Codex item (exec `--json` uses snake_case types, app-server uses camelCase).
 fn codex_item(item: &Value) -> Option<AgentEvent> {
+    if matches!(
+        item["type"].as_str(),
+        Some("contextCompaction" | "context_compaction")
+    ) {
+        return Some(AgentEvent::Compaction {
+            running: false,
+            before: None,
+            after: None,
+        });
+    }
     let step = |kind, label: &str, target: String| AgentEvent::Step {
         place: None,
         kind,
@@ -2495,8 +2532,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn context_signal_codex_boundaries_and_missing_total() {
+        for (method, running) in [
+            ("item/started", true),
+            ("item/completed", false),
+            ("thread/compacted", false),
+        ] {
+            let line =
+                serde_json::json!({"method":method,"params":{"item":{"type":"contextCompaction"}}});
+            let event = serde_json::to_value(AgentEvent::parse_line(&line.to_string())).unwrap();
+            assert_eq!(event["type"], "compaction");
+            assert_eq!(event["running"], running);
+        }
+        let line = r#"{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":20,"outputTokens":5,"reasoningOutputTokens":3}}}}"#;
+        assert!(matches!(
+            AgentEvent::parse_line(line),
+            AgentEvent::Usage {
+                context_tokens: 25,
+                ..
+            }
+        ));
+    }
+
     /// Codex's `thread/tokenUsage/updated` is the usage of its last model call (`last`; `total` is the thread's sum so
-    /// far): input without its cached part, the cached part as cache reads, the call's whole prompt as the context.
+    /// far): input without its cached part, the cached part as cache reads, the call's input and output as the context.
     #[test]
     fn codex_token_usage_is_the_last_calls_usage() {
         let l = r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u","tokenUsage":{"total":{"totalTokens":9000,"inputTokens":8000,"cachedInputTokens":6000,"outputTokens":1000,"reasoningOutputTokens":400},"last":{"totalTokens":1650,"inputTokens":1200,"cachedInputTokens":800,"outputTokens":450,"reasoningOutputTokens":300},"modelContextWindow":272000}}}"#;
@@ -2518,7 +2578,7 @@ mod tests {
                 cache_read_tokens: 800,
                 cache_creation_tokens: 0,
                 reasoning_tokens: 300,
-                context_tokens: 1200,
+                context_tokens: 1650, // The generated output occupies context too.
                 context_window: 272_000,
                 calls: [("codex:t:9000".into(), [400, 450, 0, 800, 300])].into(),
                 cost_micro_usd: None,
