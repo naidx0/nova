@@ -260,6 +260,9 @@ export type Panel = {
   markdown?: string;
   // An artifact's own content, for Copy and Open in browser; `html` is the page the pane draws from it.
   source?: string;
+  // A side thread's Files tab keeps the identity of its own host after the inspector closes.
+  page?: boolean;
+  fileHost?: { thread: string; online: boolean } | null;
   // The thread of another computer the artifact came from: its pictures come from there.
   thread?: string;
   // The changed file a page was opened from: its source opens read-only in the diff.

@@ -45,6 +45,7 @@ import { blockPage, BlockView } from "./blocks";
 import {
   call,
   queries,
+  readHtmlPage,
   sideSend,
   type Subagent,
   reason,
@@ -69,7 +70,7 @@ import { offline, watchPreview } from "./session_bench";
 import { Approval } from "./thread";
 import { Bot } from "./roster";
 import type { ReviewProject } from "./review_panel";
-import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
+import { Host, ProjectFiles, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
 import { osNotice } from "./notice";
 import { fileKind } from "./file_kind";
 const DiffEditor = lazy(() => import("./editor"));
@@ -665,6 +666,17 @@ function OwnerDevActions({ thread, owner, folder }: { thread: string; owner: str
   );
 }
 
+function LinkedPage({ thread, path, hidden, children }: React.PropsWithChildren<{ thread: string; path: string; hidden: boolean }>) {
+  const [html, show] = useState<string | null>();
+  useEffect(() => {
+    let live = true;
+    void readHtmlPage(thread, path).then(page => live && show(page), () => live && show(null));
+    return () => { live = false; };
+  }, [thread, path]);
+  if (html === undefined) return <small>Opening page...</small>;
+  return html === null ? children : <Browser html={html} hidden={hidden} />;
+}
+
 export function Files({ scope, prefs, rev, name, line, request, changes, select, hidden }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   // The panel that named `name`: each click opens a new one, so the same file named again is shown again.
@@ -776,7 +788,11 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
         </div>
         {selected && (
           <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
-            {fileKind(selected) ? (
+            {request && "page" in request && request.page && scope.thread && !scope.session && selected === name ? (
+              <LinkedPage key={JSON.stringify([scope.thread, selected])} thread={scope.thread} path={selected} hidden={hidden}>
+                {edit(selected, head(selected))}
+              </LinkedPage>
+            ) : fileKind(selected) ? (
               <Suspense fallback={<small>Opening file...</small>}>
                 <FilePreview key={selected} path={selected} scope={scope} rev={rev} hidden={hidden} head={head(selected)}
                   source={(bar, draft) => edit(selected, bar, draft)} start={selected === name && line != null ? "source" : "preview"} />
@@ -1051,6 +1067,15 @@ export function Workbench({
           <p>Open a thread on this computer to review its changes.</p>
         );
       case "Files":
+        if (p.thread) {
+          const select = (name?: string, line?: number) => open({ ...p, name, line, page: false });
+          return <Host.Provider value={p.fileHost}>
+            <ProjectFiles.Provider value={{ list: [], open: select }}>
+              <Files key={p.thread} scope={{ thread: p.thread }} prefs={prefs} rev={rev} changes={[]}
+                name={p.name} line={p.line} request={p} select={select} hidden={hidden || !front} />
+            </ProjectFiles.Provider>
+          </Host.Provider>;
+        }
         return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} request={p} select={(n) => open({ tool: "Files", name: n })} hidden={hidden || !front} />;
       case "Terminal":
         return (

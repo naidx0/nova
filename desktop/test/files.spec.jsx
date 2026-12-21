@@ -474,3 +474,12 @@ test("a failed thread watch retries, follows the owner back and cancels stale re
   await vi.advanceTimersByTimeAsync(6000);
   expect(calls.slice(4)).toEqual([["9", "8"]]);
 });
+
+test("a linked HTML page reads from its thread for the sandboxed browser", async () => {
+  window.nova.call.mockImplementation(async method => {
+    if (method === "files") return ["page.html"];
+    throw Error("Host computer offline");
+  });
+  await show("page.html", "23", { page: true });
+  expect(window.nova.call).toHaveBeenCalledWith("thread_file", { thread: "23", path: "page.html" });
+});

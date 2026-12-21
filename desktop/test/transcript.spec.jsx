@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { queries, useQuery } from "../src/api";
 import { QueryStore } from "../src/queries";
-import { Host, notice, OfflineBanner } from "../src/message_base";
+import { Follow, ProjectFiles, Host, notice, OfflineBanner } from "../src/message_base";
 import { Approval, Transcript } from "../src/thread";
 import { Station } from "../src/pages";
 import { ReviewPanel } from "../src/review_panel";
@@ -1757,4 +1757,30 @@ test("reopening a finished run shows the latest stored agent plan under Steps", 
   expect(host.querySelectorAll(".agentPlan")).toHaveLength(1);
   expect(host.textContent).toContain("1 of 3 done");
   expect([...host.querySelectorAll(".agentPlan li")].map(item => item.textContent)).toEqual(planItems.map(i => i.text));
+});
+
+test("parenthesized file links and embeds activate once without navigating the renderer", async () => {
+  const open = vi.fn(), follow = vi.fn();
+  const text = "([when to use which](docs/when-to-use-which.md)) ![chart](plot.png) ![](page.html) " +
+    "[source](file:///studio/src/app.ts#L10) [![site](icon.png)](https://example.org) " +
+    "![unsafe](javascript:run) [escape](/tmp/../studio/src/app.ts)";
+  await act(async () => root.render(<Follow.Provider value={follow}>
+    <ProjectFiles.Provider value={{ root: "/studio", list: ["src/app.ts"], open }}>
+      <Reply text={text} />
+    </ProjectFiles.Provider>
+  </Follow.Provider>));
+  const links = [...host.querySelectorAll("a")];
+  for (const label of ["when to use which", "chart", "page.html", "source", "site"]) {
+    const link = links.find(a => a.textContent === label);
+    expect(link, label).toBeDefined();
+    expect(link.tabIndex).toBe(0);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    (link.querySelector("svg") || link).dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+  }
+  expect(host.querySelector("a a, img")).toBeNull();
+  expect(links.find(a => a.textContent === "escape").tabIndex).toBe(-1);
+  expect(open.mock.calls).toEqual([["docs/when-to-use-which.md", undefined], ["plot.png", undefined],
+    ["page.html", undefined], ["src/app.ts", 10]]);
+  expect(follow.mock.calls).toEqual([["https://example.org"]]);
 });

@@ -357,8 +357,13 @@ export const pickScope = (thread?: string, newThread?: boolean) =>
 // A side thread's links and file chips open the parent's Files only when the engine says it works in the parent's own
 // folder here: a child with a worktree of its own, on another computer (named or not) or in another folder has files
 // the parent's list does not name.
-export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: ProjectFileList | null) =>
-  child.parent_folder ? files : null;
+export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: ProjectFileList | null, own: ProjectFileList | null = null) =>
+  child.parent_folder ? files : own;
+// A listing helps match short names, but the thread can read an explicit path while it loads or on another computer.
+export function threadFiles(list: string[] | undefined, root: string | undefined, scoped: boolean, open: (p: Panel) => void): ProjectFileList | null {
+  return list || scoped ? { list: list ?? [], root, open: (name, line) => open({ tool: "Files", name, line,
+    ...(!line && /\.html?$/i.test(name) ? { page: true } : {}) }) } : null;
+}
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
 export const threadPick = (seat?: Data, kept?: Data, fallback?: Data | null) =>
@@ -1183,8 +1188,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   const slash = mention?.[1] === "/";
   // An open thread keeps its folder's files listed, so a file a message names opens in Files. The list is read again
   // when its key moves.
+  const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
+  const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }).data?.project as string | undefined;
   const listing = fileListing({
-    thread, workspace: copied ? "" : current?.workspace, project: scope.project,
+    thread, workspace: copied ? "" : pilotFolder || current?.workspace, project: scope.project,
     picking: popup === "Search" || mention?.[1] === "@", changed: changes.data?.length ?? 0,
   });
   const listed = useRef({ key: "", n: 0 });
@@ -1192,13 +1199,16 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   const files = useQuery<string[]>(listing ? via("files", scope) : "", scope, listed.current.n);
   const fileList = useRef<string[]>(undefined);
   fileList.current = steadyList(fileList.current, files.data);
+  const fileRoot = copied ? ownerFolder : pilotFolder || rootOf(current) || (!thread ? scope.project : undefined);
+  const scoped = !!thread && !!(fileRoot || copied || guest || current?.workspace);
   const projectFiles = useMemo(
-    () => (fileList.current ? {
-      list: fileList.current, root: current?.folder || scope.project,
-      open: (name: string, line?: number) => open({ tool: "Files", name, line }),
-    } : null),
-    [fileList.current, current?.folder, scope.project],
+    () => threadFiles(fileList.current, fileRoot, scoped, open),
+    [fileList.current, fileRoot, scoped],
   );
+  const childHost = sideData.data?.host;
+  const childList = useQuery<string[]>(child && !child.parent_folder && !guest && sideData.data && !childHost ? "files" : "", { thread: child?.id });
+  const childFiles = child && !guest && sideData.data ? threadFiles(childList.data, undefined, true,
+    p => open({ ...p, thread: child.id, fileHost: childHost })) : null;
   const messages: Data[] = detail.data?.messages || [];
   const edits = useQuery<{ id: number; files: Change[] }[]>(
     current && messages.some((m) => m.kind === "step") ? "turnChanges" : "",
@@ -1241,8 +1251,6 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       });
   }
   const starter = newThread || !!thread;
-  const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
-  const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }).data?.project as string | undefined;
   const pilotProvider = pilot && assignedProvider(providers, pilot.agent, prefs.hidden);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
@@ -2139,7 +2147,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     </div>
     {sideData.error}
     <Follow.Provider value={url => followLink(url, { id: child.id, uid: sidePreviewUid })}>
-    <ProjectFiles.Provider value={sideFiles(child, projectFiles)}>
+    <ProjectFiles.Provider value={sideFiles(child, projectFiles, childFiles)}>
     <Transcript
       key={child.id}
       messages={sideData.data?.messages || []}

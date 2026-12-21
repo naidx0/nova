@@ -2041,6 +2041,12 @@ article .linkHost {
   font: var(--f12) var(--mono);
   color: var(--warn);
 }
+article .mdLink:not([aria-disabled]) {
+  cursor: pointer;
+}
+article .mdLink:not([aria-disabled]):hover {
+  text-decoration-thickness: 2px;
+}
 /* A file the project cannot open: quiet, and nothing to press. */
 article .mdLink[aria-disabled="true"] {
   color: var(--t3);

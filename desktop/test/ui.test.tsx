@@ -2541,6 +2541,19 @@ test("a module loaded after the first paint never fails the window; the transcri
 // A side thread's reply linked `src/app.ts` and the click opened the parent's copy: the pane read the parent thread's
 // files. A child with a worktree of its own, on another computer (named or not) or in another folder has files the
 // parent's list does not name. Only the engine knows which (`parent_folder`); a row that does not say opens nothing.
+test("Pilot and remote threads can open explicit Markdown paths without a local listing", () => {
+  const opened: Data[] = [];
+  for (const root of ["/pilot", "/owner", undefined]) {
+    const files = app.threadFiles(undefined, root, true, panel => opened.push(panel));
+    assert.ok(files);
+    assert.equal(files.root, root);
+    assert.deepEqual(files.list, []);
+    files.open("docs/when-to-use-which.md", 10);
+    assert.deepEqual(opened.at(-1), { tool: "Files", name: "docs/when-to-use-which.md", line: 10 });
+  }
+  assert.equal(app.threadFiles(undefined, undefined, false, none), null);
+});
+
 test("a side thread's file links open the parent's Files only when it works in the parent's folder here", () => {
   const files = { list: ["src/app.ts"], root: "/studio", open() {} };
   const row: Subagent = {
@@ -2552,7 +2565,11 @@ test("a side thread's file links open the parent's Files only when it works in t
   assert.equal(app.sideFiles({ ...row, parent_folder: false }, files), null);
   assert.equal(app.sideFiles(row, files), null, "no machine name is not proof it runs here");
   assert.equal(app.sideFiles(remote, files), null);
-  assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
+  // A separate checkout can now supply its own opener, never the parent's.
+  const own = { ...files, root: "/child" };
+  assert.equal(app.sideFiles(remote, files, own), own);
+  assert.equal(app.sideFiles({ ...row, parent_folder: true }, files, own), files);
+  assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles, childFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
 });
 
 // Small coloured words a turn or its review shows: a number in code or JSON, and a finding's severity. Each is read
