@@ -2172,6 +2172,17 @@ article .mdLink[aria-disabled="true"] {
 /* A live glyph fills its whole box where an icon keeps a margin inside its own, so it draws at 14px in the icon's
    15px place, on whole pixels: the same optical size, and the words never move when the step finishes. */
 .steps .step > .spin,
+@container (max-width: 500px) {
+  .sideComposer {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    row-gap: 0;
+  }
+  .sideComposer textarea { grid-area: 1 / 1 / 2 / -1; width: 100%; padding-inline: 10px; }
+  .sideComposer .add { grid-area: 2 / 1; }
+  .sideComposer .model { grid-area: 2 / 3; max-width: 40cqi; }
+  .sideComposer .send { grid-area: 2 / 4; }
+}
 .working > .spin {
   width: 14px;
   height: 14px;
@@ -2791,6 +2802,10 @@ article .mdLink[aria-disabled="true"] {
 }
 /* The prompt box under a side thread mirrors the chat's composer: .composer's own fill, edge and focus, the chat
    composer's corners, inset and round send, and nothing under it. */
+.bench:has(> .sideComposer), .swarmInspector {
+  --cz-in: 7px;
+  container-type: inline-size;
+}
 .sideComposer {
   --cz-in: 7px;
   display: flex;
@@ -2810,7 +2825,7 @@ article .mdLink[aria-disabled="true"] {
   padding-inline: 8px;
 }
 .sideComposer .model b { font-weight: 500; }
-.sideComposer .model:disabled { opacity: 1; }
+.sideComposer .model:disabled { color: var(--t1); }
 .sideComposer .send:disabled {
   background: var(--s2);
   color: var(--quiet);
