@@ -666,8 +666,8 @@ struct Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
-        self.conn.close(0u32.into(), b"done");
         self.phones.left(&self.key, &self.conn);
+        self.conn.close(0u32.into(), b"done");
     }
 }
 

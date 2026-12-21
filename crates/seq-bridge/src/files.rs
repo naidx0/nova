@@ -528,6 +528,8 @@ pub fn changes_kept(root: &Path) -> R<Value> {
 /// files. Only a file [`changes`] lists has one, so a name never reaches the rest of the folder. `cut`: the end is missing.
 pub fn patch(root: &Path, name: &str) -> R<Value> {
     const MOST: usize = 256 * 1024;
+    // Resolved once: what git checks and what is read stay in one folder, even if a link to it is moved meanwhile.
+    let root = &sequence_core::checkpoint::plain(&root.canonicalize().map_err(e)?);
     let listed = changes_kept(root)?;
     let row = listed
         .as_array()
@@ -561,8 +563,7 @@ pub fn patch(root: &Path, name: &str) -> R<Value> {
         if git(root, &still)?.is_empty() {
             return Err("That file has no changes now.".into());
         }
-        let path = root.canonicalize().map_err(e)?.join(name);
-        let new = sequence_core::history_import::read_selected(&path, 1024 * 1024)
+        let new = sequence_core::history_import::read_selected(&root.join(name), 1024 * 1024)
             .map_err(|why| format!("That file cannot be shown: {why}."))?;
         let new = (String::from_utf8(new).ok())
             .filter(|s| !s.contains('\0'))
