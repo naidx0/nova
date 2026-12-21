@@ -19,6 +19,7 @@ function load(file: string, platform: string, modules: Record<string, unknown>, 
   runInNewContext(readFileSync(new URL(file, desktop), "utf8"), {
     Buffer,
     console,
+    AbortController,
     AbortSignal,
     setTimeout,
     clearTimeout,
@@ -133,6 +134,84 @@ async function startHost(
     quit: () => quit.emit("before-quit", { preventDefault() {} }),
     closeLast: () => quit.emit("window-all-closed") };
 }
+
+function persistentDiscovery(publishAt: number, exitCode: number | null = null) {
+  let elapsed = 0;
+  const child = Object.assign(new EventEmitter(), { exitCode: null as number | null, signalCode: null, unref() {} });
+  const descriptor = { port: 8080, pid: 42, host_generation: "a".repeat(32), profile: null };
+  class Socket extends EventEmitter {
+    readyState = 1;
+    constructor() {
+      super();
+      queueMicrotask(() => this.emit("open"));
+    }
+    send(frame: string) {
+      const { id, method } = JSON.parse(frame);
+      const result = method === "host.hello" ? descriptor : method;
+      queueMicrotask(() => this.emit("message", JSON.stringify({ id, result })));
+    }
+    terminate() {}
+  }
+  const module = { exports: {} as any };
+  const modules: Record<string, unknown> = {
+    "node:child_process": { spawn: () => child },
+    "node:timers/promises": { async setTimeout(ms: number) {
+      elapsed += ms;
+      if (exitCode !== null && child.exitCode === null) {
+        child.exitCode = exitCode;
+        child.emit("exit", exitCode, null);
+      }
+      if (elapsed > 45000) throw Error("Discovery did not settle");
+    } },
+    "node:fs/promises": { async readFile() {
+      if (elapsed < publishAt) throw Error("Descriptor missing");
+      return JSON.stringify(descriptor);
+    } },
+    "node:net": { createConnection() {
+      const pipe = Object.assign(new EventEmitter(), { setEncoding() { return this; }, destroy() {} });
+      const identity = { ...descriptor, data: fileURLToPath(desktop).slice(0, -1), credential: "b".repeat(64) };
+      queueMicrotask(() => pipe.emit("data", JSON.stringify(identity) + "\n"));
+      return pipe;
+    } },
+    ws: Socket,
+  };
+  runInNewContext(readFileSync(new URL("host.cjs", desktop), "utf8"), {
+    module, AbortSignal, AbortController, Date: { now: () => elapsed },
+    process: { platform: "darwin" },
+    require: (name: string) => name in modules ? modules[name] : require(name),
+  });
+  return { host: module.exports, elapsed: () => elapsed };
+}
+
+test("a live persistent host publishing at 41s answers the first RPC without going offline", async () => {
+  const { host } = persistentDiscovery(41000);
+  const { calls, rpc } = await startHost("darwin", false, {
+    "./host.cjs": { attachOrSpawn: (binary: string, env: object, signal: AbortSignal) =>
+      host.attachOrSpawn(binary, { ...env, SEQUENCE_DATA: fileURLToPath(desktop) }, signal) },
+  }, undefined, true);
+  assert.equal(await rpc(), "home");
+  assert.deepEqual(calls, []);
+});
+
+test("a persistent host exiting with an error ends discovery on the first poll", async () => {
+  const { host, elapsed } = persistentDiscovery(Infinity, 7);
+  await assert.rejects(host.attachOrSpawn("fake", { SEQUENCE_DATA: fileURLToPath(desktop) }), /exited.*7/);
+  assert.equal(elapsed(), 100);
+});
+
+test("closing the last window or quitting cancels persistent discovery", async () => {
+  for (const action of ["closeLast", "quit"] as const) {
+    let discovery!: AbortSignal;
+    const session = await startHost("darwin", false, {
+      "./host.cjs": { attachOrSpawn: (_: string, env: object, signal: AbortSignal) => {
+        discovery = signal;
+        return new Promise(() => {});
+      } },
+    }, undefined, true);
+    session[action]();
+    assert.ok(discovery.aborted);
+  }
+});
 
 test("last window detaches even without a close event, only explicit Quit stops the host", async () => {
   const start = () => startHost("win32", false, {}, undefined, true);
