@@ -906,3 +906,30 @@ test("a watched command reaches the stream before storage, completes once and cl
   assert.equal(view.getSnapshot()!.steps, undefined);
   off();
 });
+
+test("a visible swarm coalesces child steps without reading sibling transcripts or reacting to text", async () => {
+  const reads: string[] = [];
+  const store = new QueryStore(async (method, params) => {
+    reads.push(method + "/" + (params.thread ?? params.thread_id));
+    return method === "thread_sessions" ? [{ id: 2 }, { id: 3 }] : snapshot(params.thread, "");
+  });
+  const lead = store.query("detail", { thread: "1" }).subscribe(listen);
+  const swarm = store.query("thread_sessions", { thread_id: 1 }).subscribe(listen);
+  await tick();
+  reads.length = 0;
+  const step = (thread_id: number, type = "step") => store.dispatch("thread://event", { thread_id, event: { type } });
+  step(9);
+  step(2, "text");
+  await new Promise(resolve => setTimeout(resolve, 160));
+  assert.deepEqual(reads, []);
+  step(2);
+  step(3);
+  step(2, "approval");
+  await new Promise(resolve => setTimeout(resolve, 160));
+  assert.deepEqual(reads.sort(), ["detail/1", "thread_sessions/1"]);
+  swarm();
+  step(2);
+  await new Promise(resolve => setTimeout(resolve, 160));
+  assert.equal(reads.length, 2);
+  lead();
+});
