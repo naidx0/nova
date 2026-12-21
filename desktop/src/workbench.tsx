@@ -45,6 +45,8 @@ import { blockPage, BlockView } from "./blocks";
 import {
   call,
   queries,
+  sideSend,
+  type Subagent,
   reason,
   rpc,
   via,
@@ -64,6 +66,7 @@ import {
 import { Figure, contextPercent, PlanWindow, nameOf, reportsLimit, windowsOf } from "./quota";
 import { seen, useRuns } from "./actions";
 import { offline, watchPreview } from "./session_bench";
+import { Approval } from "./thread";
 import { Bot } from "./roster";
 import type { ReviewProject } from "./review_panel";
 import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
@@ -1252,6 +1255,35 @@ export function WatchThreads({ thread, side, online, retry }: {
   return null;
 }
 
+export function SideControls({ thread, child, questions, report, swarm }: {
+  thread: string;
+  child: Subagent;
+  questions: Data[];
+  report: (message: string) => void;
+  swarm: boolean;
+}) {
+  const refresh = () => {
+    queries.refresh(["home", "detail", "activity"], child.id);
+    queries.refresh(["detail", "thread_sessions"], thread);
+  };
+  return <>
+    {questions.map(q => <Approval key={q.item.id} question={q} refresh={refresh} />)}
+    {child.running && <button onClick={() => rpc("stopChild", { thread, id: child.id }).then(refresh, e => report(reason(e)))}>
+      Stop side thread
+    </button>}
+    <SideComposer title={child.title || child.model} running={child.running} send={async text => {
+      try {
+        if (swarm && !child.running) await rpc("session_prompt", { session_id: Number(child.id), text: text.trim(), who: "me" });
+        else await call("send", sideSend(child.id, text));
+        refresh();
+      } catch (e) {
+        report(reason(e));
+        throw e;
+      }
+    }} />
+  </>;
+}
+
 // The prompt box under a side thread: Enter sends, Shift+Enter breaks the line.
 export function SideComposer({ title, running, send }: {
   title: string;
@@ -1430,6 +1462,7 @@ export function LiveOverview({ scope, browse, limits, accounts, provider, ...pro
 }
 
 export function Overview({
+  openSwarm,
   thread,
   machine,
   branch,
@@ -1449,6 +1482,7 @@ export function Overview({
   changes: Change[];
   agents: Data[];
   pending: Data[];
+  openSwarm?: () => void;
   // The plan the thread draws on (threadPlans, from LiveOverview); none, and Plan Usage is left out.
   plans: Data[];
   running?: Running[];
@@ -1532,6 +1566,7 @@ export function Overview({
         )}
         {!!agents.length && (
           <Section title="Agents" count={live ? <><Figure value={live} /> running</> : <Figure value={agents.length} />}>
+            {openSwarm && <Row icon={GitBranch} label="Open swarm" onClick={openSwarm} />}
             {(all ? order : order.slice(0, 4)).map((a) => {
               const state = agentState(a, pending);
               const Icon = stateIcon[state];

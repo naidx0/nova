@@ -57,6 +57,41 @@ export type Subagent = {
   /** It works in its lead's folder on this computer: only then do its file links open the lead's Files. */
   parent_folder?: boolean;
 };
+export type SessionRow = {
+  id: number;
+  title: string;
+  agent: string;
+  model: string;
+  status: "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
+  files: number;
+  plus: number;
+  minus: number;
+  pr: string | null;
+  pr_state: string | null;
+  latest: string;
+  runs_on: string;
+  machine_name?: string;
+  parent_folder: boolean;
+};
+export type RelayTrace = {
+  id: string;
+  from_id: string;
+  from_name: string;
+  to_id: string;
+  to_name: string;
+  to_is_pilot: boolean;
+  timestamp: string;
+  status: "Replied" | "Delivered" | "Waiting";
+  message: string;
+  reply: [string, string] | null;
+  pr_number: number | null;
+};
+export type Delegation = {
+  subagent_counts: Record<"total" | "running" | "done" | "stopped" | "failed", number>;
+  relays: RelayTrace[];
+  step: { label: string; target: string; started_at_ms: number } | null;
+  turn_started_at_ms: number | null;
+};
 export type Model = {
   id: string;
   name: string;
@@ -1057,7 +1092,7 @@ export interface DesktopRpc {
       preview_uid?: string | null;
       imported?: Imported | null;
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
-      detail: Data & { subagents: Subagent[]; limit: LimitHold | null };
+      detail: Data & Delegation & { subagents: Subagent[]; limit: LimitHold | null };
       messages: Data[];
       members: ChatMember[];
       artifacts: Artifact[];
@@ -1752,7 +1787,7 @@ export interface DesktopRpc {
   thread_pr_watch: [{ thread_id: number; on: boolean }, PrWatch];
   thread_pr_watch_state: [{ thread_id: number }, PrWatch];
   thread_rename: [{ thread_id: number; title: string }, boolean];
-  thread_sessions: [{ thread_id: number }, Array<Data>];
+  thread_sessions: [{ thread_id: number }, SessionRow[]];
   thread_set_archived: [{ thread_id: number; archived: boolean }, boolean];
   thread_set_color: [{ thread_id: number; color?: string | null }, boolean];
   thread_set_pinned: [{ thread_id: number; pinned: boolean }, boolean];
@@ -1920,3 +1955,5 @@ export function onArea(
     if (areaOf(topic) === area) fn(topic, payload);
   });
 }
+
+export const sideSend = (id: string, text: string) => ({ thread_id: id, worktree: false, model: "", effort: "", text: text.trim() });
