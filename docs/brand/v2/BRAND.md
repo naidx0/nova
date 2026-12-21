@@ -601,7 +601,7 @@ keeps the brand.
 | A plan window's bar | `.quotaBar` | `height: 8px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
 | What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |
 | The even-pace tick | `.quotaPace` | `width: 2px`, `background: var(--t1)` |
-| The rail's rings | `.rail .railRings` | `width: calc(2 * var(--space-16))`, `height: calc(2 * var(--space-16))`, `transform: rotate(-90deg)` |
+| The rail's rings | `.rail .railRings` | `width: calc(2 * var(--space-12))`, `height: calc(2 * var(--space-12))`, `transform: rotate(-90deg)` |
 | The foot gauge's line | `.gaugeFill` | `width: var(--fill)`, `height: 1px`, `bottom: 1px` |
 | The foot gauge's pace mark | `.gaugePace` | `border-left: 1px dotted var(--t3)` |
 | Claude's colour | `.quotaBar[data-provider="claude"]` | `--quota: var(--u0)` |
