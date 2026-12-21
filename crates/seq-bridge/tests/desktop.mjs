@@ -579,6 +579,8 @@ test(
     assert.deepEqual(await call("settings"), {
       ...patch,
       wrap: false,
+      // Settings includes projectStyles even before the first project is styled.
+      projectStyles: {},
       auto_resume_on_reset: true,
       auto_failover: false,
       failover_order: [],
