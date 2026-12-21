@@ -392,6 +392,11 @@ export class QueryStore {
     }
   }
 
+  private openLeads(id: string) {
+    return Array.from(this.entries.values()).filter(entry => entry.method === "detail" && entry.listeners.size &&
+      entry.snapshot?.data?.detail?.subagents?.some((child: Data) => child.id === id));
+  }
+
   dispatch(topic: string, payload: Data = {}, schedule?: (flush: () => void) => void) {
     const id = payload?.thread_id == null ? undefined : String(payload.thread_id);
     const event = payload?.event;
@@ -526,6 +531,10 @@ export class QueryStore {
           entry.archived = false;
           this.invalidate(entry);
         }
+      } else if (id && topic === "thread://archived" && (payload.source === "sweep" || payload.source === "mcp")
+        && this.openLeads(id).length) {
+        // The lead and idle sweep can archive a worker while its inspector is still reading it.
+        this.refresh(["detail"], id);
       } else if (id) this.forget(id);
       // Deletion cascades to descendants whose IDs can be reused. The event only names the root.
       if (topic === "thread://deleted") {
@@ -534,13 +543,10 @@ export class QueryStore {
       }
       return this.refresh(["home", "archived_threads"]);
     }
-    if (topic === "thread://report" || topic === "thread://settlement") {
+    if (topic === "thread://report" || topic === "thread://settlement" || topic === "thread://done") {
       // Settlement precedes the report that names the parent. An open lead already lists its children.
-      for (const entry of this.entries.values()) {
-        if (entry.method !== "detail" || !entry.listeners.size) continue;
-        if (entry.snapshot?.data?.detail?.subagents?.some((child: Data) => child.id === id))
-          this.refresh(["detail", ...metadata], entry.params.thread, 100);
-      }
+      if (id) for (const lead of this.openLeads(id))
+        this.refresh(["detail", ...metadata], lead.params.thread, 100);
       if (payload?.parent != null) this.refresh(["detail", ...metadata], String(payload.parent), 100);
     }
     if (topic === "thread://settlement" || topic === "thread://done" || topic === "thread://worktree")

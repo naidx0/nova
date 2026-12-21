@@ -301,6 +301,7 @@ declare global {
   interface Window {
     nova: {
       clipboardImage: () => Promise<Uint8Array<ArrayBuffer> | null>;
+      filePath: (file: File) => string;
       saveImage: (bytes: Uint8Array) => Promise<string>;
       platform: string;
       call: <T = any>(method: string, params?: Data) => Promise<T>;

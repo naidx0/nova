@@ -1,3 +1,5 @@
+import { ModelEffortMenu } from "./picker";
+import { imagePrompt, imageWarning, invalidImages, pasteImages } from "./images";
 import { useContext, useId, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
 import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
@@ -46,6 +48,8 @@ import {
   call,
   queries,
   sideSend,
+  effortLabel,
+  type Provider,
   type Subagent,
   reason,
   rpc,
@@ -1255,68 +1259,141 @@ export function WatchThreads({ thread, side, online, retry }: {
   return null;
 }
 
-export function SideControls({ thread, child, questions, report, swarm }: {
+type SideModel = { model: string; effort?: string };
+
+export function SideControls({ thread, child, questions, report, swarm, seat, providers }: {
   thread: string;
   child: Subagent;
   questions: Data[];
   report: (message: string) => void;
   swarm: boolean;
+  seat?: Data;
+  providers?: Provider[];
 }) {
   const refresh = () => {
     queries.refresh(["home", "detail", "activity"], child.id);
     queries.refresh(["detail", "thread_sessions"], thread);
   };
+  const provider = providers?.find(p => p.id === seat?.agent);
   return <>
     {questions.map(q => <Approval key={q.item.id} question={q} refresh={refresh} />)}
-    {child.running && <button onClick={() => rpc("stopChild", { thread, id: child.id }).then(refresh, e => report(reason(e)))}>
-      Stop side thread
-    </button>}
-    <SideComposer title={child.title || child.model} running={child.running} send={async text => {
-      try {
-        if (swarm && !child.running) await rpc("session_prompt", { session_id: Number(child.id), text: text.trim(), who: "me" });
-        else await call("send", sideSend(child.id, text));
+    <SideComposer title={child.title || child.model} running={child.running}
+      provider={provider} model={seat?.model || child.model} effort={seat?.effort || child.effort}
+      stop={() => rpc("stopChild", { thread, id: child.id }).then(refresh, e => report(reason(e)))}
+      send={async (text, pick) => {
+        // A session prompt preserves the worker's seat but cannot carry a model change.
+        if (swarm && !child.running && !pick) await rpc("session_prompt", { session_id: Number(child.id), text: text.trim(), who: "me" });
+        else await call("send", { ...sideSend(child.id, text), ...(pick && { provider: provider?.id, model: pick.model, effort: pick.effort || "" }) });
         refresh();
-      } catch (e) {
-        report(reason(e));
-        throw e;
-      }
-    }} />
+      }} />
   </>;
 }
 
-// The prompt box under a side thread: Enter sends, Shift+Enter breaks the line.
-export function SideComposer({ title, running, send }: {
+export function SideComposer({ title, running, send, stop, provider, model, effort }: {
   title: string;
   running: boolean;
-  send: (text: string) => Promise<unknown>;
+  send: (text: string, pick?: SideModel) => Promise<unknown>;
+  stop?: () => void;
+  provider?: Provider;
+  model?: string;
+  effort?: string;
 }) {
   const [say, type] = useState("");
   const [busy, setBusy] = useState(false);
-  const submit = () => {
-    if (!say.trim() || busy) return;
+  const [files, setFiles] = useState<File[]>([]);
+  const [error, report] = useState("");
+  const [pasting, count] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const [at, show] = useState<Point>();
+  const [pick, choose] = useState<SideModel>();
+  const current = provider?.models.find(m => m.id === (pick?.model ?? model));
+  const level = pick ? pick.effort : effort;
+  const ready = !!say.trim() || !!files.length;
+  function attach(next: File[]) {
+    if (!next.length || busy) return;
+    const images = next.filter(f => f.type.startsWith("image/"));
+    if (invalidImages(images)) return report(imageWarning);
+    if (next.some(f => !f.type.startsWith("image/") && !window.nova.filePath(f)))
+      return report("Choose a file on this computer.");
+    report("");
+    setFiles(prev => [...prev, ...next]);
+  }
+  async function submit() {
+    if (!ready || busy || pasting) return;
     setBusy(true);
-    // A send that fails keeps the words; the caller says why.
-    send(say).then(() => type(""), () => {}).finally(() => setBusy(false));
-  };
-  return (
-    <form className="composer sideComposer" onSubmit={(e) => {
-      e.preventDefault();
-      submit();
-    }}>
-      <textarea rows={1} value={say} aria-label={"Message " + title}
-        placeholder={running ? "Steer this side thread" : "Follow up on this side thread"}
-        onChange={(e) => type(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            submit();
-          }
-        }} />
-      <button type="submit" className="primary send" aria-label="Send" disabled={!say.trim() || busy}>
-        <ArrowUp />
-      </button>
+    report("");
+    try {
+      const session = queries.submissionSession;
+      const paths = files.filter(f => !f.type.startsWith("image/")).map(f => {
+        const path = window.nova.filePath(f);
+        return "@" + (/\s/.test(path) ? JSON.stringify(path) : path);
+      });
+      const text = await imagePrompt([say.trim(), ...paths].filter(Boolean).join("\n"),
+        files.filter(f => f.type.startsWith("image/")), bytes => {
+          session.throwIfAborted();
+          return window.nova.saveImage(bytes);
+        });
+      if (session.aborted) return;
+      await send(text, running ? undefined : pick);
+      type("");
+      setFiles([]);
+    } catch (e) {
+      report(reason(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    {!!files.length && <div className="threadChips">
+      {files.map((file, i) => <button key={i} disabled={busy} aria-label={"Remove " + file.name}
+        onClick={() => setFiles(prev => prev.filter((_, index) => index !== i))}>
+        <span className="truncate">{file.name}</span><X />
+      </button>)}
+    </div>}
+    <form className="composer sideComposer" onSubmit={e => { e.preventDefault(); void submit(); }}
+      onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); attach(Array.from(e.dataTransfer.files)); }}>
+      <input hidden type="file" multiple ref={input} onChange={e => {
+        attach(Array.from(e.target.files || []));
+        e.target.value = "";
+      }} />
+      <div className="composeBar">
+        <button type="button" className="add" title="Attach files" disabled={busy} onClick={() => input.current?.click()}><Plus /></button>
+        <textarea rows={1} value={say} aria-label={"Message " + title} readOnly={busy}
+          placeholder={running ? "Message side thread..." : "Send a follow-up..."}
+          onChange={e => type(e.target.value)}
+          onPaste={e => {
+            if (busy) return;
+            const data = e.clipboardData;
+            const result = data.files.length ? Array.from(data.files) : pasteImages(data, window.nova.clipboardImage);
+            if (Array.isArray(result) || !data.getData("text/plain")) e.preventDefault();
+            if (Array.isArray(result)) attach(result);
+            else {
+              count(n => n + 1);
+              void result.then(attach).catch(e => report(reason(e))).finally(() => count(n => n - 1));
+            }
+          }}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void submit();
+            }
+          }} />
+        {model && <button type="button" className="model" disabled={running || busy || !current}
+          data-trigger aria-expanded={!!at} onClick={e => show(at ? undefined : under(e.currentTarget))}>
+          <b className="truncate">{current?.label || current?.name || model}</b>
+          {level && <span>{effortLabel(level)}</span>}
+        </button>}
+        {running && !ready ? <button type="button" className="primary send" title="Stop" onClick={stop}><Square /></button>
+          : <button type="submit" className="primary send" aria-label="Send" disabled={!ready || busy || !!pasting}>
+            {busy ? <Ring /> : <ArrowUp />}
+          </button>}
+      </div>
     </form>
-  );
+    {at && provider && !running && <ModelEffortMenu provider={provider} model={current} effort={level}
+      at={at} className="modelEffortMenu" close={() => show(undefined)}
+      change={(choice, done) => { choose(choice); if (done) show(undefined); }} />}
+    {error && <p role="alert">{error}</p>}
+  </>;
 }
 
 // A thread's side threads, from a button in its header: their list floats under it, so nothing sits over the chat.

@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { imageFiles, imagePrompt, pasteImages } from "./images";
+import { invalidImages, imageWarning, imageFiles, imagePrompt, pasteImages } from "./images";
 import { createPortal } from "react-dom";
 import {
   useState,
@@ -1405,9 +1405,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   }
   function attach(files: File[]) {
     if (session.aborted || !files.length) return;
-    if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
+    if (invalidImages(files)) {
       queued.current = undefined;
-      sayInComposer("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
+      sayInComposer(imageWarning);
       return;
     }
     attachmentVersion.current++;
@@ -2153,7 +2153,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     />
     </ProjectFiles.Provider>
     </Follow.Provider>
-    <SideControls key={child.id} thread={thread} child={child} questions={sideQuestions} report={report} swarm={inspecting} />
+    <SideControls key={child.id} thread={thread} child={child} questions={sideQuestions} report={report} swarm={inspecting}
+      seat={sideData.data?.detail.seat} providers={child.machine_name || remote ? [] : choices} />
   </>;
   const bench = panel && (
             <Suspense fallback={null}>
