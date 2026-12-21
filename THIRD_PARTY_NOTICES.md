@@ -88,3 +88,10 @@ trademarks of their owners and are shown only to say what Nova works with.
 
 `.config/hk/Config.pkl` is the configuration schema of [hk](https://github.com/jdx/hk) 2.13.0 by jdx, unchanged, licensed
 under the MIT License. It is vendored so the git hooks (`hk.pkl`) work without fetching it from the network.
+
+## Epoch Capabilities Index
+
+`desktop/src/model_scores.json` holds model scores and confidence intervals from the
+[Epoch Capabilities Index](https://epoch.ai/eci) by Epoch AI, published under the
+[Creative Commons Attribution 4.0 licence](https://creativecommons.org/licenses/by/4.0/). The file is a selection of
+the published rows, their values unchanged, keyed by Nova's model ids. It names the date the scores were read.

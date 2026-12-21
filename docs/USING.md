@@ -394,6 +394,13 @@ In **Command Center > Usage**, choose **Tokens**, then **Account** under **Break
 or 7, 30 or 90 days. The table ranks accounts by tokens processed on this computer. Removing an account or
 turning off its provider excludes its usage from the table and the totals.
 
+**Capability and price**, also under **Tokens**, compares models by published score and API list price. Larger
+marks are the models you used more in the chosen period, small grey dots are models you did not use, and the dotted
+line joins the models no other beats on both price and score. Hover over a mark, or focus it and use the arrow keys,
+for its numbers. These are standard list prices for comparison, not what your plan charges you; long prompts can cost more. Scores are the
+[Epoch Capabilities Index](https://epoch.ai/eci) by Epoch AI (CC BY 4.0), stored in the app with their date. A model
+with no list price or no score is not plotted, and the page says how many were left out.
+
 A new private account starts with no usage, even if you reuse a name. When you add the CLI's own profile
 again, Nova restores usage it can trace to that profile on this computer. That history can span several
 sign-ins if you switched accounts inside the CLI.
