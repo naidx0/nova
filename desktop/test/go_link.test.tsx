@@ -168,18 +168,45 @@ test("a screen that asks the moment the link is back is asked for once", async (
   link.end();
 });
 
+test("a read that waited through a dropped link is asked for once in all, and a finished one again", async () => {
+  const { QueryStore } = await import("../src/queries");
+  const { link, dials } = computer();
+  const store = new QueryStore(link.call);
+  link.listen(({ topic }) => topic === "online" && store.reconnected());
+  void link.run();
+  await tick();
+  const usage = store.query("usage");
+  usage.subscribe(() => {});
+  await tick();
+  dials[0].answer(dials[0].sent.find((c) => c.method === "usage")!.id, 1);
+  await tick(10);
+  const models = store.query("models");
+  models.subscribe(() => {});
+  await tick();
+  dials[0].say(undefined);
+  await tick(50);
+  assert.deepEqual(dials[1].sent.map((c) => c.method).sort(), ["models", "usage"]);
+  dials[1].answer(dials[1].sent.find((c) => c.method === "models")!.id, 2);
+  await tick(50);
+  assert.equal(models.getSnapshot()?.data, 2);
+  assert.equal(dials[1].sent.length, 2);
+  link.end();
+});
+
 test("earlier pages stay on screen while the newest is read again, and a gap starts over", () => {
   const page = (from: number, to: number, earlier: boolean) =>
     ({ messages: Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i })), earlier });
   const ids = (p: { messages: { id?: unknown }[] }) => [p.messages[0].id, p.messages.at(-1)!.id, p.messages.length];
   const newest = joined(undefined, page(61, 120, true));
-  const more = extended(newest, page(1, 60, false));
+  const more = extended(newest, page(1, 60, false), 61);
   assert.deepEqual([ids(more), more.earlier], [[1, 120, 120], false]);
   const next = joined(more, page(64, 123, true));
   assert.deepEqual([ids(next), next.earlier], [[1, 123, 123], false]);
   const away = joined(next, page(400, 459, true));
   assert.deepEqual([ids(away), away.earlier], [[400, 459, 60], true]);
   assert.deepEqual(ids(joined(next, page(1, 20, false))), [1, 20, 20]);
+  // An earlier page asked for before the gap does not land after it, where it would hide what is between.
+  assert.equal(extended(away, page(1, 60, false), 61), away);
 });
 
 test("a draft belongs to the computer it was written for and goes when that computer is forgotten", () => {

@@ -45,7 +45,7 @@ function said(prior: Stream | undefined, event: Data) {
   }
   return { text: text + event.delta, ...(prior?.steps && { steps: prior.steps }), breaks, phases, ended: mark || (!event.delta && prior?.ended) };
 }
-const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
+const metadata = ["changes", "patch", "session.changes", "turnChanges", "read", "session.files.read"];
 const answerKey = (thread: string, id: string) => JSON.stringify([thread, id]);
 const threadState = ["home", "detail", "activity"];
 
@@ -307,6 +307,11 @@ export class QueryStore {
       if (id && thread != null && String(thread) !== id) continue;
       this.invalidate(entry, delay);
     }
+  }
+
+  /** The link is back. A read that waited through the gap answers by itself, so only the others are asked again. */
+  reconnected() {
+    for (const entry of this.entries.values()) if (!entry.reading) this.invalidate(entry);
   }
 
   forget(id?: string, active = false) {

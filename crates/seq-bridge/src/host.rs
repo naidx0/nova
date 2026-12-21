@@ -62,14 +62,14 @@ impl Wire {
                 timeout(Duration::from_secs(3), ws.send(Message::Text(text.into()))).await,
                 Ok(Ok(()))
             ),
-            Wire::Phone(p) => p.send(text.to_owned()).await,
+            Wire::Phone(p) => p.line.send(text.to_owned()).await,
         }
     }
 
-    fn phone(&self) -> Option<phone::Session> {
+    fn phone(&self) -> Option<phone::Line> {
         match self {
             Wire::Desk(_) => None,
-            Wire::Phone(p) => Some(p.session.clone()),
+            Wire::Phone(p) => Some(p.line.clone()),
         }
     }
 }
@@ -215,6 +215,17 @@ fn detach(app: &boot::Booted, transient: &mut Transient) {
     transient.take();
 }
 
+/// The pairing code a window asked for. The host outlives the window, so the code ends here when the window goes.
+struct Code<'a>(&'a Phones, Option<u64>);
+
+impl Drop for Code<'_> {
+    fn drop(&mut self) {
+        if let Some(turn) = self.1 {
+            self.0.close_turn(turn);
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum End {
     Shutdown,
@@ -236,8 +247,9 @@ async fn window(
     let mut window = Window::default();
     // The threads a phone shows: it hears their streams and no others.
     let mut open: Vec<i64> = Vec::new();
-    let session = wire.phone();
-    let is_phone = session.is_some();
+    let line = wire.phone();
+    let is_phone = line.is_some();
+    let mut code = Code(phones, None);
     // Each phone has calls of its own to spend: a slow one never takes the desktop's or another phone's.
     let own = is_phone.then(|| Admission::of(6, 2));
     let admission = own.as_ref().unwrap_or(admission);
@@ -251,10 +263,10 @@ async fn window(
                 Ok(f) => f.text,
                 Err(_) => return gone,
             },
-            Some(reply) = rx.recv() => if is_phone { phone::frame(reply) } else { reply.to_string() }.into(),
+            Some(reply) = rx.recv() => reply.to_string().into(),
             packet = wire.next() => {
                 let Some(frame) = packet else { return gone };
-                if session.as_ref().is_some_and(phone::Session::ended) {
+                if line.as_ref().is_some_and(|l| l.session.ended()) {
                     return gone;
                 }
                 let reply = match request(&frame) {
@@ -268,6 +280,9 @@ async fn window(
                     }
                     Ok((id, method, params)) if method.starts_with("phone.") => {
                         let (answer, tx) = (phones.call(&method, &params), tx.clone());
+                        if method == "phone.code" {
+                            code.1 = Some(phones.turn());
+                        }
                         tokio::spawn(async move {
                             let _ = tx.send(response(id, answer.await)).await;
                         });
@@ -280,7 +295,7 @@ async fn window(
                                 .take(2)
                                 .collect();
                         }
-                        match window.dispatch(app, admission, terminals, &tx, req, session.clone()) {
+                        match window.dispatch(app, admission, terminals, &tx, req, line.clone()) {
                             Some(reply) => reply,
                             None => continue,
                         }

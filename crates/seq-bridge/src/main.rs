@@ -263,7 +263,7 @@ impl Window {
         terminals: &terminal::Terminals,
         tx: &tokio::sync::mpsc::Sender<Value>,
         req: (u64, String, Value),
-        phone: Option<phone::Session>,
+        phone: Option<phone::Line>,
     ) -> Option<Value> {
         let (id, method, params) = req;
         if method == "watch_threads" {
@@ -285,7 +285,8 @@ impl Window {
         let api = app.api.clone();
         let peers = app.peer_start.clone();
         tokio::spawn(async move {
-            let job = if let Some(session) = phone {
+            let job = if let Some(line) = &phone {
+                let session = line.session.clone();
                 spawn_blocking(move || {
                     session.run(&api, &method, params, |p| {
                         rpc::dispatch(&api, login, connect, peers, &method, p)
@@ -295,7 +296,11 @@ impl Window {
                 spawn_blocking(move || rpc::dispatch(&api, login, connect, peers, &method, params))
             };
             let result = job.await.unwrap_or_else(|_| Err("Command failed".into()));
-            let _ = tx.send(response(id, result)).await;
+            let reply = response(id, result);
+            match phone {
+                Some(line) => _ = line.send(phone::frame(reply)).await,
+                None => _ = tx.send(reply).await,
+            }
             drop(permit);
         });
         None

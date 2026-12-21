@@ -202,8 +202,9 @@ function Composer({ thread, seat, running, sent }: {
     } catch (e) {
       if (!stops) {
         sent();
+        // Words typed since are the draft now; the failed ones come back only to an empty box.
         type((now) => now || said);
-        sessionStorage.setItem(draft, said);
+        if (!sessionStorage.getItem(draft)) sessionStorage.setItem(draft, said);
       }
       notice.background("fail", reason(e));
     } finally {
@@ -225,17 +226,18 @@ type Detail = DesktopRpc["detail"][1] & Page;
 function ThreadView({ id, home, go, back, link }: { id: string; home?: Home; go: Go; back: () => void; link: Link }) {
   const read = useQuery<Detail>("detail", { thread: id, limit: PAGE });
   const data = read.data;
-  const [older, addOlder] = useState<Page>();
+  const [grown, grow] = useState(0);
   const [reading, wait] = useState(false);
   const shown = useRef<Page>(undefined);
-  const history = useMemo(() => {
-    const kept = older && shown.current ? extended(shown.current, older) : shown.current;
-    return (shown.current = data ? joined(kept, data) : kept);
-  }, [data, older]);
+  const history = useMemo(() => (shown.current = data ? joined(shown.current, data) : shown.current), [data, grown]);
   const earlier = () => {
+    const before = history!.messages[0].id;
     wait(true);
-    call<Detail>("detail", { thread: id, limit: PAGE * 2, before: history!.messages[0].id }).then(addOlder, fail)
-      .finally(() => wait(false));
+    call<Detail>("detail", { thread: id, limit: PAGE * 2, before }).then((older) => {
+      // Joined once, here: a page read again later never brings it back.
+      shown.current = extended(shown.current!, older, before);
+      grow((n) => n + 1);
+    }, fail).finally(() => wait(false));
   };
   const stream = useLive(id, (v) => v);
   const [pending, setPending] = useState<{ text: string; after: number }>();
@@ -370,7 +372,7 @@ function NewThread({ home, go, back }: { home?: Home; go: Go; back: () => void }
     try {
       const id = await rpc("send", { project: project.path, machine: "local", worktree, provider: seat.p.id, model: seat.m.id,
         effort: level, text: text.trim() });
-      sessionStorage.removeItem(slot("new"));
+      if (sessionStorage.getItem(slot("new")) === text) sessionStorage.removeItem(slot("new"));
       localStorage.setItem(slot("project"), project.path);
       queries.refresh(["home"]);
       go({ page: "thread", id: String(id) });
@@ -516,7 +518,7 @@ export function mount(session: Session) {
     if (payload?.thread_id != null && topic === "thread://event") watched = String(payload.thread_id);
     // A dropped link lost words of the reply being streamed: end it here, and the next read brings the whole one.
     if (topic === "dropped") return void (watched && queries.finish(watched));
-    if (topic === "online") return queries.refresh();
+    if (topic === "online") return queries.reconnected();
     queries.dispatch(topic, payload, requestAnimationFrame);
   });
   createRoot(document.getElementById("root")!).render(<App link={link} />);

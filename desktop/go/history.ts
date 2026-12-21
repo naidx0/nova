@@ -12,8 +12,9 @@ export function joined(kept: Page | undefined, page: Page): Page {
   return { messages: [...old, ...page.messages], earlier: old.length ? kept.earlier : page.earlier };
 }
 
-/** The history with the page before it. */
-export function extended(kept: Page, older: Page): Page {
+/** The history with the page before `at`, unless it started over while that page was on its way. */
+export function extended(kept: Page, older: Page, at: number): Page {
+  if (kept.messages[0]?.id !== at) return kept;
   const last = older.messages.at(-1)?.id ?? 0;
   return { messages: [...older.messages, ...kept.messages.filter((m) => m.id > last)], earlier: older.earlier && older.messages.length > 0 };
 }

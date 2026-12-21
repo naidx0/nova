@@ -119,19 +119,30 @@ pub fn skill(api: &Api, p: &Value, save: bool) -> R<Value> {
 use run_git as git;
 
 fn run_git(root: &Path, args: &[&str]) -> R<String> {
+    match git_prefix(root, args)? {
+        (text, false) => Ok(text),
+        _ => Err("Git output or time limit exceeded".into()),
+    }
+}
+
+/// What git printed, and whether its end is missing: output stops at 8 MiB.
+fn git_prefix(root: &Path, args: &[&str]) -> R<(String, bool)> {
     let mut c = Command::new("git");
     sequence_core::process::hide_console(&mut c);
     c.current_dir(root).args(args);
     let out =
         sequence_core::process::run_bounded(c, std::time::Duration::from_secs(15), 8 * 1024 * 1024)
             .map_err(e)?;
-    if !out.success() {
-        if out.truncated || out.timed_out {
-            return Err("Git output or time limit exceeded".into());
-        }
+    if out.timed_out {
+        return Err("Git output or time limit exceeded".into());
+    }
+    if !out.truncated && !out.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok((
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        out.truncated,
+    ))
 }
 fn file(root: &Path, name: &str) -> R<String> {
     let path = root.join(name).canonicalize().map_err(e)?;
@@ -523,26 +534,40 @@ pub fn patch(root: &Path, name: &str) -> R<Value> {
         .and_then(|rows| rows.iter().find(|r| r["name"] == name))
         .ok_or("That file has no changes now.")?;
     let literal = format!(":(literal){name}");
-    let diff = |base| {
-        git(
-            root,
-            &[
-                "diff",
-                "--relative",
-                "--no-renames",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "-U3",
-                base,
-                "--",
-                &literal,
-            ],
-        )
+    // A repository with no commit yet has no HEAD: its changes are against the empty tree.
+    let base = match git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        Ok(_) => "HEAD",
+        Err(_) => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
     };
-    let mut text = diff("HEAD").or_else(|_| diff("4b825dc642cb6eb9a060e54bf8d69288fbee4904"))?;
+    let (mut text, ended) = git_prefix(
+        root,
+        &[
+            "diff",
+            "--relative",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-U3",
+            base,
+            "--",
+            &literal,
+        ],
+    )?;
     if text.is_empty() {
-        // Git has no patch for a file it does not track yet: every line of it is new.
+        // Git has no patch for a file it does not track yet: every line of it is new. The kept list may be older than
+        // the folder, so git says so again; and a link is not followed to a file git leaves out.
+        let new = ["ls-files", "--others", "--exclude-standard", "--", &literal];
+        if git(root, &new)?.is_empty() {
+            return Err("That file has no changes now.".into());
+        }
+        let mut at = root.to_path_buf();
+        for part in Path::new(name) {
+            at.push(part);
+            if at.symlink_metadata().map_err(e)?.is_symlink() {
+                return Err("That file is a link.".into());
+            }
+        }
         let new = file(root, name)?;
         text = format!("@@ -0,0 +1,{} @@\n", new.lines().count());
         for line in new.lines() {
@@ -551,9 +576,9 @@ pub fn patch(root: &Path, name: &str) -> R<Value> {
             text.push('\n');
         }
     }
-    let cut = text.len() > MOST;
+    let cut = ended || text.len() > MOST;
     if cut {
-        text.truncate(text.floor_char_boundary(MOST));
+        text.truncate(text.floor_char_boundary(MOST.min(text.len())));
         text.truncate(text.rfind('\n').map_or(0, |i| i + 1));
     }
     // The hunks alone: the header repeats the name.
@@ -1050,6 +1075,58 @@ pub(crate) mod tests {
         for name in ["same.txt", "../a.txt", ".git/config", "none.txt"] {
             assert!(patch(root, name).is_err(), "{name}");
         }
+    }
+
+    /// Hiding a file from git hides it from a phone: neither a link to it nor a list read before it was ignored helps.
+    #[test]
+    fn a_patch_never_shows_a_file_git_leaves_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "-q"]).unwrap();
+        std::fs::write(root.join(".gitignore"), "secret.env\n").unwrap();
+        std::fs::write(root.join("secret.env"), "hidden\n").unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink("secret.env", root.join("link.txt"));
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file("secret.env", root.join("link.txt"));
+        if linked.is_ok() {
+            let shown = patch(root, "link.txt");
+            assert!(shown.is_err(), "{shown:?}");
+        }
+        std::fs::write(root.join("late.env"), "hidden\n").unwrap();
+        assert!(
+            patch(root, "late.env").is_ok(),
+            "control: new and not ignored"
+        );
+        std::fs::write(root.join(".gitignore"), "*.env\n").unwrap();
+        assert!(patch(root, "late.env").is_err());
+    }
+
+    /// A change too long to read whole is cut, never compared with nothing.
+    #[test]
+    fn a_huge_change_is_cut_and_still_against_the_last_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "-q"]).unwrap();
+        std::fs::write(root.join("big.txt"), "0123456789abcdef\n".repeat(550_000)).unwrap();
+        run_git(root, &["add", "."]).unwrap();
+        let commit = [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "start",
+        ];
+        run_git(root, &commit).unwrap();
+        std::fs::write(root.join("big.txt"), "small\n").unwrap();
+        let shown = patch(root, "big.txt").unwrap();
+        assert_eq!(shown["cut"], true);
+        assert!(shown["text"]
+            .as_str()
+            .unwrap()
+            .contains("\n-0123456789abcdef\n"));
     }
 
     /// A folder is listed once while nothing under it changes (git's own folder included); a file created or removed

@@ -149,15 +149,39 @@ impl Session {
         let mut out = call(p)?;
         match method {
             "detail" => page(&mut out, rows as usize),
-            "models" => {
-                if let Some(o) = out.as_object_mut() {
-                    o.retain(|k, _| matches!(k.as_str(), "providers" | "configured" | "defaults"));
-                }
-            }
+            "models" => only(&mut out, &["providers", "configured", "defaults"]),
+            "usage" => plans(&mut out),
             _ => {}
         }
         Ok(out)
     }
+}
+
+fn only(v: &mut Value, keys: &[&str]) {
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|k, _| keys.contains(&k.as_str()));
+    }
+}
+
+/// Usage as totals and plan windows. An account is a number, and only where a provider has several: its name can be an
+/// email address.
+fn plans(usage: &mut Value) {
+    only(usage, &["summary", "limits"]);
+    only(
+        &mut usage["summary"],
+        &["daily", "daily_models", "d7", "d30", "d90"],
+    );
+    let limits = usage["limits"].as_array().cloned().unwrap_or_default();
+    let mut seen = HashMap::<String, usize>::new();
+    let shown = limits.iter().map(|l| {
+        let nth = seen.entry(l["provider"].to_string()).or_default();
+        *nth += 1;
+        let several = limits.iter().filter(|o| o["provider"] == l["provider"]).count() > 1;
+        let label = if several { format!("Account {nth}") } else { String::new() };
+        json!({"provider":l["provider"],"plan":l["plan"],"windows":l["windows"],"state":l["state"],"reason":l["reason"],"account_id":nth.to_string(),
+            "account_label":label})
+    });
+    usage["limits"] = shown.collect();
 }
 
 /// Keep the newest messages that fit one page. `earlier` says the phone can ask for the ones `before` the first.
@@ -267,18 +291,32 @@ struct Listening {
     task: tokio::task::JoinHandle<()>,
 }
 
-/// One paired phone, connected. `window` in host.rs reads requests from `rx` and writes frames to `tx`.
+/// One paired phone, connected. `window` in host.rs reads requests from `rx` and writes frames to `line`.
 pub struct Phone {
     pub rx: mpsc::Receiver<String>,
+    pub line: Line,
+}
+
+/// The way back to a phone, and its right to act. A finished call writes its own reply here and keeps its place among
+/// the phone's calls until there is room for it, so nothing piles up in between.
+#[derive(Clone)]
+pub struct Line {
     tx: mpsc::Sender<(String, OwnedSemaphorePermit)>,
     room: Arc<Semaphore>,
     pub session: Session,
 }
 
-impl Phone {
-    /// Queue a frame, waiting while a slow phone has [`REPLY`] bytes to take. False once the phone is gone.
+impl Line {
+    fn new(session: Session) -> (Self, mpsc::Receiver<(String, OwnedSemaphorePermit)>) {
+        let (tx, frames) = mpsc::channel(64);
+        let room = Arc::new(Semaphore::new(REPLY));
+        (Line { tx, room, session }, frames)
+    }
+
+    /// Queue a frame, waiting while a slow phone has [`REPLY`] bytes to take. False once the phone is gone, or for a
+    /// frame the link cannot carry.
     pub async fn send(&self, text: String) -> bool {
-        let Ok(room) = u32::try_from(text.len().min(REPLY)) else {
+        let Some(room) = (u32::try_from(text.len()).ok()).filter(|n| *n as usize <= REPLY) else {
             return false;
         };
         let place = tokio::select! {
@@ -415,6 +453,20 @@ impl Phones {
         }
     }
 
+    /// The code asked for or closed last. A window keeps it for the code it asked for.
+    pub fn turn(&self) -> u64 {
+        self.with(|s| s.asked)
+    }
+
+    /// The window that asked for this code went, and its picture with it.
+    pub fn close_turn(&self, turn: u64) {
+        self.with(|s| {
+            if s.asked == turn {
+                s.close_code();
+            }
+        });
+    }
+
     fn status(&self) -> Value {
         let now = now_ms();
         self.with(|s| {
@@ -524,7 +576,7 @@ impl Phones {
 
     /// Let this connection in if its key was paired before or it holds the open code. One step under one lock: a phone
     /// removed, or access turned off, while it says hello is not among the live ones afterwards.
-    fn admit(&self, key: &str, hello: &Hello, conn: &Connection) -> R<Session> {
+    fn admit(self: &Arc<Self>, key: &str, hello: &Hello, conn: &Connection) -> R<Live> {
         let now = now_ms();
         self.with(|s| {
             if !s.saved.on {
@@ -567,21 +619,47 @@ impl Phones {
             }
             let session = Session::default();
             (s.live.entry(key.to_owned()).or_default()).push((conn.clone(), session.clone()));
-            Ok(session)
+            Ok(Live {
+                phones: Arc::clone(self),
+                key: key.to_owned(),
+                conn: conn.clone(),
+                session,
+            })
         })
     }
 
-    /// The connection ended.
+    /// The connection ended, and with it what it asked for that has not started: Remove would no longer find it.
     fn left(&self, key: &str, conn: &Connection) {
         self.with(|s| {
             if let Some(v) = s.live.get_mut(key) {
-                v.retain(|(c, _)| c.stable_id() != conn.stable_id());
+                v.retain(|(c, session)| {
+                    let other = c.stable_id() != conn.stable_id();
+                    if !other {
+                        session.end();
+                    }
+                    other
+                });
                 if v.is_empty() {
                     s.live.remove(key);
                 }
             }
         });
         (self.emit)();
+    }
+}
+
+/// A place among the live phones, given back however its connection ends.
+struct Live {
+    phones: Arc<Phones>,
+    key: String,
+    conn: Connection,
+    session: Session,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.conn.close(0u32.into(), b"done");
+        self.phones.left(&self.key, &self.conn);
     }
 }
 
@@ -640,26 +718,20 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         ),
         Err(_) => false,
     };
-    let (Ok(session), Ok(place)) = (answer, place) else {
+    let (Ok(live), Ok(place)) = (answer, place) else {
         // Let the refusal arrive before the connection goes.
         let _ = send.finish();
         let _ = timeout(HANDSHAKE, send.stopped()).await;
         return conn.close(403u32.into(), b"refused");
     };
     if !told {
-        conn.close(400u32.into(), b"hello");
-        return phones.left(&key, &conn);
+        return;
     }
 
     let (to_host, rx) = mpsc::channel::<String>(16);
-    let (tx, mut to_phone) = mpsc::channel(64);
+    let (line, mut to_phone) = Line::new(live.session.clone());
     (phones.emit)();
-    place.send(Phone {
-        rx,
-        tx,
-        room: Arc::new(Semaphore::new(REPLY)),
-        session,
-    });
+    place.send(Phone { rx, line });
     tokio::spawn(async move {
         let reads = async {
             while let Ok(Some(b)) = read(&mut recv, TO_HOST).await {
@@ -681,8 +753,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         };
         // Either half ending ends the phone's window: dropping `to_host` is its end of input.
         tokio::select! { _ = reads => {}, _ = writes => {} }
-        conn.close(0u32.into(), b"done");
-        phones.left(&key, &conn);
+        drop(live);
     });
 }
 
@@ -778,7 +849,7 @@ mod tests {
         let mut window = b.joined.recv().await.unwrap();
         write(&mut link.send, b"ask").await.unwrap();
         assert_eq!(window.rx.recv().await.unwrap(), "ask");
-        assert!(window.send("reply".into()).await);
+        assert!(window.line.send("reply".into()).await);
         assert_eq!(read(&mut link.recv, 100).await.unwrap().unwrap(), b"reply");
 
         let other = local(3, false).await;
@@ -808,7 +879,10 @@ mod tests {
             .call("phone.forget", &json!({"key": device_key(&phone)}))
             .await
             .unwrap();
-        assert!(window.session.ended(), "what it asked for no longer runs");
+        assert!(
+            window.line.session.ended(),
+            "what it asked for no longer runs"
+        );
         link.conn.closed().await;
         assert!(window.rx.recv().await.is_none());
         let why = b.dial(&phone, None).await.err().unwrap();
@@ -832,7 +906,7 @@ mod tests {
             forgot.unwrap();
             assert!(!b.phones.with(|s| s.live.contains_key(&key)));
             while let Ok(w) = b.joined.try_recv() {
-                assert!(w.session.ended());
+                assert!(w.line.session.ended());
             }
         }
     }
@@ -902,6 +976,60 @@ mod tests {
         assert!(shown["code"]["link"].as_str().unwrap().starts_with(PAGE));
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_code_goes_with_the_window_that_asked_for_it() {
+        let b = bench().await;
+        b.phones.call("phone.code", &Value::Null).await.unwrap();
+        let first = b.phones.turn();
+        b.phones.call("phone.code", &Value::Null).await.unwrap();
+        b.phones.close_turn(first);
+        assert!(b.phones.status()["code"].is_object(), "another window's");
+        b.phones.close_turn(b.phones.turn());
+        assert_eq!(b.phones.status()["code"], Value::Null);
+    }
+
+    /// A phone that dropped and is then removed: what it asked for while connected does not run any more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_phone_leaves_no_right_behind() {
+        let mut b = bench().await;
+        let phone = local(2, false).await;
+        let link = b.dial(&phone, Some(b.code())).await.unwrap();
+        let mut window = b.joined.recv().await.unwrap();
+        link.conn.close(0u32.into(), b"");
+        assert!(window.rx.recv().await.is_none());
+        for _ in 0..100 {
+            if window.line.session.ended() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(window.line.session.ended());
+        assert!(b.phones.with(|s| s.live.is_empty()));
+    }
+
+    /// A greeting cut short after the phone was let in gives its place back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_greeting_cut_short_gives_its_place_back() {
+        let b = bench().await;
+        let phone = local(2, false).await;
+        let link = b.dial(&phone, Some(b.code())).await.unwrap();
+        let hello = Hello {
+            v: VERSION,
+            name: String::new(),
+            pair: None,
+        };
+        let before = b
+            .phones
+            .with(|s| s.live.values().map(Vec::len).sum::<usize>());
+        let live = b.phones.admit(&device_key(&phone), &hello, &link.conn);
+        assert!(live.is_ok());
+        drop(live);
+        let after = b
+            .phones
+            .with(|s| s.live.values().map(Vec::len).sum::<usize>());
+        assert_eq!(after, before);
+    }
+
     /// The code on screen is the code that works: a phone that knows its way in does not hide it, and its use does.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_code_on_screen_is_the_code_that_works() {
@@ -921,13 +1049,8 @@ mod tests {
     /// A phone that stops taking frames holds a bounded number of bytes, and letting go of one makes room again.
     #[tokio::test]
     async fn a_slow_phone_holds_a_bounded_number_of_bytes() {
-        let (tx, mut taken) = mpsc::channel(64);
-        let phone = Phone {
-            rx: mpsc::channel(1).1,
-            tx,
-            room: Arc::new(Semaphore::new(REPLY)),
-            session: Session::default(),
-        };
+        let (phone, mut taken) = Line::new(Session::default());
+        assert!(!phone.send("x".repeat(REPLY + 1)).await, "over the limit");
         assert!(phone.send("x".repeat(REPLY)).await);
         let soon = Duration::from_millis(50);
         assert!(timeout(soon, phone.send("y".into())).await.is_err());
@@ -1119,6 +1242,22 @@ mod tests {
             out.unwrap(),
             json!({"providers":[],"configured":["claude"],"defaults":{}})
         );
+        let limit = |provider: &str, label: &str| {
+            json!({"provider":provider,"account_id":"9f","account_label":label,
+            "plan":"Pro","windows":[{"id":"w"}],"email":label})
+        };
+        let all = json!({"summary":{"d7":{"tokens":4},"accounts":[{"label":"me@example.invalid"}]},
+            "meters":[{"label":"me@example.invalid"}],
+            "limits":[limit("claude", "me@example.invalid"), limit("codex", "me@example.invalid"), limit("claude", "work@example.invalid")]});
+        let out = Session::default().run(&api, "usage", json!({}), |_| Ok(all));
+        let out = out.unwrap();
+        assert!(!out.to_string().contains("example.invalid"), "{out}");
+        assert_eq!(out["summary"]["d7"]["tokens"], 4);
+        let labels: Vec<_> = (out["limits"].as_array().unwrap().iter())
+            .map(|l| l["account_label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["Account 1", "", "Account 2"]);
+        assert_eq!(out["limits"][1]["windows"][0]["id"], "w");
     }
 
     #[test]

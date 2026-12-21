@@ -3431,7 +3431,7 @@ A phone or any browser is one more window of the background host. It opens `desk
 | `phone.status` | `{}` | `PhoneStatus` |
 | `phone.set` | `{ on: bool }` | `PhoneStatus`. Off ends every phone's connection and stops listening. Paired devices are kept. |
 | `phone.code` | `{}` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. |
-| `phone.code_close` | `{}` | `PhoneStatus`. The open code stops working. |
+| `phone.code_close` | `{}` | `PhoneStatus`. The open code stops working, as it does when the window that asked for it closes. |
 | `phone.forget` | `{ key }` | `PhoneStatus`. The device is cut off and needs a new code. |
 
 ```text
@@ -3452,7 +3452,8 @@ A phone may make only the calls in `phone::CALLS`, each with only the arguments 
 changed files, models and usage; send, stop, answer and file threads. Anything else answers "Do this on the computer."
 It names a thread, never a folder. `send` to a thread takes no project, computer, worktree or permission mode; a new
 thread needs a `project` this computer has added. `patch { thread, name }` returns `{ add, del, text, cut }`, the hunks
-of one file that `changes` lists now, at most 256 KiB. `models` leaves out `accounts`. Removing a phone or turning
+of one file that `changes` lists now, at most 256 KiB. `models` leaves out `accounts`, and `usage`
+has totals and plan windows with each account a number, never its name. Removing a phone or turning
 access off ends its connections and every call that has not started. It hears `thread://`, `threads://`, `queue://`,
 `usage://` and `providers://` events and `peers://device_question`, and the streamed `thread://event` only for the
 threads it named last in `watch_threads` (at most two). `detail` takes `limit` and `before` (a message id) to read a long
