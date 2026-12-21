@@ -285,6 +285,21 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 **Dismiss** leaves a request in Machines. **Revoke** ends an active computer's access after confirmation.
 **Remote jobs** appear under Machines once one runs on another computer.
 
+### Your phone, or any browser
+
+1. Open **Settings > Phone** and select **Connect a phone**.
+2. Point the phone's camera at the code and open the link. Your threads appear.
+
+Read threads as they run, answer an agent's question, reply, stop a turn, start a thread and see your usage. There is no
+account to make and nothing to install. To keep Nova beside your other apps, use the browser's **Add to Home Screen**. An
+iPhone keeps that copy apart from the browser, so select **Copy link** in Settings and paste it there once.
+
+Your computer runs everything, so it has to be awake and online. Closing Nova's window is fine. The connection is
+encrypted between the phone and the computer. A public relay passes the traffic and cannot read it, though it sees both
+IP addresses. A code works once, for 10 minutes. Remove a device in **Settings > Phone** and it is cut off at once. To
+add another computer on the phone, tap the computer's name at the top. Settings, accounts and terminals stay on the
+computer.
+
 ### Other ways to connect
 
 - **Link computer**: link two of your computers directly, with no account. Copy the pairing code on one and paste it

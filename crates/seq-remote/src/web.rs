@@ -1,7 +1,7 @@
 //! What the browser page calls. The page keeps the device key and the host's address; this holds one connection.
 use crate::ticket::{address, hex, unhex};
 use crate::wire::{read, write, Hello, TO_CLIENT, TO_HOST, VERSION};
-use crate::{client, dial, Ticket};
+use crate::{client, dial, Ticket, UNREACHABLE};
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, EndpointId, SecretKey};
 use std::cell::RefCell;
@@ -75,7 +75,12 @@ impl Remote {
             }),
             Err(why) => {
                 ep.close().await;
-                Err(err(why))
+                // The page keeps trying a computer that is away, and stops at one that said no.
+                Err(err(if why == UNREACHABLE {
+                    why
+                } else {
+                    format!("refused: {why}")
+                }))
             }
         }
     }

@@ -10,5 +10,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "test", "teach_preload.ts", "first_frame.tsx", "vite.config.ts"]
+  "include": ["src", "go", "test", "teach_preload.ts", "first_frame.tsx", "vite.config.ts", "vite.go.config.ts"]
 }

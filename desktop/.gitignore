@@ -1,3 +1,5 @@
 node_modules/
 dist/
 proof/
+dist-go/
+go/wasm/

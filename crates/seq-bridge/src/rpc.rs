@@ -951,6 +951,10 @@ pub fn dispatch(
         "account_signout" | "account_set_url" => {
             connect.registry_change(|| crate::engine::dispatch(api, method, &p))?
         }
+        // The background host answers these itself (host.rs); this engine ends with its window.
+        m if m.starts_with("phone.") => {
+            return Err("Phone access needs the installed app, which keeps Nova running.".into())
+        }
         _ => {
             let result = crate::engine::dispatch(api, method, &p)?;
             if matches!(

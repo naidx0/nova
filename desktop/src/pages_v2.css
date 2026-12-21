@@ -1277,7 +1277,7 @@ button.connectCopy {
 
 /* Add a device (add_device.tsx): the QR code on a light tile with dark modules in either theme, so any camera reads it.
    Five pixels a module (--qr-size, set by the version the link needs). */
-.addDevice .qrTile {
+.qrTile {
   display: block;
   width: var(--qr-size);
   height: var(--qr-size);
@@ -1287,7 +1287,7 @@ button.connectCopy {
   background: var(--bg);
   color: var(--t1);
 }
-:root[data-theme="dark"] .addDevice .qrTile {
+:root[data-theme="dark"] .qrTile {
   background: var(--t1);
   color: var(--bg);
 }
@@ -1855,4 +1855,37 @@ button.connectCopy {
 .tlLive > .projectMark {
   width: 16px;
   height: 16px;
+}
+
+/* Settings > Phone: the code beside the two steps, or under them in a narrow window. */
+.phonePair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-16) 28px;
+  margin-bottom: 24px;
+}
+.phonePair .qrTile {
+  flex: none;
+  margin: 0;
+}
+.phonePair > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.phonePair ol {
+  display: grid;
+  gap: var(--space-8);
+  margin-bottom: var(--space-16);
+  padding-left: 18px;
+  list-style: decimal;
+}
+.phonePair p {
+  margin-bottom: var(--space-12);
+}
+.phoneActs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
 }

@@ -18,7 +18,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
 /// Where the phone page is served. The code travels in the fragment, which is never sent to it.
-pub const PAGE: &str = "https://trysequence.app/go/";
+pub const PAGE: &str = "https://naidx0.github.io/nova/";
 const LABEL: &str = "phone-access";
 /// Devices one computer remembers, and phones connected at once. The host keeps window places for the desktop.
 const MAX_DEVICES: usize = 16;

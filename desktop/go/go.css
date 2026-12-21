@@ -1,0 +1,563 @@
+/* Nova on a phone. Colours, type and motion are the app's tokens (../src/theme.css); only the layout is its own. */
+html,
+body,
+#root {
+  height: 100%;
+  overscroll-behavior: none;
+}
+body {
+  font-size: var(--f14);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+.go,
+.hello {
+  --edge: 16px;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+/* A field under 16 px makes iOS zoom the page when it takes focus. */
+.go textarea,
+.go input,
+.go select,
+.hello input,
+.goSheet input {
+  font-size: 16px;
+}
+.round {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--pill);
+  color: var(--t1);
+}
+.round svg {
+  width: 18px;
+  height: 18px;
+}
+.round.solid,
+.round.solid:not(:disabled):hover {
+  width: 36px;
+  height: 36px;
+  background: var(--t1);
+  color: var(--bg);
+}
+.round.solid:disabled {
+  background: var(--s2);
+  color: var(--quiet);
+}
+
+.goBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 56px;
+  padding: 0 6px;
+}
+.goHead {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.goHead b {
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+}
+.goHead small {
+  font: 400 var(--f11) / 1.4 var(--mono);
+  color: var(--t3);
+}
+.host {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 12px;
+  color: var(--t1);
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.host:not(:disabled):hover {
+  background: transparent;
+}
+.host i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--s3);
+}
+.host i[data-on="true"] {
+  background: var(--ok);
+}
+.host svg {
+  width: 14px;
+  height: 14px;
+  color: var(--t3);
+}
+.away {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 40px;
+  margin: 0 var(--edge) 8px;
+  padding: 0 12px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  font-size: var(--f13);
+}
+.away svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.away b {
+  margin-left: auto;
+  color: var(--t1);
+  font-weight: 550;
+}
+
+.goScroll {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.list {
+  padding: 4px 8px 24px;
+}
+.list h2 {
+  display: flex;
+  gap: 8px;
+  margin: 18px 8px 4px;
+  font: 450 var(--f11) / 20px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+.list section:first-child h2 {
+  margin-top: 4px;
+}
+[data-group="Needs you"] h2 {
+  color: var(--plan);
+}
+.goRow {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 8px;
+  text-align: left;
+  border-radius: var(--r-row);
+}
+.goRow:active {
+  background: var(--s1);
+}
+[data-group="Needs you"] .goRow {
+  margin-bottom: 6px;
+  padding-inline: 12px;
+  border-radius: var(--r-xs);
+  background: var(--planw);
+}
+.goMeta,
+.goState {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: var(--f12);
+  font-weight: 400;
+  color: var(--t3);
+}
+.goState {
+  flex: none;
+  margin-left: auto;
+}
+[data-state="NeedsYou"] .goState {
+  color: var(--plan);
+  font-weight: 500;
+}
+[data-state="Failed"] .goState {
+  color: var(--bad);
+}
+[data-state="Done"] .goState {
+  color: var(--ok);
+}
+.goState time {
+  color: var(--t3);
+  font-weight: 400;
+}
+.goTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 450;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--t1);
+}
+.hush {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 24px;
+  color: var(--t3);
+}
+.more {
+  flex: none;
+  align-self: center;
+  display: block;
+  min-height: 40px;
+  margin: 8px auto;
+  padding-inline: 16px;
+  color: var(--t3);
+}
+
+.goFoot {
+  flex: none;
+  padding: 8px 12px max(12px, env(safe-area-inset-bottom));
+}
+.ask,
+.goComposer {
+  display: flex;
+  width: 100%;
+  border-radius: 26px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.ask {
+  align-items: center;
+  min-height: 52px;
+  padding: 0 8px 0 20px;
+  color: var(--t3);
+  font-size: 16px;
+  font-weight: 400;
+}
+.ask i {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--t1);
+  color: var(--bg);
+}
+.ask svg {
+  width: 16px;
+  height: 16px;
+}
+.goComposer {
+  align-items: flex-end;
+  padding: 6px;
+}
+.goComposer:focus-within {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+.goComposer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 32dvh;
+  padding: 6px 8px 6px 14px;
+  line-height: 24px;
+  resize: none;
+  outline: none;
+  field-sizing: content;
+}
+
+/* The desktop's transcript in a phone's width. */
+.goThread {
+  --chat-inset: 16px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding-inline: var(--chat-inset);
+  container-type: inline-size;
+}
+.goThread .transcript {
+  padding-top: 16px;
+  scrollbar-gutter: auto;
+}
+.goThread article {
+  font-size: 15px;
+  line-height: 1.55;
+}
+.goFoot .approval {
+  max-height: 46dvh;
+  border-radius: var(--r-xs);
+}
+.goFoot .approval button {
+  min-height: 44px;
+}
+
+.fresh {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px var(--edge) 16px;
+}
+.fresh textarea {
+  flex: 1;
+  min-height: 140px;
+  padding: 4px;
+  font-size: 20px;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  resize: none;
+  outline: none;
+}
+.picks {
+  flex: none;
+  border-radius: var(--r-card);
+  background: var(--card18);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.picks label {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding-inline: 16px;
+}
+.picks label + label {
+  border-top: 1px solid var(--line);
+}
+.picks small {
+  flex: none;
+  font-size: var(--f14);
+  color: var(--t3);
+}
+.picks select {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  text-align: right;
+  text-align-last: right;
+  text-overflow: ellipsis;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--t1);
+}
+.picks option,
+.picks optgroup {
+  background: var(--pop);
+  color: var(--t1);
+}
+.picks input {
+  position: relative;
+  appearance: none;
+  width: 44px;
+  height: 26px;
+  margin-left: auto;
+  border-radius: var(--pill);
+  background: var(--s3);
+  transition: background-color var(--t-hover) var(--easeout);
+}
+.picks input::after {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: 20px;
+  border-radius: var(--pill);
+  background: var(--bg);
+  transition: transform var(--t-menu) var(--soft);
+}
+.picks input:checked {
+  background: var(--t1);
+}
+.picks input:checked::after {
+  transform: translateX(18px);
+}
+.start {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.use {
+  padding: 4px var(--edge) 32px;
+}
+.sums {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 28px;
+}
+.sums div {
+  display: grid;
+  gap: 2px;
+}
+.sums small,
+.sums span {
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.sums b {
+  font-size: 22px;
+  font-weight: 550;
+  letter-spacing: -0.04em;
+}
+.use .usageAccount {
+  margin-bottom: 24px;
+}
+
+.goSheet {
+  width: 100%;
+  max-width: 760px;
+  max-height: 88dvh;
+  margin: auto auto 0;
+  padding: 0;
+  border-radius: var(--r-card) var(--r-card) 0 0;
+  background: var(--pop);
+  color: var(--t1);
+  box-shadow: var(--shadow);
+}
+.goSheet[open] {
+  animation: rise var(--t-drawer) var(--drawer);
+}
+.goSheet::backdrop {
+  background: color-mix(in srgb, var(--bg2) 55%, transparent);
+}
+@keyframes rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+.goSheet > div {
+  display: grid;
+  gap: 2px;
+  padding: 6px 12px max(16px, env(safe-area-inset-bottom));
+}
+.goSheet header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 0 0 8px;
+}
+.goSheet .wide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding-inline: 8px;
+  font-size: 15px;
+  color: var(--t1);
+}
+.goSheet .wide svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+.sheetRow {
+  display: flex;
+  min-width: 0;
+}
+.sheetRow .wide {
+  flex: 1;
+  min-width: 0;
+}
+.goSheet .note {
+  padding: 8px;
+  color: var(--t3);
+}
+.made {
+  width: 100%;
+  overflow: auto;
+}
+iframe.made {
+  height: 72dvh;
+  border-radius: var(--r-xs);
+  background: var(--bg);
+}
+
+.hello {
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding-inline: 28px;
+  text-align: center;
+}
+.hello h1 {
+  margin-top: 18px;
+  font-size: 26px;
+  font-weight: 550;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.hello > p {
+  max-width: 34ch;
+  font-size: 15px;
+  color: var(--t2);
+  text-wrap: pretty;
+}
+.hello small {
+  max-width: 40ch;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.hello [role="alert"] {
+  color: var(--bad);
+}
+.helloActs {
+  display: flex;
+  gap: 8px;
+}
+.helloActs .sq.row {
+  min-height: 44px;
+  padding-inline: 18px;
+}
+.orb {
+  max-width: 100%;
+  color: var(--t1);
+  image-rendering: pixelated;
+}
+.paste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+  margin-block: 8px;
+}
+.paste input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 14px;
+  border-radius: 2px;
+  background: var(--s1);
+}
+.paste button.sq {
+  min-width: 110px;
+}
+.paste p {
+  width: 100%;
+  color: var(--bad);
+}
+@media (prefers-reduced-motion: reduce) {
+  .goSheet[open] {
+    animation: none;
+  }
+}

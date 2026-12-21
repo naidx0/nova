@@ -1,0 +1,189 @@
+// One computer's connection, as the `window.nova` the app's own code calls. In plain words: a phone loses its link all
+// the time (a locked screen, a lift, a change of network), so a read waits for the next connection and asks again, while
+// anything that changes a thread fails at once and says so. It is never sent twice.
+import type { Data } from "../src/api";
+
+/** One open connection (crates/seq-remote/src/web.rs `Remote`). */
+export type Wire = {
+  welcome: string;
+  send(text: string): Promise<void>;
+  next(): Promise<string | undefined>;
+  close(): Promise<void>;
+};
+export type LinkState = { at: "connecting" | "online" | "away" | "refused"; why?: string; name?: string };
+
+const WRITES = new Set(["action", "answer", "restore_thread", "send", "stop", "stopChild", "thread_mark_seen"]);
+// A relay carries about 120 KB a second, so the two large reads run at most once in this long however often they are due.
+const HEAVY = new Set(["detail", "home"]);
+const GAP = 1000;
+const BACKOFF = [0, 1000, 2000, 5000, 10_000, 20_000];
+const WAKE = 4000;
+export const DROPPED = "The connection dropped. Check the thread before you send it again.";
+export const AWAY = "Your computer is not connected right now. Try again in a moment.";
+
+type Call = { id: number; method: string; params: Data; ok: (v: any) => void; no: (e: Error) => void };
+const said = (e: unknown) => String((e as Error)?.message ?? e);
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+export class Link {
+  state: LinkState = { at: "connecting" };
+  private wire?: Wire;
+  private ids = 0;
+  private calls = new Map<number, Call>();
+  private sending: Promise<void> = Promise.resolve();
+  private listeners = new Set<(msg: Data) => void>();
+  private watchers = new Set<() => void>();
+  private last = new Map<string, number>();
+  private open: string[] = [];
+  private tries = 0;
+  private wake?: () => void;
+  private ended = false;
+
+  constructor(private dial: () => Promise<Wire>) {}
+
+  subscribe = (fn: () => void) => {
+    this.watchers.add(fn);
+    return () => void this.watchers.delete(fn);
+  };
+  getState = () => this.state;
+  listen = (fn: (msg: Data) => void) => {
+    this.listeners.add(fn);
+    return () => void this.listeners.delete(fn);
+  };
+  private set(state: LinkState) {
+    this.state = { name: this.state.name, ...state };
+    this.watchers.forEach((fn) => fn());
+  }
+
+  /** Connect, and connect again whenever the link drops, until the computer refuses this device. */
+  async run() {
+    while (!this.ended) {
+      let wire: Wire;
+      try {
+        wire = await this.dial();
+      } catch (e) {
+        const why = said(e);
+        if (why.startsWith("refused: ")) {
+          this.set({ at: "refused", why: why.slice(9) });
+          return this.fail(why.slice(9));
+        }
+        this.set({ at: "away", why });
+        await this.rest();
+        continue;
+      }
+      if (this.ended) return void wire.close().catch(() => {});
+      this.tries = 0;
+      this.wire = wire;
+      this.sending = Promise.resolve();
+      this.set({ at: "online", name: JSON.parse(wire.welcome).host });
+      if (this.open.length) void this.call("watch_threads", { threads: this.open }).catch(() => {});
+      for (const c of [...this.calls.values()]) if (c.method !== "watch_threads") this.put(c);
+      this.tell({ topic: "online" });
+      await this.read(wire);
+      this.drop(wire);
+      await this.rest();
+    }
+  }
+
+  private async rest() {
+    const ms = BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)];
+    await Promise.race([wait(ms), new Promise<void>((now) => (this.wake = now))]);
+    this.wake = undefined;
+  }
+
+  private async read(wire: Wire) {
+    try {
+      for (let text; (text = await wire.next()) !== undefined; ) {
+        const msg = JSON.parse(text);
+        if (msg.id == null) {
+          if (msg.method === "event") this.tell(msg.params);
+          continue;
+        }
+        const call = this.calls.get(msg.id);
+        if (!call) continue;
+        this.calls.delete(msg.id);
+        if (msg.error) call.no(new Error(msg.error.message));
+        else call.ok(msg.result);
+      }
+    } catch {
+      // The link is gone either way; `run` connects again.
+    }
+  }
+
+  private drop(wire: Wire) {
+    if (this.wire !== wire) return;
+    this.wire = undefined;
+    void wire.close().catch(() => {});
+    for (const [id, c] of this.calls)
+      if (WRITES.has(c.method) || c.method === "watch_threads") {
+        this.calls.delete(id);
+        c.no(new Error(DROPPED));
+      }
+    this.set({ at: "away" });
+    this.tell({ topic: "dropped" });
+  }
+
+  private fail(why: string) {
+    const calls = [...this.calls.values()];
+    this.calls.clear();
+    for (const c of calls) c.no(new Error(why));
+  }
+
+  private tell(msg: Data) {
+    this.listeners.forEach((fn) => fn(msg));
+  }
+
+  private put(c: Call) {
+    const wire = this.wire;
+    if (!wire) return;
+    const text = JSON.stringify({ jsonrpc: "2.0", id: c.id, method: c.method, params: c.params });
+    this.sending = this.sending
+      .then(() => wire.send(text))
+      .catch((e) => {
+        // Too long to send is this call's own fault. Anything else ends the read loop, which settles what is open.
+        if (!said(e).includes("too long") || !this.calls.delete(c.id)) return;
+        c.no(e as Error);
+      });
+  }
+
+  call = async <T = any>(method: string, params: Data = {}): Promise<T> => {
+    if (HEAVY.has(method)) {
+      const key = method + JSON.stringify(params);
+      const now = Date.now();
+      const at = Math.max(now, (this.last.get(key) ?? 0) + GAP);
+      this.last.set(key, at);
+      if (at > now) await wait(at - now);
+    }
+    if (this.state.at === "refused") throw new Error(this.state.why);
+    if (!this.wire && WRITES.has(method)) throw new Error(AWAY);
+    return new Promise<T>((ok, no) => {
+      const c = { id: ++this.ids, method, params, ok, no };
+      this.calls.set(c.id, c);
+      this.put(c);
+    });
+  };
+
+  /** The threads on screen: only these stream their words here. Told again on every connection. */
+  watch(threads: string[]) {
+    this.open = threads;
+    if (this.wire) void this.call("watch_threads", { threads }).catch(() => {});
+  }
+
+  /** The page is back on screen or the network came back. A link that slept can look open and carry nothing. */
+  async check() {
+    this.tries = 0;
+    if (!this.wire) return this.wake?.();
+    const wire = this.wire;
+    const alive = this.call("watch_threads", { threads: this.open }).then(() => true, () => true);
+    if (await Promise.race([alive, wait(WAKE).then(() => false)])) return;
+    void wire.close().catch(() => {});
+    this.drop(wire);
+    this.wake?.();
+  }
+
+  end() {
+    this.ended = true;
+    this.wake?.();
+    void this.wire?.close().catch(() => {});
+  }
+}

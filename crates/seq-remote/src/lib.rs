@@ -7,7 +7,7 @@
 //!
 //! Who may connect: a key the person paired. A code works once and for ten minutes ([`pairing`]); the TLS handshake
 //! proves the phone holds its key, so the key alone names it afterwards. What a paired phone may ask for is the
-//! bridge's list (crates/seq-bridge/src/remote.rs), not this crate's.
+//! bridge's list (crates/seq-bridge/src/phone.rs), not this crate's.
 //!
 //! What a relay and n0's address lookup can see: both ends' IP addresses, these two keys, when they talk and how much.
 //! The host key is used for nothing else, so it does not tie to the person's machine key.

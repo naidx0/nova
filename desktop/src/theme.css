@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The phone page (desktop/go) builds from its own folder and draws these components too. */
+@source "./";
 @font-face {
   font-weight: 100 900;
   font-style: normal;

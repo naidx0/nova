@@ -28,6 +28,7 @@ import {
   Ellipsis,
   GitPullRequest,
   PenLine,
+  Phone,
   Plug,
   Plus,
   Settings2,
@@ -123,6 +124,7 @@ import previewFrame from "./preview_frame.json";
 export { ThreadActions as default } from "./limit_card";
 // Its own chunk: only the Machines card needs it.
 const TestConnection = lazy(() => import("./fleet_diag").then((m) => ({ default: m.TestConnection })));
+const PhoneSettings = lazy(() => import("./phone"));
 const AddDevice = lazy(() => import("./add_device"));
 const JoinDevice = lazy(() => import("./add_device").then((m) => ({ default: m.JoinDevice })));
 function modelName(id: string) {
@@ -4021,7 +4023,7 @@ export function Toggle({
     </button>
   );
 }
-function Row({
+export function Row({
   title,
   note,
   children,
@@ -4200,6 +4202,7 @@ const sections = {
   Appearance: Palette,
   Providers: Plug,
   "Computers & Mesh": Computer,
+  Phone,
   Approvals: Shield,
   Pilots: BotIcon,
   Keybinds: Keyboard,
@@ -5353,7 +5356,7 @@ export function Settings({
           {Object.entries(sections)
             .filter(([name]) =>
               (name + (name === "General" ? " version updates profile icon avatar photo portrait display name" : name === "Appearance" ? " motion low power theme"
-                : name === "Computers & Mesh" ? " devices sync connection" : "")).toLowerCase().includes(filter.trim().toLowerCase()),
+                : name === "Computers & Mesh" ? " devices sync connection" : name === "Phone" ? " mobile tablet browser qr remote" : "")).toLowerCase().includes(filter.trim().toLowerCase()),
             )
             .map(([name, Icon]) => (
               <button
@@ -5554,6 +5557,7 @@ export function Settings({
             <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
           {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} joining={joining} />}
+          {tab === "Phone" && <Suspense fallback={null}><PhoneSettings /></Suspense>}
           {tab === "Pilots" && (
             <>
               <h3>Workspace Pilots</h3>
