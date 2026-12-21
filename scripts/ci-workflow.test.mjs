@@ -129,6 +129,20 @@ test("the public repository's CI is one workflow, ci.yml, beside release.yml, wh
   }
 });
 
+test("release checks the shipped seqd against its platform cap immediately after the test switch", () => {
+  const { steps } = loadPublic("release.yml").jobs.build;
+  const check = steps.findIndex((step) => step.run?.includes("node scripts/test-switch-check.mjs"));
+  assert.ok(check >= 0);
+  const gate = steps[check + 1];
+  assert.equal(gate.if, undefined);
+  assert.equal(gate["continue-on-error"], undefined);
+  assert.equal(gate.shell, "bash");
+  assert.equal(gate.run.trim(), [
+    'ext=""; if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi',
+    'node scripts/check-footprint.mjs "target/${{ matrix.triple }}/release/seqd$ext"',
+  ].join("\n"));
+});
+
 /**
  * The release builds in `doc` (a step that runs `cargo build --locked --release`) that would ship build paths: neither the
  * step itself nor an earlier step of its job sets RUSTFLAGS with a --remap-path-prefix to each of nova, cargo and rust.
@@ -155,11 +169,15 @@ test("release: every release build remaps its build paths, so no binary carries 
   const win = /\[target\.x86_64-pc-windows-msvc\][^[]*?rustflags = \["([^"]+)"\]/.exec(cfg)?.[1];
   assert.ok(win, "the config's Windows rustflags");
   assert.ok(rel.jobs.build.steps.some((st) => /RUSTFLAGS/.test(st.run ?? "") && (st.run ?? "").includes(win)), `the build job keeps ${win}`);
-  const mac = /\[target\.aarch64-apple-darwin\][^[]*?rustflags = \["([^"]+)"\]/.exec(cfg)?.[1];
-  assert.ok(mac, "the config's Apple Silicon size flag");
+  const mac = /\[target\.aarch64-apple-darwin\][^[]*?rustflags = (\[[^\]]+\])/.exec(cfg)?.[1];
+  assert.ok(mac, "the config's Apple Silicon size flags");
+  const flags = JSON.parse(mac);
+  assert.ok(flags.includes("-Cllvm-args=--homogeneous-prolog-epilog"));
+  assert.ok(flags.includes("-Cllvm-args=--enable-machine-outliner=always"));
+  assert.ok(flags.includes("-Cllvm-args=--machine-outliner-reruns=1"));
   const local = fs.readFileSync(path.join(ROOT, "scripts", "release-local.sh"), "utf8");
   for (const script of [local, rel.jobs.build.steps.find((s) => s.run?.includes("RUSTFLAGS=")).run]) {
-    assert.ok(script.includes(mac), `release keeps ${mac} when remapping paths`);
+    assert.ok(script.includes(flags.join(" ")), `release keeps ${mac} when remapping paths`);
   }
   // Negative controls: the same check goes red on a workflow without the flag, and on one whose build comes first.
   const copy = () => JSON.parse(JSON.stringify(rel));

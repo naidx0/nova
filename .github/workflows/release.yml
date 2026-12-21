@@ -48,7 +48,7 @@ jobs:
         run: |
           flags="--remap-path-prefix=$GITHUB_WORKSPACE=nova --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust"
           if [ "$RUNNER_OS" = Windows ]; then flags="-Clinker-flavor=lld-link $flags"; fi
-          if [ "${{ matrix.triple }}" = aarch64-apple-darwin ]; then flags="-Cllvm-args=--homogeneous-prolog-epilog $flags"; fi
+          if [ "${{ matrix.triple }}" = aarch64-apple-darwin ]; then flags="-Cllvm-args=--homogeneous-prolog-epilog -Cllvm-args=--enable-machine-outliner=always -Cllvm-args=--machine-outliner-reruns=1 $flags"; fi
           echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
       - name: build the renderer
         run: npm ci --prefix desktop && npm run build --prefix desktop
@@ -63,6 +63,11 @@ jobs:
         run: |
           ext=""; if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
           node scripts/test-switch-check.mjs "target/${{ matrix.triple }}/release/seqd$ext" "target/${{ matrix.triple }}/release/seq-bridge$ext"
+      - name: Check seqd footprint
+        shell: bash
+        run: |
+          ext=""; if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
+          node scripts/check-footprint.mjs "target/${{ matrix.triple }}/release/seqd$ext"
       # The app size against 24 MiB, reported only (scripts/check-footprint.mjs --app: performance
       # over size). Node is preinstalled on the macOS runner image.
       - name: App size report (macOS)

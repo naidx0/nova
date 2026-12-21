@@ -4,10 +4,10 @@
 linker = "rust-lld.exe"
 rustflags = ["-Clinker-flavor=lld-link"]
 
-# Share repeated function entry and exit sequences to keep the arm64 macOS seqd under 6 MiB.
-# Both Mac release scripts repeat this flag because their path remaps replace target rustflags.
+# Outline repeated instruction sequences, including function entry and exit, to keep the arm64 macOS seqd under 6 MiB.
+# Both Mac release scripts repeat these flags because their path remaps replace target rustflags.
 [target.aarch64-apple-darwin]
-rustflags = ["-Cllvm-args=--homogeneous-prolog-epilog"]
+rustflags = ["-Cllvm-args=--homogeneous-prolog-epilog", "-Cllvm-args=--enable-machine-outliner=always", "-Cllvm-args=--machine-outliner-reruns=1"]
 
 # Incremental is off for the root workspace in Cargo.toml's [profile.dev], not here: a [build] key here also applied to
 # `cargo ... --manifest-path native/Cargo.toml` run from the repo root and turned the native workspace's incremental
