@@ -1415,6 +1415,45 @@ async fn acp_tool_call_updates_change_step_status() {
     s.close().await;
 }
 
+async fn check_load_replay(count: &str) {
+    let d = tempdir::Dir::new("acp-replay");
+    let account = acp_account(&d, &[("FAKE_ACP_LOAD", "1"), ("FAKE_ACP_REPLAY", count)]);
+    let mut spec = SessionSpec::new(bin("fake-acp"), account);
+    spec.resume = Some("acp-old".into());
+    let mut s = tokio::time::timeout(Duration::from_secs(10), acp::AcpSession::start(spec))
+        .await
+        .expect("history must not block startup")
+        .unwrap();
+    s.prompt("fresh").await.unwrap();
+    let events = until(&mut s, is_done).await;
+    s.close().await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|ev| matches!(ev, AgentEvent::Text { .. }))
+            .count(),
+        1
+    );
+    assert!(text(&events).ends_with("got: fresh"));
+    assert!(!events
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Usage { .. })));
+    assert!(events
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Commands { .. })));
+}
+
+#[tokio::test]
+async fn acp_load_keeps_commands_without_replaying_history() {
+    check_load_replay("0").await;
+    check_load_replay("2").await;
+}
+
+#[tokio::test]
+async fn acp_load_larger_than_the_event_queue_starts() {
+    check_load_replay("300").await;
+}
+
 /// An ACP session's answer that lists its modes: the run hears the current one by name right after the session event,
 /// before any prompt. Control: an answer without modes sends no mode at all.
 #[tokio::test]
