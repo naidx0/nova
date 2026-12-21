@@ -94,3 +94,22 @@ test("inspect, answer, steer and stop the chosen worker, then return to the same
   await click("2 more");
   assert.ok(body().includes("Task 8"));
 });
+
+test("ending the session during an image save cancels the side send", async t => {
+  const { queries } = await import("../src/api");
+  const root = createRoot(document.getElementById("app")!);
+  t.after(() => act(async () => root.unmount()));
+  const before = calls.length;
+  window.nova.saveImage = async () => {
+    queries.cancelSubmissions();
+    return "/studio/links.png";
+  };
+  await act(async () => root.render(<SideControls thread="1" child={worker(2)} questions={[]} report={assert.fail} swarm={false} />));
+  const paste = new window.Event("paste", { bubbles:true, cancelable:true });
+  Object.assign(paste, { clipboardData: { files: [new File(["image"], "links.png", { type:"image/png" })] } });
+  await act(async () => { document.querySelector("textarea")!.dispatchEvent(paste); });
+  const send = document.querySelector<HTMLButtonElement>(".sideComposer .send")!;
+  assert.equal(send.disabled, false);
+  await act(async () => send.click());
+  assert.equal(calls.slice(before).some(([method]) => method === "send"), false);
+});

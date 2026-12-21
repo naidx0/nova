@@ -933,3 +933,18 @@ test("a visible swarm coalesces child steps without reading sibling transcripts 
   assert.equal(reads.length, 2);
   lead();
 });
+
+test("only an inspected child survives an archive by the lead or idle sweep", async () => {
+  for (const source of ["sweep", "mcp", "menu"]) {
+    const store = new QueryStore(async (_, { thread }) => thread === "1"
+      ? { detail: { thread_id: thread, subagents: [{ id: "2", done: true }] } }
+      : snapshot(thread, "Finished"));
+    const detail = (thread: string) => store.query("detail", { thread });
+    const child = detail("2"), other = detail("3");
+    for (const query of [detail("1"), child, other]) query.subscribe(listen);
+    await tick();
+    for (const thread_id of [2, 3]) store.dispatch("thread://archived", { thread_id, archived: true, source });
+    assert.equal(child.getSnapshot()?.data?.messages[0].body, source === "menu" ? undefined : "Finished", source);
+    assert.equal(other.getSnapshot(), undefined);
+  }
+});
