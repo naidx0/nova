@@ -138,8 +138,10 @@ before(async () => {
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
       if (global.sidePreview) {
+        if (op === "thread_sessions") return [];
+        if (op === "detail") global.detailReads?.push(args.thread);
         if (op === "detail") return args.thread === "1" ? {
-          preview_uid: "local-parent", messages: [], detail: { thread_id: "1", subagents: [
+          preview_uid: "local-parent", messages: global.messages || [], detail: { thread_id: "1", subagents: [
             { id: "2", title: "Remote child", machine_name: "Studio Mac" }
           ] }
         } : {
@@ -2918,6 +2920,38 @@ test("side buttons and Mac swipes walk the same thread history as Back and Forwa
     await page.waitForTimeout(200);
     await at("3");
   }
+});
+
+test("Swarm reads a worker only on selection and preserves the parent scroll, draft and selection", async t => {
+  const { app, page, visit, box } = await threadPair(t);
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.sidePreview = true;
+    engine.detailReads = [];
+    engine.messages = Array.from({ length: 40 }, (_, id) => ({
+      id: id + 1, role: id % 2 ? "agent" : "user", kind: "text", body: "Line " + id,
+    }));
+  });
+  await visit("1");
+  await page.getByTitle("Swarm").waitFor();
+  await box.fill("Keep this draft");
+  await box.evaluate(e => (e as HTMLTextAreaElement).setSelectionRange(2, 8));
+  const pane = page.locator(".chat .transcript");
+  await pane.evaluate(e => { e.scrollTop = 120; });
+  await page.waitForFunction(() => document.querySelector(".chat .transcript")?.scrollTop === 120);
+  await page.getByTitle("Swarm").click();
+  await page.locator(".swarmTree").getByText("Remote child").waitFor();
+  const readChild = () => app.evaluate(() => (globalThis as any).detailReads.includes("2"));
+  assert.equal(await readChild(), false);
+  await page.locator(".swarmTree").getByText("Remote child").click();
+  await page.locator(".swarmInspector").getByText("Preview site").waitFor();
+  assert.equal(await readChild(), true);
+  await page.getByRole("button", { name: "Back to thread" }).click();
+  assert.equal(await pane.evaluate(e => e.scrollTop), 120);
+  assert.deepEqual(await box.evaluate(e => {
+    const input = e as HTMLTextAreaElement;
+    return [input.value, input.selectionStart, input.selectionEnd];
+  }), ["Keep this draft", 2, 8]);
 });
 
 test("a side thread opens its own preview even with a local parent", async t => {

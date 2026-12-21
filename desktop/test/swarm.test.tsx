@@ -8,7 +8,7 @@ register("data:text/javascript," + encodeURIComponent(
   'export async function load(url, context, next) { if (/\\.(css|svg|png)(\\?.*)?$/.test(url)) return { format: "module", source: "export default \'\'", shortCircuit: true }; return next(url, context); }',
 ));
 const { JSDOM } = createRequire(import.meta.url)("jsdom");
-const { window } = new JSDOM("<div id='app'></div>", { pretendToBeVisual: true });
+const { window } = new JSDOM("<!doctype html><div id='app'></div>", { pretendToBeVisual: true });
 const calls: [string, Data][] = [];
 window.nova = { call: async (method: string, params: Data) => {
   calls.push([method, params]);
