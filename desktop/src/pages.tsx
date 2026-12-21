@@ -118,6 +118,7 @@ import { ProviderLogo, ServiceLogo } from "./connectors_logos";
 import { SelectPill } from "./select_pill";
 import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes, type Point } from "./menu";
 import { asTokens, asUsd, DailyBars, Figure, lowestLeft, PlanWindow, reportsLimit, windowsOf, type Format } from "./quota";
+import { Frontier } from "./frontier";
 import { itemsOf, lanesOf, lasted, Timeline, useMinute, windowOf, type Project } from "./timeline";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
@@ -955,6 +956,7 @@ export function Usage({ usage, refresh, selection }: { usage?: Data; refresh?: (
         <>
           <UsageTop view={view} />
           <UsageTotals view={view} />
+          <Frontier models={view.models} period={usageRanges.find((r) => r.days === days)!.long} />
           <Breakdown view={view} />
         </>
       )}
