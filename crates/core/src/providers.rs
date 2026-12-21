@@ -814,12 +814,13 @@ fn delegate_args_in(
         Some(m) => Some(
             p.resolve_model_in(m, !known_only || p.models.is_empty())
                 .ok_or_else(|| {
-                    let known: Vec<String> = p.models.iter().map(|x| x.id.clone()).collect();
-                    format!(
-                        "{} has no model {m:?}. Use one of: {}",
-                        p.name,
-                        known.join(", ")
-                    )
+                    let known: Vec<_> = p.models.iter().take(4).map(|x| x.id.as_str()).collect();
+                    let mut choices = known.join(", ");
+                    let remaining = p.models.len() - known.len();
+                    if remaining > 0 {
+                        choices.push_str(&format!(" and {remaining} more"));
+                    }
+                    format!("{} has no model {m:?}. Use one of: {choices}", p.name)
                 })?,
         ),
         None => None,
@@ -1273,6 +1274,28 @@ mod tests {
         p.models[0].efforts = vec!["Deep-v2".into(), "seq-speed=fast".into()];
         assert_eq!(p.args(&id, Some("seq-speed=fast")), p.args(&id, None));
         assert!(p.args(&id, Some("Deep-v2")).iter().any(|x| x == "Deep-v2"));
+    }
+
+    #[test]
+    fn unknown_model_previews_four_choices_and_counts_the_rest() {
+        for (count, suffix) in [(4, ""), (23, " and 19 more")] {
+            let mut reg = builtin_registry();
+            let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+            p.models = (1..=count)
+                .map(|i| Model {
+                    id: format!("model-{i}"),
+                    ..p.models[0].clone()
+                })
+                .collect();
+            let err =
+                delegate_args_in_registry(&reg, "claude", Some("missing"), None, true).unwrap_err();
+            assert_eq!(
+                err,
+                format!(
+                    "Claude Code has no model \"missing\". Use one of: model-1, model-2, model-3, model-4{suffix}"
+                )
+            );
+        }
     }
 
     #[test]
