@@ -851,7 +851,8 @@ test("the rail's usage is a ring per plan showing weekly quota before session qu
   }
   assert.match(one, /aria-label="Usage[^"]*Codex[^"]*Session 16% left/);
   assert.deepEqual([...rail.matchAll(/<g class="usageInk" data-provider="([^"]+)"/g)].map(m => m[1]), ["claude", "codex", "antigravity"]);
-  assert.match(rule(".rail .railRings"), /width: calc\(2 \* var\(--space-16\)\)/);
+  for (const size of ["width", "height"])
+    assert.ok(rule(".rail .railRings").includes(size + ": calc(2 * var(--space-12))"));
   assert.match(rule(".railRings circle"), /stroke: var\(--s3\)/);
   assert.match(rule(".railRings [stroke-dasharray]"), /stroke: var\(--quota\)/);
   for (const [selector] of css.matchAll(/\.quotaBar\[data-provider[^\]]*\]/g)) {
@@ -2564,4 +2565,13 @@ test("coloured code numbers and review severities read at 4.5:1 or more on their
   assert.deepEqual(short, []);
   // Negative control: the clay alone, on white, falls short.
   assert.ok(ratio(paint("var(--u0)", tokens("light")), paint("#ffffff", tokens("light"))) < 4.5);
+});
+
+test("Add stands out on the composer and lifts on hover", () => {
+  const add = rule(".composeBar .add");
+  assert.match(add, /background: var\(--s2\)/);
+  assert.match(add, /color: var\(--t1\)/);
+  assert.match(add, /border: 1px solid var\(--line2\)/);
+  assert.match(rule('.composeBar .add:not(:disabled):hover,\n.composeBar .add[aria-expanded="true"]'), /background: var\(--s3\)/);
+  assert.match(rule(".rowMeta .ownerOffline"), /color: var\(--warn\)/);
 });

@@ -11,7 +11,7 @@
 <style>
 /* Tokens: DESIGN.md (Cool Obsidian). .dk and .lt force a theme inside a specimen plate. */
 :root, .dk {
-  --bg2:#0A0A0A; --bg:#101010; --s1:#1A1A1A; --s2:#222222; --s3:#2C2C2C;
+  --bg2:#070707; --bg:#0B0B0B; --s1:#141414; --s2:#1C1C1C; --s3:#262626;
   --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.13);
   --t1:#F5F5F5; --t2:#BDBDBD; --t3:#999999;
   --sky:#A594FF; --skyw:rgba(165,148,255,.13); --onsky:#0A0A0A;
@@ -2355,7 +2355,7 @@ $$('img[data-zoom]').forEach((im) => { const z = () => { if (im.naturalWidth && 
 /* ================= expansion ================= */
 const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const HEX = {
-  dark: { bg2: '#0A0A0A', bg: '#101010', s1: '#1A1A1A', s2: '#222222', s3: '#2C2C2C', t1: '#F5F5F5', t2: '#BDBDBD', t3: '#999999', sky: '#7CC4FF', addt: '#1FB85C', delt: '#FF6B57', warn: '#FB923C', plan: '#A594FF' },
+  dark: { bg2: '#070707', bg: '#0B0B0B', s1: '#141414', s2: '#1C1C1C', s3: '#262626', t1: '#F5F5F5', t2: '#BDBDBD', t3: '#999999', sky: '#7CC4FF', addt: '#1FB85C', delt: '#FF6B57', warn: '#FB923C', plan: '#A594FF' },
   light: { bg2: '#F7F7F7', bg: '#FFFFFF', s1: '#F3F3F3', s2: '#EAEAEA', s3: '#DFDFDF', t1: '#141414', t2: '#474747', t3: '#5E5E5E', sky: '#0B63BD', addt: '#13753C', delt: '#C4311F', warn: '#C2410C', plan: '#6E56CF' },
 };
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
