@@ -139,6 +139,7 @@ before(async () => {
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
+      if (global.worker && op === "thread_sessions") return [];
       if (global.worker && op === "detail") return args.thread === "1"
         ? { messages: [{id:1, role:"user", kind:"text", body:"Check the release notes."}],
             detail: { thread_id:"1", subagents:[global.worker] } }
@@ -3013,17 +3014,26 @@ test("a side thread stays readable through completion and idle archive, reopens 
   const capture = async (state: string) => {
     for (const theme of ["light", "dark"]) {
       await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished));
+      });
       await page.screenshot({ path: join(desktop, "../target/proof/desktop/shots/side-" + state + "-" + theme + ".png") });
     }
   };
   await capture("running");
-  const stop = await drawer.locator('.sideComposer .send[title="Stop"]').count();
+  assert.equal(await drawer.locator('.sideComposer .send[title="Stop"]').count(), 1);
+  assert.match(await drawer.locator(".model").innerText(), /One\s*High/i);
+  const heights = await page.locator(".composer").evaluateAll(nodes => nodes.map(n => n.clientHeight));
+  assert.equal(heights.length, 2);
+  assert.equal(heights[0], heights[1]);
   await box.fill("Check once more");
   await app.evaluate(({ BrowserWindow }) => {
     Object.assign((globalThis as any).worker, { running:false, done:true });
     BrowserWindow.getAllWindows()[0].webContents.send("event", { topic:"thread://done", payload:{thread_id:2} });
   });
   await drawer.getByText("All links verified.").waitFor();
+  await drawer.getByPlaceholder("Send a follow-up...").waitFor();
   await capture("finished");
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].webContents.send("event", {
@@ -3033,8 +3043,13 @@ test("a side thread stays readable through completion and idle archive, reopens 
   await drawer.getByTitle("Close side thread").hover();
   assert.equal(await drawer.getByText("All links verified.").count(), 1);
   assert.equal(await box.inputValue(), "Check once more");
-  assert.equal(stop, 1);
   await drawer.getByTitle("Close side thread").click();
+  await page.getByTitle("Swarm", { exact:true }).click();
+  await page.locator(".swarmTree .Done").waitFor();
+  await page.locator(".swarmTree").getByText("Check links").click();
+  await page.locator(".swarmInspector").getByText("All links verified.").waitFor();
+  await capture("swarm");
+  await page.getByRole("button", { name:"Back to thread" }).click();
   await show();
   await drawer.getByText("All links verified.").waitFor();
   assert.equal(await box.getAttribute("placeholder"), "Send a follow-up...");
@@ -3051,7 +3066,11 @@ test("a side thread stays readable through completion and idle archive, reopens 
   await drawer.getByLabel("Remove links.png").waitFor();
   await box.fill("first");
   await box.press("Enter");
-  await drawer.locator(".send:disabled").waitFor();
+  await app.evaluate(() => new Promise<void>(resolve => {
+    const engine = globalThis as any;
+    if (engine.payload) resolve();
+    else engine.sendStarted = resolve;
+  }));
   const payload = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(payload.thread_id, "2");
   assert.equal(payload.model, "two");
