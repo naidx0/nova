@@ -556,19 +556,17 @@ pub fn patch(root: &Path, name: &str) -> R<Value> {
     )?;
     if text.is_empty() {
         // Git has no patch for a file it does not track yet: every line of it is new. The kept list may be older than
-        // the folder, so git says so again; and a link is not followed to a file git leaves out.
-        let new = ["ls-files", "--others", "--exclude-standard", "--", &literal];
-        if git(root, &new)?.is_empty() {
+        // the folder, so git says so again; and it is opened without following a link to a file git leaves out.
+        let still = ["ls-files", "--others", "--exclude-standard", "--", &literal];
+        if git(root, &still)?.is_empty() {
             return Err("That file has no changes now.".into());
         }
-        let mut at = root.to_path_buf();
-        for part in Path::new(name) {
-            at.push(part);
-            if at.symlink_metadata().map_err(e)?.is_symlink() {
-                return Err("That file is a link.".into());
-            }
-        }
-        let new = file(root, name)?;
+        let path = root.canonicalize().map_err(e)?.join(name);
+        let new = sequence_core::history_import::read_selected(&path, 1024 * 1024)
+            .map_err(|why| format!("That file cannot be shown: {why}."))?;
+        let new = (String::from_utf8(new).ok())
+            .filter(|s| !s.contains('\0'))
+            .ok_or("Binary file")?;
         text = format!("@@ -0,0 +1,{} @@\n", new.lines().count());
         for line in new.lines() {
             text.push('+');

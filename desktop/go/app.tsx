@@ -513,11 +513,8 @@ const onTheme = (fn: () => void) => {
 
 export function mount(session: Session) {
   const link = session.link!;
-  let watched: string | undefined;
   link.listen(({ topic, payload }) => {
-    if (payload?.thread_id != null && topic === "thread://event") watched = String(payload.thread_id);
-    // A dropped link lost words of the reply being streamed: end it here, and the next read brings the whole one.
-    if (topic === "dropped") return void (watched && queries.finish(watched));
+    if (topic === "dropped") return;
     if (topic === "online") return queries.reconnected();
     queries.dispatch(topic, payload, requestAnimationFrame);
   });

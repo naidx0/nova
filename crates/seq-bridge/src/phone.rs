@@ -141,7 +141,8 @@ impl Session {
         }
         let rows = p["limit"].as_i64().unwrap_or(PAGE_ROWS).clamp(1, PAGE_ROWS);
         if method == "detail" {
-            p["limit"] = json!(rows);
+            // One more than a page says whether there is another.
+            p["limit"] = json!(rows + 1);
         }
         if self.ended() {
             return Err(ELSEWHERE.into());
@@ -200,7 +201,7 @@ fn page(detail: &mut Value, rows: usize) {
         // One message larger than a page still goes, up to the largest reply.
         .max(1)
         .min(messages.len());
-    let earlier = cut || messages.len() >= rows || keep < messages.len();
+    let earlier = cut || messages.len() > rows || keep < messages.len();
     messages.drain(..messages.len() - keep);
     detail["earlier"] = json!(earlier);
 }
@@ -295,6 +296,13 @@ struct Listening {
 pub struct Phone {
     pub rx: mpsc::Receiver<String>,
     pub line: Line,
+}
+
+/// The host can end a window by itself, for one that missed events. What it asked for ends with it.
+impl Drop for Phone {
+    fn drop(&mut self) {
+        self.line.session.end();
+    }
 }
 
 /// The way back to a phone, and its right to act. A finished call writes its own reply here and keeps its place among
@@ -751,8 +759,9 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
                 }
             }
         };
-        // Either half ending ends the phone's window: dropping `to_host` is its end of input.
-        tokio::select! { _ = reads => {}, _ = writes => {} }
+        // Either half ending ends the phone's window: dropping `to_host` is its end of input. The window ending ends
+        // both, whatever calls still hold the way back.
+        tokio::select! { _ = reads => {}, _ = writes => {}, () = to_host.closed() => {} }
         drop(live);
     });
 }
@@ -1007,6 +1016,22 @@ mod tests {
         assert!(b.phones.with(|s| s.live.is_empty()));
     }
 
+    /// The host lets go of a phone that missed events while a call of its is under way and the phone says nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_the_host_ends_ends_the_connection_and_its_calls() {
+        let mut b = bench().await;
+        let phone = local(2, false).await;
+        let link = b.dial(&phone, Some(b.code())).await.unwrap();
+        let window = b.joined.recv().await.unwrap();
+        let under_way = window.line.clone();
+        drop(window);
+        assert!(under_way.session.ended());
+        timeout(Duration::from_secs(5), link.conn.closed())
+            .await
+            .unwrap();
+        assert!(b.phones.with(|s| s.live.is_empty()));
+    }
+
     /// A greeting cut short after the phone was let in gives its place back.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_greeting_cut_short_gives_its_place_back() {
@@ -1200,7 +1225,7 @@ mod tests {
                 .collect();
             let out = Session::default()
                 .run(&api, "detail", json!({"thread":"1","limit":limit}), |p| {
-                    assert!(p["limit"].as_i64().unwrap() <= PAGE_ROWS);
+                    assert!(p["limit"].as_i64().unwrap() <= PAGE_ROWS + 1);
                     Ok(json!({ "messages": messages }))
                 })
                 .unwrap();
@@ -1210,6 +1235,11 @@ mod tests {
             (ids, out["earlier"] == true)
         };
         assert_eq!(read(&[5, 5, 5], 60), (vec![0, 1, 2], false));
+        assert_eq!(
+            read(&[5, 5, 5], 3),
+            (vec![0, 1, 2], false),
+            "exactly a page"
+        );
         assert_eq!(read(&[5, 5, 5], 2), (vec![1, 2], true));
         let mb = 1024 * 1024;
         assert_eq!(read(&[mb, 3 * mb, mb / 2], 9000), (vec![1, 2], true));

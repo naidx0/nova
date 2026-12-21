@@ -309,8 +309,13 @@ export class QueryStore {
     }
   }
 
-  /** The link is back. A read that waited through the gap answers by itself, so only the others are asked again. */
+  /** The link is back. Words of a streamed reply were missed, so what is stored replaces it. A read that waited
+      through the gap answers by itself, so only the others are asked again. */
   reconnected() {
+    this.pending.clear();
+    this.turns.clear();
+    this.stepCalls.clear();
+    for (const id of [...this.streams.keys()]) this.publish(id);
     for (const entry of this.entries.values()) if (!entry.reading) this.invalidate(entry);
   }
 

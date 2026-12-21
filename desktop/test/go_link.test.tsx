@@ -183,9 +183,13 @@ test("a read that waited through a dropped link is asked for once in all, and a 
   const models = store.query("models");
   models.subscribe(() => {});
   await tick();
+  store.dispatch("thread://event", { thread_id: 4, event: { type: "text", delta: "half a rep" } });
+  store.flush();
+  assert.equal(store.live("4").getSnapshot()?.text, "half a rep");
   dials[0].say(undefined);
   await tick(50);
   assert.deepEqual(dials[1].sent.map((c) => c.method).sort(), ["models", "usage"]);
+  assert.equal(store.live("4").getSnapshot(), undefined, "half a reply never joins the next one");
   dials[1].answer(dials[1].sent.find((c) => c.method === "models")!.id, 2);
   await tick(50);
   assert.equal(models.getSnapshot()?.data, 2);
