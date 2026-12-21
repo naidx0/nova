@@ -35,7 +35,7 @@ if [ "$BUILD" = 1 ]; then
   export NOVA_BUILD_COMMIT
   # Shipped binaries carry no build paths (release.yml does the same): the checkout, cargo home and toolchain become nova, cargo, rust.
   export RUSTFLAGS="--remap-path-prefix=$ROOT=nova --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust"
-  if [ "$TRIPLE" = aarch64-apple-darwin ]; then export RUSTFLAGS="-Cllvm-args=--homogeneous-prolog-epilog $RUSTFLAGS"; fi
+  if [ "$TRIPLE" = aarch64-apple-darwin ]; then export RUSTFLAGS="-Cllvm-args=--homogeneous-prolog-epilog -Cllvm-args=--enable-machine-outliner=always -Cllvm-args=--machine-outliner-reruns=1 $RUSTFLAGS"; fi
   node scripts/verify.mjs slot -- sh -c '
     cargo build --locked --release -p sequence-daemon &&
     cargo build --locked --release -p seq-shell --features peers --bin seq-node &&
