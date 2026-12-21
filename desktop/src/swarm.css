@@ -1,0 +1,135 @@
+.swarm {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  container: swarm / inline-size;
+  padding: var(--space-16);
+  gap: var(--space-12);
+}
+.swarmHead, .swarmSummary, .swarmBody, .swarmRow, .swarmState > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.swarmHead b {
+  font-size: var(--f14);
+}
+.swarmSummary {
+  padding-inline: var(--space-8);
+  color: var(--t2);
+  gap: var(--space-16);
+}
+.swarmBody {
+  flex: 1;
+  align-items: stretch;
+  min-height: 0;
+}
+.swarmTree {
+  flex: 1;
+  max-width: var(--sheet-wide);
+  margin-inline: auto;
+  min-width: 0;
+}
+.swarm .swarmRow {
+  position: relative;
+  height: auto;
+  padding: var(--space-12);
+  color: var(--t2);
+  font-size: var(--f12);
+  text-align: left;
+  gap: var(--space-12);
+}
+.swarmRow b {
+  color: var(--t1);
+  font-size: var(--f13);
+  margin-bottom: var(--space-4);
+}
+.swarmRow > svg {
+  width: var(--space-16);
+  height: var(--space-16);
+}
+.swarmTree button.swarmRow {
+  margin-left: var(--control-lg);
+  width: calc(100% - var(--control-lg));
+  border-radius: var(--r-row);
+}
+.swarmTree button[aria-pressed="true"] {
+  background: var(--sel);
+}
+button.swarmRow::before, button.swarmRow:has(+ .swarmRow)::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--control-lg) / -2);
+  width: calc(var(--control-lg) / 2);
+  height: 50%;
+  border-left: var(--hairline) solid var(--line2);
+}
+button.swarmRow::before {
+  top: 0;
+  border-bottom: var(--hairline) solid var(--line2);
+  border-bottom-left-radius: var(--r-row);
+}
+button.swarmRow::after {
+  bottom: 0;
+}
+.swarmState {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-4);
+}
+.swarmState > span {
+  gap: var(--space-6);
+}
+.swarmMore, .swarmRelays {
+  margin-left: var(--control-lg);
+}
+.swarmRelays {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-16) var(--space-12);
+  overflow-wrap: anywhere;
+}
+.swarmRelays span {
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.swarmInspector {
+  --chat-inset: var(--space-16);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--space-16);
+  border-left: var(--hairline) solid var(--line);
+  gap: var(--space-8);
+  overflow: auto;
+}
+.swarmInspector > button {
+  align-self: flex-start;
+}
+.swarmInspector .transcript {
+  min-height: var(--control-lg);
+}
+.swarm .swarmBack {
+  display: none;
+}
+@container swarm (max-width: 720px) {
+  .swarmTree:has(+ .swarmInspector) {
+    display: none;
+  }
+  .swarm .swarmBack {
+    display: flex;
+  }
+  .swarmInspector {
+    border: none;
+    padding-inline: 0;
+  }
+  .swarmHead, .swarmSummary {
+    flex-wrap: wrap;
+    gap: var(--space-8);
+  }
+}

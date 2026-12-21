@@ -882,7 +882,7 @@ export function WaitingLine({ work, now, details, stop }: {
   );
 }
 // The time now, a tick a second while `on`. It moves a clock's digits, never an animation.
-function useNow(on: boolean) {
+export function useNow(on: boolean) {
   const [now, set] = useState(() => Date.now());
   useEffect(() => {
     if (!on) return;

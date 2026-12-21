@@ -1,4 +1,4 @@
-import type { ConnectStatus, Data } from "./api";
+import type { ConnectStatus, Data, SessionRow } from "./api";
 import { endsStream, phaseOf, storedText, type Phase } from "./message_base";
 
 type Listener = () => void;
@@ -395,6 +395,16 @@ export class QueryStore {
   dispatch(topic: string, payload: Data = {}, schedule?: (flush: () => void) => void) {
     const id = payload?.thread_id == null ? undefined : String(payload.thread_id);
     const event = payload?.event;
+    // Only an open swarm holds a sessions query. Coalesce sibling updates without subscribing to their transcripts.
+    if (id && topic.startsWith("thread://") && event?.type !== "text" && event?.type !== "thinking") {
+      for (const entry of this.entries.values()) {
+        if (entry.method !== "thread_sessions" || !entry.listeners.size) continue;
+        const lead = String(entry.params.thread_id);
+        if (lead === id) this.invalidate(entry, 100);
+        else if (lead === String(payload.parent) || entry.snapshot?.data?.some((row: SessionRow) => String(row.id) === id))
+          this.refresh(["detail", "thread_sessions"], lead, 100);
+      }
+    }
     if (topic === "thread://event" && id) {
       if (event?.type === "text") {
         if (this.paused) return;

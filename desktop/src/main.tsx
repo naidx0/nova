@@ -583,8 +583,9 @@ export function drawerMoves(slide: (next: (d: Drawer) => Drawer) => void, timer:
 }
 // A follow-up to a side thread goes to that thread: an empty model and effort keep the ones it runs on, and a running
 // side thread takes it as a steer (the bridge's send).
-export const sideSend = (id: string, text: string) => ({ thread_id: id, worktree: false, model: "", effort: "", text: text.trim() });
-const SideComposer = lazy(() => loadBench().then(m => ({ default: m.SideComposer })));
+export { sideSend } from "./api";
+const SideControls = lazy(() => loadBench().then(m => ({ default: m.SideControls })));
+const Swarm = lazy(() => import("./swarm"));
 function Thumbnail({ file }: { file: File }) {
   const img = useRef<HTMLImageElement>(null);
   useEffect(() => {
@@ -1053,10 +1054,17 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     0, identity,
   );
   const children: Subagent[] = detail.data?.detail.subagents || [];
-  const child =
-    panel?.tool === "Side thread"
-      ? children.find((a) => a.id === panel.name)
-      : undefined;
+  // An empty selection shows the tree. Keep the thread mounted beneath it, including its scroll and editor.
+  const [swarm, selectWorker] = useState<string>();
+  const inspecting = swarm !== undefined && !!current && !!children.length;
+  const openSwarm = () => {
+    open(undefined);
+    slide("");
+    selectWorker("");
+  };
+  useLayoutEffect(() => selectWorker(undefined), [thread, page]);
+  const side = inspecting ? swarm : panel?.tool === "Side thread" ? panel.name : undefined;
+  const child = children.find(a => a.id === side);
   const sideData = useQuery(child ? "detail" : "", { thread: child?.id }, 0, identity);
   const sideQuestions = home.pending.filter(
     (q) => child && String(q.item.thread_id) === child.id,
@@ -1334,6 +1342,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     go(places.here(next).page, places.here(next).thread);
   }
   function go(page: string, id?: string) {
+    selectWorker(undefined);
     queued.current = undefined;
     // A pick made in one thread never follows the person to another, or back.
     pin(undefined);
@@ -2009,6 +2018,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       branch={branchName}
       changes={changes.data || []}
       agents={children}
+      openSwarm={openSwarm}
       pending={home.pending}
       limits={limits}
       accounts={remote ? [] : accounts}
@@ -2027,6 +2037,34 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       <UsageList limits={plans} providers={providers} open={() => go("Usage")} />
     </Menu>
   );
+  const inspector = child && thread && <>
+    <div className="line">
+      <div className="min-w-0">
+        <b className="block truncate">{child.title}</b>
+        <MachineBadge name={child.machine_name} />
+        <small className="block truncate">{[child.model, child.effort, child.worktree].filter(Boolean).join(" / ")}</small>
+      </div>
+      <button className="shrink-0" onClick={() => go("Thread", child.id)}>
+        Open thread
+      </button>
+    </div>
+    {sideData.error}
+    <Follow.Provider value={url => followLink(url, { id: child.id, uid: sidePreviewUid })}>
+    <ProjectFiles.Provider value={sideFiles(child, projectFiles)}>
+    <Transcript
+      key={child.id}
+      messages={sideData.data?.messages || []}
+      liveId={child.id}
+      position={sideData.position}
+      working={child.running && !sideQuestions.length}
+      artifacts={sideData.data?.artifacts || []}
+      open={open}
+      stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
+    />
+    </ProjectFiles.Provider>
+    </Follow.Provider>
+    <SideControls key={child.id} thread={thread} child={child} questions={sideQuestions} report={report} swarm={inspecting} />
+  </>;
   const bench = panel && (
             <Suspense fallback={null}>
             <Workbench
@@ -2048,54 +2086,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                 project: current && { name: projectName(current.workspace), branch: branchName, mark: markOf(current).mark },
               }}
             >
-              {child && (
-                <>
-                  <div className="line">
-                    <div className="min-w-0">
-                      <b className="block truncate">{child.title}</b>
-                      <MachineBadge name={child.machine_name} />
-                      <small className="block truncate">{[child.model, child.effort, child.worktree].filter(Boolean).join(" / ")}</small>
-                    </div>
-                    <button className="shrink-0" onClick={() => go("Thread", child.id)}>
-                      Open thread
-                    </button>
-                  </div>
-                  {sideData.error}
-                  <Follow.Provider value={url => followLink(url, { id: child.id, uid: sidePreviewUid })}>
-                  <ProjectFiles.Provider value={sideFiles(child, projectFiles)}>
-                  <Transcript
-                    key={child.id}
-                    messages={sideData.data?.messages || []}
-                    liveId={child.id}
-                    position={sideData.position}
-                    working={child.running && !sideQuestions.length}
-                    artifacts={sideData.data?.artifacts || []}
-                    open={open}
-                    stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
-                  />
-                  </ProjectFiles.Provider>
-                  </Follow.Provider>
-                  {sideQuestions.map((q) => (
-                    <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
-                  ))}
-                  {child.running && (
-                    <button
-                      onClick={() =>
-                        call("stopChild", { thread, id: child.id }).then(
-                          () => refreshThread(thread),
-                        )
-                      }
-                    >
-                      Stop side thread
-                    </button>
-                  )}
-                  <SideComposer key={"say" + child.id} title={child.title || child.model} running={child.running}
-                    send={(say) => call("send", sideSend(child.id, say)).then(() => refreshThread(child.id), (e) => {
-                      report(reason(e));
-                      throw e;
-                    })} />
-                </>
-              )}
+              {!inspecting && inspector}
             </Workbench>
             </Suspense>
   );
@@ -2524,7 +2515,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
           </button>}
           {!!children.length && (
             <Suspense fallback={null}>
-              <SideThreads agents={children} pending={home.pending} open={open} />
+              <SideThreads agents={children} pending={home.pending} open={p => { selectWorker(undefined); open(p); }} />
+              <button className="tb" title="Swarm" aria-pressed={inspecting}
+                onClick={inspecting ? () => selectWorker(undefined) : openSwarm}><GitBranch />Swarm</button>
             </Suspense>
           )}
           {!detail.data?.imported && coding && !guest && scope.project && (
@@ -2572,6 +2565,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               onMouseEnter={() => !roomy && !panel && peekOverview(true)}
               onMouseLeave={() => !roomy && peekOverview(false)}
               onClick={() => {
+                selectWorker(undefined);
                 if (panel) open(undefined);
                 reveal(!!panel || !(roomy ? overview : drawer === "open"));
               }}
@@ -2617,7 +2611,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       {portal(
         <>
           {starter ? (
-            <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
+            <div inert={inspecting} className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
               data-beside={beside || undefined}>
               {shared && <Suspense fallback={null}><Session key={thread} thread={thread!} guest={shared === "member"} typing={text.length} /></Suspense>}
               {detail.data?.imported ? (
@@ -3142,7 +3136,13 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               <Station {...station} />
             </Suspense>
           )}
-          {overviewPanel}
+          {!inspecting && overviewPanel}
+          {inspecting && <Suspense fallback={null}>
+            <Swarm key={thread} lead={current} agents={children} pending={home.pending} detail={detail.data!.detail}
+              selected={swarm} select={selectWorker} running={running} stopLead={stop}>
+              {inspector}
+            </Swarm>
+          </Suspense>}
           {starter && work && (
             <Suspense fallback={null}>
               <Station
