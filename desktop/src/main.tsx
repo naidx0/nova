@@ -32,6 +32,7 @@ import {
   machineIcon,
   GitBranch,
   Plus,
+  WifiSlash,
   AtSign,
   Slash,
   FileCode2,
@@ -81,6 +82,7 @@ import {
   useEach,
   useLive,
   queries,
+  connect,
   tools,
   olderModels,
   effortLabel,
@@ -1871,7 +1873,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
             <span className="rowMeta">
               <OwnerIcon />
               <span className="truncate">{t.machine_name || host?.name || (hosted ? "Another computer" : "This computer")}</span>
-              {offline && <span className="ownerOffline">offline</span>}
+              {offline && <span className="ownerOffline" role="img" title="Computer is offline" aria-label="Computer is offline"><WifiSlash /></span>}
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
               )}
@@ -2653,7 +2655,17 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                 <>
                   <OfflineBanner host={detail.data?.host} name={chosen?.name || (current as Data)?.machine_name}
                     seen={seenWords(link.rows.find((m) => m.key === current?.machine_key)?.seen_at)}
-                    check={() => { void link.refreshStatus(); retryWatch(n => n + 1); queries.refresh(["home", "machines", "detail"], thread); }}
+                    key={thread}
+                    check={async () => {
+                      try {
+                        if (remoteKey) await connect.ping(remoteKey);
+                      } catch (e) {
+                        report(reason(e));
+                      }
+                      await link.refreshStatus();
+                      retryWatch(n => n + 1);
+                      queries.refresh(["home", "machines", "detail"], thread);
+                    }}
                     computers={() => go("Machines")} />
                   <Transcript
                     key={thread}
