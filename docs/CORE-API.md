@@ -3503,7 +3503,7 @@ KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | n
 
 Each authenticated computer exchanges a bounded device roster on its control stream. A new device carries
 its introduction path through the sender. Removing a computer removes descendants too. Retired keys cannot
-be introduced by a stale list. Only a fresh direct pairing can readmit one. Phones receive computer addresses
+be introduced by a stale list. Only a fresh direct pairing can readmit one. The host sends a newly allowed phone to its other computers before the final Welcome. Phones receive computer addresses
 and names and cannot introduce devices. `by` names the introducing computer by key and `chain` lists the path to it.
 The desktop announces each introduction once per profile and lists descendants beside Remove.
 

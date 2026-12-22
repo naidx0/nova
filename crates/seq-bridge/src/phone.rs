@@ -1625,8 +1625,10 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         }
         Err(_) => Err(Words::to(&hello).full.into()),
     };
-    if answer.is_ok() && hello.pair.is_some() && hello.role == Role::Computer {
-        let _ = phones.reconcile();
+    if answer.is_ok() && hello.pair.is_some() {
+        if hello.role == Role::Computer {
+            let _ = phones.reconcile();
+        }
         phones.refresh().await;
     }
     let welcome = match &answer {

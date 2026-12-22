@@ -319,6 +319,35 @@ async fn three_devices_share_a_list_and_a_removal_follows_the_chain() {
     assert!(!keys(&c).await.contains(&ka));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_phone_can_open_both_hosts_and_never_supplies_a_list() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    b.add(&a).await;
+    let phone = endpoint(3, &book, false).await;
+    let link = link_for(&a.phones, "phone").await;
+    let first = raw(&a.phones, &phone, &link, Role::Phone).await.unwrap();
+    assert_eq!(
+        first.welcome.roster.unwrap()["computers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let hello = Hello {
+        v: VERSION,
+        role: Role::Phone,
+        ..Default::default()
+    };
+    let host = b.phones.endpoint().unwrap().id();
+    let second = seq_remote::dial(&phone, host.into(), &hello).await.unwrap();
+    assert_eq!(second.welcome.role, Role::Phone);
+    let key = seq_remote::ticket::hex(phone.id().as_bytes());
+    assert!(b.phones.merge(&key, json!({"devices":[]})).is_err());
+    a.phones.remove(&key).await.unwrap();
+    assert!(seq_remote::dial(&phone, host.into(), &hello).await.is_err());
+}
+
 async fn allow(here: &mut Win, there: &Arc<Phones>, link: String) -> Value {
     let joining = here
         .call("computers.add", json!({"link":link}))
