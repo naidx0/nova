@@ -83,7 +83,8 @@ input:focus-visible { outline: 0; }
 .b:hover { background: #3a3a3a; }
 .b.p { background: var(--t1); color: #0b0b0b; }
 .b.p:hover { background: #fff; }
-.oops { position: absolute; left: 50%; bottom: 84px; max-width: 420px; transform: translateX(-50%); z-index: 9; display: flex; align-items: center; gap: 8px; padding: 8px 6px 8px 14px; border-radius: 12px; background: var(--s2); border: 1px solid #2a2a2a; animation: up .14s var(--ez); }
+.oops { position: absolute; left: 50%; bottom: 122px; max-width: 420px; transform: translateX(-50%); z-index: 9; display: flex; align-items: center; gap: 8px; padding: 8px 6px 8px 14px; border-radius: 12px; background: var(--s2); border: 1px solid #2a2a2a; animation: up .14s var(--ez); }
+.oops.lost { padding: 10px 14px; color: var(--t2); }
 
 /* A quiet card beside the row you point at. */
 .tipc { position: absolute; left: 216px; width: 232px; z-index: 12; background: var(--s2); border: 1px solid #2a2a2a; border-radius: 12px; padding: 12px; visibility: hidden; pointer-events: none; }

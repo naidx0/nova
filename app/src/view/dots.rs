@@ -89,7 +89,8 @@ pub struct Graph([Column; WIDE]);
 impl Graph {
     /// The newest values while a turn runs, all of it squeezed in afterwards.
     pub fn of(pace: &[(Kind, f32)], running: bool) -> Self {
-        let column = |&(kind, rate): &(Kind, f32)| (kind, (rate * f32::from(HIGH)).round() as u8);
+        let column =
+            |&(kind, rate): &(Kind, f32)| (kind, ((rate * f32::from(HIGH)).round() as u8).max(u8::from(rate > 0.0)));
         let mut columns = [None; WIDE];
         if running || pace.len() < WIDE {
             for (to, from) in columns.iter_mut().rev().zip(pace.iter().rev()) {

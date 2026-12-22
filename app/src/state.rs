@@ -21,7 +21,9 @@ const ROOM: f32 = 900.0;
 const MOST_PACE: usize = 1200;
 /// Characters in one beat that fill the graph to its top.
 const FULL: f32 = 120.0;
-/// This many silent beats leave the whole graph flat.
+/// A call runs and has said nothing yet: the lowest row and no more.
+const QUIET: f32 = 0.01;
+/// This many silent beats leave the whole graph still.
 const FLAT: usize = 20;
 /// The live graph moves this often, in ms.
 pub const BEAT: f64 = 200.0;
@@ -118,6 +120,16 @@ pub struct Talk {
     stopped: Option<usize>,
     pub diffs: Option<Vec<FileDiff>>,
     pub folders: HashMap<String, Vec<(String, bool)>>,
+}
+
+impl Talk {
+    /// The kind of the call that is being made.
+    fn running(&self) -> Option<Kind> {
+        match self.blocks.last()? {
+            Block::Work { calls, done: false, .. } => calls.last().filter(|c| c.took_ms.is_none()).map(|c| c.kind),
+            _ => None,
+        }
+    }
 }
 
 /// What is open above a chat box.
@@ -533,7 +545,17 @@ impl State {
 
     /// What kind of work a session is at.
     pub fn kind(&self, session: &str) -> Kind {
-        self.talk(session).and_then(|t| t.coming).map_or(Kind::Think, |c| c.0)
+        let Some(talk) = self.talk(session) else { return Kind::Think };
+        talk.running().or(talk.coming.map(|c| c.0)).unwrap_or(Kind::Think)
+    }
+
+    /// The engine is out of reach, and what happens now.
+    pub fn lost(&self) -> Option<String> {
+        match &self.link {
+            Some(Link::Lost { why, retry_in_ms: 0 }) => Some(why.clone()),
+            Some(Link::Lost { why, .. }) => Some(format!("{why} Trying again.")),
+            _ => None,
+        }
     }
 
     /// Every call since the person last said something, with when it was made, in ms since the turn began. The times
@@ -606,7 +628,21 @@ impl State {
     }
 
     pub fn changes(&self, session: &str) -> Option<Changes> {
-        self.session(session)?.changes.filter(|c| c.files.unwrap_or(c.added + c.removed) > 0)
+        let mut changes = self.session(session)?.changes.filter(|c| c.files.unwrap_or(c.added + c.removed) > 0)?;
+        if changes.added + changes.removed == 0 {
+            for file in self.talk(session).and_then(|t| t.diffs.as_ref()).into_iter().flatten() {
+                changes.added += file.added;
+                changes.removed += file.removed;
+            }
+        }
+        Some(changes)
+    }
+
+    /// Whether the last turn changed a file.
+    fn edited(&self, session: &str) -> bool {
+        let blocks = self.talk(session).map_or(&[][..], |t| &t.blocks);
+        let mut turn = blocks.iter().rev().take_while(|b| !matches!(b, Block::You { queued: false, .. }));
+        turn.any(|b| matches!(b, Block::Diff(_)))
     }
 
     // News from the engine.
@@ -633,8 +669,8 @@ impl State {
             Event::Projects(list) => self.projects = list,
             Event::Sessions(list) => {
                 // One that works already began about when it was last spoken to.
-                for s in list.iter().filter(|s| s.status == Status::Working) {
-                    if !self.is_working(&s.id) {
+                for s in list.iter().filter(|s| in_turn(s)) {
+                    if !self.session(&s.id).is_some_and(in_turn) {
                         self.begin(&s.id, s.last_at_ms);
                     }
                 }
@@ -643,11 +679,12 @@ impl State {
             }
             Event::Session(session) => {
                 let changed = self.session(&session.id).is_some_and(|old| old.changes != session.changes);
-                if changed && self.shows_tool(Tool::Changes, &session.id) {
+                // The engine counts the files only when asked.
+                let ended = self.session(&session.id).is_some_and(in_turn) && !in_turn(&session);
+                if changed && self.shows_tool(Tool::Changes, &session.id) || ended && self.edited(&session.id) {
                     acts.push(Act::Diffs { session: session.id.clone() });
                 }
-                let was = self.session(&session.id).map(|s| s.status);
-                if session.status == Status::Working && was != Some(Status::Working) {
+                if in_turn(&session) && !self.session(&session.id).is_some_and(in_turn) {
                     self.begin(&session.id, self.now_ms);
                 }
                 match self.sessions.iter_mut().find(|s| s.id == session.id) {
@@ -718,21 +755,32 @@ impl State {
     }
 
     /// Closes one [`BEAT`] for the sessions on screen that work. The engine says nothing while nothing comes back, so
-    /// the silence is counted here. `false` once every graph is flat: the next pace wakes the window by itself.
+    /// the silence is counted here. `false` once every graph is still: the next news
+    /// wakes the window by itself.
     pub fn beat(&mut self) -> bool {
         let shown: Vec<Id> = self.panes().iter().filter_map(|p| p.show.chat().cloned()).collect();
         let mut moves = false;
         for id in shown {
             let working = self.is_working(&id);
             let Some(talk) = self.talks.get_mut(&id).filter(|_| working) else { continue };
-            let Some((kind, amount)) = &mut talk.coming else { continue };
-            if *amount == 0 && talk.pace.iter().rev().take(FLAT).all(|p| p.1 == 0.0) {
+            let running = talk.running();
+            let now = match &mut talk.coming {
+                // Ten characters are already something, and a page at once is not a hundred times as much.
+                Some((kind, amount)) if *amount > 0 => {
+                    (*kind, ((1.0 + std::mem::take(amount) as f32).ln() / FULL.ln()).min(1.0))
+                }
+                // Many commands say nothing until they end.
+                _ => running.map_or((Kind::Think, 0.0), |kind| (kind, QUIET)),
+            };
+            let still = |p: &(Kind, f32)| *p == now || p.1 == 0.0 && now.1 == 0.0;
+            if now.1 <= QUIET
+                && (now.1 == 0.0 || talk.pace.len() >= FLAT)
+                && talk.pace.iter().rev().take(FLAT).all(still)
+            {
                 continue;
             }
             moves = true;
-            // Ten characters are already something, and a page at once is not a hundred times as much.
-            let rate = (1.0 + std::mem::take(amount) as f32).ln() / FULL.ln();
-            talk.pace.push((*kind, rate.min(1.0)));
+            talk.pace.push(now);
             // A long turn keeps its shape at half the detail.
             if talk.pace.len() > MOST_PACE {
                 let mut keep = false;
@@ -1234,7 +1282,7 @@ impl State {
     /// Asks to hear about the sessions on screen, and no longer about the others.
     fn watch(&mut self, acts: &mut Vec<Act>) {
         let mut want = HashSet::new();
-        for pane in self.panes() {
+        for pane in self.desks.values().flat_map(|d| d.tabs.iter().flatten()) {
             match &pane.show {
                 Show::Session(id) | Show::Tool { session: Some(id), .. } => _ = want.insert(id.clone()),
                 Show::Agent { session, id } => want.extend([session.clone(), id.clone()]),
@@ -1282,6 +1330,11 @@ pub fn working_on(title: &str, text: &str, calls: &[Call]) -> String {
         None if text.is_empty() && !title.is_empty() => title.into(),
         None => doing(Kind::Think).into(),
     }
+}
+
+/// A turn that waits for an answer is still the same turn.
+fn in_turn(session: &Session) -> bool {
+    matches!(session.status, Status::Working | Status::Asks)
 }
 
 fn doing(kind: Kind) -> &'static str {

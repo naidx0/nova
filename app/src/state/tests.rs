@@ -604,6 +604,91 @@ fn the_graph_goes_flat_when_nothing_comes_back_and_then_rests() {
 }
 
 #[test]
+fn a_command_that_says_nothing_keeps_the_lowest_row_lit() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    let run = |took_ms| Call { kind: Kind::Run, ..call("cargo test", took_ms) };
+    thinks(&mut s, vec![run(None)]);
+    assert_eq!(s.kind("cart"), Kind::Run, "no output is needed to know what runs");
+    assert!((0..FLAT).all(|_| s.beat()));
+    assert!(!s.beat(), "a graph that does not change costs nothing");
+    assert!(s.talk("cart").unwrap().pace.iter().all(|p| *p == (Kind::Run, QUIET)));
+    thinks(&mut s, vec![run(Some(900))]);
+    assert!((0..FLAT).all(|_| s.beat()), "then it goes dark");
+    assert!(s.talk("cart").unwrap().pace.ends_with(&[(Kind::Think, 0.0); FLAT]));
+    assert!(!s.beat());
+}
+
+#[test]
+fn a_session_is_heard_in_every_tab_until_its_last_pane_closes() {
+    let mut s = state();
+    let told = |acts: Vec<Act>| -> Vec<(String, bool)> {
+        let watch = |a| if let Act::Watch { session, on } = a { Some((session, on)) } else { None };
+        acts.into_iter().filter_map(watch).collect()
+    };
+    s.on(Input::Go("cart".into()));
+    assert_eq!(told(s.on(Input::OpenTab("page".into()))), [("page".into(), true)]);
+    assert_eq!(told(s.on(Input::Drop { held: Held::Session("cart".into()), land: Land::In(1) })), []);
+    assert_eq!(told(s.on(Input::Tab(0))), []);
+    assert_eq!(told(s.on(Input::Shut(0))), [], "it still shows beside the other");
+    assert_eq!(told(s.on(Input::Close(key(&s, 1)))), [("cart".into(), false)]);
+}
+
+#[test]
+fn a_lost_engine_is_named_until_it_is_back() {
+    let mut s = state();
+    let lost = |retry_in_ms| Event::Link(Link::Lost { why: "The engine stopped.".into(), retry_in_ms });
+    s.apply(lost(500));
+    assert_eq!(s.lost().as_deref(), Some("The engine stopped. Trying again."));
+    s.apply(lost(0));
+    assert_eq!(s.lost().as_deref(), Some("The engine stopped."), "nothing is tried that is not");
+    s.apply(Event::Link(Link::Ready));
+    assert_eq!(s.lost(), None);
+}
+
+#[test]
+fn the_files_are_counted_when_a_turn_that_edited_ends() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    let mut turn = |blocks| {
+        s.apply(Event::Session(session("cart", "shop", Status::Working)));
+        s.apply(Event::Chat { session: "cart".into(), at: 0, blocks });
+        s.apply(Event::Session(session("cart", "shop", Status::Done)))
+    };
+    let edit = || Block::Diff(FileDiff { path: "a.rs".into(), ..Default::default() });
+    assert_eq!(turn(vec![you("Fix it"), edit()]), [Act::Diffs { session: "cart".into() }]);
+    assert_eq!(turn(vec![you("Fix it"), edit(), you("Why?")]), [], "the last turn edited nothing");
+
+    let one = Some(Changes { files: Some(1), added: 0, removed: 0 });
+    s.apply(Event::Session(Session { changes: one, ..session("cart", "shop", Status::Done) }));
+    let files = vec![FileDiff { path: "a.rs".into(), added: 2, removed: 1, lines: Vec::new() }];
+    s.apply(Event::Diffs { session: "cart".into(), files });
+    assert_eq!(s.doing("cart"), "Done, 1 file changed");
+    assert_eq!(s.changes("cart"), Some(Changes { files: Some(1), added: 2, removed: 1 }), "summed from its files");
+}
+
+#[test]
+fn a_question_does_not_start_the_turn_again() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    for (status, now_ms) in
+        [(Status::Done, 0), (Status::Working, 1_000), (Status::Asks, 8_000), (Status::Working, 9_000)]
+    {
+        s.now_ms = now_ms;
+        s.apply(Event::Session(session("cart", "shop", status)));
+        if now_ms == 1_000 {
+            pace(&mut s, Kind::Read, 30);
+            s.beat();
+        }
+    }
+    assert_eq!(s.began("cart"), Some(1_000));
+    assert!(!s.talk("cart").unwrap().pace.is_empty(), "what came back before the question stays drawn");
+    s.apply(Event::Sessions(vec![session("cart", "shop", Status::Asks)]));
+    s.apply(Event::Sessions(vec![session("cart", "shop", Status::Working)]));
+    assert_eq!(s.began("cart"), Some(1_000), "also when the whole list comes again");
+}
+
+#[test]
 fn a_long_turn_keeps_a_bounded_pace_and_a_new_one_starts_flat() {
     let mut s = state();
     s.on(Input::Go("cart".into()));

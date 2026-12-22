@@ -11,10 +11,7 @@ mod state;
 mod tests;
 mod view;
 
-use std::{
-    sync::mpsc::{Receiver, Sender, channel},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use demo::Demo;
 use nova_model::{Act, Event};
@@ -24,12 +21,13 @@ use stencil_window::{
     Chrome, Doc, GpuOptions, Host, Mode, Size, Wake, WindowOptions,
     system::{DialogId, DialogResult, FileFilter, OpenDialog},
 };
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use view::{Do, SETTLE, View};
 
 /// The two ends the window holds: news from the engine, and what the person wants from it.
 struct Link {
-    events: Receiver<Event>,
-    acts: Sender<Act>,
+    events: UnboundedReceiver<Event>,
+    acts: UnboundedSender<Act>,
 }
 
 struct App {
@@ -37,7 +35,7 @@ struct App {
     view: View,
     link: Option<Link>,
     /// The sample story and the other two ends of its link.
-    demo: Option<(Demo, Sender<Event>, Receiver<Act>)>,
+    demo: Option<(Demo, UnboundedSender<Event>, UnboundedReceiver<Act>)>,
     /// How many turns and messages were moving when the last rest was set.
     moving: usize,
     /// The file dialog that is open and the pane it answers.
@@ -74,7 +72,7 @@ fn gpu_options() -> GpuOptions {
     not(feature = "harness"),
     stencil_window::app(name = "nova", id = "app.trysequence.nova", display_name = "Nova", window = options, gpu_options = gpu_options)
 )]
-fn boot(args: &[String], _mode: Mode) -> Result<App, String> {
+fn boot(args: &[String], mode: Mode) -> Result<App, String> {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let mut ui = Document::new();
     for (name, bytes, weights) in [
@@ -89,12 +87,16 @@ fn boot(args: &[String], _mode: Mode) -> Result<App, String> {
     // `--long` is one quiet chat of 2,000 blocks, for measuring.
     if has("--demo") || has("--long") {
         let long = has("--long").then_some(2000);
-        let (events, news) = channel();
-        let (wishes, acts) = channel();
+        let (events, news) = unbounded_channel();
+        let (wishes, acts) = unbounded_channel();
         app.link = Some(Link { events: news, acts: wishes });
         app.demo = Some((Demo::new(has("--fast"), long, epoch_ms), events, acts));
         app.hear(0.0);
         app.view.shared.inbox.borrow_mut().extend(Demo::opening(has("--wide")));
+    } else if mode == Mode::Window {
+        // A picture or a test never starts the person's engine.
+        let (events, acts) = nova_link::open(nova_link::Options::from_env());
+        app.link = Some(Link { events, acts });
     }
     Ok(app)
 }
@@ -103,14 +105,16 @@ impl App {
     /// Takes the news that came.
     fn hear(&mut self, now: f64) -> bool {
         if let Some((demo, events, acts)) = &mut self.demo {
-            acts.try_iter().for_each(|act| demo.act(now, act));
+            while let Ok(act) = acts.try_recv() {
+                demo.act(now, act);
+            }
             for event in demo.due(now) {
                 _ = events.send(event);
             }
         }
-        let Some(link) = &self.link else { return false };
+        let Some(link) = &mut self.link else { return false };
         let mut any = false;
-        for event in link.events.try_iter() {
+        while let Ok(event) = link.events.try_recv() {
             any = true;
             let mut state = self.view.shared.state.borrow_mut();
             self.view.shared.reveals.borrow_mut().hear(&state, &event);
@@ -153,10 +157,10 @@ impl Doc for App {
             return;
         }
         if let Some(link) = &mut self.link {
-            let (pass, events) = channel();
-            let from = std::mem::replace(&mut link.events, events);
+            let (pass, events) = unbounded_channel();
+            let mut from = std::mem::replace(&mut link.events, events);
             std::thread::spawn(move || {
-                for event in from {
+                while let Some(event) = from.blocking_recv() {
                     if pass.send(event).is_err() {
                         return;
                     }

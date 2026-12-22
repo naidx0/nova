@@ -22,6 +22,8 @@ pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
             if let Some(why) = &state.failed {
                 <div class="oops" role="alert"><span>{why}</span>
                     <button class="ic" title="Close" aria-label="Close" on:click={Input::Dismiss}><i:x/></button></div>
+            } else if let Some(why) = state.lost() {
+                <div class="oops lost" role="status"><span>{why}</span></div>
             }
             match &state.float {
                 Some(Float::Menu { menu, at, pane }) => <div>
@@ -126,7 +128,10 @@ fn memory(doc: &mut Document, to: NodeId, state: &State, pane: u64) -> NodeId {
     ui!(retain doc, to =>
         <div class="mem">
             if full.parts.is_empty() {
-                <div class="mr">"In use"<span class="sm">{tokens(full.used)}</span></div>
+                <div>
+                    <div class="mr">"In use"<span class="sm">{tokens(full.used)}</span></div>
+                    <div class="mr">"Room for"<span class="sm">{tokens(full.limit)}</span></div>
+                </div>
             } else {
                 <div>
                     <div class="sg">

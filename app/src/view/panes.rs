@@ -275,7 +275,8 @@ fn page(doc: &mut Document, parent: NodeId, state: &State, pane: u64) -> NodeId 
         None => Some("Nothing is connected yet.".to_owned()),
         Some(Link::Starting) => Some("Starting".to_owned()),
         Some(Link::Ready) => state.here().next().is_none().then(|| "No projects yet.".to_owned()),
-        Some(Link::Lost { why, .. }) => Some(format!("{why} Trying again.")),
+        // Said at the bottom of the window, whatever is open.
+        Some(Link::Lost { .. }) => None,
     };
     ui!(retain doc, parent =>
         <div class="body sc"><div class="nw">
