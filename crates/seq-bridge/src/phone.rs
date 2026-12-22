@@ -982,19 +982,17 @@ impl Phones {
             if generation != s.generation || !s.saved.on {
                 return Err("Connection cancelled.".into());
             }
-            if let Some(d) = s.saved.devices.iter().find(|d| d.key == key) {
-                return if d.role == Role::Computer {
-                    Ok(())
-                } else {
-                    Err(ELSEWHERE.into())
-                };
-            }
-            if s.saved.devices.len() >= MAX_DEVICES {
-                return Err(PairError::DeviceLimit.sentence());
+            match s.saved.devices.iter().find(|d| d.key == key) {
+                Some(d) if d.role != Role::Computer => return Err(ELSEWHERE.into()),
+                None if s.saved.devices.len() >= MAX_DEVICES => {
+                    return Err(PairError::DeviceLimit.sentence())
+                }
+                _ => {}
             }
             let now = now_ms();
             self.save(s, |saved| {
                 saved.retired.remove(key);
+                saved.devices.retain(|d| d.key != key);
                 saved.devices.push(Device {
                     key: key.into(),
                     via: Vec::new(),
@@ -1322,7 +1320,7 @@ impl Phones {
             if known.is_none() && s.saved.devices.len() >= MAX_DEVICES {
                 return Err(PairError::DeviceLimit.sentence());
             }
-            if known.is_some() {
+            if hello.pair.is_none() {
                 self.save(s, |saved| {
                     for d in saved.devices.iter_mut().filter(|d| d.key == key) {
                         d.seen_ms = now;
@@ -1335,6 +1333,7 @@ impl Phones {
                     .collect();
                 self.save(s, |saved| {
                     saved.retired.remove(key);
+                    saved.devices.retain(|d| d.key != key);
                     saved.devices.push(Device {
                         relay: hello.back.as_ref().and_then(|b| b.relay.clone()),
                         key: key.to_owned(),
