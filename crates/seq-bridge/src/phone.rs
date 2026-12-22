@@ -1020,7 +1020,7 @@ async fn accept(phones: Arc<Phones>, ep: Endpoint) {
                         Some(permit)
                     };
                     let slots={
-                        let mut keys=keys.lock().unwrap();
+                        let mut keys=keys.lock().unwrap_or_else(|p|p.into_inner());
                         keys.retain(|_,v| Arc::strong_count(v)>1);
                         keys.entry(key).or_insert_with(||Arc::new(Semaphore::new(2))).clone()
                     };
