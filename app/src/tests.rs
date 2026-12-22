@@ -86,6 +86,12 @@ fn a_click_hides_the_details_until_another_session_is_pointed_at() {
     s.click(home);
     s.run(900.0);
     assert!(!shown(&s), "a click is not a wish to read about it");
+    s.go((700.0, 300.0));
+    s.run(300.0);
+    let at = s.point(home, 0.3);
+    s.go(at);
+    s.run(900.0);
+    assert!(!shown(&s), "nor is coming back to the same one");
     let at = s.point(drafts, 0.3);
     s.go(at);
     s.run(900.0);
@@ -132,7 +138,7 @@ fn a_fast_drag_swaps_once_and_the_next_click_counts() {
     let mut s = Screen::new();
     assert_eq!(s.tabs(), ["cart", "uploads", "home"]);
     let tabs = s.find("tab");
-    let (from, to) = (s.point(tabs[0], 0.4), s.point(tabs[1], 0.8));
+    let (from, to) = (s.point(tabs[0], 0.4), s.point(tabs[1], 0.5));
     s.press(from);
     s.go((from.0 + 20.0, from.1));
     // Twice before a frame, then on while the tabs still slide.
@@ -147,8 +153,22 @@ fn a_fast_drag_swaps_once_and_the_next_click_counts() {
     s.run(16.0);
     let home = s.find("tab")[2];
     let button = s.app.ui.children(home)[0];
-    // A key press on a button is a click with no pointer before it.
-    s.app.ui.click(button);
-    s.run(32.0);
+    s.click(button);
     assert_eq!(s.app.view.shared.state.borrow().desk().cur, 2);
+}
+
+#[test]
+fn a_session_picked_up_and_put_back_does_not_open() {
+    let mut s = Screen::new();
+    let home = s.id("row-home");
+    let (from, to) = (s.point(home, 0.2), s.point(home, 0.7));
+    s.press(from);
+    s.go(to);
+    s.run(32.0);
+    s.release(to);
+    s.run(32.0);
+    let shows = |s: &Screen| s.app.view.shared.state.borrow().panes()[0].show.chat().cloned();
+    assert_eq!(shows(&s).as_deref(), Some("cart"));
+    s.click(home);
+    assert_eq!(shows(&s).as_deref(), Some("home"));
 }

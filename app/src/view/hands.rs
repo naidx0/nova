@@ -22,8 +22,6 @@ struct Hand {
 #[derive(Default)]
 struct Now {
     hand: Option<Hand>,
-    /// The click that ends a drag is not a click.
-    dropped: bool,
     /// The button whose hint is waited for or shown.
     over: Option<NodeId>,
     /// It was pressed, so whoever is here knows what it does.
@@ -37,7 +35,7 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     doc.on_capture_event(root, EventKind::PointerDown, move |doc, ev| {
         hint(doc, root, None);
         let mut now = to.borrow_mut();
-        (now.dropped, now.pressed) = (false, true);
+        now.pressed = true;
         now.hand = held(doc, ev.target).map(|held| Hand { held, from: (ev.x, ev.y), moving: false, land: None });
     });
 
@@ -55,22 +53,10 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     doc.on_event(root, EventKind::PointerUp, move |doc, _| {
         let hand = to_up.borrow_mut().hand.take();
         if let Some(Hand { held, moving: true, land, .. }) = hand {
-            to_up.borrow_mut().dropped = true;
-            // Not every drop ends in a click; the next one is meant.
-            let to = Rc::clone(&to_up);
-            doc.after_for(root, 1.0, move |_| to.borrow_mut().dropped = false);
             let_go(doc, root);
             if let Some(land) = land {
                 doc.emit(root, Input::Drop { held, land });
             }
-        }
-    });
-
-    let to = Rc::clone(&now);
-    doc.on_capture_event(root, EventKind::Click, move |_, ev| {
-        if std::mem::take(&mut to.borrow_mut().dropped) {
-            ev.prevent();
-            ev.stop();
         }
     });
 
@@ -136,6 +122,8 @@ fn moved(doc: &mut Document, root: NodeId, shared: &Shared, now: &mut Now, ev: &
         }
         hand.moving = true;
         doc.set_pointer_capture(root);
+        // A drop is not a click, wherever it ends.
+        doc.deny_click();
         doc.add_class(root, "dragging");
     }
     let state = shared.state.borrow();
