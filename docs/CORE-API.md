@@ -3445,7 +3445,7 @@ computer comes in the same way with the role `computer` ("Other computers", belo
 ```text
 PhoneStatus { on, listening, error: string | null,
   pending: [{ key, name, role, digits, until_ms }],
-  devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online, unsaved? }],
+  devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online, unsaved?, by?, chain? }],
   code: { link: "<page>#<host key>.<secret>.<relay host>", role, until_ms } | null }
 ```
 
@@ -3504,7 +3504,8 @@ KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | n
 Each authenticated computer exchanges a bounded device roster on its control stream. A new device carries
 its introduction path through the sender. Removing a computer removes descendants too. Retired keys cannot
 be introduced by a stale list. Only a fresh direct pairing can readmit one. Phones receive computer addresses
-and names and cannot introduce devices. `phone.status` includes `by`, `chain` and introduction notices.
+and names and cannot introduce devices. `by` names the introducing computer by key and `chain` lists the path to it.
+The desktop announces each introduction once per profile and lists descendants beside Remove.
 
 A computer exchanges a removal receipt on a dedicated `sync` greeting, also on restart and when access resumes.
 It names the public pairing commitment so an old receipt cannot remove a later pairing. No RPC passes on that stream.

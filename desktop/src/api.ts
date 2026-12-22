@@ -630,7 +630,7 @@ export type PhoneStatus = {
   listening: boolean;
   error: string | null;
   pending?: { key: string; role: "phone" | "computer"; digits: string; name: string; until_ms: number }[];
-  devices: { unsaved?: boolean; key: string; name: string; role: "phone" | "computer"; added_ms: number; seen_ms: number; online: boolean }[];
+  devices: { by?: string; chain?: string[]; unsaved?: boolean; key: string; name: string; role: "phone" | "computer"; added_ms: number; seen_ms: number; online: boolean }[];
   code: { link: string; until_ms: number; role: "phone" | "computer" } | null;
 };
 /** The person's other computers, as this one can open them. `version` is this computer's own. */

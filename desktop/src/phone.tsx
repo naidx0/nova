@@ -4,14 +4,33 @@ import { reason, rpc, subscribe, type KnownComputers, type PhoneStatus } from ".
 import { useNow } from "./message";
 import { Row, Toggle } from "./pages";
 
+type Devices = PhoneStatus["devices"];
+const source = (devices: Devices, d: Devices[number]) => devices.find(p => p.key === d.by)?.name;
+export function introductions(devices: Devices, shown: Set<string>) {
+  const messages: string[] = [];
+  for (const d of devices) {
+    const by = source(devices, d);
+    const id = d.key + "/" + d.added_ms;
+    if (!by || shown.has(id) || d.unsaved) continue;
+    shown.add(id);
+    messages.push(d.name + " was added by " + by + ".");
+  }
+  return messages;
+}
+function description(devices: Devices, d: Devices[number], note: string) {
+  const by = source(devices, d);
+  const children = devices.filter(child => child.chain?.includes(d.key)).map(child => child.name);
+  return [note, by && "Added by " + by, children.length ? "Also removes " + children.join(", ") : ""].filter(Boolean).join(". ");
+}
 type Role = PhoneStatus["devices"][number]["role"];
 const seen = (d: PhoneStatus["devices"][number]) =>
-  d.unsaved ? "Removed, still saving. Keep Nova open." : (d.role === "computer" ? "Full control. " : "") + (d.online ? "Connected now" : "Last here " + new Date(d.seen_ms).toLocaleString());
+  d.unsaved ? "Removed, still saving. Keep Nova open." : (d.role === "computer" ? "Full control. " : "") + (d.online ? "Connected now" : !d.seen_ms ? "Offline" : "Last here " + new Date(d.seen_ms).toLocaleString());
 
 // Settings > Phone and computers: one code, used once. A phone's browser then opens this computer's threads, and
 // another of the person's computers opens all of Nova here, over a link encrypted between the two
 // (docs/CORE-API.md, "Phone access" and "Other computers").
-export function PhoneView({ status, now, busy, error, copied, connect, copy, turn, forget, answer }: {
+export function PhoneView({ status, now, busy, error, copied, connect, copy, turn, forget, answer, separateComputers }: {
+  separateComputers?: boolean;
   status?: PhoneStatus;
   now: number;
   busy: boolean;
@@ -35,7 +54,7 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
   );
   return (
     <>
-      {status?.pending?.map(p => <section className="group" key={p.key}>
+      {status?.pending?.map(p => <section className="group pb-4! mb-4!" key={p.key}>
         <h3>{p.name} wants to connect</h3>
         <p>Check that it shows <b>{p.digits.slice(0,3)} {p.digits.slice(3)}</b>.</p>
         <p>{p.role === "computer"
@@ -86,8 +105,8 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
           <Row title="Phone and computer access" note={status!.on ? "Paired devices can connect while this computer is awake" : "Off: no device can connect"}>
             <Toggle name="Phone and computer access" checked={status!.on} change={() => turn(!status!.on)} />
           </Row>
-          {devices.map((d) => (
-            <Row key={d.key} title={d.name} note={seen(d)}>
+          {devices.filter(d => !separateComputers || d.role === "phone" || d.unsaved).map((d) => (
+            <Row key={d.key} title={d.name} note={description(devices, d, seen(d))}>
               <button type="button" className="sq row danger" aria-label={"Remove " + d.name} disabled={busy} onClick={() => forget(d.key)}>Remove</button>
             </Row>
           ))}
@@ -103,7 +122,8 @@ const answers = (c: KnownComputers["computers"][number], version: string) =>
     : c.version && c.version !== version ? `Online with Nova ${c.version}, this one is ${version}` : "Online";
 
 /** The person's other computers, as this one can open them. */
-export function ComputersView({ known, busy, error, add, open, rename, forget, confirm, cancel }: {
+export function ComputersView({ known, busy, error, add, open, rename, forget, confirm, cancel, devices = [] }: {
+  devices?: Devices;
   known?: KnownComputers;
   busy: boolean;
   error?: string;
@@ -115,6 +135,10 @@ export function ComputersView({ known, busy, error, add, open, rename, forget, c
   forget: (key: string) => void;
 }) {
   const joining = known?.joining;
+  const detail = (c: KnownComputers["computers"][number], version: string) => {
+    const device = devices.find(d => d.key === c.key);
+    return device ? description(devices, device, answers(c, version)) : answers(c, version);
+  };
   const [naming, name] = useState("");
   const value = (e: React.SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -132,7 +156,7 @@ export function ComputersView({ known, busy, error, add, open, rename, forget, c
               <button type="button" className="sq row" onClick={() => name("")}>Cancel</button>
             </form>
           ) : (
-            <Row key={c.key} title={c.name} note={answers(c, known.version)}>
+            <Row key={c.key} title={c.name} note={detail(c, known.version)}>
               <div className="phoneActs">
                 <button type="button" className="sq row" aria-label={"Open " + c.name} onClick={() => open(c.key)}>Open</button>
                 <button type="button" className="sq row" aria-label={"Rename " + c.name} onClick={() => name(c.key)}>Rename</button>
@@ -177,7 +201,7 @@ function useAsk<T>() {
   return { data, set, busy, error, failed, ask };
 }
 
-function Computers() {
+function Computers({ devices }: { devices?: Devices }) {
   const { data, set, busy, error, failed, ask } = useAsk<KnownComputers>();
   useEffect(() => {
     const read = (check: boolean) => rpc("computers.list", { check }).then(set, failed);
@@ -188,7 +212,7 @@ function Computers() {
     window.addEventListener("focus", back);
     return () => { off(); window.removeEventListener("focus", back); };
   }, []);
-  return <ComputersView known={data} busy={busy} error={error}
+  return <ComputersView devices={devices} known={data} busy={busy} error={error}
     confirm={(key, digits) => void ask(rpc("computers.confirm", { key, digits }))}
     cancel={() => void ask(rpc("computers.cancel"))}
     add={(link) => ask(rpc("computers.add", { link }))}
@@ -214,13 +238,13 @@ export default function PhoneSettings() {
   const now = Math.max(useNow(!!until), Date.now());
   useEffect(() => mark(false), [until]);
   return <>
-    <PhoneView status={status} now={now} busy={busy} error={error} copied={copied}
+    <PhoneView separateComputers status={status} now={now} busy={busy} error={error} copied={copied}
       answer={(key, yes) => void ask(rpc("phone.answer", { key, yes }))}
       connect={(role) => void ask(rpc("phone.code", { role }))}
       copy={(link) => void navigator.clipboard.writeText(link).then(() => mark(true))}
       turn={(on) => void ask(rpc("phone.set", { on }))}
       forget={(key) => void ask(rpc("phone.forget", { key }))} />
-    <Computers />
+    <Computers devices={status?.devices} />
     <section className="group">
       <Row title="Always while plugged in" note="Normally Nova keeps this computer awake only during work or a waiting question on mains power. Closing the lid still puts it to sleep.">
         <Toggle name="Always while plugged in" checked={always} change={() => void rpc("keep_awake_set", { on: !always }).then(() => setAlways(!always), failed)} />
