@@ -30,6 +30,21 @@ fn settled(window: &Window, session: &str) -> Vec<Block> {
     chat
 }
 
+async fn stored_length(world: &World, session: &str) -> u64 {
+    loop {
+        let detail = world.call("detail", json!({"thread":session})).await;
+        let last = detail["messages"].as_array().and_then(|rows| rows.last());
+        let last = last
+            .and_then(|row| row["body"].as_str())
+            .unwrap_or_default();
+        let last = serde_json::from_str::<serde_json::Value>(last).unwrap_or_default();
+        if last["type"] == "exit" {
+            return last["duration_ms"].as_u64().unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 fn failure(event: &Event) -> &str {
     match event {
         Event::Failed { why, .. } => why,
@@ -248,6 +263,13 @@ async fn a_dropped_connection_loses_and_repeats_nothing() {
         let mut fresh = Window::open(&world.options);
         fresh.watch(&id);
         fresh.ended(&id, 1).await;
+        // The length is worked out until the engine's own is stored, a moment after the turn is over.
+        let took = stored_length(&world, &id).await;
+        for window in [&mut window, &mut fresh] {
+            let last = |w: &Window| w.chats[&id].last().cloned();
+            let right = |w: &Window| matches!(last(w), Some(Block::Ended { took_ms, .. }) if took_ms == took);
+            window.until("the engine's own length", right).await;
+        }
         assert_eq!(settled(&window, &id), settled(&fresh, &id));
         assert_eq!(window.says(&id).matches(half).count(), 1);
     }
