@@ -1899,6 +1899,60 @@ pub mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_remote_terminal_never_fills_the_shared_event_queue() {
+        let (dir, api) = crate::engine::test_api();
+        let path = dir.path().to_str().unwrap();
+        api.store
+            .lock()
+            .unwrap()
+            .add_project("p", "Site", path)
+            .unwrap();
+        let (prints, mut output) = mpsc::channel(1);
+        let terminals = crate::terminal::Terminals::start(api, prints).unwrap();
+        let (tx, mut rx) = mpsc::channel(64);
+        let device = Session::new(Role::Computer);
+        terminals
+            .submit(
+                1,
+                "terminal.open".into(),
+                json!({"id":"far","project":path,"cols":80,"rows":24}),
+                tx.clone(),
+                Some(device.clone()),
+            )
+            .unwrap();
+        terminals
+            .submit(
+                2,
+                "terminal.write".into(),
+                json!({"id":"far","data":"echo remote\r"}),
+                tx,
+                Some(device.clone()),
+            )
+            .unwrap();
+        let shared = timeout(HANDSHAKE, async {
+            loop {
+                tokio::select! {
+                    data=output.recv()=>break data.is_some(),
+                    reply=rx.recv()=>{
+                        let frame=reply.unwrap();
+                        assert!(frame["error"].is_null());
+                        if frame["params"]["topic"]=="terminal://data" {break false}
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        device.end();
+        drop(output);
+        drop(rx);
+        assert!(
+            !shared,
+            "remote terminal frames entered the shared broadcast queue"
+        );
+    }
+
     fn device_key(ep: &Endpoint) -> String {
         hex(ep.id().as_bytes())
     }

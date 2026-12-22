@@ -3531,7 +3531,7 @@ methods are refused. The three lists in `phone.rs` record the decision for each 
 | `HERE_ONLY` | Local windows only. Includes host control, device pairing, invitations, guest access changes, relay contacts, sign-in, local previews, port forwarding and app installation. |
 
 A computer hears the desktop's events, including terminal output. Each remote shell belongs to the connection that
-opened it. Only local windows can resume a local shell. Disconnecting, removing the device (`phone.forget`) or turning
+opened it. Only local windows can resume a local shell. Output from a device shell goes only to its owning window. Disconnecting, removing the device (`phone.forget`) or turning
 access off ends its connections, shells, pending calls and queued terminal input. Neither remote role can create a
 `connect.port_forward` listener. Forgetting a computer here closes its windows, even if the same key is added again.
 If saving a removal or turning off access fails, the change still applies in memory and the caller receives an error.

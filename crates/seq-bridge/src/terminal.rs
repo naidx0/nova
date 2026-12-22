@@ -174,6 +174,8 @@ fn open(
     if let Some(thread) = thread {
         seq_shell::peers::session_bench::terminal_opened(thread, &id);
     }
+    // Device shells have no local resume. Their output cannot consume the shared event queue.
+    let tx = if device.is_some() { owner.clone() } else { tx };
     let mut session = spawn(&root, size, id.clone(), tx, device)
         .inspect_err(|_| seq_shell::peers::session_bench::terminal_closed(&id))?;
     session.thread = thread;
