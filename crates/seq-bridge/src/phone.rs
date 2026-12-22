@@ -619,10 +619,13 @@ pub fn app_bind(label: &'static str, build: fn(SecretKey) -> endpoint::Builder) 
     // The isolated desktop walk has no relay or vault. Only loopback ports cross processes.
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("NOVA_CAPTURE_PORTS") {
-        let mut bytes = [0; 32];
-        let key = getrandom::fill(&mut bytes)
-            .map(|_| SecretKey::from_bytes(&bytes))
-            .map_err(e);
+        // The loopback harness can supply the same in-memory identity across process restarts.
+        let key = match std::env::var("NOVA_CAPTURE_IDENTITY") {
+            Ok(value) => seq_remote::ticket::unhex::<32>(&value)
+                .ok_or_else(|| "Invalid capture identity".to_owned()),
+            Err(_) => seq_remote::wire::random_half(),
+        }
+        .map(|bytes| SecretKey::from_bytes(&bytes));
         return Box::new(move || {
             let (key, dir) = (key.clone(), PathBuf::from(&dir));
             Box::pin(async move {

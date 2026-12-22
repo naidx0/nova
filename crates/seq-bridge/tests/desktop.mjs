@@ -101,7 +101,10 @@ async function persistent(t, ports) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-host-")));
   const env = makeWorld({ world, evidence: join(world, "proof") }, { env: [] }, fileURLToPath(import.meta.url));
   env.SEQUENCE_ID_URL = "";
-  if (ports) env.NOVA_CAPTURE_PORTS = ports;
+  if (ports) {
+    env.NOVA_CAPTURE_PORTS = ports;
+    env.NOVA_CAPTURE_IDENTITY = randomBytes(32).toString("hex");
+  }
   const path = join(env.SEQUENCE_DATA, "host.json");
   const children = [], sockets = [];
   t.after(async () => {
@@ -205,6 +208,15 @@ test("one link connects two computers, introduces a third and cuts both ways", {
   const rows = (await b.call("computers.devices")).devices;
   assert.equal(rows.length, 3);
   assert.equal(rows.filter(d => d.state === "This computer").length, 1);
+  await c.call("host.stop");
+  await c.done;
+  const restarted = await c.launch();
+  Object.assign(c, restarted, await c.attach());
+  const self = await waitFor(async () => (await c.call("computers.devices")).devices.find(d => d.state === "This computer" && d.key));
+  assert.ok(self.key === kc, "the same isolated host identity must survive a restart");
+  assert.deepEqual(await list(c), [ka,kb].sort());
+  assert.ok(await (await open(c,ka)).call("home"));
+  assert.ok(await (await open(a,kc)).call("home"));
   await c.call("phone.set", { on: false });
   await a.call("computers.forget", { key: kb });
   assert.deepEqual(await list(a), [kc]);
