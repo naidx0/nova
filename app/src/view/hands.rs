@@ -26,6 +26,8 @@ struct Now {
     dropped: bool,
     /// The button whose hint is waited for or shown.
     over: Option<NodeId>,
+    /// It was pressed, so whoever is here knows what it does.
+    pressed: bool,
 }
 
 pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
@@ -35,7 +37,7 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     doc.on_capture_event(root, EventKind::PointerDown, move |doc, ev| {
         hint(doc, root, None);
         let mut now = to.borrow_mut();
-        now.dropped = false;
+        (now.dropped, now.pressed) = (false, true);
         now.hand = held(doc, ev.target).map(|held| Hand { held, from: (ev.x, ev.y), moving: false, land: None });
     });
 
@@ -183,13 +185,15 @@ fn rest(doc: &mut Document, root: NodeId, all: &Rc<RefCell<Now>>, now: &mut Now,
     if now.over == over {
         return;
     }
-    now.over = over;
+    (now.over, now.pressed) = (over, false);
     hint(doc, root, None);
     let all = Rc::clone(all);
     doc.debounce(root, WAIT, move |doc| {
-        if let Some(node) =
-            over.filter(|n| doc.contains(*n) && all.borrow().over == Some(*n) && all.borrow().hand.is_none())
-        {
+        let still = {
+            let now = all.borrow();
+            over.filter(|_| now.over == over && !now.pressed && now.hand.is_none())
+        };
+        if let Some(node) = still.filter(|n| doc.contains(*n)) {
             hint(doc, root, Some(node));
         }
     });

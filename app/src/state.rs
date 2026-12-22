@@ -906,7 +906,7 @@ impl State {
             Input::Menu { menu, pane } => {
                 let open =
                     matches!(&self.float, Some(Float::Menu { menu: m, pane: p, .. }) if *m == menu && *p == pane);
-                self.float = (!open).then(|| Float::Menu { menu, pane, at: 0 });
+                self.float = (!open).then_some(Float::Menu { menu, pane, at: 0 });
                 let on = self.choices().iter().position(|c| c.on).unwrap_or(0);
                 if let Some(Float::Menu { at, .. }) = &mut self.float {
                     *at = on;

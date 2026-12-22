@@ -60,7 +60,7 @@ pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
 }
 
 fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: bool) -> NodeId {
-    let changes = |id: &Id| state.changes(id).map(|c| chat::counts(c.added, c.removed));
+    let changes = |id: &Id| state.changes(id).and_then(chat::changed);
     if main && matches!(pane.show, Show::New { .. } | Show::Starting { .. }) {
         return ui!(retain doc, parent => <div class="gone"></div>);
     }

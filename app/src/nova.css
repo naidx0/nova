@@ -160,7 +160,7 @@ input:focus-visible { outline: 0; }
 .gr.c { grid-template-rows: 0fr; opacity: 0; }
 .gr.grow { animation: grow .32s var(--ez); }
 @keyframes grow { from { grid-template-rows: 0fr; opacity: 0; } }
-.fo { display: flex; align-items: center; gap: 6px; color: var(--t3); font-size: 13px; line-height: 20px; }
+.fo { display: flex; align-items: center; gap: 6px; color: var(--t3); font-size: 13px; line-height: 22px; }
 .fo:hover { color: var(--t1); }
 .fo svg { width: 9px; height: 9px; transition: transform .18s; }
 .fo.op svg { transform: rotate(90deg); }
@@ -196,8 +196,8 @@ button.hd:hover { color: var(--t1); }
 .pl { color: #7fcf9f; background: #0b1710; }
 .mi { color: #e98f92; background: #1c0f10; }
 .tool .diffs { margin: 0 -16px; font: 400 12px/20px M, monospace; color: var(--t2); user-select: text; }
-.tool .f { padding: 9px 16px 8px; }
-.tool .f.nx { padding-top: 25px; }
+.tool .f { padding: 8px 16px 8px; }
+.tool .f.nx { padding-top: 24px; }
 .tool .fs { margin: 0 -9px; }
 .fs svg { width: 9px; height: 9px; transition: transform .18s; }
 .fs .op svg { transform: rotate(90deg); }
@@ -240,6 +240,7 @@ button.hd:hover { color: var(--t1); }
 .tool .plan { padding: 0; max-width: 420px; }
 .ph { display: flex; justify-content: space-between; height: 28px; align-items: center; color: var(--t1); }
 .ph.d { color: var(--t3); }
+.ph .sm { color: inherit; }
 .pg:has(.sx) + .pg { margin-top: 4px; }
 .sx { display: flex; gap: 8px; align-items: center; min-height: 24px; color: var(--t2); }
 .sx svg { width: 14px; height: 14px; color: #5a5a5a; }
@@ -269,7 +270,7 @@ input::placeholder { color: var(--t3); }
 .efw { display: grid; place-items: center; height: 28px; padding: 0 12px 0 6px; border-radius: 14px; cursor: ew-resize; }
 .ef { display: flex; align-items: flex-end; gap: 2.5px; }
 .ef i { width: 3px; border-radius: 1px; background: #333; }
-.ef .f { background: var(--t1); }
+.ef .lit { background: var(--t1); }
 .go { position: relative; width: 30px; height: 30px; border-radius: 15px; display: grid; place-items: center; background: var(--s4); color: var(--t3); flex: none; }
 .go .i { width: 15px; height: 15px; }
 .go.y { background: var(--t1); color: #000; }

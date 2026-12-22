@@ -1,7 +1,5 @@
 //! Markdown and plain words, drawn so that a growing text redraws only its last part.
 
-use std::borrow::Cow;
-
 use stencil_markdown::{Block, Cell, Inline, Math, Options, chunks, parse};
 use stencil_ui::{Document, NodeId, Tag};
 
@@ -185,7 +183,7 @@ impl Writer<'_> {
         }
     }
 
-    fn code(&mut self, parent: NodeId, text: &Cow<'_, str>) {
+    fn code(&mut self, parent: NodeId, text: &str) {
         let node = self.add(parent, Tag::Div);
         self.doc.add_classes(node, "code raw");
         self.text(node, text.trim_end_matches('\n'));

@@ -75,7 +75,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                 </button>
                 if let Some(c) = changed {
                     <button class="k" on:click={Input::Side(Tool::Changes)}>
-                        "Review"<span class="sm">{chat::counts(c.added, c.removed)}</span>
+                        "Review"<span class="sm">{chat::changed(c)}</span>
                     </button>
                     <button class="k" on:click={Input::Add { pane, text: "Open a pull request".into() }}>
                         "Open a pull request"

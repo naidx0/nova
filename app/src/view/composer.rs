@@ -101,7 +101,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                         }}>
                         <div class="ef">
                             for i in 0..efforts.len(), key = i {
-                                <i class:f={i <= effort} style:height={4.0 + 9.0 * i as f32 / last as f32}></i>
+                                <i class:lit={i <= effort} style:height={4.0 + 9.0 * i as f32 / last as f32}></i>
                             }
                         </div>
                     </div>

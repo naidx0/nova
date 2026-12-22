@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use nova_model::{Block, Call, FileDiff, Id, Kind as Work, Line, Side, Tool};
+use nova_model::{Block, Call, Changes, FileDiff, Id, Kind as Work, Line, Side, Tool};
 use stencil_ui::{Document, Event, ItemSelection, NodeId, ui};
 
 use super::{Shared, dots::css, icons::Icon, md};
@@ -246,6 +246,11 @@ pub fn line(doc: &mut Document, at: NodeId, line: &Line) -> NodeId {
             <i>{line.number.map(|n| n.to_string())}</i>{&line.text}
         </div>
     )
+}
+
+/// The lines a session changed, when they were counted.
+pub fn changed(changes: Changes) -> Option<String> {
+    (changes.added + changes.removed > 0).then(|| counts(changes.added, changes.removed))
 }
 
 pub fn counts(added: u32, removed: u32) -> String {

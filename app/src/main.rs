@@ -193,11 +193,9 @@ impl Doc for App {
         if let Some(wait) = self.view.next_second() {
             self.ui.wake_at(now + wait);
         }
-        if now >= self.next_beat {
-            if shared.state.borrow_mut().beat() {
-                self.next_beat = now + BEAT;
-                self.view.draw_pace(&mut self.ui);
-            }
+        if now >= self.next_beat && shared.state.borrow_mut().beat() {
+            self.next_beat = now + BEAT;
+            self.view.draw_pace(&mut self.ui);
         }
         if self.next_beat > now {
             self.ui.wake_at(self.next_beat);

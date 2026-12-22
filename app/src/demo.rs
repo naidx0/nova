@@ -68,7 +68,7 @@ const STEPS: [Thought; 4] = [
         calls: &[
             (Kind::Read, "tax/rules.json", "218 lines", 40),
             (Kind::Read, "cart/totals.rs", "96 lines", 22),
-            (Kind::Read, "round(", "9 places", 61),
+            (Kind::Read, "round()", "9 places", 61),
             (Kind::Read, "tax/apply.rs", "74 lines", 19),
         ],
     },
@@ -346,21 +346,22 @@ impl Demo {
         }
     }
 
-    /// Makes `calls` one after the other for the thought at `index`, and gives the time the last one is done.
-    fn calls(&mut self, mut t: f64, session: &str, index: usize, text: &str, calls: &[Made]) -> f64 {
+    /// Makes `calls` one after the other for the thought at `index`, and gives the time the last one is done and
+    /// all of them.
+    fn calls(&mut self, mut t: f64, session: &str, index: usize, text: &str, calls: &[Made]) -> (f64, Vec<Call>) {
         let mut list = Vec::new();
         for made in calls {
-            list.push(Call { took_ms: None, ..self.call(made, t) });
+            list.push(Call { took_ms: None, result: String::new(), ..self.call(made, t) });
             self.at(t, Some(session), chat(session, index, vec![work("", text, &list, false)]));
             let over = t + self.ms(if made.0 == Kind::Run { 1900.0 } else { 640.0 });
             self.pace(t, over, session, made.0);
             t = over;
             if let Some(last) = list.last_mut() {
-                last.took_ms = Some(made.3);
+                (last.result, last.took_ms) = (made.2.into(), Some(made.3));
             }
             self.at(t, Some(session), chat(session, index, vec![work("", text, &list, false)]));
         }
-        t
+        (t, list)
     }
 
     fn call(&self, &(kind, target, result, took_ms): &Made, at: f64) -> Call {
@@ -572,8 +573,8 @@ impl Demo {
             self.at(t, Some(CART), chat(CART, first + i, vec![work("Thinking", "", &[], false)]));
             t = self.typed(t + self.ms(350.0), CART, first + i, step.text, 34.0) + self.ms(260.0);
             self.pace(from, t, CART, Kind::Think);
-            let calls: Vec<Call> = step.calls.iter().map(|made| self.call(made, t)).collect();
-            t = self.calls(t, CART, first + i, step.text, step.calls);
+            let calls;
+            (t, calls) = self.calls(t, CART, first + i, step.text, step.calls);
             self.at(t, Some(CART), chat(CART, first + i, vec![work(step.after, step.text, &calls, true)]));
             t += self.ms(320.0);
         }
@@ -832,6 +833,7 @@ mod tests {
         let end = run(&mut demo, &mut state);
         assert_eq!(state.trace(CART).len(), STEPS.iter().map(|s| s.calls.len()).sum::<usize>());
         assert!(state.trace(CART).iter().all(|(_, c)| c.took_ms.is_some()));
+        assert!(state.trace(CART).is_sorted_by(|a, b| a.0 < b.0), "one call after the other");
         // One value for every beat of the turn, give or take those that fell between two events.
         let beats = state.talk(CART).unwrap().pace.len() as f64;
         assert!((0.7..=1.0).contains(&(beats * BEAT / end)), "{beats} beats in {end} ms");
