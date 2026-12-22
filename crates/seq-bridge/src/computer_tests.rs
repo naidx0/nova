@@ -348,6 +348,24 @@ async fn a_new_phone_can_open_both_hosts_and_never_supplies_a_list() {
     assert!(seq_remote::dial(&phone, host.into(), &hello).await.is_err());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_network_change_bypasses_the_freshness_cache() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    let key = b.add(&a).await;
+    let mut win = b.open("/").await;
+    a.phones.set(false).await.unwrap();
+    let status = win
+        .call("computers.list", json!({"check":true}))
+        .await
+        .unwrap();
+    assert_eq!(status["computers"][0]["online"], true);
+    b.phones.network_changed();
+    let status = win.call("computers.list", json!({})).await.unwrap();
+    assert_eq!(status["computers"][0]["key"], key);
+    assert_ne!(status["computers"][0]["online"], true);
+}
+
 async fn allow(here: &mut Win, there: &Arc<Phones>, link: String) -> Value {
     let joining = here
         .call("computers.add", json!({"link":link}))

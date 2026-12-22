@@ -914,6 +914,11 @@ impl Phones {
     pub fn attach(&self, outbound: &Arc<crate::computers::Computers>) {
         let _ = self.outbound.set(Arc::downgrade(outbound));
     }
+    pub(crate) fn network_changed(&self) {
+        if let Some(c) = self.outbound.get().and_then(std::sync::Weak::upgrade) {
+            c.recheck();
+        }
+    }
     fn reconcile(&self) -> R<()> {
         if let Some(c) = self.outbound.get().and_then(std::sync::Weak::upgrade) {
             c.reconcile()?;
@@ -1457,11 +1462,30 @@ impl Words {
 }
 
 async fn accept(phones: Arc<Phones>, ep: Endpoint) {
+    use seq_remote::iroh::Watcher;
+    let mut address = ep.watch_addr();
+    let mut clock = tokio::time::interval(Duration::from_secs(2));
+    clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last = now_ms();
     let mut greeting = futures_util::stream::FuturesUnordered::new();
     let strangers = Arc::new(Semaphore::new(4));
     let keys = Arc::new(Mutex::new(HashMap::<String, Arc<Semaphore>>::new()));
     loop {
         tokio::select! {
+            changed = address.updated() => {
+                if changed.is_err() { return; }
+                phones.network_changed();
+            }
+            _ = clock.tick() => {
+                // Some platforms stop the monotonic clock during sleep.
+                let now = now_ms();
+                if now.saturating_sub(last) > 4000 {
+                    phones.network_changed();
+                    let endpoint=ep.clone();
+                    tokio::spawn(async move { endpoint.network_change().await; });
+                }
+                last=now;
+            }
             next = ep.accept(), if greeting.len() < 16 => {
                 let Some(incoming) = next else { return };
                 let phones = Arc::clone(&phones);

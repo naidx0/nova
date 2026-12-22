@@ -111,6 +111,7 @@ pub struct Computers {
     emit: Box<dyn Fn() + Send + Sync>,
     state: Mutex<State>,
     windows: Semaphore,
+    wake: watch::Sender<()>,
 }
 
 /// Why a computer could not be reached: it may answer later, or it said no.
@@ -157,6 +158,7 @@ impl Computers {
                 ..State::default()
             }),
             windows: Semaphore::new(MAX_WINDOWS),
+            wake: watch::channel(()).0,
         });
         phones.attach(&out);
         let _ = out.reconcile();
@@ -354,6 +356,12 @@ impl Computers {
     }
 
     /// Ask each computer not heard of lately whether it answers. A bare connection says so: it opens no window there.
+    pub(crate) fn recheck(self: &Arc<Self>) {
+        self.with(|s| s.seen.clear());
+        self.wake.send_replace(());
+        self.look();
+        (self.emit)();
+    }
     fn look(self: &Arc<Self>) {
         let due: Vec<Known> = self.with(|s| {
             let State { known, seen, .. } = s;
@@ -529,6 +537,7 @@ impl Computers {
             return refuse(out, GONE).await;
         };
         let mut removed = known.removed.subscribe();
+        let mut wake = self.wake.subscribe();
         let mut tries = 0;
         loop {
             let to = match known.address() {
@@ -537,6 +546,7 @@ impl Computers {
             };
             let tried = tokio::select! {
                 tried = self.reach(to, None) => tried,
+                _ = wake.changed() => { tries=0; continue; }
                 () = closed(&mut asks) => return,
                 _ = removed.wait_for(|gone| *gone) => break,
             };
@@ -572,6 +582,7 @@ impl Computers {
             tries += 1;
             tokio::select! {
                 () = sleep(Duration::from_millis(wait)) => {}
+                _ = wake.changed() => tries=0,
                 () = closed(&mut asks) => return,
                 _ = removed.wait_for(|gone| *gone) => break,
             }

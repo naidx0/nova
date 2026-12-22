@@ -3508,6 +3508,7 @@ be introduced by a stale list. Only a fresh direct pairing can readmit one. The 
 and names and cannot introduce devices. `by` names the introducing computer by key and `chain` lists the path to it.
 The desktop announces each introduction once per profile and lists descendants beside Remove.
 
+After a wake or endpoint address change the host discards cached reachability and starts a fresh look, interrupting reconnect delays.
 A computer exchanges a removal receipt on a dedicated `sync` greeting, also on restart and when access resumes.
 It names the public pairing commitment so an old receipt cannot remove a later pairing. No RPC passes on that stream.
 
