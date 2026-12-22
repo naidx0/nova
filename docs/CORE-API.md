@@ -558,6 +558,13 @@ owner (`Api::reads`). Serialized with serde's default (field names as written).
 The workbench row's `copy` is true for a synced copy, including one with no known owner key yet. Its `folder` stays empty.
 The workbench row's `machine_key` is the remote computer's key or null for local work. A controller matches
 provider offers by this key, never by the computer's display name. A missing or offline host cannot accept a send.
+A row whose turn is at work has `doing: {kind, label?, target?}` (`sessions::doing`), the newest thing the turn did: a
+step's `kind`, `label` and the first 200 characters of its `target`, or `kind` `thinking` or `text` alone. It is absent
+until the turn has done something, and once it ends. `edits: {files, added, removed}` (`sessions::edits`) counts the
+files the thread's own finished edits named and the lines its agent said they added and removed, all turns together. It
+leaves out the agent's scratch folder and is absent without an edit. What a command, a person or another thread changed
+in the folder is not in it: `changes` compares the folder itself. Both come from the store, one short read for a
+thread, so `home` never looks in a folder for them. `diff_add` and `diff_del` still sum the published artifacts.
 
 `v2_thread_detail` carries what that line draws besides the computer (the workbench row's `machine_name`, or
 `machine_by_thread` for a side thread): `context_used` and `context_max`, the thread's context meter

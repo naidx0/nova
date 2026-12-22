@@ -89,6 +89,12 @@ pub struct V2ThreadRow {
     /// When the thread last moved (ms since the epoch): its last message or status change.
     #[serde(default)]
     pub last_at_ms: i64,
+    /// What its turn does now; absent while none runs, and until a turn has done something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<sequence_core::sessions::Doing>,
+    /// What its own edits came to, whatever else changed in its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edits: Option<sequence_core::sessions::Edits>,
 }
 
 /// One coding subagent (side session) belonging to a thread.
@@ -1127,6 +1133,7 @@ impl Api {
             }
         }
 
+        let channel = self.peers().ok().and_then(|p| p.env().cloned());
         // One read for the clocks of the rows at work and the linked computers of side threads.
         let live_ids: Vec<i64> = snap
             .threads
@@ -1144,45 +1151,60 @@ impl Api {
             .filter(|t| t.parent_id.is_some())
             .map(|t| t.id)
             .collect();
-        let top_ids: Vec<i64> = snap
-            .threads
-            .iter()
+        let working = |t: &Thread| {
+            let there = channel.as_ref().and_then(|env| env.live_status(t.id));
+            ThreadStatus::parse(there.as_deref().unwrap_or(&t.status))
+                .is_some_and(ThreadStatus::is_working)
+        };
+        let top: Vec<(i64, bool)> = (snap.threads.iter())
             .filter(|t| coding_row(t))
-            .map(|t| t.id)
+            .map(|t| (t.id, working(t)))
             .collect();
-        let (started, side_devices, agents, pins, elsewhere, owners) = self.reads(move |s| {
-            let agents: HashMap<i64, String> = top_ids
-                .iter()
-                .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
-                .collect();
-            let pins: HashMap<i64, String> = top_ids
-                .iter()
-                .filter_map(|&id| Some((id, crate::peers::devices::run_on(s, id)?)))
-                .collect();
-            let started: HashMap<i64, i64> = live_ids
-                .into_iter()
-                .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
-                .collect();
-            let devices: HashMap<i64, String> = side_ids
-                .into_iter()
-                .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
-                .collect();
-            let elsewhere: HashMap<i64, (String, String)> = top_ids
-                .into_iter()
-                .filter_map(|id| {
-                    let there = s.run_on_project(id).ok()??;
-                    Some((id, (there.folder, there.project)))
-                })
-                .collect();
-            Ok::<_, String>((
-                started,
-                devices,
-                agents,
-                pins,
-                elsewhere,
-                s.thread_owners()?,
-            ))
-        })?;
+        let top_ids: Vec<i64> = top.iter().map(|t| t.0).collect();
+        let (started, side_devices, agents, pins, elsewhere, owners, mut glances) =
+            self.reads(move |s| {
+                let mut glances = HashMap::new();
+                for (id, working) in top {
+                    let doing = match working {
+                        true => sequence_core::sessions::doing(s, id).map_err(crate::e)?,
+                        false => None,
+                    };
+                    let edits = sequence_core::sessions::edits(s, id).map_err(crate::e)?;
+                    glances.insert(id, (doing, edits));
+                }
+                let agents: HashMap<i64, String> = top_ids
+                    .iter()
+                    .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
+                    .collect();
+                let pins: HashMap<i64, String> = top_ids
+                    .iter()
+                    .filter_map(|&id| Some((id, crate::peers::devices::run_on(s, id)?)))
+                    .collect();
+                let started: HashMap<i64, i64> = live_ids
+                    .into_iter()
+                    .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
+                    .collect();
+                let devices: HashMap<i64, String> = side_ids
+                    .into_iter()
+                    .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
+                    .collect();
+                let elsewhere: HashMap<i64, (String, String)> = top_ids
+                    .into_iter()
+                    .filter_map(|id| {
+                        let there = s.run_on_project(id).ok()??;
+                        Some((id, (there.folder, there.project)))
+                    })
+                    .collect();
+                Ok::<_, String>((
+                    started,
+                    devices,
+                    agents,
+                    pins,
+                    elsewhere,
+                    s.thread_owners()?,
+                    glances,
+                ))
+            })?;
         // Another computer's folder is filed by what that computer reported, never by this computer's disk.
         let started_elsewhere = |t: &Thread| {
             (elsewhere.get(&t.id)).is_some_and(|(folder, _)| t.project.as_deref() == Some(folder))
@@ -1209,7 +1231,6 @@ impl Api {
 
         let now = now_ms();
         let mut threads = Vec::new();
-        let channel = self.peers().ok().and_then(|p| p.env().cloned());
         for t in &snap.threads {
             if !coding_row(t) {
                 continue;
@@ -1296,6 +1317,7 @@ impl Api {
                     t.project.clone(),
                 ),
             };
+            let (doing, edits) = glances.remove(&t.id).unwrap_or_default();
             threads.push(V2ThreadRow {
                 // Hide sharing actions when the store could not verify a row.
                 imported: snap
@@ -1332,6 +1354,8 @@ impl Api {
                 settled,
                 unread: summary.is_some_and(|r| r.unread_count > 0),
                 last_at_ms: t.updated_at,
+                doing,
+                edits,
             });
         }
 
@@ -2567,6 +2591,93 @@ mod tests {
         assert_ne!(row(hosted).machine_transport, "local");
         assert_eq!(row(hosted).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
+    }
+
+    /// A row says what its turn does only while the turn runs, and what the thread changed always.
+    #[test]
+    fn a_row_carries_what_its_turn_does_and_what_its_thread_changed() {
+        let api = test_api();
+        let id = {
+            let s = api.store.lock().unwrap();
+            let id = s.create_thread("Work", "claude", None).unwrap();
+            let step = r#"{"type":"step","kind":"edit","label":"Edited","target":"a.rs","status":"done","added":2,"removed":1}"#;
+            s.add_message(id, "agent", "step", step).unwrap();
+            id
+        };
+        let row = |status: &str| {
+            api.store.lock().unwrap().set_status(id, status).unwrap();
+            let snap = api.v2_workbench_snapshot().unwrap();
+            serde_json::to_value(&snap.threads[0]).unwrap()
+        };
+        let edits = serde_json::json!({"files":1,"added":2,"removed":1});
+        let working = row("running");
+        let doing = serde_json::json!({"kind":"edit","label":"Edited","target":"a.rs"});
+        assert_eq!((&working["doing"], &working["edits"]), (&doing, &edits));
+        let done = row("done");
+        assert_eq!((done.get("doing"), &done["edits"]), (None, &edits));
+    }
+
+    /// `cargo test --release -p seq-shell home_of_200 -- --ignored --nocapture`: the workbench of 200 threads, each with
+    /// 60 turns' worth of rows, one in ten at work, with and without the new reads.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn home_of_200_sessions_stays_cheap() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sequence.db");
+        let api = Api {
+            store: Arc::new(Mutex::new(Store::open(&file).unwrap())),
+            ..test_api()
+        };
+        let ids: Vec<i64> = {
+            let s = api.store.lock().unwrap();
+            let ids = (0..200).map(|t| {
+                let id = s
+                    .create_thread(&format!("Work {t}"), "claude", None)
+                    .unwrap();
+                let status = if t % 10 == 0 { "running" } else { "done" };
+                s.set_status(id, status).unwrap();
+                id
+            });
+            ids.collect()
+        };
+        // Written in one go: a row at a time takes minutes.
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .execute_batch(
+                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<599)
+                 INSERT INTO messages(thread_id,role,kind,body,created_at)
+                 SELECT t.id,'agent','step',json_object('type','step','kind',iif(i%6=0,'edit','read'),'label','Did',
+                   'target','/w/src/'||(i%40)||'.rs','status','done','added',60,'removed',4,
+                   'patch',replace(hex(zeroblob(500)),'00','a')),i FROM threads t, n",
+            )
+            .unwrap();
+        let best = |f: &dyn Fn()| {
+            let time = || {
+                let began = std::time::Instant::now();
+                f();
+                began.elapsed()
+            };
+            (0..20).map(|_| time()).min().unwrap()
+        };
+        api.v2_workbench_snapshot().unwrap();
+        let whole = best(&|| drop(api.v2_workbench_snapshot().unwrap()));
+        let reads = best(&|| {
+            let ids = ids.clone();
+            let read = move |s: &Store| -> R<()> {
+                for id in ids {
+                    sequence_core::sessions::edits(s, id).map_err(crate::e)?;
+                    if id % 10 == 1 {
+                        sequence_core::sessions::doing(s, id).map_err(crate::e)?;
+                    }
+                }
+                Ok(())
+            };
+            api.reads(read).unwrap()
+        });
+        println!(
+            "200 threads of 600 rows: home's workbench {whole:?}, of it the new reads {reads:?}"
+        );
+        assert!(reads < std::time::Duration::from_millis(10), "{reads:?}");
     }
 
     /// The thread's agent's limits only, each account's tightest window as thousandths (the view draws a bar and no

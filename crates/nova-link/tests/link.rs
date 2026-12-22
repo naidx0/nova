@@ -1,7 +1,7 @@
 //! The link against the real engine, with fake agents and no account, token or network.
 mod world;
 
-use nova_link::model::{Act, Block, Call, Event, Kind, Link, Status};
+use nova_link::model::{Act, Block, Call, Changes, Event, Kind, Link, Status};
 use sequence_core::history_import::{Line, Session};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -235,6 +235,63 @@ async fn a_question_waits_with_no_window_open_and_ends_only_with_its_engine() {
     window.ended(&id, 1).await;
     assert!(window.asks.is_empty(), "{:?}", window.asks);
     assert!(!window.says(&id).contains("ask 1 Bash: allow"));
+}
+
+/// What a list shows of a session nobody opened, and that a new window reads the same at once.
+#[tokio::test]
+async fn a_row_says_what_its_session_does_and_what_it_changed() {
+    let world = World::new();
+    let mut window = world.ready().await;
+    // Changed by hand: not this session's work.
+    std::fs::write(world.path("Studio/mine.txt"), "x\n").unwrap();
+    let go = world.path("go");
+    let file = |name: &str| world.path("Studio").join(name);
+    let edit = |name: &str, new: &str| json!({"tool":"Edit","result":"ok","input":{"file_path":file(name),"old_string":"a","new_string":new}});
+    let calls = [
+        edit("src/a.rs", "b\nc"),
+        edit("src/a.rs", "d"),
+        edit("src/b.rs", "e"),
+        json!({"tool":"Bash","input":{"command":"npm test"},"result":"42 passed","until":go}),
+    ];
+    let text: String = calls.iter().map(|c| format!("CALL {c}\n")).collect();
+    let send = json!({"project":world.path("Studio"),"provider":"claude","model":"default","effort":"","text":text});
+    let epoch = std::time::UNIX_EPOCH.elapsed().unwrap();
+    let before = epoch.as_millis() as i64;
+    let id = world.call("send", send).await;
+    let id = id.as_str().unwrap().to_owned();
+    let row = |w: &Window| w.sessions.get(&id).cloned().unwrap_or_default();
+    let runs = |w: &Window| row(w).now == "Running npm test";
+    window.until("the command", runs).await;
+    let mut second = Window::open(&world.options);
+    second.until("the list", |w| !w.sessions.is_empty()).await;
+    let changes = Changes {
+        files: Some(2),
+        added: 4,
+        removed: 3,
+    };
+    for (which, window) in [("live", &mut window), ("read", &mut second)] {
+        window
+            .until(which, |w| row(w).changes == Some(changes))
+            .await;
+        let row = row(window);
+        assert_eq!(
+            (row.now.as_str(), row.kind),
+            ("Running npm test", Some(Kind::Run))
+        );
+        assert_eq!(row.status, Status::Working);
+        assert!(row.began_ms.is_some_and(|at| at >= before), "{row:?}");
+    }
+    std::fs::write(&go, "").unwrap();
+    let done = |w: &Window| row(w).status == Status::Done;
+    window.until("the end", done).await;
+    let after = |w: &Window| (row(w).kind, row(w).began_ms, row(w).changes);
+    assert_eq!(after(&window), (None, None, Some(changes)));
+
+    world.call("host.stop", json!({})).await;
+    let mut next = Window::open(&world.options);
+    next.until("the list again", |w| !w.sessions.is_empty())
+        .await;
+    assert_eq!(after(&next), (None, None, Some(changes)));
 }
 
 #[tokio::test]

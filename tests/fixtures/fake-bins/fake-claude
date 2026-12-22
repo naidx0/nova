@@ -629,6 +629,18 @@ for line in turns:
         # The delegation scenario writes its own lines below, never an echo of its prompt; a steer into it gets an answer.
         if "two threads" not in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S) and "SLOWSTEP" not in text:
             out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": "The launch docs are the oldest: last changed in March."}]}})
+    elif _re.search(r"^CALL \{", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M):
+        # "CALL <json>" lines: one tool call each, in order, then "Did N calls.". The JSON holds `tool`, `input`, `result`
+        # (its text), `error`, `extra` (the line's `tool_use_result`) and `until`: its result waits for that file.
+        _made = [json.loads(c) for c in _re.findall(r"^CALL (\{.*\})\r?$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M)]
+        for _k, _c in enumerate(_made):
+            _tu = f"tu_call_{n}_{_k}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}c{_k}", "content": [{"type": "tool_use", "id": _tu, "name": _c["tool"], "input": _c["input"]}]}})
+            if _c.get("until"): pace(120000, _c["until"])
+            _line = {"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _c.get("result", ""), "is_error": bool(_c.get("error"))}]}}
+            if "extra" in _c: _line["tool_use_result"] = _c["extra"]
+            out(_line)
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": f"Did {len(_made)} calls."}]}})
     elif "NARRATE" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S):
         # A run that thinks, says what it is about to do, calls tools between its words and then answers, the way a
         # real coding run streams: thinking, a line of narration before each tool call, the call and its result, then

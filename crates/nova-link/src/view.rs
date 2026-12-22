@@ -1,7 +1,9 @@
 //! The engine's lists as the window's types. Nothing here waits or keeps anything.
 use crate::call::{count, title, Call};
 use crate::turn::pick;
-use nova_model::{Ask, Changes, Computer, Id, Model, Pick, Project, Session, Space, Status};
+use nova_model::{
+    Ask, Changes, Computer, Id, Kind as Work, Model, Pick, Project, Session, Space, Status,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -93,20 +95,27 @@ impl Home {
                 projects.insert(id.clone(), id.clone());
                 id.clone()
             });
-            let (added, removed) = (count(&t["diff_add"]), count(&t["diff_del"]));
+            let edits = &t["edits"];
             let id = text(&t["id"]);
+            let status = status(t["status"].as_str());
+            let mut doing = Doing::default();
+            if status == Status::Working {
+                doing.read(&t["doing"], &folder);
+            }
             out.sessions.push(Session {
                 id: id.clone(),
                 project,
                 title: text(&t["title"]),
-                status: status(t["status"].as_str()),
-                now: String::new(),
+                status,
+                now: doing.now,
+                kind: doing.kind,
+                began_ms: t["started_at_ms"].as_i64(),
                 settled: t["settled"] == true,
                 computer: filled(&t["machine_key"]),
-                changes: (added + removed > 0).then_some(Changes {
-                    files: None,
-                    added,
-                    removed,
+                changes: edits.is_object().then(|| Changes {
+                    files: Some(count(&edits["files"])),
+                    added: count(&edits["added"]),
+                    removed: count(&edits["removed"]),
                 }),
                 steps: None,
                 agents: count(&t["running_subagents"]),
@@ -134,22 +143,34 @@ fn status(status: Option<&str>) -> Status {
 #[derive(Default)]
 pub struct Doing {
     pub now: String,
+    pub kind: Option<Work>,
     pub steps: Option<(u32, u32)>,
-    pub files: Option<u32>,
     said: String,
 }
 
 impl Doing {
+    /// The engine's `doing`: an event without the rest of it, or nothing yet.
+    fn read(&mut self, doing: &Value, folder: &str) {
+        let mut event = doing.clone();
+        event["type"] = match doing["kind"].as_str() {
+            None => json!("session"),
+            Some(said @ ("text" | "thinking")) => json!(said),
+            Some(_) => json!("step"),
+        };
+        self.hear(&event, folder);
+    }
+
     pub fn hear(&mut self, event: &Value, folder: &str) {
         match event["type"].as_str() {
-            Some("session") => self.now = "Starting".into(),
-            Some("thinking") => self.now = "Thinking".into(),
+            Some("session") => (self.now, self.kind) = ("Starting".into(), Some(Work::Think)),
+            Some("thinking") => (self.now, self.kind) = ("Thinking".into(), Some(Work::Think)),
             Some("step") => {
-                self.now = Call::read(event, folder, 0).doing();
+                let call = Call::read(event, folder, 0);
+                (self.now, self.kind) = (call.doing(), Some(call.kind()));
                 self.said.clear();
             }
             Some("text") => {
-                self.now = "Writing".into();
+                (self.now, self.kind) = ("Writing".into(), Some(Work::Think));
                 // Its first line is all that is shown.
                 if self.said.len() < 1000 {
                     self.said += event["delta"].as_str().unwrap_or_default();
@@ -157,6 +178,7 @@ impl Doing {
             }
             Some("error") => self.now = title(event["message"].as_str().unwrap_or_default()),
             Some("exit") => {
+                self.kind = None;
                 let said = title(&std::mem::take(&mut self.said));
                 if !said.is_empty() {
                     self.now = said;

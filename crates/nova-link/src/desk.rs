@@ -8,8 +8,8 @@ use crate::view::{self, Doing, Home, Question, HERE};
 use crate::wire::{Fault, Heard, Wire};
 use crate::{call, engine, Options};
 use nova_model::{
-    Act, Changes, Computer, Event, FileDiff, How, Id, Kind, Link, Model, Pick, Project, Session,
-    Space, Status,
+    Act, Computer, Event, FileDiff, How, Id, Kind, Link, Model, Pick, Project, Session, Space,
+    Status,
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -317,6 +317,10 @@ impl Desk {
         self.copies = unbounded_channel();
         for chat in self.chats.values_mut() {
             chat.lost_touch();
+        }
+        // The next home says what each does by then.
+        for doing in self.doing.values_mut().filter(|d| d.kind.is_some()) {
+            doing.now.clear();
         }
         self.say(Event::Link(Link::Lost {
             why,
@@ -809,16 +813,17 @@ impl Desk {
     fn row(&self, session: &Session) -> Session {
         let mut row = session.clone();
         if let Some(doing) = self.doing.get(&row.id) {
-            row.now.clone_from(&doing.now);
-            row.steps = doing.steps;
-            if let Some(files) = doing.files {
-                row.changes.get_or_insert_with(Changes::default).files = Some(files);
+            if !doing.now.is_empty() {
+                row.now.clone_from(&doing.now);
+                row.kind = doing.kind.filter(|_| row.status == Status::Working);
             }
+            row.steps = doing.steps;
         }
         let asks = |q: &&Question| q.session == row.id && !q.sent;
         if let Some(q) = self.home.questions.iter().find(asks) {
             row.status = Status::Asks;
             row.now = q.ask().text;
+            row.kind = None;
         }
         row
     }
@@ -1212,10 +1217,6 @@ impl Desk {
             session: id.clone(),
             files: files.clone(),
         });
-        if self.home.folders.contains_key(&id) {
-            self.doing.entry(id.clone()).or_default().files = Some(files.len() as u32);
-            self.show_row(&id);
-        }
         if files.is_empty() {
             self.diffs.remove(&id);
             return;

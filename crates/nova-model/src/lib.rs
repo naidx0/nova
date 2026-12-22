@@ -47,6 +47,10 @@ pub struct Session {
     pub status: Status,
     /// What it is doing, or what came of it.
     pub now: String,
+    /// The kind of work `now` is, while it works.
+    pub kind: Option<Kind>,
+    /// When the turn that runs now began, one that waits for an answer included.
+    pub began_ms: Option<i64>,
     pub settled: bool,
     /// The computer it runs on; `None` is this one.
     pub computer: Option<Id>,

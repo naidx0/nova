@@ -318,6 +318,97 @@ fn diffstat(s: &Store, data: Option<&Path>, thread: i64) -> (u64, u64, u64) {
     )
 }
 
+/// What a turn at work is on now, from the newest thing it did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Doing {
+    /// A step's kind, or `thinking` or `text`.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// The start of a step's target, at most [`DOING_MAX`] characters.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target: String,
+}
+
+const DOING_MAX: usize = 200;
+
+/// `None` when nothing came since the last prompt. One row is read.
+pub fn doing(s: &Store, thread: i64) -> crate::store::Result<Option<Doing>> {
+    let sql = format!(
+        "SELECT role, kind, CASE WHEN json_valid(body) THEN json_extract(body,'$.kind') END,
+           CASE WHEN json_valid(body) THEN json_extract(body,'$.label') END,
+           CASE WHEN json_valid(body) THEN substr(json_extract(body,'$.target'),1,{DOING_MAX}) END
+         FROM messages WHERE thread_id=?1 AND kind IN ('text','step','thinking') ORDER BY id DESC LIMIT 1"
+    );
+    let mut newest = s.conn.prepare_cached(&sql)?;
+    let text = |r: &rusqlite::Row, i| -> rusqlite::Result<String> {
+        Ok(r.get::<_, Option<String>>(i)?.unwrap_or_default())
+    };
+    let found = newest.query_row([thread], |r| {
+        if r.get::<_, String>(0)? == "user" {
+            return Ok(None);
+        }
+        Ok(Some(match r.get::<_, String>(1)?.as_str() {
+            "step" => Doing {
+                kind: text(r, 2)?,
+                label: text(r, 3)?,
+                target: text(r, 4)?,
+            },
+            said => Doing {
+                kind: said.into(),
+                label: String::new(),
+                target: String::new(),
+            },
+        }))
+    });
+    Ok(found.optional()?.flatten())
+}
+
+/// The files a thread's edits named, and the lines they added and removed as its agent said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edits {
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// The edits of a thread that worked, less those in its agent's own scratch folder: [`EDITS_V60`] holds all of it, so
+/// neither a message nor the folder is read. `None` without one.
+pub fn edits(s: &Store, thread: i64) -> crate::store::Result<Option<Edits>> {
+    let mut sums = s.conn.prepare_cached(&edits_sql())?;
+    let edits = sums.query_row([thread], |r| {
+        Ok(Edits {
+            files: r.get(0)?,
+            added: r.get::<_, Option<u32>>(1)?.unwrap_or(0),
+            removed: r.get::<_, Option<u32>>(2)?.unwrap_or(0),
+        })
+    })?;
+    Ok((edits.files > 0).then_some(edits))
+}
+
+fn edits_sql() -> String {
+    format!(
+        "SELECT COUNT(DISTINCT json_extract(body,'$.target')), SUM(json_extract(body,'$.added')),
+           SUM(json_extract(body,'$.removed'))
+         FROM messages INDEXED BY messages_thread_edits WHERE thread_id=?1 AND {EDIT}"
+    )
+}
+
+macro_rules! edit {
+    () => {
+        "kind='step' AND json_valid(body) AND json_extract(body,'$.kind')='edit' \
+         AND json_extract(body,'$.status')='done' AND json_extract(body,'$.place') IS NULL"
+    };
+}
+const EDIT: &str = edit!();
+
+/// Schema 60: every edit by its thread, with all [`edits`] reads.
+pub(crate) const EDITS_V60: &str = concat!(
+    "CREATE INDEX IF NOT EXISTS messages_thread_edits ON messages(thread_id, json_extract(body,'$.target'), \
+     json_extract(body,'$.added'), json_extract(body,'$.removed')) WHERE ",
+    edit!()
+);
+
 /// The newest agent activity line (`text`, `step`, `error` or `done`): plumbing kinds and markers are not activity.
 fn latest_of(s: &Store, thread: i64) -> String {
     let found = s
@@ -678,6 +769,75 @@ mod tests {
         assert_eq!(runs_on(&s, placed).as_deref(), Some("Studio Mac"));
         set_runs_on(&s, placed, "Home PC").unwrap();
         assert_eq!(runs_on(&s, placed).as_deref(), Some("Home PC"));
+    }
+
+    /// What a list says of a thread: the newest thing its turn did, and what all its edits came to.
+    #[test]
+    fn a_thread_says_what_it_does_now_and_what_it_changed() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        let row = |body: serde_json::Value| {
+            let kind = body["type"].as_str().unwrap().to_owned();
+            s.add_message(lead, "agent", &kind, &body.to_string())
+                .unwrap();
+        };
+        let step = |kind: &str, target: &str, more: serde_json::Value| {
+            let mut step = serde_json::json!({"type":"step","kind":kind,"label":"Did","target":target,"status":"done"});
+            step.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            step
+        };
+        let now = || doing(&s, lead).unwrap().map(|d| (d.kind, d.target));
+        let is = |kind: &str, target: &str| Some((kind.to_owned(), target.to_owned()));
+        assert_eq!((now(), edits(&s, lead).unwrap()), (None, None));
+        let edit = |more| step("edit", "/w/a.rs", more);
+        row(edit(serde_json::json!({"added":3,"removed":1})));
+        row(edit(serde_json::json!({"added":2,"removed":0})));
+        assert_eq!(now(), is("edit", "/w/a.rs"));
+        row(step("edit", "/w/b.rs", serde_json::json!({"added":1})));
+        // None of these changed the project.
+        row(edit(serde_json::json!({"added":50,"status":"failed"})));
+        row(edit(serde_json::json!({"added":50,"status":"running"})));
+        let scratch = serde_json::json!({"added":50,"place":{"area":"scratch","path":"/tmp/c"}});
+        row(step("edit", "/tmp/c", scratch));
+        row(step(
+            "term",
+            &"x".repeat(900),
+            serde_json::json!({"added":50}),
+        ));
+        let changed = Edits {
+            files: 2,
+            added: 6,
+            removed: 1,
+        };
+        assert_eq!(edits(&s, lead).unwrap(), Some(changed));
+        assert_eq!(now(), is("term", &"x".repeat(DOING_MAX)));
+        row(serde_json::json!({"type":"thinking","text":"Hm"}));
+        assert_eq!(now(), is("thinking", ""));
+        row(serde_json::json!({"type":"text","delta":"Done"}));
+        row(serde_json::json!({"type":"compaction","running":true}));
+        assert_eq!(now(), is("text", ""));
+        s.add_message(lead, "user", "text", "Next").unwrap();
+        assert_eq!(now(), None, "a new turn has done nothing yet");
+        s.add_message(lead, "agent", "step", "not json").unwrap();
+        assert_eq!(now(), is("", ""), "an odd row is no error");
+        assert_eq!(edits(&s, lead).unwrap(), Some(changed));
+        assert_eq!(edits(&s, side).unwrap(), None);
+    }
+
+    /// The index is what makes this cheap: the plan reads no message for it.
+    #[test]
+    fn a_threads_edits_are_read_from_their_index_alone() {
+        let s = Store::memory_db().unwrap();
+        let sql = format!("EXPLAIN QUERY PLAN {}", edits_sql());
+        let mut plan = s.conn.prepare(&sql).unwrap();
+        let plan = plan.query_map([1], |r| r.get::<_, String>(3)).unwrap();
+        let plan: Vec<String> = plan.map(Result::unwrap).collect();
+        assert!(
+            plan[0].contains("USING COVERING INDEX messages_thread_edits"),
+            "{plan:?}"
+        );
     }
 
     /// A session works in its lead's folder here only when it runs on this computer (no destination, named or not,
