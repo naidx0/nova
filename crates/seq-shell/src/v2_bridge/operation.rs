@@ -19,6 +19,22 @@ impl Operation {
         })
     }
 
+    pub fn send(&self, api: &Api, req: V2PromptRequest) -> R<String> {
+        api.submit_prompt_inner(req.clone(), None, None, Some(req), Some(self))?
+            .map(|(tid, _)| tid.to_string())
+            .ok_or_else(|| "A turn is already starting on this thread.".into())
+    }
+
+    pub fn action(self, api: &Api, thread: &str, action: V2ThreadAction) -> R<()> {
+        apply_thread_action(
+            &api.store,
+            api.events.as_ref(),
+            parse_thread_id(thread)?,
+            action,
+            Some(self),
+        )
+    }
+
     pub fn receipt(&self, s: &Store) -> R<Option<Value>> {
         let Some(raw) = s.kv(&self.key).map_err(crate::e)? else {
             return Ok(None);
@@ -34,7 +50,27 @@ impl Operation {
             .ok_or_else(|| "Delivery is uncertain. Check the thread before sending again.".into())
     }
 
-    pub fn record(&self, s: &Store, result: Value) -> R<()> {
+    pub fn enqueue(
+        &self,
+        db: &Store,
+        events: &dyn Events,
+        tid: i64,
+        text: &str,
+        reply: impl FnOnce(&sequence_core::turnqueue::QueueItem) -> Value,
+    ) -> R<sequence_core::turnqueue::QueueItem> {
+        db.queue_transaction(|| {
+            let item = match db.queue_add(tid, text) {
+                Ok(item) => item,
+                Err(err) if err.code != "store" => return Ok(Err(err.message)),
+                Err(err) => return Err(err.message),
+            };
+            self.record(db, reply(&item))?;
+            Ok(Ok(item))
+        })
+        .inspect_err(|err| crate::save_failed(events, tid, err))?
+    }
+
+    pub(super) fn record(&self, s: &Store, result: Value) -> R<()> {
         s.set_kv(
             &self.key,
             &json!({"stamp":self.stamp,"result":result}).to_string(),

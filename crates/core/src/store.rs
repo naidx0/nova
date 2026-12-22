@@ -4528,6 +4528,40 @@ impl Store {
         Ok(id)
     }
 
+    /// Between desktop acceptance and the run's user row. Only one start owns a
+    /// thread at a time. A failed claim leaves both the queue and receipt alone.
+    pub fn stage_prompt(&self, run: &str, thread: i64, text: &str) -> rusqlite::Result<()> {
+        self.set_kv(
+            &format!("starting.prompt.{run}"),
+            &serde_json::json!([thread, text]).to_string(),
+        )
+    }
+
+    pub fn finish_prompt(&self, run: &str) -> rusqlite::Result<bool> {
+        self.conn
+            .execute(
+                "DELETE FROM app_kv WHERE key=?1",
+                [format!("starting.prompt.{run}")],
+            )
+            .map(|n| n > 0)
+    }
+
+    /// A restart cannot reproduce the original authority, model or folder.
+    /// Leave the interrupted start visible ahead of later steers for review.
+    pub fn recover_prompts(&self) -> rusqlite::Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "INSERT INTO turn_queue(thread_id,text,position,created_at)
+             SELECT t.id,json_extract(k.value,'$[1]'),
+                    COALESCE((SELECT MIN(position) FROM turn_queue WHERE thread_id=t.id),1)-1,
+                    t.updated_at
+             FROM app_kv k JOIN threads t ON t.id=json_extract(k.value,'$[0]')
+             WHERE k.key GLOB 'starting.prompt.*' ORDER BY k.rowid;
+             DELETE FROM app_kv WHERE key GLOB 'starting.prompt.*';",
+        )?;
+        tx.commit()
+    }
+
     /// Insert a message and associate it with its producing run atomically.
     pub fn add_run_message(
         &self,

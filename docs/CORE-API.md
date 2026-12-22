@@ -6558,6 +6558,9 @@ question affirmatively. Declining uses deny. Previews and folder selection are s
 
 Desktop clients may add a nonblank `operation_id` string of at most 128 bytes to `send` (new turn or steer),
 `action` with `{"Rename":"..."}`, `answer`, `always_allow`, `thread_hotswap`, `session.send` and `session.answer`.
+The same field is supported on `thread_rename`, `queue_add`, `queue_send`, `queue_send_queued`,
+`queue_send_unattended`, `send_held`, `decline_pending`, `device_question_answer`, `message`, `post`,
+`teammate_ask`, `handoff_send`, `session_prompt` and `session_start`. Each keeps its usual result type.
 Generate a fresh UUID per intent and keep the exact params and id across retries, including reconnects. The
 numeric JSON-RPC id remains per call. The same operation returns its original success result (thread id string
 for `send`, true for `answer`, null for Rename). Reusing the id with different input fails. Without it, calls
@@ -6573,7 +6576,7 @@ goes only to that hold. On a watched `thread://event` with `watch_reset:true`, c
 and cursor before applying further watched events, including after reconnect. Reload synced rows. A reset
 does not itself give a run finish time. The host routes `watch_token` internally.
 
-All attached windows receive `store://failed` with `{thread_id:number,message:string,keep_live:true,sticky:true}`.
+All attached windows receive `store://failed` with `{thread_id:number,notice_id:string,message:string,keep_live:true,sticky:true}`.
 Zero means the store as a whole. Keep the notice outside the transcript until locally dismissed. Preserve the
 unsaved turn across error, exit and detail refresh. A read from the failed store cannot confirm that turn.
 

@@ -38,7 +38,11 @@ use tokio_tungstenite::{
     },
 };
 
-fn event_frame(api: &seq_shell::Api, topic: &str, payload: Value) -> Value {
+fn event_frame(api: &seq_shell::Api, topic: &str, mut payload: Value) -> Value {
+    // A window dismisses a particular failure, never the next failure with the same wording.
+    if topic == "store://failed" {
+        payload["notice_id"] = json!(sequence_core::ids::new_id().to_hyphenated());
+    }
     // A managed install finishes after the request returns.
     if topic == seq_shell::provider_install::INSTALL_PROGRESS_TOPIC
         && payload["phase"] == "succeeded"
@@ -126,7 +130,7 @@ impl Admission {
         Option<tokio::sync::oneshot::Receiver<()>>,
         tokio::sync::oneshot::Sender<()>,
     ) {
-        let mut sends = self.sends.lock().unwrap();
+        let mut sends = self.sends.lock().expect("core locks do not poison");
         sends.retain(|_, rx| {
             matches!(
                 rx.try_recv(),
@@ -306,8 +310,19 @@ impl Window {
             "send" => params["thread_id"]
                 .as_str()
                 .and_then(|s| s.trim().parse().ok()),
-            "session.send" | "action" => params["thread"].as_str().and_then(|s| s.parse().ok()),
-            "thread_hotswap" => params["thread_id"].as_i64(),
+            "session.send" | "action" | "message" | "post" => {
+                params["thread"].as_str().and_then(|s| s.parse().ok())
+            }
+            "thread_hotswap"
+            | "thread_rename"
+            | "queue_add"
+            | "queue_send"
+            | "queue_send_queued"
+            | "queue_send_unattended"
+            | "send_held"
+            | "teammate_ask"
+            | "handoff_send" => params["thread_id"].as_i64(),
+            "session_prompt" => params["session_id"].as_i64(),
             _ => None,
         }
         .map(|thread| admission.order_send(thread));

@@ -1439,12 +1439,6 @@ impl Api {
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
-    pub fn v2_send_once(&self, req: V2PromptRequest, op: &Operation) -> R<String> {
-        self.submit_prompt_inner(req.clone(), None, None, Some(req), Some(op))?
-            .map(|(tid, _)| tid.to_string())
-            .ok_or_else(|| "A turn is already starting on this thread.".into())
-    }
-
     /// Retry the same steer while another turn is running or starting. A removed row is already handled.
     pub fn v2_try_send_queued(&self, req: V2PromptRequest, row: i64) -> R<bool> {
         Ok(self.submit_prompt(req, Some(row), None)?.is_some())
@@ -1826,16 +1820,10 @@ impl Api {
             let s = self.store.lock().map_err(crate::e)?;
             let mut steers = live.steers.guard();
             let row = if let Some(op) = operation {
-                s.queue_transaction(|| {
-                    let item = match s.queue_add(tid, text) {
-                        Ok(item) => item,
-                        Err(e) if e.code != "store" => return Ok(Err(e.message)),
-                        Err(e) => return Err(e.message),
-                    };
-                    op.record(&s, serde_json::json!(tid.to_string()))?;
-                    Ok(Ok(item.id))
-                })
-                .inspect_err(|err| crate::save_failed(self.events.as_ref(), tid, err))??
+                op.enqueue(&s, self.events.as_ref(), tid, text, |_| {
+                    serde_json::json!(tid.to_string())
+                })?
+                .id
             } else {
                 s.queue_add(tid, text)
                     .map_err(|e| {
@@ -2169,19 +2157,10 @@ impl Api {
     /// `thread_set_pinned`, `thread_rename`, `thread_settle` and `thread_set_archived`.
     /// An unknown thread is an error. An empty rename is the store's own error.
     pub fn v2_thread_action(&self, thread_id: String, action: V2ThreadAction) -> R<()> {
-        self.v2_action_once(thread_id, action, None)
-    }
-
-    pub fn v2_action_once(
-        &self,
-        thread_id: String,
-        action: V2ThreadAction,
-        op: Option<Operation>,
-    ) -> R<()> {
         let tid = parse_thread_id(&thread_id)?;
         let store = Arc::clone(&self.store);
         let events = Arc::clone(&self.events);
-        off_ui(move || apply_thread_action(&store, events.as_ref(), tid, action, op))?
+        off_ui(move || apply_thread_action(&store, events.as_ref(), tid, action, None))?
     }
 }
 

@@ -38,7 +38,26 @@ pub fn dispatch(
     use seq_shell::v2_bridge::operation::Operation;
     let tracked = matches!(
         method,
-        "send" | "answer" | "always_allow" | "thread_hotswap" | "session.send" | "session.answer"
+        "send"
+            | "answer"
+            | "always_allow"
+            | "thread_hotswap"
+            | "session.send"
+            | "session.answer"
+            | "queue_add"
+            | "queue_send"
+            | "queue_send_queued"
+            | "queue_send_unattended"
+            | "thread_rename"
+            | "send_held"
+            | "decline_pending"
+            | "device_question_answer"
+            | "message"
+            | "post"
+            | "teammate_ask"
+            | "handoff_send"
+            | "session_prompt"
+            | "session_start"
     ) || (method == "action" && p["action"]["Rename"].is_string());
     let mut operation = None;
     // Different sockets can retry while the original RPC is still executing.
@@ -67,7 +86,20 @@ pub fn dispatch(
                 .as_str()
                 .and_then(|v| v.parse().ok())
                 .or_else(|| params["thread_id"].as_i64())
-                .ok_or("Missing thread")?;
+                .or_else(|| params["session_id"].as_i64())
+                .or_else(|| params["lead"].as_i64())
+                .unwrap_or_default();
+            if method == "queue_add" {
+                let text = params["text"].as_str().ok_or("Missing text")?;
+                let db = api.store.lock().map_err(e)?;
+                return Ok(json!(op.enqueue(
+                    &db,
+                    api.events.as_ref(),
+                    tid,
+                    text,
+                    |row| json!(row)
+                )?));
+            }
             let words = match method {
                 "answer" if params["decision"] == "reply" => {
                     let requests = api.approvals_pending();
@@ -80,7 +112,11 @@ pub fn dispatch(
                         .clone()
                 }
                 "answer" if params["decision"] == "decline" => params["reason"].clone(),
-                "session.send" => params["text"].clone(),
+                "thread_rename" => params["title"].clone(),
+                "session_start" | "teammate_ask" => params["prompt"].clone(),
+                "device_question_answer" => params["allow"].clone(),
+                "session.send" | "send_held" | "message" | "post" | "session_prompt"
+                | "handoff_send" | "queue_send" | "decline_pending" => params["text"].clone(),
                 _ => params["decision"].clone(),
             };
             return op.deliver(api, tid, &words, || {
@@ -455,7 +491,7 @@ pub fn dispatch(
                 }
             }
             if let Some(op) = operation {
-                return Ok(json!(api.v2_send_once(req, &op)?));
+                return Ok(json!(op.send(api, req)?));
             }
             if thread_of(&req).is_none() {
                 return Ok(json!(api.v2_send_prompt(req)?));
@@ -515,11 +551,13 @@ pub fn dispatch(
         "stopChild" => json!(api.v2_stop_subagent(s("thread")?, s("id")?)?),
         "stop" => json!(api.v2_stop_thread(s("thread")?)?),
         "action" => {
-            json!(api.v2_action_once(
-                s("thread")?,
-                from_value(p["action"].clone()).map_err(e)?,
-                operation
-            )?)
+            let action = from_value(p["action"].clone()).map_err(e)?;
+            if let Some(op) = operation {
+                op.action(api, &s("thread")?, action)?;
+            } else {
+                api.v2_thread_action(s("thread")?, action)?;
+            }
+            Value::Null
         }
         "access" => {
             let app = Arc::clone(api);
@@ -1129,6 +1167,83 @@ mod tests {
         );
         assert_eq!(reply("reply", thread).unwrap(), true);
         assert!(reply("expired", thread).is_err());
+    }
+
+    #[test]
+    fn queue_and_rename_commands_share_the_replay_rule() {
+        use crate::room_tests::{call, start};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        let tid = app
+            .api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("draft", "codex", None)
+            .unwrap();
+        let queue = || {
+            call(
+                &app,
+                "queue_add",
+                json!({"operation_id":"first", "thread_id":tid,"text":"again"}),
+            )
+            .unwrap()
+        };
+        let row = queue();
+        assert_eq!(queue(), row);
+        assert_eq!(app.api.queue_list(tid).unwrap().len(), 1);
+        let name = |op: &str, title: &str| {
+            call(
+                &app,
+                "thread_rename",
+                json!({"operation_id":op,"thread_id":tid,"title":title}),
+            )
+            .unwrap()
+        };
+        assert_eq!(name("second", "a"), true);
+        assert_eq!(name("third", "b"), true);
+        crate::room_tests::stop(app);
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        assert_eq!(
+            call(
+                &app,
+                "thread_rename",
+                json!({"operation_id":"second","thread_id":tid,"title":"a"})
+            )
+            .unwrap(),
+            true
+        );
+        assert_eq!(
+            app.api
+                .store
+                .lock()
+                .unwrap()
+                .thread(tid)
+                .unwrap()
+                .unwrap()
+                .title,
+            "b"
+        );
+        assert_eq!(
+            call(
+                &app,
+                "queue_add",
+                json!({"operation_id":"first","thread_id":tid,"text":"again"})
+            )
+            .unwrap(),
+            row
+        );
+        assert_eq!(app.api.queue_list(tid).unwrap().len(), 1);
     }
 
     #[test]
