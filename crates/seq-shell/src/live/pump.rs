@@ -1,6 +1,6 @@
 //! The event pump: every event of a run stored, tapped and shown, its usage kept, and the failover host.
 use super::*;
-use sequence_core::TextPhase;
+use sequence_core::{StepKind, StepStatus, TextPhase};
 
 impl Live {
     /// The end of a chat turn: its settlement ([`crate::settlement::settle`]) sent to the page as `thread://settlement`, with

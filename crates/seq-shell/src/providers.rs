@@ -2,6 +2,7 @@
 //! (`claude auth login`, `codex login --device-auth`, `grok login --device-auth`), drawn as one line of progress;
 //! `Api::local_models` is Settings > Developer's list. The CLI keeps its own sign-in: nothing here reads, copies or
 //! forwards a token (AGENTS.md "Vendor terms").
+use crate::live::Guard;
 use crate::{e, Api, R};
 use sequence_core::sync::Mutex;
 use serde::Serialize;
