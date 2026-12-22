@@ -145,7 +145,7 @@ impl Doing {
             Some("session") => self.now = "Starting".into(),
             Some("thinking") => self.now = "Thinking".into(),
             Some("step") => {
-                self.now = Call::read(event, folder).doing();
+                self.now = Call::read(event, folder, 0).doing();
                 self.said.clear();
             }
             Some("text") => {
@@ -389,6 +389,13 @@ pub fn models(models: &Value, settings: &Value) -> (Vec<Model>, Option<Pick>) {
     )
 }
 
+/// Whether an agent runs on the person's own sign-in alone. The engine lists the accounts billed by the token, but not
+/// which one a session uses, so one of those among them means no.
+pub fn on_plan(models: &Value, provider: &str) -> bool {
+    let mut accounts = list(&models["accounts"]).filter(|a| a["provider"] == provider);
+    accounts.all(|a| a["kind"] == "cli")
+}
+
 /// What the published score and list price say of each model, both from 0 to 1.
 struct Chart {
     /// By price id.
@@ -576,6 +583,24 @@ mod tests {
         };
         assert!(big > small && dear > cheap);
         assert_eq!(place(2), (None, None));
+    }
+
+    #[test]
+    fn a_plan_is_any_sign_in_that_is_not_billed_by_the_token() {
+        let models = |kinds: &[&str]| {
+            let row = |kind: &&str| json!({"provider":"claude","kind":kind});
+            let other = json!({"provider":"codex","kind":"key"});
+            let rows: Vec<_> = kinds.iter().map(row).chain([other]).collect();
+            json!({"accounts":rows})
+        };
+        for (kinds, want) in [
+            (&[][..], true),
+            (&["cli"], true),
+            (&["key"], false),
+            (&["cli", "endpoint"], false),
+        ] {
+            assert_eq!(on_plan(&models(kinds), "claude"), want, "{kinds:?}");
+        }
     }
 
     #[test]

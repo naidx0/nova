@@ -1,10 +1,50 @@
 //! The link against the real engine, with fake agents and no account, token or network.
 mod world;
 
-use nova_link::model::{Act, Block, Event, Link, Status};
+use nova_link::model::{Act, Block, Call, Event, Kind, Link, Status};
+use sequence_core::history_import::{Line, Session};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use world::{Claims, Relay, Window, World};
+
+fn calls(window: &Window, session: &str) -> Vec<Call> {
+    let chat = window.chats[session].iter();
+    let calls = chat.filter_map(|b| match b {
+        Block::Work { calls, .. } => Some(calls.clone()),
+        _ => None,
+    });
+    calls.flatten().collect()
+}
+
+/// A chat without what two windows may say a moment apart: when a call was heard, and what its output came to.
+fn settled(window: &Window, session: &str) -> Vec<Block> {
+    let mut chat = window.chats[session].clone();
+    for block in &mut chat {
+        if let Block::Work { calls, .. } = block {
+            for call in calls {
+                call.at_ms = 0;
+                call.took_ms = call.took_ms.map(|_| 0);
+                call.result.clear();
+            }
+        }
+    }
+    chat
+}
+
+async fn stored_length(world: &World, session: &str) -> u64 {
+    loop {
+        let detail = world.call("detail", json!({"thread":session})).await;
+        let last = detail["messages"].as_array().and_then(|rows| rows.last());
+        let last = last
+            .and_then(|row| row["body"].as_str())
+            .unwrap_or_default();
+        let last = serde_json::from_str::<serde_json::Value>(last).unwrap_or_default();
+        if last["type"] == "exit" {
+            return last["duration_ms"].as_u64().unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
 
 fn failure(event: &Event) -> &str {
     match event {
@@ -99,6 +139,33 @@ async fn a_question_waits_for_its_answer_and_a_no_carries_its_reason() {
     assert!(window
         .says(&id)
         .ends_with("with a pluggable training step."));
+    window
+        .until("what the tests said", |w| {
+            calls(w, &id)
+                .iter()
+                .any(|c| c.target == "npm test" && c.result == "42 passed")
+        })
+        .await;
+    let done = calls(&window, &id);
+    assert!(done
+        .iter()
+        .all(|c| c.took_ms.is_some() && !c.failed && c.at_ms > 0));
+    let read = done.iter().find(|c| c.kind == Kind::Read);
+    assert_eq!(
+        read.map(|c| c.target.as_str()),
+        Some("NOTES.md"),
+        "below the folder"
+    );
+    let paced = |kind: Kind| -> u32 {
+        let paces = window.log.iter().filter_map(|e| match e {
+            Event::Pace {
+                kind: k, amount, ..
+            } if *k == kind => Some(*amount),
+            _ => None,
+        });
+        paces.sum()
+    };
+    assert!(paced(Kind::Think) > 0 && paced(Kind::Run) > 0);
 
     let mode = json!({"thread":id,"model":"default","mode":"default","provider":"claude"});
     world.call("mode", mode).await;
@@ -197,7 +264,14 @@ async fn a_dropped_connection_loses_and_repeats_nothing() {
         let mut fresh = Window::open(&world.options);
         fresh.watch(&id);
         fresh.ended(&id, 1).await;
-        assert_eq!(window.chats[&id], fresh.chats[&id]);
+        // The length is worked out until the engine's own is stored, a moment after the turn is over.
+        let took = stored_length(&world, &id).await;
+        for window in [&mut window, &mut fresh] {
+            let last = |w: &Window| w.chats[&id].last().cloned();
+            let right = |w: &Window| matches!(last(w), Some(Block::Ended { took_ms, .. }) if took_ms == took);
+            window.until("the engine's own length", right).await;
+        }
+        assert_eq!(settled(&window, &id), settled(&fresh, &id));
         assert_eq!(window.says(&id).matches(half).count(), 1);
     }
     drop(first);
@@ -209,7 +283,7 @@ async fn an_engine_that_dies_is_started_again() {
     let mut window = world.ready().await;
     let id = window.start("NARRATE").await;
     window.ended(&id, 1).await;
-    let chat = window.chats[&id].clone();
+    let chat = settled(&window, &id);
     let pid = world.host()["pid"].clone();
     world.kill();
     window.until("the loss", |w| w.why_lost().is_some()).await;
@@ -220,7 +294,7 @@ async fn an_engine_that_dies_is_started_again() {
         text: "NARRATE".into(),
     });
     window.ended(&id, 2).await;
-    assert_eq!(window.chats[&id][..chat.len()], chat[..]);
+    assert_eq!(settled(&window, &id)[..chat.len()], chat[..]);
 }
 
 #[tokio::test]
@@ -339,8 +413,7 @@ async fn files_and_changes_come_from_the_sessions_folder() {
     let studio = world.path("Studio");
     let git = |args: &[&str]| {
         let mut git = std::process::Command::new("git");
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut git, 0x0800_0000);
+        sequence_core::process::hide_console(&mut git);
         let done = git
             .args(["-c", "user.name=Nova", "-c", "user.email=nova@example.com"])
             .args(args)
@@ -411,31 +484,24 @@ async fn a_chat_of_two_thousand_blocks_arrives_whole() {
     let world = World::new();
     let app = world.path("app");
     std::fs::create_dir_all(&app).unwrap();
-    let id = {
-        let store = sequence_core::Store::open(app.join("sequence.db")).unwrap();
-        let id = store.create_thread("Long", "claude", None).unwrap();
-        let agent = |event: serde_json::Value| {
-            let kind = event["type"].as_str().unwrap().to_owned();
-            store
-                .add_message(id, "agent", &kind, &event.to_string())
-                .unwrap();
-        };
-        for turn in 0..500 {
-            store.add_message(id, "user", "text", "Go on").unwrap();
-            agent(json!({"type":"thinking","text":"A thought about the next step. ".repeat(8)}));
-            for step in 0..3 {
-                for status in ["running", "done"] {
-                    let call = format!("{turn}-{step}");
-                    agent(
-                        json!({"type":"step","kind":"term","label":"Ran","target":"npm test","status":status,"id":call}),
-                    );
-                }
-            }
-            agent(json!({"type":"text","delta":"A paragraph of the answer. ".repeat(20)}));
-            agent(json!({"type":"exit","code":0,"duration_ms":1000}));
-        }
-        id.to_string()
+    // Imported in one go: a row at a time takes most of a minute. The engine shows 2,000 lines of an imported chat.
+    let line = |i: usize| Line {
+        role: if i.is_multiple_of(2) { "user" } else { "agent" },
+        text: format!("Line {i}. {}", "A sentence of the chat. ".repeat(20)),
+        at: 1 + i as i64,
     };
+    let lines = (0..2000).map(line).collect();
+    let session = Session {
+        key: "long".into(),
+        title: "Long".into(),
+        at: 1,
+        lines,
+        long_lines: 0,
+    };
+    let store = sequence_core::Store::open(app.join("sequence.db")).unwrap();
+    let id = store.import_project_session("claude", &session, "long", "", "", None);
+    let id = id.unwrap().unwrap().to_string();
+    drop(store);
     let mut window = world.ready().await;
     let asked = Instant::now();
     window.watch(&id);

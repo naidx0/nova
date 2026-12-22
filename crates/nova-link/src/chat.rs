@@ -3,14 +3,22 @@
 //! The engine announces words up to a tenth of a second before it stores them, and its replies and events may cross. So
 //! neither a stored copy nor the stream alone is the whole chat. Each copy is placed by counting: `pos` is where the
 //! stream stands in the turn's words and `Turn::held` is how many of them the copy has. Words are added only past that.
-use crate::turn::{memory, plan, shows, steps, Snapshot, Turn};
+use crate::call::Results;
+use crate::turn::{memory, plan, shows, steps, Memory, Snapshot, Turn};
 use nova_model::{Agent, Block, Event, Id, Phase, Pick};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Words announced this long before a read are in what it returns.
 const STORED: Duration = Duration::from_millis(250);
 const SOON: Duration = Duration::from_millis(100);
+/// A live event and its row are timed apart by less than this.
+const SAME_MS: u64 = 2000;
+/// Outputs read of one turn, the newest first.
+const OUTPUTS: usize = 40;
+/// An output of a command that ended this short a time ago counts to its session's pace.
+const JUST_MS: i64 = 5000;
 
 enum Sync {
     /// No turn is being heard. `known`: a copy read since this chat was last out of touch says so too.
@@ -43,8 +51,21 @@ pub struct Chat {
     queued: Vec<String>,
     plan: Said<Option<Vec<Phase>>>,
     agents: Said<Vec<Agent>>,
-    memory: Said<Option<f32>>,
+    memory: Said<Option<Memory>>,
     pick: Said<Option<Pick>>,
+    usage: Said<Option<Usage>>,
+    /// Rows whose output was asked for.
+    asked: HashSet<i64>,
+}
+
+/// What a turn used so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Usage {
+    read: u64,
+    written: u64,
+    /// `None` once any part of it has no known cost.
+    usd: Option<f64>,
+    plan: bool,
 }
 
 /// A value and the one the window was last told.
@@ -85,6 +106,8 @@ impl Chat {
             agents: Said::default(),
             memory: Said::default(),
             pick: Said::default(),
+            usage: Said::default(),
+            asked: HashSet::new(),
         }
     }
 
@@ -136,9 +159,13 @@ impl Chat {
                 }
             }
             Some("context") => {
-                let full = memory(&event["context_tokens"], &event["context_window"]);
-                self.memory.now = full.or(self.memory.now);
+                // One without a limit is of the same model as before.
+                let used = event["context_tokens"].as_u64().unwrap_or(0);
+                let same = self.memory.now.map(|(_, limit)| (used, limit));
+                self.memory.now =
+                    memory(&event["context_tokens"], &event["context_window"]).or(same);
             }
+            Some("usage") => self.used(event),
             _ => {}
         }
         let ends = event["type"] == "exit";
@@ -153,6 +180,9 @@ impl Chat {
         match &mut self.sync {
             Sync::Idle { .. } if ends || done => Some(Duration::ZERO),
             Sync::Idle { known } => {
+                if *known {
+                    self.usage.now = None; // A new turn, not the rest of one.
+                }
                 let whole = whole || *known;
                 self.since = Some(now);
                 self.sync = Sync::Joining {
@@ -222,7 +252,9 @@ impl Chat {
         };
         self.sync = next;
         self.running = snap.running;
+        let results = std::mem::take(&mut self.turn.results);
         self.turn = snap.turn;
+        self.turn.results.extend(results);
         self.fresh = Some(snap.past);
         self.plan.now = snap.plan;
         self.memory.now = snap.memory;
@@ -256,15 +288,77 @@ impl Chat {
             session: session(),
             list,
         }));
-        out.extend(self.memory.news().flatten().map(|used| Event::Memory {
+        out.extend(
+            (self.memory.news().flatten()).map(|(used, limit)| Event::Memory {
+                session: session(),
+                used,
+                limit,
+                parts: Vec::new(),
+            }),
+        );
+        out.extend(self.usage.news().flatten().map(|u| Event::Usage {
             session: session(),
-            used,
+            read: u.read,
+            written: u.written,
+            usd: u.usd,
+            plan: u.plan,
         }));
         out.extend(self.pick.news().flatten().map(|pick| Event::Pick {
             session: session(),
             pick,
         }));
         out
+    }
+
+    /// Each `usage` event adds to its turn's.
+    fn used(&mut self, event: &Value) {
+        let n = |k: &str| event[k].as_u64().unwrap_or(0);
+        let usd = event["cost_micro_usd"].as_u64().map(|c| c as f64 / 1e6);
+        let read = n("input_tokens") + n("cache_read_tokens") + n("cache_creation_tokens");
+        let written = n("output_tokens");
+        let new = match self.usage.now {
+            Some(had) => Usage {
+                read: had.read + read,
+                written: had.written + written,
+                usd: had.usd.zip(usd).map(|(a, b)| a + b),
+                plan: had.plan,
+            },
+            None => Usage {
+                read,
+                written,
+                usd,
+                plan: false,
+            },
+        };
+        self.usage.now = Some(new);
+    }
+
+    /// Whether its turns run on the person's own plan.
+    pub fn on_plan(&mut self, plan: bool) {
+        if let Some(usage) = &mut self.usage.now {
+            usage.plan = plan;
+        }
+    }
+
+    /// The rows of outputs to read now, and whether each just came. Each is given once.
+    pub fn outputs(&mut self) -> Vec<(i64, bool)> {
+        let mut rows = self.turn.unread(OUTPUTS);
+        rows.retain(|(row, _)| self.asked.insert(*row));
+        let now = now_ms();
+        let just = |(row, ended)| (row, now - ended < JUST_MS);
+        rows.into_iter().map(just).collect()
+    }
+
+    pub fn stored(&mut self, id: &str, row: i64) {
+        self.turn.stored(id, row);
+    }
+
+    pub fn came(&mut self, row: i64, result: String) {
+        self.turn.results.insert(row, result);
+    }
+
+    pub fn results(&self) -> Results {
+        self.turn.results.clone()
     }
 
     fn draw(&mut self, session: Id) -> Option<Event> {
@@ -298,7 +392,7 @@ fn apply(turn: &mut Turn, pos: &mut usize, event: &Value) {
     if event["type"] != "text" {
         // Its place is before words the copy already has, so the copy has it too, at its latest state or a newer one.
         if *pos >= turn.held || event["type"] == "step" {
-            turn.push(event, now_ms());
+            turn.push(event, now_ms(), None);
         }
         return;
     }
@@ -329,10 +423,13 @@ fn change(
     session: Id,
     shown: &mut Vec<Block>,
     base: usize,
-    new: Vec<Block>,
+    mut new: Vec<Block>,
     first: bool,
 ) -> Option<Event> {
     let old = &shown[base..];
+    for (old, new) in old.iter().zip(&mut new) {
+        keep_times(old, new);
+    }
     let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
     if same == old.len() && same == new.len() && !first {
         return None;
@@ -353,6 +450,24 @@ fn change(
         at,
         blocks,
     })
+}
+
+/// A call heard live is stored a moment later. That is no news, so its times stay as they were first said.
+fn keep_times(old: &Block, new: &mut Block) {
+    let (Block::Work { calls: old, .. }, Block::Work { calls: new, .. }) = (old, new) else {
+        return;
+    };
+    for (old, new) in old.iter().zip(new) {
+        let same = (old.kind, &old.target) == (new.kind, &new.target);
+        if same && old.at_ms.abs_diff(new.at_ms) < SAME_MS {
+            new.at_ms = old.at_ms;
+            if let (Some(old), Some(new)) = (old.took_ms, &mut new.took_ms) {
+                if old.abs_diff(*new) < SAME_MS {
+                    *new = old;
+                }
+            }
+        }
+    }
 }
 
 /// The words `new` has after `old`, when nothing else about the block changed.
@@ -407,8 +522,23 @@ mod tests {
             Snapshot::read(
                 &json!({"detail":{"turn_started_at_ms":began},"messages":rows}),
                 "",
+                Results::new(),
             )
         }
+    }
+
+    /// The fixture's rows are of 1970 and its live events of now.
+    fn untimed(blocks: &[Block]) -> Vec<Block> {
+        let mut blocks = blocks.to_vec();
+        for block in &mut blocks {
+            if let Block::Work { calls, .. } = block {
+                for call in calls {
+                    call.at_ms = 0;
+                    call.took_ms = call.took_ms.map(|_| 0);
+                }
+            }
+        }
+        blocks
     }
 
     /// The window's own copy, kept only from the events it is sent.
@@ -539,7 +669,7 @@ mod tests {
             assert_eq!(chat.hear(event, false, first + LATER), None);
             window.see(&mut chat);
             let so_far = engine.copy(i + 1, true).turn.blocks(true);
-            assert_eq!(window.blocks, so_far, "after event {i}");
+            assert_eq!(untimed(&window.blocks), untimed(&so_far), "after event {i}");
         }
     }
 
@@ -581,6 +711,57 @@ mod tests {
         chat.take(engine.copy(10, false), now + LATER);
         window.see(&mut chat);
         assert_eq!(window.words(), "the the cat the the dog the end");
+    }
+
+    #[test]
+    fn a_turns_usage_adds_up_and_an_unknown_cost_stays_unknown() {
+        let mut chat = Chat::new();
+        let now = Instant::now();
+        chat.take(Engine::new(Vec::new()).copy(0, false), now);
+        chat.news(&"1".into());
+        let used = |input: u64, cost: Option<u64>| {
+            json!({"type":"usage","input_tokens":input,
+            "cache_read_tokens":100,"output_tokens":5,"cost_micro_usd":cost})
+        };
+        let said = |chat: &mut Chat, event: &Value| {
+            chat.hear(event, false, now);
+            chat.on_plan(true);
+            chat.news(&"1".into()).into_iter().find_map(|e| match e {
+                Event::Usage {
+                    read,
+                    written,
+                    usd,
+                    plan,
+                    ..
+                } => Some((read, written, usd, plan)),
+                _ => None,
+            })
+        };
+        said(&mut chat, &text("a"));
+        let first = said(&mut chat, &used(10, Some(500_000)));
+        assert_eq!(first, Some((110, 5, Some(0.5), true)));
+        let second = said(&mut chat, &used(10, None));
+        assert_eq!(second, Some((220, 10, None, true)));
+    }
+
+    #[test]
+    fn a_call_stored_a_moment_after_it_was_heard_is_no_news() {
+        let ran = |at: i64, took: u64| Block::Work {
+            title: String::new(),
+            text: String::new(),
+            calls: vec![nova_model::Call {
+                target: "ls".into(),
+                at_ms: at,
+                took_ms: Some(took),
+                ..Default::default()
+            }],
+            done: true,
+        };
+        let mut shown = vec![ran(10_000, 50)];
+        let again = |shown: &mut Vec<Block>, new| change("1".into(), shown, 0, vec![new], false);
+        assert_eq!(again(&mut shown, ran(10_004, 47)), None);
+        assert_eq!(shown, [ran(10_000, 50)]);
+        assert!(again(&mut shown, ran(20_000, 50)).is_some(), "another time");
     }
 
     #[test]
