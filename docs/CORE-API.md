@@ -3454,7 +3454,7 @@ The link (`nova-remote/1`): QUIC with TLS 1.3 between the two keys, over n0's pu
 first frame is `Hello { v, name, role, pair? }`, the answer `Welcome { v, host, version, role, refused? }`. Each side checks
 the other's `v` and says which one to update. A frame is a big-endian u32 length, its top bit set when the body is
 deflated, then the body: at most 1 MiB from a phone, and 16 MiB from a computer or from the host.
-A code works once and for ten minutes, and five wrong secrets close it. A known device that presents a code must also
+A code works once and for ten minutes, and a wrong secret never spends it. A known device that presents a code must also
 spend it. A reconnect uses the device's key alone. Removing a device cancels any outstanding code. Ticket relay hints
 must name a configured production relay. Both ends reject mismatched roles. The role is set by the window that made the code and saved with the device
 (one saved before there were roles is a phone). A hello's `role` grants nothing: one that differs is refused.

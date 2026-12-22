@@ -1002,16 +1002,30 @@ impl Words {
 
 async fn accept(phones: Arc<Phones>, ep: Endpoint) {
     let mut greeting = futures_util::stream::FuturesUnordered::new();
+    let strangers = Arc::new(Semaphore::new(4));
+    let keys = Arc::new(Mutex::new(HashMap::<String, Arc<Semaphore>>::new()));
     loop {
         tokio::select! {
-            next = ep.accept(), if greeting.len() < 8 => {
+            next = ep.accept(), if greeting.len() < 16 => {
                 let Some(incoming) = next else { return };
                 let phones = Arc::clone(&phones);
+                let strangers=strangers.clone();
+                let keys=keys.clone();
                 greeting.push(async move {
-                    let _ = timeout(HANDSHAKE, async {
-                        let Ok(conn) = incoming.await else { return };
-                        greet(phones, conn).await;
-                    }).await;
+                    let Ok(Ok(conn))=timeout(HANDSHAKE, incoming).await else{return};
+                    let key=hex(conn.remote_id().as_bytes());
+                    let known=phones.with(|s|s.saved.devices.iter().any(|d|d.key==key));
+                    let _guest=if known {None} else {
+                        let Ok(permit)=strangers.try_acquire() else {return};
+                        Some(permit)
+                    };
+                    let slots={
+                        let mut keys=keys.lock().unwrap();
+                        keys.retain(|_,v| Arc::strong_count(v)>1);
+                        keys.entry(key).or_insert_with(||Arc::new(Semaphore::new(2))).clone()
+                    };
+                    let Ok(_place)=slots.try_acquire() else {return};
+                    let _=timeout(HANDSHAKE,greet(phones,conn)).await;
                 });
             }
             Some(()) = greeting.next(), if !greeting.is_empty() => {}
@@ -1199,6 +1213,29 @@ pub mod tests {
             };
             seq_remote::dial(ep, self.host.clone(), &hello).await
         }
+    }
+
+    #[tokio::test]
+    async fn silent_strangers_leave_room_for_a_known_phone() {
+        let mut b = bench().await;
+        let phone = local(2, false).await;
+        let first = b.dial(&phone, Some(b.code())).await.unwrap();
+        let _w = b.joined.recv().await.unwrap();
+        first.conn.close(0u32.into(), b"done");
+        let stranger = local(3, false).await;
+        let mut silent = Vec::new();
+        for _ in 0..8 {
+            silent.push(
+                stranger
+                    .connect(b.host.clone(), seq_remote::ALPN)
+                    .await
+                    .unwrap(),
+            );
+        }
+        timeout(Duration::from_secs(3), b.dial(&phone, None))
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     fn device_key(ep: &Endpoint) -> String {

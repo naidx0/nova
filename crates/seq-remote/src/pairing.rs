@@ -1,9 +1,7 @@
-//! The one open code. It pairs one device, works for ten minutes, and closes after a few wrong tries.
+//! The one open code. It pairs one device, works for ten minutes, and survives unrelated attempts.
 use crate::ticket::{unhex, SECRET};
 
 pub const LIFE_MS: i64 = 10 * 60 * 1000;
-/// Guesses at a 128-bit secret are hopeless anyway; this ends the noise.
-const TRIES: u8 = 5;
 
 #[derive(Default)]
 pub struct Pairing(Option<Open>);
@@ -11,7 +9,7 @@ pub struct Pairing(Option<Open>);
 struct Open {
     secret: [u8; SECRET],
     until_ms: i64,
-    tries: u8,
+    opened: n0_future::time::Instant,
 }
 
 impl Pairing {
@@ -21,7 +19,7 @@ impl Pairing {
         self.0 = Some(Open {
             secret,
             until_ms,
-            tries: TRIES,
+            opened: n0_future::time::Instant::now(),
         });
         until_ms
     }
@@ -31,7 +29,9 @@ impl Pairing {
     }
 
     pub fn is_open(&self, now_ms: i64) -> bool {
-        self.0.as_ref().is_some_and(|o| now_ms < o.until_ms)
+        self.0.as_ref().is_some_and(|o| {
+            now_ms < o.until_ms && o.opened.elapsed().as_millis() < LIFE_MS as u128
+        })
     }
 
     /// Whether `said` is the open code's secret. The right one is spent by this call.
@@ -44,8 +44,7 @@ impl Pairing {
             return false;
         };
         let ok = unhex::<SECRET>(said).is_some_and(|s| same(&s, &open.secret));
-        open.tries -= 1;
-        if ok || open.tries == 0 {
+        if ok {
             self.0 = None;
         }
         ok
@@ -80,15 +79,18 @@ mod tests {
     }
 
     #[test]
-    fn wrong_tries_close_the_code() {
+    fn wrong_secrets_never_spend_the_code() {
         let mut p = Pairing::default();
         p.open([3; SECRET], 0);
-        for _ in 0..TRIES - 1 {
+        for _ in 0..50 {
             assert!(!p.redeem(&hex(&[4; SECRET]), 1));
         }
         assert!(p.is_open(1));
         assert!(!p.redeem("nonsense", 1));
-        assert!(!p.redeem(&hex(&[3; SECRET]), 1), "closed");
+        assert!(
+            p.redeem(&hex(&[3; SECRET]), 1),
+            "the correct code still works"
+        );
     }
 
     #[test]
