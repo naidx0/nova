@@ -127,6 +127,8 @@ pub enum Kind {
     Edit,
     #[default]
     Run,
+    /// A question to the person. The call's target is the question.
+    Ask,
 }
 
 /// One thing an agent did with a tool.

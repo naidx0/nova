@@ -24,6 +24,8 @@ pub struct Call {
     kind: String,
     label: String,
     target: String,
+    /// It is a question to the person.
+    asks: bool,
     pub state: State,
     pub diff: Option<FileDiff>,
     at_ms: i64,
@@ -66,6 +68,14 @@ const NOW: &[(&str, &str)] = &[
     ("Wrote", "Writing"),
 ];
 
+/// What the engine calls a tool that waits for the person's answer.
+const ASKS: &[&str] = &[
+    "Asked",
+    "Asked the person",
+    "Asked to approve",
+    "Asked to sign in",
+];
+
 impl Call {
     /// A `step` event of `at_ms`. `folder` is the session's own, left out of the paths in it.
     pub fn read(step: &Value, folder: &str, at_ms: i64) -> Call {
@@ -105,6 +115,13 @@ impl Call {
             row: None,
             id: step["id"].as_str().map(str::to_owned),
             kind: text("kind"),
+            // A connector's own tool may be called "ask" too, and it says whose it is.
+            asks: step["kind"] == "tool"
+                && ASKS.contains(&text("label").as_str())
+                && matches!(
+                    step["tool"]["server"].as_str(),
+                    None | Some("seq" | "sequence")
+                ),
             label: text("label"),
             target,
             state,
@@ -145,6 +162,7 @@ impl Call {
             "think" => Kind::Think,
             "read" | "search" | "web" => Kind::Read,
             "edit" => Kind::Edit,
+            _ if self.asks => Kind::Ask,
             _ => Kind::Run,
         }
     }
@@ -216,13 +234,15 @@ pub fn tally(calls: &[&Call]) -> String {
         n => Some(format!("{verb} {n} {many}")),
     };
     let known = ["read", "search", "edit", "term", "web"];
+    let asked = calls.iter().filter(|c| c.asks).count();
     let parts: Vec<String> = [
         some(count(&["read"]), "read", "file", "files"),
         some(count(&["search"]), "searched", "time", "times"),
         some(count(&["edit"]), "edited", "file", "files"),
         some(count(&["term"]), "ran", "command", "commands"),
         some(count(&["web"]), "browsed", "page", "pages"),
-        some(calls.len() - count(&known), "used", "tool", "tools"),
+        some(calls.len() - count(&known) - asked, "used", "tool", "tools"),
+        some(asked, "asked", "question", "questions"),
     ]
     .into_iter()
     .flatten()
@@ -276,7 +296,7 @@ pub fn title(text: &str) -> String {
         .map(|l| l.trim_matches(marks))
         .find(|l| !l.is_empty())
         .unwrap_or_default();
-    let end = [". ", "? ", "! ", ": "]
+    let end = [". ", "? ", "! "]
         .iter()
         .filter_map(|stop| line.find(stop))
         .min()
@@ -471,6 +491,22 @@ mod tests {
     }
 
     #[test]
+    fn a_question_to_the_person_is_an_ask() {
+        let own = call("tool", "Asked", "Which runtime?", "running");
+        let seq = call("tool", "Asked the person", "Ship?", "done");
+        let mut far =
+            json!({"type":"step","kind":"tool","label":"Asked","target":"","status":"done"});
+        far["tool"] = json!({"server":"wiki","tool":"ask"});
+        let far = Call::read(&far, "", 0);
+        assert_eq!(
+            [&own, &seq, &far].map(Call::kind),
+            [Kind::Ask, Kind::Ask, Kind::Run]
+        );
+        assert_eq!(own.doing(), "Asking Which runtime?");
+        assert_eq!(tally(&[&own, &seq, &far]), "Used 1 tool, asked 2 questions");
+    }
+
+    #[test]
     fn many_calls_are_counted() {
         let calls = [
             call("read", "Read", "a", "done"),
@@ -492,6 +528,11 @@ mod tests {
             title("Let me look first. Then I go on."),
             "Let me look first"
         );
+        assert_eq!(
+            title("Found it: the parser drops the last row. I fix that."),
+            "Found it: the parser drops the last row"
+        );
+        assert_eq!(title("Now I run the tests:\n"), "Now I run the tests");
         assert_eq!(title("  \n"), "");
         let long = title(&"word ".repeat(60));
         assert!(long.ends_with("word\u{2026}") && long.chars().count() <= TITLE + 1);
