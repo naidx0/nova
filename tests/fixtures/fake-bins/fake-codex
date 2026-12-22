@@ -258,6 +258,16 @@ for line in sys.stdin:
             out({"id": i, "result": {"turn": {"id": turn, "status": "inProgress"}}})
             continue
         out({"id": i, "result": {"turn": {"id": turn, "status": "inProgress"}}})
+        if text == "complete streamed items":
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            for mid, parts, full in [("same", ["same"], "same"), ("prefix", ["h", "el"], "hello"),
+                                     ("empty", [""], "whole"), ("diverged", ["shown"], "other")]:
+                msg = {"type": "agentMessage", "id": mid, "text": "", "phase": "final_answer"}
+                note("item/started", dict(ids, item=msg))
+                for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
+                note("item/completed", dict(ids, item=dict(msg, text=full)))
+            note("turn/completed", {"turn": {"id": turn, "status": "completed"}})
+            continue
         if fake_shot.on():
             # A shot turn: its steps first, as Codex reports its own work (a command it ran, a patch it made; nothing is
             # run), and the context its last model call filled (41,000 of a 272,000 window unless FAKE_CONTEXT_TOKENS says).

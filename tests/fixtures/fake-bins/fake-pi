@@ -30,6 +30,7 @@ thinking = "medium"
 forks = 0
 holding = False
 waiting_approval = False
+dialog = None
 
 def capture(req):
     path = os.environ.get("FAKE_PI_CAPTURE_RPC")
@@ -122,7 +123,14 @@ for raw in sys.stdin:
             response(req, error="unknown fake pi thinking level")
     elif typ == "prompt":
         message = str(req.get("message", ""))
-        if "rpc-error" in message:
+        if message in ("/handled", "/handled-settled"):
+            response(req, {"disposition": "handled"})
+            if message == "/handled-settled": event({"type": "agent_settled"})
+        elif message in ("select", "input", "editor"):
+            dialog = message
+            response(req, {"disposition": "started"})
+            event({"type": "extension_ui_request", "id": "ask-" + message, "method": message, "title": "Choose"})
+        elif "rpc-error" in message:
             response(req, error="fake pi command failure")
         elif "crash" in message:
             response(req)
@@ -131,7 +139,7 @@ for raw in sys.stdin:
             sys.stdout.flush()
             os._exit(7)
         else:
-            response(req)
+            response(req, {"disposition": "queued" if message == "queued" else "started"})
             if "fail" in message:
                 event({"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "fake pi turn failed"}})
                 event({"type": "agent_settled"})
@@ -153,7 +161,11 @@ for raw in sys.stdin:
         session = base + "-fork-" + str(forks) + ".jsonl"
         response(req)
     elif typ == "extension_ui_response":
-        if waiting_approval:
+        if dialog:
+            assert req == {"type": "extension_ui_response", "id": "ask-" + dialog, "cancelled": True}
+            stream_prompt("cancelled " + dialog)
+            dialog = None
+        elif waiting_approval:
             waiting_approval = False
             if req.get("confirmed") is True:
                 stream_prompt("approved action")

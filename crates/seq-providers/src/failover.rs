@@ -153,6 +153,7 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 /// Events kept for a stalled consumer before further non-terminal ones are dropped; Done, Error and Exit are always kept.
 const DEFERRED_CAP: usize = 4096;
+const INCOMPLETE: &str = "The output queue filled up. This transcript is incomplete.";
 const APPROVAL_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 
 /// The drive's output: the run's bounded event queue, plus the events held back in order while its consumer is stalled.
@@ -160,7 +161,7 @@ struct Out<'a> {
     tx: &'a mpsc::Sender<AgentEvent>,
     grace: Duration,
     deferred: std::collections::VecDeque<AgentEvent>,
-    dropped: usize,
+    incomplete: bool,
     /// The last `Session` event (vendor session id and model) passed on, for a later turn on a kept session to repeat.
     last_session: Option<AgentEvent>,
 }
@@ -171,7 +172,7 @@ impl<'a> Out<'a> {
             tx,
             grace,
             deferred: Default::default(),
-            dropped: 0,
+            incomplete: false,
             last_session: None,
         }
     }
@@ -195,14 +196,31 @@ impl<'a> Out<'a> {
     }
 
     fn hold(&mut self, ev: AgentEvent) {
+        if let (
+            Some(AgentEvent::Text { delta, phase }),
+            AgentEvent::Text {
+                delta: next,
+                phase: next_phase,
+            },
+        ) = (self.deferred.back_mut(), &ev)
+        {
+            // Bound each merged chunk and never cross a commentary/final answer boundary.
+            if phase == next_phase && delta.len() + next.len() <= 64 * 1024 {
+                delta.push_str(next);
+                return;
+            }
+        }
         let terminal = matches!(
             ev,
             AgentEvent::Done { .. } | AgentEvent::Error { .. } | AgentEvent::Exit { .. }
         );
         if terminal || self.deferred.len() < DEFERRED_CAP {
             self.deferred.push_back(ev);
-        } else {
-            self.dropped += 1;
+        } else if !self.incomplete {
+            self.incomplete = true;
+            self.deferred.push_back(AgentEvent::Error {
+                message: INCOMPLETE.into(),
+            });
         }
     }
 
@@ -235,12 +253,6 @@ impl<'a> Out<'a> {
     fn hand_off(&mut self) {
         if self.flush() {
             return;
-        }
-        if self.dropped > 0 {
-            eprintln!(
-                "[live] output consumer stalled: {} events were dropped, the final ones are kept",
-                self.dropped
-            );
         }
         let tx = self.tx.clone();
         let rest = std::mem::take(&mut self.deferred);
@@ -1000,6 +1012,11 @@ async fn turn(
     let mut queued_bytes = 0usize;
     let mut turn_ended = false;
     loop {
+        if out.incomplete {
+            *outcome = Outcome::Failed(INCOMPLETE.into());
+            interrupt(s).await;
+            return End::Finished;
+        }
         let ev = tokio::select! {
             biased;
             _ = &mut *stop => { *outcome = Outcome::Stopped; interrupt(s).await; return End::Finished; }
@@ -1132,6 +1149,7 @@ async fn turn(
                 // answers or a full event queue can block that very reply.
                 let mut events = std::mem::replace(s.events(), mpsc::channel(1).1);
                 let mut overflow = false;
+                let mut write_error = None;
                 // Only the handoff to the writer waits. Keep polling every ask so an abort
                 // drops its hub registration even while another reply is blocked.
                 let writer = &tokio::sync::Mutex::new(());
@@ -1154,15 +1172,22 @@ async fn turn(
                     let current = reply.take();
                     let send = async {
                         if let Some((id, decision, why, _guard)) = current {
-                            let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                            return s.respond_with(&id, decision, why.as_deref()).await;
                         }
+                        Ok(())
                     };
                     tokio::pin!(send);
                     loop {
                         tokio::select! {
                             biased;
                             _ = &mut *stop => break 'batch,
-                            _ = &mut send, if writing => break,
+                            result = &mut send, if writing => {
+                                if let Err(err) = result {
+                                    write_error = Some(err);
+                                    break 'batch;
+                                }
+                                break;
+                            }
                             Some(answer) = answers.next() => {
                                 let Ok(ready) = answer else { continue };
                                 waiting.remove(&ready.0);
@@ -1207,8 +1232,15 @@ async fn turn(
                 }
                 drop(answers);
                 *s.events() = events;
-                if stop_requested(stop) {
-                    *outcome = Outcome::Stopped;
+                let stopped = stop_requested(stop);
+                if stopped || write_error.is_some() {
+                    if let Some(err) = write_error.filter(|_| !stopped) {
+                        let message = format!("Could not send the approval response to {}: {err}. Start a new turn to retry.", agent_label(agent));
+                        *outcome = Outcome::Failed(message.clone());
+                        let _ = out.send(AgentEvent::Error { message }).await;
+                    } else {
+                        *outcome = Outcome::Stopped;
+                    }
                     let _ = tokio::time::timeout(INTERRUPT_GRACE, async {
                         for (id, _) in waiting {
                             let _ = s.respond(&id, Decision::Deny).await;
@@ -1584,7 +1616,7 @@ mod continuation_stop_tests {
                     .send((id.into(), decision, why.map(str::to_owned), release))
                     .await
                     .unwrap();
-                blocked.await.unwrap();
+                blocked.await.map_err(|_| crate::Error::Closed)?;
             }
             Ok(())
         }
@@ -1718,6 +1750,50 @@ mod continuation_stop_tests {
         async fn candidates(&self, _current: &str) -> Vec<Candidate> {
             vec![]
         }
+    }
+
+    #[tokio::test]
+    async fn failed_approval_write_ends_the_turn_and_withdraws_other_questions() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        hub.set_run_mode("run", Mode::Ask);
+        let (tx, events) = mpsc::channel(4);
+        let (writes, mut replies) = mpsc::channel(4);
+        let session = Box::new(BlockingContinuation {
+            writes: Some(writes),
+            events,
+            continuation_started: Default::default(),
+            prompts: AtomicUsize::new(0),
+            interrupted: Default::default(),
+        });
+        let (out, mut rows) = mpsc::channel(16);
+        let (_stop, mut stop) = oneshot::channel();
+        let run = drive_outcome(&*hub, session, "agent", "initial", None, &out, &mut stop);
+        tokio::pin!(run);
+        for id in ["a", "b"] {
+            tx.try_send(AgentEvent::Approval {
+                id: id.into(),
+                label: "Which folder?".into(),
+                tool: "AskUserQuestion".into(),
+                input: serde_json::json!({"questions":[{"question":"Which folder?"}]}),
+            })
+            .unwrap();
+        }
+        assert!(futures::poll!(&mut run).is_pending());
+        let first = asks.try_recv().unwrap();
+        let other = asks.try_recv().unwrap();
+        assert!(hub.respond(&first.id, Decision::Allow));
+        assert!(futures::poll!(&mut run).is_pending());
+        drop(replies.try_recv().unwrap().3);
+        assert!(matches!(
+            futures::poll!(&mut run),
+            std::task::Poll::Ready((_, Outcome::Failed(_)))
+        ));
+        assert!(!hub.respond(&other.id, Decision::Allow));
+        assert!(hub.pending_ids().is_empty());
+        assert!(
+            matches!(rows.try_recv(), Ok(AgentEvent::Error { message }) if message.contains("approval"))
+        );
+        assert!(matches!(rows.try_recv(), Ok(AgentEvent::Exit { .. })));
     }
 
     #[tokio::test]
@@ -2210,6 +2286,70 @@ mod keep_tests {
         let (tx, rx) = oneshot::channel();
         std::mem::forget(tx);
         rx
+    }
+
+    #[tokio::test]
+    async fn stalled_output_keeps_every_delta_in_order() {
+        let chunks: Vec<_> = (0..5000).map(|i| format!("{i}\n")).collect();
+        let events: Vec<_> = chunks.iter().map(|s| text(s)).chain([done()]).collect();
+        let (s, _) = scripted_with_capacity(vec![events], chunks.len() + 1);
+        let (said, outcome, _, events) = keep_turn(&plain(), s, "go", None, no_stop()).await;
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(said, chunks.concat());
+        let delivered: String = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Text { delta, .. } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(delivered.len(), said.len());
+        assert_eq!(delivered, said);
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("stream.db");
+        let store = sequence_core::Store::open(&db).unwrap();
+        let thread = store.create_thread("stream", "claude", None).unwrap();
+        for event in &events {
+            store.record_event(thread, "claude", "d0", event).unwrap();
+        }
+        drop(store);
+        let reopened = sequence_core::Store::open(&db).unwrap();
+        let stored: String = reopened
+            .messages(thread, 0, 5002)
+            .unwrap()
+            .iter()
+            .filter_map(|row| match AgentEvent::parse_line(&row.body) {
+                AgentEvent::Text { delta, .. } => Some(delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stored, said);
+        assert!(matches!(
+            events.as_slice(),
+            [.., AgentEvent::Done { .. }, AgentEvent::Exit { .. }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn stalled_output_reports_non_coalescible_overflow() {
+        let mut events = vec![
+            AgentEvent::Thinking {
+                text: "thinking".into()
+            };
+            5000
+        ];
+        events.push(done());
+        let (s, _) = scripted_with_capacity(vec![events], 5001);
+        let (_, outcome, kept, events) = keep_turn(&plain(), s, "go", None, no_stop()).await;
+        assert!(matches!(outcome, Outcome::Failed(_)));
+        assert!(kept.is_none());
+        assert!(events.iter().any(
+            |ev| matches!(ev, AgentEvent::Error { message } if message.contains("incomplete"))
+        ));
+        assert!(!events
+            .iter()
+            .any(|ev| matches!(ev, AgentEvent::Done { .. })));
     }
 
     #[tokio::test]
