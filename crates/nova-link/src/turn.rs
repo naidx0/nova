@@ -68,14 +68,6 @@ impl Turn {
             .collect()
     }
 
-    /// The first line of its last answer.
-    pub fn answer(&self) -> Option<String> {
-        self.items.iter().rev().find_map(|i| match i {
-            Item::Text { raw, .. } if !raw.trim().is_empty() => Some(title(raw)),
-            _ => None,
-        })
-    }
-
     pub fn text(&mut self, delta: &str, phase: Option<&str>) {
         self.held += delta.len();
         let phase = phase.filter(|p| *p != "end").map(str::to_owned);
@@ -324,7 +316,7 @@ impl Snapshot {
                 ),
             agents: about["subagents"]
                 .as_array()
-                .map(agents)
+                .map(|rows| agents(rows))
                 .unwrap_or_default(),
             memory: memory(&about["context_used"], &about["context_max"]),
             pick: pick(&about["seat"], "agent"),
@@ -417,6 +409,14 @@ pub fn plan(event: &Value) -> Vec<Phase> {
     }]
 }
 
+/// Steps done and steps in all.
+pub fn steps(plan: &[Phase]) -> Option<(u32, u32)> {
+    let steps = || plan.iter().flat_map(|p| &p.steps);
+    let done = steps().filter(|(_, s)| *s == Step::Done).count();
+    let all = steps().count();
+    (all > 0).then_some((done as u32, all as u32))
+}
+
 pub fn memory(used: &Value, most: &Value) -> Option<f32> {
     let most = count(most);
     (most > 0).then(|| (count(used) as f32 / most as f32).min(1.0))
@@ -431,7 +431,7 @@ pub fn pick(seat: &Value, provider: &str) -> Option<Pick> {
     })
 }
 
-fn agents(rows: &Vec<Value>) -> Vec<Agent> {
+fn agents(rows: &[Value]) -> Vec<Agent> {
     let read = |a: &Value| Agent {
         id: a["id"].as_str().unwrap_or_default().into(),
         name: a["title"].as_str().unwrap_or_default().into(),

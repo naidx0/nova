@@ -3,7 +3,7 @@
 //! The engine announces words up to a tenth of a second before it stores them, and its replies and events may cross. So
 //! neither a stored copy nor the stream alone is the whole chat. Each copy is placed by counting: `pos` is where the
 //! stream stands in the turn's words and `Turn::held` is how many of them the copy has. Words are added only past that.
-use crate::turn::{memory, plan, shows, Snapshot, Turn};
+use crate::turn::{memory, plan, shows, steps, Snapshot, Turn};
 use nova_model::{Agent, Block, Event, Id, Phase, Pick};
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -39,7 +39,6 @@ pub struct Chat {
     base: usize,
     /// The turns before it in a copy the window has not seen yet.
     fresh: Option<Vec<Block>>,
-    /// The window has been sent this chat.
     told: bool,
     queued: Vec<String>,
     plan: Said<Option<Vec<Phase>>>,
@@ -104,17 +103,22 @@ impl Chat {
         }
     }
 
-    pub fn has_agents(&self) -> bool {
-        !self.agents.now.is_empty()
+    pub fn has_agent(&self, id: &str) -> bool {
+        self.agents.now.iter().any(|a| a.id == id)
+    }
+
+    /// What its next message runs on.
+    pub fn pick(&self) -> Option<Pick> {
+        self.pick.now.clone()
     }
 
     pub fn steps(&self) -> Option<(u32, u32)> {
-        let steps = || self.plan.now.iter().flatten().flat_map(|p| &p.steps);
-        let done = steps()
-            .filter(|(_, s)| *s == nova_model::Step::Done)
-            .count();
-        let all = steps().count();
-        (all > 0).then_some((done as u32, all as u32))
+        steps(self.plan.now.as_deref()?)
+    }
+
+    /// The window has been sent this chat.
+    pub fn is_told(&self) -> bool {
+        self.told
     }
 
     /// Whether rows written now belong to a turn whose events are already arriving.
