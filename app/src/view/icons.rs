@@ -2,6 +2,8 @@
 
 use stencil_ui::{Document, NodeId, RetainedComponent, SvgElement, Tag};
 
+use crate::news::Kind;
+
 macro_rules! icons {
     ($($name:ident $width:literal $path:literal)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +36,11 @@ icons! {
     Browser 1.35 "M13.6 8a5.6 5.6 0 1 1-11.2 0a5.6 5.6 0 1 1 11.2 0zM2.4 8h11.2M8 2.4c2 1.7 2 9.5 0 11.2M8 2.4c-2 1.7-2 9.5 0 11.2"
     Files 1.35 "M2.5 4.5c0-.6.4-1 1-1h3l1.3 1.5h4.7c.6 0 1 .4 1 1v5.5c0 .6-.4 1-1 1h-9c-.6 0-1-.4-1-1z"
     Plan 1.35 "M7 4.2h6.5M7 8h6.5M7 11.8h6.5M2.6 4.2l.9.9 1.6-1.8M2.6 8l.9.9 1.6-1.8"
+    Think 1.35 "M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.3 4.3L6 6M10 10l1.7 1.7M11.7 4.3L10 6M6 10l-1.7 1.7"
+    Read 1.35 "M2.2 8S4.3 4 8 4s5.8 4 5.8 4-2.1 4-5.8 4-5.8-4-5.8-4zM9.7 8a1.7 1.7 0 1 1-3.4 0a1.7 1.7 0 1 1 3.4 0z"
+    Edit 1.35 "M3 13l.6-2.7 7-7 2.1 2.1-7 7z"
+    Run 1.35 "M5 3.5L12 8l-7 4.5z"
+    Ask 1.4 "M8 2.5L14 13.2H2zM8 6.8v2.7M8 11.3v.1"
     Minimize 1.2 "M4 8h8"
     Maximize 1.2 "M4.5 4.5h7v7h-7z"
 }
@@ -62,6 +69,17 @@ impl RetainedComponent for Icon {
         if state.1 != icon {
             state.1 = icon;
             icon.draw(doc, state.0);
+        }
+    }
+}
+
+impl From<Kind> for Icon {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Think => Self::Think,
+            Kind::Read => Self::Read,
+            Kind::Edit => Self::Edit,
+            Kind::Run => Self::Run,
         }
     }
 }

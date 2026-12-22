@@ -6,7 +6,10 @@ use std::rc::Rc;
 use stencil_ui::{Document, Event, EventKind, Key, NodeId, ui};
 
 use super::Shared;
-use crate::state::{Float, Input, Menu, State};
+use crate::{
+    rows::tokens,
+    state::{Float, Held, Input, Land, Menu, State},
+};
 
 pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     let state = &*shared.state.borrow();
@@ -21,16 +24,20 @@ pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
                     <button class="ic" title="Close" aria-label="Close" on:click={Input::Dismiss}><i:x/></button></div>
             }
             match &state.float {
-                Some(Float::Menu { menu, at, .. }) => <div>
+                Some(Float::Menu { menu, at, pane }) => <div>
                     <div class="veil" on:click={Input::Escape}></div>
                     <div ref={&mut pop} id="float" class="pop" class:mp={*menu == Menu::Model} role="menu" tabindex="-1"
                         aria-activedescendant={format!("choice-{at}")}>
-                        {|doc: &mut Document, to| menu_rows(doc, to, state, *at)}
+                        if *menu == Menu::Memory {
+                            {|doc: &mut Document, to| memory(doc, to, state, *pane)}
+                        } else {
+                            {|doc: &mut Document, to| menu_rows(doc, to, state, *at)}
+                        }
                         if *menu == Menu::Model { {|doc: &mut Document, to| chart(doc, to, state)} }
                     </div>
                 </div>,
                 Some(Float::Find { at, .. }) => <div>
-                    <div class="veil dim" on:click={Input::Escape}></div>
+                    <div class="veil" on:click={Input::Escape}></div>
                     <div id="float" class="pop srch" role="dialog" aria-label="Search">
                         <input ref={&mut field} placeholder="Search" aria-label="Search" role="combobox"
                             aria-expanded="true" aria-activedescendant={format!("hit-{at}")}
@@ -111,6 +118,33 @@ fn chart(doc: &mut Document, to: NodeId, state: &State) -> NodeId {
     )
 }
 
+/// What fills the model's memory, largest first.
+fn memory(doc: &mut Document, to: NodeId, state: &State, pane: u64) -> NodeId {
+    const GREYS: [&str; 4] = ["#e6e6e6", "#a0a0a0", "#6e6e6e", "#474747"];
+    let session = state.menu_session();
+    let full = session.and_then(|id| state.talk(&id)?.memory.clone()).unwrap_or_default();
+    let used = full.limit.map(|limit| tokens((limit as f32 * full.used) as u64));
+    ui!(retain doc, to =>
+        <div class="mem">
+            if full.parts.is_empty() {
+                <div class="mr">"In use"<small>{used.unwrap_or_else(|| format!("{:.0}%", full.used * 100.0))}</small></div>
+            } else {
+                <div>
+                    <div class="sg">
+                        for (i, part) in full.parts.iter().enumerate(), key = i {
+                            <i style:flex-grow={part.1 as f32} style:background-color={GREYS[i.min(3)]}></i>
+                        }
+                    </div>
+                    for (i, (name, count)) in full.parts.iter().enumerate(), key = i {
+                        <div class="mr"><i style:background-color={GREYS[i.min(3)]}></i>{name}<small>{tokens(*count)}</small></div>
+                    }
+                </div>
+            }
+            <button class="b" on:click={Input::Tidy(pane)}>"Free up room"</button>
+        </div>
+    )
+}
+
 /// Beside the button that opened it, on the side with more room.
 fn place(doc: &mut Document, pop: NodeId, button: &str) {
     let Some(button) = doc.get_element_by_id(button) else { return };
@@ -150,6 +184,7 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
 fn pressed(state: &State, ev: &Event) -> Option<Input> {
     let key = ev.key?.lowercase();
     if ev.mods.primary && !ev.mods.alt {
+        let cur = state.desk().cur;
         return match key {
             Key::Tab => Some(Input::Switch(if ev.mods.shift { -1 } else { 1 })),
             Key::Char('k') => Some(Input::Find(None)),
@@ -157,6 +192,12 @@ fn pressed(state: &State, ev: &Event) -> Option<Input> {
             Key::Char('w') => Some(Input::Shut(state.desk().cur)),
             Key::Char('\\') => Some(Input::Beside),
             Key::Char('b') => Some(Input::Slim),
+            // What a hand does with a tab or a pane.
+            Key::PageUp if ev.mods.shift && cur > 0 => Some(Input::Swap { from: cur, to: cur - 1 }),
+            Key::PageDown if ev.mods.shift => Some(Input::Swap { from: cur, to: cur + 1 }),
+            Key::Right | Key::Left if ev.mods.shift && state.panes().len() > 1 => {
+                Some(Input::Drop { held: Held::Pane(state.panes()[0].key), land: Land::Swap(1) })
+            }
             _ => None,
         };
     }

@@ -8,7 +8,7 @@ use nova_model::{Block, Event, Id};
 use crate::state::State;
 
 /// A word takes this long to sharpen.
-pub const SHARPEN: f64 = 280.0;
+pub const SHARPEN: f64 = 160.0;
 /// Time between two words, when the engine is no faster than that.
 const PACE: f64 = 26.0;
 /// However much is waiting, it has all come out within about this long.

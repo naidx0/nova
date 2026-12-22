@@ -516,3 +516,200 @@ fn a_gap_drags_only_so_far() {
     s.on(Input::Split { x: None, y: Some(0.1) });
     assert_eq!(s.split, (0.75, 0.25));
 }
+
+fn call(target: &str, took_ms: Option<u64>) -> Call {
+    Call { kind: Kind::Read, doing: "Reading".into(), target: target.into(), took_ms, ..Call::default() }
+}
+
+fn working(s: &mut State, title: &str) {
+    let work = Block::Work { title: title.into(), text: String::new(), calls: vec![], done: false };
+    s.apply(Event::Chat { session: "cart".into(), at: 0, blocks: vec![you("Fix it"), work] });
+}
+
+#[test]
+fn the_line_above_the_box_names_the_call_being_made() {
+    let mut s = state();
+    working(&mut s, "Thinking");
+    assert_eq!(s.doing("cart"), "Thinking");
+    let calls = |list| News::Calls { session: "cart".into(), at: 1, list };
+    s.apply(calls(vec![call("a.rs", Some(4)), call("b.rs", None)]));
+    assert_eq!(s.doing("cart"), "Reading b.rs");
+    s.apply(calls(vec![call("a.rs", Some(4)), call("b.rs", Some(9))]));
+    assert_eq!(s.doing("cart"), "Thinking");
+    let changes = Some(Changes { files: 1, added: 2, removed: 0 });
+    s.apply(Event::Session(Session { changes, ..session("cart", "shop", Status::Done) }));
+    assert_eq!(s.doing("cart"), "Done, 1 file changed");
+}
+
+#[test]
+fn the_trace_holds_this_turn_and_calls_go_with_their_block() {
+    let mut s = state();
+    working(&mut s, "Thinking");
+    s.apply(News::Calls { session: "cart".into(), at: 1, list: vec![call("a.rs", Some(4))] });
+    assert_eq!(s.trace("cart").len(), 1);
+    s.apply(Event::Chat { session: "cart".into(), at: 2, blocks: vec![ended(), you("And now?")] });
+    assert_eq!(s.trace("cart").len(), 0);
+    s.apply(Event::Chat { session: "cart".into(), at: 1, blocks: vec![you("Again")] });
+    assert!(s.talk("cart").unwrap().calls.is_empty());
+}
+
+#[test]
+fn pace_draws_only_the_graph_until_the_kind_of_work_changes() {
+    let mut s = state();
+    let pace = |kind, rate| News::Pace { session: "cart".into(), kind, rate };
+    s.apply(pace(Kind::Read, 0.4));
+    s.dirty = Dirty::default();
+    s.apply(pace(Kind::Read, 7.0));
+    assert_eq!(s.dirty, Dirty { pace: true, ..Dirty::default() });
+    assert_eq!(s.talk("cart").unwrap().pace[1].1, 1.0);
+    s.apply(pace(Kind::Run, 0.4));
+    assert!(s.dirty.left && s.dirty.top);
+    assert_eq!(s.kind("cart"), Kind::Run);
+}
+
+#[test]
+fn a_long_turn_keeps_a_bounded_pace_and_a_new_one_starts_flat() {
+    let mut s = state();
+    for _ in 0..5000 {
+        s.apply(News::Pace { session: "cart".into(), kind: Kind::Read, rate: 0.5 });
+    }
+    assert!((MOST_PACE / 2..=MOST_PACE).contains(&s.talk("cart").unwrap().pace.len()));
+    s.apply(News::Turn { session: "cart".into(), began_ms: 1000 });
+    assert!(s.talk("cart").unwrap().pace.is_empty());
+}
+
+#[test]
+fn a_turn_counts_up_and_then_says_how_long_it_took() {
+    let mut s = state();
+    assert_eq!(s.turn_time("cart", 9000), None);
+    s.apply(News::Turn { session: "cart".into(), began_ms: 1000 });
+    assert_eq!(s.turn_time("cart", 9000), Some(8));
+    s.apply(Event::Chat { session: "page".into(), at: 0, blocks: vec![you("Hi"), ended()] });
+    assert_eq!(s.turn_time("page", 9_000_000), Some(1));
+}
+
+#[test]
+fn holding_stop_stops_the_agents_that_still_work() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    let agent = |id: &str, status| Agent { id: id.into(), status, ..Agent::default() };
+    let list = vec![agent("one", Status::Working), agent("two", Status::Done)];
+    s.apply(Event::Agents { session: "cart".into(), list });
+    let stop = |id: &str| Act::Stop { session: id.into() };
+    let acts = s.on(Input::StopAll(key(&s, 0)));
+    assert_eq!(acts, [stop("cart"), stop("one")]);
+    s.apply(Event::Session(session("cart", "shop", Status::Stopped)));
+    assert_eq!(s.doing("cart"), "Stopped, with 1 agent");
+    assert_eq!(s.on(Input::StopAll(key(&s, 0))), []);
+}
+
+#[test]
+fn effort_moves_inside_what_the_model_knows() {
+    let mut s = state();
+    s.models[0].efforts = ["low", "medium", "high"].map(String::from).into();
+    s.on(Input::Go("cart".into()));
+    let pane = key(&s, 0);
+    assert_eq!(s.efforts(Some("cart")).1, 1);
+    let acts = s.on(Input::Effort { pane, to: 2 });
+    assert!(
+        matches!(&acts[..], [Act::Choose { session: Some(id), pick }] if id == "cart" && pick.effort.as_deref() == Some("high"))
+    );
+    assert_eq!((s.efforts(Some("cart")).1, s.naming), (2, Some(pane)));
+    assert_eq!(s.on(Input::Effort { pane, to: 3 }), []);
+    assert_eq!(s.on(Input::Effort { pane, to: 2 }), []);
+    s.on(Input::Named);
+    assert_eq!(s.naming, None);
+}
+
+const STRIP: Area = Area { x: 200.0, y: 0.0, w: 500.0, h: 40.0 };
+
+fn areas(count: usize) -> Vec<Area> {
+    let side = |y, h| Area { x: 700.0, y, w: 500.0, h };
+    let main = Area { x: 200.0, y: 40.0, w: if count == 1 { 1000.0 } else { 500.0 }, h: 700.0 };
+    match count {
+        1 => vec![main],
+        2 => vec![main, side(40.0, 700.0)],
+        _ => vec![main, side(40.0, 350.0), side(390.0, 350.0)],
+    }
+}
+
+fn land(s: &State, held: &Held, x: f32, y: f32) -> Option<(Land, &'static str)> {
+    let place = s.landing(held, (x, y), STRIP, &areas(s.panes().len()))?;
+    Some((place.0, place.1.map_or("", |p| p.1)))
+}
+
+#[test]
+fn a_session_lands_beside_above_below_or_in_place_of_a_pane() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    let held = Held::Session("page".into());
+    assert_eq!(land(&s, &held, 300.0, 10.0), Some((Land::Strip, "")));
+    assert_eq!(land(&s, &held, 300.0, 300.0), Some((Land::In(0), "Beside")));
+    assert_eq!(land(&s, &held, 1100.0, 300.0), Some((Land::In(1), "Beside")));
+    assert_eq!(land(&s, &held, 100.0, 300.0), None);
+    s.on(Input::Drop { held: held.clone(), land: Land::In(1) });
+    assert_eq!(shows(&s), [&Show::Session("cart".into()), &Show::Session("page".into())]);
+    let photos = Held::Session("photos".into());
+    assert_eq!(land(&s, &photos, 900.0, 60.0), Some((Land::In(1), "Above")));
+    assert_eq!(land(&s, &photos, 900.0, 700.0), Some((Land::In(2), "Below")));
+    s.on(Input::Drop { held: photos, land: Land::In(2) });
+    let menu = Held::Session("old".into());
+    assert_eq!(land(&s, &menu, 900.0, 60.0), Some((Land::Over(1), "Replace")));
+    s.on(Input::Drop { held: menu, land: Land::Over(1) });
+    assert_eq!(shows(&s)[1], &Show::Session("old".into()));
+    assert_eq!(s.panes().len(), 3);
+}
+
+#[test]
+fn a_session_that_is_here_only_moves_and_on_the_strip_it_gets_a_tab() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Drop { held: Held::Session("page".into()), land: Land::In(1) });
+    s.on(Input::Drop { held: Held::Session("page".into()), land: Land::In(0) });
+    assert_eq!(shows(&s), [&Show::Session("page".into()), &Show::Session("cart".into())]);
+    s.on(Input::Drop { held: Held::Session("photos".into()), land: Land::Strip });
+    assert_eq!((s.desk().tabs.len(), s.desk().cur), (2, 1));
+    s.on(Input::Drop { held: Held::Session("cart".into()), land: Land::Strip });
+    assert_eq!((s.desk().tabs.len(), s.desk().cur), (2, 0));
+}
+
+#[test]
+fn a_tab_swaps_with_others_and_joins_the_one_shown() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::OpenTab("page".into()));
+    s.on(Input::OpenTab("photos".into()));
+    s.on(Input::Swap { from: 2, to: 0 });
+    assert_eq!((s.desk().cur, shows(&s)), (0, vec![&Show::Session("photos".into())]));
+    let own = Held::Tab(key(&s, 0));
+    assert_eq!(land(&s, &own, 300.0, 300.0), None);
+    let cart = Held::Tab(s.desk().tabs[1][0].key);
+    s.on(Input::Drop { held: cart, land: Land::In(1) });
+    assert_eq!(s.desk().tabs.len(), 2);
+    assert_eq!(shows(&s), [&Show::Session("photos".into()), &Show::Session("cart".into())]);
+}
+
+#[test]
+fn a_pane_swaps_only_with_another_pane() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Side(Tool::Changes));
+    let held = Held::Pane(key(&s, 1));
+    assert_eq!(land(&s, &held, 900.0, 300.0), None);
+    assert_eq!(land(&s, &held, 300.0, 10.0), None);
+    assert_eq!(land(&s, &held, 300.0, 300.0), Some((Land::Swap(0), "Swap")));
+    s.on(Input::Drop { held, land: Land::Swap(0) });
+    assert!(matches!(shows(&s)[0], Show::Tool { tool: Tool::Changes, .. }));
+}
+
+#[test]
+fn a_small_window_gives_a_dropped_session_the_room_of_the_left_side() {
+    let mut s = state();
+    s.on(Input::Width(700.0));
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Drop { held: Held::Session("page".into()), land: Land::In(1) });
+    assert!(s.slim);
+    assert_eq!(land(&s, &Held::Session("photos".into()), 900.0, 60.0), Some((Land::Over(1), "Replace")));
+    s.on(Input::Close(key(&s, 1)));
+    assert!(!s.slim);
+}

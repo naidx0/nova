@@ -3,6 +3,7 @@
 #![cfg_attr(not(feature = "harness"), windows_subsystem = "windows")]
 
 mod demo;
+mod news;
 mod reveal;
 mod rows;
 mod shaders;
@@ -15,7 +16,8 @@ use std::{
 };
 
 use demo::Demo;
-use nova_model::{Act, Event};
+use news::News;
+use nova_model::Act;
 use state::{Input, State};
 use stencil_ui::{Document, color::Rgba};
 use stencil_window::{
@@ -26,7 +28,7 @@ use view::{Do, SETTLE, View};
 
 /// The two ends the window holds: news from the engine, and what the person wants from it.
 struct Link {
-    events: Receiver<Event>,
+    events: Receiver<News>,
     acts: Sender<Act>,
 }
 
@@ -35,12 +37,19 @@ struct App {
     view: View,
     link: Option<Link>,
     /// The sample story and the other two ends of its link.
-    demo: Option<(Demo, Sender<Event>, Receiver<Act>)>,
+    demo: Option<(Demo, Sender<News>, Receiver<Act>)>,
     /// How many turns and messages were moving when the last rest was set.
     moving: usize,
     /// The file dialog that is open and the pane it answers.
     dialog: Option<(DialogId, u64)>,
+    /// No graph is drawn again before this.
+    next_pace: f64,
 }
+
+/// A new effort is named this long beside its bars.
+const NAMED: f64 = 900.0;
+/// The live graph changes at most five times a second.
+const PACE: f64 = 200.0;
 
 fn options() -> WindowOptions {
     WindowOptions {
@@ -78,7 +87,7 @@ fn boot(args: &[String], _mode: Mode) -> Result<App, String> {
     }
     let epoch_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
     let view = View::new(&mut ui, State::default(), epoch_ms);
-    let mut app = App { ui, view, link: None, demo: None, moving: 0, dialog: None };
+    let mut app = App { ui, view, link: None, demo: None, moving: 0, dialog: None, next_pace: 0.0 };
     // `--long` is one quiet chat of 2,000 blocks, for measuring.
     if has("--demo") || has("--long") {
         let long = has("--long").then_some(2000);
@@ -106,7 +115,9 @@ impl App {
         for event in link.events.try_iter() {
             any = true;
             let mut state = self.view.shared.state.borrow_mut();
-            self.view.shared.reveals.borrow_mut().hear(&state, &event);
+            if let News::Event(event) = &event {
+                self.view.shared.reveals.borrow_mut().hear(&state, event);
+            }
             for act in state.apply(event) {
                 _ = link.acts.send(act);
             }
@@ -126,6 +137,10 @@ impl App {
                     _ = link.acts.send(act);
                 }
             }
+        }
+        if inputs.iter().any(|i| matches!(i, Input::Effort { .. })) {
+            let to = self.view.shared.clone();
+            self.ui.debounce(self.view.root(), NAMED, move |_| to.inbox.borrow_mut().push(Input::Named));
         }
         !inputs.is_empty()
     }
@@ -177,7 +192,19 @@ impl Doc for App {
             state.dirty.panes |= words;
             words
         };
+        // The clock above a chat box counts seconds, while there is one to see.
+        if let Some(next) = self.view.next_second(now) {
+            self.ui.wake_at(next);
+        }
         self.view.draw(&mut self.ui);
+        if shared.state.borrow().dirty.pace {
+            if now >= self.next_pace {
+                self.view.draw_pace(&mut self.ui);
+                self.next_pace = now + PACE;
+            } else {
+                self.ui.wake_at(self.next_pace);
+            }
+        }
         let moving = shared.state.borrow().moving.len();
         if moving > self.moving {
             let to = shared.clone();

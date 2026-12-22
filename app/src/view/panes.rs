@@ -6,7 +6,7 @@ use nova_model::{Id, Link, Tool};
 use stencil_ui::{Document, Event, ItemSelection, Key, NodeId, ui};
 
 use super::{
-    Shared, chat, composer,
+    Shared, chat, composer, deck,
     icons::{Icon, STAR},
 };
 use crate::state::{Input, Pane, Show, State, Talk, tool_name};
@@ -67,7 +67,7 @@ fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: boo
     if main && let Show::Session(id) = &pane.show {
         let project = state.project_of(id);
         return ui!(retain doc, parent =>
-            <header class="bar m">
+            <header class="bar m" data-drag={format!("p:{}", pane.key)}>
                 <span>{project.map(|p| &p.name)}</span><small>{project.and_then(|p| p.branch.as_deref())}</small>
                 <div class="gap"></div><small>{changes(id)}</small>
             </header>
@@ -83,7 +83,7 @@ fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: boo
         _ => None,
     };
     ui!(retain doc, parent =>
-        <header class="bar">
+        <header class="bar" data-drag={format!("p:{}", pane.key)}>
             <span>{state.name(&pane.show)}</span><small>{note}</small><div class="gap"></div>
             if !main {
                 <button class="ic" title="Make it a tab" aria-label="Make it a tab"
@@ -96,19 +96,18 @@ fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: boo
 }
 
 fn inside_of(doc: &mut Document, parent: NodeId, state: &State, shared: &Rc<Shared>, pane: &Pane) -> NodeId {
-    let now_ms = shared.epoch_ms + doc.now as i64;
     match &pane.show {
         Show::New { .. } => ui!(retain doc, parent =>
             <div class="fill">
                 {|doc: &mut Document, at| page(doc, at, state, pane.key)}
-                {|doc: &mut Document, at| composer::draw(doc, at, state, pane, now_ms)}
+                {|doc: &mut Document, at| composer::draw(doc, at, shared, state, pane)}
             </div>
         ),
         Show::Starting { text } => chat::starting(doc, parent, text),
         Show::Session(id) => ui!(retain doc, parent =>
             <div class="fill">
                 {|doc: &mut Document, at| chat::draw(doc, at, shared, id)}
-                {|doc: &mut Document, at| composer::draw(doc, at, state, pane, now_ms)}
+                {|doc: &mut Document, at| composer::draw(doc, at, shared, state, pane)}
             </div>
         ),
         Show::Agent { id, .. } => ui!(retain doc, parent =>
@@ -125,7 +124,7 @@ fn inside_of(doc: &mut Document, parent: NodeId, state: &State, shared: &Rc<Shar
                 (Tool::Plan, Some(_)) if talk.plan.is_empty() => note(doc, parent, "No plan yet."),
                 (Tool::Plan, Some(id)) => ui!(retain doc, parent =>
                     <div class="body sc" tabindex="0">
-                        {|doc: &mut Document, at| composer::steps(doc, at, &talk.plan, state.is_working(id))}
+                        {|doc: &mut Document, at| deck::steps(doc, at, &talk.plan, state.is_working(id))}
                     </div>
                 ),
             }
@@ -162,9 +161,9 @@ fn changes(doc: &mut Document, parent: NodeId, talk: &Talk) -> NodeId {
     ui!(retain doc, parent =>
         <div class="body sc" tabindex="0">
             <VirtualList class="diffs" rows={stamps} selection={ItemSelection::Mount}
-                estimate={move |index: usize, _: &u64| if heads[index].1.is_some() { 20.0 } else { 32.0 }}>
+                estimate={move |index: usize, _: &u64| if heads[index].1.is_some() { 20.0 } else { 34.0 }}>
                 |index, _key| match rows[index] {
-                    (f, None) => <div class="f"><span>{&diffs[f].path}</span>
+                    (f, None) => <div class="f" class:nx={f > 0}><span>{&diffs[f].path}</span>
                         <span>{chat::counts(diffs[f].added, diffs[f].removed)}</span></div>,
                     (f, Some(l)) => <div>{|doc: &mut Document, at| chat::line(doc, at, &diffs[f].lines[l])}</div>,
                 }
@@ -280,12 +279,7 @@ fn page(doc: &mut Document, parent: NodeId, state: &State, pane: u64) -> NodeId 
     };
     ui!(retain doc, parent =>
         <div class="body sc"><div class="nw">
-            <svg class="lg" viewBox="0 0 100 100" aria-hidden="true">
-                <defs><pattern id="dots" width="5.5" height="5.5" patternUnits="userSpaceOnUse">
-                    <circle cx="2.75" cy="2.75" r="2.15" fill="currentColor"/>
-                </pattern></defs>
-                <path d={STAR} fill="url(#dots)"/>
-            </svg>
+            <svg class="lg" viewBox="0 0 100 100" aria-hidden="true"><path d={STAR}/></svg>
             <div class="tl">
                 for (tool, icon) in tools, key = icon as usize {
                     <button on:click={Input::Here { pane, show: Show::Tool { tool, session: None } }}>

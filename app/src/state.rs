@@ -2,19 +2,25 @@
 //! person did, and both answer with what to ask the engine. Nothing here knows of a window.
 
 mod find;
+mod hands;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{HashMap, HashSet};
 
-pub use find::{Choice, Hit};
+pub use find::{Choice, Hit, engine_name, how_name};
+pub use hands::{Area, Held, Land, Place};
 use nova_model::{
     Act, Agent, Ask, Block, Changes, Computer, Event, FileDiff, How, Id, Link, Model, Phase, Pick, Project, Session,
     Space, Status, Step, Tool,
 };
 
+use crate::news::{Call, Kind, Memory, News, Usage};
+
 /// Below this a window has room for one thing beside the main one, and only with the left side away.
 const ROOM: f32 = 900.0;
+/// About four minutes at five values a second.
+const MOST_PACE: usize = 1200;
 
 /// What one pane shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,14 +78,23 @@ pub struct Talk {
     pub stamps: Vec<u64>,
     pub plan: Vec<Phase>,
     pub agents: Vec<Agent>,
-    pub memory: Option<f32>,
+    pub memory: Option<Memory>,
+    /// The calls of each `Work` block.
+    pub calls: HashMap<usize, Vec<Call>>,
+    /// How fast the last turn went, first to last.
+    pub pace: Vec<(Kind, f32)>,
+    pub usage: Option<Usage>,
+    pub began_ms: Option<i64>,
+    /// How many agents were stopped with it.
+    stopped: Option<usize>,
     pub diffs: Option<Vec<FileDiff>>,
     pub folders: HashMap<String, Vec<(String, bool)>>,
 }
 
-/// What is open from the top of a chat box.
+/// What is open above a chat box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drawer {
+    Trace,
     Plan,
     Agents,
 }
@@ -92,6 +107,7 @@ pub enum Menu {
     Computer,
     How,
     Model,
+    Memory,
 }
 
 /// What floats over the window. Only one thing does at a time.
@@ -191,6 +207,26 @@ pub enum Input {
         text: String,
     },
     Send(u64),
+    /// Stop a pane's session and every agent it sent out.
+    StopAll(u64),
+    /// How hard the model of a pane thinks, as a place in its own list.
+    Effort {
+        pane: u64,
+        to: usize,
+    },
+    /// The new effort was named for long enough.
+    Named,
+    /// Make room in the model's memory.
+    Tidy(u64),
+    /// Two tabs change places.
+    Swap {
+        from: usize,
+        to: usize,
+    },
+    Drop {
+        held: Held,
+        land: Land,
+    },
     /// Fold or unfold the block at an index: a thought, or the turn that ends there.
     Fold {
         session: Id,
@@ -216,11 +252,12 @@ pub struct Dirty {
     pub top: bool,
     pub panes: bool,
     pub float: bool,
+    /// Only the live graphs.
+    pub pace: bool,
 }
 
 impl Dirty {
-    pub const ALL: Self = Self { left: true, top: true, panes: true, float: true };
-    const PANES: Self = Self { left: false, top: false, panes: true, float: false };
+    pub const ALL: Self = Self { left: true, top: true, panes: true, float: true, pace: true };
 }
 
 pub struct State {
@@ -260,6 +297,8 @@ pub struct State {
     pub dirty: Dirty,
     /// Which way the last change of tab went, for its motion.
     pub went: isize,
+    /// The pane whose new effort is being named.
+    pub naming: Option<u64>,
 
     last: Option<Id>,
     watching: HashSet<Id>,
@@ -300,6 +339,7 @@ impl Default for State {
             attach: None,
             dirty: Dirty::ALL,
             went: 0,
+            naming: None,
             last: None,
             watching: HashSet::new(),
             asked: HashSet::new(),
@@ -451,13 +491,86 @@ impl State {
         Some((&now.or(steps.last())?.0, done, steps.len()))
     }
 
+    /// What kind of work a session is at.
+    pub fn kind(&self, session: &str) -> Kind {
+        self.talk(session).and_then(|t| t.pace.last()).map_or(Kind::Think, |p| p.0)
+    }
+
+    /// The call a block is making now.
+    pub fn calling(&self, session: &str, at: usize) -> Option<&Call> {
+        self.talk(session)?.calls.get(&at)?.last().filter(|c| c.took_ms.is_none())
+    }
+
+    /// Every call since the person last said something.
+    pub fn trace(&self, session: &str) -> Vec<&Call> {
+        let Some(talk) = self.talk(session) else { return Vec::new() };
+        let from = talk.blocks.iter().rposition(|b| matches!(b, Block::You { queued: false, .. })).unwrap_or(0);
+        (from..talk.blocks.len()).filter_map(|i| talk.calls.get(&i)).flatten().collect()
+    }
+
+    /// One line for what a session is doing, or how it ended.
+    pub fn doing(&self, session: &str) -> String {
+        let Some(s) = self.session(session) else { return String::new() };
+        let agents = self.talk(session).and_then(|t| t.stopped).unwrap_or(0);
+        match s.status {
+            Status::Working | Status::Queued | Status::Asks => {
+                let blocks = self.talk(session).map_or(&[][..], |t| &t.blocks);
+                let at = blocks.len().saturating_sub(1);
+                match blocks.last() {
+                    Some(Block::Work { title, done: false, .. }) => match self.calling(session, at) {
+                        Some(call) => format!("{} {}", call.doing, call.target),
+                        None => title.clone(),
+                    },
+                    Some(Block::Say { done: false, .. }) => "Writing the answer".into(),
+                    _ => s.now.clone(),
+                }
+            }
+            Status::Stopped if agents == 1 => "Stopped, with 1 agent".into(),
+            Status::Stopped if agents > 1 => format!("Stopped, with {agents} agents"),
+            Status::Stopped => "Stopped".into(),
+            Status::Failed => "Failed".into(),
+            Status::Done | Status::Idle => match self.changes(session) {
+                Some(Changes { files: 1, .. }) => "Done, 1 file changed".into(),
+                Some(c) => format!("Done, {} files changed", c.files),
+                None => "Done".into(),
+            },
+        }
+    }
+
+    /// How long the turn has run, or how long the last one took.
+    pub fn turn_time(&self, session: &str, now_ms: i64) -> Option<u64> {
+        let talk = self.talk(session)?;
+        if self.is_working(session) {
+            return Some((now_ms - talk.began_ms?).max(0) as u64 / 1000);
+        }
+        talk.blocks.iter().rev().find_map(|b| match b {
+            Block::Ended { took_ms, .. } => Some(took_ms / 1000),
+            _ => None,
+        })
+    }
+
+    /// The efforts a pane's model knows and the one it is set to.
+    pub fn efforts(&self, session: Option<&str>) -> (&[String], usize) {
+        let Some(pick) = self.pick_for(session) else { return (&[], 0) };
+        let model = self.models.iter().find(|m| m.provider == pick.provider && m.id == pick.model);
+        let list = model.map_or(&[][..], |m| &m.efforts);
+        (list, pick.effort.as_ref().and_then(|e| list.iter().position(|l| l == e)).unwrap_or(list.len() / 2))
+    }
+
     pub fn changes(&self, session: &str) -> Option<Changes> {
         self.session(session)?.changes.filter(|c| c.files > 0)
     }
 
     // News from the engine.
 
-    pub fn apply(&mut self, event: Event) -> Vec<Act> {
+    pub fn apply(&mut self, news: impl Into<News>) -> Vec<Act> {
+        let event = match news.into() {
+            News::Event(event) => event,
+            news => {
+                self.note(news);
+                return Vec::new();
+            }
+        };
         self.dirty = match &event {
             Event::Text { .. } | Event::Memory { .. } | Event::Term { .. } | Event::TermEnded { .. } => {
                 Dirty { panes: true, ..self.dirty }
@@ -511,7 +624,9 @@ impl State {
             }
             Event::Plan { session, phases } => self.talks.entry(session).or_default().plan = phases,
             Event::Agents { session, list } => self.talks.entry(session).or_default().agents = list,
-            Event::Memory { session, used } => self.talks.entry(session).or_default().memory = Some(used),
+            Event::Memory { session, used } => {
+                self.talks.entry(session).or_default().memory.get_or_insert_default().used = used;
+            }
             Event::Diffs { session, files } => self.talks.entry(session).or_default().diffs = Some(files),
             Event::Files { session, folder, entries } => {
                 self.talks.entry(session).or_default().folders.insert(folder, entries);
@@ -524,6 +639,54 @@ impl State {
         }
         self.watch(&mut acts);
         acts
+    }
+
+    /// News the shared model has no word for yet.
+    fn note(&mut self, news: News) {
+        self.stamp += 1;
+        let was = |talk: &Talk| talk.pace.last().map(|p| p.0);
+        match news {
+            News::Event(_) => {}
+            News::Pace { session, kind, rate } => {
+                self.dirty.pace = true;
+                let talk = self.talks.entry(session).or_default();
+                // Another kind of work changes the marks too.
+                if was(talk) != Some(kind) {
+                    self.dirty = Dirty::ALL;
+                }
+                talk.pace.push((kind, rate.clamp(0.0, 1.0)));
+                // A long turn keeps its shape at half the detail.
+                if talk.pace.len() > MOST_PACE {
+                    let mut keep = false;
+                    talk.pace.retain(|_| {
+                        keep = !keep;
+                        keep
+                    });
+                }
+            }
+            News::Calls { session, at, list } => {
+                self.dirty.panes = true;
+                let talk = self.talks.entry(session).or_default();
+                if let Some(stamp) = talk.stamps.get_mut(at) {
+                    *stamp = self.stamp;
+                }
+                talk.calls.insert(at, list);
+            }
+            News::Usage { session, usage } => {
+                self.dirty.panes = true;
+                self.talks.entry(session).or_default().usage = Some(usage);
+            }
+            News::Memory { session, memory } => {
+                (self.dirty.panes, self.dirty.float) = (true, true);
+                self.talks.entry(session).or_default().memory = Some(memory);
+            }
+            News::Turn { session, began_ms } => {
+                self.dirty = Dirty::ALL;
+                let talk = self.talks.entry(session).or_default();
+                (talk.began_ms, talk.stopped, talk.usage) = (Some(began_ms), None, None);
+                talk.pace.clear();
+            }
+        }
     }
 
     fn chat(&mut self, session: Id, at: usize, blocks: Vec<Block>) {
@@ -547,6 +710,7 @@ impl State {
                 talk.stamps[i] = self.stamp;
             }
         }
+        talk.calls.retain(|i, _| *i < at || matches!(blocks.get(*i - at), Some(Block::Work { .. })));
         talk.blocks.truncate(at);
         talk.blocks.extend(blocks);
     }
@@ -600,9 +764,12 @@ impl State {
     pub fn on(&mut self, input: Input) -> Vec<Act> {
         let mut acts = Vec::new();
         self.dirty = match &input {
-            Input::Typed { .. } | Input::Fold { .. } | Input::Split { .. } | Input::Rest | Input::Folder { .. } => {
-                Dirty { panes: true, ..self.dirty }
-            }
+            Input::Typed { .. }
+            | Input::Fold { .. }
+            | Input::Split { .. }
+            | Input::Rest
+            | Input::Named
+            | Input::Folder { .. } => Dirty { panes: true, ..self.dirty },
             Input::Move(_) | Input::Query(_) => Dirty { float: true, ..self.dirty },
             Input::Width(_) => self.dirty,
             _ => Dirty::ALL,
@@ -747,6 +914,36 @@ impl State {
                 }
             }
             Input::Send(pane) => self.send(pane, &mut acts),
+            Input::StopAll(pane) => {
+                if let Some(Show::Session(id)) = self.pane(pane).map(|p| p.show.clone())
+                    && self.is_working(&id)
+                {
+                    let talk = self.talks.entry(id.clone()).or_default();
+                    let busy = talk.agents.iter().filter(|a| a.status == Status::Working).map(|a| a.id.clone());
+                    let agents: Vec<Id> = busy.collect();
+                    talk.stopped = Some(agents.len());
+                    acts.extend(std::iter::once(id).chain(agents).map(|session| Act::Stop { session }));
+                }
+            }
+            Input::Effort { pane, to } => {
+                let session = self.pane(pane).and_then(|p| p.show.chat()).cloned();
+                let (list, now) = self.efforts(session.as_deref());
+                if let Some(effort) = list.get(to).filter(|_| to != now).cloned()
+                    && let Some(pick) = self.pick_for(session.as_deref()).cloned()
+                {
+                    self.naming = Some(pane);
+                    return self.on(Input::Choose { session, pick: Pick { effort: Some(effort), ..pick } });
+                }
+            }
+            Input::Named => self.naming = None,
+            Input::Tidy(pane) => {
+                self.float = None;
+                if let Some(Show::Session(session)) = self.pane(pane).map(|p| p.show.clone()) {
+                    acts.push(Act::Send { session, text: "/compact".into() });
+                }
+            }
+            Input::Swap { from, to } => self.swap_tabs(from, to),
+            Input::Drop { held, land } => self.drop_on(held, land),
             Input::Fold { session, at } => self.fold(session, at),
             Input::Folder { session, folder } => {
                 let key = (session.clone(), folder.clone());
@@ -860,7 +1057,12 @@ impl State {
             Some(i) => self.panes_mut()[i] = pane,
             None => self.panes_mut().push(pane),
         }
-        if !room && !self.slim {
+        self.make_room();
+    }
+
+    /// In a small window the left side goes away for what is beside.
+    fn make_room(&mut self) {
+        if self.width < ROOM && self.panes().len() > 1 && !self.slim {
             self.slim = true;
             self.auto_slim = true;
         }

@@ -1530,6 +1530,7 @@ name = "nova"
 version = "0.5.0"
 dependencies = [
  "nova-model",
+ "ruzstd",
  "stencil-harness",
  "stencil-hash",
  "stencil-markdown",
@@ -4271,8 +4272,3 @@ checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
 dependencies = [
  "zune-core",
 ]
-
-[[patch.unused]]
-name = "mio"
-version = "1.2.4"
-source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"

@@ -7,15 +7,16 @@ use std::{
 };
 
 use nova_model::{Id, Session, Status};
-use stencil_ui::{Document, ExitTransition, NodeId, ui};
+use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
 
 use super::{
     Shared,
+    dots::Turning,
     icons::{Icon, STAR},
 };
 use crate::{
     rows::ago,
-    state::{Input, Menu, State},
+    state::{Held, Input, Land, Menu, State},
 };
 
 /// Resting on a session this long shows its card; with a card up already, the next comes at once.
@@ -122,21 +123,16 @@ fn list(doc: &mut Document, root: NodeId, state: &State) {
 
 fn row(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeId {
     let on = state.panes().iter().any(|p| p.show.chat() == Some(&s.id));
-    let note = match s.status {
-        Status::Asks => "Asks you",
-        Status::Queued => "Waiting",
-        Status::Failed => "Failed",
-        _ => "",
-    };
     let can_settle = !matches!(s.status, Status::Working | Status::Asks | Status::Queued);
     let settle = if s.settled { "Bring back" } else { "Settle" };
     ui!(retain doc, at =>
         <div class="rw" on:pointerenter={Point(Some(s.id.clone()))} on:pointerleave={Point(None)}
             on:focusin={Point(Some(s.id.clone()))} on:focusout={Point(None)} on:pointerdown={Point(None)}>
-            <button id={format!("row-{}", s.id)} class="r" class:on={on} class:ask={s.status == Status::Asks}
-                class:can={can_settle} aria-current={on.then_some("page")} on:click={Input::Go(s.id.clone())}>
-                <span class="n"><span class:sh={s.status == Status::Working}>{&s.title}</span></span>
-                if !note.is_empty() { <small>{note}</small> }
+            <button id={format!("row-{}", s.id)} class="r" data-drag={format!("s:{}", s.id)} class:on={on} class:ask={s.status == Status::Asks}
+                class:can={can_settle} aria-current={on.then_some("page")}
+                on:keydown={open_with(s.id.clone())} on:click={Input::Go(s.id.clone())}>
+                <span class="n">{&s.title}</span>
+                {|doc: &mut Document, at| mark(doc, at, state, s)}
             </button>
             if can_settle {
                 <button class="se" title={settle} aria-label={format!("{settle} {}", s.title)}
@@ -145,6 +141,34 @@ fn row(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeId {
                 </button>
             }
         </div>
+    )
+}
+
+/// Ctrl and Enter opens a session in a tab of its own, Shift and Enter beside what is open.
+fn open_with(id: Id) -> impl Fn(&mut Document, &mut Event) {
+    move |doc, ev| {
+        let input = match ev.key {
+            Some(Key::Enter) if ev.mods.primary => Input::OpenTab(id.clone()),
+            Some(Key::Enter) if ev.mods.shift => Input::Drop { held: Held::Session(id.clone()), land: Land::In(1) },
+            _ => return,
+        };
+        ev.prevent();
+        doc.emit(ev.current, input);
+    }
+}
+
+/// The one mark of a session: turning while it works, a warning when it asks.
+pub fn mark(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeId {
+    ui!(retain doc, at =>
+        <span class="mark">
+            match s.status {
+                Status::Working => <Turning props={state.kind(&s.id)}/>,
+                Status::Asks => <i class="mk ask" title="Asks you"><i:ask/></i>,
+                Status::Queued => <small>"Waiting"</small>,
+                Status::Failed => <small>"Failed"</small>,
+                _ => <i class="gone"></i>,
+            }
+        </span>
     )
 }
 
@@ -183,7 +207,7 @@ fn card(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     let mut card = NodeId::default();
     ui!(retain doc, root =>
         <div ref={&mut card} class="tipc" class:v={shown} role="tooltip">
-            <p><span class:sh={s.status == Status::Working}>{&s.now}</span></p>
+            <p>{&s.now}</p>
             <div>
                 for (name, value) in facts(state, s, now), key = name {
                     <div class="kv"><span>{name}</span><span>{value}</span></div>

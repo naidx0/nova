@@ -54,6 +54,7 @@ impl State {
             Menu::How => [How::Chat, How::Terminal, How::Background]
                 .map(|how| row(how_name(how), self.run.how == how, Input::How(how)))
                 .into(),
+            Menu::Memory => Vec::new(),
             Menu::Model => {
                 let session = self.menu_session();
                 let picked = self.pick_for(session.as_deref());

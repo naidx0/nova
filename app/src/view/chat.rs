@@ -5,8 +5,9 @@ use std::rc::Rc;
 use nova_model::{Block, FileDiff, Id, Line, Side, Status, Tool};
 use stencil_ui::{Document, Event, ItemSelection, NodeId, ui};
 
-use super::{Shared, icons::Icon, md};
+use super::{Shared, dots::css, icons::Icon, md};
 use crate::{
+    news::{Call, Kind},
     rows::{self, Kind, Row},
     state::{Input, State, Talk},
 };
@@ -55,15 +56,20 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, session: &I
             </VirtualList>
         </div>
     );
-    let mut scrolls = shared.scrolls.borrow_mut();
-    if !scrolls.iter().any(|s| s.node == body) {
-        scrolls.retain(|s| doc.contains(s.node));
-        scrolls.push(Scroll { node: body, end: true });
-    }
+    keep_end(doc, shared, body);
     node
 }
 
-fn scrolled(doc: &Document, shared: &Shared, node: NodeId) {
+/// From now on `node` shows its end while it grows.
+pub fn keep_end(doc: &Document, shared: &Shared, node: NodeId) {
+    let mut scrolls = shared.scrolls.borrow_mut();
+    if !scrolls.iter().any(|s| s.node == node) {
+        scrolls.retain(|s| doc.contains(s.node));
+        scrolls.push(Scroll { node, end: true });
+    }
+}
+
+pub fn scrolled(doc: &Document, shared: &Shared, node: NodeId) {
     let left = doc.max_scroll(node).y - doc.node(node).scroll.y;
     if let Some(scroll) = shared.scrolls.borrow_mut().iter_mut().find(|s| s.node == node) {
         scroll.end = left < NEAR;
@@ -148,20 +154,39 @@ fn row(doc: &mut Document, at: NodeId, state: &State, shared: &Shared, session: 
             node
         }
         Block::Work { title, text, calls, done } => {
-            let some = !text.is_empty() || !calls.is_empty();
+            let some = !text.is_empty()
+                || !calls.is_empty()
+                || state.talk(session).is_some_and(|t| t.calls.contains_key(&row.at));
             let open = !done || state.is_unfolded(session, row.at);
             let turn = state.moving.iter().any(|(id, end)| id == session && *end > row.at);
             let mut thought = NodeId::default();
+            let list = state.talk(session).and_then(|t| t.calls.get(&row.at)).map_or(&[][..], Vec::as_slice);
+            let now = state.calling(session, row.at);
+            // While it works the line says what it does now, afterwards what it was mostly about.
+            let kind = if *done { list.iter().map(|c| c.kind).max_by_key(|k| *k as u8) } else { now.map(|c| c.kind) };
+            let line = now.filter(|_| !done).map_or(title.clone(), |c| format!("{} {}", c.doing, c.target));
             let node = ui!(retain doc, at =>
                 <div class="gr" class:c={row.shut} class:grow={turn && !row.shut && *done}><div>
                     if some && *done {
-                        <button class="hd" aria-expanded={open.to_string()} on:click={fold}>{title}</button>
+                        <button class="hd" aria-expanded={open.to_string()} on:click={fold}>
+                            {|doc: &mut Document, at| kind_mark(doc, at, kind, false)}<span>{title}</span>
+                        </button>
                     } else {
-                        <div class="hd"><span class:sh={!done}>{title}</span></div>
+                        <div class="hd">
+                            {|doc: &mut Document, at| kind_mark(doc, at, kind, !done)}<span class:sh={!done}>{line}</span>
+                        </div>
                     }
                     <div class="gr" class:c={!open}><div>
                         <p ref={&mut thought} class="th" class:gone={text.is_empty()}></p>
-                        if !calls.is_empty() { <p class="tls">{calls.join(", ")}</p> }
+                        if !list.is_empty() && *done {
+                            <div class="tls">
+                                for (i, c) in list.iter().enumerate(), key = i {
+                                    {|doc: &mut Document, at| call(doc, at, c, false)}
+                                }
+                            </div>
+                        } else if !calls.is_empty() {
+                            <p class="tls">{calls.join(", ")}</p>
+                        }
                     </div></div>
                 </div></div>
             );
@@ -179,6 +204,26 @@ fn row(doc: &mut Document, at: NodeId, state: &State, shared: &Shared, session: 
         Block::Diff(file) => diff(doc, at, file),
         Block::Problem { text } => ui!(retain doc, at => <p class="bad" role="alert">{text}</p>),
     }
+}
+
+/// The icon of a kind of work, in its colour while it is live.
+fn kind_mark(doc: &mut Document, at: NodeId, kind: Option<Kind>, live: bool) -> NodeId {
+    let kind = kind.unwrap_or(Kind::Think);
+    let colour = live.then(|| css(kind));
+    ui!(retain doc, at => <i class="mk" style:color={colour.as_deref()}><i:{Icon::from(kind)}/></i>)
+}
+
+/// One call: its kind, what it was made on, what came of it and how long it took.
+pub fn call(doc: &mut Document, at: NodeId, call: &Call, timed: bool) -> NodeId {
+    let took =
+        call.took_ms.map(|ms| if ms > 999 { format!("{:.1} s", ms as f64 / 1000.0) } else { format!("{ms} ms") });
+    ui!(retain doc, at =>
+        <div class="tw" class:timed={timed} class:now={call.took_ms.is_none()}>
+            if timed { <small>{rows::minutes(call.at_ms / 1000)}</small> }
+            <i class="mk" style:color={css(call.kind).as_str()}><i:{Icon::from(call.kind)}/></i>
+            <span>{&call.target}</span><em>{&call.result}</em><small class="end">{took}</small>
+        </div>
+    )
 }
 
 fn diff(doc: &mut Document, at: NodeId, file: &FileDiff) -> NodeId {
@@ -213,12 +258,9 @@ pub fn starting(doc: &mut Document, parent: NodeId, text: &str) -> NodeId {
     ui!(retain doc, parent =>
         <div class="body sc"><div class="col">
             <div class="mine"><div class="me">{text}</div></div>
-            <div class="hd g16"><span class="sh">"Starting"</span></div>
+            <div class="hd g16">
+                {|doc: &mut Document, at| kind_mark(doc, at, None, true)}<span class="sh">"Starting"</span>
+            </div>
         </div></div>
     )
-}
-
-/// Whether a session's last turn ended well.
-pub fn finished(state: &State, session: &Id) -> bool {
-    state.session(session).is_some_and(|s| matches!(s.status, Status::Done | Status::Idle))
 }

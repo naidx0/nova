@@ -94,6 +94,21 @@ pub fn clock(seconds: u64) -> String {
     }
 }
 
+/// A running clock: "0:31".
+pub fn minutes(seconds: u64) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// A number of tokens, short.
+pub fn tokens(count: u64) -> String {
+    match count {
+        ..1000 => count.to_string(),
+        1000..100_000 => format!("{:.1}k", count as f64 / 1000.0).replace(".0k", "k"),
+        100_000..1_000_000 => format!("{}k", count / 1000),
+        _ => format!("{:.1}M", count as f64 / 1e6).replace(".0M", "M"),
+    }
+}
+
 pub fn ago(ms: i64) -> String {
     match ms / 60_000 {
         ..1 => "Just now".into(),
@@ -176,6 +191,8 @@ mod tests {
             [ago(5_000), ago(120_000), ago(7_200_000), ago(90_000_000)],
             ["Just now", "2m ago", "2h ago", "1d ago"]
         );
+        assert_eq!([minutes(5), minutes(125)], ["0:05", "2:05"]);
+        assert_eq!([tokens(900), tokens(41_200), tokens(200_000), tokens(1_000_000)], ["900", "41.2k", "200k", "1M"]);
         assert_eq!(fold_title(48_000, Status::Stopped), "Stopped after 48s");
     }
 }

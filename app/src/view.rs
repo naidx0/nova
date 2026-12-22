@@ -2,7 +2,10 @@
 
 mod chat;
 mod composer;
+mod deck;
+mod dots;
 mod float;
+mod hands;
 mod icons;
 mod left;
 mod md;
@@ -18,7 +21,7 @@ use stencil_ui::{Document, NodeId, css::TimingFunction, sheet};
 
 use crate::{
     reveal::Reveals,
-    state::{Input, State},
+    state::{Dirty, Input, State},
 };
 
 /// How everything in the window moves: quick away, soft to rest.
@@ -55,6 +58,8 @@ pub struct Shared {
 pub struct View {
     pub shared: Rc<Shared>,
     root: NodeId,
+    /// The second a clock on screen showed last.
+    second: Cell<u64>,
 }
 
 impl View {
@@ -86,8 +91,9 @@ impl View {
             true
         });
         left::listen(doc, root, &shared);
+        hands::listen(doc, root, &shared);
         float::listen(doc, root, &shared);
-        Self { shared, root }
+        Self { shared, root, second: Cell::default() }
     }
 
     /// Goes to the end of every chat, for someone who just said something.
@@ -101,7 +107,11 @@ impl View {
 
     /// Draws the parts that changed.
     pub fn draw(&self, doc: &mut Document) {
-        let dirty = std::mem::take(&mut self.shared.state.borrow_mut().dirty);
+        let dirty = {
+            let mut state = self.shared.state.borrow_mut();
+            let pace = state.dirty.pace;
+            std::mem::replace(&mut state.dirty, Dirty { pace, ..Dirty::default() })
+        };
         let (root, shared) = (self.root, &self.shared);
         doc.toggle_class(root, "slim", shared.state.borrow().slim);
         if dirty.left {
@@ -116,6 +126,33 @@ impl View {
         if dirty.float {
             float::draw(doc, root, shared);
         }
+    }
+
+    /// Shows the newest pace in the graphs on screen, and nothing else.
+    pub fn draw_pace(&self, doc: &mut Document) {
+        let mut state = self.shared.state.borrow_mut();
+        state.dirty.pace = false;
+        for pane in state.panes() {
+            let Some(session) = pane.show.chat() else { continue };
+            if let Some(talk) = state.talk(session)
+                && let Some(holder) = doc.get_element_by_id(&deck::graph_id(pane.key))
+                && let Some(graph) = doc.children(holder).first().copied()
+            {
+                dots::Graph::of(&talk.pace, state.is_working(session)).show(doc, graph);
+            }
+        }
+    }
+
+    /// When a clock on screen shows its next second. Drawing it is asked for once that is here.
+    pub fn next_second(&self, now: f64) -> Option<f64> {
+        let mut state = self.shared.state.borrow_mut();
+        let began = state.panes().iter().filter_map(|p| p.show.chat()).filter(|id| state.is_working(id));
+        let began = began.filter_map(|id| state.talk(id)?.began_ms).min()?;
+        let second = ((self.shared.epoch_ms - began) as f64 + now) / 1000.0;
+        if self.second.replace(second as u64) != second as u64 {
+            state.dirty.panes = true;
+        }
+        Some(now + (1.0 - second.fract()) * 1000.0 + 1.0)
     }
 
     /// Chats that show their end keep showing it while they grow.

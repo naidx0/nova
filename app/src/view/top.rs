@@ -3,7 +3,7 @@
 use nova_model::Status;
 use stencil_ui::{Document, Flip, NodeId, ui};
 
-use super::{Do, EASE, icons::Icon};
+use super::{Do, EASE, icons::Icon, left::mark};
 use crate::state::{Input, Show, State};
 
 pub fn draw(doc: &mut Document, root: NodeId, state: &State) {
@@ -19,9 +19,9 @@ pub fn draw(doc: &mut Document, root: NodeId, state: &State) {
                 <b ref={&mut light} class="hl"></b>
                 for (i, tab) in desk.tabs.iter().enumerate(), key = tab[0].key {
                     <div ref={if i == desk.cur { &mut lit } else { &mut other }} class="tab" class:on={i == desk.cur}
-                        class:many={many}>
+                        data-drag={format!("t:{}", tab[0].key)}>
                         <button class="t" role="tab" aria-selected={(i == desk.cur).to_string()} on:click={Input::Tab(i)}>
-                            <span class:sh={i != desk.cur && works(state, &tab[0].show)}>{state.name(&tab[0].show)}</span>
+                            {|doc: &mut Document, at| label(doc, at, state, &tab[0].show)}
                         </button>
                         if many {
                             <button class="x" title="Close" aria-label={format!("Close {}", state.name(&tab[0].show))}
@@ -43,8 +43,21 @@ pub fn draw(doc: &mut Document, root: NodeId, state: &State) {
         </header>
     );
     doc.glide_to(light, Some(lit), Flip::eased(240.0, EASE));
+    // Tabs that change places slide into them.
+    if let Some(strip) = doc.parent(light) {
+        for tab in doc.children(strip).to_vec().into_iter().filter(|n| *n != light) {
+            doc.set_flip(tab, Some(Flip::eased(180.0, EASE).translate_only()));
+        }
+    }
 }
 
-fn works(state: &State, show: &Show) -> bool {
-    show.chat().and_then(|id| state.session(id)).is_some_and(|s| s.status == Status::Working)
+fn label(doc: &mut Document, at: NodeId, state: &State, show: &Show) -> NodeId {
+    let session = show.chat().and_then(|id| state.session(id));
+    let busy = session.filter(|s| matches!(s.status, Status::Working | Status::Asks));
+    ui!(retain doc, at =>
+        <span class="tn">
+            if let Some(s) = busy { {|doc: &mut Document, at| mark(doc, at, state, s)} }
+            <span class="n">{state.name(show)}</span>
+        </span>
+    )
 }
