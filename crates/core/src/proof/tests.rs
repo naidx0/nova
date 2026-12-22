@@ -25,6 +25,7 @@ fn a_file_reads_hash_does_not_leave_the_proof_store() {
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     };
     let hash = |ev: crate::AgentEvent| match ev {
         crate::AgentEvent::Step { output_hash, .. } => output_hash,
@@ -814,6 +815,7 @@ pub(super) fn step(
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 
@@ -1169,6 +1171,7 @@ fn the_completion_record_says_whether_the_last_edit_was_checked() {
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     };
     let mut c = Completion::default();
     assert!(c.verified, "a run that changed nothing is verified");
@@ -1304,5 +1307,24 @@ fn a_project_check_has_no_part_that_writes_or_runs_anything_else() {
         "Set-Location app; npm test 2>&1 | Out-String",
     ] {
         assert!(is_project_check(c), "{c}");
+    }
+}
+
+#[test]
+fn an_output_is_said_in_a_few_words() {
+    let cargo = "running 2 tests\ntest result: ok. 40 passed; 0 failed; 0 ignored\n\
+                 test result: FAILED. 8 passed; 1 failed;\n";
+    for (output, want) in [
+        (cargo, "1 failed, 48 passed"),
+        (
+            "a 1 passed\nTests:  2 failed, 48 passed, 50 total\n",
+            "2 failed, 48 passed",
+        ),
+        ("42 passed", "42 passed"),
+        ("one\ntwo\n\n", "2 lines"),
+        ("it passed", "1 line"),
+        ("", "no output"),
+    ] {
+        assert_eq!(outcome(output), want, "{output}");
     }
 }

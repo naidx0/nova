@@ -292,6 +292,10 @@ pub enum AgentEvent {
         /// record. Never serialized, like `output`.
         #[serde(skip)]
         output_bytes: Option<u64>,
+        /// What came of it in a few words, from its whole output as it ended: a command's test counts or how many lines it
+        /// printed ([`crate::proof::outcome`]), and how many lines a read gave. Never a word of the output itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
         /// The MCP server and tool the call went through, as the agent's stream names them; `None` for the agent's
         /// own tools, and for a step stored or sent before the field.
         #[serde(
@@ -664,6 +668,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                             output: None,
                             output_bytes: None,
                             tool: None,
+                            result: None,
                         });
                     }
                     _ => {}
@@ -958,6 +963,7 @@ pub fn codex_file_steps(item: &Value) -> Vec<AgentEvent> {
                 output: None,
                 output_bytes: None,
                 tool: None,
+                result: None,
             })
         })
         .collect()
@@ -1015,6 +1021,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     };
     match item.get("type").and_then(Value::as_str)? {
         "agent_message" | "agentMessage" => Some(AgentEvent::Text {
@@ -1062,6 +1069,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
                 duration_ms,
                 output,
                 output_bytes,
+                result,
                 ..
             } = &mut ev
             {
@@ -1073,6 +1081,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
                 *output_hash = out.map(|o| crate::proof::sha256_hex(o.as_bytes()));
                 *output = out.map(crate::proof::keep_output);
                 *output_bytes = out.map(|o| o.len() as u64);
+                *result = out.map(crate::proof::outcome);
             }
             Some(ev)
         }
@@ -1902,6 +1911,7 @@ mod tests {
             output: None,
             output_bytes: None,
             tool: None,
+            result: None,
         };
         let wire = serde_json::to_value(&step).unwrap();
         assert_eq!(
@@ -2335,6 +2345,7 @@ mod tests {
             output: Some("test result: FAILED. token=s3cret".into()),
             output_bytes: None,
             tool: None,
+            result: None,
         };
         let line = crate::json_to_string(&ev).unwrap();
         assert!(line.contains(r#""exit_code":101"#), "{line}");
@@ -2365,12 +2376,14 @@ mod tests {
             output_hash,
             output,
             target,
+            result,
             ..
         } = AgentEvent::parse_line(app)
         else {
             panic!()
         };
         assert_eq!(target, "cargo test");
+        assert_eq!(result.as_deref(), Some("1 failed, 1 passed"));
         assert_eq!(
             (status, exit_code, duration_ms),
             (StepStatus::Failed, Some(101), Some(5321))

@@ -1,15 +1,11 @@
 //! A tool call as a person reads it: a line, a target and what came of it.
 use nova_model::{FileDiff, Kind, Line, Side};
 use serde_json::Value;
-use std::collections::HashMap;
 
 /// The longest line a call or a title takes.
 const LINE: usize = 160;
 const TITLE: usize = 90;
 const RESULT: usize = 60;
-
-/// What came of commands, by the row their end is stored in.
-pub type Results = HashMap<i64, String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -30,12 +26,8 @@ pub struct Call {
     pub diff: Option<FileDiff>,
     at_ms: i64,
     took_ms: Option<u64>,
-    /// What the engine says of its end, without the output.
+    /// What came of it, in a few words.
     end: String,
-    /// Its output is kept on this computer.
-    pub output: bool,
-    /// Where its latest news is stored, once that is known.
-    pub row: Option<i64>,
 }
 
 /// The engine names a call in the past tense; while it runs it reads as happening.
@@ -96,23 +88,25 @@ impl Call {
                 lines: lines(patch),
             });
         let took_ms = step["duration_ms"].as_u64();
+        let result = step["result"].as_str().unwrap_or_default();
+        let tests = result.ends_with(" passed") || result.ends_with(" failed");
         let changed = step["added"].is_u64() || step["removed"].is_u64();
         let end = match (state, step["detail"].as_str(), step["exit_code"].as_i64()) {
             (State::Running, ..) => String::new(),
+            // How the tests went says more than that the command failed.
+            (State::Failed, ..) if tests => result.into(),
             (State::Failed, Some(why), _) => cut(why.lines().next().unwrap_or(""), RESULT),
             (_, _, Some(code)) if code != 0 => format!("exit {code}"),
             (State::Done, ..) if changed => {
                 format!("+{} -{}", count(&step["added"]), count(&step["removed"]))
             }
-            _ => String::new(),
+            _ => cut(result, RESULT),
         };
         Call {
             // Heard only at its end, it began that much earlier.
             at_ms: at_ms - took_ms.map_or(0, |ms| ms as i64),
             took_ms: (state != State::Running).then(|| took_ms.unwrap_or(0)),
             end,
-            output: state != State::Running && step["output_hash"].is_string(),
-            row: None,
             id: step["id"].as_str().map(str::to_owned),
             kind: text("kind"),
             // A connector's own tool may be called "ask" too, and it says whose it is.
@@ -168,18 +162,16 @@ impl Call {
     }
 
     /// `over_ms`: when its turn ended, for a call whose own end was never heard.
-    pub fn shown(&self, results: &Results, over_ms: Option<i64>) -> nova_model::Call {
+    pub fn shown(&self, over_ms: Option<i64>) -> nova_model::Call {
         let target = match self.target() {
             "" => &self.label,
             target => target,
         };
-        let known = self.row.and_then(|row| results.get(&row));
-        let result = known.filter(|_| self.end.is_empty() || self.end.starts_with("exit "));
         let since = |over: i64| u64::try_from(over - self.at_ms).unwrap_or(0);
         nova_model::Call {
             kind: self.kind(),
             target: cut(target, LINE),
-            result: result.unwrap_or(&self.end).clone(),
+            result: self.end.clone(),
             at_ms: self.at_ms,
             took_ms: self.took_ms.or(over_ms.map(since)),
             failed: self.state == State::Failed,
@@ -248,40 +240,6 @@ pub fn tally(calls: &[&Call]) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => line,
-    }
-}
-
-/// A command's output in a few words: how its tests went, or how long it is.
-pub fn came_of(output: &str, cut: bool) -> String {
-    // "test result: ok. 48 passed; 2 failed;" comes once for each program Cargo tests; other runners say it once.
-    let number = |line: &str, word: &str| -> Option<u64> {
-        let mut words = line.split_whitespace().peekable();
-        while let Some(n) = words.next() {
-            let next = words.peek().map(|w| w.trim_end_matches([',', ';', '.']));
-            if next == Some(word) {
-                return n.parse().ok();
-            }
-        }
-        None
-    };
-    let tests = |line: &&str| number(line, "passed").is_some() || number(line, "failed").is_some();
-    let mut lines: Vec<&str> = output.lines().filter(tests).collect();
-    if !lines.iter().all(|l| l.starts_with("test result:")) {
-        lines.drain(..lines.len() - 1);
-    }
-    let sum = |word| lines.iter().filter_map(|l| number(l, word)).sum::<u64>();
-    match (sum("passed"), sum("failed")) {
-        (0, 0) => {}
-        (passed, 0) => return format!("{passed} passed"),
-        (0, failed) => return format!("{failed} failed"),
-        (passed, failed) => return format!("{failed} failed, {passed} passed"),
-    }
-    match output.trim_end().lines().count() {
-        0 => "no output".into(),
-        // Only its two ends are kept.
-        n if cut => format!("over {n} lines"),
-        1 => "1 line".into(),
-        n => format!("{n} lines"),
     }
 }
 
@@ -420,8 +378,7 @@ mod tests {
 
     #[test]
     fn a_call_says_its_kind_what_came_of_it_and_how_long_it_took() {
-        let none = Results::new();
-        let read = |step: Value| Call::read(&step, "/s", 5000).shown(&none, None);
+        let read = |step: Value| Call::read(&step, "/s", 5000).shown(None);
         let edit = read(
             json!({"kind":"edit","label":"Edited","target":"/s/a.rs","status":"done",
             "added":9,"removed":8,"duration_ms":40}),
@@ -447,43 +404,26 @@ mod tests {
         }
 
         let mut run = call("term", "Ran", "npm test", "running");
-        assert_eq!(run.shown(&none, None).took_ms, None);
-        assert_eq!(
-            run.shown(&none, Some(900)).took_ms,
-            Some(900),
-            "its turn is over"
-        );
+        assert_eq!(run.shown(None).took_ms, None);
+        assert_eq!(run.shown(Some(900)).took_ms, Some(900), "its turn is over");
         let mut end = call("term", "Ran", "npm test", "failed");
         end.end = "exit 1".into();
-        end.row = Some(7);
         run.update(end, 1200);
-        let got = run.shown(&none, None);
+        let got = run.shown(None);
         assert_eq!(
             (got.at_ms, got.took_ms, got.result.as_str()),
             (0, Some(1200), "exit 1")
         );
-        let known = Results::from([(7, "2 failed, 46 passed".to_owned())]);
-        assert_eq!(run.shown(&known, None).result, "2 failed, 46 passed");
-    }
-
-    #[test]
-    fn an_output_is_said_in_a_few_words() {
-        let cargo = "running 2 tests\ntest result: ok. 40 passed; 0 failed; 0 ignored\n\
-                     test result: FAILED. 8 passed; 1 failed;\n";
-        for (output, want) in [
-            (cargo, "1 failed, 48 passed"),
-            (
-                "a 1 passed\nTests:  2 failed, 48 passed, 50 total\n",
-                "2 failed, 48 passed",
-            ),
-            ("42 passed", "42 passed"),
-            ("one\ntwo\n\n", "2 lines"),
-            ("it passed", "1 line"),
-            ("", "no output"),
-        ] {
-            assert_eq!(came_of(output, false), want, "{output}");
-        }
-        assert_eq!(came_of("a\nb", true), "over 2 lines");
+        let tests = read(
+            json!({"kind":"term","label":"Ran","target":"npm test","status":"failed",
+            "exit_code":1,"detail":"exit 1","result":"2 failed, 46 passed"}),
+        );
+        assert_eq!(tests.result, "2 failed, 46 passed");
+        let build = read(
+            json!({"kind":"term","label":"Ran","target":"make","status":"failed",
+            "exit_code":2,"detail":"exit 2","result":"14 lines"}),
+        );
+        assert_eq!(build.result, "exit 2");
     }
 
     #[test]

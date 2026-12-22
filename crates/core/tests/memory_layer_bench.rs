@@ -129,6 +129,7 @@ fn step(
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 

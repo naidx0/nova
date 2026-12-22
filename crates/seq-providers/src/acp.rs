@@ -731,6 +731,7 @@ struct ToolOutput {
     bytes: u64,
     preview: String,
     error: String,
+    outcome: String,
 }
 
 impl ToolOutput {
@@ -740,6 +741,7 @@ impl ToolOutput {
             bytes: text.len() as u64,
             preview: sequence_core::proof::keep_output(text),
             error: sequence_core::event::first_error_line(text),
+            outcome: sequence_core::proof::outcome(text),
         }
     }
 }
@@ -966,6 +968,7 @@ impl Mapper {
                 output,
                 output_hash,
                 output_bytes,
+                result,
                 ..
             } = &mut ev
             {
@@ -976,6 +979,10 @@ impl Mapper {
                     *output_hash = Some(saved.hash.clone());
                     *output = Some(saved.preview.clone());
                     *output_bytes = Some(saved.bytes);
+                    // Only of a command: what other tools send is not always the thing itself.
+                    if *kind == sequence_core::StepKind::Term && ended {
+                        *result = Some(saved.outcome.clone());
+                    }
                     if *status == sequence_core::StepStatus::Failed {
                         *detail = Some(saved.error.clone());
                     }
@@ -1294,6 +1301,7 @@ fn tool_step(label: String, target: String, status: sequence_core::StepStatus) -
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 
@@ -3138,6 +3146,7 @@ mod tests {
             output,
             output_hash,
             output_bytes,
+            result,
             ..
         }] = done.as_slice()
         else {
@@ -3153,6 +3162,7 @@ mod tests {
             )
         );
         assert_eq!(output.as_deref(), Some(out));
+        assert_eq!(result.as_deref(), Some("2 lines"));
         assert_eq!(
             output_hash.as_deref(),
             Some(sequence_core::proof::sha256_hex(out.as_bytes()).as_str())

@@ -1,5 +1,5 @@
 //! A turn as blocks. Stored rows and live events go through this one fold, so both read the same.
-use crate::call::{tally, title, Call, Results, State};
+use crate::call::{tally, title, Call, State};
 use nova_model::{Agent, Block, FileDiff, Phase, Pick, Status, Step};
 use serde_json::Value;
 
@@ -36,7 +36,6 @@ pub struct Turn {
     failed: bool,
     finished_ms: Option<i64>,
     ended_ms: Option<i64>,
-    pub results: Results,
 }
 
 /// Tokens in the model's memory, and how many it can hold.
@@ -104,13 +103,12 @@ impl Turn {
     }
 
     /// Any event but text. Hearing one twice changes nothing.
-    pub fn push(&mut self, event: &Value, at_ms: i64, row: Option<i64>) {
+    pub fn push(&mut self, event: &Value, at_ms: i64) {
         let words = |k: &str| event[k].as_str().unwrap_or_default().to_owned();
         match event["type"].as_str().unwrap_or_default() {
             "thinking" => self.once(Item::Thought(words("text"))),
             "step" => {
-                let mut next = Call::read(event, &self.folder, at_ms);
-                next.row = row;
+                let next = Call::read(event, &self.folder, at_ms);
                 let had = self.items.iter_mut().rev().find_map(|i| match i {
                     Item::Call(c) if c.same(&next) => Some(c),
                     _ => None,
@@ -191,7 +189,7 @@ impl Turn {
         let shut = |out: &mut Vec<Block>, work: &mut Option<Work>, open: bool| {
             if let Some(mut work) = work.take() {
                 let diffs = std::mem::take(&mut work.diffs);
-                out.push(work.block(open, &self.results, over_ms));
+                out.push(work.block(open, over_ms));
                 out.extend(diffs.into_iter().cloned().map(Block::Diff));
             }
         };
@@ -263,32 +261,6 @@ impl Turn {
         shut(&mut out, &mut work, live);
         out
     }
-
-    fn calls(&mut self) -> impl DoubleEndedIterator<Item = &mut Call> {
-        self.items.iter_mut().filter_map(|i| match i {
-            Item::Call(call) => Some(call),
-            _ => None,
-        })
-    }
-
-    /// The newest commands whose output is kept and not read yet, by row.
-    pub fn unread(&mut self, most: usize) -> Vec<i64> {
-        let results = std::mem::take(&mut self.results);
-        let kept = self.calls().rev().filter(|c| c.output);
-        let rows = kept.filter_map(|c| c.row);
-        let rows = rows.filter(|row| !results.contains_key(row));
-        let rows = rows.take(most).collect();
-        self.results = results;
-        rows
-    }
-
-    /// Live events do not say where they are stored: `row` does, for a call by its id.
-    pub fn stored(&mut self, id: &str, row: i64) {
-        let mut calls = self.calls().rev();
-        if let Some(call) = calls.find(|c| c.output && c.id.as_deref() == Some(id)) {
-            call.row.get_or_insert(row);
-        }
-    }
 }
 
 #[derive(Default)]
@@ -309,7 +281,7 @@ impl Work<'_> {
         }
     }
 
-    fn block(self, open: bool, results: &Results, over_ms: Option<i64>) -> Block {
+    fn block(self, open: bool, over_ms: Option<i64>) -> Block {
         let line = |c: &Call| match c.state {
             State::Running if open => c.doing(),
             _ => c.said(),
@@ -321,9 +293,7 @@ impl Work<'_> {
         };
         Block::Work {
             title,
-            calls: (self.calls.iter())
-                .map(|c| c.shown(results, over_ms))
-                .collect(),
+            calls: (self.calls.iter()).map(|c| c.shown(over_ms)).collect(),
             text: self.text,
             done: !open,
         }
@@ -345,8 +315,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// The engine's `detail` reply. `folder` is the session's own, left out of the paths shown.
-    /// `results`: what is known already of the commands in it.
-    pub fn read(detail: &Value, folder: &str, results: Results) -> Snapshot {
+    pub fn read(detail: &Value, folder: &str) -> Snapshot {
         let about = &detail["detail"];
         let mut snap = Snapshot {
             running: !about["turn_started_at_ms"].is_null()
@@ -363,7 +332,6 @@ impl Snapshot {
             ..Snapshot::default()
         };
         snap.turn.folder = folder.into();
-        snap.turn.results = results;
         for row in detail["messages"].as_array().into_iter().flatten() {
             snap.row(row);
         }
@@ -379,9 +347,7 @@ impl Snapshot {
     fn next(&mut self, at_ms: i64) {
         self.turn.settle();
         self.past.extend(self.turn.blocks(false));
-        let results = std::mem::take(&mut self.turn.results);
         self.turn = Turn::new(&self.turn.folder, at_ms);
-        self.turn.results = results;
     }
 
     fn row(&mut self, row: &Value) {
@@ -426,7 +392,7 @@ impl Snapshot {
                 }
             }
             Some("plan") => self.plan = Some(plan(&event)),
-            _ => self.turn.push(&event, at_ms, row["id"].as_i64()),
+            _ => self.turn.push(&event, at_ms),
         }
     }
 }
@@ -519,7 +485,6 @@ mod tests {
         Snapshot::read(
             &json!({"detail":{"turn_started_at_ms":began},"messages":rows}),
             "",
-            Results::new(),
         )
     }
     fn work(title: &str, text: &str, calls: &[(&str, i64, u64)], done: bool) -> Block {
@@ -635,30 +600,29 @@ mod tests {
     }
 
     #[test]
-    fn a_commands_output_is_asked_for_by_its_row_and_said_once_known() {
-        let mut end = step("a", "Ran", "npm test", "done");
-        end["output_hash"] = json!("ab");
-        let mut rows = vec![row("agent", step("a", "Ran", "npm test", "running"), 1)];
-        rows.push(row("agent", end.clone(), 2));
-        rows[1]["id"] = json!(12);
-        let mut turn = read(rows, true).turn;
-        assert_eq!(turn.unread(9), [12]);
-        turn.results.insert(12, "48 passed".into());
-        assert!(turn.unread(9).is_empty());
-        let said = |turn: &Turn| match &turn.blocks(true)[0] {
-            Block::Work { calls, .. } => calls[0].result.clone(),
-            other => panic!("{other:?}"),
+    fn what_came_of_a_call_is_stored_with_it_in_every_turn() {
+        let turn = |at: i64| {
+            let mut test = step("a", "Ran", "npm test", "done");
+            test["result"] = json!("48 passed");
+            let mut read = step("b", "Read", "a.rs", "done");
+            read["result"] = json!("96 lines");
+            [
+                row("user", json!("Go"), at),
+                row("agent", test, at + 1),
+                row("agent", read, at + 2),
+                row("agent", json!({"type":"exit","code":0}), at + 3),
+            ]
         };
-        assert_eq!(said(&turn), "48 passed");
-        let mut live = Turn::default();
-        live.push(&end, 2, None);
-        assert!(live.unread(9).is_empty(), "not known where it is stored");
-        let mut half = Turn::default();
-        half.push(&step("a", "Ran", "npm test", "running"), 1, Some(11));
-        half.push(&end, 2, None);
-        assert!(half.unread(9).is_empty(), "its start's row has no output");
-        live.stored("a", 12);
-        assert_eq!(live.unread(9), [12]);
+        let snap = read([turn(1), turn(10)].concat(), false);
+        let results = |blocks: &[Block]| -> Vec<String> {
+            let calls = blocks.iter().filter_map(|b| match b {
+                Block::Work { calls, .. } => Some(calls.iter().map(|c| c.result.clone())),
+                _ => None,
+            });
+            calls.flatten().collect()
+        };
+        assert_eq!(results(&snap.past), ["48 passed", "96 lines"]);
+        assert_eq!(results(&snap.turn.blocks(false)), ["48 passed", "96 lines"]);
     }
 
     #[test]

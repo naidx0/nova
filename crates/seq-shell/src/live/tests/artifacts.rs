@@ -968,6 +968,7 @@ async fn the_pump_keeps_a_scrubbed_proof_row_for_each_finished_step() {
         output: output.map(String::from),
         output_bytes: None,
         tool: None,
+        result: None,
     };
     let (tx, rx) = mpsc::channel(8);
     tx.send(AgentEvent::Session {
@@ -1069,6 +1070,7 @@ async fn a_file_reads_hash_stays_in_the_proof_record() {
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     };
     let (tx, rx) = mpsc::channel(8);
     tx.send(read.clone()).await.unwrap();

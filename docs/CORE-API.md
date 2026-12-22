@@ -2860,10 +2860,14 @@ History: the next turn's prompt carries text messages only (`Store::text_message
 
 ## Trace: proof records (docs/TRACE.md)
 
-`step` events gain three optional fields, absent when the stream does not say (never guessed); old stored steps load unchanged:
+`step` events gain four optional fields, absent when the stream does not say (never guessed); old stored steps load unchanged:
 
 - `exit_code?: number`: Claude `Bash` and `PowerShell` (an error result whose first line is `Exit code N`; 0 only for a foreground result that is no error, not interrupted and not reinterpreted by `returnCodeInterpretation`), Codex `commandExecution` (`exitCode` / `exit_code`; a non-zero exit is now `status: "failed"`).
 - `output_hash?: string`: SHA-256, lowercase hex, of the whole output the tool returned (Claude: every `tool_result`'s text; Codex: `aggregatedOutput`). Only a command's (`kind: term`) reaches the page, the message history and peers; any other step's hash (a file read's above all) stays in this machine's proof record (`proof::shared_step`), so nobody who sees the step can confirm a guess about what was read.
+- `result?: string`: what came of the call, in a few words written when it ended and stored with it: a command's test
+  counts or how many lines it printed (`42 passed`, `2 failed, 48 passed`, `14 lines`, `no output`; Claude, Codex, ACP),
+  and how many lines a Claude `Read` gave (`96 lines`). Never a word of the output or the file. Absent for every other
+  tool, a command that went on in the background, and steps stored before the field.
 - `duration_ms?: number`: Claude: the gap between the `timestamp` of the `tool_use` line and of its `tool_result` line (UTC `Z` stamps only); Codex: `durationMs`.
 - `tool?: {server, tool}`: the MCP server and tool the agent reported the call went through; when in doubt, none.
   Claude: a `tool_use` named `mcp__<server>__<tool>` that splits one way (one `__`, no part starting or ending with

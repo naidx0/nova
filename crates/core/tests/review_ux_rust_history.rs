@@ -44,6 +44,7 @@ fn the_next_turn_does_not_resend_edit_patches_as_history() {
                 output: None,
                 output_bytes: None,
                 tool: None,
+                result: None,
             },
         )
         .unwrap();

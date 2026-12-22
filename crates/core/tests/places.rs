@@ -35,6 +35,7 @@ fn step(kind: StepKind, label: &str, target: &str) -> AgentEvent {
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 

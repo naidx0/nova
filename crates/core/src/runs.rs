@@ -1337,6 +1337,7 @@ Tests pass.";
             output: None,
             output_bytes: None,
             tool: None,
+            result: None,
         };
         let text = |t: &str| AgentEvent::Text {
             delta: t.into(),

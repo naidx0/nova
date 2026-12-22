@@ -1256,6 +1256,7 @@ pub fn dispatch_not_kept(c: &Connector, tool: &str) -> crate::event::AgentEvent 
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 

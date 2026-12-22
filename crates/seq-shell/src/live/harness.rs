@@ -3344,6 +3344,7 @@ pub(super) async fn audit_read(
             output: None,
             output_bytes: None,
             tool: None,
+            result: None,
         },
     )
     .await;

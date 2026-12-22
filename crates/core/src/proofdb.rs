@@ -611,6 +611,7 @@ mod tests {
             output: out.map(String::from),
             output_bytes: None,
             tool: None,
+            result: None,
         }
     }
 
@@ -811,6 +812,7 @@ mod tests {
             output: None,
             output_bytes: None,
             tool: None,
+            result: None,
         }
     }
 

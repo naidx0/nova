@@ -18,7 +18,7 @@ fn calls(window: &Window, session: &str) -> Vec<Call> {
     calls.flatten().collect()
 }
 
-/// A chat without what two windows may say a moment apart: when a call was heard, and what its output came to.
+/// A chat without what two windows may say a moment apart: when a call was heard.
 fn settled(window: &Window, session: &str) -> Vec<Block> {
     let mut chat = window.chats[session].clone();
     for block in &mut chat {
@@ -26,7 +26,6 @@ fn settled(window: &Window, session: &str) -> Vec<Block> {
             for call in calls {
                 call.at_ms = 0;
                 call.took_ms = call.took_ms.map(|_| 0);
-                call.result.clear();
             }
         }
     }
@@ -415,6 +414,43 @@ async fn a_row_says_what_its_session_does_and_what_it_changed() {
     next.until("the list again", |w| !w.sessions.is_empty())
         .await;
     assert_eq!(after(&next), (None, None, Some(changes)));
+}
+
+/// What came of a call is stored with it: a window that opens later shows it for older turns too, and what was printed or
+/// read is in none of it.
+#[tokio::test]
+async fn an_older_turn_still_says_what_came_of_its_calls() {
+    let world = World::new();
+    let mut window = world.ready().await;
+    let made = [
+        json!({"tool":"Bash","input":{"command":"npm test"},"result":"it printed\n42 passed"}),
+        json!({"tool":"Read","input":{"file_path":world.path("Studio/a.rs")},"result":"     1\tit held\n     2\t"}),
+    ];
+    let text: String = made.iter().map(|c| format!("CALL {c}\n")).collect();
+    let id = window.start(&text).await;
+    window.ended(&id, 1).await;
+    window.act(Act::Send {
+        session: id.clone(),
+        text: "NARRATE".into(),
+    });
+    window.ended(&id, 2).await;
+    let mut later = Window::open(&world.options);
+    later.until("the list", |w| !w.sessions.is_empty()).await;
+    later.act(Act::Open(id.clone()));
+    later.ended(&id, 2).await;
+    for window in [&window, &later] {
+        let first: Vec<_> = calls(window, &id).into_iter().take(2).collect();
+        let first: Vec<_> = first.iter().map(|c| c.result.as_str()).collect();
+        assert_eq!(first, ["42 passed", "2 lines"]);
+    }
+    let detail = world.call("detail", json!({"thread":id})).await;
+    let rows = detail["messages"].as_array().unwrap().iter();
+    let steps: String = rows
+        .filter_map(|r| r["body"].as_str())
+        .filter(|body| body.contains(r#""type":"step""#))
+        .collect();
+    assert!(steps.contains("2 lines"), "{steps}");
+    assert!(!steps.contains("it printed") && !steps.contains("it held"));
 }
 
 #[tokio::test]

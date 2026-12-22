@@ -1236,6 +1236,7 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
                     output: None,
                     output_bytes: None,
                     tool: sequence_core::StepTool::of_wire(name),
+                    result: None,
                 });
                 if kind == StepKind::Edit {
                     let path = input["file_path"].as_str().unwrap_or(&target);
@@ -1444,9 +1445,43 @@ fn map_tool_results(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<A
                 .then(|| sequence_core::proof::keep_output(&text)),
             output_bytes: matches!(name, "Bash" | "PowerShell").then_some(text.len() as u64),
             tool: sequence_core::StepTool::of_wire(name),
+            result: came_of(name, failed, &text, &v["tool_use_result"]),
         });
     }
     out
+}
+
+/// What came of a call in a few words: a command by its output, a `Read` by its lines. `None` for the other tools, and
+/// for a command that went on in the background: that text is Claude Code's, not the command's.
+fn came_of(name: &str, failed: bool, text: &str, result: &Value) -> Option<String> {
+    match name {
+        "Bash" | "PowerShell" if result["backgroundTaskId"].is_null() => {
+            // Claude Code puts the exit code in a line of its own before the output.
+            let own = text
+                .split_once('\n')
+                .filter(|(first, _)| failed && first.starts_with("Exit code "));
+            Some(sequence_core::proof::outcome(own.map_or(text, |o| o.1)))
+        }
+        "Read" if !failed => lines_read(text, result),
+        _ => None,
+    }
+}
+
+/// How many lines a `Read` gave: Claude Code's own count, else the lines it numbered. `None` for a file that is not
+/// text (a picture, a PDF).
+fn lines_read(text: &str, result: &Value) -> Option<String> {
+    let numbered = |line: &&str| {
+        let rest = line
+            .trim_start()
+            .trim_start_matches(|c: char| c.is_ascii_digit());
+        rest.len() < line.trim_start().len() && rest.starts_with(['\t', '\u{2192}'])
+    };
+    let own = result["file"]["numLines"].as_u64();
+    let lines = own.or_else(|| Some(text.lines().filter(numbered).count() as u64));
+    lines.filter(|n| *n > 0).map(|n| match n {
+        1 => "1 line".into(),
+        n => format!("{n} lines"),
+    })
 }
 
 /// A command's exit code as Claude Code reports it, `None` whenever it does not say. Only `Bash` and `PowerShell` run
@@ -3277,6 +3312,64 @@ mod tests {
             timestamp_ms(&json!({"timestamp": "2026-10-22T14:14:13.240+02:00"})),
             None
         );
+    }
+
+    #[test]
+    fn a_calls_end_says_what_came_of_it_and_never_what_was_read() {
+        let end = |name: &str, failed: bool, text: &str, extra: Value| {
+            let call = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":name,
+                "input":{"file_path":"/w/a.rs","command":"npm test"}}]}});
+            let done = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a",
+                "content":text,"is_error":failed}]},"tool_use_result":extra});
+            let evs = map_all(&format!("{call}\n{done}"));
+            let last = evs.iter().rev().find_map(|e| match e {
+                AgentEvent::Step { result, .. } => Some(result.clone()),
+                _ => None,
+            });
+            last.expect("the call's end")
+        };
+        let none = Value::Null;
+        for (got, want) in [
+            (
+                end("Bash", false, "42 passed\n", none.clone()),
+                Some("42 passed"),
+            ),
+            (
+                end("Bash", true, "Exit code 1\na\nb", none.clone()),
+                Some("2 lines"),
+            ),
+            (
+                end(
+                    "Bash",
+                    false,
+                    "Running with ID: 1",
+                    json!({"backgroundTaskId":"1"}),
+                ),
+                None,
+            ),
+            (
+                end("Read", false, "x", json!({"file":{"numLines":96}})),
+                Some("96 lines"),
+            ),
+            (
+                end(
+                    "Read",
+                    false,
+                    "     1\tkey = \"s3cret\"\n     2\t",
+                    none.clone(),
+                ),
+                Some("2 lines"),
+            ),
+            (
+                end("Read", false, "1\u{2192}a", none.clone()),
+                Some("1 line"),
+            ),
+            (end("Read", false, "[a picture]", none.clone()), None),
+            (end("Read", true, "No such file", none.clone()), None),
+            (end("Grep", false, "a.rs:1: x", none.clone()), None),
+        ] {
+            assert_eq!(got.as_deref(), want);
+        }
     }
 
     #[test]

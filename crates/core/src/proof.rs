@@ -75,6 +75,56 @@ pub fn keep_output(text: &str) -> String {
     cap_output(&redact(text)).0
 }
 
+/// A command's whole output in a few words: how its tests went, or how many lines it printed.
+pub fn outcome(output: &str) -> String {
+    // "test result: ok. 48 passed; 2 failed;" comes once for each program Cargo tests; other runners say it once.
+    let number = |line: &str, word: &str| -> Option<u64> {
+        let mut words = line.split_whitespace().peekable();
+        while let Some(n) = words.next() {
+            let next = words.peek().map(|w| w.trim_end_matches([',', ';', '.']));
+            if next == Some(word) {
+                return n.parse().ok();
+            }
+        }
+        None
+    };
+    // One pass, and only a line that names a count is split into words: a build's output is long.
+    let (mut lines, mut sums, mut last) = (0u64, [None; 2], [None; 2]);
+    let mut blank = 0;
+    for line in output.lines() {
+        // Empty lines at the end are not counted.
+        match line.trim().is_empty() {
+            true => blank += 1,
+            false => (lines, blank) = (lines + blank + 1, 0),
+        }
+        if !line.contains("passed") && !line.contains("failed") {
+            continue;
+        }
+        let counts = ["passed", "failed"].map(|word| number(line, word));
+        if counts == [None; 2] {
+            continue;
+        }
+        last = counts;
+        if line.starts_with("test result:") {
+            for (sum, n) in sums.iter_mut().zip(counts) {
+                *sum = Some(sum.unwrap_or(0) + n.unwrap_or(0));
+            }
+        }
+    }
+    let counts = if sums == [None; 2] { last } else { sums };
+    match counts.map(|n| n.unwrap_or(0)) {
+        [0, 0] => {}
+        [passed, 0] => return format!("{passed} passed"),
+        [0, failed] => return format!("{failed} failed"),
+        [passed, failed] => return format!("{failed} failed, {passed} passed"),
+    }
+    match lines {
+        0 => "no output".into(),
+        1 => "1 line".into(),
+        n => format!("{n} lines"),
+    }
+}
+
 /// What a secret is replaced with (the same word the page export uses, app/ui/src/pages.ts).
 pub const REDACTED: &str = "[redacted]";
 

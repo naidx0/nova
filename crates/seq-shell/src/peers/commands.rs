@@ -3308,6 +3308,7 @@ mod tests {
                 output: None,
                 output_bytes: None,
                 tool: None,
+                result: None,
             };
             log.append(7, runlog::from_event("claude", &step).unwrap())
                 .unwrap();

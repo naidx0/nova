@@ -32,6 +32,7 @@ fn step(status: StepStatus, id: &str, output: Option<&str>) -> AgentEvent {
         output: output.map(str::to_string),
         output_bytes: output.map(|s| s.len() as u64),
         tool: None,
+        result: None,
     }
 }
 

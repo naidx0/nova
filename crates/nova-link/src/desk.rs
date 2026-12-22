@@ -37,8 +37,6 @@ const PATCHES: usize = 4;
 const DIFFS: usize = 300;
 /// The engine takes at most 256 KB of typing at once.
 const TYPED: usize = 64 << 10;
-/// The newest rows, enough to find the calls that just ended.
-const NEWEST: u32 = 40;
 const PACE: Duration = Duration::from_millis(200);
 
 /// Something kept up to date by reading it again. One read of each is out at a time.
@@ -52,8 +50,6 @@ enum Read {
     Chat(Id),
     Queue(Id),
     Agents(Id),
-    /// Where the newest calls of a chat are stored.
-    Rows(Id),
 }
 
 #[derive(Default)]
@@ -87,8 +83,6 @@ enum Then {
     Names(Id),
     Patch(Id, u64, usize),
     Files(Id, String),
-    /// A command's output by its row.
-    Output(Id, i64),
     Open(Id, (u16, u16)),
     Size(Id),
 }
@@ -348,7 +342,7 @@ impl Desk {
         const MAYBE: &str =
             "The connection dropped before Nova's engine answered. Check the chat before you try again.";
         match then {
-            Then::Read(..) | Then::Nothing | Then::Size(_) | Then::Output(..) => {}
+            Then::Read(..) | Then::Nothing | Then::Size(_) => {}
             Then::Send(id, text) => self.failed(Some(id), MAYBE, Some(text)),
             Then::Start(start) => self.unstarted(start, MAYBE, true),
             Then::Answer(ask, reply) => {
@@ -416,7 +410,6 @@ impl Desk {
                 Read::Chat(id) => ("detail", json!({"thread":id,"limit":ROWS})),
                 Read::Queue(id) => ("queue_list", json!({"thread_id":number(id)})),
                 Read::Agents(id) => ("thread_sessions", json!({"thread_id":number(id)})),
-                Read::Rows(id) => ("detail", json!({"thread":id,"limit":NEWEST})),
             };
             self.call(method, params, Then::Read(read, now));
         }
@@ -510,16 +503,6 @@ impl Desk {
                 session,
                 folder,
             }),
-            Then::Output(id, row) => {
-                let text = value["text"].as_str().unwrap_or_default();
-                if value.is_null() {
-                    return;
-                }
-                if let Some(chat) = self.chats.get_mut(&id) {
-                    chat.came(row, call::came_of(text, value["cut"] == true));
-                    self.show_chat(&id);
-                }
-            }
             Then::Open(id, size) => self.opened(id, size, value.as_str()),
         }
     }
@@ -527,7 +510,7 @@ impl Desk {
     fn refused(&mut self, then: Then, why: &str) {
         match then {
             Then::Read(read, _) => self.unread(read, why),
-            Then::Nothing | Then::Output(..) => {}
+            Then::Nothing => {}
             Then::Act(id) | Then::Names(id) | Then::Files(id, _) => {
                 self.failed(Some(id), why, None)
             }
@@ -574,7 +557,7 @@ impl Desk {
                     self.failed(Some(id.clone()), why, None);
                 }
             }
-            Read::Branch(_) | Read::Queue(_) | Read::Agents(_) | Read::Rows(_) => {}
+            Read::Branch(_) | Read::Queue(_) | Read::Agents(_) => {}
         }
     }
 
@@ -582,10 +565,9 @@ impl Desk {
         if let Read::Chat(id) = read {
             // A long chat takes a while to read. Its next read waits for this one.
             let folder = self.home.folders.get(&id).cloned().unwrap_or_default();
-            let known = self.chats.get(&id).map(Chat::results);
             let done = self.copies.0.clone();
             tokio::task::spawn_blocking(move || {
-                let snap = Snapshot::read(&value, &folder, known.unwrap_or_default());
+                let snap = Snapshot::read(&value, &folder);
                 let _ = done.send(Copy { id, asked, snap });
             });
             return;
@@ -635,32 +617,7 @@ impl Desk {
                     self.show_chat(&id);
                 }
             }
-            Read::Rows(id) => {
-                let Some(chat) = self.chats.get_mut(&id) else {
-                    return;
-                };
-                for row in value["messages"].as_array().into_iter().flatten() {
-                    let step = row["body"].as_str().unwrap_or_default();
-                    let step = serde_json::from_str::<Value>(step).unwrap_or_default();
-                    let ended = step["type"] == "step" && step["output_hash"].is_string();
-                    if let (true, Some(call), Some(row)) =
-                        (ended, step["id"].as_str(), row["id"].as_i64())
-                    {
-                        chat.stored(call, row);
-                    }
-                }
-                self.outputs(&id);
-            }
             Read::Chat(_) => {}
-        }
-    }
-
-    /// Reads what came of the commands that ended.
-    fn outputs(&mut self, id: &Id) {
-        let rows = self.chats.get_mut(id).map(Chat::outputs);
-        for row in rows.unwrap_or_default() {
-            let params = json!({"thread_id":number(id),"step":format!("m{row}")});
-            self.call("proof_output", params, Then::Output(id.clone(), row));
         }
     }
 
@@ -700,7 +657,6 @@ impl Desk {
             self.want(Read::Agents(id.clone()), NOW);
         }
         self.show_chat(&id);
-        self.outputs(&id);
     }
 
     // What the window is told.
@@ -947,9 +903,6 @@ impl Desk {
             Some("output") => self.came(id, Kind::Run, event["size"].as_u64().unwrap_or(0)),
             Some("step") if event["status"] != "running" => {
                 self.came(id, Kind::Edit, size("patch"));
-                if event["output_hash"].is_string() && self.chats.contains_key(id) {
-                    self.want(Read::Rows(id.clone()), SOON);
-                }
             }
             Some("exit") => self
                 .pace
@@ -1109,7 +1062,6 @@ impl Desk {
             self.chats.remove(&id);
             self.reads.remove(&Read::Chat(id.clone()));
             self.reads.remove(&Read::Queue(id.clone()));
-            self.reads.remove(&Read::Rows(id.clone()));
             self.reads.remove(&Read::Agents(id));
             return self.look_far();
         }

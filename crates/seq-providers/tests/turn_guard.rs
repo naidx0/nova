@@ -388,6 +388,7 @@ fn failed_step(
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 

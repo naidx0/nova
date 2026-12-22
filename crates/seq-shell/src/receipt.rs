@@ -235,6 +235,7 @@ mod tests {
                         output: None,
                         output_bytes: None,
                         tool: None,
+                        result: None,
                     },
                 )
                 .unwrap(),

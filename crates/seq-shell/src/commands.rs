@@ -668,6 +668,7 @@ fn below_minimum_step_within(
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     })
 }
 

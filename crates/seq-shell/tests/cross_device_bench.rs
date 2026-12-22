@@ -251,6 +251,7 @@ fn step_done(i: usize) -> AgentEvent {
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 

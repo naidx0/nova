@@ -3,11 +3,9 @@
 //! The engine announces words up to a tenth of a second before it stores them, and its replies and events may cross. So
 //! neither a stored copy nor the stream alone is the whole chat. Each copy is placed by counting: `pos` is where the
 //! stream stands in the turn's words and `Turn::held` is how many of them the copy has. Words are added only past that.
-use crate::call::Results;
 use crate::turn::{memory, plan, shows, steps, Memory, Snapshot, Turn};
 use nova_model::{Agent, Block, Event, Id, Phase, Pick};
 use serde_json::Value;
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Words announced this long before a read are in what it returns.
@@ -15,8 +13,6 @@ const STORED: Duration = Duration::from_millis(250);
 const SOON: Duration = Duration::from_millis(100);
 /// A live event and its row are timed apart by less than this.
 const SAME_MS: u64 = 2000;
-/// Outputs read of one turn, the newest first.
-const OUTPUTS: usize = 40;
 
 enum Sync {
     /// No turn is being heard. `known`: a copy read since this chat was last out of touch says so too.
@@ -52,8 +48,6 @@ pub struct Chat {
     memory: Said<Option<Memory>>,
     pick: Said<Option<Pick>>,
     usage: Said<Option<Usage>>,
-    /// Rows whose output was asked for.
-    asked: HashSet<i64>,
 }
 
 /// What a turn used so far.
@@ -105,7 +99,6 @@ impl Chat {
             memory: Said::default(),
             pick: Said::default(),
             usage: Said::default(),
-            asked: HashSet::new(),
         }
     }
 
@@ -250,9 +243,7 @@ impl Chat {
         };
         self.sync = next;
         self.running = snap.running;
-        let results = std::mem::take(&mut self.turn.results);
         self.turn = snap.turn;
-        self.turn.results.extend(results);
         self.fresh = Some(snap.past);
         self.plan.now = snap.plan;
         self.memory.now = snap.memory;
@@ -338,25 +329,6 @@ impl Chat {
         }
     }
 
-    /// The rows of outputs to read now. Each is given once.
-    pub fn outputs(&mut self) -> Vec<i64> {
-        let mut rows = self.turn.unread(OUTPUTS);
-        rows.retain(|row| self.asked.insert(*row));
-        rows
-    }
-
-    pub fn stored(&mut self, id: &str, row: i64) {
-        self.turn.stored(id, row);
-    }
-
-    pub fn came(&mut self, row: i64, result: String) {
-        self.turn.results.insert(row, result);
-    }
-
-    pub fn results(&self) -> Results {
-        self.turn.results.clone()
-    }
-
     fn draw(&mut self, session: Id) -> Option<Event> {
         let mut new = self.turn.blocks(self.running);
         new.extend(self.queued.iter().map(|text| Block::You {
@@ -388,7 +360,7 @@ fn apply(turn: &mut Turn, pos: &mut usize, event: &Value) {
     if event["type"] != "text" {
         // Its place is before words the copy already has, so the copy has it too, at its latest state or a newer one.
         if *pos >= turn.held || event["type"] == "step" {
-            turn.push(event, now_ms(), None);
+            turn.push(event, now_ms());
         }
         return;
     }
@@ -518,7 +490,6 @@ mod tests {
             Snapshot::read(
                 &json!({"detail":{"turn_started_at_ms":began},"messages":rows}),
                 "",
-                Results::new(),
             )
         }
     }

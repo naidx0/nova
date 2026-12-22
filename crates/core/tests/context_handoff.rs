@@ -44,6 +44,7 @@ fn step(kind: StepKind, target: &str, status: StepStatus, id: &str) -> AgentEven
         output: None,
         output_bytes: None,
         tool: None,
+        result: None,
     }
 }
 

@@ -152,6 +152,7 @@ mod tests {
                 output: None,
                 output_bytes: None,
                 tool: None,
+                result: None,
             },
         )
         .expect("a running step is a tool call")
