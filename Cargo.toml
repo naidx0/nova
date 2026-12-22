@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/seq-bridge", "crates/core", "crates/seq-guards", "crates/daemon", "crates/seq-providers", "crates/seq-accounts", "crates/seq-usage", "crates/seq-clis", "crates/seq-mcp", "crates/seq-peer", "crates/seq-relay", "crates/seq-remote", "crates/seq-vault", "crates/seq-http-bridge", "crates/seq-shell", "crates/seq-sync", "crates/seq-corpus-net", "crates/seq-id", "crates/seq-idd", "crates/nova-model"]
+members = ["crates/seq-bridge", "crates/core", "crates/seq-guards", "crates/daemon", "crates/seq-providers", "crates/seq-accounts", "crates/seq-usage", "crates/seq-clis", "crates/seq-mcp", "crates/seq-peer", "crates/seq-relay", "crates/seq-remote", "crates/seq-vault", "crates/seq-http-bridge", "crates/seq-shell", "crates/seq-sync", "crates/seq-corpus-net", "crates/seq-id", "crates/seq-idd", "crates/nova-model", "crates/nova-link"]
 
 [workspace.package]
 version = "0.4.1"

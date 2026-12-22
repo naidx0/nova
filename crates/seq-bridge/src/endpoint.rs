@@ -30,8 +30,7 @@ impl Endpoint {
             .filter(|s| !s.is_empty())
             .map(std::path::absolute)
             .transpose()?;
-        let descriptor =
-            json!({"host_generation":generation,"pid":pid,"port":port,"profile":profile});
+        let descriptor = json!({"host_generation":generation,"pid":pid,"port":port,"profile":profile,"version":env!("CARGO_PKG_VERSION")});
         let data = std::path::absolute(&paths.data)?;
         let secret = format!(
             "{}\n",

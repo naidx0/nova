@@ -3437,6 +3437,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-link"
+version = "0.4.1"
+dependencies = [
+ "futures-util",
+ "nova-model",
+ "sequence-core",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "nova-model"
 version = "0.4.1"
 
