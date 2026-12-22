@@ -3510,6 +3510,7 @@ qualifies remote ids with the host key. Opening a row selects its host before re
 The desktop announces each introduction once per profile and lists descendants beside Remove.
 
 After a wake or endpoint address change the host discards cached reachability and starts a fresh look, interrupting reconnect delays.
+Across windows a remote computer can hold three shells and eight terminal calls at once. Remote opens stop at twelve of the sixteen shells so the local desktop keeps room.
 A computer exchanges a removal receipt on a dedicated `sync` greeting, also on restart and when access resumes.
 It names the public pairing commitment so an old receipt cannot remove a later pairing. No RPC passes on that stream.
 

@@ -168,7 +168,17 @@ fn open(
             return Ok(json!(existing));
         }
     }
-    if sessions.len() >= 16 {
+    if sessions.len() >= 16
+        || device.as_ref().is_some_and(|d| {
+            sessions.len() >= 12
+                || sessions
+                    .values()
+                    .filter_map(|s| s.device.as_ref())
+                    .filter(|other| d.same_device(other))
+                    .count()
+                    >= 3
+        })
+    {
         return Err("Too many terminals".into());
     }
     if let Some(thread) = thread {
@@ -323,6 +333,7 @@ type Request = (
     Sender<Value>,
     Option<crate::phone::Session>,
     tokio::sync::mpsc::OwnedPermit<Value>,
+    Option<tokio::sync::OwnedSemaphorePermit>,
 );
 
 type Queue = mpsc::SyncSender<Option<Request>>;
@@ -366,7 +377,7 @@ impl Terminals {
                         !s.device.as_ref().is_some_and(|d| d.ended())
                             && matches!(s.child.try_wait(), Ok(None))
                     });
-                    if let Some((id, method, p, owner, device, reply)) = request {
+                    if let Some((id, method, p, owner, device, reply, _slot)) = request {
                         // A computer removed while its keystrokes waited here types nothing more.
                         let result = if device.as_ref().is_some_and(|d| d.ended()) {
                             Err(crate::phone::ELSEWHERE.into())
@@ -400,10 +411,31 @@ impl Terminals {
         if let Some(d) = &device {
             d.terminals.get_or_init(|| Wake(Arc::downgrade(queue)));
         }
+        let slot = device.as_ref().map(|d| d.terminal_call()).transpose()?;
         queue
-            .try_send(Some((id, method, params, tx, device, reply)))
+            .try_send(Some((id, method, params, tx, device, reply, slot)))
             .map_err(|_| "Terminal busy or closed".into())
     }
+}
+
+#[test]
+fn device_queue_leaves_room_for_local_input() {
+    let (send, receive) = mpsc::sync_channel(64);
+    let terminals = Terminals {
+        requests: Some(Arc::new(send)),
+        worker: None,
+    };
+    let (tx, _rx) = tokio::sync::mpsc::channel(100);
+    let device = crate::phone::Session::default();
+    let submit = |who| terminals.submit(1, "terminal.write".into(), Value::Null, tx.clone(), who);
+    for _ in 0..8 {
+        submit(Some(device.clone())).unwrap();
+    }
+    assert!(submit(Some(device.clone())).is_err());
+    submit(None).unwrap();
+    submit(Some(crate::phone::Session::default())).unwrap();
+    drop(receive.recv().unwrap());
+    submit(Some(device)).unwrap();
 }
 
 impl Drop for Terminals {

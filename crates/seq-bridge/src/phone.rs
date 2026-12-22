@@ -203,6 +203,7 @@ pub fn may(method: &str, p: &Value) -> bool {
 #[derive(Default)]
 struct Work {
     cancelled: bool,
+    terminal_calls: Option<Arc<Semaphore>>,
     actions: Vec<u64>,
     preview: Option<u64>,
     events: Option<Arc<dyn seq_shell::Events>>,
@@ -238,6 +239,21 @@ impl Session {
             role,
             ..Session::default()
         }
+    }
+
+    pub fn same_device(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.work, &other.work)
+    }
+
+    pub fn terminal_call(&self) -> R<OwnedSemaphorePermit> {
+        self.work
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .terminal_calls
+            .get_or_insert_with(|| Arc::new(Semaphore::new(8)))
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "Terminal busy or closed".into())
     }
 
     pub fn ended(&self) -> bool {
