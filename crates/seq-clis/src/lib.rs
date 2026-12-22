@@ -963,8 +963,48 @@ pub fn refresh_path_from_login_shell_with(timeout: Duration) -> bool {
     true
 }
 
-/// The Windows twin (T3's `refreshWindowsPath`): the profile folders the installers use join the
-/// process PATH — installers wrote them to the registry after the app's launch read it. `true`
+/// The PATH a program started now would get: this computer's, then the person's, as the registry has them.
+#[cfg(windows)]
+fn registry_path() -> Vec<PathBuf> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
+    // A value with %NAMES% in it comes back with them filled in.
+    let read = |root: HKEY, key: PCWSTR| {
+        let mut buf = vec![0u16; 32 << 10];
+        let mut len = (buf.len() * 2) as u32;
+        let to = Some(buf.as_mut_ptr().cast());
+        let got = unsafe {
+            RegGetValueW(
+                root,
+                key,
+                w!("Path"),
+                RRF_RT_REG_SZ,
+                None,
+                to,
+                Some(&mut len),
+            )
+        };
+        let text = &buf[..(len as usize / 2).min(buf.len())];
+        let text = String::from_utf16_lossy(text);
+        (got == ERROR_SUCCESS).then(|| text.trim_end_matches('\0').to_owned())
+    };
+    let machine = w!("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
+    [
+        read(HKEY_LOCAL_MACHINE, machine),
+        read(HKEY_CURRENT_USER, w!("Environment")),
+    ]
+    .iter()
+    .flatten()
+    .flat_map(std::env::split_paths)
+    .filter(|dir| dir.is_absolute())
+    .collect()
+}
+
+/// The Windows twin (T3's `refreshWindowsPath`): what the registry's PATH and the profile folders the installers use
+/// have that this process's PATH lacks joins it, because installers changed them after the app's launch read it. `true`
 /// when PATH gained a directory.
 #[cfg(windows)]
 pub fn refresh_path_from_login_shell() -> bool {
@@ -972,7 +1012,8 @@ pub fn refresh_path_from_login_shell() -> bool {
         return false;
     }
     let env = std::env::var("PATH").unwrap_or_default();
-    let merged = sequence_core::detect::path_with_user_dirs(&env);
+    let merged = with_install_dirs(&env, &registry_path());
+    let merged = sequence_core::detect::path_with_user_dirs(&merged);
     if merged == env {
         return false;
     }

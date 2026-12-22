@@ -242,3 +242,21 @@ fn refresh_reports_path_gained_dirs() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An installer that ran after this process started put its folder in the registry's PATH, never in this process's.
+#[cfg(windows)]
+#[test]
+fn a_check_again_reads_the_path_installers_changed() {
+    let system = std::env::var("SystemRoot").unwrap() + "\\System32";
+    let has = |path: &str| {
+        std::env::split_paths(path).any(|d| d.as_os_str().eq_ignore_ascii_case(&system))
+    };
+    std::env::remove_var("SEQUENCE_DEBUG_PROFILE");
+    std::env::set_var("PATH", "C:\\only-here");
+    assert!(!has(&app_path()), "control: not found before");
+    assert!(refresh_path_from_login_shell());
+    let path = std::env::var("PATH").unwrap();
+    assert!(path.starts_with("C:\\only-here;"), "{path}");
+    assert!(has(&app_path()));
+    assert!(!refresh_path_from_login_shell(), "nothing new");
+}

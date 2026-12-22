@@ -222,12 +222,8 @@ fn unregister(provider: &str, id: u64) {
     }
 }
 
-/// Ends the sign-in waiting for a code (the row's Cancel): its CLI is stopped and the sign-in reports it was cancelled.
-pub fn cancel_sign_in(provider: &str) {
-    if let Some(m) = INBOX.lock().unwrap().as_mut() {
-        m.remove(provider);
-    }
-}
+/// Why a sign-in ended that the person cancelled.
+pub(crate) const CANCELLED: &str = "the sign-in was cancelled";
 
 #[cfg(unix)]
 mod unix {
@@ -389,6 +385,7 @@ pub async fn run(
     args: Vec<String>,
     env: seq_providers::EnvVars,
     link_wait: Duration,
+    stop: &tokio::sync::Notify,
     on: impl Fn(PtyStep) + Send + Sync + 'static,
 ) -> Result<(), String> {
     let mut pty =
@@ -396,7 +393,10 @@ pub async fn run(
     let (ticket, inbox) = register(provider);
     let mut codes = vec![];
     let mut seen = Seen::default();
-    let result = drive(&mut pty, &inbox, link_wait, &on, &mut seen, &mut codes).await;
+    let result = tokio::select! {
+        ran = drive(&mut pty, &inbox, link_wait, &on, &mut seen, &mut codes) => ran,
+        _ = stop.notified() => Err(CANCELLED.into()),
+    };
     unregister(provider, ticket);
     let _ = pty.child.start_kill();
     result.map_err(|reason| scrub(&reason, &codes))
@@ -423,7 +423,7 @@ async fn drive(
             },
             sent = inbox.recv(), if seen.asked => {
                 let Ok(sent) = sent else {
-                    return Err("the sign-in was cancelled".into());
+                    return Err(CANCELLED.into());
                 };
                 // One line, then Enter; the terminal turns the carriage return into the CLI's newline.
                 let line = format!("{sent}\r");
@@ -470,13 +470,17 @@ pub async fn run(
     args: Vec<String>,
     env: seq_providers::EnvVars,
     link_wait: Duration,
+    stop: &tokio::sync::Notify,
     on: impl Fn(PtyStep) + Send + Sync + 'static,
 ) -> Result<(), String> {
     let pty = windows::spawn(&program, &args, &env).map_err(|x| format!("could not start: {x}"))?;
     let (ticket, inbox) = register(provider);
     let mut codes = vec![];
     let mut seen = Seen::default();
-    let result = drive_windows(&pty, &inbox, link_wait, &on, &mut seen, &mut codes).await;
+    let result = tokio::select! {
+        ran = drive_windows(&pty, &inbox, link_wait, &on, &mut seen, &mut codes) => ran,
+        _ = stop.notified() => Err(CANCELLED.into()),
+    };
     unregister(provider, ticket);
     pty.start_kill();
     let _ = pty.wait().await;
@@ -503,7 +507,7 @@ async fn drive_windows(
             },
             sent = inbox.recv(), if seen.asked => {
                 let Ok(sent) = sent else {
-                    return Err("the sign-in was cancelled".into());
+                    return Err(CANCELLED.into());
                 };
                 let line = format!("{sent}\r");
                 codes.push(sent);

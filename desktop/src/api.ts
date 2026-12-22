@@ -1064,6 +1064,7 @@ export interface DesktopRpc {
   "connect.invite_cancel": [NoArgs, null];
   "connect.invite_allow": [{ key: string }, ConnectStatus];
   "connect.invite_join": [{ link: string }, { state: "sent"; host: string }];
+  agent_command: [{ provider: string }, string];
   agent_commands: [ProjectScope & { provider: string }, { name: string; description: string; hint?: string }[]];
   archived_threads: [NoArgs, { id: string; title: string }[]];
   restore_thread: [{ thread: string }, boolean];
@@ -1230,6 +1231,20 @@ export interface DesktopRpc {
   accounts_unfinished: [{}, { id: string; provider: string; name: string }[]];
   accounts_recover: [{ account_id: string }, null];
   accounts_confirm_login: [{ account_id: string; request: string }, null];
+  accounts_connect_cancel: [{ provider: string }, null];
+  engines: [
+    { again?: boolean },
+    {
+      provider: string;
+      name: string;
+      installed: boolean;
+      added: boolean;
+      sign_in: "here" | "code" | "terminal";
+      managed: boolean;
+      command: string | null;
+    }[],
+  ];
+  engines_add: [{ providers: string[] }, Data];
   accounts_sign_in_again: [{ account_id: string; request: string }, null];
   accounts_read_plans: [NoArgs, number];
   accounts_pin: [{ thread: string; account_id: string }, Pin];

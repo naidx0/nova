@@ -6,6 +6,7 @@ mod connect;
 mod device_tests;
 mod endpoint;
 mod engine;
+mod engines;
 mod files;
 mod host;
 mod phone;

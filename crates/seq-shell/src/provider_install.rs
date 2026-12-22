@@ -82,7 +82,8 @@ pub(crate) fn signing_in(provider: &str) -> bool {
         .is_some_and(|leases| leases.get(provider).is_some_and(|n| *n > 0))
 }
 
-fn supported(provider: &str) -> bool {
+/// Nova can install and update this CLI itself.
+pub fn supported(provider: &str) -> bool {
     matches!(provider, "antigravity" | "codex")
 }
 

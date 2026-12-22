@@ -288,7 +288,7 @@ impl Api {
     }
 
     /// The ids of the agent CLIs detected on this computer (fakes in tests).
-    pub(crate) fn installed_ids(&self) -> Vec<String> {
+    pub fn installed_ids(&self) -> Vec<String> {
         self.detected().into_iter().map(|d| d.kind).collect()
     }
 

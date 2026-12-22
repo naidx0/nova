@@ -342,9 +342,36 @@ pub async fn connect_with(
     offer_existing: bool,
     on: impl Fn(Connect) + Send + Sync + 'static,
 ) -> R<Option<seq_accounts::Account>> {
-    connect_request(db, provider, program, extra_env, offer_existing, None, on).await
+    let stop = Stop::default();
+    connect_request(
+        db,
+        provider,
+        program,
+        extra_env,
+        offer_existing,
+        None,
+        stop,
+        on,
+    )
+    .await
 }
 
+/// The person's Cancel, heard whenever it comes: before the CLI starts, or while it waits.
+type Stop = std::sync::Arc<tokio::sync::Notify>;
+
+/// The newest sign-in of each provider that runs now.
+static CONNECTS: Mutex<std::collections::BTreeMap<String, Stop>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+/// Ends `provider`'s sign-in: its CLI is stopped, the account made for it goes and it ends as `Connect::Failed`. Nothing
+/// happens when none runs.
+pub fn cancel_connect(provider: &str) {
+    if let Some(stop) = CONNECTS.guard().get(provider) {
+        stop.notify_one();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn connect_request(
     db: impl Fn() -> R<seq_accounts::Accounts>,
     provider: &str,
@@ -352,6 +379,7 @@ async fn connect_request(
     extra_env: Vec<(String, String)>,
     offer_existing: bool,
     request: Option<&str>,
+    stop: Stop,
     on: impl Fn(Connect) + Send + Sync + 'static,
 ) -> R<Option<seq_accounts::Account>> {
     login_args(provider).ok_or_else(|| format!("{provider} has no one-click sign-in"))?;
@@ -379,9 +407,11 @@ async fn connect_request(
     };
     let reserved = account.clone();
     let login_db = move || db().map(|db| db.for_login(&reserved));
-    login_account(login_db, account, true, request, program, extra_env, on)
-        .await
-        .map(Some)
+    login_account(
+        login_db, account, true, request, program, extra_env, stop, on,
+    )
+    .await
+    .map(Some)
 }
 
 /// One real provider run for Add provider's setup: a one-word prompt in a throwaway folder, with every tool off.
@@ -467,6 +497,7 @@ pub async fn sign_in_again(
         None,
         program,
         extra_env,
+        Stop::default(),
         std::sync::Arc::new(on),
     )
     .await
@@ -474,6 +505,7 @@ pub async fn sign_in_again(
 
 /// The CLI's login on `account`. A login that does not finish takes the account away only when it was `new` (made for
 /// this Connect): an account signed in again keeps its id, default and pinned chats, signed out until a login finishes.
+#[allow(clippy::too_many_arguments)]
 async fn login_account(
     db: impl Fn() -> R<seq_accounts::Accounts>,
     account: seq_accounts::Account,
@@ -481,6 +513,7 @@ async fn login_account(
     request: Option<&str>,
     program: PathBuf,
     extra_env: Vec<(String, String)>,
+    stop: Stop,
     on: std::sync::Arc<impl Fn(Connect) + Send + Sync + 'static>,
 ) -> R<seq_accounts::Account> {
     let _sign_in_lease = (!new).then(|| crate::provider_install::sign_in_lease(&account.provider));
@@ -518,15 +551,21 @@ async fn login_account(
     let ran = if pasted_code_login(&account.provider) {
         let o3 = on.clone();
         let provider = account.provider.clone();
-        crate::rt::spawn(pty_login(provider, program.clone(), args, env, move |c| {
-            o3(c)
-        }))
-        .await
-        .map_err(e)?
-    } else {
-        crate::rt::spawn(login_run(program.clone(), args, env, LINK_WAIT, step))
+        let on = move |c| o3(c);
+        crate::rt::spawn(pty_login(provider, program.clone(), args, env, stop, on))
             .await
             .map_err(e)?
+    } else {
+        let login = login_run(program.clone(), args, env, LINK_WAIT, step);
+        crate::rt::spawn(async move {
+            // Letting go of the login stops its CLI.
+            tokio::select! {
+                ran = login => ran,
+                _ = stop.notified() => Err(crate::login_pty::CANCELLED.into()),
+            }
+        })
+        .await
+        .map_err(e)?
     };
     let db = db()?;
     match ran {
@@ -565,7 +604,8 @@ pub fn pasted_code_login(provider: &str) -> bool {
     cfg!(any(unix, windows)) && provider == "claude"
 }
 
-pub use crate::login_pty::{cancel_sign_in, submit_sign_in_code};
+pub use crate::login_pty::submit_sign_in_code;
+pub use seq_providers::chat_runnable;
 
 #[cfg(any(unix, windows))]
 async fn pty_login(
@@ -573,17 +613,18 @@ async fn pty_login(
     program: PathBuf,
     args: Vec<String>,
     env: seq_providers::EnvVars,
+    stop: Stop,
     on: impl Fn(Connect) + Send + Sync + 'static,
 ) -> Result<(), String> {
     use crate::login_pty::PtyStep;
-    crate::login_pty::run(&provider, program, args, env, LINK_WAIT, move |step| {
+    let step = move |step| {
         on(match step {
             PtyStep::Link(url) => Connect::Browser { url, host: None },
             PtyStep::WantsCode(url) => Connect::AwaitingCode { url },
             PtyStep::CodeSent => Connect::CodeSent,
         })
-    })
-    .await
+    };
+    crate::login_pty::run(&provider, program, args, env, LINK_WAIT, &stop, step).await
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -592,6 +633,7 @@ async fn pty_login(
     _program: PathBuf,
     _args: Vec<String>,
     _env: seq_providers::EnvVars,
+    _stop: Stop,
     _on: impl Fn(Connect) + Send + Sync + 'static,
 ) -> Result<(), String> {
     Err("this sign-in needs a terminal".into())
@@ -890,6 +932,8 @@ impl Api {
         let Here { data, home, .. } = self.here();
         let (tx, rx) = async_channel::unbounded();
         let provider = provider.to_string();
+        let stop = Stop::default();
+        CONNECTS.guard().insert(provider.clone(), stop.clone());
         crate::rt::spawn(async move {
             let db = move || seq_accounts::Accounts::open(data.clone(), home.clone()).map_err(e);
             let _ = connect_request(
@@ -899,11 +943,16 @@ impl Api {
                 vec![],
                 offer_existing,
                 Some(&request),
+                stop.clone(),
                 move |c| {
                     let _ = tx.try_send(c);
                 },
             )
             .await;
+            let mut connects = CONNECTS.guard();
+            if (connects.get(&provider)).is_some_and(|s| std::sync::Arc::ptr_eq(s, &stop)) {
+                connects.remove(&provider);
+            }
         });
         Ok(rx)
     }

@@ -23,7 +23,7 @@
 8 crates/seq-shell/src/gmail_import.rs
 14 crates/seq-shell/src/home.rs
 11 crates/seq-shell/src/leave.rs
-4 crates/seq-shell/src/login_pty.rs
+3 crates/seq-shell/src/login_pty.rs
 4 crates/seq-shell/src/memsources.rs
 4 crates/seq-shell/src/naming.rs
 1 crates/seq-shell/src/node.rs

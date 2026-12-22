@@ -6602,6 +6602,20 @@ use a string `thread` while shell operations take numeric `thread_id`.
   Add provider can recover an unfinished local sign-in. `accounts_unfinished` returns only `[{id, provider, name}]`
   for idle providers. `accounts_recover({account_id})` explicitly adds one of those accounts, which may still
   need sign-in. Until recovery, ordinary account lookup and launch by ID also exclude that account.
+- `engines({again?})` lists the AI tools a person can run work with here: `[{provider, name, installed, added, sign_in,
+  managed, command}]`, Claude Code and Codex first and always, the others when they are installed. `sign_in` is `here`
+  (`accounts_connect`), `code` (`provider_code_login`) or `terminal`. `managed`: `provider_install_start` installs it.
+  `command` is its maker's own install command or `null`; Nova shows it and does not run it. It starts no tool:
+  `provider_status_check_one` says whether one is signed in. `again: true` first reads anew where programs are found
+  (the login shell's PATH, or the registry's on Windows), which the engine otherwise reads once. A test profile keeps
+  the PATH it was started with.
+- `engines_add({providers})` is the person's yes to using these: one with no account takes the sign-in its CLI already
+  has here, then all join `added` and lose their `removed:` entry. It returns the settings. A tool that is not
+  installed is an error and nothing is added.
+- `accounts_connect_cancel({provider})` ends that provider's running `accounts_connect` or `accounts_connect_own`,
+  whether its CLI has asked for anything yet or not: the CLI is stopped, the new account goes and the last step is
+  `failed`. Without one it does nothing.
+- A `detail` row of kind `error` has `signed_out: <provider>` when the failure is a lost sign-in (`turn::signed_out`).
 - `settings` includes `projectStyles`. Send `settings.save({patch:{projectStyles}})` separately, with one or more
   maps keyed by canonical `git:host/owner/repo` or `name:<lowercase basename>`. `names` holds display names
   (1 to 64 characters, no path separators or colon), `marks` holds `{pattern,tone}` from the project picker,

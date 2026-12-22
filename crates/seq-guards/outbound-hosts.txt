@@ -19,7 +19,7 @@ cloudcode-pa.googleapis.com	crates/seq-shell/src/antigravity_limits.rs
 cdn.agentclientprotocol.com	crates/seq-providers/src/registry.rs
 # chatgpt.com and claude.ai: browser links Settings > Tools opens to an agent's own connectors page, not app traffic.
 chatgpt.com	crates/seq-shell/src/through_agents.rs
-claude.ai	crates/seq-shell/src/through_agents.rs,native/scenes/src/chat/items.rs,native/scenes/src/pages/settings/providers.rs
+claude.ai	crates/seq-bridge/src/engines.rs,crates/seq-shell/src/through_agents.rs,native/scenes/src/chat/items.rs,native/scenes/src/pages/settings/providers.rs
 console.cloud.google.com	crates/seq-shell/src/connectors.rs
 daily-cloudcode-pa.googleapis.com	crates/seq-shell/src/antigravity_limits.rs
 cursor.com	crates/seq-clis/src/lib.rs,native/scenes/src/pages/settings/clis.rs

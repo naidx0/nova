@@ -367,6 +367,13 @@ pub fn dispatch(
             }
             let host = files::host_state(api, &p);
             let mut detail = api.v2_thread_detail(s("thread")?)?;
+            for (index, row) in rows.iter().enumerate().filter(|(_, r)| r.kind == "error") {
+                let event: Value = serde_json::from_str(&row.body).unwrap_or_default();
+                let why = event["message"].as_str().unwrap_or(&row.body);
+                if let Some(agent) = seq_shell::turn::signed_out(&detail.seat.agent, why) {
+                    messages[index]["signed_out"] = json!(agent);
+                }
+            }
             if !host.is_null() {
                 detail.account = None;
             }
@@ -715,6 +722,18 @@ pub fn dispatch(
                 }
                 crate::usage_watch::notify_accounts_changed();
             });
+            Value::Null
+        }
+        "engines" => crate::engines::list(api, p["again"] == true)?,
+        "engines_add" => {
+            let picked: Vec<String> = from_value(p["providers"].clone()).map_err(e)?;
+            let settings = crate::engines::add(api, &picked)?;
+            crate::usage_watch::notify_accounts_changed();
+            api.events.emit("accounts://changed", Value::Null);
+            settings
+        }
+        "accounts_connect_cancel" => {
+            seq_shell::providers::cancel_connect(&s("provider")?);
             Value::Null
         }
         "accounts_unfinished" => json!(api
