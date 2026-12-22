@@ -4,30 +4,35 @@ One window, one engine process. The window draws; the engine (`seq-bridge`) does
 
 ## Look
 
-Quiet like a chat app, dense like a developer tool. Show little at rest and answer on hover, click or a key.
+Quiet like a chat app, dense like a developer tool. Every mark on screen is a fact about the work: how fast, what kind, how far,
+what it cost. Nothing is shown twice, and nothing is there for decoration.
 
 | Rule | Value |
 |---|---|
-| Surfaces | Flat: `#000` window, `#0d0d0d` pane, `#171717`, `#1f1f1f`, `#2c2c2c`. No gradients, glass, borders or tint. Only menus cast a shadow |
+| Surfaces | `#000` window and panes, `#0e0e0e` popup, `#161616` selected and own messages, `#242424` buttons. Always solid: no gradients, glass, shadows, dimming or see-through, and a popup is solid from its first frame |
 | Text | `#ededed`, `#a0a0a0`, `#7b7b7b` |
-| Colour | Only inside code and diffs: `#7fcf9f` added, `#e98f92` removed |
+| Colour | Only on small marks and in diffs, one meaning each: thinking `#b7a3ff`, reading `#6cb6ff`, changing `#f0c04a`, running `#56d1bf`, needs you `#ff9a3d`, done and added `#7fcf9f`, removed `#e98f92`. Words stay grey or white |
 | Type | App 13/20, chat 14/22, code 12/20, notes 12/16. Hanken Grotesk and Spline Sans Mono. Weights 400 and 500 |
-| Grid | 4 px. Rows 28, pane bar 36, tab strip 40, chat box 44 |
+| Grid | 4 px. Rows 28, pane bar 36, tab strip 40, chat box 46 |
 | Edges | Text in one pane starts on one left edge. A child sits 8 px in from its parent, once |
-| Lines | None. Space separates; a gap between panes is 4 px of the window showing through |
+| Lines | One `#1e1e1e` outline round a pane, `#2a2a2a` round a popup, `#333` round the chat box. Never a line inside them, never two side by side |
 | Rows | One line, cut with an ellipsis. A second line belongs to a card or a hover, never to a list |
-| Working | A light passes through the words. While a turn runs, one light also travels round the chat box. No spinners, no coloured dots |
+| Working | A six dot braille mark that turns, in the colour of the work. Light passes through words in one place only: the live line in the chat |
 | Motion | 120 to 340 ms, `cubic-bezier(.22,.9,.24,1)`. Hover in is instant, hover out is 150 ms. Obey reduced motion |
-| Text arriving | Word by word, sharpening from a 4 px blur in 280 ms |
+| Text arriving | Word by word, readable at once: from 35% and a 1.5 px blur to sharp in 160 ms |
 
 ## Parts
 
-- **Left:** the space, New session, projects with their branch, sessions one step in, Settled at the end. A question for the person is a small card at the bottom left, never in the middle.
+- **Left:** the space, New session, projects with their branch, sessions one step in with one mark at the right, Settled at the end. A question for the person is a small card at the bottom left, never in the middle.
 - **Top:** tabs that close, `+`, and one button that opens something beside. A tab is a workspace: one main pane and up to two stacked beside it, with gaps that drag.
 - **Pane bar:** what it is, where it is, what changed.
 - **Chat:** each thought is open while it happens, becomes one line when it ends, and all of them fold into "Worked for 48s" above the answer.
-- **Chat box:** one line. The plan and the agents are built into its top and open upwards. When a turn ends the same strip offers what changed and the next step.
-- **New tab:** what can be opened, recent sessions, and the chat box at the bottom with engine, computer and how to run.
+- **Above the chat box:** one row, left to right: the live graph, the time, the call it is making now, the plan as one tick per step, one mark per agent. Each part opens upwards. When a turn ends the row offers what changed and the next step; when a session asks, the question and its answers are in this row.
+- **Live graph:** 20 by 4 braille dots, about four seconds. Height is how fast words or output come back, colour is the kind of work, flat means nothing is coming back. After a turn it shows the whole turn.
+- **Steps:** the graph opens the trace: every call with its time, kind, target, result and how long it took, then tokens and cost.
+- **Chat box:** one line in an outline. Its top edge is the model's memory: lit up to the share in use, the number riding at the end of the light, the limit at the right. Click it for what fills it. The model's effort is four bars beside its name.
+- **Hands:** a tab, a session or a pane bar can be picked up. Tabs swap as they pass; a session drops on the strip as a tab or on a pane as a split; a pane dropped on a pane swaps. The landing place is shown solid, with one word. Drag or scroll the effort bars. Hold Stop to stop every agent too.
+- **New tab:** the plain mark, what can be opened, recent sessions, and the chat box at the bottom with engine, computer and how to run.
 
 Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+Tab switch, Ctrl+K search, Ctrl+\ beside, Escape back. Command replaces Ctrl on a Mac.
 
