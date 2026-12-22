@@ -15,7 +15,7 @@ crates/daemon         `seqd`: run, mcp-approve, mcp, accounts, usage, clis, demo
 crates/seq-providers  Session trait (prompt, steer, interrupt, respond, fork, close);
                       drivers: claude.rs (stream-json), codex.rs (app-server), acp.rs (agent-client-protocol)
 crates/seq-accounts   accounts per provider, isolated config homes, thread pins, sign-in status
-crates/seq-usage      usage ingest, dedupe, limits, pricing, rollups
+crates/seq-usage      usage ingest, limits, pricing, rollups
 crates/seq-clis       detect, install, update and roll back the agent CLIs
 crates/seq-mcp        the MCP harness server
 crates/seq-shell      the app's logic behind its windows: the Api, its events, the runtime
