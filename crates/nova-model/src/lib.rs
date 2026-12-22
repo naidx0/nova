@@ -32,7 +32,8 @@ pub enum Status {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
-    pub files: u32,
+    /// How many files, when that has been counted.
+    pub files: Option<u32>,
     pub added: u32,
     pub removed: u32,
 }
@@ -87,6 +88,8 @@ pub struct Ask {
     pub session: Id,
     pub text: String,
     pub options: Vec<String>,
+    /// More than one option may be picked: the answer names each on a line of its own.
+    pub many: bool,
     pub free_text: bool,
 }
 
@@ -175,6 +178,7 @@ pub enum How {
     #[default]
     Chat,
     Terminal,
+    /// The same as a chat, only nobody watches it: the engine runs either way.
     Background,
 }
 
@@ -210,6 +214,16 @@ pub enum Event {
         list: Vec<Model>,
         pick: Option<Pick>,
     },
+    /// What one session runs on: its next message goes to this model.
+    Pick {
+        session: Id,
+        pick: Pick,
+    },
+    /// `Act::Start` worked: this is the new session. Its row may come a moment later.
+    Started {
+        session: Id,
+        how: How,
+    },
     /// The chat from its start or from `at`, replacing what was there from that index on.
     Chat {
         session: Id,
@@ -235,10 +249,13 @@ pub enum Event {
         session: Id,
         used: f32,
     },
+    /// What a session changed. It comes twice: names and counts at once, then the lines too.
     Diffs {
         session: Id,
         files: Vec<FileDiff>,
     },
+    /// What is in one folder, folders first: each name, and whether it is a folder. `folder` is below the session's
+    /// own, with `/` between names; empty is the top.
     Files {
         session: Id,
         folder: String,
@@ -253,7 +270,11 @@ pub enum Event {
     },
     /// An act that did not work, in plain words.
     Failed {
+        /// The session it was about, when it was about one.
+        session: Option<Id>,
         why: String,
+        /// The person's words that did not go out, to put back in the chat box.
+        unsent: Option<String>,
     },
 }
 
@@ -279,6 +300,7 @@ pub enum Act {
     Stop {
         session: Id,
     },
+    /// One of the options, or the person's own words. An empty `text` declines the question.
     Answer {
         ask: Id,
         session: Id,
@@ -303,6 +325,7 @@ pub enum Act {
         session: Id,
         folder: String,
     },
+    /// Opens a shell in the session's folder. `id` is the window's own and must be new.
     TermOpen {
         id: Id,
         session: Id,

@@ -1,0 +1,573 @@
+//! One watched chat: what the window has, and how stored rows and live words are lined up.
+//!
+//! The engine announces words up to a tenth of a second before it stores them, and its replies and events may cross. So
+//! neither a stored copy nor the stream alone is the whole chat. Each copy is placed by counting: `pos` is where the
+//! stream stands in the turn's words and `Turn::held` is how many of them the copy has. Words are added only past that.
+use crate::turn::{memory, plan, shows, Snapshot, Turn};
+use nova_model::{Agent, Block, Event, Id, Phase, Pick};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+/// Words announced this long before a read are in what it returns.
+const STORED: Duration = Duration::from_millis(250);
+const SOON: Duration = Duration::from_millis(100);
+
+enum Sync {
+    /// No turn is being heard. `known`: a copy read since this chat was last out of touch says so too.
+    Idle { known: bool },
+    /// Events are kept until a copy shows where they belong. `whole`: they start where the turn does.
+    Joining {
+        whole: bool,
+        log: Vec<(Instant, Value)>,
+    },
+    /// `log` holds the events since `from`, to put back on top of an older copy.
+    Live {
+        from: usize,
+        pos: usize,
+        log: Vec<Value>,
+    },
+}
+
+pub struct Chat {
+    sync: Sync,
+    /// When a turn was last heard to begin or end: a copy asked for before that is old news.
+    since: Option<Instant>,
+    turn: Turn,
+    running: bool,
+    /// What the window shows; the current turn starts at `base`.
+    shown: Vec<Block>,
+    base: usize,
+    /// The turns before it in a copy the window has not seen yet.
+    fresh: Option<Vec<Block>>,
+    /// The window has been sent this chat.
+    told: bool,
+    queued: Vec<String>,
+    plan: Said<Option<Vec<Phase>>>,
+    agents: Said<Vec<Agent>>,
+    memory: Said<Option<f32>>,
+    pick: Said<Option<Pick>>,
+}
+
+/// A value and the one the window was last told.
+#[derive(Default)]
+struct Said<T> {
+    now: T,
+    told: T,
+}
+
+impl<T: Clone + PartialEq> Said<T> {
+    fn news(&mut self) -> Option<T> {
+        (self.now != self.told).then(|| {
+            self.told = self.now.clone();
+            self.now.clone()
+        })
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+impl Chat {
+    pub fn new() -> Chat {
+        Chat {
+            sync: Sync::Idle { known: false },
+            since: None,
+            turn: Turn::default(),
+            running: false,
+            shown: Vec::new(),
+            base: 0,
+            fresh: None,
+            told: false,
+            queued: Vec::new(),
+            plan: Said::default(),
+            agents: Said::default(),
+            memory: Said::default(),
+            pick: Said::default(),
+        }
+    }
+
+    /// The connection was lost: what the window shows stays, and the next copy says what is missing.
+    pub fn lost_touch(&mut self) {
+        self.sync = Sync::Idle { known: false };
+    }
+
+    pub fn queue(&mut self, queued: Vec<String>) {
+        self.queued = queued;
+    }
+
+    pub fn name_agents(&mut self, latest: &dyn Fn(&str) -> Option<String>) {
+        for agent in &mut self.agents.now {
+            agent.now = latest(&agent.id).unwrap_or_default();
+        }
+    }
+
+    pub fn has_agents(&self) -> bool {
+        !self.agents.now.is_empty()
+    }
+
+    pub fn steps(&self) -> Option<(u32, u32)> {
+        let steps = || self.plan.now.iter().flatten().flat_map(|p| &p.steps);
+        let done = steps()
+            .filter(|(_, s)| *s == nova_model::Step::Done)
+            .count();
+        let all = steps().count();
+        (all > 0).then_some((done as u32, all as u32))
+    }
+
+    /// Whether rows written now belong to a turn whose events are already arriving.
+    pub fn is_streaming(&self) -> bool {
+        !matches!(self.sync, Sync::Idle { .. })
+    }
+
+    /// A live event. Returns how soon a stored copy is needed. `whole`: the engine replays this turn from its start.
+    pub fn hear(&mut self, event: &Value, whole: bool, now: Instant) -> Option<Duration> {
+        match event["type"].as_str() {
+            Some("plan") => {
+                self.plan.now = Some(plan(event));
+                if let Sync::Live { log, .. } = &mut self.sync {
+                    log.push(event.clone());
+                }
+            }
+            Some("context") => {
+                let full = memory(&event["context_tokens"], &event["context_window"]);
+                self.memory.now = full.or(self.memory.now);
+            }
+            _ => {}
+        }
+        let ends = event["type"] == "exit";
+        let done = event["type"] == "done";
+        if !ends && !done && !shows(event) && event["type"] != "session" {
+            return None;
+        }
+        // The turn before this one ended without saying so.
+        if matches!(self.sync, Sync::Live { .. }) && self.turn.ended() && !ends && !done {
+            self.sync = Sync::Idle { known: true };
+        }
+        match &mut self.sync {
+            Sync::Idle { .. } if ends || done => Some(Duration::ZERO),
+            Sync::Idle { known } => {
+                let whole = whole || *known;
+                self.since = Some(now);
+                self.sync = Sync::Joining {
+                    whole,
+                    log: vec![(now, event.clone())],
+                };
+                Some(Duration::ZERO)
+            }
+            Sync::Joining { log, whole } => {
+                log.push((now, event.clone()));
+                if ends || done {
+                    Some(Duration::ZERO)
+                } else {
+                    (!*whole).then_some(SOON)
+                }
+            }
+            Sync::Live { pos, log, .. } => {
+                log.push(event.clone());
+                apply(&mut self.turn, pos, event);
+                if ends {
+                    self.running = false;
+                    self.since = Some(now);
+                    self.sync = Sync::Idle { known: true };
+                }
+                (ends || done).then_some(Duration::ZERO)
+            }
+        }
+    }
+
+    /// A stored copy asked for at `asked`. Returns how soon another one is needed.
+    pub fn take(&mut self, snap: Snapshot, asked: Instant) -> Option<Duration> {
+        // It may lack the prompt, or the end. A later copy is on its way.
+        if self.since.is_some_and(|since| asked < since) {
+            return None;
+        }
+        let mut again = None;
+        let next = match &mut self.sync {
+            _ if !snap.running => Sync::Idle { known: true },
+            Sync::Idle { known: true } => Sync::Idle { known: true },
+            Sync::Idle { known: false } => joining(),
+            Sync::Joining { whole, log } => {
+                let from = if *whole {
+                    Some(0)
+                } else {
+                    placed(&snap.turn.words(), log, asked)
+                };
+                match from {
+                    Some(from) => Sync::Live {
+                        from,
+                        pos: from,
+                        log: std::mem::take(log).into_iter().map(|(_, e)| e).collect(),
+                    },
+                    None => {
+                        again = (!log.is_empty()).then_some(SOON);
+                        Sync::Joining {
+                            whole: false,
+                            log: std::mem::take(log),
+                        }
+                    }
+                }
+            }
+            Sync::Live { from, log, .. } => Sync::Live {
+                from: *from,
+                pos: *from,
+                log: std::mem::take(log),
+            },
+        };
+        self.sync = next;
+        self.running = snap.running;
+        self.turn = snap.turn;
+        self.fresh = Some(snap.past);
+        self.plan.now = snap.plan;
+        self.memory.now = snap.memory;
+        self.pick.now = snap.pick;
+        let named = std::mem::replace(&mut self.agents.now, snap.agents);
+        self.name_agents(&|id| Some(named.iter().find(|a| a.id == id)?.now.clone()));
+        if let Sync::Live { pos, log, .. } = &mut self.sync {
+            for event in log {
+                if event["type"] == "plan" {
+                    self.plan.now = Some(plan(event));
+                }
+                apply(&mut self.turn, pos, event);
+            }
+        }
+        again
+    }
+
+    /// Everything the window does not know yet.
+    pub fn news(&mut self, session: &Id) -> Vec<Event> {
+        if !self.told && self.fresh.is_none() {
+            return Vec::new();
+        }
+        let session = || session.clone();
+        let mut out = Vec::new();
+        out.extend(self.draw(session()));
+        out.extend(self.plan.news().map(|p| Event::Plan {
+            session: session(),
+            phases: p.unwrap_or_default(),
+        }));
+        out.extend(self.agents.news().map(|list| Event::Agents {
+            session: session(),
+            list,
+        }));
+        out.extend(self.memory.news().flatten().map(|used| Event::Memory {
+            session: session(),
+            used,
+        }));
+        out.extend(self.pick.news().flatten().map(|pick| Event::Pick {
+            session: session(),
+            pick,
+        }));
+        out
+    }
+
+    fn draw(&mut self, session: Id) -> Option<Event> {
+        let mut new = self.turn.blocks(self.running);
+        new.extend(self.queued.iter().map(|text| Block::You {
+            text: text.clone(),
+            queued: true,
+        }));
+        let first = !std::mem::replace(&mut self.told, true);
+        let from = match self.fresh.take() {
+            Some(past) => {
+                self.base = past.len();
+                new.splice(0..0, past);
+                0
+            }
+            None => self.base,
+        };
+        change(session, &mut self.shown, from, new, first)
+    }
+}
+
+fn joining() -> Sync {
+    Sync::Joining {
+        whole: false,
+        log: Vec::new(),
+    }
+}
+
+/// Adds what `event` says beyond what `turn` holds.
+fn apply(turn: &mut Turn, pos: &mut usize, event: &Value) {
+    if event["type"] != "text" {
+        // Its place is before words the copy already has, so the copy has it too, at its latest state or a newer one.
+        if *pos >= turn.held || event["type"] == "step" {
+            turn.push(event, now_ms());
+        }
+        return;
+    }
+    let delta = event["delta"].as_str().unwrap_or_default();
+    let end = *pos + delta.len();
+    if end > turn.held || (delta.is_empty() && end == turn.held) {
+        let known = turn.held.saturating_sub(*pos);
+        turn.text(delta.get(known..).unwrap_or(delta), event["phase"].as_str());
+    }
+    *pos = end;
+}
+
+/// Where in the turn's stored words the log starts, once the words in it that must be stored are found exactly once.
+fn placed(stored: &str, log: &[(Instant, Value)], asked: Instant) -> Option<usize> {
+    let heard: String = (log.iter())
+        .take_while(|(at, _)| *at + STORED <= asked)
+        .filter_map(|(_, e)| e["delta"].as_str())
+        .collect();
+    if heard.is_empty() {
+        return None;
+    }
+    let first = stored.find(&heard)?;
+    (stored.rfind(&heard) == Some(first)).then_some(first)
+}
+
+/// What turns `shown` into `new` from `base` on, in as few words as it takes.
+fn change(
+    session: Id,
+    shown: &mut Vec<Block>,
+    base: usize,
+    new: Vec<Block>,
+    first: bool,
+) -> Option<Event> {
+    let old = &shown[base..];
+    let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    if same == old.len() && same == new.len() && !first {
+        return None;
+    }
+    let at = base + same;
+    if same < old.len() && old.len() == new.len() && old[same + 1..] == new[same + 1..] {
+        if let Some(more) = grown(&old[same], &new[same]).map(str::to_owned) {
+            shown.truncate(base);
+            shown.extend(new);
+            return Some(Event::Text { session, at, more });
+        }
+    }
+    let blocks = new[same..].to_vec();
+    shown.truncate(at);
+    shown.extend_from_slice(&blocks);
+    Some(Event::Chat {
+        session,
+        at,
+        blocks,
+    })
+}
+
+/// The words `new` has after `old`, when nothing else about the block changed.
+fn grown<'a>(old: &Block, new: &'a Block) -> Option<&'a str> {
+    match (old, new) {
+        (Block::Say { text: a, done: x }, Block::Say { text: b, done: y }) if x == y => {
+            b.strip_prefix(a.as_str())
+        }
+        (
+            Block::Work {
+                title: t,
+                text: a,
+                calls: c,
+                done: x,
+            },
+            Block::Work {
+                title: u,
+                text: b,
+                calls: d,
+                done: y,
+            },
+        ) if (t, c, x) == (u, d, y) => b.strip_prefix(a.as_str()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// An engine with one turn: every event it announces, and what a read of the first `stored` of them returns.
+    struct Engine {
+        events: Vec<Value>,
+        prompt: bool,
+    }
+
+    impl Engine {
+        fn new(events: Vec<Value>) -> Engine {
+            Engine {
+                events,
+                prompt: true,
+            }
+        }
+        fn copy(&self, stored: usize, running: bool) -> Snapshot {
+            let row = |e: &Value| json!({"role":"agent","kind":e["type"],"body":e.to_string(),"created_at":1,"run_id":"r"});
+            let you = json!({"role":"user","kind":"text","body":"Go","created_at":1,"run_id":"r"});
+            let rows = (self.prompt.then_some(you).into_iter())
+                .chain(self.events[..stored].iter().map(row))
+                .collect::<Vec<_>>();
+            let began = running.then_some(1);
+            Snapshot::read(
+                &json!({"detail":{"turn_started_at_ms":began},"messages":rows}),
+                "",
+            )
+        }
+    }
+
+    /// The window's own copy, kept only from the events it is sent.
+    #[derive(Default)]
+    struct Window {
+        blocks: Vec<Block>,
+        sent: usize,
+    }
+
+    impl Window {
+        fn see(&mut self, chat: &mut Chat) {
+            for event in chat.news(&"1".into()) {
+                self.sent += 1;
+                match event {
+                    Event::Chat { at, blocks, .. } => {
+                        assert!(at <= self.blocks.len(), "a gap in the chat");
+                        self.blocks.truncate(at);
+                        self.blocks.extend(blocks);
+                    }
+                    Event::Text { at, more, .. } => match &mut self.blocks[at] {
+                        Block::Say { text, .. } | Block::Work { text, .. } => text.push_str(&more),
+                        other => panic!("words for {other:?}"),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        fn words(&self) -> String {
+            (self.blocks.iter())
+                .filter_map(|b| match b {
+                    Block::Say { text, .. } | Block::Work { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    fn text(delta: &str) -> Value {
+        json!({"type":"text","delta":delta})
+    }
+    fn turn() -> Vec<Value> {
+        let step = |status: &str| json!({"type":"step","kind":"term","label":"Ran","target":"ls","status":status,"id":"a"});
+        vec![
+            text("the "),
+            text("the "),
+            text("cat "),
+            step("running"),
+            step("done"),
+            text("the "),
+            text("the "),
+            text("dog "),
+            text("the "),
+            text("end"),
+        ]
+    }
+    const LATER: Duration = Duration::from_secs(1);
+
+    /// However a copy lags or leads the stream, and wherever the window comes in, every word shows once and in order.
+    #[test]
+    fn no_copy_loses_or_repeats_a_word() {
+        let engine = Engine::new(turn());
+        let all = engine.events.len();
+        let want = engine.copy(all, true).turn.blocks(true);
+        let tick = STORED * 4 / 5;
+        for join in 0..all {
+            for lag in 0..3 {
+                let (mut chat, mut window) = (Chat::new(), Window::default());
+                let mut now = Instant::now();
+                chat.take(engine.copy(join, true), now);
+                window.see(&mut chat);
+                for i in join..all {
+                    now += tick;
+                    let again = chat.hear(&engine.events[i], false, now);
+                    window.see(&mut chat);
+                    if again.is_some() || i % 3 == 0 {
+                        // The newest `lag` events are not stored yet.
+                        let stored = (i + 1).saturating_sub(lag).max(join);
+                        chat.take(engine.copy(stored, true), now);
+                        window.see(&mut chat);
+                    }
+                }
+                now += LATER;
+                chat.take(engine.copy(all, true), now);
+                window.see(&mut chat);
+                assert_eq!(window.blocks[1..], want[1..], "joined at {join}, lag {lag}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_turn_heard_from_its_start_streams_word_by_word() {
+        let engine = Engine::new(turn());
+        let (mut chat, mut window) = (Chat::new(), Window::default());
+        let now = Instant::now();
+        chat.take(Engine::new(Vec::new()).copy(0, false), now);
+        window.see(&mut chat);
+        let first = now + LATER;
+        assert_eq!(
+            chat.hear(&engine.events[0], false, first),
+            Some(Duration::ZERO)
+        );
+        // A copy asked for before the turn says nothing about it.
+        assert_eq!(chat.take(engine.copy(0, true), now), None);
+        chat.take(engine.copy(0, true), first + LATER);
+        window.see(&mut chat);
+        for (i, event) in engine.events.iter().enumerate().skip(1) {
+            assert_eq!(chat.hear(event, false, first + LATER), None);
+            window.see(&mut chat);
+            let so_far = engine.copy(i + 1, true).turn.blocks(true);
+            assert_eq!(window.blocks, so_far, "after event {i}");
+        }
+    }
+
+    #[test]
+    fn growing_words_are_sent_as_words_even_above_a_queued_message() {
+        let mut chat = Chat::new();
+        let engine = Engine::new(vec![text("One "), text("two")]);
+        let now = Instant::now();
+        chat.take(Engine::new(Vec::new()).copy(0, false), now);
+        chat.queue(vec!["Then this".into()]);
+        chat.news(&"1".into());
+        chat.hear(&engine.events[0], false, now);
+        chat.take(engine.copy(1, true), now);
+        chat.news(&"1".into());
+        chat.hear(&engine.events[1], false, now);
+        let more = Event::Text {
+            session: "1".into(),
+            at: 1,
+            more: "two".into(),
+        };
+        assert_eq!(chat.news(&"1".into()), [more]);
+        assert!(chat.news(&"1".into()).is_empty(), "nothing is said twice");
+    }
+
+    #[test]
+    fn coming_back_sends_only_what_was_missed() {
+        let engine = Engine::new(turn());
+        let (mut chat, mut window) = (Chat::new(), Window::default());
+        let now = Instant::now();
+        chat.take(engine.copy(3, true), now);
+        window.see(&mut chat);
+        chat.lost_touch();
+        window.see(&mut chat);
+        assert_eq!(window.words(), "the the cat ");
+        let sent = window.sent;
+        chat.take(engine.copy(3, true), now + LATER);
+        window.see(&mut chat);
+        assert_eq!(window.sent, sent, "nothing new, nothing sent");
+        chat.take(engine.copy(10, false), now + LATER);
+        window.see(&mut chat);
+        assert_eq!(window.words(), "the the cat the the dog the end");
+    }
+
+    #[test]
+    fn an_empty_chat_is_told_once() {
+        let mut chat = Chat::new();
+        assert!(chat.news(&"1".into()).is_empty(), "not read yet");
+        let mut none = Engine::new(Vec::new());
+        none.prompt = false;
+        chat.take(none.copy(0, false), Instant::now());
+        assert!(
+            matches!(&chat.news(&"1".into())[..], [Event::Chat { at: 0, blocks, .. }] if blocks.is_empty())
+        );
+        assert!(chat.news(&"1".into()).is_empty());
+    }
+}
