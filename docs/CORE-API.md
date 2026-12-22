@@ -3503,7 +3503,10 @@ The host keeps its own link key in `seq-vault`. There is no account and no serve
 KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | null, version: string | null }], version }
 ```
 
-Each authenticated computer exchanges a bounded device roster on its control stream. A new device carries
+Each authenticated computer exchanges a device roster on its control stream (128 KiB after inflation).
+A normal computer reconnect carries no duplicate roster. Nova keeps 256 removal receipts. A full list
+rejects further shared receipts. Local removal always works. If it must displace an old receipt, new devices
+on this computer need direct pairing so an older shared list cannot restore access. A new device carries
 its introduction path through the sender. Removing a computer removes descendants too. Retired keys cannot
 be introduced by a stale list. Only a fresh direct pairing can readmit one. Both ends replace the old binding, relay and introduction path
 and clear the retirement for that key, even when only one side heard the last removal. The host sends a newly allowed phone to its other computers before the final Welcome. Phones receive computer addresses

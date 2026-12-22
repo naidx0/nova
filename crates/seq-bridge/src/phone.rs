@@ -42,6 +42,7 @@ pub const LABEL: &str = "phone-access";
 /// Devices one computer remembers, and phones connected at once. As many computers may be, so neither takes the other's
 /// places. The host keeps window places for the desktop.
 const MAX_DEVICES: usize = 16;
+const MAX_RETIRED: usize = 256;
 pub const MAX_LIVE: usize = 4;
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const RELAY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 10_000 });
@@ -463,6 +464,8 @@ struct Saved {
     #[serde(default)]
     retired: HashMap<String, String>,
     #[serde(default)]
+    direct_only: bool,
+    #[serde(default)]
     untold: HashMap<String, String>,
 }
 
@@ -520,9 +523,7 @@ impl State {
             self.cut(Some(&id));
             if let Some(i) = self.saved.devices.iter().position(|d| d.key == id) {
                 let removed = self.saved.devices.remove(i);
-                self.saved
-                    .retired
-                    .insert(removed.key.clone(), removed.binding.clone());
+                self.saved.retire(&removed);
                 removed.removed.send_replace(true);
                 self.removed.push(removed);
             }
@@ -1589,9 +1590,11 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         if let Ok(bytes) = serde_json::to_vec(&reply) {
             let _ = timeout(HANDSHAKE, write(&mut send, &bytes)).await;
             if reply.roster.is_some() {
-                if let Ok(Ok(Some(bytes))) = timeout(HANDSHAKE, read(&mut recv, 64 * 1024)).await {
+                if let Ok(Ok(Some(bytes))) =
+                    timeout(HANDSHAKE, read(&mut recv, seq_remote::wire::ROSTER)).await
+                {
                     if let Ok(roster) = serde_json::from_slice(&bytes) {
-                        if phones.merge(&key, roster).is_ok() {
+                        if matches!(phones.merge(&key, roster), Ok(true)) {
                             let _ = timeout(HANDSHAKE, write(&mut send, b"ok")).await;
                         }
                     }
@@ -1639,7 +1642,8 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
             role: hello.role,
             refused: None,
             client: phones.address(),
-            roster: Some(phones.roster(hello.role)),
+            roster: (hello.role == Role::Phone || hello.pair.is_some())
+                .then(|| phones.roster(hello.role)),
             binding: phones.with(|s| {
                 s.saved
                     .devices

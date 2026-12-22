@@ -3,6 +3,23 @@ use super::*;
 use futures_util::StreamExt;
 
 impl Saved {
+    pub(super) fn retire(&mut self, d: &Device) {
+        if self.retired.len() >= MAX_RETIRED && !self.retired.contains_key(&d.key) {
+            // Prefer a receipt nobody is waiting for. A displaced key must never come back through a stale list.
+            if let Some(old) = self
+                .retired
+                .keys()
+                .min_by_key(|k| self.untold.contains_key(*k))
+                .cloned()
+            {
+                self.retired.remove(&old);
+                self.untold.remove(&old);
+                self.direct_only = true;
+            }
+        }
+        self.retired.insert(d.key.clone(), d.binding.clone());
+    }
+
     fn shared(&self) -> Value {
         let mut devices = self.devices.clone();
         for d in &mut devices {
@@ -30,7 +47,8 @@ impl Phones {
 
     // Only an authenticated, still-paired computer can supply a list. Keep the path through
     // the sender even if it claims that someone else introduced the device.
-    pub(crate) fn merge(self: &Arc<Self>, from: &str, roster: Value) -> R<()> {
+    pub(crate) fn merge(self: &Arc<Self>, from: &str, roster: Value) -> R<bool> {
+        let mut accepted = true;
         let incoming: Saved = serde_json::from_value(roster).map_err(e)?;
         let own = self.address().ok_or(ELSEWHERE)?;
         let changed = self.with(|s| -> R<bool> {
@@ -66,6 +84,10 @@ impl Phones {
                 {
                     continue;
                 }
+                if s.saved.retired.len() >= MAX_RETIRED {
+                    accepted = false;
+                    continue;
+                }
                 s.saved.retired.insert(key.clone(), binding);
                 s.revoke(&key);
                 changed = true;
@@ -73,7 +95,7 @@ impl Phones {
             if changed {
                 self.persist_revocation(s)?;
             }
-            if !s.saved.devices.iter().any(|d| d.key == from) {
+            if s.saved.direct_only || !s.saved.devices.iter().any(|d| d.key == from) {
                 return Ok(changed);
             }
             let mut added = Vec::new();
@@ -128,7 +150,7 @@ impl Phones {
         if changed {
             (self.emit)();
         }
-        Ok(())
+        Ok(accepted)
     }
 
     pub(super) fn check_start(self: &Arc<Self>, done: tokio::sync::watch::Sender<()>) {

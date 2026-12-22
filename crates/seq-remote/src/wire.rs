@@ -16,6 +16,7 @@ pub const TO_CLIENT: usize = 16 * 1024 * 1024;
 pub const COMPUTER: usize = 16 * 1024 * 1024;
 /// A hello is small, and is read before the client is known.
 pub const HELLO: usize = 4 * 1024;
+pub const ROSTER: usize = 128 * 1024;
 const DEFLATED: u32 = 1 << 31;
 /// Below this a frame goes as it is.
 const DEFLATE_FROM: usize = 1024;

@@ -1031,3 +1031,45 @@ async fn removal_retry_survives_restart_and_network_change() {
     .unwrap();
     assert!(keys(&c).await == [ka]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hundreds_of_receipts_leave_room_for_remove_and_reconnect() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let ka = b.add(&a).await;
+    let kb = b.phones.address().unwrap();
+    let retired = (0..500)
+        .map(|i| (format!("{i:064x}"), json!(format!("{i:064x}"))))
+        .collect::<serde_json::Map<_, _>>();
+    let hello = Hello {
+        v: VERSION,
+        role: Role::Computer,
+        sync: true,
+        ..Default::default()
+    };
+    let ep = a.phones.endpoint().unwrap();
+    let host = b.phones.endpoint().unwrap().id();
+    let mut sync = seq_remote::dial(&ep, host.into(), &hello).await.unwrap();
+    let bytes = json!({"retired":retired}).to_string();
+    assert!(bytes.len() > 64 * 1024);
+    write(&mut sync.send, bytes.as_bytes()).await.unwrap();
+    assert!(read(&mut sync.recv, 16).await.unwrap().is_none());
+    let disk = || {
+        serde_json::from_slice::<Value>(&std::fs::read(b.dir.path().join("phone.json")).unwrap())
+            .unwrap()
+    };
+    assert_eq!(disk()["retired"].as_object().unwrap().len(), 256);
+    let ep = a.phones.endpoint().unwrap();
+    let host = b.phones.endpoint().unwrap().id();
+    let hello = Hello {
+        v: VERSION,
+        role: Role::Computer,
+        ..Default::default()
+    };
+    let link = seq_remote::dial(&ep, host.into(), &hello).await.unwrap();
+    assert!(link.welcome.roster.is_none());
+    b.phones.remove(&ka).await.unwrap();
+    assert!(disk()["retired"][&ka].is_string());
+    assert_eq!(disk()["retired"].as_object().unwrap().len(), 256);
+    assert!(!keys(&a).await.contains(&kb));
+}

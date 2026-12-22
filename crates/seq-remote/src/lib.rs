@@ -88,7 +88,16 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
         let (mut send, mut recv) = conn.open_bi().await.ok()?;
         let hello = serde_json::to_vec(&request).ok()?;
         write(&mut send, &hello).await.ok()?;
-        let reply = read(&mut recv, 64 * 1024).await.ok()??;
+        let reply = read(
+            &mut recv,
+            if request.sync {
+                wire::ROSTER
+            } else {
+                64 * 1024
+            },
+        )
+        .await
+        .ok()??;
         Some((send, recv, serde_json::from_slice::<Welcome>(&reply).ok()?))
     };
     let (mut send, recv, welcome) = timeout(DIAL, greet)
@@ -133,7 +142,7 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
 }
 
 pub async fn finish(recv: &mut RecvStream, role: Role) -> Result<Welcome, String> {
-    let bytes = timeout(Duration::from_secs(610), read(recv, 64 * 1024))
+    let bytes = timeout(Duration::from_secs(610), read(recv, wire::ROSTER))
         .await
         .ok()
         .and_then(Result::ok)
