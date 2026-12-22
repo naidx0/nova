@@ -3,6 +3,7 @@
 #![cfg_attr(not(feature = "harness"), windows_subsystem = "windows")]
 
 mod demo;
+mod place;
 mod reveal;
 mod rows;
 mod shaders;
@@ -95,7 +96,7 @@ fn boot(args: &[String], mode: Mode) -> Result<App, String> {
         app.view.shared.inbox.borrow_mut().extend(Demo::opening(has("--wide")));
     } else if mode == Mode::Window {
         // A picture or a test never starts the person's engine.
-        let (events, acts) = nova_link::open(nova_link::Options::from_env());
+        let (events, acts) = nova_link::open(place::engine());
         app.link = Some(Link { events, acts });
     }
     Ok(app)

@@ -24,9 +24,9 @@ pub fn prepare() {
 
 /// Nova's own folder for what can be made again, one for each pack.
 fn folder() -> Option<PathBuf> {
-    let base = std::env::var_os("SEQUENCE_DEBUG_PROFILE").or_else(|| std::env::var_os("LOCALAPPDATA"))?;
+    let base = crate::place::profile().or_else(|| Some(std::env::var_os("LOCALAPPDATA")?.into()))?;
     let made_by = if cfg!(windows) { format!("{:016x}", stencil_hash::stable_hash(PACK)) } else { "kit".into() };
-    Some(PathBuf::from(base).join("Nova").join("shaders").join(made_by))
+    Some(base.join("Nova").join("shaders").join(made_by))
 }
 
 const PACK: &[u8] = include_bytes!("../shaders/windows.pack");
