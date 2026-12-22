@@ -9,10 +9,15 @@ edition = "2024"
 publish = false
 license = "MIT"
 
+[features]
+# Headless pictures, scripts and live control (`shot`, `serve`, `ctl`). Never in a released build.
+harness = ["dep:stencil-harness"]
+
 [dependencies]
 nova-model = { path = "../crates/nova-model" }
-stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-stencil-markdown-view = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930", optional = true }
+stencil-hash = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-markdown = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 
@@ -25,15 +30,10 @@ lto = "thin"
 codegen-units = 16
 strip = "debuginfo"
 
-# The kit's own patched sources; Cargo does not take these from a dependency.
+# The kit's own patched sources, those this app reaches; Cargo does not take them from a dependency.
 [patch.crates-io]
 android-activity = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 khronos-egl = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-merman-render = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 mio = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-noq-proto = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-syntect = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-sysinfo = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 tracing-core = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-tree-sitter = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 x11rb = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }

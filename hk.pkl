@@ -8,9 +8,17 @@ amends ".config/hk/Config.pkl"
 
 local rustfmt = new Step {
   glob = List("**/*.rs")
-  exclude = List("target/**")
+  exclude = List("target/**", "app/**")
   check = "rustfmt --edition 2021 --check {{files}}"
   fix = "rustfmt --edition 2021 {{files}}"
+}
+
+// The native window is a workspace of its own on a later edition, which its own rustfmt.toml names.
+local rustfmtApp = new Step {
+  glob = List("app/**/*.rs")
+  exclude = List("app/target/**")
+  check = "rustfmt --config-path app/rustfmt.toml --check {{files}}"
+  fix = "rustfmt --config-path app/rustfmt.toml {{files}}"
 }
 
 // Both pre-push steps read the commits the push adds and no remote holds yet (scripts/push-refs.mjs): every pushed ref,
@@ -48,7 +56,10 @@ hooks {
     // stage unstaged hunks. A red check names the files; run the step's rustfmt on them and commit again.
     fix = false
     stash = "none"
-    steps { ["rustfmt"] = rustfmt }
+    steps {
+      ["rustfmt"] = rustfmt
+      ["rustfmt-app"] = rustfmtApp
+    }
   }
   ["pre-push"] {
     steps {
