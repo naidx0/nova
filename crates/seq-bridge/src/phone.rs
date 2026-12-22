@@ -139,27 +139,6 @@ const COMPUTER_CALLS: &[&str] = &[
     "worktree_merge", "ws_people",
 ];
 
-/// Explicit decisions for the coverage test. Never consulted to grant access.
-#[cfg(test)]
-#[rustfmt::skip]
-pub const HERE_ONLY: &[&str] = &[
-    "account_admit", "account_revoke", "account_set_url", "account_signin_finish", "account_signin_start",
-    "account_signout", "accounts_add", "accounts_adopt_login", "accounts_confirm_login", "accounts_connect",
-    "accounts_connect_own", "accounts_login", "accounts_recover", "accounts_remove",
-    "accounts_sign_in_again", "accounts_submit_code", "browser_use", "computer_frame", "computer_pause",
-    "computer_state", "computers.add", "computers.forget", "computers.list", "computers.rename",
-    "connect.admit", "connect.allow", "connect.invite_allow", "connect.invite_cancel", "connect.invite_join",
-    "connect.invite_start", "connect.port_forward", "connect.revoke", "connect.signin_cancel",
-    "connect.signin_poll", "connect.signin_start", "connect.update", "connector_sign_in",
-    "connector_sign_in_cancel", "devices_account_start", "devices_answer", "devices_confirm", "devices_link",
-    "devices_link_again", "devices_link_over_ssh", "devices_pair", "devices_rejoin", "devices_remove",
-    "devices_set_host", "env_call", "github_sign_in_cancel", "github_sign_in_start", "github_sign_in_wait",
-    "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
-    "phone.code_close", "phone.forget", "phone.set", "phone.status", "preview.answer", "preview.inspect",
-    "preview.share", "preview.state", "provider_code_cancel", "provider_code_login", "provider_code_submit",
-    "provider_env", "provider_env_secure", "provider_env_set", "update_download", "update_unpack",
-];
-
 /// What a phone may ask for, each with the arguments it may give: read threads and usage, drive a thread, answer a
 /// question. Never settings, accounts, credentials, connectors, pairing, terminals or this computer's other files. An
 /// argument that is not listed refuses the call. A call that takes `thread` must name one, so it never falls back to a
@@ -1086,10 +1065,30 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use seq_remote::iroh::{endpoint::presets, EndpointAddr, RelayMode, TransportAddr};
     use seq_remote::Link;
+
+    /// Explicit decisions for the coverage test. Never consulted to grant access.
+    #[rustfmt::skip]
+    pub const HERE_ONLY: &[&str] = &[
+        "account_admit", "account_revoke", "account_set_url", "account_signin_finish", "account_signin_start",
+        "account_signout", "accounts_add", "accounts_adopt_login", "accounts_confirm_login", "accounts_connect",
+        "accounts_connect_own", "accounts_login", "accounts_recover", "accounts_remove",
+        "accounts_sign_in_again", "accounts_submit_code", "browser_use", "computer_frame", "computer_pause",
+        "computer_state", "computers.add", "computers.forget", "computers.list", "computers.rename",
+        "connect.admit", "connect.allow", "connect.invite_allow", "connect.invite_cancel", "connect.invite_join",
+        "connect.invite_start", "connect.port_forward", "connect.revoke", "connect.signin_cancel",
+        "connect.signin_poll", "connect.signin_start", "connect.update", "connector_sign_in",
+        "connector_sign_in_cancel", "devices_account_start", "devices_answer", "devices_confirm", "devices_link",
+        "devices_link_again", "devices_link_over_ssh", "devices_pair", "devices_rejoin", "devices_remove",
+        "devices_set_host", "env_call", "github_sign_in_cancel", "github_sign_in_start", "github_sign_in_wait",
+        "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
+        "phone.code_close", "phone.forget", "phone.set", "phone.status", "preview.answer", "preview.inspect",
+        "preview.share", "preview.state", "provider_code_cancel", "provider_code_login", "provider_code_submit",
+        "provider_env", "provider_env_secure", "provider_env_set", "update_download", "update_unpack",
+    ];
 
     /// An endpoint on this machine alone: no relay, no lookup.
     async fn local(seed: u8, serve: bool) -> Endpoint {

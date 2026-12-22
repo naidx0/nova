@@ -4,7 +4,7 @@ use crate::{
     boot::Booted,
     computers::Computers,
     host::Host,
-    phone::{Phone, Phones, ELSEWHERE, HERE_ONLY, MAX_LIVE},
+    phone::{tests::HERE_ONLY, Phone, Phones, ELSEWHERE, MAX_LIVE},
     room_tests::start,
     terminal::Terminals,
 };
