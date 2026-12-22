@@ -248,10 +248,113 @@ pub enum Block {
         took_ms: u64,
         status: Status,
     },
-    /// Something went wrong, in plain words.
+    /// Something went wrong, in plain words. `signed_out`: the engine that has to be signed in again (`Act::SignIn`)
+    /// before the words can be sent once more. It may come a moment after the text.
     Problem {
         text: String,
+        signed_out: Option<Id>,
     },
+}
+
+/// An AI tool that can run sessions on this computer: Claude Code, Codex and the like.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Engine {
+    /// What `Pick::provider` calls it.
+    pub id: Id,
+    pub name: String,
+    pub version: Option<String>,
+    pub state: EngineState,
+    /// The person lets Nova use it.
+    pub on: bool,
+    pub sign_in: SignInWay,
+    pub install: Install,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum EngineState {
+    #[default]
+    Checking,
+    Missing,
+    /// `how` in its own words when it says: "Max plan", "API key".
+    SignedIn {
+        how: Option<String>,
+    },
+    SignedOut,
+    /// The check did not work, or could not tell. In plain words.
+    Unsure(String),
+}
+
+/// How a person signs in to an engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SignInWay {
+    /// `Act::SignIn` runs the engine's own sign-in, step by step.
+    Here,
+    /// In a terminal, by the person. Then `Act::Engines` checks again.
+    #[default]
+    Terminal,
+}
+
+/// How an engine that is missing gets here.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Install {
+    /// By the person, from its maker's page.
+    #[default]
+    Own,
+    /// With this command of its maker's, which the person runs.
+    Command(String),
+    /// `Act::Install` does it.
+    Here,
+}
+
+/// Where a sign-in stands. The page to open is the engine maker's own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SignIn {
+    Starting,
+    /// It opens the browser by itself; `url` is for when it cannot.
+    Browser {
+        url: String,
+    },
+    /// Open `url` and type `code` there.
+    Code {
+        url: String,
+        code: String,
+    },
+    /// The page shows a code: `Act::SignInCode` takes it.
+    Paste {
+        url: String,
+    },
+    Checking,
+    /// Already signed in on this computer as `name`. `Act::EnginesOn` uses that, `Act::SignIn` with `other` does not.
+    Already {
+        name: String,
+    },
+    Done {
+        plan: Option<String>,
+    },
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Installing {
+    /// `total` is `None` while it is not known.
+    Loading {
+        bytes: u64,
+        total: Option<u64>,
+    },
+    Unpacking,
+    Done,
+    Failed(String),
+}
+
+/// What came of asking for a project.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Opened {
+    /// It is in the next `Event::Projects`. `note`: something about it did not work, in plain words.
+    Ready {
+        project: Id,
+        note: Option<String>,
+    },
+    Failed(String),
 }
 
 /// A model the person can pick, with where it sits on the small chart (0 to 1) when that is known.
@@ -328,6 +431,24 @@ pub enum Event {
     Pick {
         session: Id,
         pick: Pick,
+    },
+    /// The engines on this computer, and Claude Code and Codex even when they are not. It comes once each is known to be
+    /// here, then again as each check answers.
+    Engines(Vec<Engine>),
+    SignIn {
+        engine: Id,
+        step: SignIn,
+    },
+    Install {
+        engine: Id,
+        step: Installing,
+    },
+    /// Folders the engines worked in before, the newest first.
+    FoldersBefore(Vec<String>),
+    /// The answer to `Act::Open`, `Act::Clone` and `Act::NewProject`, with the id it was given.
+    Opened {
+        id: Id,
+        what: Opened,
     },
     /// `Act::Start` worked: this is the new session. Its row may come a moment later.
     Started {
@@ -426,6 +547,47 @@ pub enum Event {
 /// From the window to the engine. Sent and forgotten: the answer is an `Event`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
+    /// Looks for the engines and checks each one's sign-in. `again` also reads anew where programs are found, for a tool
+    /// installed since Nova started.
+    Engines {
+        again: bool,
+    },
+    /// Lets Nova use these, on the sign-in each already has on this computer.
+    EnginesOn(Vec<Id>),
+    /// `other`: as somebody else than who is signed in now.
+    SignIn {
+        engine: Id,
+        other: bool,
+    },
+    SignInCode {
+        engine: Id,
+        code: String,
+    },
+    /// No step of that sign-in comes after this.
+    SignInStop {
+        engine: Id,
+    },
+    Install {
+        engine: Id,
+    },
+    FoldersBefore,
+    /// Makes a folder on this computer a project. `id` is the window's own.
+    Open {
+        id: Id,
+        folder: String,
+    },
+    /// `from`: an address, or owner/name on GitHub. It goes in a new folder inside `into`.
+    Clone {
+        id: Id,
+        from: String,
+        into: String,
+    },
+    /// A new folder `name` inside `into`, under git.
+    NewProject {
+        id: Id,
+        name: String,
+        into: String,
+    },
     /// Start or stop hearing about one session's chat, plan, agents and memory.
     Watch {
         session: Id,

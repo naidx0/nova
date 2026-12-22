@@ -2,6 +2,8 @@
 //!
 //! One task owns all of it, so nothing is locked and events keep their order. Nothing here waits for a reply: each call
 //! says what to do with its own (`Then`).
+mod engines;
+
 use crate::chat::Chat;
 use crate::turn::{pick, plan, steps, Snapshot};
 use crate::view::{self, Doing, Home, Question, State, GONE, HERE};
@@ -90,6 +92,7 @@ enum Then {
     Command(Start),
     StartIn(Start),
     Size(Id),
+    For(engines::For),
 }
 
 /// The files a session changed, while their lines are being read.
@@ -159,8 +162,9 @@ struct Desk {
     diffs: HashMap<Id, Diffing>,
     pace: HashMap<(Id, Kind), Came>,
     terms: HashMap<Id, Term>,
-    /// Keeps this link's terminals apart from another window's.
+    /// Keeps this link's terminals and sign-ins apart from another window's.
     prefix: String,
+    engines: engines::Engines,
 
     told: HashMap<Id, Session>,
     told_first: bool,
@@ -237,6 +241,7 @@ impl Desk {
             pace: HashMap::new(),
             terms: HashMap::new(),
             prefix: format!("{:016x}", seed.build_hasher().finish()),
+            engines: engines::Engines::default(),
             told: HashMap::new(),
             told_first: false,
             lost_once: false,
@@ -334,6 +339,7 @@ impl Desk {
         for call in calls {
             self.dropped(call.then);
         }
+        self.first_lost();
         for act in std::mem::take(&mut self.held) {
             self.act(act);
         }
@@ -509,6 +515,7 @@ impl Desk {
                 session,
                 folder,
             }),
+            Then::For(what) => self.first_answered(what, value),
             Then::Open(id, size) => self.opened(id, size, value.as_str()),
             Then::Command(start) => match value.as_str() {
                 Some(command) => self.command(start, command),
@@ -553,6 +560,7 @@ impl Desk {
                 self.end_term(&id);
             }
             Then::Size(id) => self.end_term(&id),
+            Then::For(what) => self.first_refused(what, why),
         }
     }
 
@@ -847,6 +855,8 @@ impl Desk {
                 }
                 return;
             }
+            "accounts://connect" => return self.sign_in_event(payload),
+            "clis://install_progress" => return self.install_event(payload),
             "terminal://exit" => {
                 if let Some(id) = self.term_of(payload) {
                     self.end_term(&id);
@@ -1043,6 +1053,7 @@ impl Desk {
                     self.call("terminal.close", json!({"id":term.name}), Then::Nothing);
                 }
             }
+            act => self.first(act),
         }
     }
 
@@ -1075,6 +1086,7 @@ impl Desk {
             | Act::Rename { session, .. }
             | Act::Diffs { session }
             | Act::Files { session, .. } => (Some(session), None),
+            act => return self.first_away(act, why),
         };
         self.failed(session, why, unsent);
     }

@@ -799,6 +799,13 @@ for line in turns:
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
              "result": f"Claude AI usage limit reached|{RESET_5H}"})
         continue
+    # "SIGNED OUT" in the person's own words: the CLI's stored login is gone, so the turn ends as the real CLI ends it.
+    if "SIGNED OUT" in new and "Name this chat in 2 to 6 words" not in text:
+        _gone = "Not logged in \u00b7 Please run /login"
+        out({"type": "assistant", "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": _gone}]},
+             "session_id": sid, "error": "authentication_failed"})
+        out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid, "result": _gone})
+        continue
     # FAKE_RATE_LIMIT: the CLI gives up on a rate limit (a 429 that outlived its retries), not a used-up plan.
     if os.environ.get("FAKE_RATE_LIMIT"):
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,

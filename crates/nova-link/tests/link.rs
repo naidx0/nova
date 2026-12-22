@@ -283,7 +283,7 @@ async fn a_yes_reaches_only_the_question_it_was_given_to() {
         why: "That question is no longer waiting.".into(),
     };
     assert_eq!(window.log.last(), Some(&back));
-    assert_eq!(window.asks, [new.clone()], "it still waits");
+    assert_eq!(window.asks, std::slice::from_ref(&new), "it still waits");
     window.answer(&new, Reply::Refuse(String::new()));
     let denied = |w: &Window| w.says(&id).contains("ask 0 Bash: deny");
     window.until("the no", denied).await;

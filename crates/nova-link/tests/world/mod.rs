@@ -1,7 +1,8 @@
 //! A real engine in a folder of its own, with fake agents, and a window that keeps only what it is told.
 use futures_util::{SinkExt, StreamExt};
 use nova_link::model::{
-    Act, Ask, Block, Event, Id, Link, Model, Pick, Project, Reply, Session, Start,
+    Act, Ask, Block, Engine, EngineState, Event, Id, Link, Model, Pick, Project, Reply, Session,
+    Start,
 };
 use nova_link::Options;
 use sequence_core::process::hide_console;
@@ -235,6 +236,7 @@ pub struct Window {
     pub projects: Vec<Project>,
     pub sessions: HashMap<Id, Session>,
     pub models: Vec<Model>,
+    pub engines: Vec<Engine>,
     pub asks: Vec<Ask>,
     pub chats: HashMap<Id, Vec<Block>>,
     pub picks: HashMap<Id, Pick>,
@@ -255,6 +257,7 @@ impl Window {
             projects: Vec::new(),
             sessions: HashMap::new(),
             models: Vec::new(),
+            engines: Vec::new(),
             asks: Vec::new(),
             chats: HashMap::new(),
             picks: HashMap::new(),
@@ -301,6 +304,7 @@ impl Window {
         match event {
             Event::Link(link) => self.link = Some(link),
             Event::Projects(list) => self.projects = list,
+            Event::Engines(list) => self.engines = list,
             Event::Sessions(list) => {
                 self.sessions = list.into_iter().map(|s| (s.id.clone(), s)).collect();
             }
@@ -349,6 +353,24 @@ impl Window {
             text: text.into(),
             ..Start::default()
         }
+    }
+
+    pub fn engine(&self, id: &str) -> &Engine {
+        let mut engines = self.engines.iter();
+        engines
+            .find(|e| e.id == id)
+            .expect("an engine of that name")
+    }
+
+    /// Looks for the engines, and waits until each check has answered.
+    pub async fn look(&mut self, again: bool) {
+        self.engines.clear();
+        self.act(Act::Engines { again });
+        let known = |e: &Engine| e.state != EngineState::Checking;
+        self.until("each engine's check", |w| {
+            !w.engines.is_empty() && w.engines.iter().all(known)
+        })
+        .await;
     }
 
     /// What came of a start, when it worked.

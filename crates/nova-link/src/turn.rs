@@ -1,6 +1,6 @@
 //! A turn as blocks. Stored rows and live events go through this one fold, so both read the same.
 use crate::call::{tally, title, Call, State};
-use nova_model::{Agent, Block, FileDiff, Phase, Pick, Status, Step};
+use nova_model::{Agent, Block, FileDiff, Id, Phase, Pick, Status, Step};
 use serde_json::Value;
 
 /// Words with no declared phase that are longer than this are an answer, whatever comes after them.
@@ -17,7 +17,8 @@ enum Item {
     },
     Call(Call),
     Note(String),
-    Problem(String),
+    /// With the engine whose sign-in is lost, when that is what went wrong.
+    Problem(String, Option<Id>),
     End {
         took_ms: u64,
         status: Status,
@@ -120,7 +121,8 @@ impl Turn {
             }
             "error" => {
                 self.failed = true;
-                self.once(Item::Problem(words("message")));
+                let signed_out = event["signed_out"].as_str().map(str::to_owned);
+                self.once(Item::Problem(words("message"), signed_out));
             }
             "failover" => self.once(Item::Note(words("note"))),
             "paused" => self.once(Item::Note("Waiting for the plan's limit to reset".into())),
@@ -150,7 +152,10 @@ impl Turn {
             .iter()
             .rev()
             .take_while(recent)
-            .any(|i| *i == item)
+            .any(|i| match (i, &item) {
+                (Item::Problem(had, _), Item::Problem(new, _)) => had == new,
+                _ => *i == item,
+            })
         {
             self.items.push(item);
         }
@@ -249,7 +254,10 @@ impl Turn {
                     calls: Vec::new(),
                     done: true,
                 },
-                Item::Problem(text) => Block::Problem { text: text.clone() },
+                Item::Problem(text, signed_out) => Block::Problem {
+                    text: text.clone(),
+                    signed_out: signed_out.clone(),
+                },
                 Item::End { took_ms, status } => Block::Ended {
                     took_ms: *took_ms,
                     status: *status,
@@ -371,14 +379,17 @@ impl Snapshot {
         let event = serde_json::from_str::<Value>(body)
             .ok()
             .filter(|e| e["type"].is_string());
-        let Some(event) = event else {
+        let Some(mut event) = event else {
             // A row written whole, by an import or by the engine itself.
             match row["kind"].as_str() {
                 Some("text") if !body.is_empty() => {
                     self.turn.text(body, None);
                     self.turn.text("", None);
                 }
-                Some("error") => self.turn.once(Item::Problem(body.into())),
+                Some("error") => {
+                    let signed_out = row["signed_out"].as_str().map(str::to_owned);
+                    self.turn.once(Item::Problem(body.into(), signed_out));
+                }
                 _ => {}
             }
             return;
@@ -395,7 +406,12 @@ impl Snapshot {
                 }
             }
             Some("plan") => self.plan = Some(plan(&event)),
-            _ => self.turn.push(&event, at_ms),
+            _ => {
+                if event["type"] == "error" {
+                    event["signed_out"] = row["signed_out"].clone();
+                }
+                self.turn.push(&event, at_ms);
+            }
         }
     }
 }
