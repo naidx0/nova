@@ -37,6 +37,8 @@ const PATCHES: usize = 4;
 const DIFFS: usize = 300;
 /// The engine takes at most 256 KB of typing at once.
 const TYPED: usize = 64 << 10;
+/// Of a terminal the window did not size: columns and rows.
+const SIZE: (u16, u16) = (80, 24);
 const PACE: Duration = Duration::from_millis(200);
 
 /// Something kept up to date by reading it again. One read of each is out at a time.
@@ -84,6 +86,9 @@ enum Then {
     Patch(Id, u64, usize),
     Files(Id, String),
     Open(Id, (u16, u16)),
+    /// What to type to start an agent's own program, then a terminal to type it in.
+    Command(Start),
+    StartIn(Start),
     Size(Id),
 }
 
@@ -96,7 +101,8 @@ struct Diffing {
 }
 
 struct Term {
-    session: Id,
+    /// The session whose folder it is in. A start of an agent's own program has none.
+    session: Option<Id>,
     /// The engine's own name for it.
     name: String,
     open: bool,
@@ -504,6 +510,14 @@ impl Desk {
                 folder,
             }),
             Then::Open(id, size) => self.opened(id, size, value.as_str()),
+            Then::Command(start) => match value.as_str() {
+                Some(command) => self.command(start, command),
+                None => self.unstarted(start, "Nova's engine did not say how to start it.", false),
+            },
+            Then::StartIn(start) => {
+                self.opened(start.id.clone(), SIZE, None);
+                self.say(Event::StartedIn { start });
+            }
         }
     }
 
@@ -515,8 +529,13 @@ impl Desk {
                 self.failed(Some(id), why, None)
             }
             Then::Send(id, text) | Then::Seat(id, text) => self.failed(Some(id), why, Some(text)),
-            Then::Start(start) | Then::Checkouts(start) | Then::Theirs(start, _) => {
-                self.unstarted(start, why, false)
+            Then::Start(start)
+            | Then::Checkouts(start)
+            | Then::Theirs(start, _)
+            | Then::Command(start) => self.unstarted(start, why, false),
+            Then::StartIn(start) => {
+                self.terms.remove(&start.id);
+                self.unstarted(start, why, false);
             }
             Then::Choose => self.failed(None, why, None),
             Then::Answer(ask, reply) => {
@@ -529,7 +548,7 @@ impl Desk {
             }
             Then::Patch(id, run, at) => self.patched(id, run, at, Vec::new()),
             Then::Open(id, _) => {
-                let session = self.terms.get(&id).map(|t| t.session.clone());
+                let session = self.terms.get(&id).and_then(|t| t.session.clone());
                 self.failed(session, why, None);
                 self.end_term(&id);
             }
@@ -665,9 +684,6 @@ impl Desk {
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
-        if let (Some(models), Some(pick)) = (&self.models, chat.pick()) {
-            chat.on_plan(view::on_plan(models, &pick.provider));
-        }
         for event in chat.news(id) {
             if matches!(event, Event::Pick { .. }) {
                 self.picks.remove(id);
@@ -951,8 +967,7 @@ impl Desk {
             Act::Watch { .. } => {}
             Act::Start(start) => {
                 if start.how == How::Terminal {
-                    let why = "Nova's engine cannot start an agent in a terminal yet.";
-                    return self.unstarted(start, why, false);
+                    return self.start_in(start);
                 }
                 match there(&start) {
                     None => self.start(start, None),
@@ -1007,7 +1022,15 @@ impl Desk {
                 session,
                 cols,
                 rows,
-            } => self.open(id, session, (cols, rows)),
+            } => {
+                if self.terms.contains_key(&id) {
+                    let why = "That terminal is already open.";
+                    return self.failed(Some(session), why, None);
+                }
+                let place = json!({"thread":session,"resume":true});
+                let open = Then::Open(id.clone(), (cols, rows));
+                self.open(id, Some(session), place, (cols, rows), open);
+            }
             Act::TermWrite { id, bytes } => self.write(id, bytes),
             Act::TermSize { id, cols, rows } => {
                 if let Some(term) = self.terms.get_mut(&id) {
@@ -1241,14 +1264,13 @@ impl Desk {
 
     // Terminals.
 
-    fn open(&mut self, id: Id, session: Id, size: (u16, u16)) {
-        if self.terms.contains_key(&id) {
-            return self.failed(Some(session), "That terminal is already open.", None);
-        }
+    /// `place`: the session or the project it is in.
+    fn open(&mut self, id: Id, session: Option<Id>, place: Value, size: (u16, u16), then: Then) {
         let name = format!("{}-{id}", self.prefix);
-        let params = json!({
-            "id":name,"thread":session,"cols":size.0,"rows":size.1,"resume":true
-        });
+        let mut params = place;
+        params["id"] = json!(name);
+        params["cols"] = json!(size.0);
+        params["rows"] = json!(size.1);
         let term = Term {
             session,
             name,
@@ -1256,8 +1278,31 @@ impl Desk {
             size,
             typed: Vec::new(),
         };
-        self.terms.insert(id.clone(), term);
-        self.call("terminal.open", params, Then::Open(id, size));
+        self.terms.insert(id, term);
+        self.call("terminal.open", params, then);
+    }
+
+    /// An agent's own program. The engine says what to type, and a new shell in the project's folder is given it.
+    fn start_in(&mut self, start: Start) {
+        if there(&start).is_some() {
+            let why = "An agent can start in a terminal only on this computer.";
+            return self.unstarted(start, why, false);
+        }
+        if self.terms.contains_key(&start.id) {
+            return self.unstarted(start, "That terminal is already open.", false);
+        }
+        let Some(pick) = start.pick.as_ref().or(self.pick.as_ref()) else {
+            return self.unstarted(start, "Add an agent first, in Settings.", false);
+        };
+        let params = json!({"provider":pick.provider});
+        self.call("agent_command", params, Then::Command(start));
+    }
+
+    fn command(&mut self, start: Start, command: &str) {
+        let (id, place) = (start.id.clone(), json!({"project":start.project}));
+        let typed = format!("{command}\r").into_bytes();
+        self.open(id.clone(), None, place, SIZE, Then::StartIn(start));
+        self.write(id, typed);
     }
 
     /// `kept`: the engine gave a shell this session had before, from a window that is gone.

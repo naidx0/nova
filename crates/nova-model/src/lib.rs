@@ -285,6 +285,8 @@ pub struct Computer {
 pub enum How {
     #[default]
     Chat,
+    /// The agent's own program in a terminal, in the project's folder on this computer and on the person's own sign-in.
+    /// It takes neither words nor a model: `Event::StartedIn` gives the start back so the window can offer the words.
     Terminal,
     /// The same as a chat, only nobody watches it: the engine runs either way.
     Background,
@@ -331,6 +333,11 @@ pub enum Event {
     Started {
         start: Start,
         session: Id,
+    },
+    /// `Act::Start` opened the agent's program in a terminal named by the start's `id`. It is not a session: Nova hears
+    /// only what the terminal shows. Say its size with `Act::TermSize`.
+    StartedIn {
+        start: Start,
     },
     /// `Act::Start` did not work, with all it was given. `maybe`: the engine may have begun it all the same.
     NotStarted {

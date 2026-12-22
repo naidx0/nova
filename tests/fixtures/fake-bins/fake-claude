@@ -20,6 +20,10 @@ except ImportError:  # copied alone into a test's own folder, without the helper
     class fake_shot:
         on = staticmethod(lambda: False)
 a = sys.argv[1:]
+if not a and sys.stdin.isatty():  # started by a person in a terminal: says where, and whose sign-in, and waits for a line
+    print(f"[{os.path.basename(os.getcwd())}, {'another' if os.environ.get('CLAUDE_CONFIG_DIR') else 'own'} sign-in]", flush=True)
+    sys.stdin.readline()
+    sys.exit(0)
 def _log_line(path, row):
     """Append one JSON line to a log other fakes write at the same time: Windows' append mode is not atomic across
     processes (lines tear and vanish), so each line is written whole under a lock on `<path>.lock`."""

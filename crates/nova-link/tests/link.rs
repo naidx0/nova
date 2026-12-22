@@ -2,7 +2,7 @@
 mod world;
 
 use nova_link::model::{
-    Act, Ask, Block, Call, Changes, Event, How, Kind, Link, Reply, Status, Want,
+    Act, Ask, Block, Call, Changes, Event, How, Kind, Link, Pick, Reply, Start, Status, Want,
 };
 use sequence_core::history_import::{Line, Session};
 use serde_json::json;
@@ -451,6 +451,7 @@ async fn an_older_turn_still_says_what_came_of_its_calls() {
         .collect();
     assert!(steps.contains("2 lines"), "{steps}");
     assert!(!steps.contains("it printed") && !steps.contains("it held"));
+    assert_eq!(detail["detail"]["account"], "cli", "the person's own plan");
 }
 
 #[tokio::test]
@@ -609,6 +610,50 @@ async fn a_shell_answers_and_outlives_a_dropped_connection() {
     window.until("the same shell", shows("[abcd]")).await;
     write(&window, "exit\r");
     window.until("its end", |w| w.ended == ["one"]).await;
+}
+
+/// The person's own program, in the project's folder: no session, no words, and only what the terminal shows.
+#[tokio::test]
+async fn an_agent_starts_in_a_terminal_as_the_person_would_start_it() {
+    let world = World::new();
+    let mut window = world.ready().await;
+    let start = |id: &str, provider: &str| Start {
+        id: id.into(),
+        project: world.path("Studio").to_string_lossy().into_owned(),
+        text: "Hello there".into(),
+        pick: Some(Pick {
+            provider: provider.into(),
+            ..Pick::default()
+        }),
+        how: How::Terminal,
+        ..Start::default()
+    };
+    window.act(Act::Start(start("s0", "nobody")));
+    let refused = |e: &Event| {
+        matches!(e, Event::NotStarted { start, why, maybe: false }
+            if start.id == "s0" && why.contains("not installed"))
+    };
+    window
+        .until("the refusal", |w| w.log.iter().any(refused))
+        .await;
+    window.act(Act::Start(start("s1", "claude")));
+    let opened = |e: &Event| matches!(e, Event::StartedIn { start } if start.id == "s1" && start.text == "Hello there");
+    window
+        .until("the terminal", |w| w.log.iter().any(opened))
+        .await;
+    let shows =
+        |text: &'static str| move |w: &Window| w.terms.get("s1").is_some_and(|t| t.contains(text));
+    if cfg!(windows) {
+        window.until("the console", shows("\x1b[6n")).await;
+        window.act(Act::TermWrite {
+            id: "s1".into(),
+            bytes: "\x1b[1;1R".into(),
+        });
+    }
+    window
+        .until("the program", shows("[Studio, own sign-in]"))
+        .await;
+    assert!(window.sessions.is_empty());
 }
 
 #[tokio::test]

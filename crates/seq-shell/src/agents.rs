@@ -600,6 +600,25 @@ fn installed(kind: &str) -> R<std::path::PathBuf> {
     program_in(seq_clis::detect(), kind)
 }
 
+/// `path` as one word of a command line: cmd.exe's on Windows, else any Unix shell's. A path either could read as more
+/// than a path is refused.
+fn shell_word(path: &str, cmd: bool) -> R<String> {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+".contains(c) || (cmd && "\\:".contains(c));
+    let unsafe_in = if cmd { "\"%!^&|<>" } else { "'\\" };
+    if path.chars().all(plain) {
+        Ok(path.into())
+    } else if path
+        .chars()
+        .any(|c| c.is_control() || unsafe_in.contains(c))
+    {
+        Err("That program is in a folder whose name a terminal cannot take.".into())
+    } else if cmd {
+        Ok(format!("\"{path}\""))
+    } else {
+        Ok(format!("'{path}'"))
+    }
+}
+
 fn program_in(found: Vec<sequence_core::detect::DetectedCli>, kind: &str) -> R<std::path::PathBuf> {
     found
         .into_iter()
@@ -615,6 +634,12 @@ impl Api {
             Some(l) => program_in(l.detected(), kind),
             None => installed(kind),
         }
+    }
+
+    /// What a person types to start `kind`'s own program in the shell a terminal opens: the program alone, which runs as
+    /// they set it up, on their own sign-in.
+    pub fn agent_command(&self, kind: &str) -> R<String> {
+        shell_word(&self.program(kind)?.to_string_lossy(), cfg!(windows))
     }
 
     pub fn agent_failover_get(&self, kind: String) -> R<Vec<String>> {
@@ -904,6 +929,24 @@ mod agent_page_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_is_one_word_in_the_shell_it_is_typed_in() {
+        let (cmd, unix) = (|p| shell_word(p, true), |p| shell_word(p, false));
+        assert_eq!(cmd(r"C:\npm\claude.cmd").unwrap(), r"C:\npm\claude.cmd");
+        assert_eq!(
+            cmd(r"C:\My Apps (2)\x.exe").unwrap(),
+            r#""C:\My Apps (2)\x.exe""#
+        );
+        assert_eq!(unix("/opt/bin/claude").unwrap(), "/opt/bin/claude");
+        assert_eq!(unix("/My Apps/$x").unwrap(), "'/My Apps/$x'");
+        for path in [r"C:\%PATH%\x", r"C:\a&b\x", "C:\\a\r\nb"] {
+            assert!(cmd(path).is_err(), "{path:?}");
+        }
+        for path in ["/it's/x", "/a\nb"] {
+            assert!(unix(path).is_err(), "{path:?}");
+        }
+    }
 
     /// Settings > Providers shows each CLI's version against the newest the background check found: newer is an
     /// update, the same or older is not, an unknown version or no check yet is neither. "Update automatically" is the

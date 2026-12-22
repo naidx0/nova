@@ -506,6 +506,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "provider_launch_args_set" => {
             json!(api.provider_launch_args_set(get(p, "kind")?, get(p, "text")?)?)
         }
+        "agent_command" => json!(api.agent_command(s(p, "provider")?)?),
         "provider_program" => json!(api.provider_program(get(p, "kind")?)?),
         "provider_program_set" => {
             json!(api.provider_program_set(get(p, "kind")?, get(p, "path")?)?)
