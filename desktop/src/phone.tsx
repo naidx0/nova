@@ -160,9 +160,10 @@ function Computers() {
     const read = (check: boolean) => rpc("computers.list", { check }).then(set, failed);
     void read(true);
     const off = subscribe("computers://changed", () => void read(false));
-    // Whether each one answers, while the list is on screen.
-    const again = setInterval(() => void read(true), 30_000);
-    return () => { off(); clearInterval(again); };
+    // Each one is asked again when the person comes back to the list. A window onto it reports by itself.
+    const back = () => void read(true);
+    window.addEventListener("focus", back);
+    return () => { off(); window.removeEventListener("focus", back); };
   }, []);
   return <ComputersView known={data} busy={busy} error={error}
     add={(link) => ask(rpc("computers.add", { link }))}

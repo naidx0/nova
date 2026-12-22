@@ -14,6 +14,9 @@ g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 g.nova = { platform: "win32", call: async () => null, listen: () => () => {} };
 const { PhoneView, ComputersView } = await import("../src/phone");
 const noop = () => {};
+// product-copy: begin
+const product = "Nova";
+// product-copy: end
 const NOW = Date.UTC(2026, 11, 21);
 const draw = (status?: Partial<PhoneStatus>) => renderToStaticMarkup(<PhoneView now={NOW} busy={false} copied={false}
   connect={noop} copy={noop} turn={noop} forget={noop}
@@ -45,11 +48,11 @@ test("a paired device can still be removed with access off", () => {
 
 test("a link for a computer says what it gives before it is made, and is copied, not scanned", () => {
   const before = draw({ on: false });
-  assert.match(before, /full control of Nova here: your threads,\s+files, terminals and settings/);
+  assert.match(before, new RegExp(`full control of ${product} here: your threads,\\s+files, terminals and settings`));
   assert.match(before, /Let a computer connect/);
-  const made = draw({ code: { link: "nova-computer#abc", role: "computer", until_ms: NOW + 9.5 * 60_000 } });
+  const made = draw({ code: { link: "computer#abc", role: "computer", until_ms: NOW + 9.5 * 60_000 } });
   assert.match(made, /full control/);
-  assert.match(made, /nova-computer#abc/);
+  assert.match(made, />computer#abc</);
   assert.match(made, /It works once/);
   assert.match(made, /Ends in 10 minutes/);
   assert.doesNotMatch(made, /QR code/);
@@ -64,6 +67,6 @@ test("known computers say whether they answer, and offer Open and Remove", () =>
   assert.match(list({}), /<p>Online<\/p>/);
   assert.match(list({ online: null }), /Looking for it/);
   assert.match(list({ online: false }), /Not answering/);
-  assert.match(list({ version: "0.4.0" }), /Online with Nova 0\.4\.0, this one is 0\.4\.1/);
+  assert.match(list({ version: "0.4.0" }), new RegExp(`Online with ${product} 0\\.4\\.0, this one is 0\\.4\\.1`));
   for (const act of ["Open Birch", "Remove Birch"]) assert.match(list({}), new RegExp(`aria-label="${act}"`));
 });
