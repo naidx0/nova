@@ -103,6 +103,7 @@ struct Joining {
     name: String,
     digits: String,
     confirm: Option<oneshot::Sender<()>>,
+    _cancel: oneshot::Sender<()>,
 }
 
 pub struct Computers {
@@ -448,6 +449,7 @@ impl Computers {
             .map_err(No::why)?;
         let digits = link.digits.clone().ok_or(GONE)?;
         let (tx, rx) = oneshot::channel();
+        let (cancel, cancelled) = oneshot::channel();
         let name = named(&link.welcome.host);
         let generation = self.phones.generation();
         self.with(|s| -> R<()> {
@@ -460,6 +462,7 @@ impl Computers {
                 name: name.clone(),
                 digits: digits.clone(),
                 confirm: Some(tx),
+                _cancel: cancel,
             });
             Ok(())
         })?;
@@ -474,8 +477,15 @@ impl Computers {
                 let welcome = async {
                     match seq_remote::finish(&mut link.recv, Role::Computer).await {
                         Err(why) if why == UNREACHABLE => {
-                            let again = this.reach(to, None).await.map_err(No::why)?;
-                            Ok(again.welcome)
+                            let mut tries = 0;
+                            loop {
+                                sleep(Duration::from_millis(BACKOFF[tries])).await;
+                                match this.reach(to.clone(), None).await {
+                                    Ok(again) => break Ok(again.welcome),
+                                    Err(No::Refused(why)) => break Err(why),
+                                    Err(No::Away(_)) => tries = (tries + 1).min(BACKOFF.len() - 1),
+                                }
+                            }
                         }
                         answer => answer,
                     }
@@ -508,9 +518,12 @@ impl Computers {
                 this.saw(&key, true, Some(&welcome.version));
                 Ok(())
             };
-            let outcome = timeout(Duration::from_secs(610), decision)
-                .await
-                .unwrap_or_else(|_| Err(PairError::TimedOut(&name).sentence()));
+            let outcome = tokio::select! {
+                biased;
+                _ = cancelled => Err("Connection cancelled.".into()),
+                result = timeout(Duration::from_secs(610), decision) => result
+                    .unwrap_or_else(|_| Err(PairError::TimedOut(&name).sentence())),
+            };
             link.conn.close(0u32.into(), b"done");
             this.with(|s| {
                 if s.joining

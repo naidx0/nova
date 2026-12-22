@@ -366,6 +366,48 @@ async fn a_network_change_bypasses_the_freshness_cache() {
     assert_ne!(status["computers"][0]["online"], true);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_second_welcome_heals_when_the_network_returns() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    a.phones.lose_replies(2);
+    let ka = b.add(&a).await;
+    assert_eq!(keys(&b).await, [ka]);
+    assert_eq!(keys(&a).await, [b.phones.address().unwrap()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_after_comparison_closes_the_hosts_card() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    let link = link_for(&a.phones, "computer").await;
+    let mut desk = b.open("/").await;
+    let request = desk
+        .call("computers.add", json!({"link":link}))
+        .await
+        .unwrap();
+    desk.call("computers.confirm", request["joining"].clone())
+        .await
+        .unwrap();
+    timeout(SOON, async {
+        while a.phones.status()["pending"][0].is_null() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    desk.call("computers.cancel", json!({})).await.unwrap();
+    timeout(Duration::from_secs(2), async {
+        while !a.phones.status()["pending"][0].is_null() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(keys(&a).await.is_empty());
+    assert!(keys(&b).await.is_empty());
+}
+
 async fn allow(here: &mut Win, there: &Arc<Phones>, link: String) -> Value {
     let joining = here
         .call("computers.add", json!({"link":link}))

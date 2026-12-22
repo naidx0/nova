@@ -445,6 +445,8 @@ struct Saved {
 #[derive(Default)]
 struct State {
     saved: Saved,
+    #[cfg(test)]
+    lose_replies: usize,
     notices: Vec<String>,
     generation: u64,
     /// Whether a code is open; `link` is that code as the person sees it.
@@ -911,6 +913,10 @@ impl Phones {
         self.with(|s| s.saved.on && !s.saved.devices.is_empty())
     }
 
+    #[cfg(test)]
+    pub(crate) fn lose_replies(&self, count: usize) {
+        self.with(|s| s.lose_replies = count);
+    }
     pub fn attach(&self, outbound: &Arc<crate::computers::Computers>) {
         let _ = self.outbound.set(Arc::downgrade(outbound));
     }
@@ -1729,6 +1735,19 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         },
         Err(why) => Welcome::refuse(why),
     };
+    #[cfg(test)]
+    if answer.is_ok()
+        && phones.with(|s| {
+            if s.lose_replies == 0 {
+                return false;
+            }
+            s.lose_replies -= 1;
+            true
+        })
+    {
+        conn.close(0u32.into(), b"lost");
+        return;
+    }
     let told = match serde_json::to_vec(&welcome) {
         Ok(bytes) => matches!(
             timeout(HANDSHAKE, write(&mut send, &bytes)).await,

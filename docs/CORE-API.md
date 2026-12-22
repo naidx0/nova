@@ -3494,7 +3494,7 @@ relay (`computers.json`) and this computer's own link key (`seq-vault`). There i
 | `computers.list` | `{ check?: bool }` | `KnownComputers`. With `check`, each computer is asked first whether it answers. |
 | `computers.add` | `{ link }` | `KnownComputers`. Returns a pending `joining { key, digits, name, confirmed }` immediately. |
 | `computers.confirm` | `{ key, digits }` | `KnownComputers`. The local person matched both displays. |
-| `computers.cancel` | `{}` | `KnownComputers`. Ends the pending dial. |
+| `computers.cancel` | `{}` | `KnownComputers`. Ends the pending dial, even after comparing digits. If the final reply is lost the dialler retries with its identity alone until refusal, cancellation or timeout. |
 | `computers.forget` | `{ key }` | `KnownComputers`. Its windows here close. The same key authorizes both directions. Removal ends both and notifies the other computer. |
 | `computers.rename` | `{ key, name }` | `KnownComputers`. The name is this computer's own. |
 
