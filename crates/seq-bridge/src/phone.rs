@@ -28,8 +28,9 @@ use tokio::{
     time::timeout,
 };
 
-/// Where the phone page is served. The code travels in the fragment, which is never sent to it.
-pub const PAGE: &str = "https://naidx0.github.io/nova/";
+/// Where the phone page is served: GitHub Pages under a name of its own, so no other site shares the browser storage
+/// that holds a device's key. The code travels in the fragment, which is never sent to it.
+pub const PAGE: &str = "https://go.trysequence.app/";
 const LABEL: &str = "phone-access";
 /// Devices one computer remembers, and phones connected at once. The host keeps window places for the desktop.
 const MAX_DEVICES: usize = 16;
@@ -572,6 +573,11 @@ impl Phones {
         Ok(())
     }
 
+    /// Whether a paired phone may come back: access is on and at least one is paired.
+    pub fn paired(&self) -> bool {
+        self.with(|s| s.saved.on && !s.saved.devices.is_empty())
+    }
+
     fn forget(&self, key: &str) -> R<()> {
         self.with(|s| {
             self.save(s, |d| d.devices.retain(|d| d.key != key))?;
@@ -594,7 +600,13 @@ impl Phones {
                 return Err("Nova on this computer and on your phone are different versions. Update Nova on the computer, then reload this page.".into());
             }
             if s.live.values().map(Vec::len).sum::<usize>() >= MAX_LIVE {
-                return Err(FULL.into());
+                // A phone that lost its signal leaves connections the computer has not missed yet: its own oldest one
+                // makes room for it, never another phone's.
+                let Some((old, session)) = (s.live.get_mut(key)).and_then(|v| (!v.is_empty()).then(|| v.remove(0))) else {
+                    return Err(FULL.into());
+                };
+                session.end();
+                old.close(0u32.into(), b"replaced");
             }
             if s.saved.devices.iter().any(|d| d.key == key) {
                 self.save(s, |saved| {
@@ -896,6 +908,39 @@ mod tests {
         assert!(window.rx.recv().await.is_none());
         let why = b.dial(&phone, None).await.err().unwrap();
         assert!(why.contains("not paired"), "{why}");
+    }
+
+    /// A phone on a bad network connects again and again before the computer has missed its old connections. It always
+    /// gets back in, and never takes the place of another phone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_phone_that_keeps_reconnecting_replaces_its_own_oldest_connection() {
+        let mut b = bench().await;
+        assert!(!b.phones.paired());
+        let other = local(3, false).await;
+        let _other = b.dial(&other, Some(b.code())).await.unwrap();
+        let theirs = b.joined.recv().await.unwrap();
+        assert!(b.phones.paired(), "a question can wait for it");
+        let phone = local(2, false).await;
+        let mut links = vec![b.dial(&phone, Some(b.code())).await.unwrap()];
+        let mut windows = vec![b.joined.recv().await.unwrap()];
+        for _ in 0..MAX_LIVE + 2 {
+            links.push(b.dial(&phone, None).await.unwrap());
+            windows.push(b.joined.recv().await.unwrap());
+        }
+        assert!(windows[0].line.session.ended(), "the oldest made room");
+        assert!(!windows.last().unwrap().line.session.ended());
+        assert!(
+            !theirs.line.session.ended(),
+            "another phone keeps its place"
+        );
+        let third = local(4, false).await;
+        let why = b.dial(&third, Some(b.code())).await.err().unwrap();
+        assert!(why.contains("Too many phones"), "{why}");
+        b.phones
+            .call("phone.set", &json!({"on": false}))
+            .await
+            .unwrap();
+        assert!(!b.phones.paired(), "with access off no phone comes back");
     }
 
     /// The phone says hello again at the moment it is removed: whichever comes first, it is not left connected.

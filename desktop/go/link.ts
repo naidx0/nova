@@ -65,7 +65,8 @@ export class Link {
         wire = await this.dial();
       } catch (e) {
         const why = said(e);
-        if (why.startsWith("refused: ")) {
+        // A full computer has room again when another phone leaves: that is a wait, never an answer.
+        if (why.startsWith("refused: ") && !why.startsWith("refused: Too many phones")) {
           this.set({ at: "refused", why: why.slice(9) });
           return this.fail(why.slice(9));
         }
