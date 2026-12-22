@@ -241,6 +241,8 @@ pub struct Window {
     pub engines: Vec<Engine>,
     pub asks: Vec<Ask>,
     pub chats: HashMap<Id, Vec<Block>>,
+    /// Whether more of a chat lies before what is here.
+    pub earlier: HashMap<Id, bool>,
     pub picks: HashMap<Id, Pick>,
     pub terms: HashMap<Id, String>,
     pub ended: Vec<Id>,
@@ -262,6 +264,7 @@ impl Window {
             engines: Vec::new(),
             asks: Vec::new(),
             chats: HashMap::new(),
+            earlier: HashMap::new(),
             picks: HashMap::new(),
             terms: HashMap::new(),
             ended: Vec::new(),
@@ -317,6 +320,9 @@ impl Window {
                 self.sessions.remove(&id);
             }
             Event::Asks(list) => self.asks = list,
+            Event::Earlier { session, more } => {
+                self.earlier.insert(session, more);
+            }
             Event::Models { list, .. } => self.models = list,
             Event::Pick { session, pick } => {
                 self.picks.insert(session, pick);

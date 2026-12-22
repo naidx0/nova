@@ -477,9 +477,16 @@ async fn a_run_takes_the_persons_default_before_the_first_account_and_a_pin_wins
         .unwrap();
     let kind = |t: i64| live.account_kind(t, "claude");
     assert_eq!((kind(bare), kind(in_project)), (Some(Cli), Some(Cli)));
-    accounts.pin_thread(bare, &billed.id).unwrap();
-    assert_eq!((kind(bare), kind(child)), (Some(Endpoint), Some(Endpoint)));
-    assert_eq!(kind(in_project), Some(Cli));
+    let store = live.store.clone();
+    let start = |title: &str, lead| {
+        let store = store.lock().unwrap();
+        let id = store.create_thread_as(title, "claude", lead, "chat", None);
+        id.unwrap()
+    };
+    let own = start("d", None);
+    accounts.pin_thread(own, &billed.id).unwrap();
+    let side = start("e", Some(own));
+    assert_eq!((kind(own), kind(side)), (Some(Endpoint), Some(Endpoint)));
     drop(accounts);
     let _ = std::fs::remove_dir_all(dir);
 }

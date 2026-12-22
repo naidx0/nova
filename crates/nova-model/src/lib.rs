@@ -218,8 +218,9 @@ pub struct Call {
     /// known. It may come a moment after the call ended.
     pub result: String,
     pub at_ms: i64,
-    /// `None` while it runs.
+    /// `None` while it runs, and when nobody said how long it took.
     pub took_ms: Option<u64>,
+    pub running: bool,
     pub failed: bool,
 }
 
@@ -492,7 +493,12 @@ pub enum Event {
         session: Id,
         list: Vec<Agent>,
     },
-    /// How full the model's memory is, in tokens. `parts` names what fills it, and is empty when that is not known.
+    /// More of this chat lies before its first block, or none does. `Act::Earlier` brings it.
+    Earlier {
+        session: Id,
+        more: bool,
+    },
+    /// How full the model's memory is, in tokens. A `limit` of 0: it is not known. `parts` names what fills it, and is empty when that is not known.
     Memory {
         session: Id,
         used: u64,
@@ -506,7 +512,7 @@ pub enum Event {
         kind: Kind,
         amount: u32,
     },
-    /// Tokens of the newest turn so far, for a watched session. `usd` is `None` when the cost is not known. `plan`: the
+    /// Tokens of the newest turn so far, for a watched session: none yet when a turn begins. `usd` is `None` when the cost is not known. `plan`: the
     /// turn runs on the person's own plan, so `usd` is what it would have cost, not a bill.
     Usage {
         session: Id,
@@ -588,10 +594,16 @@ pub enum Act {
         name: String,
         into: String,
     },
-    /// Start or stop hearing about one session's chat, plan, agents and memory.
+    /// Start or stop hearing about one session's chat, plan, agents and memory. Everything about it is said anew when
+    /// that starts. Said again of a session already watched, it is the one the person looks at now: of the sessions on
+    /// other computers only the last two come live.
     Watch {
         session: Id,
         on: bool,
+    },
+    /// More of a chat from before its first block. The whole chat comes again, longer at its start.
+    Earlier {
+        session: Id,
     },
     Start(Start),
     Send {

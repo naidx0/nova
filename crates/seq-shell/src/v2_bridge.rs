@@ -2627,11 +2627,15 @@ mod tests {
         assert_eq!((done.get("doing"), &done["edits"]), (None, &edits));
     }
 
-    /// `cargo test --release -p seq-shell home_of_200 -- --ignored --nocapture`: the workbench of 200 threads, each with
-    /// 60 turns' worth of rows, one in ten at work, with and without the new reads.
+    /// `SEQ_BENCH=1 cargo test --release -p seq-shell home_of_many -- --nocapture` measures it with 200 threads, each with
+    /// 600 rows and one in ten at work: the whole workbench, and what each row's doing and changes cost of it.
     #[test]
-    #[ignore = "a measurement, run by hand"]
-    fn home_of_200_sessions_stays_cheap() {
+    fn home_of_many_sessions_stays_cheap() {
+        let threads = if std::env::var_os("SEQ_BENCH").is_some() {
+            200
+        } else {
+            20
+        };
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sequence.db");
         let api = Api {
@@ -2640,7 +2644,7 @@ mod tests {
         };
         let ids: Vec<i64> = {
             let s = api.store.lock().unwrap();
-            let ids = (0..200).map(|t| {
+            let ids = (0..threads).map(|t| {
                 let id = s
                     .create_thread(&format!("Work {t}"), "claude", None)
                     .unwrap();
@@ -2685,7 +2689,7 @@ mod tests {
             api.reads(read).unwrap()
         });
         println!(
-            "200 threads of 600 rows: home's workbench {whole:?}, of it the new reads {reads:?}"
+            "{threads} threads of 600 rows: home's workbench {whole:?}, of it the new reads {reads:?}"
         );
         assert!(reads < std::time::Duration::from_millis(10), "{reads:?}");
     }

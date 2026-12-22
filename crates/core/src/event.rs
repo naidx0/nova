@@ -293,7 +293,7 @@ pub enum AgentEvent {
         #[serde(skip)]
         output_bytes: Option<u64>,
         /// What came of it in a few words, from its whole output as it ended: a command's test counts or how many lines it
-        /// printed ([`crate::proof::outcome`]), and how many lines a read gave. Never a word of the output itself.
+        /// printed ([`crate::proof::Outcome`]), and how many lines a read gave. Never a word of the output itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<String>,
         /// The MCP server and tool the call went through, as the agent's stream names them; `None` for the agent's
@@ -1070,6 +1070,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
                 output,
                 output_bytes,
                 result,
+                target,
                 ..
             } = &mut ev
             {
@@ -1081,7 +1082,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
                 *output_hash = out.map(|o| crate::proof::sha256_hex(o.as_bytes()));
                 *output = out.map(crate::proof::keep_output);
                 *output_bytes = out.map(|o| o.len() as u64);
-                *result = out.map(crate::proof::outcome);
+                *result = out.map(|o| crate::proof::Outcome::of(o).words(target));
             }
             Some(ev)
         }

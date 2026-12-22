@@ -987,9 +987,9 @@ fn registry_path() -> Vec<PathBuf> {
                 Some(&mut len),
             )
         };
-        let text = &buf[..(len as usize / 2).min(buf.len())];
-        let text = String::from_utf16_lossy(text);
-        (got == ERROR_SUCCESS).then(|| text.trim_end_matches('\0').to_owned())
+        // Filling in the names can leave more behind the text's end than its closing zero.
+        let text = buf.split(|unit| *unit == 0).next().unwrap_or_default();
+        (got == ERROR_SUCCESS).then(|| String::from_utf16_lossy(text))
     };
     let machine = w!("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
     [

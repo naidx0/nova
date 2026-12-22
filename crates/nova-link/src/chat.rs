@@ -11,6 +11,14 @@ use std::time::{Duration, Instant};
 /// Words announced this long before a read are in what it returns.
 const STORED: Duration = Duration::from_millis(250);
 const SOON: Duration = Duration::from_millis(100);
+const LATER: Duration = Duration::from_secs(1);
+/// The longest wait between reads that look for the words heard.
+const LONGEST: Duration = Duration::from_secs(3);
+/// The newest rows of a chat that are read at first, how many times more each `Earlier` brings, and the most the engine
+/// gives.
+const ROWS: u32 = 2000;
+const MORE: u32 = 4;
+const MOST: u32 = 100_000;
 /// A live event and its row are timed apart by less than this.
 const SAME_MS: u64 = 2000;
 
@@ -21,16 +29,24 @@ enum Sync {
     Joining {
         whole: bool,
         log: Vec<(Instant, Value)>,
+        /// Copies that did not show where.
+        tries: u32,
     },
     /// `log` holds the events since `from`, to put back on top of an older copy.
     Live {
         from: usize,
         pos: usize,
-        log: Vec<Value>,
+        log: Vec<(Instant, Value)>,
+        /// The turn was heard from its start, so `from` cannot be wrong.
+        whole: bool,
     },
 }
 
 pub struct Chat {
+    /// When the window began to watch it: whatever was asked for before that is of an earlier watch.
+    opened: Instant,
+    /// The newest rows a copy of it is read with.
+    rows: u32,
     sync: Sync,
     /// When a turn was last heard to begin or end: a copy asked for before that is old news.
     since: Option<Instant>,
@@ -48,7 +64,10 @@ pub struct Chat {
     memory: Said<Option<Memory>>,
     pick: Said<Option<Pick>>,
     usage: Said<Option<Usage>>,
+    /// What was used in the turn of that start, before the connection was lost.
+    used: Option<(i64, Usage)>,
     on_plan: Option<bool>,
+    earlier: Said<bool>,
 }
 
 /// What a turn used so far.
@@ -62,17 +81,18 @@ struct Usage {
     plan: Option<bool>,
 }
 
-/// A value and the one the window was last told.
+/// A value and the one the window was last told. The first is always told, an empty one too: the window may still show
+/// what it knew of this session before.
 #[derive(Default)]
 struct Said<T> {
     now: T,
-    told: T,
+    told: Option<T>,
 }
 
 impl<T: Clone + PartialEq> Said<T> {
     fn news(&mut self) -> Option<T> {
-        (self.now != self.told).then(|| {
-            self.told = self.now.clone();
+        (self.told.as_ref() != Some(&self.now)).then(|| {
+            self.told = Some(self.now.clone());
             self.now.clone()
         })
     }
@@ -87,6 +107,8 @@ fn now_ms() -> i64 {
 impl Chat {
     pub fn new() -> Chat {
         Chat {
+            opened: Instant::now(),
+            rows: ROWS,
             sync: Sync::Idle { known: false },
             since: None,
             turn: Turn::default(),
@@ -101,13 +123,34 @@ impl Chat {
             memory: Said::default(),
             pick: Said::default(),
             usage: Said::default(),
+            used: None,
             on_plan: None,
+            earlier: Said::default(),
         }
     }
 
     /// The connection was lost: what the window shows stays, and the next copy says what is missing.
     pub fn lost_touch(&mut self) {
         self.sync = Sync::Idle { known: false };
+        // It may be another turn by the time it is heard again.
+        if let Some(used) = self.usage.now.take() {
+            self.used = Some((self.turn.began_ms(), used));
+        }
+    }
+
+    /// Whether what was asked for at `asked` is of an earlier watch.
+    pub fn outlives(&self, asked: Instant) -> bool {
+        asked < self.opened
+    }
+
+    pub fn rows(&self) -> u32 {
+        self.rows
+    }
+
+    /// Its next copy reaches further back. `false` when it cannot.
+    pub fn earlier(&mut self) -> bool {
+        let had = std::mem::replace(&mut self.rows, (self.rows * MORE).min(MOST));
+        self.rows > had
     }
 
     pub fn queue(&mut self, queued: Vec<String>) {
@@ -149,7 +192,7 @@ impl Chat {
             Some("plan") => {
                 self.plan.now = Some(plan(event));
                 if let Sync::Live { log, .. } = &mut self.sync {
-                    log.push(event.clone());
+                    log.push((now, event.clone()));
                 }
             }
             Some("context") => {
@@ -175,17 +218,19 @@ impl Chat {
             Sync::Idle { .. } if ends || done => Some(Duration::ZERO),
             Sync::Idle { known } => {
                 if *known {
-                    self.usage.now = None; // A new turn, not the rest of one.
+                    // A new turn, not the rest of one.
+                    (self.usage.now, self.used) = (None, None);
                 }
                 let whole = whole || *known;
                 self.since = Some(now);
                 self.sync = Sync::Joining {
                     whole,
                     log: vec![(now, event.clone())],
+                    tries: 0,
                 };
                 Some(Duration::ZERO)
             }
-            Sync::Joining { log, whole } => {
+            Sync::Joining { log, whole, .. } => {
                 log.push((now, event.clone()));
                 if ends || done {
                     Some(Duration::ZERO)
@@ -194,7 +239,7 @@ impl Chat {
                 }
             }
             Sync::Live { pos, log, .. } => {
-                log.push(event.clone());
+                log.push((now, event.clone()));
                 apply(&mut self.turn, pos, event);
                 if ends {
                     self.running = false;
@@ -217,40 +262,66 @@ impl Chat {
             _ if !snap.running => Sync::Idle { known: true },
             Sync::Idle { known: true } => Sync::Idle { known: true },
             Sync::Idle { known: false } => joining(),
-            Sync::Joining { whole, log } => {
-                let from = if *whole {
-                    Some(0)
-                } else {
-                    placed(&snap.turn.words(), log, asked)
+            Sync::Joining { whole, log, tries } => {
+                let from = match whole {
+                    true => Some(0),
+                    false => placed(&snap.turn.words(), log, asked),
                 };
+                let log = std::mem::take(log);
                 match from {
-                    Some(from) => Sync::Live {
-                        from,
-                        pos: from,
-                        log: std::mem::take(log).into_iter().map(|(_, e)| e).collect(),
-                    },
+                    Some(from) => {
+                        // Words said twice may have been found in the wrong place: a later copy tells.
+                        again = (!*whole).then_some(LATER);
+                        Sync::Live {
+                            from,
+                            pos: from,
+                            log,
+                            whole: *whole,
+                        }
+                    }
                     None => {
-                        again = (!log.is_empty()).then_some(SOON);
+                        // Without words there is nothing to look for, and the next event asks again.
+                        let words = log.iter().any(|(_, e)| e["type"] == "text");
+                        again = words.then(|| (SOON * 2u32.pow((*tries).min(5))).min(LONGEST));
                         Sync::Joining {
                             whole: false,
-                            log: std::mem::take(log),
+                            log,
+                            tries: *tries + 1,
                         }
                     }
                 }
             }
-            Sync::Live { from, log, .. } => Sync::Live {
-                from: *from,
-                pos: *from,
-                log: std::mem::take(log),
-            },
+            Sync::Live {
+                from, log, whole, ..
+            } => {
+                let found = match whole {
+                    true => None,
+                    false => placed(&snap.turn.words(), log, asked),
+                };
+                let from = found.unwrap_or(*from);
+                Sync::Live {
+                    from,
+                    pos: from,
+                    log: std::mem::take(log),
+                    whole: *whole,
+                }
+            }
         };
         self.sync = next;
         self.running = snap.running;
+        let snap_began = snap.turn.began_ms();
         self.turn = snap.turn;
         self.fresh = Some(snap.past);
         self.plan.now = snap.plan;
         self.memory.now = snap.memory;
         self.pick.now = snap.pick;
+        self.earlier.now = snap.earlier;
+        if let Some((turn, had)) = self.used.take() {
+            if turn == snap_began {
+                let new = self.usage.now.take();
+                self.usage.now = Some(new.map_or(had, |new| had.and(new)));
+            }
+        }
         self.on_plan = snap.on_plan;
         if let Some(usage) = &mut self.usage.now {
             usage.plan = snap.on_plan;
@@ -258,7 +329,7 @@ impl Chat {
         let named = std::mem::replace(&mut self.agents.now, snap.agents);
         self.name_agents(&|id| Some(named.iter().find(|a| a.id == id)?.now.clone()));
         if let Sync::Live { pos, log, .. } = &mut self.sync {
-            for event in log {
+            for (_, event) in log {
                 if event["type"] == "plan" {
                     self.plan.now = Some(plan(event));
                 }
@@ -284,22 +355,32 @@ impl Chat {
             session: session(),
             list,
         }));
-        out.extend(
-            (self.memory.news().flatten()).map(|(used, limit)| Event::Memory {
+        out.extend(self.earlier.news().map(|more| Event::Earlier {
+            session: session(),
+            more,
+        }));
+        out.extend(self.memory.news().map(|known| {
+            let (used, limit) = known.unwrap_or_default();
+            Event::Memory {
                 session: session(),
                 used,
                 limit,
                 parts: Vec::new(),
-            }),
-        );
-        out.extend(self.usage.news().flatten().map(|u| Event::Usage {
-            session: session(),
-            read: u.read,
-            written: u.written,
-            // A bill or not is said with the amount, so an amount waits until that is known.
-            usd: u.usd.filter(|_| u.plan.is_some()),
-            plan: u.plan == Some(true),
+            }
         }));
+        out.extend(
+            self.usage
+                .news()
+                .map(Option::unwrap_or_default)
+                .map(|u| Event::Usage {
+                    session: session(),
+                    read: u.read,
+                    written: u.written,
+                    // A bill or not is said with the amount, so an amount waits until that is known.
+                    usd: u.usd.filter(|_| u.plan.is_some()),
+                    plan: u.plan == Some(true),
+                }),
+        );
         out.extend(self.pick.news().flatten().map(|pick| Event::Pick {
             session: session(),
             pick,
@@ -313,21 +394,13 @@ impl Chat {
         let usd = event["cost_micro_usd"].as_u64().map(|c| c as f64 / 1e6);
         let read = n("input_tokens") + n("cache_read_tokens") + n("cache_creation_tokens");
         let written = n("output_tokens");
-        let new = match self.usage.now {
-            Some(had) => Usage {
-                read: had.read + read,
-                written: had.written + written,
-                usd: had.usd.zip(usd).map(|(a, b)| a + b),
-                plan: had.plan,
-            },
-            None => Usage {
-                read,
-                written,
-                usd,
-                plan: self.on_plan,
-            },
+        let new = Usage {
+            read,
+            written,
+            usd,
+            plan: self.on_plan,
         };
-        self.usage.now = Some(new);
+        self.usage.now = Some(self.usage.now.map_or(new, |had| had.and(new)));
     }
 
     fn draw(&mut self, session: Id) -> Option<Event> {
@@ -349,9 +422,21 @@ impl Chat {
     }
 }
 
+impl Usage {
+    fn and(self, more: Usage) -> Usage {
+        Usage {
+            read: self.read + more.read,
+            written: self.written + more.written,
+            usd: self.usd.zip(more.usd).map(|(a, b)| a + b),
+            plan: more.plan,
+        }
+    }
+}
+
 fn joining() -> Sync {
     Sync::Joining {
         whole: false,
+        tries: 0,
         log: Vec::new(),
     }
 }
@@ -430,10 +515,11 @@ fn keep_times(old: &Block, new: &mut Block) {
         let same = (old.kind, &old.target) == (new.kind, &new.target);
         if same && old.at_ms.abs_diff(new.at_ms) < SAME_MS {
             new.at_ms = old.at_ms;
-            if let (Some(old), Some(new)) = (old.took_ms, &mut new.took_ms) {
-                if old.abs_diff(*new) < SAME_MS {
-                    *new = old;
-                }
+            // A stored row may not say how long it took. The end was heard, so that is known.
+            match (old.took_ms, new.took_ms) {
+                (Some(old), None) if !new.running => new.took_ms = Some(old),
+                (Some(old), Some(took)) if old.abs_diff(took) < SAME_MS => new.took_ms = Some(old),
+                _ => {}
             }
         }
     }
@@ -491,6 +577,7 @@ mod tests {
             Snapshot::read(
                 &json!({"detail":{"turn_started_at_ms":began},"messages":rows}),
                 "",
+                ROWS,
             )
         }
     }
@@ -562,8 +649,6 @@ mod tests {
             text("end"),
         ]
     }
-    const LATER: Duration = Duration::from_secs(1);
-
     /// However a copy lags the stream, and wherever the window comes in, it never shows a wrong word, and once the
     /// chat has found its place every word is there the moment it is said.
     #[test]
@@ -681,6 +766,85 @@ mod tests {
         assert_eq!(window.words(), "the the cat the the dog the end");
     }
 
+    /// The review's case: the second "go " is heard, and stored so late that only the first is in the next copy.
+    #[test]
+    fn a_word_said_twice_and_stored_late_is_put_right_by_the_next_copy() {
+        let engine = Engine::new(["go ", "go ", "now"].map(text).to_vec());
+        let (mut chat, mut window) = (Chat::new(), Window::default());
+        let now = Instant::now();
+        chat.take(engine.copy(1, true), now);
+        chat.hear(&engine.events[1], false, now);
+        let late = now + STORED * 2;
+        let again = chat.take(engine.copy(1, true), late);
+        assert_eq!(again, Some(LATER), "it looks once more");
+        chat.hear(&engine.events[2], false, late);
+        chat.take(engine.copy(3, true), late + LATER);
+        window.see(&mut chat);
+        assert_eq!(window.words(), "go go now");
+    }
+
+    #[test]
+    fn a_quiet_turn_joined_halfway_is_not_read_over_and_over() {
+        let engine = Engine::new(turn());
+        let now = Instant::now();
+        let mut chat = Chat::new();
+        chat.take(engine.copy(3, true), now);
+        chat.hear(&engine.events[3], false, now);
+        assert_eq!(chat.take(engine.copy(4, true), now + LATER), None);
+
+        // Words that cannot be placed are looked for less and less often.
+        let mut chat = Chat::new();
+        chat.take(engine.copy(1, true), now);
+        chat.hear(&text("the "), false, now);
+        let twice = || engine.copy(2, true);
+        let waits: Vec<_> = (0..8).map(|_| chat.take(twice(), now + LATER)).collect();
+        assert!(waits.is_sorted() && waits[0] == Some(SOON), "{waits:?}");
+        assert_eq!(waits[7], Some(LONGEST));
+    }
+
+    #[test]
+    fn a_new_watch_says_what_is_empty_too() {
+        let mut chat = Chat::new();
+        chat.take(Engine::new(Vec::new()).copy(0, false), Instant::now());
+        let news = chat.news(&"1".into());
+        let said = |f: fn(&Event) -> bool| news.iter().filter(|e| f(e)).count();
+        assert_eq!(
+            said(|e| matches!(e, Event::Plan { phases, .. } if phases.is_empty())),
+            1
+        );
+        assert_eq!(
+            said(|e| matches!(e, Event::Agents { list, .. } if list.is_empty())),
+            1
+        );
+        assert_eq!(said(|e| matches!(e, Event::Memory { limit: 0, .. })), 1);
+        assert_eq!(said(|e| matches!(e, Event::Usage { read: 0, .. })), 1);
+        assert_eq!(said(|e| matches!(e, Event::Earlier { more: false, .. })), 1);
+        assert!(chat.news(&"1".into()).is_empty(), "once");
+    }
+
+    #[test]
+    fn what_was_used_before_a_lost_connection_counts_only_for_its_own_turn() {
+        let used = json!({"type":"usage","input_tokens":10,"output_tokens":1});
+        let now = Instant::now();
+        for (same, want) in [(true, 20), (false, 10)] {
+            let engine = Engine::new(turn());
+            let mut chat = Chat::new();
+            chat.take(engine.copy(2, true), now);
+            chat.hear(&used, false, now);
+            chat.lost_touch();
+            chat.hear(&used, false, now);
+            let mut copy = engine.copy(5, true);
+            if !same {
+                let row = |kind: &str, body: &str, at: i64| json!({"role":kind,"kind":"text","body":body,"created_at":at,"run_id":"q"});
+                let rows = [row("user", "Go", 1), row("user", "Next", 9)];
+                let detail = json!({"detail":{"turn_started_at_ms":9},"messages":rows});
+                copy = Snapshot::read(&detail, "", ROWS);
+            }
+            chat.take(copy, now + LATER);
+            assert_eq!(chat.usage.now.unwrap().read, want, "same turn: {same}");
+        }
+    }
+
     #[test]
     fn a_turns_usage_adds_up_and_an_unknown_cost_stays_unknown() {
         let mut chat = Chat::new();
@@ -735,6 +899,7 @@ mod tests {
                 target: "ls".into(),
                 at_ms: at,
                 took_ms: Some(took),
+                running: false,
                 ..Default::default()
             }],
             done: true,

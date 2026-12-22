@@ -1371,7 +1371,10 @@ mod tests {
         let pick = json!({"id": "pick", "label": "A question", "type": "pick", "options": ["Pro", "Team"]});
         let toggle = json!({"id": "now", "label": "Ship today?", "type": "toggle"});
         assert_eq!([of(0), of(1)], [(json!(qid), pick), (json!(fid), toggle)]);
-        for wrong in [json!({"pick": "Enterprise"}), json!({"answers": {"pick": "Enterprise"}})] {
+        for wrong in [
+            json!({"pick": "Enterprise"}),
+            json!({"answers": {"pick": "Enterprise"}}),
+        ] {
             assert!(ask_answer(&s, &hub, &qid, &wrong, Who::Owner).is_err());
         }
         assert!(ask_answer(&s, &hub, &fid, &json!({"pick": "x"}), Who::Owner).is_err());

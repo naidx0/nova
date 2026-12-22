@@ -79,7 +79,8 @@
     "id": "toolu_a07",
     "detail": "Error: Cannot find module 'vite'",
     "exit_code": 1,
-    "output_hash": "5b77a454ac11b7e064fc4c0bf75205a7bafeb270773ed2c518cc5918f851b000"
+    "output_hash": "5b77a454ac11b7e064fc4c0bf75205a7bafeb270773ed2c518cc5918f851b000",
+    "result": "2 lines"
   },
   {
     "type": "context",

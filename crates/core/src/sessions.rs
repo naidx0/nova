@@ -826,18 +826,22 @@ mod tests {
         assert_eq!(edits(&s, side).unwrap(), None);
     }
 
-    /// The index is what makes this cheap: the plan reads no message for it.
+    /// The index is what makes this cheap: no step of the program reads a column of a message.
     #[test]
     fn a_threads_edits_are_read_from_their_index_alone() {
         let s = Store::memory_db().unwrap();
-        let sql = format!("EXPLAIN QUERY PLAN {}", edits_sql());
-        let mut plan = s.conn.prepare(&sql).unwrap();
-        let plan = plan.query_map([1], |r| r.get::<_, String>(3)).unwrap();
-        let plan: Vec<String> = plan.map(Result::unwrap).collect();
-        assert!(
-            plan[0].contains("USING COVERING INDEX messages_thread_edits"),
-            "{plan:?}"
-        );
+        let reads_a_message = |sql: &str| {
+            let mut program = s.conn.prepare(&format!("EXPLAIN {sql}")).unwrap();
+            let step = |r: &rusqlite::Row| Ok((r.get::<_, String>(1)?, r.get(2)?, r.get(4)?));
+            let steps = program.query_map([1], step).unwrap();
+            let steps: Vec<(String, i64, i64)> = steps.map(Result::unwrap).collect();
+            // It names the messages as its third number, where a row would be looked up if one were needed.
+            let seek = steps.iter().find(|s| s.0 == "DeferredSeek").unwrap();
+            steps.iter().any(|s| s.0 == "Column" && s.1 == seek.2)
+        };
+        let sql = edits_sql();
+        assert!(!reads_a_message(&sql));
+        assert!(reads_a_message(&sql.replacen("$.target", "$.label", 1)));
     }
 
     /// A session works in its lead's folder here only when it runs on this computer (no destination, named or not,

@@ -731,7 +731,7 @@ struct ToolOutput {
     bytes: u64,
     preview: String,
     error: String,
-    outcome: String,
+    outcome: sequence_core::proof::Outcome,
 }
 
 impl ToolOutput {
@@ -741,7 +741,7 @@ impl ToolOutput {
             bytes: text.len() as u64,
             preview: sequence_core::proof::keep_output(text),
             error: sequence_core::event::first_error_line(text),
-            outcome: sequence_core::proof::outcome(text),
+            outcome: sequence_core::proof::Outcome::of(text),
         }
     }
 }
@@ -969,6 +969,8 @@ impl Mapper {
                 output_hash,
                 output_bytes,
                 result,
+                label,
+                target,
                 ..
             } = &mut ev
             {
@@ -981,7 +983,8 @@ impl Mapper {
                     *output_bytes = Some(saved.bytes);
                     // Only of a command: what other tools send is not always the thing itself.
                     if *kind == sequence_core::StepKind::Term && ended {
-                        *result = Some(saved.outcome.clone());
+                        let command = if target.is_empty() { &*label } else { &*target };
+                        *result = Some(saved.outcome.words(command));
                     }
                     if *status == sequence_core::StepStatus::Failed {
                         *detail = Some(saved.error.clone());

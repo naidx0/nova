@@ -78,7 +78,8 @@
     "target": "C:/dev/wt3-chat/app/ui/src/chat.ts",
     "status": "done",
     "id": "toolu_0010",
-    "output_hash": "8a6567b96679b4a6179ceec1b58abf7da354f11e207de6f470c45529f2940471"
+    "output_hash": "8a6567b96679b4a6179ceec1b58abf7da354f11e207de6f470c45529f2940471",
+    "result": "1 line"
   },
   {
     "type": "step",
@@ -87,7 +88,8 @@
     "target": "C:/dev/wt3-chat/app/ui/src/items.tsx",
     "status": "done",
     "id": "toolu_0011",
-    "output_hash": "de0181fb473c9eba3d914855b037f6be02778eef702e02dbcecd3b8fd4edb9b9"
+    "output_hash": "de0181fb473c9eba3d914855b037f6be02778eef702e02dbcecd3b8fd4edb9b9",
+    "result": "1 line"
   },
   {
     "type": "context",
@@ -154,7 +156,8 @@
     "status": "failed",
     "id": "toolu_0026",
     "detail": "1 failed",
-    "output_hash": "91bd58c83335b24dadd9f8ebb7aa193b272dd033949486fca9499c4e0bb7d1ab"
+    "output_hash": "91bd58c83335b24dadd9f8ebb7aa193b272dd033949486fca9499c4e0bb7d1ab",
+    "result": "1 failed"
   },
   {
     "type": "context",
@@ -280,7 +283,8 @@
     "target": "npx tsc --noEmit",
     "status": "done",
     "id": "toolu_0045",
-    "output_hash": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"
+    "output_hash": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+    "result": "1 line"
   },
   {
     "type": "step",

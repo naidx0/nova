@@ -51,6 +51,11 @@ pub fn shows(event: &Value) -> bool {
 }
 
 impl Turn {
+    /// The turn's own name, as far as a copy and the next one of the same turn agree on it.
+    pub fn began_ms(&self) -> i64 {
+        self.began_ms
+    }
+
     fn new(folder: &str, at_ms: i64) -> Turn {
         Turn {
             folder: folder.into(),
@@ -319,14 +324,18 @@ pub struct Snapshot {
     pub agents: Vec<Agent>,
     pub memory: Option<Memory>,
     pub pick: Option<Pick>,
+    /// There are rows before these.
+    pub earlier: bool,
     /// Its account is the person's own plan, or billed by the token. `None` when the engine cannot say.
     pub on_plan: Option<bool>,
 }
 
 impl Snapshot {
     /// The engine's `detail` reply. `folder` is the session's own, left out of the paths shown.
-    pub fn read(detail: &Value, folder: &str) -> Snapshot {
+    /// `rows`: how many it was asked for, at most.
+    pub fn read(detail: &Value, folder: &str, rows: u32) -> Snapshot {
         let about = &detail["detail"];
+        let old = &detail["imported"];
         let mut snap = Snapshot {
             running: !about["turn_started_at_ms"].is_null()
                 || matches!(
@@ -339,12 +348,16 @@ impl Snapshot {
                 .unwrap_or_default(),
             memory: memory(&about["context_used"], &about["context_max"]),
             pick: pick(&about["seat"], "agent"),
+            earlier: match old.is_null() {
+                true => detail["messages"].as_array().map_or(0, Vec::len) >= rows as usize,
+                false => old["truncated"] == true,
+            },
             on_plan: about["account"].as_str().map(|kind| kind == "cli"),
             ..Snapshot::default()
         };
         snap.turn.folder = folder.into();
         for row in detail["messages"].as_array().into_iter().flatten() {
-            snap.row(row);
+            snap.row(row, !old.is_null());
         }
         if snap.running && snap.turn.ended() {
             snap.next(0);
@@ -355,13 +368,19 @@ impl Snapshot {
         snap
     }
 
+    /// The turn that runs may have begun before the first of these rows, so they do not say where its words start.
+    pub fn is_cut(&self) -> bool {
+        self.earlier && self.running && self.past.is_empty()
+    }
+
     fn next(&mut self, at_ms: i64) {
         self.turn.settle();
         self.past.extend(self.turn.blocks(false));
         self.turn = Turn::new(&self.turn.folder, at_ms);
     }
 
-    fn row(&mut self, row: &Value) {
+    /// `old`: of a chat brought in from an agent's own files, whose words are kept as they were written.
+    fn row(&mut self, row: &Value, old: bool) {
         let at_ms = row["created_at"].as_i64().unwrap_or(0);
         let body = row["body"].as_str().unwrap_or_default();
         if row["role"] == "user" {
@@ -378,7 +397,7 @@ impl Snapshot {
         }
         let event = serde_json::from_str::<Value>(body)
             .ok()
-            .filter(|e| e["type"].is_string());
+            .filter(|e| e["type"].is_string() && !(old && row["kind"] == "text"));
         let Some(mut event) = event else {
             // A row written whole, by an import or by the engine itself.
             match row["kind"].as_str() {
@@ -504,6 +523,7 @@ mod tests {
         Snapshot::read(
             &json!({"detail":{"turn_started_at_ms":began},"messages":rows}),
             "",
+            2000,
         )
     }
     fn work(title: &str, text: &str, calls: &[(&str, i64, u64)], done: bool) -> Block {
@@ -528,6 +548,7 @@ mod tests {
             result: String::new(),
             at_ms,
             took_ms: Some(took_ms),
+            running: false,
             failed: false,
         }
     }
@@ -616,6 +637,39 @@ mod tests {
         let blocks = bad.blocks(false);
         assert!(matches!(&blocks[..], [Block::Work { title, calls, .. }]
             if title == "Edited a.rs, failed" && calls[0].failed && calls[0].took_ms == Some(1)));
+    }
+
+    #[test]
+    fn words_brought_in_that_look_like_an_event_stay_words() {
+        let typed = r#"{"type":"step","target":"sample"}"#;
+        let rows = [row("user", json!("Go"), 1), row("agent", json!(typed), 2)];
+        let detail = |imported: Value| json!({"detail":{},"imported":imported,"messages":rows});
+        let old = Snapshot::read(&detail(json!({"provider":"claude"})), "", 2000);
+        assert_eq!(old.turn.blocks(false)[1], say(typed, true));
+        let own = Snapshot::read(&detail(Value::Null), "", 2000);
+        assert!(matches!(own.turn.blocks(false)[1], Block::Work { .. }));
+    }
+
+    #[test]
+    fn a_chat_says_when_more_of_it_lies_before() {
+        let rows = |n: i64| -> Vec<Value> { (0..n).map(|i| row("user", json!("Go"), i)).collect() };
+        let look = |rows: Vec<Value>, began: Option<i64>, imported: Value| {
+            let detail = json!({"turn_started_at_ms":began});
+            let all = json!({"detail":detail,"imported":imported,"messages":rows});
+            Snapshot::read(&all, "", 3)
+        };
+        assert!(!look(rows(2), None, Value::Null).earlier);
+        assert!(look(rows(3), None, Value::Null).earlier);
+        let whole = json!({"provider":"claude"});
+        assert!(!look(rows(3), None, whole).earlier);
+        let part = json!({"provider":"claude","truncated":true});
+        assert!(look(rows(3), None, part).earlier);
+
+        // The start of the turn that runs has to be here, or its words cannot be counted.
+        let steps = |n: usize| vec![row("agent", step("a", "Ran", "ls", "done"), 1); n];
+        assert!(look(steps(3), Some(1), Value::Null).is_cut());
+        let after = [rows(1), steps(2)].concat();
+        assert!(!look(after, None, Value::Null).is_cut());
     }
 
     #[test]

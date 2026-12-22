@@ -105,7 +105,7 @@ impl Call {
         Call {
             // Heard only at its end, it began that much earlier.
             at_ms: at_ms - took_ms.map_or(0, |ms| ms as i64),
-            took_ms: (state != State::Running).then(|| took_ms.unwrap_or(0)),
+            took_ms: took_ms.filter(|_| state != State::Running),
             end,
             id: step["id"].as_str().map(str::to_owned),
             kind: text("kind"),
@@ -143,7 +143,6 @@ impl Call {
         if self.state == State::Running && next.state != State::Running {
             next.took_ms = next.took_ms.filter(|ms| *ms > 0);
             next.took_ms = next.took_ms.or(u64::try_from(at_ms - self.at_ms).ok());
-            next.took_ms = next.took_ms.or(Some(0));
         }
         next.at_ms = self.at_ms;
         let diff = self.diff.take().filter(|_| next.state != State::Failed);
@@ -173,7 +172,11 @@ impl Call {
             target: cut(target, LINE),
             result: self.end.clone(),
             at_ms: self.at_ms,
-            took_ms: self.took_ms.or(over_ms.map(since)),
+            took_ms: match self.state {
+                State::Running => over_ms.map(since),
+                _ => self.took_ms,
+            },
+            running: self.state == State::Running && over_ms.is_none(),
             failed: self.state == State::Failed,
         }
     }
@@ -403,7 +406,10 @@ mod tests {
             assert_eq!(read(json!({"kind":kind})).kind, want);
         }
 
+        let untimed = read(json!({"kind":"term","label":"Ran","target":"ls","status":"done"}));
+        assert_eq!((untimed.took_ms, untimed.running), (None, false));
         let mut run = call("term", "Ran", "npm test", "running");
+        assert!(run.shown(None).running && !run.shown(Some(900)).running);
         assert_eq!(run.shown(None).took_ms, None);
         assert_eq!(run.shown(Some(900)).took_ms, Some(900), "its turn is over");
         let mut end = call("term", "Ran", "npm test", "failed");

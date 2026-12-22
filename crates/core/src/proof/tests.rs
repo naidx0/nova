@@ -1314,17 +1314,20 @@ fn a_project_check_has_no_part_that_writes_or_runs_anything_else() {
 fn an_output_is_said_in_a_few_words() {
     let cargo = "running 2 tests\ntest result: ok. 40 passed; 0 failed; 0 ignored\n\
                  test result: FAILED. 8 passed; 1 failed;\n";
-    for (output, want) in [
-        (cargo, "1 failed, 48 passed"),
-        (
-            "a 1 passed\nTests:  2 failed, 48 passed, 50 total\n",
-            "2 failed, 48 passed",
-        ),
-        ("42 passed", "42 passed"),
-        ("one\ntwo\n\n", "2 lines"),
-        ("it passed", "1 line"),
-        ("", "no output"),
+    let jest = "a 1 passed\nTests:  2 failed, 48 passed, 50 total\n";
+    for (command, output, want) in [
+        ("cargo test", cargo, "1 failed, 48 passed"),
+        ("cd app && npm test", jest, "2 failed, 48 passed"),
+        ("`npm test`", "42 passed", "42 passed"),
+        ("npm test", "one\ntwo\n\n", "2 lines"),
+        ("echo 42 passed", "42 passed", "1 line"),
+        ("cat old.log", cargo, "3 lines"),
+        ("true", "", "no output"),
     ] {
-        assert_eq!(outcome(output), want, "{output}");
+        assert_eq!(
+            Outcome::of(output).words(command),
+            want,
+            "{command}: {output}"
+        );
     }
 }

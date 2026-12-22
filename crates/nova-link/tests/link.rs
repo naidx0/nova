@@ -18,14 +18,14 @@ fn calls(window: &Window, session: &str) -> Vec<Call> {
     calls.flatten().collect()
 }
 
-/// A chat without what two windows may say a moment apart: when a call was heard.
+/// A chat without what two windows may say a moment apart: when a call was heard, and how long it took by that.
 fn settled(window: &Window, session: &str) -> Vec<Block> {
     let mut chat = window.chats[session].clone();
     for block in &mut chat {
         if let Block::Work { calls, .. } = block {
             for call in calls {
                 call.at_ms = 0;
-                call.took_ms = call.took_ms.map(|_| 0);
+                call.took_ms = None;
             }
         }
     }
@@ -217,6 +217,7 @@ async fn a_question_waits_with_no_window_open_and_ends_only_with_its_engine() {
         assert!(since.elapsed().as_secs() < 20, "no question waits");
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    // wait: nothing tells of a question that was not dropped.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(asked().await, first, "the same question");
 
@@ -230,7 +231,8 @@ async fn a_question_waits_with_no_window_open_and_ends_only_with_its_engine() {
     window.answer(&window.asks[0], Reply::Allow);
     let second = |w: &Window| w.asks.iter().any(|a| a.text.contains("git tag"));
     window.until("the second question", second).await;
-    assert!(window.says(&id).contains("ask 0 Bash: allow"));
+    let allowed = |w: &Window| w.says(&id).contains("ask 0 Bash: allow");
+    window.until("the yes to reach the agent", allowed).await;
 
     world.call("host.stop", json!({})).await;
     window.until("the loss", |w| w.why_lost().is_some()).await;
@@ -305,6 +307,9 @@ async fn questions_of_side_agents_and_on_cards_reach_the_window() {
         session: lead.clone(),
         text: format!("MCP delegate {task}\nMCP approval_ask {card}"),
     });
+    // It may not hand work on without a yes.
+    window.until("its first", |w| !w.asks.is_empty()).await;
+    window.answer(&window.asks[0], Reply::Allow);
     let from = |w: &Window| w.asks.iter().find(|a| a.from.is_some()).cloned();
     let ship = |w: &Window| w.asks.iter().find(|a| a.text == "Ship it?").cloned();
     window
@@ -792,17 +797,17 @@ async fn files_and_changes_come_from_the_sessions_folder() {
 }
 
 #[tokio::test]
-async fn a_chat_of_two_thousand_blocks_arrives_whole() {
+async fn a_long_chat_arrives_from_its_end_and_whole_when_asked() {
     let world = World::new();
     let app = world.path("app");
     std::fs::create_dir_all(&app).unwrap();
-    // Imported in one go: a row at a time takes most of a minute. The engine shows 2,000 lines of an imported chat.
+    // Imported in one go: a row at a time takes most of a minute.
     let line = |i: usize| Line {
         role: if i.is_multiple_of(2) { "user" } else { "agent" },
         text: format!("Line {i}. {}", "A sentence of the chat. ".repeat(20)),
         at: 1 + i as i64,
     };
-    let lines = (0..2000).map(line).collect();
+    let lines = (0..2500).map(line).collect();
     let session = Session {
         key: "long".into(),
         title: "Long".into(),
@@ -818,8 +823,22 @@ async fn a_chat_of_two_thousand_blocks_arrives_whole() {
     let asked = Instant::now();
     window.watch(&id);
     window
-        .until("the chat", |w| w.chats.contains_key(&id))
+        .until("the chat", |w| w.earlier.contains_key(&id))
         .await;
     println!("2,000 blocks in {} ms", asked.elapsed().as_millis());
     assert_eq!(window.chats[&id].len(), 2000);
+    let starts = |window: &Window, words: &str| match &window.chats[&id][0] {
+        Block::You { text, .. } => text.starts_with(words),
+        _ => false,
+    };
+    assert!(starts(&window, "Line 500."));
+    assert!(window.earlier[&id]);
+    window.act(Act::Earlier {
+        session: id.clone(),
+    });
+    window
+        .until("the start of the chat", |w| !w.earlier[&id])
+        .await;
+    assert_eq!(window.chats[&id].len(), 2500);
+    assert!(starts(&window, "Line 0."));
 }

@@ -1445,7 +1445,7 @@ fn map_tool_results(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<A
                 .then(|| sequence_core::proof::keep_output(&text)),
             output_bytes: matches!(name, "Bash" | "PowerShell").then_some(text.len() as u64),
             tool: sequence_core::StepTool::of_wire(name),
-            result: came_of(name, failed, &text, &v["tool_use_result"]),
+            result: came_of(&t, failed, &text, &v["tool_use_result"]),
         });
     }
     out
@@ -1453,14 +1453,15 @@ fn map_tool_results(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<A
 
 /// What came of a call in a few words: a command by its output, a `Read` by its lines. `None` for the other tools, and
 /// for a command that went on in the background: that text is Claude Code's, not the command's.
-fn came_of(name: &str, failed: bool, text: &str, result: &Value) -> Option<String> {
-    match name {
+fn came_of(call: &Value, failed: bool, text: &str, result: &Value) -> Option<String> {
+    match call["name"].as_str()? {
         "Bash" | "PowerShell" if result["backgroundTaskId"].is_null() => {
             // Claude Code puts the exit code in a line of its own before the output.
             let own = text
                 .split_once('\n')
                 .filter(|(first, _)| failed && first.starts_with("Exit code "));
-            Some(sequence_core::proof::outcome(own.map_or(text, |o| o.1)))
+            let command = call["input"]["command"].as_str().unwrap_or_default();
+            Some(sequence_core::proof::Outcome::of(own.map_or(text, |o| o.1)).words(command))
         }
         "Read" if !failed => lines_read(text, result),
         _ => None,

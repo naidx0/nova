@@ -33,8 +33,6 @@ const LATER: Duration = Duration::from_secs(1);
 const FULL: Duration = Duration::from_millis(200);
 const TRIES: u32 = 50;
 
-/// The most rows the engine gives of one chat.
-const ROWS: u32 = 20_000;
 const PATCHES: usize = 4;
 const DIFFS: usize = 300;
 /// The engine takes at most 256 KB of typing at once.
@@ -54,6 +52,8 @@ enum Read {
     Chat(Id),
     Queue(Id),
     Agents(Id),
+    /// Asks for the live words of the sessions on other computers, and hears whether they come.
+    Far,
 }
 
 #[derive(Default)]
@@ -291,6 +291,9 @@ impl Desk {
             self.want(Read::Queue(id.clone()), NOW);
             self.want(Read::Chat(id), NOW);
         }
+        for id in self.branches.keys().cloned().collect::<Vec<_>>() {
+            self.want(Read::Branch(id), NOW);
+        }
         // A shell lives in the engine: asking for its size again makes it this window's.
         for id in self.terms.keys().cloned().collect::<Vec<_>>() {
             self.size(id);
@@ -419,7 +422,11 @@ impl Desk {
                 Read::Settings => ("settings", json!({})),
                 Read::Computers => ("devices_list", json!({})),
                 Read::Branch(id) => ("branch", json!({"project":id})),
-                Read::Chat(id) => ("detail", json!({"thread":id,"limit":ROWS})),
+                Read::Chat(id) => {
+                    let rows = self.chats.get(id).map(Chat::rows);
+                    ("detail", json!({"thread":id,"limit":rows}))
+                }
+                Read::Far => ("watch_threads", json!({"threads":&self.far})),
                 Read::Queue(id) => ("queue_list", json!({"thread_id":number(id)})),
                 Read::Agents(id) => ("thread_sessions", json!({"thread_id":number(id)})),
             };
@@ -530,7 +537,8 @@ impl Desk {
 
     fn refused(&mut self, then: Then, why: &str) {
         match then {
-            Then::Read(read, _) => self.unread(read, why),
+            Then::Read(read, asked) if !self.is_old(&read, asked) => self.unread(read, why),
+            Then::Read(..) => {}
             Then::Nothing => {}
             Then::Act(id) | Then::Names(id) | Then::Files(id, _) => {
                 self.failed(Some(id), why, None)
@@ -584,17 +592,33 @@ impl Desk {
                     self.failed(Some(id.clone()), why, None);
                 }
             }
-            Read::Branch(_) | Read::Queue(_) | Read::Agents(_) => {}
+            Read::Queue(_) | Read::Far => self.want(read, LATER),
+            Read::Branch(_) | Read::Agents(_) => {}
+        }
+    }
+
+    /// Whether `read` was asked for by an earlier watch of its session, which says nothing about this one.
+    fn is_old(&self, read: &Read, asked: Instant) -> bool {
+        match read {
+            Read::Chat(id) | Read::Queue(id) | Read::Agents(id) => {
+                let chat = self.chats.get(id);
+                chat.is_none_or(|chat| chat.outlives(asked.into_std()))
+            }
+            _ => false,
         }
     }
 
     fn read(&mut self, read: Read, asked: Instant, value: Value) {
+        if self.is_old(&read, asked) {
+            return;
+        }
         if let Read::Chat(id) = read {
             // A long chat takes a while to read. Its next read waits for this one.
             let folder = self.home.folders.get(&id).cloned().unwrap_or_default();
+            let rows = self.chats.get(&id).map_or(0, Chat::rows);
             let done = self.copies.0.clone();
             tokio::task::spawn_blocking(move || {
-                let snap = Snapshot::read(&value, &folder);
+                let snap = Snapshot::read(&value, &folder, rows);
                 let _ = done.send(Copy { id, asked, snap });
             });
             return;
@@ -644,6 +668,15 @@ impl Desk {
                     self.show_chat(&id);
                 }
             }
+            Read::Far => {
+                // `false`: what talks to other computers is still starting.
+                if value == false && !self.far.is_empty() {
+                    return self.want(Read::Far, LATER);
+                }
+                for id in self.far.clone() {
+                    self.want(Read::Chat(id), SOON);
+                }
+            }
             Read::Chat(_) => {}
         }
     }
@@ -670,12 +703,19 @@ impl Desk {
     }
 
     fn copied(&mut self, Copy { id, asked, snap }: Copy) {
-        if let Some(due) = self.reads.get_mut(&Read::Chat(id.clone())) {
+        let read = Read::Chat(id.clone());
+        if self.is_old(&read, asked) {
+            return;
+        }
+        if let Some(due) = self.reads.get_mut(&read) {
             due.out = false;
         }
         let Some(chat) = self.chats.get_mut(&id) else {
             return;
         };
+        if snap.is_cut() && chat.earlier() {
+            return self.want(read, NOW);
+        }
         let working = !snap.agents.is_empty();
         if let Some(again) = chat.take(snap, asked.into_std()) {
             self.want(Read::Chat(id.clone()), again);
@@ -975,6 +1015,11 @@ impl Desk {
         }
         match act {
             Act::Watch { .. } => {}
+            Act::Earlier { session } => {
+                if self.chats.get_mut(&session).is_some_and(Chat::earlier) {
+                    self.want(Read::Chat(session), NOW);
+                }
+            }
             Act::Start(start) => {
                 if start.how == How::Terminal {
                     return self.start_in(start);
@@ -1082,6 +1127,7 @@ impl Desk {
             Act::Send { session, text } => (Some(session), Some(text)),
             Act::Choose { session, .. } => (session, None),
             Act::Stop { session }
+            | Act::Earlier { session }
             | Act::Settle { session, .. }
             | Act::Rename { session, .. }
             | Act::Diffs { session }
@@ -1129,11 +1175,8 @@ impl Desk {
             .cloned()
             .collect();
         if far != self.far {
-            self.far.clone_from(&far);
-            self.call("watch_threads", json!({"threads":far}), Then::Nothing);
-            for id in far {
-                self.want(Read::Chat(id), SOON);
-            }
+            self.far = far;
+            self.want(Read::Far, NOW);
         }
     }
 
@@ -1402,4 +1445,111 @@ fn seat(params: &mut Value, pick: Pick) {
     params["provider"] = json!(pick.provider);
     params["model"] = json!(pick.model);
     params["effort"] = json!(pick.effort.unwrap_or_default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desk() -> (Desk, UnboundedReceiver<Event>, UnboundedReceiver<String>) {
+        let (out, events) = unbounded_channel();
+        let (line, calls) = unbounded_channel();
+        let mut desk = Desk::new(out);
+        (desk.line, desk.ready, desk.known) = (Some(line), true, true);
+        (desk, events, calls)
+    }
+
+    fn waits(desk: &Desk, read: Read) -> bool {
+        desk.reads.get(&read).is_some_and(|due| due.at.is_some())
+    }
+
+    /// Opened, closed and opened again: the first read comes last, and says how the chat was.
+    #[test]
+    fn a_read_for_an_earlier_watch_changes_nothing() {
+        let (mut desk, mut events, _calls) = desk();
+        let id = Id::from("1");
+        let snap = |text: &str| {
+            let row = json!({"role":"user","kind":"text","body":text,"created_at":1});
+            Snapshot::read(&json!({"detail":{},"messages":[row]}), "", 2000)
+        };
+        let queue = |text: &str| json!([{"who":null,"text":text}]);
+        let before = Instant::now();
+        desk.watch(id.clone(), true);
+        desk.watch(id.clone(), false);
+        std::thread::sleep(Duration::from_millis(2));
+        desk.watch(id.clone(), true);
+        let after = Instant::now();
+        desk.reads.get_mut(&Read::Chat(id.clone())).unwrap().out = true;
+
+        let copy = |asked, text| Copy {
+            id: Id::from("1"),
+            asked,
+            snap: snap(text),
+        };
+        desk.copied(copy(before, "old"));
+        desk.read(Read::Queue(id.clone()), before, queue("old"));
+        desk.refused(Then::Read(Read::Chat(id.clone()), before), "old");
+        assert!(events.try_recv().is_err(), "nothing was said");
+        assert!(
+            desk.reads[&Read::Chat(id.clone())].out,
+            "the new read is still out"
+        );
+
+        desk.read(Read::Queue(id), after, queue("next"));
+        desk.copied(copy(after, "new"));
+        let blocks = std::iter::from_fn(|| events.try_recv().ok()).find_map(|e| match e {
+            Event::Chat { blocks, .. } => Some(blocks),
+            _ => None,
+        });
+        let you = |text: &str, queued| nova_model::Block::You {
+            text: text.into(),
+            queued,
+        };
+        assert_eq!(blocks.unwrap(), [you("new", false), you("next", true)]);
+    }
+
+    #[test]
+    fn live_words_of_another_computer_are_asked_for_until_they_come() {
+        let (mut desk, _events, mut calls) = desk();
+        let far = |id: &str| Session {
+            id: id.into(),
+            computer: Some("laptop".into()),
+            ..Session::default()
+        };
+        desk.home.sessions = ["1", "2", "3"].map(far).into();
+        let asked = |calls: &mut UnboundedReceiver<String>| {
+            let sent = std::iter::from_fn(|| calls.try_recv().ok());
+            let sent = sent.map(|text| serde_json::from_str::<Value>(&text).unwrap());
+            let mut far = sent.filter(|v| v["method"] == "watch_threads");
+            far.next_back().map(|v| v["params"]["threads"].clone())
+        };
+        for id in ["1", "2", "3", "1"] {
+            desk.watch(id.into(), true);
+        }
+        desk.tick();
+        assert_eq!(
+            asked(&mut calls),
+            Some(json!(["1", "3"])),
+            "the one looked at is first"
+        );
+        desk.reads.remove(&Read::Chat("1".into()));
+        desk.read(Read::Far, Instant::now(), json!(false));
+        assert!(waits(&desk, Read::Far), "it is asked again");
+        assert!(!waits(&desk, Read::Chat("1".into())));
+        desk.read(Read::Far, Instant::now(), json!(true));
+        assert!(
+            waits(&desk, Read::Chat("1".into())),
+            "read anew, now it is live"
+        );
+    }
+
+    #[test]
+    fn a_queue_that_could_not_be_read_is_read_again() {
+        let (mut desk, _events, _calls) = desk();
+        desk.watch("1".into(), true);
+        desk.tick();
+        assert!(!waits(&desk, Read::Queue("1".into())));
+        desk.unread(Read::Queue("1".into()), "busy");
+        assert!(waits(&desk, Read::Queue("1".into())));
+    }
 }
