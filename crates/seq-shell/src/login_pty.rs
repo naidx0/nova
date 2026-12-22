@@ -624,12 +624,14 @@ mod tests {
             "if ($c -ne 'WINSECRET99') { Write-Host ('rejected code ' + $c); exit 2 }",
         );
         let args = vec!["-NoProfile".into(), "-Command".into(), script.into()];
+        let stop = tokio::sync::Notify::new();
         let fut = run(
             "win-conpty-ok",
             std::path::PathBuf::from("powershell.exe"),
             args.clone(),
             seq_providers::EnvVars::from(vec![]),
             Duration::from_secs(10),
+            &stop,
             move |step| {
                 if let PtyStep::WantsCode(_) = &step {
                     let _ = submit_sign_in_code("win-conpty-ok", "  WINSECRET99 \n");
@@ -652,6 +654,7 @@ mod tests {
             args,
             seq_providers::EnvVars::from(vec![]),
             Duration::from_secs(10),
+            &tokio::sync::Notify::new(),
             |step| {
                 if let PtyStep::WantsCode(_) = step {
                     let _ = submit_sign_in_code("win-conpty-err", "SECRETFAIL77");
