@@ -467,7 +467,7 @@ async fn raw(phones: &Arc<Phones>, ep: &Endpoint, link: &str, role: Role) -> Res
         v: VERSION,
         role,
         name: "Raw".into(),
-        back: (role == Role::Computer).then(|| seq_remote::wire::Back { relay: None }),
+        back: (role == Role::Computer).then_some(seq_remote::wire::Back { relay: None }),
         pair: Some(seq_remote::ticket::hex(&ticket.secret)),
         ..Default::default()
     };
