@@ -8,6 +8,7 @@ use stencil_ui::{Document, Event, ItemSelection, Key, NodeId, ui};
 use super::{
     Shared, chat, composer, deck,
     icons::{Icon, STAR},
+    shell,
 };
 use crate::state::{Input, Pane, Show, State, Talk, tool_name};
 
@@ -19,6 +20,7 @@ pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     // What a pane shows, as one word: another one is drawn afresh and moves in.
     let shown: Vec<(u64, String)> = panes.iter().map(|p| (p.key, format!("{:?}", p.show))).collect();
     let mut nodes = vec![(NodeId::default(), NodeId::default()); panes.len()];
+    let had = doc.focused();
     ui!(retain doc, root =>
         <main class="panes">
             <div class="grid" class:two={panes.len() > 1} class:tri={panes.len() > 2} style:--w={share(x).as_str()}
@@ -39,6 +41,10 @@ pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
             </div>
         </main>
     );
+    let lost = had.is_some_and(|n| !doc.contains(n)) && state.float.is_none();
+    if lost {
+        focus(doc, shared, &panes[0]);
+    }
     let before = shared.drawn.replace(shown.clone());
     let same_tab = before.first().map(|p| p.0) == shown.first().map(|p| p.0);
     for (i, (now, (pane, inside))) in shown.iter().zip(nodes).enumerate() {
@@ -51,11 +57,18 @@ pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
         } else if i == 0 || replaced {
             doc.add_class(inside, if state.went < 0 { "pv" } else { "nx" });
         }
-        if (i == 0 || same_tab)
-            && let Some(field) = doc.get_element_by_id(&composer::field_id(now.0))
-        {
-            doc.focus(field);
+        if i == 0 || same_tab {
+            focus(doc, shared, &panes[i]);
         }
+    }
+}
+
+/// Gives a pane the keyboard, when it has something to type in.
+fn focus(doc: &mut Document, shared: &Shared, pane: &Pane) {
+    if let Some(field) = doc.get_element_by_id(&composer::field_id(pane.key)) {
+        doc.focus(field);
+    } else if let Some(id) = pane.show.shell() {
+        shared.shells.focus(doc, id);
     }
 }
 
@@ -79,12 +92,16 @@ fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: boo
         Show::Tool { tool: Tool::Files, session: Some(id) } => {
             state.changes(id).and_then(|c| c.files).map(|n| format!("{n} changed"))
         }
-        Show::Tool { tool: Tool::Terminal, session: Some(id) } => state.project_of(id).map(|p| p.name.clone()),
+        Show::Shell { session, .. } => state.project_of(session).map(|p| p.name.clone()),
         _ => None,
     };
     ui!(retain doc, parent =>
         <header class="bar" data-drag={format!("p:{}", pane.key)}>
             <span>{state.name(&pane.show)}</span><span class="sm">{note}</span><div class="gap"></div>
+            if pane.show.shell().is_some() {
+                <button class="ic" title="Another terminal" aria-label="Another terminal"
+                    on:click={Input::Side(Tool::Terminal)}><i:plus/></button>
+            }
             if !main {
                 <button class="ic" title="Make it a tab" aria-label="Make it a tab"
                     on:click={Input::ToTab(pane.key)}><i:tab/></button>
@@ -113,12 +130,13 @@ fn inside_of(doc: &mut Document, parent: NodeId, state: &State, shared: &Rc<Shar
         Show::Agent { id, .. } => ui!(retain doc, parent =>
             <div class="fill">{|doc: &mut Document, at| chat::draw(doc, at, shared, id)}</div>
         ),
+        Show::Shell { id, .. } => shell::draw(doc, parent, shared, state, id),
         Show::Tool { tool, session } => {
             let empty = Talk::default();
             let talk = session.as_ref().and_then(|id| state.talk(id)).unwrap_or(&empty);
             match (tool, session) {
-                (Tool::Terminal | Tool::Browser, _) => note(doc, parent, "Not built yet."),
-                (_, None) => note(doc, parent, "Open a session first."),
+                (Tool::Browser, _) => note(doc, parent, "Not built yet."),
+                (_, None) | (Tool::Terminal, _) => note(doc, parent, "Open a session first."),
                 (Tool::Changes, Some(_)) => changes(doc, parent, talk),
                 (Tool::Files, Some(id)) => folders(doc, parent, state, talk, id),
                 (Tool::Plan, Some(_)) if talk.plan.is_empty() => note(doc, parent, "No plan yet."),

@@ -19,11 +19,11 @@ use nova_model::{Act, Event};
 use state::{BEAT, Input, State};
 use stencil_ui::{Document, color::Rgba};
 use stencil_window::{
-    Chrome, Doc, GpuOptions, Host, Mode, Size, Wake, WindowOptions,
+    Chrome, Clipboard, Doc, GpuOptions, Host, Mode, Size, Wake, WindowOptions, read_clipboard,
     system::{DialogId, DialogResult, FileFilter, OpenDialog},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use view::{Do, SETTLE, View};
+use view::{Do, SETTLE, Said, View};
 
 /// The two ends the window holds: news from the engine, and what the person wants from it.
 struct Link {
@@ -43,6 +43,8 @@ struct App {
     dialog: Option<(DialogId, u64)>,
     /// When the live graphs move next.
     next_beat: f64,
+    /// The window has the keyboard.
+    focused: bool,
 }
 
 /// A new effort is named this long beside its bars.
@@ -84,7 +86,7 @@ fn boot(args: &[String], mode: Mode) -> Result<App, String> {
     }
     let epoch_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
     let view = View::new(&mut ui, State::default(), epoch_ms);
-    let mut app = App { ui, view, link: None, demo: None, moving: 0, dialog: None, next_beat: 0.0 };
+    let mut app = App { ui, view, link: None, demo: None, moving: 0, dialog: None, next_beat: 0.0, focused: true };
     // `--long` is one quiet chat of 2,000 blocks, for measuring.
     if has("--demo") || has("--long") {
         let long = has("--long").then_some(2000);
@@ -117,6 +119,12 @@ impl App {
         let mut any = false;
         while let Ok(event) = link.events.try_recv() {
             any = true;
+            if let Event::Term { id, bytes } = &event {
+                if let Some(text) = self.view.shared.shells.hear(id, bytes) {
+                    self.view.shared.wishes.borrow_mut().push(Do::Copy(text));
+                }
+                continue;
+            }
             let mut state = self.view.shared.state.borrow_mut();
             self.view.shared.reveals.borrow_mut().hear(&state, &event);
             for act in state.apply(event) {
@@ -126,13 +134,28 @@ impl App {
         any
     }
 
+    /// Passes on what the shells have to say.
+    fn speak(&mut self) {
+        for (id, said) in self.view.shared.shells.said() {
+            let acts = match said {
+                Said::Typed(bytes) => vec![Act::TermWrite { id, bytes }],
+                Said::Size(cols, rows) => self.view.shared.state.borrow_mut().on(Input::ShellSize { id, cols, rows }),
+            };
+            for act in acts {
+                if let Some(link) = &self.link {
+                    _ = link.acts.send(act);
+                }
+            }
+        }
+    }
+
     /// Does what the person asked for.
     fn answer(&mut self) -> bool {
         let inputs = std::mem::take(&mut *self.view.shared.inbox.borrow_mut());
         for input in &inputs {
             for act in self.view.shared.state.borrow_mut().on(input.clone()) {
-                if matches!(act, Act::Send { .. } | Act::Answer { .. }) {
-                    self.view.to_end();
+                if let Act::Send { session, .. } | Act::Answer { session, .. } = &act {
+                    self.view.to_end(session);
                 }
                 if let Some(link) = &self.link {
                     _ = link.acts.send(act);
@@ -171,6 +194,12 @@ impl Doc for App {
         }
     }
 
+    /// Minimised, a window gets no frames, but a shell waits for its answers all the same.
+    fn refresh(&mut self) {
+        self.hear(self.ui.now);
+        self.speak();
+    }
+
     fn tick(&mut self, _now_ms: f64) -> bool {
         let now = self.ui.now;
         self.view.shared.state.borrow_mut().now_ms = self.view.shared.epoch_ms + now as i64;
@@ -206,17 +235,22 @@ impl Doc for App {
             self.ui.wake_at(self.next_beat);
         }
         self.view.draw(&mut self.ui);
+        shared.shells.keep(&shared.state.borrow());
+        let glides = shared.shells.step(&mut self.ui, self.focused);
         let moving = shared.state.borrow().moving.len();
         if moving > self.moving {
             let to = shared.clone();
             self.ui.debounce(self.view.root(), SETTLE, move |_| to.inbox.borrow_mut().push(Input::Rest));
         }
         self.moving = moving;
-        words
+        self.speak();
+        words || glides
     }
 
     fn fit(&mut self, _now_ms: f64) -> bool {
         self.view.follow(&mut self.ui);
+        self.view.shared.shells.fit(&mut self.ui);
+        self.speak();
         false
     }
 
@@ -228,6 +262,20 @@ impl Doc for App {
                 Do::Minimize => host.minimize(),
                 Do::Maximize => host.toggle_maximized(),
                 Do::Close => host.close(),
+                Do::Copy(text) => host.set_clipboard_text(&text),
+                Do::Paste(id) => {
+                    let to = self.view.shared.clone();
+                    let land = move |doc: &mut Document, text: Option<String>| {
+                        to.shells.paste(doc, &id, &text.unwrap_or_default());
+                    };
+                    match host.detach() {
+                        // Another program may take its time to hand it over.
+                        Some(clipboard) => {
+                            read_clipboard(&mut self.ui, self.view.root(), clipboard, |c| c.text(), land);
+                        }
+                        None => land(&mut self.ui, host.text()),
+                    }
+                }
                 Do::Open(page) => {
                     if host.open_url(&page).is_err() {
                         let mut state = self.view.shared.state.borrow_mut();
@@ -261,6 +309,7 @@ impl Doc for App {
     }
 
     fn window_focus(&mut self, focused: bool) {
+        self.focused = focused;
         if !focused {
             self.view.shared.inbox.borrow_mut().push(Input::Release);
         }

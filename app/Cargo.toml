@@ -18,7 +18,10 @@ nova-link = { path = "../crates/nova-link" }
 nova-model = { path = "../crates/nova-model" }
 stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930", optional = true }
 stencil-hash = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-kit = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-markdown = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-term = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-termview = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930", features = ["system"] }
 tokio = { version = "1", default-features = false, features = ["sync"] }

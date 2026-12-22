@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use stencil_ui::{Document, Event, EventKind, Key, NodeId, ui};
 
 use super::Shared;
-use crate::state::{Area, Held, Input, Land};
+use crate::state::{Area, Held, Input, Place, State};
 
 /// Closer than this is a click.
 const FAR: f32 = 6.0;
@@ -16,7 +16,6 @@ struct Hand {
     held: Held,
     from: (f32, f32),
     moving: bool,
-    land: Option<Land>,
 }
 
 #[derive(Default)]
@@ -36,7 +35,7 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
         hint(doc, root, None);
         let mut now = to.borrow_mut();
         now.pressed = true;
-        now.hand = held(doc, ev.target).map(|held| Hand { held, from: (ev.x, ev.y), moving: false, land: None });
+        now.hand = held(doc, ev.target).map(|held| Hand { held, from: (ev.x, ev.y), moving: false });
     });
 
     let (to, of) = (Rc::clone(&now), Rc::clone(shared));
@@ -49,12 +48,14 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
         }
     });
 
-    let to_up = Rc::clone(&now);
-    doc.on_event(root, EventKind::PointerUp, move |doc, _| {
+    let (to_up, of) = (Rc::clone(&now), Rc::clone(shared));
+    doc.on_event(root, EventKind::PointerUp, move |doc, ev| {
         let hand = to_up.borrow_mut().hand.take();
-        if let Some(Hand { held, moving: true, land, .. }) = hand {
+        if let Some(Hand { held, moving: true, .. }) = hand {
             let_go(doc, root);
-            if let Some(land) = land {
+            // Asked again: a pane may have gone since the pointer moved last.
+            let place = landing(doc, root, &of.state.borrow(), &held, (ev.x, ev.y));
+            if let Some((land, _)) = place {
                 doc.emit(root, Input::Drop { held, land });
             }
         }
@@ -133,16 +134,17 @@ fn moved(doc: &mut Document, root: NodeId, shared: &Shared, now: &mut Now, ev: &
             doc.emit(root, Input::Swap { tab, to });
         }
     }
-    let strip = all(doc, root, "tabs").first().map(|n| area(doc, *n)).unwrap_or_default();
-    let strip = Area { x: strip.x - 10.0, y: 0.0, w: doc.viewport.w - strip.x, h: 42.0 };
-    let panes: Vec<Area> = all(doc, root, "pane").into_iter().map(|n| at_rest(doc, root, n)).collect();
-    let place = state.landing(&hand.held, (ev.x, ev.y), strip, &panes);
-    hand.land = place.map(|p| p.0);
+    let place = landing(doc, root, &state, &hand.held, (ev.x, ev.y));
     let name = match &hand.held {
         Held::Session(id) => state.session(id).map(|s| s.title.clone()),
         Held::Tab(key) => state.desk().tabs.iter().find(|t| t[0].key == *key).map(|t| state.name(&t[0].show)),
         Held::Pane(key) => state.pane(*key).map(|p| state.name(&p.show)),
     };
+    if name.is_none() {
+        // It went while it was held.
+        now.hand = None;
+        return let_go(doc, root);
+    }
     let shown = place.and_then(|p| p.1);
     let mut nodes = [NodeId::default(); 2];
     let [zone, ghost] = &mut nodes;
@@ -156,6 +158,14 @@ fn moved(doc: &mut Document, root: NodeId, shared: &Shared, now: &mut Now, ev: &
         doc.set_style(nodes[0], format!("left:{}px;top:{}px;width:{}px;height:{}px", a.x, a.y, a.w, a.h));
     }
     doc.set_style(nodes[1], format!("transform:translate({}px,{}px)", ev.x + 10.0, ev.y + 8.0));
+}
+
+/// Where what is held would land with the pointer at a point.
+fn landing(doc: &mut Document, root: NodeId, state: &State, held: &Held, at: (f32, f32)) -> Option<Place> {
+    let strip = all(doc, root, "tabs").first().map(|n| area(doc, *n)).unwrap_or_default();
+    let strip = Area { x: strip.x - 10.0, y: 0.0, w: doc.viewport.w - strip.x, h: 42.0 };
+    let panes: Vec<Area> = all(doc, root, "pane").into_iter().map(|n| at_rest(doc, root, n)).collect();
+    state.landing(held, at, strip, &panes)
 }
 
 fn let_go(doc: &mut Document, root: NodeId) {

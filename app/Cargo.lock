@@ -18,7 +18,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d"
 dependencies = [
  "accesskit",
- "hashbrown",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -29,7 +29,7 @@ checksum = "2cf48dbd04039df6029473f97881c7302010896ff48fa1d967422f312f44a12c"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
- "hashbrown",
+ "hashbrown 0.17.2",
  "static_assertions",
  "windows",
  "windows-core",
@@ -138,6 +138,12 @@ checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "anyhow"
+version = "1.0.105"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "arrayref"
@@ -418,7 +424,7 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
- "unicode-width",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]
@@ -812,6 +818,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
+name = "fixedbitset"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
+
+[[package]]
 name = "flate2"
 version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -832,6 +844,18 @@ dependencies = [
  "futures-sink",
  "spin",
 ]
+
+[[package]]
+name = "fnv"
+version = "1.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+
+[[package]]
+name = "foldhash"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "foldhash"
@@ -958,6 +982,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 7.2.0",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -1026,13 +1051,22 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.15.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+dependencies = [
+ "foldhash 0.1.5",
+]
+
+[[package]]
+name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "allocator-api2",
  "equivalent",
- "foldhash",
+ "foldhash 0.2.0",
 ]
 
 [[package]]
@@ -1105,7 +1139,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
- "hashbrown",
+ "hashbrown 0.17.2",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -1115,6 +1151,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "itertools"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
 ]
 
 [[package]]
@@ -1512,6 +1557,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "logos"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43aa7fd33c3475f72ae40d32be4e4b317123328ccd0d82bc6e5d201255b43a2b"
+dependencies = [
+ "logos-derive",
+]
+
+[[package]]
+name = "logos-codegen"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b90b35c1a21797fd0906d863686fb868f7320207e4181c0806ed35492a8524a"
+dependencies = [
+ "fnv",
+ "proc-macro2",
+ "quote",
+ "regex-automata",
+ "regex-syntax",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "logos-derive"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b915f4c80ef3d8d1108ceb52f698129f02f7d9c1b30b82b2c57b7aa391b4735"
+dependencies = [
+ "logos-codegen",
+]
+
+[[package]]
 name = "luau0-src"
 version = "0.24.1+luau748"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1519,6 +1596,12 @@ checksum = "ab2f621c6f730cd6bce953ba86144e1c3acd1e7b4f0032bfac14d31ea2c9fb34"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "lz4_flex"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
 
 [[package]]
 name = "maybe-dangling"
@@ -1548,6 +1631,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "miette"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f98efec8807c63c752b5bd61f862c165c115b0a35685bdcfd9238c7aeb592b7"
+dependencies = [
+ "cfg-if",
+ "miette-derive",
+ "unicode-width 0.1.14",
+]
+
+[[package]]
+name = "miette-derive"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db5b29714e950dbb20d5e6f74f9dcec4edbcc1067bb7f8ed198c097b8c1a818b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1614,6 +1719,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "multimap"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1632,7 +1743,7 @@ dependencies = [
  "cfg_aliases",
  "codespan-reporting",
  "half",
- "hashbrown",
+ "hashbrown 0.17.2",
  "indexmap",
  "libm",
  "log",
@@ -1651,7 +1762,7 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
 dependencies = [
- "hashbrown",
+ "hashbrown 0.17.2",
  "indexmap",
  "rustc-hash 1.1.0",
  "thiserror 2.0.21",
@@ -1705,7 +1816,10 @@ dependencies = [
  "ruzstd",
  "stencil-harness",
  "stencil-hash",
+ "stencil-kit",
  "stencil-markdown",
+ "stencil-term",
+ "stencil-termview",
  "stencil-ui",
  "stencil-window",
  "tokio",
@@ -2035,6 +2149,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-javascript-core"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a1e6550c4caed348956ce3370c9ffeca70bb1dbed4fa96112e7c6170e074586"
+dependencies = [
+ "objc2",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-metal"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2136,6 +2260,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-web-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2e5aaab980c433cf470df9d7af96a7b46a9d892d521a2cbbb2f8a4c16751e7f"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-javascript-core",
+ "objc2-security",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2200,6 +2340,17 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "petgraph"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8701b58ea97060d5e5b155d383a69952a60943f0e6dfe30b04c287beb0b27455"
+dependencies = [
+ "fixedbitset",
+ "hashbrown 0.15.5",
+ "indexmap",
+]
 
 [[package]]
 name = "phf"
@@ -2344,6 +2495,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prettyplease"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
+dependencies = [
+ "proc-macro2",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "primal-check"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2368,6 +2529,96 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "prost"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
+dependencies = [
+ "bytes",
+ "prost-derive",
+]
+
+[[package]]
+name = "prost-build"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
+dependencies = [
+ "heck",
+ "itertools",
+ "log",
+ "multimap",
+ "petgraph",
+ "prettyplease",
+ "prost",
+ "prost-types",
+ "regex",
+ "syn 3.0.10",
+ "tempfile",
+]
+
+[[package]]
+name = "prost-derive"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
+dependencies = [
+ "anyhow",
+ "itertools",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "prost-reflect"
+version = "0.16.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01b80ea363c31af2de2b92e3c07ed1156628f7838c4afb4df75ee78a37fedbd1"
+dependencies = [
+ "logos",
+ "miette",
+ "prost",
+ "prost-types",
+]
+
+[[package]]
+name = "prost-types"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
+dependencies = [
+ "prost",
+]
+
+[[package]]
+name = "protox"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f43240d7f22cf77d1625885e547acf874dd63cd2790f29f4a38e86256f41996f"
+dependencies = [
+ "bytes",
+ "miette",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "protox-parse",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "protox-parse"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34efee6fad0cf6d71642d20a66bfe0c281919c9577e7c66d20360dfcb7549272"
+dependencies = [
+ "logos",
+ "miette",
+ "prost-types",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2413,7 +2664,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
 dependencies = [
  "rand_chacha",
- "rand_core",
+ "rand_core 0.9.5",
 ]
 
 [[package]]
@@ -2423,7 +2674,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
 dependencies = [
  "ppv-lite86",
- "rand_core",
+ "rand_core 0.9.5",
 ]
 
 [[package]]
@@ -2434,6 +2685,12 @@ checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 dependencies = [
  "getrandom 0.3.4",
 ]
+
+[[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "raw-cpuid"
@@ -2767,7 +3024,7 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
- "foldhash",
+ "foldhash 0.2.0",
  "indexmap",
  "itoa",
  "memchr",
@@ -2965,6 +3222,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "stencil-cache"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "stencil-hash",
+]
+
+[[package]]
 name = "stencil-cfg"
 version = "0.1.0"
 source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
@@ -3057,6 +3322,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-fonts-symbols"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+
+[[package]]
 name = "stencil-gfx"
 version = "0.1.0"
 source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
@@ -3132,7 +3402,7 @@ name = "stencil-hash"
 version = "0.1.0"
 source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
 dependencies = [
- "foldhash",
+ "foldhash 0.2.0",
  "xxhash-rust",
 ]
 
@@ -3154,6 +3424,31 @@ version = "0.1.0"
 source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
 dependencies = [
  "stencil-hash",
+]
+
+[[package]]
+name = "stencil-icons"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "parking_lot",
+ "stencil-cache",
+ "stencil-color",
+ "stencil-hash",
+ "stencil-icons-build",
+ "stencil-math",
+ "stencil-media",
+ "stencil-svg",
+ "stencil-ui",
+]
+
+[[package]]
+name = "stencil-icons-build"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "stencil-math",
+ "stencil-xml",
 ]
 
 [[package]]
@@ -3193,6 +3488,25 @@ dependencies = [
  "stencil-color",
  "stencil-filetype",
  "stencil-math",
+]
+
+[[package]]
+name = "stencil-kit"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "serde_json",
+ "stencil-cfg",
+ "stencil-hash",
+ "stencil-i18n",
+ "stencil-icons",
+ "stencil-math",
+ "stencil-platform",
+ "stencil-textbuf",
+ "stencil-ui",
+ "stencil-webview",
+ "stencil-window",
+ "tracing",
 ]
 
 [[package]]
@@ -3302,6 +3616,7 @@ dependencies = [
  "encoding_rs",
  "flume",
  "futures-core",
+ "getrandom 0.4.4",
  "jni",
  "js-sys",
  "libc",
@@ -3315,12 +3630,14 @@ dependencies = [
  "objc2-core-media",
  "objc2-foundation",
  "objc2-io-kit",
+ "objc2-io-surface",
  "objc2-quartz-core",
  "objc2-screen-capture-kit",
  "objc2-security",
  "objc2-service-management",
  "objc2-uniform-type-identifiers",
  "objc2-user-notifications",
+ "objc2-web-kit",
  "parking_lot",
  "pollster",
  "rustls-platform-verifier",
@@ -3350,6 +3667,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "web-sys",
  "web-time",
+ "webview2-com",
  "windows",
  "windows-collections",
  "windows-core",
@@ -3357,6 +3675,14 @@ dependencies = [
  "x11rb",
  "xkbcommon-dl",
  "zbus",
+]
+
+[[package]]
+name = "stencil-settings"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "stencil-macros",
 ]
 
 [[package]]
@@ -3393,6 +3719,75 @@ dependencies = [
  "stencil-path",
  "stencil-svg",
  "tracing",
+]
+
+[[package]]
+name = "stencil-term"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "bytemuck",
+ "bytes",
+ "either",
+ "errno",
+ "flume",
+ "foldhash 0.2.0",
+ "getrandom 0.4.4",
+ "hashbrown 0.17.2",
+ "indexmap",
+ "libc",
+ "log",
+ "lz4_flex",
+ "memchr",
+ "miniz_oxide 0.9.1",
+ "parking_lot",
+ "prost",
+ "prost-build",
+ "protox",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "stencil-cache",
+ "stencil-cfg",
+ "stencil-color",
+ "stencil-encoding",
+ "stencil-filetype",
+ "stencil-hash",
+ "stencil-i18n",
+ "stencil-image",
+ "stencil-math",
+ "stencil-os",
+ "stencil-settings",
+ "stencil-thread",
+ "stencil-time",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "web-time",
+ "windows-sys 0.61.2",
+ "xutf",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "stencil-termview"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "bytemuck",
+ "stencil-cfg",
+ "stencil-fonts-symbols",
+ "stencil-hash",
+ "stencil-i18n",
+ "stencil-icons",
+ "stencil-kit",
+ "stencil-math",
+ "stencil-term",
+ "stencil-ui",
+ "tiny-skia",
+ "tracing",
+ "xutf",
 ]
 
 [[package]]
@@ -3508,7 +3903,7 @@ dependencies = [
  "accesskit",
  "bytemuck",
  "flume",
- "hashbrown",
+ "hashbrown 0.17.2",
  "parking_lot",
  "slotmap",
  "smallvec",
@@ -3536,6 +3931,24 @@ dependencies = [
  "tiny-skia",
  "tracing",
  "web-time",
+]
+
+[[package]]
+name = "stencil-webview"
+version = "0.1.0"
+source = "git+https://github.com/stencil-hq/tern?rev=555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930#555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930"
+dependencies = [
+ "serde_json",
+ "stencil-cfg",
+ "stencil-encoding",
+ "stencil-filetype",
+ "stencil-harness",
+ "stencil-i18n",
+ "stencil-math",
+ "stencil-platform",
+ "stencil-ui",
+ "stencil-window",
+ "tracing",
 ]
 
 [[package]]
@@ -3642,7 +4055,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -3937,6 +4350,12 @@ checksum = "b1d386ff53b415b7fe27b50bb44679e2cc4660272694b7b6f3326d8480823a94"
 
 [[package]]
 name = "unicode-width"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7dd6e30e90baa6f72411720665d41d89b9a3d039dc45b8faea1ddd07f617f6af"
+
+[[package]]
+name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
@@ -4169,6 +4588,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "webview2-com"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6"
+dependencies = [
+ "webview2-com-macros",
+ "webview2-com-sys",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "webview2-com-macros"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "webview2-com-sys"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb"
+dependencies = [
+ "thiserror 2.0.21",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

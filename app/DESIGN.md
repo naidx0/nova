@@ -32,9 +32,13 @@ what it cost. Nothing is shown twice, and nothing is there for decoration.
 - **Steps:** the graph opens the trace: every call with its time, kind, target, result and how long it took, then tokens and cost. What the engine does not know stays empty; a number is never made up. Times count from the start of the turn and only go up.
 - **Chat box:** one line in an outline. Its top edge is the model's memory: lit up to the share in use, the number riding at the end of the light, the limit at the right. Click it for what fills it. The model's effort is four bars beside its name.
 - **Hands:** a tab, a session or a pane bar can be picked up. Tabs swap as they pass; a session drops on the strip as a tab or on a pane as a split; a pane dropped on a pane swaps. The landing place is shown solid, with one word in its top corner, clear of what is being held. Places are measured where things rest, never while they slide, and the click after a drop always counts. Drag or scroll the effort bars. Hold Stop to stop every agent too.
+- **Terminal:** the shell of the session's computer in the session's folder, in a pane like any other, on black, with the colours of work as its sixteen. It keeps its last 10,000 lines. Hiding the side leaves it running, nothing takes its place by itself, and one that ended stays to be read until another is opened.
+- **Trouble:** what went wrong with a request stands in the chat in grey words with a small red mark, and offers to go on when that would help. What went wrong with the window stands in a row of its own under the panes, never over them.
 - **New tab:** the plain mark, what can be opened, recent sessions, and the chat box at the bottom with engine, computer and how to run.
 
-Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+Tab switch, Ctrl+K search, Ctrl+\ beside, Escape back. Command replaces Ctrl on a Mac.
+Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+Tab switch, Ctrl+K search, Ctrl+\ beside, Escape back. Command replaces Ctrl on a Mac. In a terminal
+Ctrl belongs to the shell, so there the same keys take Shift as well (Ctrl+Tab stays). Ctrl+C copies what is selected and stops
+the program otherwise, Ctrl+V pastes, and a right click does the one that fits.
 
 ## Structure
 

@@ -1,7 +1,7 @@
 //! Markdown and plain words, drawn so that a growing text redraws only its last part.
 
 use stencil_markdown::{Block, Cell, Inline, Math, Options, chunks, parse};
-use stencil_ui::{Document, NodeId, Tag};
+use stencil_ui::{Document, EventKind, Key, NodeId, Tag};
 
 use super::Do;
 
@@ -239,7 +239,14 @@ impl Writer<'_> {
         self.doc.set_attr(node, "title", href.clone());
         self.doc.set_attr(node, "tabindex", "0");
         self.doc.set_attr(node, "role", "link");
-        self.doc.on_event(node, stencil_ui::EventKind::Click, move |doc, ev| {
+        let to = href.clone();
+        self.doc.on_event(node, EventKind::KeyDown, move |doc, ev| {
+            if ev.key == Some(Key::Enter) {
+                ev.prevent();
+                doc.emit(ev.current, Do::Open(to.clone()));
+            }
+        });
+        self.doc.on_event(node, EventKind::Click, move |doc, ev| {
             doc.emit(ev.current, Do::Open(href.clone()));
         });
     }

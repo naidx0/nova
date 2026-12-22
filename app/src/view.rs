@@ -10,6 +10,7 @@ mod icons;
 mod left;
 mod md;
 mod panes;
+mod shell;
 mod top;
 
 use std::{
@@ -20,6 +21,9 @@ use std::{
 use stencil_ui::{Document, NodeId, css::TimingFunction, sheet};
 
 pub use hands::all;
+#[cfg(test)]
+pub use md::draw as markdown;
+pub use shell::Said;
 
 use crate::{
     reveal::Reveals,
@@ -38,6 +42,9 @@ pub enum Do {
     Maximize,
     Close,
     Open(String),
+    Copy(String),
+    /// Put what is on the clipboard into a shell.
+    Paste(nova_model::Id),
 }
 
 /// What every part of the window reads. Rows of long lists are drawn later than the rest, so they hold on to it.
@@ -49,12 +56,15 @@ pub struct Shared {
     pub wishes: RefCell<Vec<Do>>,
     /// The time of day when the window's own clock was 0.
     pub epoch_ms: i64,
+    pub shells: shell::Shells,
     tip: left::Tip,
     scrolls: RefCell<Vec<chat::Scroll>>,
     /// What each pane showed when it was last drawn.
     drawn: RefCell<Vec<(u64, String)>>,
     /// What had the keyboard before something floated.
     before: Cell<Option<NodeId>>,
+    /// Which menu or search floats, to know when another one does.
+    floating: RefCell<Option<String>>,
 }
 
 pub struct View {
@@ -66,6 +76,8 @@ pub struct View {
 
 impl View {
     pub fn new(doc: &mut Document, state: State, epoch_ms: i64) -> Self {
+        <stencil_kit::Kit as stencil_ui::Plugin>::register();
+        doc.add_compiled(&stencil_termview::SHEET);
         doc.add_style(sheet!("nova.css"));
         let shared = Rc::new(Shared {
             state: RefCell::new(state),
@@ -73,10 +85,12 @@ impl View {
             inbox: RefCell::default(),
             wishes: RefCell::default(),
             epoch_ms,
+            shells: shell::Shells::default(),
             tip: left::Tip::default(),
             scrolls: RefCell::default(),
             drawn: RefCell::default(),
             before: Cell::default(),
+            floating: RefCell::default(),
         });
         let root = doc.create(stencil_ui::Tag::Div);
         doc.add_class(root, "win");
@@ -98,9 +112,9 @@ impl View {
         Self { shared, root, second: Cell::default() }
     }
 
-    /// Goes to the end of every chat, for someone who just said something.
-    pub fn to_end(&self) {
-        chat::to_end(&self.shared);
+    /// Goes to the end of a chat, for someone who just said something in it.
+    pub fn to_end(&self, session: &str) {
+        chat::to_end(&self.shared, session);
     }
 
     pub fn root(&self) -> NodeId {

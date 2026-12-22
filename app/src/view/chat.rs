@@ -18,6 +18,7 @@ const LINES: usize = 40;
 
 /// One chat on screen and whether it shows its end.
 pub struct Scroll {
+    session: Id,
     node: NodeId,
     end: bool,
 }
@@ -34,7 +35,8 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, session: &I
         let stamp = |(r, gap): (&Row, &u8)| {
             let words = reveals.get(session, r.at).map(|w| (w.len(), w.ages(doc.now).count()));
             let open = state.is_unfolded(session, r.at);
-            let seen = stencil_hash::hash((talk.stamps[r.at], r.shut, open, moving(r.at), gap, words));
+            let last = unfinished(state, session, r.at);
+            let seen = stencil_hash::hash((talk.stamps[r.at], r.shut, open, moving(r.at), gap, words, last));
             // A row whose block becomes another kind is another row.
             (r.key() << 3 | kind(&talk.blocks[r.at]), seen)
         };
@@ -43,28 +45,28 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, session: &I
     let heights: Vec<f32> =
         rows.iter().zip(&gaps).map(|(r, gap)| height(&talk.blocks[r.at], *r) + f32::from(*gap)).collect();
     let mut body = NodeId::default();
-    let (of, session, scrolled_in) = (Rc::clone(shared), session.clone(), Rc::clone(shared));
+    let (of, id, scrolled_in) = (Rc::clone(shared), session.clone(), Rc::clone(shared));
     let node = ui!(retain doc, parent =>
         <div ref={&mut body} class="body sc" tabindex="0" role="log" aria-label="Chat"
             on:scroll={move |doc: &mut Document, ev: &mut Event| scrolled(doc, &scrolled_in, ev.current)}>
             <VirtualList class="col" rows={stamps} selection={ItemSelection::Mount}
                 estimate={move |index: usize, _: &u64| heights.get(index).copied().unwrap_or(22.0)}>
                 |index, _key| <div class="it" style:padding-top={f32::from(gaps[index])}>
-                    {|doc: &mut Document, at| row(doc, at, &of.state.borrow(), &of, &session, rows[index])}
+                    {|doc: &mut Document, at| row(doc, at, &of.state.borrow(), &of, &id, rows[index])}
                 </div>
             </VirtualList>
         </div>
     );
-    keep_end(doc, shared, body);
+    keep_end(doc, shared, body, session);
     node
 }
 
 /// From now on `node` shows its end while it grows.
-pub fn keep_end(doc: &Document, shared: &Shared, node: NodeId) {
+pub fn keep_end(doc: &Document, shared: &Shared, node: NodeId, session: &Id) {
     let mut scrolls = shared.scrolls.borrow_mut();
     if !scrolls.iter().any(|s| s.node == node) {
         scrolls.retain(|s| doc.contains(s.node));
-        scrolls.push(Scroll { node, end: true });
+        scrolls.push(Scroll { session: session.clone(), node, end: true });
     }
 }
 
@@ -89,10 +91,18 @@ pub fn follow(doc: &mut Document, shared: &Shared) {
 }
 
 /// Goes to the end, for someone who just said something.
-pub fn to_end(shared: &Shared) {
-    for scroll in &mut *shared.scrolls.borrow_mut() {
+pub fn to_end(shared: &Shared, session: &str) {
+    for scroll in shared.scrolls.borrow_mut().iter_mut().filter(|s| s.session == session) {
         scroll.end = true;
     }
+}
+
+/// A problem ended the last turn, so the same request can be sent again.
+fn unfinished(state: &State, session: &Id, at: usize) -> bool {
+    let after = state.talk(session).and_then(|t| t.blocks.get(at..)).unwrap_or_default();
+    matches!(after.first(), Some(Block::Problem { .. }))
+        && !state.is_working(session)
+        && !after[1..].iter().any(|b| matches!(b, Block::You { .. } | Block::Problem { .. }))
 }
 
 fn kind(block: &Block) -> u64 {
@@ -201,7 +211,18 @@ fn row(doc: &mut Document, at: NodeId, state: &State, shared: &Shared, session: 
             )
         }
         Block::Diff(file) => diff(doc, at, file),
-        Block::Problem { text } => ui!(retain doc, at => <p class="bad" role="alert">{text}</p>),
+        Block::Problem { text } => {
+            // The engine's words for a turn it did not live to end.
+            let cut = text == "This run ended when the app closed.";
+            let words = if cut { "Nova's engine stopped before this was finished." } else { text };
+            ui!(retain doc, at =>
+                <div class="bad" role="alert"><i class="mk"><i:ask/></i><span>{words}</span>
+                    if unfinished(state, session, row.at) {
+                        <button class="b" title="Send the same request again" on:click={Input::Again(session.clone())}>"Go on"</button>
+                    }
+                </div>
+            )
+        }
     }
 }
 

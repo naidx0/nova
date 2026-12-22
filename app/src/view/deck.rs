@@ -170,7 +170,7 @@ fn trace(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &State,
             }
         </div>
     );
-    chat::keep_end(doc, shared, list);
+    chat::keep_end(doc, shared, list, id);
     node
 }
 

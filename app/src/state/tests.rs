@@ -119,13 +119,107 @@ fn a_tab_holds_up_to_two_things_beside_the_main_one() {
     let mut s = state();
     s.on(Input::Go("cart".into()));
     s.on(Input::Side(Tool::Changes));
-    s.on(Input::Side(Tool::Terminal));
+    s.on(Input::Side(Tool::Files));
     s.on(Input::Side(Tool::Changes));
     let tool = |tool| Show::Tool { tool, session: Some("cart".into()) };
-    assert_eq!(shows(&s), [&Show::Session("cart".into()), &tool(Tool::Changes), &tool(Tool::Terminal)]);
+    assert_eq!(shows(&s), [&Show::Session("cart".into()), &tool(Tool::Changes), &tool(Tool::Files)]);
     s.on(Input::Side(Tool::Plan));
     assert_eq!(shows(&s)[2], &tool(Tool::Plan), "a fourth takes the last place");
     assert!(!s.slim);
+}
+
+/// The shells beside the main pane, top to bottom.
+fn shells(s: &State) -> Vec<Id> {
+    s.panes().iter().filter_map(|p| p.show.shell().cloned()).collect()
+}
+
+fn sized(s: &mut State, id: &Id) -> Vec<Act> {
+    s.on(Input::ShellSize { id: id.clone(), cols: 80, rows: 24 })
+}
+
+#[test]
+fn a_shell_opens_in_its_sessions_folder_once_its_size_is_known() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    assert_eq!(s.on(Input::Side(Tool::Terminal)), []);
+    let id = shells(&s)[0].clone();
+    assert_eq!(sized(&mut s, &id), [Act::TermOpen { id: id.clone(), session: "cart".into(), cols: 80, rows: 24 }]);
+    let more = Input::ShellSize { id: id.clone(), cols: 90, rows: 24 };
+    assert_eq!(s.on(more), [Act::TermSize { id: id.clone(), cols: 90, rows: 24 }]);
+    s.on(Input::Go("page".into()));
+    assert_eq!(shells(&s), [id.clone()], "another session in the main pane leaves it alone");
+    assert_eq!(s.on(Input::Close(key(&s, 1))).last(), Some(&Act::TermClose { id }));
+}
+
+#[test]
+fn every_terminal_is_another_shell_and_none_is_pushed_out() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Side(Tool::Terminal));
+    s.on(Input::Side(Tool::Terminal));
+    let two = shells(&s);
+    assert_eq!(two.len(), 2);
+    assert_ne!(two[0], two[1]);
+    for id in &two {
+        sized(&mut s, id);
+    }
+    // No room is left, so what comes next is a tab of its own.
+    let acts = s.on(Input::Side(Tool::Changes));
+    assert!(!acts.iter().any(|a| matches!(a, Act::TermClose { .. })), "{acts:?}");
+    assert_eq!((s.desk().tabs.len(), s.desk().cur), (2, 1));
+    s.on(Input::Tab(0));
+    assert_eq!(shells(&s), two);
+    s.on(Input::Close(key(&s, 1)));
+    s.on(Input::Side(Tool::Changes));
+    s.on(Input::Side(Tool::Plan));
+    assert_eq!(shells(&s), two[1..], "a tool gives way to a tool");
+}
+
+#[test]
+fn shells_go_on_while_the_side_is_hidden() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Side(Tool::Terminal));
+    s.on(Input::Side(Tool::Changes));
+    let id = shells(&s)[0].clone();
+    sized(&mut s, &id);
+    assert_eq!(s.on(Input::Beside), [], "nothing is closed");
+    assert_eq!(s.panes().len(), 1);
+    s.on(Input::Go("page".into()));
+    s.on(Input::Beside);
+    assert_eq!((s.panes().len(), shells(&s)), (2, vec![id.clone()]), "the same shell comes back");
+    s.on(Input::Beside);
+    s.on(Input::OpenTab("photos".into()));
+    assert_eq!(s.on(Input::Shut(0)).last(), Some(&Act::TermClose { id }), "it ends with its tab");
+}
+
+#[test]
+fn a_session_opened_from_a_tab_that_is_a_shell_gets_its_own() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Side(Tool::Terminal));
+    s.on(Input::ToTab(key(&s, 1)));
+    let id = shells(&s)[0].clone();
+    sized(&mut s, &id);
+    let acts = s.on(Input::Go("page".into()));
+    assert!(!acts.contains(&Act::TermClose { id }), "{acts:?}");
+    assert_eq!((s.desk().tabs.len(), shows(&s)), (3, vec![&Show::Session("page".into())]));
+}
+
+#[test]
+fn a_shell_that_ended_stays_to_be_read_and_another_takes_its_place() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Side(Tool::Terminal));
+    let id = shells(&s)[0].clone();
+    sized(&mut s, &id);
+    s.apply(Event::TermEnded { id: id.clone() });
+    assert!(s.shells[&id].ended && shells(&s) == [id.clone()]);
+    assert_eq!(sized(&mut s, &id), [], "nothing is asked of a shell that is gone");
+    assert_eq!(s.on(Input::ShellAgain(id.clone())), [], "and it needs no closing");
+    let next = shells(&s)[0].clone();
+    assert_ne!(next, id);
+    assert!(matches!(&sized(&mut s, &next)[..], [Act::TermOpen { session, .. }] if session == "cart"));
 }
 
 #[test]
@@ -146,7 +240,7 @@ fn a_narrow_window_gives_the_left_side_away_and_takes_it_back() {
     s.on(Input::Go("cart".into()));
     s.on(Input::Side(Tool::Changes));
     assert!(s.slim);
-    s.on(Input::Side(Tool::Terminal));
+    s.on(Input::Side(Tool::Files));
     assert_eq!(s.panes().len(), 2, "there is room for one");
     s.on(Input::Close(key(&s, 1)));
     assert!(!s.slim);
@@ -479,7 +573,9 @@ fn the_switcher_moves_while_held_and_goes_when_let_go() {
     s.on(Input::OpenTab("page".into()));
     s.on(Input::Switch(1));
     s.on(Input::Switch(1));
-    assert_eq!((&s.float, s.desk().cur), (&Some(Float::Switch(1)), 2));
+    // Lit by the tab itself, not by its place, which can change while it is lit.
+    let lit = s.desk().tabs[1][0].key;
+    assert_eq!((&s.float, s.desk().cur), (&Some(Float::Switch(lit)), 2));
     s.on(Input::Release);
     assert_eq!((&s.float, s.desk().cur), (&None, 1));
 }
@@ -898,4 +994,107 @@ fn a_small_window_gives_a_dropped_session_the_room_of_the_left_side() {
     assert_eq!(land(&s, &Held::Session("photos".into()), 900.0, 60.0), Some((Land::Over(1), "Replace")));
     s.on(Input::Close(key(&s, 1)));
     assert!(!s.slim);
+}
+
+#[test]
+fn a_session_put_beside_from_the_keyboard_keeps_to_the_room_there_is() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    for id in ["photos", "page", "old"] {
+        s.on(Input::Drop { held: Held::Session(id.into()), land: Land::In(1) });
+    }
+    assert_eq!(s.panes().len(), 3);
+    assert!(s.panes().iter().any(|p| p.show.chat().is_some_and(|c| c == "old")), "the last one asked for is there");
+    s.on(Input::Width(700.0));
+    s.on(Input::NewTab(None));
+    s.on(Input::Go("cart".into()));
+    s.on(Input::OpenTab("menu".into()));
+    for id in ["photos", "page"] {
+        s.on(Input::Drop { held: Held::Session(id.into()), land: Land::In(1) });
+    }
+    assert_eq!(s.panes().len(), 2, "a narrow window has room for one beside");
+}
+
+#[test]
+fn a_tab_dropped_into_another_leaves_what_was_beside_it() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Side(Tool::Changes));
+    s.on(Input::OpenTab("page".into()));
+    let held = Held::Tab(s.desk().tabs[0][0].key);
+    s.on(Input::Drop { held, land: Land::In(1) });
+    assert_eq!(shows(&s), [&Show::Session("page".into()), &Show::Session("cart".into())]);
+    let rest = &s.desk().tabs[0];
+    assert_eq!((s.desk().tabs.len(), rest.len()), (2, 1));
+    assert!(matches!(rest[0].show, Show::Tool { tool: Tool::Changes, .. }));
+}
+
+#[test]
+fn nothing_dropped_takes_the_place_of_a_shell() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::Side(Tool::Terminal));
+    s.on(Input::Side(Tool::Terminal));
+    let two = shells(&s);
+    let held = Held::Session("page".into());
+    assert_eq!(land(&s, &held, 1100.0, 100.0), None);
+    s.on(Input::Drop { held, land: Land::Over(1) });
+    assert_eq!(shells(&s), two);
+}
+
+#[test]
+fn a_menu_goes_with_the_pane_it_was_opened_from() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::OpenTab("page".into()));
+    let pane = key(&s, 0);
+    s.on(Input::Menu { menu: Menu::Model, pane });
+    s.apply(Event::Gone("page".into()));
+    assert_eq!(s.float, None);
+    assert_eq!(s.on(Input::Take), []);
+    assert_eq!(s.model_name(None), "OPUS", "the next session's model is as it was");
+    s.on(Input::OpenTab("photos".into()));
+    let pane = key(&s, 0);
+    s.on(Input::Find(Some(pane)));
+    s.apply(Event::Gone("photos".into()));
+    assert_eq!(s.float, None, "so does a search for that pane's message");
+}
+
+#[test]
+fn the_switcher_goes_to_the_tab_that_was_lit_whatever_closed_meanwhile() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::OpenTab("photos".into()));
+    s.on(Input::OpenTab("page".into()));
+    s.on(Input::Switch(-1));
+    s.apply(Event::Gone("cart".into()));
+    s.on(Input::Release);
+    assert_eq!(shows(&s), [&Show::Session("photos".into())]);
+    s.on(Input::OpenTab("menu".into()));
+    s.on(Input::Switch(-1));
+    s.apply(Event::Gone("page".into()));
+    s.on(Input::Release);
+    assert_eq!(shows(&s), [&Show::Session("menu".into())], "a lit tab that went is not gone to");
+}
+
+#[test]
+fn a_session_that_went_while_it_was_held_lands_nowhere() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.apply(Event::Gone("page".into()));
+    for land in [Land::Strip, Land::In(1), Land::Over(0)] {
+        assert_eq!(s.on(Input::Drop { held: Held::Session("page".into()), land }), []);
+    }
+    assert_eq!((s.desk().tabs.len(), shows(&s)), (1, vec![&Show::Session("cart".into())]));
+}
+
+#[test]
+fn a_request_that_was_cut_off_is_sent_again() {
+    let mut s = state();
+    let problem = Block::Problem { text: "This run ended when the app closed.".into() };
+    let blocks = vec![you("First"), ended(), you("Then this"), problem];
+    s.apply(Event::Chat { session: "page".into(), at: 0, blocks });
+    let again = s.on(Input::Again("page".into()));
+    assert_eq!(again, [Act::Send { session: "page".into(), text: "Then this".into() }]);
+    assert_eq!(s.on(Input::Again("cart".into())), [], "nothing was asked there");
 }

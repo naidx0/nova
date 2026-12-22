@@ -2,7 +2,7 @@
 
 use nova_model::Id;
 
-use super::{ROOM, Show, State};
+use super::{Show, State};
 
 /// What is in hand.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,8 +50,8 @@ impl State {
         match held {
             Held::Pane(key) => (self.panes().get(i)?.key != *key).then_some((Land::Swap(i), Some((area, "Swap")))),
             Held::Tab(key) if self.panes()[0].key == *key => None,
-            _ if panes.len() > 2 || panes.len() == 2 && self.width < ROOM => {
-                Some((Land::Over(i), Some((area, "Replace"))))
+            _ if self.is_full() => {
+                self.panes().get(i)?.show.shell().is_none().then_some((Land::Over(i), Some((area, "Replace"))))
             }
             _ => {
                 // Beside the main pane there is a left and a right, beside the others an above and a below.
@@ -102,7 +102,23 @@ impl State {
     }
 
     pub(super) fn drop_on(&mut self, held: Held, land: Land) {
+        let here = match &held {
+            // It can go while it is in hand.
+            Held::Session(id) if self.session(id).is_none() => return,
+            Held::Session(id) => self.panes().iter().any(|p| p.show == Show::Session(id.clone())),
+            _ => false,
+        };
         let (at, over) = match land {
+            Land::Over(at) if self.panes().get(at).is_some_and(|p| p.show.shell().is_some()) => return,
+            Land::In(_) if self.is_full() && !here => match self.gives_way() {
+                Some(at) => (at, true),
+                None => {
+                    if let Held::Session(id) = held {
+                        self.add(Show::Session(id));
+                    }
+                    return;
+                }
+            },
             Land::In(at) => (at, false),
             Land::Over(at) => (at, true),
             Land::Swap(to) => {
@@ -137,12 +153,19 @@ impl State {
                 None => self.pane_of(Show::Session(id)),
             },
             Held::Tab(key) => {
+                let hidden = self.away.remove(&key).unwrap_or_default();
                 let desk = self.desk_mut();
                 let Some(from) = desk.tabs.iter().position(|t| t[0].key == key).filter(|i| *i != desk.cur) else {
                     return;
                 };
-                desk.cur -= usize::from(from < desk.cur);
-                desk.tabs.remove(from).remove(0)
+                let main = desk.tabs[from].remove(0);
+                // What was beside it stays behind as a tab.
+                desk.tabs[from].extend(hidden);
+                if desk.tabs[from].is_empty() {
+                    desk.cur -= usize::from(from < desk.cur);
+                    desk.tabs.remove(from);
+                }
+                main
             }
             Held::Pane(_) => return,
         };

@@ -9,7 +9,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 
 pub use find::{engine_name, how_name};
-pub use hands::{Area, Held, Land};
+pub use hands::{Area, Held, Land, Place};
 use nova_model::{
     Act, Agent, Ask, Block, Call, Changes, Computer, Event, FileDiff, How, Id, Kind, Link, Model, Phase, Pick, Project,
     Session, Space, Status, Step, Tool,
@@ -48,6 +48,11 @@ pub enum Show {
         tool: Tool,
         session: Option<Id>,
     },
+    /// A shell in the session's folder. It runs for as long as something shows it, so `id` never changes hands.
+    Shell {
+        session: Id,
+        id: Id,
+    },
 }
 
 impl Show {
@@ -60,6 +65,21 @@ impl Show {
             _ => None,
         }
     }
+
+    pub fn shell(&self) -> Option<&Id> {
+        match self {
+            Self::Shell { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// How far a shell is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shell {
+    /// The engine was asked for it, which waits until its size is known.
+    open: bool,
+    pub ended: bool,
 }
 
 /// One card of a tab. `key` stays with it while it moves and changes.
@@ -158,8 +178,8 @@ pub enum Float {
     Menu { menu: Menu, pane: u64, at: usize },
     /// `into` is the pane whose message gets the name of the session found.
     Find { text: String, at: usize, into: Option<u64> },
-    /// The tab that is let go on.
-    Switch(usize),
+    /// The tab that is let go on, by the key of its main pane.
+    Switch(u64),
 }
 
 /// How the next session starts.
@@ -286,6 +306,16 @@ pub enum Input {
     Rest,
     Width(f32),
     Dismiss,
+    /// A shell has this much room now.
+    ShellSize {
+        id: Id,
+        cols: u16,
+        rows: u16,
+    },
+    /// Another shell where one ended.
+    ShellAgain(Id),
+    /// Send the last request of a session once more.
+    Again(Id),
 }
 
 /// Which parts of the window have to be drawn again.
@@ -351,6 +381,9 @@ pub struct State {
     watching: HashSet<Id>,
     /// Tools on screen whose contents were asked for.
     asked: HashSet<(Tool, Id)>,
+    pub shells: HashMap<Id, Shell>,
+    /// Shells that were beside a main pane, by its key, while nothing is shown beside it.
+    away: HashMap<u64, Vec<Pane>>,
     width: f32,
     keys: u64,
     stamp: u64,
@@ -393,6 +426,8 @@ impl Default for State {
             picked: Vec::new(),
             watching: HashSet::new(),
             asked: HashSet::new(),
+            shells: HashMap::new(),
+            away: HashMap::new(),
             width: 1280.0,
             keys: 0,
             stamp: 0,
@@ -467,6 +502,7 @@ impl State {
                 .and_then(|t| t.agents.iter().find(|a| a.id == *id))
                 .map_or_else(|| "Agent".into(), |a| a.name.clone()),
             Show::Tool { tool, .. } => tool_name(*tool).into(),
+            Show::Shell { .. } => tool_name(Tool::Terminal).into(),
         }
     }
 
@@ -649,10 +685,9 @@ impl State {
 
     pub fn apply(&mut self, event: Event) -> Vec<Act> {
         self.dirty = match &event {
-            Event::Pace { .. } => self.dirty,
-            Event::Text { .. } | Event::Usage { .. } | Event::Term { .. } | Event::TermEnded { .. } => {
-                Dirty { panes: true, ..self.dirty }
-            }
+            // What a shell prints is drawn by its own grid.
+            Event::Pace { .. } | Event::Term { .. } => self.dirty,
+            Event::Text { .. } | Event::Usage { .. } | Event::TermEnded { .. } => Dirty { panes: true, ..self.dirty },
             _ => Dirty::ALL,
         };
         let mut acts = Vec::new();
@@ -737,7 +772,12 @@ impl State {
             Event::Files { session, folder, entries } => {
                 self.talks.entry(session).or_default().folders.insert(folder, entries);
             }
-            Event::Term { .. } | Event::TermEnded { .. } => {}
+            Event::Term { .. } => {}
+            Event::TermEnded { id } => {
+                if let Some(shell) = self.shells.get_mut(&id) {
+                    shell.ended = true;
+                }
+            }
             Event::Failed { session, why, unsent } => {
                 self.failed = Some(why);
                 match (session, unsent) {
@@ -850,11 +890,13 @@ impl State {
         self.awaited.take_if(|id| self.sessions.iter().any(|s| s.id == *id));
         let known: HashSet<&Id> = self.sessions.iter().map(|s| &s.id).chain(&self.awaited).collect();
         let gone = |show: &Show| match show {
-            Show::Session(id) | Show::Agent { session: id, .. } | Show::Tool { session: Some(id), .. } => {
-                !known.contains(id)
-            }
+            Show::Session(id)
+            | Show::Agent { session: id, .. }
+            | Show::Tool { session: Some(id), .. }
+            | Show::Shell { session: id, .. } => !known.contains(id),
             _ => false,
         };
+        self.away.values_mut().for_each(|panes| panes.retain(|p| !gone(&p.show)));
         for desk in self.desks.values_mut() {
             for (i, tab) in desk.tabs.iter_mut().enumerate() {
                 tab.retain(|p| !gone(&p.show));
@@ -879,9 +921,10 @@ impl State {
             | Input::Split { .. }
             | Input::Rest
             | Input::Named
+            | Input::ShellAgain(_)
             | Input::Folder { .. } => Dirty { panes: true, ..self.dirty },
             Input::Move(_) | Input::Query(_) => Dirty { float: true, ..self.dirty },
-            Input::Width(_) => self.dirty,
+            Input::Width(_) | Input::ShellSize { .. } => self.dirty,
             _ => Dirty::ALL,
         };
         match input {
@@ -891,21 +934,37 @@ impl State {
             Input::Shut(i) => self.shut(i),
             Input::NewTab(project) => self.add(Show::New { project }),
             Input::Beside => {
+                let main = self.panes()[0].key;
                 if self.panes().len() > 1 {
-                    self.panes_mut().truncate(1);
+                    // What runs in a shell goes on while it is out of sight.
+                    let beside = self.panes_mut().split_off(1);
+                    let shells: Vec<_> = beside.into_iter().filter(|p| p.show.shell().is_some()).collect();
+                    if !shells.is_empty() {
+                        self.away.entry(main).or_default().extend(shells);
+                    }
                     self.make_room_back();
+                } else if let Some(mut shells) = self.away.remove(&main) {
+                    let room = if self.width < ROOM { 1 } else { 2 };
+                    let rest = shells.split_off(room.min(shells.len()));
+                    if !rest.is_empty() {
+                        self.away.insert(main, rest);
+                    }
+                    self.panes_mut().extend(shells);
+                    self.make_room();
                 } else {
                     self.side(Show::NEW);
                 }
             }
             Input::Side(tool) => {
                 let session = self.main_session();
-                self.side(Show::Tool { tool, session });
+                let show = self.tool(tool, session);
+                self.side(show);
             }
             Input::Agent { session, id } => self.side(Show::Agent { session, id }),
             Input::Here { pane, mut show } => {
-                if let Show::Tool { session, .. } = &mut show {
-                    *session = session.take().or_else(|| self.main_session());
+                if let Show::Tool { tool, session } = show {
+                    let session = session.or_else(|| self.main_session());
+                    show = self.tool(tool, session);
                 }
                 if let Some(p) = self.panes_mut().iter_mut().find(|p| p.key == pane) {
                     p.show = show;
@@ -916,6 +975,10 @@ impl State {
                 if let Some(i) = self.panes().iter().position(|p| p.key == key).filter(|_| self.panes().len() > 1) {
                     self.panes_mut().remove(i);
                     self.make_room_back();
+                    let main = self.panes()[0].key;
+                    if let Some(shells) = self.away.remove(&key) {
+                        self.away.insert(main, shells);
+                    }
                 }
             }
             Input::ToTab(key) => {
@@ -1069,14 +1132,52 @@ impl State {
             }
             Input::Switch(by) => self.switch(by),
             Input::Release => {
-                if let Some(Float::Switch(i)) = self.float {
+                if let Some(Float::Switch(key)) = self.float {
                     self.float = None;
-                    self.to(i);
+                    if let Some(i) = self.desk().tabs.iter().position(|t| t[0].key == key) {
+                        self.to(i);
+                    }
                 }
             }
             Input::Rest => self.moving.clear(),
             Input::Width(width) => self.width = width,
             Input::Dismiss => self.failed = None,
+            Input::ShellSize { id, cols, rows } => {
+                let session = self.desks.values().flat_map(|d| d.tabs.iter().flatten()).find_map(|p| match &p.show {
+                    Show::Shell { session, id: i } if *i == id => Some(session.clone()),
+                    _ => None,
+                });
+                if let Some(shell) = self.shells.get_mut(&id).filter(|s| !s.ended)
+                    && let Some(session) = session
+                {
+                    acts.push(if std::mem::replace(&mut shell.open, true) {
+                        Act::TermSize { id, cols, rows }
+                    } else {
+                        Act::TermOpen { id, session, cols, rows }
+                    });
+                }
+            }
+            Input::Again(session) => {
+                let said = self.talk(&session).and_then(|t| {
+                    t.blocks.iter().rev().find_map(|b| match b {
+                        Block::You { text, queued: false } => Some(text.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(text) = said {
+                    acts.push(Act::Send { session, text });
+                }
+            }
+            Input::ShellAgain(id) => {
+                let key = |p: &Pane| p.show.shell() == Some(&id);
+                if let Some(Show::Shell { session, .. }) = self.panes().iter().find(|p| key(p)).map(|p| p.show.clone())
+                {
+                    let show = self.tool(Tool::Terminal, Some(session));
+                    if let Some(pane) = self.panes_mut().iter_mut().find(|p| key(p)) {
+                        pane.show = show;
+                    }
+                }
+            }
         }
         self.watch(&mut acts);
         acts
@@ -1090,8 +1191,14 @@ impl State {
         let shows = |p: &Pane| p.show.chat() == Some(&id);
         if let Some(i) = self.desk().tabs.iter().position(|t| t.iter().any(shows)) {
             self.to(i);
+        } else if self.panes()[0].show.shell().is_some() {
+            self.add(Show::Session(id.clone()));
         } else {
             let pane = self.pane_of(Show::Session(id.clone()));
+            let before = self.panes()[0].key;
+            if let Some(shells) = self.away.remove(&before) {
+                self.away.insert(pane.key, shells);
+            }
             self.panes_mut()[0] = pane;
             self.went = 1;
             self.drawer = None;
@@ -1152,10 +1259,23 @@ impl State {
         }
     }
 
-    /// Opens something beside the main pane: over its own kind, over an empty page, or stacked under the last.
+    /// What a tool shows. A terminal is a new shell every time.
+    fn tool(&mut self, tool: Tool, session: Option<Id>) -> Show {
+        match session {
+            Some(session) if tool == Tool::Terminal => {
+                self.keys += 1;
+                let id = format!("shell-{}", self.keys);
+                self.shells.insert(id.clone(), Shell::default());
+                Show::Shell { session, id }
+            }
+            session => Show::Tool { tool, session },
+        }
+    }
+
+    /// Opens something beside the main pane: over its own kind, over an empty page, stacked under the last, or in the
+    /// place of the last. Only a shell is never pushed out: then it is a tab of its own.
     fn side(&mut self, show: Show) {
         self.float = None;
-        let room = self.width >= ROOM;
         let same = |p: &Pane| match (&p.show, &show) {
             (Show::Tool { tool: a, .. }, Show::Tool { tool: b, .. }) => a == b,
             (a, b) => a == b,
@@ -1166,13 +1286,26 @@ impl State {
             .find(|(_, p)| same(p))
             .or_else(|| beside().find(|(_, p)| matches!(p.show, Show::New { .. })))
             .map(|(i, _)| i)
-            .or_else(|| (panes.len() == 3 || panes.len() == 2 && !room).then(|| panes.len() - 1));
+            .or_else(|| self.is_full().then(|| self.gives_way()).flatten());
+        if over.is_none() && self.is_full() {
+            return self.add(show);
+        }
         let pane = self.pane_of(show);
         match over {
             Some(i) => self.panes_mut()[i] = pane,
             None => self.panes_mut().push(pane),
         }
         self.make_room();
+    }
+
+    /// Nothing more fits beside.
+    fn is_full(&self) -> bool {
+        self.panes().len() > if self.width < ROOM { 1 } else { 2 }
+    }
+
+    /// The pane beside that another may take the place of.
+    fn gives_way(&self) -> Option<usize> {
+        self.panes().iter().skip(1).rposition(|p| p.show.shell().is_none()).map(|i| i + 1)
     }
 
     /// In a small window the left side goes away for what is beside.
@@ -1193,9 +1326,10 @@ impl State {
     /// The session a tool opened now would be about.
     fn main_session(&self) -> Option<Id> {
         match &self.panes()[0].show {
-            Show::Session(id) | Show::Agent { session: id, .. } | Show::Tool { session: Some(id), .. } => {
-                Some(id.clone())
-            }
+            Show::Session(id)
+            | Show::Agent { session: id, .. }
+            | Show::Tool { session: Some(id), .. }
+            | Show::Shell { session: id, .. } => Some(id.clone()),
             _ => self.last.clone().filter(|id| self.session(id).is_some_and(|s| self.in_space(s))),
         }
     }
@@ -1275,12 +1409,24 @@ impl State {
         if len < 2 {
             return;
         }
-        let from = if let Some(Float::Switch(i)) = self.float { i } else { cur };
-        self.float = Some(Float::Switch(wrap(from, by, len)));
+        let lit = |key| self.desk().tabs.iter().position(|t| t[0].key == key);
+        let from = if let Some(Float::Switch(key)) = self.float { lit(key).unwrap_or(cur) } else { cur };
+        self.float = Some(Float::Switch(self.desk().tabs[wrap(from, by, len)][0].key));
     }
 
     /// Asks to hear about the sessions on screen, and no longer about the others.
     fn watch(&mut self, acts: &mut Vec<Act>) {
+        let owner = |key: u64| self.pane(key).is_some();
+        let lost = match &self.float {
+            Some(Float::Menu { menu, pane, .. }) => *menu != Menu::Space && !owner(*pane),
+            Some(Float::Find { into: Some(pane), .. }) => !owner(*pane),
+            Some(Float::Switch(key)) => !self.desk().tabs.iter().any(|t| t[0].key == *key),
+            _ => false,
+        };
+        if lost {
+            self.float = None;
+            self.dirty.float = true;
+        }
         let mut want = HashSet::new();
         for pane in self.desks.values().flat_map(|d| d.tabs.iter().flatten()) {
             match &pane.show {
@@ -1310,6 +1456,16 @@ impl State {
         }
         self.asked = tools;
         self.watching = want;
+        self.away.retain(|main, _| self.desks.values().flat_map(|d| &d.tabs).any(|t| t.iter().any(|p| p.key == *main)));
+        let shown = self.desks.values().flat_map(|d| d.tabs.iter().flatten()).chain(self.away.values().flatten());
+        let shown: HashSet<&Id> = shown.filter_map(|p| p.show.shell()).collect();
+        self.shells.retain(|id, shell| {
+            let stays = shown.contains(id);
+            if !stays && shell.open && !shell.ended {
+                acts.push(Act::TermClose { id: id.clone() });
+            }
+            stays
+        });
     }
 }
 
