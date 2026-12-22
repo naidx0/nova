@@ -700,10 +700,8 @@ impl Phones {
     pub async fn resume(self: &Arc<Self>) {
         let _turn = self.switch.lock().await;
         self.flush();
-        if self.with(|s| s.saved.on) {
-            if self.listen().await.is_ok() {
-                self.refresh().await;
-            }
+        if self.with(|s| s.saved.on) && self.listen().await.is_ok() {
+            self.refresh().await;
         }
     }
 
@@ -1465,8 +1463,7 @@ async fn request(
                 .map_err(|_| say.code)?;
             if !seq_remote::iroh::defaults::prod::default_relay_map()
                 .urls::<Vec<_>>()
-                .iter()
-                .any(|r| *r == relay)
+                .contains(&relay)
             {
                 return Err(say.code.into());
             }

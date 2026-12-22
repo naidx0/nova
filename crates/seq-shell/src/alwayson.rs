@@ -138,7 +138,8 @@ mod win {
     // Windows ties the request to the calling thread. A Tokio task may resume on a different one.
     pub fn stay_awake(on: bool) -> R<()> {
         use std::sync::mpsc;
-        static ACTIVE: std::sync::Mutex<Option<mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+        static ACTIVE: sequence_core::sync::Mutex<Option<mpsc::Sender<()>>> =
+            sequence_core::sync::Mutex::new(None);
         let mut held = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
         if !on {
             held.take();
@@ -230,16 +231,15 @@ impl Os for Platform {
     }
     #[cfg(target_os = "macos")]
     fn mains(&self) -> bool {
-        Command::new("/usr/bin/pmset")
-            .args(["-g", "batt"])
-            .output()
-            .is_ok_and(|o| {
-                o.status.success()
-                    && String::from_utf8_lossy(&o.stdout)
-                        .lines()
-                        .next()
-                        .is_some_and(|line| line.contains("AC Power"))
-            })
+        let mut command = Command::new("/usr/bin/pmset");
+        sequence_core::process::hide_console(&mut command);
+        command.args(["-g", "batt"]).output().is_ok_and(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.contains("AC Power"))
+        })
     }
     #[cfg(all(not(windows), not(target_os = "macos")))]
     fn mains(&self) -> bool {
