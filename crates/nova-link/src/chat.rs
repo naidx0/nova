@@ -462,36 +462,57 @@ mod tests {
     }
     const LATER: Duration = Duration::from_secs(1);
 
-    /// However a copy lags or leads the stream, and wherever the window comes in, every word shows once and in order.
+    /// However a copy lags the stream, and wherever the window comes in, it never shows a wrong word, and once the
+    /// chat has found its place every word is there the moment it is said.
     #[test]
     fn no_copy_loses_or_repeats_a_word() {
-        let engine = Engine::new(turn());
-        let all = engine.events.len();
-        let want = engine.copy(all, true).turn.blocks(true);
-        let tick = STORED * 4 / 5;
-        for join in 0..all {
-            for lag in 0..3 {
-                let (mut chat, mut window) = (Chat::new(), Window::default());
-                let mut now = Instant::now();
-                chat.take(engine.copy(join, true), now);
-                window.see(&mut chat);
-                for i in join..all {
-                    now += tick;
-                    let again = chat.hear(&engine.events[i], false, now);
-                    window.see(&mut chat);
-                    if again.is_some() || i % 3 == 0 {
-                        // The newest `lag` events are not stored yet.
-                        let stored = (i + 1).saturating_sub(lag).max(join);
-                        chat.take(engine.copy(stored, true), now);
-                        window.see(&mut chat);
-                    }
+        let few = ["the ", "cat ", "the ", "dog ", "the ", "cat ", "ran"].map(text);
+        for engine in [Engine::new(turn()), Engine::new(few.to_vec())] {
+            let all = engine.events.len();
+            let want = engine.copy(all, true).turn.blocks(true);
+            for join in 0..all {
+                for lag in 0..3 {
+                    let placed = follow(&engine, join, lag, &want);
+                    assert!(placed || all - join < 6, "never placed from {join}");
                 }
-                now += LATER;
-                chat.take(engine.copy(all, true), now);
-                window.see(&mut chat);
-                assert_eq!(window.blocks[1..], want[1..], "joined at {join}, lag {lag}");
             }
         }
+    }
+
+    /// Watches from event `join` on, with the newest `lag` events never stored yet. Says whether it found its place.
+    fn follow(engine: &Engine, join: usize, lag: usize, want: &[Block]) -> bool {
+        let said = |n: usize| -> String {
+            (engine.events[..n].iter())
+                .filter_map(|e| e["delta"].as_str())
+                .collect()
+        };
+        let (mut chat, mut window) = (Chat::new(), Window::default());
+        let mut now = Instant::now();
+        let mut placed = false;
+        let all = engine.events.len();
+        chat.take(engine.copy(join, true), now);
+        window.see(&mut chat);
+        for i in join..all {
+            now += STORED * 4 / 5;
+            let again = chat.hear(&engine.events[i], false, now);
+            window.see(&mut chat);
+            if again.is_some() || i % 3 == 0 {
+                let stored = (i + 1).saturating_sub(lag).max(join);
+                chat.take(engine.copy(stored, true), now);
+                window.see(&mut chat);
+            }
+            let (seen, so_far) = (window.words(), said(i + 1));
+            let at = format!("joined at {join}, lag {lag}, event {i}");
+            assert!(so_far.starts_with(&seen), "{at}: {seen:?}");
+            if matches!(chat.sync, Sync::Live { .. }) {
+                placed = true;
+                assert_eq!(seen, so_far, "{at}");
+            }
+        }
+        chat.take(engine.copy(all, true), now + LATER);
+        window.see(&mut chat);
+        assert_eq!(window.blocks[1..], want[1..], "joined at {join}, lag {lag}");
+        placed
     }
 
     #[test]
