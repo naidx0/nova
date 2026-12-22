@@ -2,6 +2,7 @@
 mod world;
 
 use nova_link::model::{Act, Block, Call, Event, Kind, Link, Status};
+use sequence_core::history_import::{Line, Session};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use world::{Claims, Relay, Window, World};
@@ -412,8 +413,7 @@ async fn files_and_changes_come_from_the_sessions_folder() {
     let studio = world.path("Studio");
     let git = |args: &[&str]| {
         let mut git = std::process::Command::new("git");
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut git, 0x0800_0000);
+        sequence_core::process::hide_console(&mut git);
         let done = git
             .args(["-c", "user.name=Nova", "-c", "user.email=nova@example.com"])
             .args(args)
@@ -484,38 +484,24 @@ async fn a_chat_of_two_thousand_blocks_arrives_whole() {
     let world = World::new();
     let app = world.path("app");
     std::fs::create_dir_all(&app).unwrap();
+    // Imported in one go: a row at a time takes most of a minute. The engine shows 2,000 lines of an imported chat.
+    let line = |i: usize| Line {
+        role: if i.is_multiple_of(2) { "user" } else { "agent" },
+        text: format!("Line {i}. {}", "A sentence of the chat. ".repeat(20)),
+        at: 1 + i as i64,
+    };
+    let lines = (0..2000).map(line).collect();
+    let session = Session {
+        key: "long".into(),
+        title: "Long".into(),
+        at: 1,
+        lines,
+        long_lines: 0,
+    };
     let store = sequence_core::Store::open(app.join("sequence.db")).unwrap();
-    let id = store.create_thread("Long", "claude", None).unwrap();
+    let id = store.import_project_session("claude", &session, "long", "", "", None);
+    let id = id.unwrap().unwrap().to_string();
     drop(store);
-    // In one go: the store saves each row by itself, which takes most of a minute for this many.
-    let mut db = rusqlite::Connection::open(app.join("sequence.db")).unwrap();
-    let rows = db.transaction().unwrap();
-    let add = |role: &str, kind: &str, body: String| {
-        let sql = "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,?2,?3,?4,1)";
-        rows.execute(sql, rusqlite::params![id, role, kind, body])
-            .unwrap();
-    };
-    let agent = |event: serde_json::Value| {
-        add("agent", event["type"].as_str().unwrap(), event.to_string());
-    };
-    for turn in 0..500 {
-        add("user", "text", "Go on".into());
-        agent(json!({"type":"thinking","text":"A thought about the next step. ".repeat(8)}));
-        for step in 0..3 {
-            for status in ["running", "done"] {
-                let call = format!("{turn}-{step}");
-                agent(
-                    json!({"type":"step","kind":"term","label":"Ran","target":"npm test",
-                    "status":status,"id":call}),
-                );
-            }
-        }
-        agent(json!({"type":"text","delta":"A paragraph of the answer. ".repeat(20)}));
-        agent(json!({"type":"exit","code":0,"duration_ms":1000}));
-    }
-    rows.commit().unwrap();
-    drop(db);
-    let id = id.to_string();
     let mut window = world.ready().await;
     let asked = Instant::now();
     window.watch(&id);

@@ -16,26 +16,26 @@ crates/seq-providers  Session trait (prompt, steer, interrupt, respond, fork, cl
                       drivers: claude.rs (stream-json), codex.rs (app-server), acp.rs (agent-client-protocol)
 crates/seq-accounts   accounts per provider, isolated config homes, thread pins, sign-in status
 crates/seq-usage      usage ingest, dedupe, limits, pricing, rollups
-crates/seq-clis       detect the agent CLIs, install method, latest version, update and rollback
+crates/seq-clis       detect, install, update and roll back the agent CLIs
 crates/seq-mcp        the MCP harness server
 crates/seq-shell      the app's logic behind its windows: the Api the desktop bridge calls, its events, the runtime
-crates/seq-sync       device sync of the memory op log between a person's computers; no network code of its own
+crates/seq-sync       device sync of the memory op log; no network code of its own
 crates/seq-http-bridge  Streamable HTTP MCP client for HTTP connectors (app process only)
-crates/seq-corpus-net the sealed corpus channel between computers: access grants, capped search, paged reads
-crates/seq-id         the optional account registry (coordination, never data); `seq-idd` serves it over HTTP
-crates/seq-idd        `seq-idd`: the account registry served over HTTP on loopback
-crates/nova-model     what the native window shows and can ask for; plain types, no window, no network
-crates/nova-link      starts or joins the engine for the native window and speaks nova-model's types
-app/                  the native window (StencilKit, its own workspace on a pinned nightly); rules in app/DESIGN.md
+crates/seq-corpus-net the sealed corpus channel between computers
+crates/seq-id         the optional account registry (coordination, never data)
+crates/seq-idd        that registry served over HTTP on loopback
+crates/nova-model     what the native window shows and can ask for: plain types
+crates/nova-link      starts or joins the engine and speaks those types
+app/                  the native window (StencilKit; own workspace, pinned nightly); rules in app/DESIGN.md
 crates/seq-peer       peer group chats: signed envelopes, sessions, files, end-to-end sealing, transports
-crates/seq-relay      `seq-relay`: a small self-hostable relay for peer chats (stores nothing)
+crates/seq-relay      a small self-hostable relay for peer chats (stores nothing)
 crates/seq-remote   the phone page's encrypted link; desktop/go
 crates/seq-vault      this machine's own secrets in the OS credential store; never a file, no network
 crates/seq-guards     source scans that enforce the rules below
 crates/seq-bridge     authenticated desktop WebSocket and Rust engine startup
 desktop/              Electron host and sandboxed React client; desktop/src/theme.css holds every UI token
 docs/brand/v2/        the app's brand book (BRAND.md) and its tokens (tokens.json, equal to theme.css)
-tests/fixtures        fake-agent, fake-bins/ (fake-claude, fake-codex, fake-acp), usage and http fixtures
+tests/fixtures        fake-agent, fake-bins/, usage and http fixtures
 docs/CORE-API.md      the JSON shapes and command/event names the app codes against
 docs/CODEMAP.md       one line per crate, module and script
 ```

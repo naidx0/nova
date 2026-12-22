@@ -3442,7 +3442,6 @@ version = "0.4.1"
 dependencies = [
  "futures-util",
  "nova-model",
- "rusqlite",
  "sequence-core",
  "serde_json",
  "tempfile",

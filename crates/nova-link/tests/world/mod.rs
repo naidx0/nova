@@ -2,6 +2,7 @@
 use futures_util::{SinkExt, StreamExt};
 use nova_link::model::{Act, Ask, Block, Event, How, Id, Link, Model, Pick, Project, Session};
 use nova_link::Options;
+use sequence_core::process::hide_console;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -13,16 +14,6 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{timeout, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(60);
-
-fn hide(command: &mut Command) -> &mut Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-}
 
 /// A program on this computer's PATH, past the Windows Store's stand-ins.
 fn found(name: &str) -> PathBuf {
@@ -78,7 +69,8 @@ fn engine() -> PathBuf {
     let is_profile = |a: &&Path| a.ends_with("debug") || a.ends_with("release");
     let profile = exe.ancestors().find(is_profile).expect("a cargo target");
     let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    hide(&mut cargo)
+    hide_console(&mut cargo);
+    cargo
         .args(["build", "-q", "--locked", "-p", "seq-bridge"])
         .args(["-p", "sequence-daemon", "--features", "seq-vault/testing"])
         .args(profile.ends_with("release").then_some("--release"))
@@ -192,15 +184,13 @@ impl World {
     /// Ends the engine at once, as a crash does.
     pub fn kill(&self) {
         let pid = self.host()["pid"].to_string();
-        #[cfg(windows)]
-        let mut end = Command::new("taskkill");
-        #[cfg(windows)]
-        end.args(["/PID", &pid, "/T", "/F"]);
-        #[cfg(unix)]
-        let mut end = Command::new("kill");
-        #[cfg(unix)]
-        end.args(["-9", &pid]);
-        let quiet = hide(&mut end).stdout(Stdio::null()).stderr(Stdio::null());
+        let (program, args) = match cfg!(windows) {
+            true => ("taskkill", vec!["/T", "/F", "/PID", &pid]),
+            false => ("kill", vec!["-9", &pid]),
+        };
+        let mut end = Command::new(program);
+        hide_console(&mut end);
+        let quiet = end.args(args).stdout(Stdio::null()).stderr(Stdio::null());
         let _ = quiet.status();
     }
 }
