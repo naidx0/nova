@@ -1,4 +1,6 @@
 //! A real engine in a folder of its own, with fake agents, and a window that keeps only what it is told.
+// Each test file uses its own part of this.
+#![allow(dead_code)]
 use futures_util::{SinkExt, StreamExt};
 use nova_link::model::{
     Act, Ask, Block, Engine, EngineState, Event, Id, Link, Model, Pick, Project, Reply, Session,

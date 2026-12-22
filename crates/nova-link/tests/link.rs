@@ -436,7 +436,10 @@ async fn an_older_turn_still_says_what_came_of_its_calls() {
     window.ended(&id, 2).await;
     let mut later = Window::open(&world.options);
     later.until("the list", |w| !w.sessions.is_empty()).await;
-    later.act(Act::Open(id.clone()));
+    later.act(Act::Watch {
+        session: id.clone(),
+        on: true,
+    });
     later.ended(&id, 2).await;
     for window in [&window, &later] {
         let first: Vec<_> = calls(window, &id).into_iter().take(2).collect();
