@@ -312,8 +312,8 @@ terminals live. Paste the link once: afterwards only the name is needed. There i
 
 The link gives **full control of Nova on that computer**, its terminals and files included, so use it only between
 computers of your own. It works once, for 10 minutes. To take the access back, remove the device in **Settings > Phone and
-computers** on the computer it opens: the other one is cut off at once. A shell it left open there keeps running until you
-close it.
+computers** on the computer it opens: the other one is cut off at once. Terminals opened over the link close whenever it
+disconnects. Removing a device also cancels any unused link. If Nova cannot save the change, try again before restarting.
 
 Both computers have to be awake and online, and neither keeps the other's threads or files. When the connection drops, the
 window says so and comes back by itself; a message that got no answer is never sent twice, so check the thread before you

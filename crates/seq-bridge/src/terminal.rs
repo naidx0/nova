@@ -15,6 +15,7 @@ struct Session {
     root: std::path::PathBuf,
     thread: Option<i64>,
     owner: Sender<Value>,
+    device: Option<crate::phone::Session>,
     child: Box<dyn Child + Send + Sync>,
     master: Box<dyn MasterPty + Send>,
     input: mpsc::SyncSender<String>,
@@ -146,6 +147,7 @@ fn open(
     id: String,
     tx: Sender<Value>,
     owner: &Sender<Value>,
+    device: Option<crate::phone::Session>,
 ) -> R<Value> {
     let (root, _) = crate::files::command_scope(api, p)?;
     if !root.is_absolute() || !root.is_dir() {
@@ -157,11 +159,10 @@ fn open(
         .map(str::parse)
         .transpose()
         .map_err(e)?;
-    if p["resume"] == true {
-        if let Some((existing, session)) = sessions
-            .iter_mut()
-            .find(|(_, s)| s.owner.is_closed() && s.thread == thread && s.root == root)
-        {
+    if device.is_none() && p["resume"] == true {
+        if let Some((existing, session)) = sessions.iter_mut().find(|(_, s)| {
+            s.device.is_none() && s.owner.is_closed() && s.thread == thread && s.root == root
+        }) {
             session.master.resize(size).map_err(e)?;
             session.owner = owner.clone();
             return Ok(json!(existing));
@@ -173,7 +174,7 @@ fn open(
     if let Some(thread) = thread {
         seq_shell::peers::session_bench::terminal_opened(thread, &id);
     }
-    let mut session = spawn(&root, size, id.clone(), tx)
+    let mut session = spawn(&root, size, id.clone(), tx, device)
         .inspect_err(|_| seq_shell::peers::session_bench::terminal_closed(&id))?;
     session.thread = thread;
     session.owner = owner.clone();
@@ -182,7 +183,13 @@ fn open(
 }
 
 /// The person's shell in `root` under a pseudoterminal of `size`, its output streamed as `id`'s events.
-fn spawn(root: &std::path::Path, size: PtySize, id: String, tx: Sender<Value>) -> R<Session> {
+fn spawn(
+    root: &std::path::Path,
+    size: PtySize,
+    id: String,
+    tx: Sender<Value>,
+    device: Option<crate::phone::Session>,
+) -> R<Session> {
     let pair = native_pty_system().openpty(size).map_err(e)?;
     let reader = pair.master.try_clone_reader().map_err(e)?;
     let mut writer = pair.master.take_writer().map_err(e)?;
@@ -217,6 +224,7 @@ fn spawn(root: &std::path::Path, size: PtySize, id: String, tx: Sender<Value>) -
         root: root.to_owned(),
         thread: None,
         owner: tx.clone(),
+        device: device.clone(),
         child,
         master: pair.master,
         input,
@@ -229,6 +237,9 @@ fn spawn(root: &std::path::Path, size: PtySize, id: String, tx: Sender<Value>) -
     thread::Builder::new()
         .spawn(move || {
             for data in rx {
+                if device.as_ref().is_some_and(|d| d.ended()) {
+                    break;
+                }
                 if writer
                     .write_all(data.as_bytes())
                     .and_then(|_| writer.flush())
@@ -249,6 +260,7 @@ fn dispatch(
     p: &Value,
     tx: &Sender<Value>,
     owner: &Sender<Value>,
+    device: Option<crate::phone::Session>,
 ) -> R<Value> {
     let id = p["id"]
         .as_str()
@@ -256,7 +268,9 @@ fn dispatch(
         .ok_or("Invalid terminal id")?;
     if method != "terminal.open" {
         if let Some(session) = sessions.get_mut(id) {
-            if !session.owner.is_closed() && !session.owner.same_channel(owner) {
+            if !session.owner.same_channel(owner)
+                && (device.is_some() || session.device.is_some() || !session.owner.is_closed())
+            {
                 return Err("Terminal belongs to another window".into());
             }
             session.owner = owner.clone();
@@ -267,7 +281,7 @@ fn dispatch(
             if sessions.contains_key(id) {
                 return Err("Terminal already open".into());
             }
-            return open(sessions, api, p, id.into(), tx.clone(), owner);
+            return open(sessions, api, p, id.into(), tx.clone(), owner, device);
         }
         "terminal.close" => {
             sessions.remove(id);
@@ -309,37 +323,53 @@ type Request = (
     tokio::sync::mpsc::OwnedPermit<Value>,
 );
 
+type Queue = mpsc::SyncSender<Option<Request>>;
+
+/// Wake an idle worker on revocation. A full queue already wakes it.
+pub struct Wake(std::sync::Weak<Queue>);
+
+impl Wake {
+    pub fn wake(&self) {
+        if let Some(queue) = self.0.upgrade() {
+            let _ = queue.try_send(None);
+        }
+    }
+}
+
 pub struct Terminals {
-    requests: Option<mpsc::SyncSender<Request>>,
+    requests: Option<Arc<Queue>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Terminals {
     pub fn start(api: Arc<Api>, tx: Sender<Value>) -> R<Self> {
-        let (requests, rx) = mpsc::sync_channel::<Request>(64);
+        let (requests, rx) = mpsc::sync_channel::<Option<Request>>(64);
         let worker = thread::Builder::new()
             .spawn(move || {
                 let mut sessions = HashMap::<String, Session>::new();
                 while !tx.is_closed() {
                     let request = if sessions.is_empty() {
                         match rx.recv() {
-                            Ok(r) => Some(r),
+                            Ok(r) => r,
                             Err(_) => break,
                         }
                     } else {
                         match rx.recv_timeout(Duration::from_millis(100)) {
-                            Ok(r) => Some(r),
+                            Ok(r) => r,
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(_) => break,
                         }
                     };
-                    sessions.retain(|_, s| matches!(s.child.try_wait(), Ok(None)));
+                    sessions.retain(|_, s| {
+                        !s.device.as_ref().is_some_and(|d| d.ended())
+                            && matches!(s.child.try_wait(), Ok(None))
+                    });
                     if let Some((id, method, p, owner, device, reply)) = request {
                         // A computer removed while its keystrokes waited here types nothing more.
-                        let result = if device.is_some_and(|d| d.ended()) {
+                        let result = if device.as_ref().is_some_and(|d| d.ended()) {
                             Err(crate::phone::ELSEWHERE.into())
                         } else {
-                            dispatch(&mut sessions, &api, &method, &p, &tx, &owner)
+                            dispatch(&mut sessions, &api, &method, &p, &tx, &owner, device)
                         };
                         reply.send(crate::response(id, result));
                     }
@@ -347,7 +377,7 @@ impl Terminals {
             })
             .map_err(e)?;
         Ok(Self {
-            requests: Some(requests),
+            requests: Some(Arc::new(requests)),
             worker: Some(worker),
         })
     }
@@ -364,10 +394,12 @@ impl Terminals {
             .clone()
             .try_reserve_owned()
             .map_err(|_| "Window busy or closed")?;
-        self.requests
-            .as_ref()
-            .ok_or("Terminal closed")?
-            .try_send((id, method, params, tx, device, reply))
+        let queue = self.requests.as_ref().ok_or("Terminal closed")?;
+        if let Some(d) = &device {
+            d.terminals.get_or_init(|| Wake(Arc::downgrade(queue)));
+        }
+        queue
+            .try_send(Some((id, method, params, tx, device, reply)))
             .map_err(|_| "Terminal busy or closed".into())
     }
 }
@@ -453,7 +485,7 @@ mod tests {
             cols: 80,
             ..Default::default()
         };
-        let session = spawn(&dir, size, "t".into(), tx).unwrap();
+        let session = spawn(&dir, size, "t".into(), tx, None).unwrap();
         // The pseudoconsole inherits the cursor: it asks where it is (ESC[6n) and waits, as the app's terminal answers.
         let answer = session.input.clone();
         thread::spawn(move || {

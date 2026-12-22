@@ -142,7 +142,8 @@ test("what belongs to the computer in front of the person is off, in words", asy
   for (const [name, ...args] of [
     ["folder", true], ["openFile", {}], ["showFile", {}], ["outputAction", {}, "open"], ["openHtml", "<p>"],
     ["previewDocument", new Uint8Array(1), "a.pdf"], ["preview", { html: "<p>" }], ["teachControl"], ["googleSignin", "app"],
-    ["openExternal", "http://localhost:5173/"], ["openExternal", "http://127.0.0.1:80/"],
+    ["openExternal", "http://localhost:5173/"], ["openExternal", "http://localhost.:5173/"],
+    ["openExternal", "http://[::ffff:127.0.0.1]/"], ["openExternal", "http://127.0.0.1:80/"],
   ] as [string, ...unknown[]][])
     await assert.rejects(ask(w, name, ...args), (e: Error) => /\bBirch\b/.test(e.message) && !/\{name\}/.test(e.message), name);
   // A page's address says so in the pane itself.

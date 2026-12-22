@@ -463,6 +463,25 @@ async fn a_forgotten_computer_closes_its_windows_here() {
     assert!(why.contains("not a link to a computer"), "{why}");
 }
 
+// Forget a computer when the list cannot be saved. Its window must still go away.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_policy_forget_cuts_the_outgoing_window_even_on_write_error() {
+    let book = MemoryLookup::new();
+    let (here, there) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    let key = here.add(&there).await;
+    let mut win = here.open(&format!("/computer/{key}")).await;
+    win.link("online").await;
+    let mut desk = here.open("/").await;
+    std::fs::create_dir(here.dir.path().join("computers.tmp")).unwrap();
+    assert!(desk
+        .call("computers.forget", json!({"key":key}))
+        .await
+        .is_err());
+    let list = desk.call("computers.list", json!({})).await.unwrap();
+    assert_eq!(list["computers"].as_array().unwrap().len(), 0);
+    win.link("refused").await;
+}
+
 /// The other end here is only the link, so the test sees every frame that arrives there.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_link_comes_back_and_never_sends_a_call_twice() {

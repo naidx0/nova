@@ -1,6 +1,6 @@
 // One computer opens another, for real: two throwaway worlds with fake agents, a persistent engine in each, the built
-// app on the first and the encrypted link between them. It needs the network, so it is run by hand, not in CI:
-//   cargo build -p seq-bridge && npm run build --prefix desktop && node desktop/test/computers_capture.mjs
+// app on the first and the encrypted link between them. The debug hosts use loopback and in-memory identities:
+//   cargo build -p seq-bridge -p sequence-daemon && npm run build --prefix desktop && node desktop/test/computers_capture.mjs
 // Images land in target/proof/computers/. Look at every one, light and dark.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -20,6 +20,7 @@ const { attachOrSpawn, stop } = createRequire(import.meta.url)("../host.cjs");
 const shots = join(root, "target/proof/computers");
 mkdirSync(shots, { recursive: true });
 const exe = join(root, "target/debug/seq-bridge" + (process.platform === "win32" ? ".exe" : ""));
+const book = realpathSync(mkdtempSync(join(tmpdir(), "computer-ports-")));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** One computer: its world, its engine and a desktop call on it. */
@@ -29,6 +30,7 @@ async function computer(name) {
   writeFileSync(reply, `Done on ${name}.\n`);
   const env = makeWorld({ world, evidence: join(world, "proof") }, { env: ["FAKE_REPLY_MS=20"], reply }, fileURLToPath(import.meta.url));
   env.COMPUTERNAME = env.HOSTNAME = name;
+  env.NOVA_CAPTURE_PORTS = book;
   env.SEQUENCE_ATTACHMENTS = join(world, "pictures");
   const socket = await attachOrSpawn(exe, env);
   let ids = 0;
@@ -83,7 +85,9 @@ try {
     for (const theme of ["light", "dark"]) {
       await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
       await wait(300);
-      await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+      // Neither a displayed nor a pasted pairing code belongs in the evidence.
+      const mask = [page.locator('.phoneLink, input[name="value"]:not(:placeholder-shown)')];
+      await page.screenshot({ mask, maskColor: "gray", path: join(shots, `${name}-${theme}.png`) });
     }
   };
   await win.waitForSelector("textarea");
@@ -240,6 +244,7 @@ try {
     await stop(c.env).catch(() => {});
   }
   await wait(500);
+  rmSync(book, { recursive: true, force: true });
   for (const c of [here, there])
     try {
       rmSync(c.world, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });

@@ -10,7 +10,7 @@ use crate::phone::{keep, take, Bind};
 use crate::Socket;
 use futures_util::{SinkExt, Stream, StreamExt};
 use seq_remote::iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
-use seq_remote::ticket::{address, hex, unhex};
+use seq_remote::ticket::{hex, unhex};
 use seq_remote::wire::{read, write, Hello, Role, COMPUTER, VERSION};
 use seq_remote::{dial, Link, Ticket, ALPN, UNREACHABLE};
 use seq_shell::{e, R};
@@ -45,6 +45,21 @@ const GONE: &str = "This computer is not in your list any more. Connect to it ag
 const AWAY: &str =
     "That computer did not answer. Check that it is awake, online and lets devices connect.";
 
+fn address(host: EndpointId, relay: Option<RelayUrl>) -> EndpointAddr {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("NOVA_CAPTURE_PORTS") {
+        let port = std::fs::read_to_string(PathBuf::from(dir).join(hex(host.as_bytes())))
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok());
+        let addr = EndpointAddr::new(host);
+        return match port {
+            Some(port) => addr.with_ip_addr(([127, 0, 0, 1], port).into()),
+            None => addr,
+        };
+    }
+    seq_remote::ticket::address(host, relay)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Known {
     key: String,
@@ -52,6 +67,13 @@ struct Known {
     relay: Option<String>,
     name: String,
     added_ms: i64,
+    // A new pairing of the same key must never revive an old window.
+    #[serde(skip, default = "lifetime")]
+    removed: watch::Sender<bool>,
+}
+
+fn lifetime() -> watch::Sender<bool> {
+    watch::channel(false).0
 }
 
 impl Known {
@@ -87,8 +109,6 @@ pub struct Computers {
     /// Made on first use: a person with one computer never has it.
     ep: OnceCell<Endpoint>,
     state: Mutex<State>,
-    /// Told when a computer is forgotten, so its windows end.
-    list: watch::Sender<()>,
     windows: Semaphore,
 }
 
@@ -142,7 +162,6 @@ impl Computers {
                 known,
                 ..State::default()
             }),
-            list: watch::channel(()).0,
             windows: Semaphore::new(MAX_WINDOWS),
         })
     }
@@ -184,11 +203,19 @@ impl Computers {
             "computers.add" => self.add(s("link")?, own).await?,
             "computers.forget" => {
                 let key = s("key")?;
-                self.save(|all| {
-                    all.retain(|k| k.key != key);
-                    Ok(())
-                })?;
-                self.list.send_replace(());
+                let saved = self.with(|s| {
+                    s.known.retain(|k| {
+                        if k.key != key {
+                            return true;
+                        }
+                        k.removed.send_replace(true);
+                        false
+                    });
+                    s.seen.remove(key);
+                    keep(&self.file, &s.known)
+                });
+                (self.emit)();
+                saved.map_err(|why| format!("The window closed but the change could not be saved. Try again before restarting Nova. {why}"))?;
             }
             "computers.rename" => {
                 let (key, name) = (s("key")?, named(s("name")?));
@@ -300,18 +327,25 @@ impl Computers {
         if own.as_ref() == Some(&key) {
             return Err(THIS_ONE.into());
         }
-        if self.with(|s| s.known.len() >= MAX_KNOWN && !s.known.iter().any(|k| k.key == key)) {
+        let before = self.known(&key);
+        if before.is_none() && self.with(|s| s.known.len() >= MAX_KNOWN) {
             return Err("Nova knows 32 computers. Remove one first.".into());
         }
         let to = address(ticket.host, ticket.relay.clone());
         let link = (self.reach(to, Some(hex(&ticket.secret))).await).map_err(No::why)?;
         link.conn.close(0u32.into(), b"added");
         self.save(|all| {
+            if before.is_some_and(|k| *k.removed.borrow()) {
+                return Err(GONE.into());
+            }
             let relay = ticket.relay.map(|r| r.to_string());
             if let Some(known) = all.iter_mut().find(|k| k.key == key) {
                 // Paired again: a name the person gave it stays.
                 known.relay = relay;
                 return Ok(());
+            }
+            if all.len() >= MAX_KNOWN {
+                return Err("Nova knows 32 computers. Remove one first.".into());
             }
             let name = named(&link.welcome.host);
             all.push(Known {
@@ -323,6 +357,7 @@ impl Computers {
                     name
                 },
                 added_ms: seq_shell::routines::now_ms(),
+                removed: lifetime(),
             });
             Ok(())
         })?;
@@ -338,12 +373,12 @@ impl Computers {
         let Ok(_place) = self.windows.try_acquire() else {
             return refuse(out, "Too many windows onto other computers are open.").await;
         };
-        let mut list = self.list.subscribe();
+        let Some(known) = self.known(&key) else {
+            return refuse(out, GONE).await;
+        };
+        let mut removed = known.removed.subscribe();
         let mut tries = 0;
         loop {
-            let Some(known) = self.known(&key) else {
-                return refuse(out, GONE).await;
-            };
             let to = match known.address() {
                 Ok(to) => to,
                 Err(why) => return refuse(out, &why).await,
@@ -351,7 +386,7 @@ impl Computers {
             let tried = tokio::select! {
                 tried = self.reach(to, None) => tried,
                 () = closed(&mut asks) => return,
-                () = self.forgotten(&mut list, &key) => continue,
+                _ = removed.wait_for(|gone| *gone) => break,
             };
             let why = match tried {
                 Ok(link) => {
@@ -362,7 +397,7 @@ impl Computers {
                     let over = if say(&mut out, hello).await {
                         tokio::select! {
                             over = pass(link, &mut out, &mut asks) => over,
-                            () = self.forgotten(&mut list, &key) => Over::Forgotten,
+                            _ = removed.wait_for(|gone| *gone) => Over::Forgotten,
                         }
                     } else {
                         Over::Window
@@ -370,7 +405,7 @@ impl Computers {
                     conn.close(0u32.into(), b"done");
                     match over {
                         Over::Window => return,
-                        Over::Forgotten => continue,
+                        Over::Forgotten => break,
                         Over::Link => "The connection dropped.".to_owned(),
                     }
                 }
@@ -386,17 +421,10 @@ impl Computers {
             tokio::select! {
                 () = sleep(Duration::from_millis(wait)) => {}
                 () = closed(&mut asks) => return,
-                () = self.forgotten(&mut list, &key) => {}
+                _ = removed.wait_for(|gone| *gone) => break,
             }
         }
-    }
-
-    async fn forgotten(&self, list: &mut watch::Receiver<()>, key: &str) {
-        while self.known(key).is_some() {
-            if list.changed().await.is_err() {
-                return std::future::pending().await;
-            }
-        }
+        refuse(out, GONE).await;
     }
 }
 

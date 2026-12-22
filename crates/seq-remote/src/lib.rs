@@ -98,6 +98,8 @@ fn mismatch(hello: &Hello, welcome: &Welcome) -> Option<&'static str> {
         Some("That computer runs a newer Nova than this one can talk to. Update Nova here.")
     } else if welcome.v < VERSION || (hello.role == Role::Computer && welcome.role == Role::Phone) {
         Some("That computer runs an older Nova than this one can talk to. Update Nova there.")
+    } else if hello.role != welcome.role {
+        Some("That link is for a different kind of device.")
     } else {
         None
     }
@@ -128,6 +130,8 @@ mod tests {
         assert!(says(Role::Computer, host(VERSION, Role::Phone)).contains("Update Nova there"));
         assert_eq!(says(Role::Computer, host(VERSION, Role::Computer)), "");
         assert_eq!(says(Role::Phone, host(VERSION, Role::Phone)), "");
+        // A phone must also reject a welcome for a different role.
+        assert!(!says(Role::Phone, host(VERSION, Role::Computer)).is_empty());
     }
 
     #[test]

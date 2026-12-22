@@ -3448,7 +3448,9 @@ The link (`nova-remote/1`): QUIC with TLS 1.3 between the two keys, over n0's pu
 first frame is `Hello { v, name, role, pair? }`, the answer `Welcome { v, host, version, role, refused? }`. Each side checks
 the other's `v` and says which one to update. A frame is a big-endian u32 length, its top bit set when the body is
 deflated, then the body: at most 1 MiB from a phone, and 16 MiB from a computer or from the host.
-A code works once and for ten minutes, and five wrong secrets close it. Afterwards the device's own key lets it in. The role is set by the window that made the code and saved with the device
+A code works once and for ten minutes, and five wrong secrets close it. A known device that presents a code must also
+spend it. A reconnect uses the device's key alone. Removing a device cancels any outstanding code. Ticket relay hints
+must name a configured production relay. Both ends reject mismatched roles. The role is set by the window that made the code and saved with the device
 (one saved before there were roles is a phone). A hello's `role` grants nothing: one that differs is refused.
 
 A phone may make only the calls in `phone::CALLS`, each with only the arguments listed there: read threads, their
@@ -3462,7 +3464,7 @@ access off ends its connections and every call that has not started. It hears `t
 threads it named last in `watch_threads` (at most two). `detail` takes `limit` and `before` (a message id) to read a long
 thread in pages: at most 200 messages and 4 MiB, with `earlier: true` when there are more before the first. A reply over
 8 MiB is that call's error. Each phone has six calls of its own at once, and two more for stop and answer. While a phone is connected an agent's question waits for it. After the last one leaves, a question
-waits ten minutes for it to come back, then is denied.
+waits up to twelve hours for a paired device to come back, then is denied.
 
 ## Other computers (`crates/seq-bridge/src/computers.rs`, `phone.rs`)
 
@@ -3490,22 +3492,24 @@ commands, and only to a desktop window.
 and then every 20 seconds. A frame sent while the link is away is dropped, never kept: the window fails its waiting calls
 at `away`, and no call is sent twice. `refused` is final and closes the socket. At most 8 such sockets are open at once.
 
-**What a computer may do.** Every call a desktop window there may make, but for `phone::HERE_ONLY`, which answers "Do
-this on the computer.":
+**What a computer may do.** Before dispatch the host checks the paired role and the exact method name. Unknown
+methods are refused. The three lists in `phone.rs` record the decision for each engine method.
 
-| Not over the link | Why |
+| List | Access |
 |---|---|
-| `host.*` | names or ends the host for every window of it |
-| `phone.*`, `computers.*` | who may reach a computer, and whom it reaches, is decided at it |
-| `preview.state`, `preview.share`, `preview.inspect`, `preview.answer` | the page in a preview pane of a window there |
-| `update_download`, `update_unpack` | the app there replaces itself |
-| `accounts_login`, `accounts_connect`, `accounts_connect_own`, `accounts_sign_in_again`, `connector_sign_in`, `oauth_start`, `oauth_finish`, `browser_use` | open a browser on that screen and wait for it |
-| `devices_answer`, `devices_confirm`, `connect.admit`, `connect.invite_allow`, `account_admit` | ask whether a number matches one on another screen |
+| `CALLS` | Both roles. Phones may supply only the listed arguments and watch at most two positive thread ids. |
+| `COMPUTER_CALLS` | Computers also have these desktop calls, including files, settings, actions and terminals. |
+| `HERE_ONLY` | Local windows only. Includes host control, device pairing, sign-in, local previews, port forwarding and app installation. |
 
-It hears every event a window there hears, terminals included. Removing it (`phone.forget`) or turning access off ends its
-connections and every call that has not started, a queued terminal write too. A shell it opened stays open there. At most
-4 computers and 4 phones are connected at once, each with its own call limits. A connection that falls 128 events behind is
-dropped and comes back.
+A computer hears the desktop's events, including terminal output. Each remote shell belongs to the connection that
+opened it. Only local windows can resume a local shell. Disconnecting, removing the device (`phone.forget`) or turning
+access off ends its connections, shells, pending calls and queued terminal input. Neither remote role can create a
+`connect.port_forward` listener. Forgetting a computer here closes its windows, even if the same key is added again.
+If saving a removal or turning off access fails, the change still applies in memory and the caller receives an error.
+Retry before restarting. Work already dispatched to an agent can continue.
+
+At most 4 computers and 4 phones are connected at once, each with its own call limits. A connection that falls 128
+events behind is dropped and comes back.
 
 `picture_save { name?, at, data, done }` saves a picture pasted in a window onto another computer, in parts: `data` is
 base64, `at` the byte offset, `name` the one the first part returned. A part returns that name; the last one, with

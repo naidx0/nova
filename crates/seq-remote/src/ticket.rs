@@ -75,7 +75,20 @@ impl FromStr for Ticket {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')) =>
             {
-                Some(format!("https://{host}/").parse().map_err(|_| bad())?)
+                let relay = format!("https://{host}/").parse().map_err(|_| bad())?;
+                // A fully qualified DNS name may end with a dot.
+                let name = host.strip_suffix('.').unwrap_or(host);
+                if !iroh::defaults::prod::default_relay_map()
+                    .urls::<Vec<_>>()
+                    .iter()
+                    .any(|r| {
+                        r.host_str()
+                            .is_some_and(|h| h.trim_end_matches('.').eq_ignore_ascii_case(name))
+                    })
+                {
+                    return Err(bad());
+                }
+                Some(relay)
             }
             _ => return Err(bad()),
         };
@@ -121,6 +134,17 @@ mod tests {
             &good.replace("relay", "re@lay"),
         ] {
             assert!(bad.parse::<Ticket>().is_err(), "{bad}");
+        }
+    }
+
+    // A pasted ticket must not direct the client to a relay chosen by its author.
+    #[test]
+    fn remote_policy_ticket_only_names_a_configured_relay() {
+        let good = ticket().to_string();
+        assert!(good.parse::<Ticket>().is_ok());
+        for host in ["localhost", "127.0.0.1", "relay.invalid"] {
+            let changed = good.replace("use1-1.relay.n0.iroh.link", host);
+            assert!(changed.parse::<Ticket>().is_err());
         }
     }
 

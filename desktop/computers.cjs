@@ -5,7 +5,8 @@
 const DROPPED = "The connection dropped. Check the thread before you send it again.";
 // A picture goes in parts small enough that a slow link still carries what the person types in between.
 const PART = 512 * 1024;
-const LOOPBACK = /^(?:localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0)$/i;
+// URL normalizes short IPv4 and mapped IPv6 addresses before this check.
+const LOOPBACK = /^(?:(?:.*\.)?localhost\.?|127(?:\.\d+){3}|0\.0\.0\.0|\[::(?:1|ffff:7f[0-9a-f]{2}:[0-9a-f]+)?\])$/i;
 
 const off = (why) => (at) => {
   throw Error(why.replaceAll("{name}", at.name));

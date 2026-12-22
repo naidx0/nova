@@ -3,7 +3,7 @@
 //! the calls in [`CALLS`] and hears only the events in [`hears`].
 //!
 //! A device paired with a computer link is the person's own second computer ([`Role::Computer`], its end is
-//! computers.rs). It is a window like the desktop's: every call but [`HERE_ONLY`], and every event. The role is fixed
+//! computers.rs). It is a window like the desktop's: the calls in [`CALLS`] and [`COMPUTER_CALLS`]. The role is fixed
 //! when this computer makes the code and is kept with the device. Nothing the device says changes it.
 //!
 //! Off until the person turns it on. Then one endpoint listens under a key of its own, kept in the OS credential store.
@@ -57,42 +57,108 @@ const PAGE_BYTES: usize = 4 * 1024 * 1024;
 const PAGE_ROWS: i64 = 200;
 pub const ELSEWHERE: &str = "Do this on the computer.";
 
-/// What a second computer may not ask for, whole or by its first part. Everything else a desktop window may ask for,
-/// it may too.
-pub const HERE_ONLY: &[&str] = &[
-    // Ends the host for everyone who uses it.
-    "host.",
-    // Who may reach this computer, and which computers it reaches, is decided at it.
-    "phone.",
-    "computers.",
-    // The page in this computer's own preview, which its desktop window reports and an agent looks at.
-    "preview.state",
-    "preview.share",
-    "preview.inspect",
-    "preview.answer",
-    // The app that swaps itself for the downloaded one is this computer's own.
-    "update_download",
-    "update_unpack",
-    // Sign-ins that open a browser on this computer's screen and wait for it to come back here.
-    "accounts_login",
-    "accounts_connect",
-    "accounts_connect_own",
-    "accounts_sign_in_again",
-    "connector_sign_in",
-    "oauth_start",
-    "oauth_finish",
-    "browser_use",
-    // "Does this number match the one on the other screen?", asked of the person in front of this one.
-    "devices_answer",
-    "devices_confirm",
-    "connect.admit",
-    "connect.invite_allow",
-    "account_admit",
+/// A computer can use the phone operations with desktop arguments, plus these exact methods.
+#[rustfmt::skip]
+const COMPUTER_CALLS: &[&str] = &[
+    "access", "account", "account_status", "account_url", "accounts_pin", "accounts_pinned",
+    "accounts_read_plans", "accounts_refresh", "accounts_rename", "accounts_set_default",
+    "accounts_unfinished", "actions.list", "actions.output", "actions.run", "actions.stop", "activity",
+    "agent_add_local", "agent_add_registry", "agent_commands", "agent_custom_command", "agent_failover_get",
+    "agent_failover_set", "agent_registry", "agent_settings_get", "agent_settings_set", "always_allow",
+    "archived_threads", "artifacts", "ask_trend", "asks", "audit", "audit_log", "auto_route",
+    "automation_repos", "automation_run_now", "automation_scheduler_status", "board_ask", "branch",
+    "branches", "browser_choice_get", "browser_choice_set", "browser_status", "browser_stop", "channel",
+    "chat_add_member", "chat_add_teammate", "chat_create", "chat_invite_answer", "chat_invite_cancel",
+    "chat_invite_person", "chat_invite_resend", "chat_invites", "chat_members", "chat_rename",
+    "chat_set_role", "chat_set_topic", "cli_auto_update", "cli_update", "cli_updates", "cli_versions",
+    "clone_repo", "code_review", "code_review.cancel", "code_review.dismiss", "code_review.fix",
+    "code_review.start", "compact_chat", "connect", "connect.auth", "connect.handoff", "connect.machines",
+    "connect.ping", "connect.status", "connector_launch", "connector_set_scope", "connector_test",
+    "connector_try", "connectors_import", "connectors_import_scan", "connectors_import_show",
+    "connectors_strict_set", "control_delete", "control_list", "control_put", "control_run_mate",
+    "control_toggle", "custom_presets", "custom_providers", "decline_pending", "default", "default_project",
+    "device_question_answer", "device_questions", "device_route", "device_run_turn",
+    "devices_account_start_seen", "devices_from_host", "devices_host", "devices_joined",
+    "devices_joined_seen", "devices_list", "devices_rename", "devices_set_folder", "devices_ssh_hosts", "dm",
+    "doc_comment", "doc_comment_resolve", "doc_comments", "doc_create", "doc_edit", "draft_get",
+    "drafts_list", "failover_default_get", "failover_default_set", "file_image", "file_locate",
+    "file_preview", "files", "first_run", "first_run_set_done", "gate_hook_helper", "gate_hook_install",
+    "gate_hook_remove", "gate_hook_status", "gate_run_now", "gates_list", "github_import_note",
+    "github_signed_in", "gmail_import_count", "gmail_import_labels", "gmail_import_run",
+    "gmail_import_source", "group_add_teammate", "handoff_messages", "handoff_preview", "handoff_send",
+    "history.batches", "history.import", "history.list", "history.undo", "history_sources",
+    "idle_compact_status", "install", "job_events", "job_review", "keep_awake", "keep_awake_set", "leave_go",
+    "leave_this", "limits_probe_wait", "machine_capabilities", "machine_models", "machines", "mcp",
+    "mcp_inspect_tools", "mcp_test_tool", "members_accept", "members_accept_relay", "members_invite",
+    "members_list", "members_remove", "memory", "memory_forget", "memory_pin", "memory_recalled",
+    "memory_recheck", "memory_restore", "memory_scan_secrets", "message", "mode", "models_refresh",
+    "name_thread", "new_local_project", "output_file", "output_handler_roots", "owner_dev_actions",
+    "owner_folder", "owner_models", "parallax_investigate", "parallax_investigate_git", "parallax_replay",
+    "pasted_picture", "peer_wake_redial", "picture_save", "pilot", "pilot.export", "pilot.missing",
+    "pilot_body_describe", "pilot_defaults_get", "pilot_defaults_set", "pilot_grant_connector",
+    "pilot_pause", "pilot_set", "plugin_catalog", "plugins", "post", "pr_check_log", "pr_merge",
+    "preview.detect", "preview.run", "preview.stop", "processes", "project", "project_checkouts",
+    "project_clone", "project_create", "project_failover_get", "project_failover_order_get",
+    "project_failover_order_set", "project_failover_set", "project_remove", "project_set_look",
+    "project_set_style", "proof_for_doc", "proof_output", "provider_install_cancel",
+    "provider_install_remove", "provider_install_start", "provider_launch_args", "provider_launch_args_set",
+    "provider_program", "provider_program_set", "provider_status", "provider_status_check_one",
+    "provider_test_run_kind", "prs", "queue_add", "queue_edit", "queue_list", "queue_remove", "queue_send",
+    "queue_send_queued", "queue_send_unattended", "read", "recall_memory", "relay_add_contact", "relay_card",
+    "relay_poll", "relay_set_url", "remote_jobs", "remote_reads_held", "remove", "repo_branches",
+    "restore_thread", "review", "room.invite.create", "room.invite.preview", "room.invite.redeem",
+    "room.invite.revoke", "room.join.answer", "room.state", "routine", "routine.toggle",
+    "routine_approval_answer", "routine_approval_page", "routine_approvals", "routine_run_now",
+    "routine_trigger", "routines", "routines_seen", "routines_set_brake", "routines_set_hold",
+    "routines_state", "rules_files", "rules_save", "run_receipt", "runs", "sandbox_restart", "sandbox_setup",
+    "save_thread_stage", "search", "send_held", "session.answer", "session.cancel", "session.changes",
+    "session.files.list", "session.files.read", "session.member.remove", "session.member.set_access",
+    "session.presence", "session.preview.close", "session.preview.open", "session.preview.read",
+    "session.send", "session.share", "session.snapshot", "session.stop", "session.terminal.close",
+    "session.terminal.open", "session.terminal.read", "session.unshare", "session.workspace.set",
+    "session_prompt", "session_start", "set_thread_namer", "settings", "settings.save", "sheet_create",
+    "sheet_delete", "sheet_insert", "sheet_read", "sheet_set", "sidebar_layout_get", "skill_create",
+    "skill_remove", "skill_save", "skill_set_enabled", "skill_text", "skills", "skills_import",
+    "skills_import_scan", "skills_list", "slash_commands", "slash_parse", "slides_comment", "slides_create",
+    "slides_read", "start_at_login", "start_at_login_set", "stop_agent", "subscription_connect",
+    "subscription_connectors", "subscription_import_status", "switch", "team_invite", "team_pack_install",
+    "team_packs", "team_remove", "team_set_role", "team_start", "teammate_ask", "teammate_memory_clear",
+    "teammate_memory_list", "teammate_memory_remove", "teammate_remove", "teammates_agents_list",
+    "terminal.close", "terminal.open", "terminal.resize", "terminal.write", "thread", "thread_auto_resume",
+    "thread_computers", "thread_delete", "thread_file", "thread_fork", "thread_handoff", "thread_hotswap",
+    "thread_limit_switch", "thread_limit_targets", "thread_mark_seen", "thread_namer", "thread_namers",
+    "thread_pr_panel", "thread_pr_watch", "thread_pr_watch_state", "thread_rename", "thread_sessions",
+    "thread_set_archived", "thread_set_color", "thread_set_pinned", "thread_set_topic",
+    "thread_set_worktree_base", "thread_settle", "thread_settle_summary", "thread_stage",
+    "thread_switch_now", "ticket_follow_up", "tickets_file", "tickets_propose", "tool_switches_get",
+    "tool_switches_set", "tools", "tools_agents", "tools_remove", "tools_through", "tools_through_pick",
+    "tools_through_remove", "uninstall", "uninstall_plugin", "update_check", "usage_by_person",
+    "v2_memory_snapshot", "v2_mesh_threads", "v2_set_model_effort", "v2_set_model_speed", "witness_choose",
+    "witness_distinguish", "witness_verify", "workspace", "workspace_link_project", "workspace_link_repo",
+    "workspace_policy_get", "workspace_policy_set", "worktree_diff", "worktree_discard", "worktree_list",
+    "worktree_merge", "ws_people",
 ];
 
-fn computer_may(method: &str) -> bool {
-    !(HERE_ONLY.iter()).any(|no| *no == method || (no.ends_with('.') && method.starts_with(no)))
-}
+/// Explicit decisions for the coverage test. Never consulted to grant access.
+#[cfg(test)]
+#[rustfmt::skip]
+pub const HERE_ONLY: &[&str] = &[
+    "account_admit", "account_revoke", "account_set_url", "account_signin_finish", "account_signin_start",
+    "account_signout", "accounts_add", "accounts_adopt_login", "accounts_confirm_login", "accounts_connect",
+    "accounts_connect_own", "accounts_login", "accounts_recover", "accounts_remove",
+    "accounts_sign_in_again", "accounts_submit_code", "browser_use", "computer_frame", "computer_pause",
+    "computer_state", "computers.add", "computers.forget", "computers.list", "computers.rename",
+    "connect.admit", "connect.allow", "connect.invite_allow", "connect.invite_cancel", "connect.invite_join",
+    "connect.invite_start", "connect.port_forward", "connect.revoke", "connect.signin_cancel",
+    "connect.signin_poll", "connect.signin_start", "connect.update", "connector_sign_in",
+    "connector_sign_in_cancel", "devices_account_start", "devices_answer", "devices_confirm", "devices_link",
+    "devices_link_again", "devices_link_over_ssh", "devices_pair", "devices_rejoin", "devices_remove",
+    "devices_set_host", "env_call", "github_sign_in_cancel", "github_sign_in_start", "github_sign_in_wait",
+    "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
+    "phone.code_close", "phone.forget", "phone.set", "phone.status", "preview.answer", "preview.inspect",
+    "preview.share", "preview.state", "provider_code_cancel", "provider_code_login", "provider_code_submit",
+    "provider_env", "provider_env_secure", "provider_env_set", "update_download", "update_unpack",
+];
 
 /// What a phone may ask for, each with the arguments it may give: read threads and usage, drive a thread, answer a
 /// question. Never settings, accounts, credentials, connectors, pairing, terminals or this computer's other files. An
@@ -134,9 +200,7 @@ pub fn may(method: &str, p: &Value) -> bool {
     };
     let known = match p {
         Value::Null => true,
-        Value::Object(o) => o
-            .iter()
-            .all(|(k, v)| v.is_null() || args.contains(&k.as_str())),
+        Value::Object(o) => o.keys().all(|k| args.contains(&k.as_str())),
         _ => false,
     };
     let id = |v: &Value| {
@@ -145,6 +209,10 @@ pub fn may(method: &str, p: &Value) -> bool {
             .is_some_and(|n: i64| n > 0)
     };
     known
+        && (method != "watch_threads"
+            || p["threads"]
+                .as_array()
+                .is_some_and(|threads| threads.len() <= 2 && threads.iter().all(id)))
         && (!args.contains(&"thread") || id(&p["thread"]))
         && (method != "send"
             || if p["thread_id"].is_null() {
@@ -164,6 +232,7 @@ pub fn may(method: &str, p: &Value) -> bool {
 #[derive(Clone, Default)]
 pub struct Session {
     ended: Arc<AtomicBool>,
+    pub terminals: Arc<std::sync::OnceLock<crate::terminal::Wake>>,
     role: Role,
 }
 
@@ -180,7 +249,11 @@ impl Session {
     }
 
     fn end(&self) {
-        self.ended.store(true, Ordering::Release);
+        if !self.ended.swap(true, Ordering::AcqRel) {
+            if let Some(worker) = self.terminals.get() {
+                worker.wake();
+            }
+        }
     }
 
     pub fn is_phone(&self) -> bool {
@@ -188,10 +261,14 @@ impl Session {
     }
 
     pub fn may(&self, method: &str, p: &Value) -> bool {
-        match self.role {
-            Role::Phone => may(method, p),
-            Role::Computer => computer_may(method),
-        }
+        !self.ended()
+            && match self.role {
+                Role::Phone => may(method, p),
+                Role::Computer => {
+                    CALLS.iter().any(|(m, _)| *m == method)
+                        || COMPUTER_CALLS.binary_search(&method).is_ok()
+                }
+            }
     }
 
     /// The largest frame it is sent, and the most bytes that may wait for it.
@@ -224,12 +301,11 @@ impl Session {
         mut p: Value,
         call: impl FnOnce(Value) -> R<Value>,
     ) -> R<Value> {
+        if self.ended() {
+            return Err(ELSEWHERE.into());
+        }
         if self.role == Role::Computer {
-            return if self.ended() {
-                Err(ELSEWHERE.into())
-            } else {
-                call(p)
-            };
+            return call(p);
         }
         if method == "send" && p["thread_id"].is_null() {
             let path = p["project"].as_str().unwrap_or_default();
@@ -456,6 +532,42 @@ fn now_ms() -> i64 {
 
 /// An endpoint of the app's: its key from the OS credential store, made on first use.
 pub fn app_bind(label: &'static str, build: fn(SecretKey) -> endpoint::Builder) -> Bind {
+    // The isolated desktop walk has no relay or vault. Only loopback ports cross processes.
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("NOVA_CAPTURE_PORTS") {
+        let mut bytes = [0; 32];
+        let key = getrandom::fill(&mut bytes)
+            .map(|_| SecretKey::from_bytes(&bytes))
+            .map_err(e);
+        return Box::new(move || {
+            let (key, dir) = (key.clone(), PathBuf::from(&dir));
+            Box::pin(async move {
+                let serve = label == LABEL;
+                let builder = Endpoint::builder(endpoint::presets::Minimal)
+                    .secret_key(key?)
+                    .relay_mode(seq_remote::iroh::RelayMode::Disabled)
+                    .clear_ip_transports()
+                    .bind_addr("127.0.0.1:0")
+                    .map_err(e)?;
+                let builder = if serve {
+                    builder.alpns(vec![seq_remote::ALPN.to_vec()])
+                } else {
+                    builder
+                };
+                let ep = builder.bind().await.map_err(e)?;
+                if serve {
+                    let port = ep
+                        .bound_sockets()
+                        .first()
+                        .ok_or("Missing capture port")?
+                        .port();
+                    std::fs::write(dir.join(hex(ep.id().as_bytes())), port.to_string())
+                        .map_err(e)?;
+                }
+                Ok(ep)
+            })
+        });
+    }
     Box::new(move || {
         Box::pin(async move {
             let key = tokio::task::spawn_blocking(move || -> R<[u8; 32]> {
@@ -524,7 +636,7 @@ impl Phones {
         f(&mut self.state.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    /// Change what is saved: on disk first, so a device is never forgotten only in memory.
+    /// Persist new grants before allowing access.
     fn save(&self, s: &mut State, f: impl FnOnce(&mut Saved)) -> R<()> {
         let mut next = s.saved.clone();
         f(&mut next);
@@ -616,11 +728,11 @@ impl Phones {
             })
         } else {
             self.with(|s| {
-                self.save(s, |d| d.on = false)?;
+                s.saved.on = false;
                 s.close_code();
                 s.last_error = None;
                 s.cut(None);
-                Ok(())
+                self.persist_revocation(s)
             })
         };
         if !self.with(|s| s.saved.on) {
@@ -698,21 +810,29 @@ impl Phones {
     }
 
     fn forget(&self, key: &str) -> R<()> {
-        self.with(|s| {
-            self.save(s, |d| d.devices.retain(|d| d.key != key))?;
+        let saved = self.with(|s| {
+            s.close_code();
             s.cut(Some(key));
-            Ok::<_, String>(())
-        })?;
+            s.saved.devices.retain(|d| d.key != key);
+            self.persist_revocation(s)
+        });
         (self.emit)();
-        Ok(())
+        saved
+    }
+
+    // A write error must never restore access in the running host.
+    fn persist_revocation(&self, s: &mut State) -> R<()> {
+        keep(&self.file, &s.saved).map_err(|why| format!(
+            "Access ended but the change could not be saved. Try again before restarting Nova. {why}"
+        ))
     }
 
     /// Let this connection in if its key was paired before or it holds the open code. One step under one lock: a phone
     /// removed, or access turned off, while it says hello is not among the live ones afterwards.
     fn admit(self: &Arc<Self>, key: &str, hello: &Hello, conn: &Connection) -> R<Live> {
-        let now = now_ms();
         let say = Words::to(hello);
         self.with(|s| {
+            let now = now_ms();
             if !s.saved.on {
                 return Err(say.off.into());
             }
@@ -747,6 +867,16 @@ impl Phones {
                 session.end();
                 old.close(0u32.into(), b"replaced");
             }
+            if known.is_none() && s.saved.devices.len() >= MAX_DEVICES {
+                return Err("The computer has 16 paired devices. Remove one there first.".into());
+            }
+            // Even an already paired device must spend a link it presents.
+            if let Some(said) = &hello.pair {
+                if s.link.as_ref().is_some_and(|c| c.role != role) || !s.codes.redeem(said, now) {
+                    return Err(say.code.into());
+                }
+                s.link = None;
+            }
             if known.is_some() {
                 self.save(s, |saved| {
                     for d in saved.devices.iter_mut().filter(|d| d.key == key) {
@@ -754,15 +884,6 @@ impl Phones {
                     }
                 })?;
             } else {
-                let said = hello.pair.as_ref().ok_or(say.unknown)?;
-                if s.saved.devices.len() >= MAX_DEVICES {
-                    return Err(
-                        "The computer has 16 paired devices. Remove one there first.".into(),
-                    );
-                }
-                if !s.codes.redeem(said, now) {
-                    return Err(say.code.into());
-                }
                 let name: String = (hello.name.trim().chars())
                     .filter(|c| !c.is_control())
                     .take(40)
@@ -1244,18 +1365,229 @@ mod tests {
         assert!(ask(None)["error"].is_null(), "control");
     }
 
-    /// Each name a computer may not call is a name the bridge answers: a rename there would open it unseen.
+    // Ask as a computer for a new engine operation, a local listener or a second admission route.
     #[test]
-    fn what_a_computer_may_not_call_exists() {
-        let sources = [
+    fn remote_policy_denies_undecided_and_local_operations() {
+        let computer = Session::new(Role::Computer);
+        assert!(computer.may("files", &Value::Null));
+        for name in [
+            "future_operation",
+            "terminal.future",
+            "connect.port_forward",
+            "connect.allow",
+            "devices_pair",
+            "env_call",
+            "account_signin_start",
+            "provider_code_login",
+        ] {
+            assert!(!computer.may(name, &Value::Null), "{name}");
+        }
+        computer.end();
+        assert!(!computer.may("watch_threads", &json!({"threads":[]})));
+    }
+
+    #[test]
+    fn remote_policy_never_resumes_a_local_terminal() {
+        let (dir, api) = crate::engine::test_api();
+        let path = dir.path().to_str().unwrap();
+        api.store
+            .lock()
+            .unwrap()
+            .add_project("p", "Site", path)
+            .unwrap();
+        let (prints, _output) = mpsc::channel(64);
+        let terminals = crate::terminal::Terminals::start(api, prints).unwrap();
+        let open = |id, device| {
+            let (tx, mut answers) = mpsc::channel(8);
+            let p = json!({"id":id,"project":path,"cols":80,"rows":24,"resume":true});
+            terminals
+                .submit(1, "terminal.open".into(), p, tx, device)
+                .unwrap();
+            answers.blocking_recv().unwrap()["result"].clone()
+        };
+        // The local window closes. Only another local window may take over its shell.
+        assert!(open("local", None).is_null());
+        assert!(open("remote", Some(Session::new(Role::Computer))).is_null());
+        assert_eq!(open("again", None), "local");
+    }
+
+    // Send a malformed subscription. The host used to change its event filter before rejecting it.
+    #[test]
+    fn remote_policy_rejects_invalid_phone_arguments_before_dispatch() {
+        assert!(may("watch_threads", &json!({"threads":["1"]})));
+        assert!(!may("watch_threads", &json!({"threads":["1","2","3"]})));
+        assert!(!may("watch_threads", &json!({"threads":["1","-1"]})));
+        assert!(!may("home", &json!({"extra":null})));
+    }
+
+    // Re-pair a known key with a fresh link, then try the same link from a different key.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remote_policy_repair_spends_the_code() {
+        let b = bench().await;
+        let phone = local(2, false).await;
+        let _first = b.dial(&phone, Some(b.code())).await.unwrap();
+        let code = b.code();
+        let _again = b.dial(&phone, Some(code.clone())).await.unwrap();
+        let other = local(3, false).await;
+        assert!(b.dial(&other, Some(code)).await.is_err());
+        b.dial(&phone, None).await.unwrap();
+    }
+
+    // Copy an outstanding link, remove the device, then try to pair right back with it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remote_policy_removal_cancels_outstanding_links() {
+        let b = bench().await;
+        let phone = local(2, false).await;
+        let _link = b.dial(&phone, Some(b.code())).await.unwrap();
+        let copy = b.code();
+        b.phones.forget(&device_key(&phone)).unwrap();
+        assert!(b.dial(&phone, Some(copy)).await.is_err());
+        b.dial(&phone, Some(b.code())).await.unwrap();
+    }
+
+    // Block persistence, then remove a connected device. A save error must not keep it online.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remote_policy_failed_removal_still_cuts_access() {
+        let mut b = bench().await;
+        let phone = local(2, false).await;
+        let _link = b.dial(&phone, Some(b.code())).await.unwrap();
+        let window = b.joined.recv().await.unwrap();
+        let tmp = b.phones.file.with_extension("tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        assert!(b.phones.forget(&device_key(&phone)).is_err());
+        assert!(window.line.session.ended());
+        std::fs::remove_dir(tmp).unwrap();
+        assert!(b.dial(&phone, None).await.is_err());
+    }
+
+    // Open a shell, end the link and try to keep typing from another window.
+    #[test]
+    fn remote_policy_shell_dies_with_the_link() {
+        let (dir, api) = crate::engine::test_api();
+        let path = dir.path().to_str().unwrap();
+        api.store
+            .lock()
+            .unwrap()
+            .add_project("p", "Site", path)
+            .unwrap();
+        let (prints, _output) = mpsc::channel(64);
+        let terminals = crate::terminal::Terminals::start(api, prints).unwrap();
+        let device = Session::new(Role::Computer);
+        let (tx, mut answers) = mpsc::channel(8);
+        let ask = |id, method: &str, from| {
+            let p = json!({"id":id,"project":path,"cols":80,"rows":24,"data":"x"});
+            terminals
+                .submit(1, method.into(), p, tx.clone(), from)
+                .unwrap();
+        };
+        ask("local", "terminal.open", None);
+        assert_eq!(answers.blocking_recv().unwrap()["result"], Value::Null);
+        ask("far", "terminal.open", Some(device.clone()));
+        assert!(answers.blocking_recv().unwrap().get("result").is_some());
+        device.end();
+        ask("far", "terminal.resize", None);
+        assert_eq!(
+            answers.blocking_recv().unwrap()["error"]["message"],
+            "Terminal closed"
+        );
+        ask("local", "terminal.resize", None);
+        assert!(answers.blocking_recv().unwrap().get("result").is_some());
+    }
+
+    /// Read the arms of each method match, including alternatives and guarded arms.
+    fn dispatched(source: &str) -> std::collections::BTreeSet<&str> {
+        let mut names = std::collections::BTreeSet::new();
+        let mut indent = None;
+        for line in source.lines() {
+            let text = line.trim_start();
+            let depth = line.len() - text.len();
+            if text.starts_with("//") {
+                continue;
+            }
+            if let Some((_, tail)) = text.split_once("method == \"") {
+                names.insert(tail.split('"').next().unwrap());
+            }
+            if indent.is_none()
+                && (text.ends_with("match method {") || text.ends_with("match method.as_str() {"))
+            {
+                indent = Some(depth + 4);
+            } else if let Some(arm) = indent {
+                if depth < arm && !text.is_empty() {
+                    indent = None;
+                } else if depth == arm && (text.starts_with('"') || text.starts_with('|')) {
+                    for part in text
+                        .split("=>")
+                        .next()
+                        .unwrap()
+                        .split(" if ")
+                        .next()
+                        .unwrap()
+                        .split('|')
+                    {
+                        if let Some(name) = part.trim().strip_prefix('"') {
+                            names.insert(name.split('"').next().unwrap());
+                        }
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    fn engine_methods() -> std::collections::BTreeSet<&'static str> {
+        [
             include_str!("rpc.rs"),
             include_str!("engine.rs"),
+            include_str!("actions.rs"),
             include_str!("preview.rs"),
+            include_str!("terminal.rs"),
+            include_str!("connect.rs"),
+            include_str!("computers.rs"),
+            include_str!("host.rs"),
+            include_str!("main.rs"),
+            include_str!("phone.rs"),
         ]
-        .concat();
-        let answered = |name: &str| sources.contains(&format!("\"{name}\""));
+        .into_iter()
+        .flat_map(dispatched)
+        .collect()
+    }
+
+    #[test]
+    fn remote_policy_decides_every_engine_method() {
+        use std::collections::BTreeSet;
+        let methods = engine_methods();
+        assert!(COMPUTER_CALLS.is_sorted());
+        let phone = CALLS.iter().map(|(name, _)| *name);
+        let decisions: BTreeSet<_> = phone
+            .chain(COMPUTER_CALLS.iter().copied())
+            .chain(HERE_ONLY.iter().copied())
+            .collect();
+        assert_eq!(
+            decisions.len(),
+            CALLS.len() + COMPUTER_CALLS.len() + HERE_ONLY.len(),
+            "conflicting decisions"
+        );
+        let missing =
+            |names: BTreeSet<_>| names.difference(&decisions).copied().collect::<Vec<_>>();
+        let sample = dispatched(
+            r#"match method {
+    "home" | "future_operation" if ready => {}
+    _ => {}
+}"#,
+        );
+        assert_eq!(missing(sample), ["future_operation"]);
+        assert!(methods.contains("home") && methods.contains("terminal.write"));
+        assert_eq!(missing(methods.clone()), Vec::<&str>::new());
+        assert_eq!(decisions, methods);
+    }
+
+    /// Local operations are all names the bridge answers.
+    #[test]
+    fn what_a_computer_may_not_call_exists() {
+        let methods = engine_methods();
+        let answered = |name: &str| methods.contains(name);
         assert!(!answered("accounts_connect_somehow"), "control");
-        for name in HERE_ONLY.iter().filter(|n| !n.ends_with('.')) {
+        for name in HERE_ONLY {
             assert!(answered(name), "{name}");
         }
         let computer = Session::new(Role::Computer);
