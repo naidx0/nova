@@ -287,7 +287,7 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 
 ### Your phone, or any browser
 
-1. Open **Settings > Phone and computers** and select **Connect a phone**.
+1. Open **Settings > Phone and computers** and select **Add a device**.
 2. Point the phone's camera at the code. Check the six digits on both screens and press **Allow** on the computer.
 
 Read threads as they run, answer an agent's question, reply, stop a turn, start a thread and see your usage. There is no
@@ -303,7 +303,7 @@ computer.
 
 ### Your other computer, in its own window
 
-1. On the computer to open, go to **Settings > Phone and computers** and select **Let a computer connect**. Copy the link.
+1. On the computer to open, go to **Settings > Phone and computers** and select **Add a device**. Copy the link.
 2. On the one in front of you, paste it on the same page and select **Connect to a computer**.
 3. Compare the digits on both computers. If they match, select **Digits match** here and **Allow** there.
 4. Select **Open** beside its name, or press Ctrl+K (Cmd+K on a Mac) and type "Open" and the name.
@@ -312,8 +312,16 @@ A window titled with that computer's name opens. It is Nova as it runs there, wi
 terminals live. Paste the link once: afterwards only the name is needed. There is no account.
 
 Both computers gain full control of Nova, including files and terminals. Use this only
-between computers of your own. The link works once and expires after 10 minutes. To end access, go to
-**Settings > Phone and computers** on the computer you opened and remove the device. This also cancels any unused link.
+between computers of your own.
+
+Your computers share one list of devices. A computer you allow on one of them is linked with the others too, in both
+directions, and a phone you allow on one can use them all. The card names them before you press **Allow**. If you cancel
+while you compare digits, neither computer keeps the other, and access from other devices stays on or off as it was.
+
+The link works once and expires after 10 minutes. To end access, go to **Settings > Phone and computers** on any of your
+computers and select **Remove**. The device is removed on all of them, together with the devices it brought in, and any
+unused link is cancelled. A computer that is asleep is told when it is back, and the page names it until then. A removed
+device does not come back by itself: to use it again, link it with each of your computers.
 Removal closes the connection, shells, project actions and preview. It cannot undo other work or changes that computer made. Keep Nova open until the removal is saved.
 
 Both computers have to be awake and online, and neither keeps the other's threads or files. When the connection drops, the

@@ -86,7 +86,7 @@ try {
       await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
       await wait(300);
       // Neither a displayed nor a pasted pairing code belongs in the evidence.
-      const mask = [page.locator('.phoneLink, input[name="value"]:not(:placeholder-shown)')];
+      const mask = [page.locator('.qrTile, input[name="value"]:not(:placeholder-shown)')];
       await page.screenshot({ mask, maskColor: "gray", path: join(shots, `${name}-${theme}.png`) });
     }
   };
@@ -99,17 +99,16 @@ try {
   await settings();
   await shoot(win, "1-settings");
   // This computer's own link, as the person on the other one would see it.
-  await win.getByRole("button", { name: "Let a computer connect" }).click();
-  await win.locator(".phoneLink").waitFor({ timeout: 15_000 });
+  await win.getByRole("button", { name: "Add a device" }).click();
+  await win.locator(".qrTile").waitFor({ timeout: 15_000 });
   await shoot(win, "2-link");
   const field = win.getByLabel("Link from your other computer");
-  await field.fill(await win.locator(".phoneLink").innerText());
+  await field.fill((await here.desk("phone.status")).code.link);
   await win.getByRole("button", { name: "Connect to a computer" }).click();
   await win.getByText("That link is for this computer").waitFor();
   await shoot(win, "3-own-link");
 
-  const { code } = await there.desk("phone.code", { role: "computer" });
-  assert.equal(code.role, "computer");
+  const { code } = await there.desk("phone.code");
   await field.fill(code.link);
   let from = Date.now();
   await win.getByRole("button", { name: "Connect to a computer" }).click();

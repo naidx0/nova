@@ -109,9 +109,9 @@ try {
       await win.screenshot({ path: join(shots, `${name}-${theme}.png`) });
     }
   };
-  await win.getByRole("button", { name: "Connect a phone" }).waitFor();
+  await win.getByRole("button", { name: "Add a device" }).waitFor();
   await shootWin("0-settings");
-  await win.getByRole("button", { name: "Connect a phone" }).click();
+  await win.getByRole("button", { name: "Add a device" }).click();
   await win.locator(".qrTile").waitFor({ timeout: 15_000 });
   await shootWin("0-settings-code");
   const url = (await desk("phone.status")).code.link;

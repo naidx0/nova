@@ -22,7 +22,6 @@ function description(devices: Devices, d: Devices[number], note: string) {
   const children = devices.filter(child => child.chain?.includes(d.key)).map(child => child.name);
   return [note, by && "Added by " + by, children.length ? "Also removes " + children.join(", ") : ""].filter(Boolean).join(". ");
 }
-type Role = PhoneStatus["devices"][number]["role"];
 const seen = (d: PhoneStatus["devices"][number]) =>
   d.unsaved ? "Removed, still saving. Keep Nova open." : (d.role === "computer" ? "Full control. " : "") + (d.online ? "Connected now" : !d.seen_ms ? "Offline" : "Last here " + new Date(d.seen_ms).toLocaleString());
 
@@ -37,21 +36,15 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
   error?: string;
   copied: boolean;
   answer?: (key: string, yes: boolean) => void;
-  connect: (role: Role) => void;
+  connect: () => void;
   copy: (link: string) => void;
   turn: (on: boolean) => void;
   forget: (key: string) => void;
 }) {
   const code = status?.code && status.code.until_ms > now ? status.code : null;
   const devices = status?.devices ?? [];
-  const phone = code?.role === "phone" ? code : null;
-  const computer = code?.role === "computer" ? code : null;
-  const acts = (link: string, until: number) => (
-    <div className="phoneActs">
-      <button type="button" className="sq row" onClick={() => copy(link)}>{copied ? "Copied" : "Copy link"}</button>
-      <span className="muted">{endsIn(until, now)}</span>
-    </div>
-  );
+  // Allow shares the list of computers too, so the card names them before the press.
+  const others = (key: string) => devices.filter(d => d.role === "computer" && d.key !== key && !d.unsaved).map(d => d.name).join(", ");
   return (
     <>
       {status?.pending?.map(p => <section className="group pb-4! mb-4!" key={p.key}>
@@ -60,50 +53,41 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
         <p>{p.role === "computer"
           ? "Both computers can open each other’s chats, files, terminals and settings. Only allow your own computer."
           : "It can read sessions, answer, reply, stop and start work. No files, terminals or settings."}</p>
+        {others(p.key) && <p>{p.role === "computer"
+          ? "Allow also links it with your other computers, in the same way: "
+          : "Allow also lets it do this on your other computers: "}<b>{others(p.key)}</b>.</p>}
         <div className="phoneActs">
           <button className="sq row solid" disabled={busy} onClick={() => answer?.(p.key,true)}>Allow</button>
           <button className="sq row" disabled={busy} onClick={() => answer?.(p.key,false)}>Not mine</button>
         </div>
       </section>)}
       <div className="phonePair">
-        {phone && <QrTile link={phone.link} />}
+        {code && <QrTile link={code.link} />}
         <div>
-          {phone ? <>
+          {code ? <>
             <ol>
-              <li>Point your phone's camera at the code.</li>
-              <li>Open the link. Check the digits here and press Allow.</li>
+              <li>Phone: point the camera at the code. Computer: open Nova there, then Settings, Phone and computers, and paste the link.</li>
+              <li>Check the digits here and press Allow.</li>
             </ol>
-            {acts(phone.link, phone.until_ms)}
+            <div className="phoneActs">
+              <button type="button" className="sq row" onClick={() => copy(code.link)}>{copied ? "Copied" : "Copy link"}</button>
+              <span className="muted">Works once. {endsIn(code.until_ms, now)}</span>
+            </div>
           </> : <>
-            <p>Read your threads, answer agents and start work from your phone or any browser. No account and nothing to install.</p>
-            <button type="button" className="sq solid" disabled={busy || !status} onClick={() => connect("phone")}>
-              {busy ? "Making a code…" : devices.some((d) => d.role === "phone") ? "Connect another" : "Connect a phone"}
+            <p>Open this Nova from your phone, any browser or another computer of your own. No account, and nothing to install on a phone.</p>
+            <button type="button" className="sq solid" disabled={busy || !status} onClick={connect}>
+              {busy ? "Making a link…" : "Add a device"}
             </button>
           </>}
         </div>
       </div>
-      <div className="phonePair">
-        <div>
-          <p>
-            Open this Nova from your other computer. Its link gives that computer full control of Nova here: your threads,
-            files, terminals and settings. Use it only for a computer of your own.
-          </p>
-          {computer ? <>
-            <code className="phoneLink">{computer.link}</code>
-            <p>On your other computer, paste it in Nova under Settings, Phone and computers. It works once.</p>
-            {acts(computer.link, computer.until_ms)}
-          </> : (
-            <button type="button" className="sq" disabled={busy || !status} onClick={() => connect("computer")}>Let a computer connect</button>
-          )}
-        </div>
-      </div>
-      {status?.untold?.map((name,i) => <p key={i}>{name} has not been told yet. If you lost the device, remove it there too.</p>)}
+      {status?.untold?.map((name,i) => <p key={i}>{name} has not been told yet. Nova keeps trying. If you lost the device, remove it there too.</p>)}
       {(error || status?.error) && <p role="alert">{error || status?.error}</p>}
       {(status?.on || !!devices.length) && <>
         <h3>Can open this computer</h3>
-        <p>Remove closes its connection, shells, running project actions and preview. It cannot undo other work or changes that computer made.</p>
+        <p>Remove closes its connection, shells, running project actions and preview. It cannot undo other work or changes that computer made. To add a removed device again, link it with each of your computers.</p>
         <section className="group">
-          <Row title="Phone and computer access" note={status!.on ? "Paired devices can connect while this computer is awake" : "Off: no device can connect"}>
+          <Row title="Phone and computer access" note={status!.on ? "Paired devices can connect while this computer is awake" : "Off: no device can connect, and this computer cannot open your others"}>
             <Toggle name="Phone and computer access" checked={status!.on} change={() => turn(!status!.on)} />
           </Row>
           {devices.filter(d => !separateComputers || d.role === "phone" || d.unsaved).map((d) => (
@@ -136,6 +120,7 @@ export function ComputersView({ known, busy, error, add, open, rename, forget, c
   forget: (key: string) => void;
 }) {
   const joining = known?.joining;
+  const mine = known?.computers.filter(c => c.key !== joining?.key).map(c => c.name).join(", ");
   const detail = (c: KnownComputers["computers"][number], version: string) => {
     const device = devices.find(d => d.key === c.key);
     return device ? description(devices, device, answers(c, version)) : answers(c, version);
@@ -170,7 +155,8 @@ export function ComputersView({ known, busy, error, add, open, rename, forget, c
       {joining ? <section className="group">
         <h3>Connecting to {joining.name}</h3>
         <p>Check that your other computer shows <b>{joining.digits.slice(0,3)} {joining.digits.slice(3)}</b>.</p>
-        <p>Both computers will have full control of Nova on each other.</p>
+        <p>Both computers will have full control of Nova on each other. It also links the other computers
+          on {joining.name}'s list{mine && <> with yours: <b>{mine}</b></>}.</p>
         {joining.confirmed ? <p>Press Allow on {joining.name}.</p> :
           <button className="sq row solid" disabled={busy} onClick={() => confirm?.(joining.key, joining.digits)}>Digits match</button>}
         <button className="sq row" onClick={cancel}>Cancel</button>
@@ -241,7 +227,7 @@ export default function PhoneSettings() {
   return <>
     <PhoneView separateComputers status={status} now={now} busy={busy} error={error} copied={copied}
       answer={(key, yes) => void ask(rpc("phone.answer", { key, yes }))}
-      connect={(role) => void ask(rpc("phone.code", { role }))}
+      connect={() => void ask(rpc("phone.code"))}
       copy={(link) => void navigator.clipboard.writeText(link).then(() => mark(true))}
       turn={(on) => void ask(rpc("phone.set", { on }))}
       forget={(key) => void ask(rpc("phone.forget", { key }))} />

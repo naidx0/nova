@@ -632,7 +632,7 @@ export type PhoneStatus = {
   error: string | null;
   pending?: { key: string; role: "phone" | "computer"; digits: string; name: string; until_ms: number }[];
   devices: { by?: string; chain?: string[]; unsaved?: boolean; key: string; name: string; role: "phone" | "computer"; added_ms: number; seen_ms: number; online: boolean }[];
-  code: { link: string; until_ms: number; role: "phone" | "computer" } | null;
+  code: { link: string; until_ms: number } | null;
 };
 /** The person's other computers, as this one can open them. `version` is this computer's own. */
 export type KnownComputers = {
@@ -1515,7 +1515,7 @@ export interface DesktopRpc {
   devices_pair: [NoArgs, PairCode];
   "phone.status": [NoArgs, PhoneStatus];
   "phone.set": [{ on: boolean }, PhoneStatus];
-  "phone.code": [{ role?: "phone" | "computer" }, PhoneStatus];
+  "phone.code": [NoArgs, PhoneStatus];
   "phone.code_close": [NoArgs, PhoneStatus];
   "phone.answer": [{ key: string; yes: boolean }, PhoneStatus];
   "phone.forget": [{ key: string }, PhoneStatus];
