@@ -404,6 +404,8 @@ struct State {
     listening: Option<Listening>,
     live: HashMap<String, Vec<(Connection, Session)>>,
     last_error: Option<String>,
+    dirty: bool,
+    removed: Vec<Device>,
 }
 
 /// The open code as the person sees it.
@@ -576,12 +578,15 @@ impl Phones {
         emit: Box<dyn Fn() + Send + Sync>,
     ) -> (Arc<Self>, mpsc::Receiver<Phone>) {
         // A file that does not parse pairs nobody and listens to nobody.
-        let saved = std::fs::read(&file)
+        let pending = file.with_extension("revoked.json");
+        let dirty = pending.try_exists().unwrap_or(true);
+        let saved = std::fs::read(if dirty { &pending } else { &file })
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let (joined, rx) = mpsc::channel(2 * MAX_LIVE);
         let state = State {
+            dirty,
             saved,
             ..State::default()
         };
@@ -602,6 +607,7 @@ impl Phones {
     /// Listen again after a restart when the person left it on.
     pub async fn resume(self: &Arc<Self>) {
         let _turn = self.switch.lock().await;
+        self.flush();
         if self.with(|s| s.saved.on) {
             let _ = self.listen().await;
         }
@@ -616,7 +622,15 @@ impl Phones {
         let mut next = s.saved.clone();
         f(&mut next);
         keep(&self.file, &next)?;
+        if s.dirty {
+            match std::fs::remove_file(self.file.with_extension("revoked.json")) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(e(err)),
+                _ => {}
+            }
+        }
         s.saved = next;
+        s.dirty = false;
+        s.removed.clear();
         Ok(())
     }
 
@@ -670,16 +684,16 @@ impl Phones {
     fn status(&self) -> Value {
         let now = now_ms();
         self.with(|s| {
-            let devices: Vec<_> = (s.saved.devices.iter())
+            let devices: Vec<_> = s.saved.devices.iter().chain(&s.removed)
                 .map(|d| {
                     json!({"key":d.key,"name":d.name,"role":d.role,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
-                        "online":s.live.contains_key(&d.key)})
+                        "unsaved":s.removed.iter().any(|r| r.key==d.key),"online":s.live.contains_key(&d.key)})
                 })
                 .collect();
             json!({
                 "on": s.saved.on,
                 "listening": s.listening.is_some(),
-                "error": s.last_error,
+                "error": if s.dirty {Some("Access ended. Nova is still saving the change. Keep Nova open.".to_string())} else {s.last_error.clone()},
                 "devices": devices,
                 "code": s.link.as_ref().filter(|_| s.codes.is_open(now)).map(|c| json!({
                     "link": c.link,
@@ -784,11 +798,13 @@ impl Phones {
         self.with(|s| s.saved.on && !s.saved.devices.is_empty())
     }
 
-    fn forget(&self, key: &str) -> R<()> {
+    fn forget(self: &Arc<Self>, key: &str) -> R<()> {
         let saved = self.with(|s| {
             s.close_code();
             s.cut(Some(key));
-            s.saved.devices.retain(|d| d.key != key);
+            if let Some(i) = s.saved.devices.iter().position(|d| d.key == key) {
+                s.removed.push(s.saved.devices.remove(i));
+            }
             self.persist_revocation(s)
         });
         (self.emit)();
@@ -796,10 +812,33 @@ impl Phones {
     }
 
     // A write error must never restore access in the running host.
-    fn persist_revocation(&self, s: &mut State) -> R<()> {
-        keep(&self.file, &s.saved).map_err(|why| format!(
-            "Access ended but the change could not be saved. Try again before restarting Nova. {why}"
-        ))
+    fn persist_revocation(self: &Arc<Self>, s: &mut State) -> R<()> {
+        if let Err(why) = self.save(s, |_| {}) {
+            // If only the main file is locked, boot from the revoked state until it can be replaced.
+            let _ = keep(&self.file.with_extension("revoked.json"), &s.saved);
+            if !s.dirty {
+                s.dirty = true;
+                let weak = Arc::downgrade(self);
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        let Some(this) = weak.upgrade() else { return };
+                        if this.flush() {
+                            (this.emit)();
+                            return;
+                        }
+                    }
+                });
+            }
+            return Err(format!(
+                "Access ended. Keep Nova open while it retries saving. {why}"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn flush(&self) -> bool {
+        self.with(|s| !s.dirty || self.save(s, |_| {}).is_ok())
     }
 
     /// Let this connection in if its key was paired before or it holds the open code. One step under one lock: a phone
@@ -1491,7 +1530,19 @@ pub mod tests {
         std::fs::create_dir(&tmp).unwrap();
         assert!(b.phones.forget(&device_key(&phone)).is_err());
         assert!(window.line.session.ended());
+        assert_eq!(b.phones.status()["devices"][0]["unsaved"], true);
+        let (restart, _rx) = phones(b.dir.path(), local(1, true).await);
+        assert_eq!(restart.status()["devices"], json!([]));
         std::fs::remove_dir(tmp).unwrap();
+        timeout(Duration::from_secs(5), async {
+            while !b.phones.status()["devices"].as_array().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let (again, _rx) = phones(b.dir.path(), local(1, true).await);
+        assert_eq!(again.status()["devices"], json!([]));
         assert!(b.dial(&phone, None).await.is_err());
     }
 

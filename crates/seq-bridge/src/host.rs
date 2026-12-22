@@ -156,6 +156,7 @@ pub async fn run(listener: TcpListener) -> R<()> {
         hello: &endpoint.hello,
     };
     host.serve(&listener, &bearer, &mut output, joined).await?;
+    phones.flush();
     drop(listener);
     drop(endpoint);
     drop(output);

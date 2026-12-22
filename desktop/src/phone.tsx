@@ -6,7 +6,7 @@ import { Row, Toggle } from "./pages";
 
 type Role = PhoneStatus["devices"][number]["role"];
 const seen = (d: PhoneStatus["devices"][number]) =>
-  (d.role === "computer" ? "Full control. " : "") + (d.online ? "Connected now" : "Last here " + new Date(d.seen_ms).toLocaleString());
+  d.unsaved ? "Removed, still saving. Keep Nova open." : (d.role === "computer" ? "Full control. " : "") + (d.online ? "Connected now" : "Last here " + new Date(d.seen_ms).toLocaleString());
 
 // Settings > Phone and computers: one code, used once. A phone's browser then opens this computer's threads, and
 // another of the person's computers opens all of Nova here, over a link encrypted between the two

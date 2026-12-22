@@ -3440,9 +3440,12 @@ computer comes in the same way with the role `computer` ("Other computers", belo
 
 ```text
 PhoneStatus { on, listening, error: string | null,
-  devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online }],
+  devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online, unsaved? }],
   code: { link: "<page>#<host key>.<secret>.<relay host>", role, until_ms } | null }
 ```
+
+A failed removal cuts access immediately. Until the retry saves it, the row stays visible with `unsaved: true`
+and Remove retries it. A failed Off also reports a pending save in `error`. Keep the host running until it succeeds.
 
 Event: `phone://changed` (null payload; read `phone.status` again). Only the background host answers these commands,
 and only to a desktop window. An engine that ends with its window refuses them.
