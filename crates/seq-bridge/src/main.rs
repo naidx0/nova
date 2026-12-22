@@ -219,13 +219,11 @@ async fn authenticate(tcp: tokio::net::TcpStream, bearer: &str) -> R<Socket> {
         .map_err(e)
 }
 
-async fn boot_app(opened: boot::Opened, persistent: bool) -> R<boot::Booted> {
+async fn boot_app(opened: boot::Opened) -> R<boot::Booted> {
     let app = tokio::task::spawn_blocking(move || {
         let real = opened.paths.guard_id.is_some();
         let account = real && seq_shell::account::signed_in(&opened.db);
         let b = boot::boot_with(opened, None, boot::app_peers(), account).map_err(e)?;
-        b.detached
-            .store(persistent, std::sync::atomic::Ordering::Release);
         boot::start_services(&b, real);
         Ok::<_, String>(b)
     })
@@ -337,7 +335,7 @@ async fn run() -> R<()> {
         .await
         .map_err(e)??;
     drop(listener);
-    let app = boot_app(opening.await.map_err(e)??, false).await?;
+    let app = boot_app(opening.await.map_err(e)??).await?;
     let (mut send, mut receive) = ws.split();
     // Drop the receiver first so a blocked PTY reader can always finish.
     let (tx, receiver) = tokio::sync::mpsc::channel::<Value>(128);

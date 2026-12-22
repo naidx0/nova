@@ -18,9 +18,8 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 
-/// With a paired phone a person can still come back to a question after the last window goes, so questions wait this
-/// long, a night's sleep. Then nobody is there and every one is denied, as at once when no phone is paired. Waiting
-/// allows nothing: the agent stays stopped at its question.
+/// With a paired phone the preview's dev server outlasts the last window this long, a night's sleep: the phone may come
+/// back to it. A question outlasts every window anyway. Waiting allows nothing: the agent stays stopped at it.
 const AWAY: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// One frame for every window. `thread` is set for a thread's streamed events.
@@ -75,17 +74,14 @@ impl Wire {
     }
 }
 
-fn deny_pending(app: &boot::Booted) {
+pub(super) async fn stop(app: &boot::Booted) {
+    // Nobody can answer an engine that is gone: what waits is denied, and so is what is still asked while it ends.
+    app.ending.store(true, Ordering::Release);
     for id in app.api.hub.pending_ids() {
         app.api
             .hub
             .respond(&id, sequence_core::approval::Decision::Deny);
     }
-}
-
-pub(super) async fn stop(app: &boot::Booted) {
-    app.detached.store(true, Ordering::Release);
-    deny_pending(app);
     if let Some(live) = app.api.live.get() {
         let runs = live
             .runs
@@ -114,7 +110,7 @@ pub async fn run(listener: TcpListener) -> R<()> {
     let _data = seq_shell::instance::claim(&paths.data.join("host"), None)
         .map_err(e)?
         .ok_or("Host already running")?;
-    let app = boot_app(boot::open_store(paths).map_err(e)?, true).await?;
+    let app = boot_app(boot::open_store(paths).map_err(e)?).await?;
     let _actions = actions::Teardown;
     let (tx, receiver) = mpsc::channel(128);
     let terminals = terminal::Terminals::start(app.api.clone(), tx)?;
@@ -201,18 +197,13 @@ pub async fn run(listener: TcpListener) -> R<()> {
 
 type Transient = Option<(preview::Teardown, seq_shell::github_app::Closes<'static>)>;
 
-/// The first window came: questions reach a person again.
-fn attach(app: &boot::Booted, transient: &mut Transient) {
-    // Cover questions already registered but still in transit to the offline drain.
-    deny_pending(app);
-    app.detached.store(false, Ordering::Release);
+/// The first window came.
+fn attach(_: &boot::Booted, transient: &mut Transient) {
     *transient = Some((preview::Teardown, seq_shell::github_app::here::closes()));
 }
 
-/// The last window went and no phone can come back: nobody is there to approve.
-fn detach(app: &boot::Booted, transient: &mut Transient) {
-    app.detached.store(true, Ordering::Release);
-    deny_pending(app);
+/// The last window went: what was only for its eyes ends. The questions wait for the next one.
+fn detach(_: &boot::Booted, transient: &mut Transient) {
     transient.take();
 }
 

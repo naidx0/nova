@@ -296,8 +296,8 @@ iPhone keeps that copy apart from the browser, so select **Copy link** in Settin
 
 Your computer runs everything, so it has to be awake and online. Closing Nova's window is fine. The connection is
 encrypted between the phone and the computer. A public relay passes the traffic and cannot read it, though it sees both
-IP addresses. With a phone connected, an agent's question waits for you up to 12 hours after you close every window;
-without one it is declined as soon as the last window closes. A code works once, for 10 minutes. Remove a device in **Settings > Phone** and it is cut off at once. To
+IP addresses. An agent's question waits for your answer, with or without a window open, until you quit Nova or stop the
+turn. A code works once, for 10 minutes. Remove a device in **Settings > Phone** and it is cut off at once. To
 add another computer on the phone, tap the computer's name at the top. Settings, accounts and terminals stay on the
 computer.
 

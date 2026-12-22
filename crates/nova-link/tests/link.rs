@@ -189,6 +189,54 @@ async fn a_question_waits_for_its_answer_and_a_no_carries_its_reason() {
     assert!(window.failures().is_empty(), "{:?}", window.failures());
 }
 
+/// Nothing runs while a question waits, however long nobody looks. Only an engine that ends takes the question with it.
+#[tokio::test]
+async fn a_question_waits_with_no_window_open_and_ends_only_with_its_engine() {
+    let world = World::new();
+    drop(world.ready().await);
+    let send = json!({
+        "project":world.path("Studio"),"provider":"claude","model":"default","effort":"",
+        "permission_mode":"default","text":"ASK Bash git push\nASK Bash git tag"});
+    let id = world.call("send", send).await;
+    let id = id.as_str().unwrap().to_owned();
+    // Each call here is a window that comes and goes.
+    let asked = || async { world.call("home", json!({})).await["pending"].clone() };
+    let since = std::time::Instant::now();
+    let first = loop {
+        let pending = asked().await;
+        if !pending[0].is_null() {
+            break pending;
+        }
+        assert!(since.elapsed().as_secs() < 20, "no question waits");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(asked().await, first, "the same question");
+
+    let mut window = Window::open(&world.options);
+    window.watch(&id);
+    window.until("the question", |w| !w.asks.is_empty()).await;
+    assert!(window.asks[0].text.contains("git push"));
+    window
+        .until("the row to ask", |w| w.sessions[&id].status == Status::Asks)
+        .await;
+    window.act(Act::Answer {
+        ask: window.asks[0].id.clone(),
+        session: id.clone(),
+        text: "Allow".into(),
+    });
+    let second = |w: &Window| w.asks.iter().any(|a| a.text.contains("git tag"));
+    window.until("the second question", second).await;
+    assert!(window.says(&id).contains("ask 0 Bash: allow"));
+
+    world.call("host.stop", json!({})).await;
+    window.until("the loss", |w| w.why_lost().is_some()).await;
+    window.until("the next engine", Window::is_ready).await;
+    window.ended(&id, 1).await;
+    assert!(window.asks.is_empty(), "{:?}", window.asks);
+    assert!(!window.says(&id).contains("ask 1 Bash: allow"));
+}
+
 #[tokio::test]
 async fn stop_ends_the_turn_and_says_so() {
     let world = World::new();

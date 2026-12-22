@@ -3458,8 +3458,8 @@ access off ends its connections and every call that has not started. It hears `t
 `usage://` and `providers://` events and `peers://device_question`, and the streamed `thread://event` only for the
 threads it named last in `watch_threads` (at most two). `detail` takes `limit` and `before` (a message id) to read a long
 thread in pages: at most 200 messages and 4 MiB, with `earlier: true` when there are more before the first. A reply over
-8 MiB is that call's error. Each phone has six calls of its own at once, and two more for stop and answer. While a phone is connected an agent's question waits for it. After the last one leaves, a question
-waits ten minutes for it to come back, then is denied.
+8 MiB is that call's error. Each phone has six calls of its own at once, and two more for stop and answer. An agent's
+question waits for a phone as it does for a window.
 
 ## Connectors: the person's own MCP servers for every agent
 
@@ -6542,8 +6542,11 @@ process in Electron. `host.hello` returns `{host_generation,pid}`, checked again
 `host.stop` returns true on acceptance and ends the host, stopping runs, warm sessions, project actions
 and PTYs. Explicit Quit or `--stop-host` requests this. Closing the last window only detaches. There is
 no idle shutdown in this mode. Runs, warm sessions (within their usual limits), PTYs and project actions
-continue. The last disconnect ends the preview server and GitHub sign-in and denies pending asks.
-New approval requests while detached are denied. Existing permission policies still govern which calls ask.
+continue. The last disconnect ends the preview server and GitHub sign-in. A question waits, asked before it or
+after, until someone answers it or its turn is stopped, and `home.pending` lists it to the next window. Nothing the
+question is about runs meanwhile, and a turn at its question is never ended as silent. A question is denied only where
+nobody can answer: when the host ends, in a run that has nobody (unattended, declining or not registered), and when a
+held run's own time is up. Existing permission policies still govern which calls ask.
 
 Each authenticated window has its own watches, Connect state and reply queue. Up to eight sockets follow
 a bounded stream of live events. A lagging client disconnects and must reload snapshots with `home`,

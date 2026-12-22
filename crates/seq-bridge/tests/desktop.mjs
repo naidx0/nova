@@ -209,7 +209,7 @@ test("persistent host recovers a crashed writer and rotates its generation", { t
   assert.equal((await next.done)[0], 0);
 });
 
-test("persistent host denies both outstanding and new questions after detach", { timeout: 40000 }, async t => {
+test("a persistent host keeps a question across a detach and denies it only when it ends", { timeout: 40000 }, async t => {
   const h = await persistent(t);
   const a = await h.attach();
   await a.call("project", { path: h.project, name: "Studio" });
@@ -217,26 +217,33 @@ test("persistent host denies both outstanding and new questions after detach", {
   const model = (await a.call("models")).providers.find(p => p.id === "claude").models[0];
   const thread = await a.call("send", {
     project: h.project, provider: "claude", model: model.id, effort: model.recommended || model.efforts[0] || "",
-    text: "ASK Bash git push\nASK Bash git push", permission_mode: "default",
+    text: "ASK Bash git push\nASK Bash git tag", permission_mode: "default",
   });
-  const pending = async () => (await a.call("home")).pending;
-  for (let i = 0; i < 150 && !(await pending()).length; i++) await delay(50);
-  const [card] = await pending();
-  assert.ok(card, "the first ask waits while attached");
+  const asked = async (window, label) => {
+    for (let i = 0; i < 150; i++) {
+      const card = (await window.call("home")).pending.find(p => JSON.stringify(p.item).includes(label));
+      if (card) return card.item.id;
+      await delay(50);
+    }
+    assert.fail(`no question about ${label}`);
+  };
+  const first = await asked(a, "git push");
   a.socket.terminate();
   await once(a.socket, "close");
-  // The fake asks its second question only after receiving the first denial.
   await delay(1000);
   const b = await h.attach();
-  const status = async () => (await b.call("thread", { thread })).row.status;
-  for (let i = 0; i < 100 && await status() !== "done"; ++i) await delay(50);
-  assert.equal(await status(), "done");
-  const history = JSON.stringify((await b.call("detail", { thread })).messages);
-  assert.match(history, /ask 0 Bash: deny/);
-  assert.match(history, /ask 1 Bash: deny/);
-  await assert.rejects(b.call("answer", { thread, id: card.item.id, decision: "allow" }), /expired/i);
+  assert.equal(await asked(b, "git push"), first, "the same question, still open");
+  await b.call("answer", { thread, id: first, decision: "allow" });
+  await asked(b, "git tag");
   assert.equal(await b.call("host.stop"), true);
   assert.equal((await h.done)[0], 0);
+  await h.launch();
+  const c = await h.attach();
+  assert.deepEqual((await c.call("home")).pending, []);
+  const history = JSON.stringify((await c.call("detail", { thread })).messages);
+  assert.match(history, /ask 0 Bash: allow/);
+  assert.doesNotMatch(history, /ask 1 Bash: allow/);
+  assert.equal(await c.call("host.stop"), true);
 });
 
 async function chosenSession(t, added = ["claude"], options) {
