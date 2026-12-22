@@ -3516,7 +3516,7 @@ until the computer was asked. Event: `computers://changed` (null payload). Only 
 commands, and only to a desktop window.
 
 **The window's connection.** An authenticated desktop opens a second WebSocket on the same loopback listener at
-`/computer/<key>`. The host dials that computer and passes frames both ways unchanged. Its own frames are no JSON-RPC:
+`/computer/<key>`. The host dials that computer and passes RPC frames both ways. A remote frame with a top-level `link` field is discarded. Its own frames are no JSON-RPC:
 `{ "link": { "at": "online" | "away" | "refused", "why"?, "version"? } }`. It dials again by itself after 0, 1, 2, 5, 10
 and then every 20 seconds. A frame sent while the link is away is dropped, never kept: the window fails its waiting calls
 at `away`, and no call is sent twice. `refused` is final and closes the socket. At most 8 such sockets are open at once.

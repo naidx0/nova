@@ -647,6 +647,10 @@ async fn pass(
             let Ok(text) = String::from_utf8(body) else {
                 break;
             };
+            // Only this engine authors link status. A remote frame is never link news.
+            if serde_json::from_str::<Value>(&text).is_ok_and(|v| v.get("link").is_some()) {
+                continue;
+            }
             if !deliver(out, text).await {
                 return Over::Window;
             }

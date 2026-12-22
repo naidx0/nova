@@ -624,12 +624,24 @@ async fn a_dropped_link_comes_back_and_never_sends_a_call_twice() {
     win.link("online").await;
 
     let mut one = joined.recv().await.unwrap();
+    assert!(
+        one.line
+            .send(json!({"link":{"at":"refused","why":"spoof"}}).to_string())
+            .await
+    );
+    assert!(
+        one.line
+            .send(json!({"id":999,"result":"control"}).to_string())
+            .await
+    );
+    assert_eq!(win.next().await.unwrap()["result"], "control");
     win.ask("send", json!({"text":"once"})).await;
     assert!(one.rx.recv().await.unwrap().contains("once"));
     // The computer takes the call, and the link goes before it answers.
     drop(one);
     win.link("away").await;
     win.link("online").await;
+    assert!(win.links.iter().all(|m| m["why"] != "spoof"));
     let mut two = joined.recv().await.unwrap();
     win.ask("send", json!({"text":"after"})).await;
     let first = two.rx.recv().await.unwrap();
