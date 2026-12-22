@@ -1487,21 +1487,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       const hovered = document.querySelectorAll(":hover");
       return swipe(performance.now(), by, hovered[hovered.length - 1] ?? document.activeElement);
     };
-    const introduced = () => {
-      if (window.nova.computer) return;
-      void rpc("phone.status").then(async ({ devices }) => {
-        if (!devices?.some(d => d.by)) return;
-        const { introductions } = await import("./phone");
-        const shown = new Set<string>(JSON.parse(localStorage.getItem("known-introductions") || "[]"));
-        const messages = introductions(devices, shown);
-        if (!messages.length) return;
-        localStorage.setItem("known-introductions", JSON.stringify([...shown].slice(-64)));
-        notice.background("introduced", messages.join(" "));
-      }).catch(() => {});
-    };
-    introduced();
     const unlisten = window.nova.listen(({ topic, payload }) => {
-      if (topic === "phone://changed") introduced();
       if (topic === "settings://changed") {
         // Refresh only portable fields. A later edit or read supersedes this reply.
         const revision = ++profileRevision.current;

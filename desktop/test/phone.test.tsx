@@ -12,7 +12,7 @@ const g = globalThis as any;
 g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 g.nova = { platform: "win32", call: async () => null, listen: () => () => {} };
-const { PhoneView, ComputersView, introductions } = await import("../src/phone");
+const { PhoneView, ComputersView } = await import("../src/phone");
 const noop = () => {};
 // product-copy: begin
 const product = "Nova";
@@ -36,11 +36,8 @@ test("the card names the access and compares six digits before Allow", () => {
 test("an introduction names its source once and lists what Remove would take with it", () => {
   const parent = { key: "b", name: "Birch", role: "computer" as const, online: true, added_ms: NOW, seen_ms: NOW };
   const devices = [parent, { ...parent, key: "c", name: "Cedar", by: "b", chain: ["b"] }];
-  const shown = new Set<string>();
-  assert.deepEqual(introductions(devices, shown), ["Cedar was added by Birch."]);
-  assert.deepEqual(introductions(devices, shown), []);
   const html = draw({ devices });
-  assert.match(html, /Added by Birch/);
+  assert.equal(html.match(/Added by Birch/g)?.length, 1);
   assert.match(html, /Also removes Cedar/);
 });
 test("the longest link a computer makes fits a code a camera can read", () => {

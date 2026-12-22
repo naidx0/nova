@@ -6,17 +6,6 @@ import { Row, Toggle } from "./pages";
 
 type Devices = PhoneStatus["devices"];
 const source = (devices: Devices, d: Devices[number]) => devices.find(p => p.key === d.by)?.name;
-export function introductions(devices: Devices, shown: Set<string>) {
-  const messages: string[] = [];
-  for (const d of devices) {
-    const by = source(devices, d);
-    const id = d.key + "/" + d.added_ms;
-    if (!by || shown.has(id) || d.unsaved) continue;
-    shown.add(id);
-    messages.push(d.name + " was added by " + by + ".");
-  }
-  return messages;
-}
 function description(devices: Devices, d: Devices[number], note: string) {
   const by = source(devices, d);
   const children = devices.filter(child => child.chain?.includes(d.key)).map(child => child.name);

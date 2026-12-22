@@ -3517,7 +3517,7 @@ and names and cannot introduce devices. A scanned link or a phone with saved com
 Only a first link pasted in the page may proceed without this press. A shared entry never changes a saved name.
 The phone merges thread lists from the current roster, drops copies and
 qualifies remote ids with the host key. Opening a row selects its host before reading or writing a thread. `by` names the introducing computer by key and `chain` lists the path to it.
-The desktop announces each introduction once per profile and lists descendants beside Remove.
+Each row names the computer that brought the device in, and lists descendants beside Remove.
 
 After starting or waking, the host gives all computers together four seconds to exchange removals before
 admitting devices. Later connections and network changes refresh in the background. `untold` lists computers
