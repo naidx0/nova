@@ -418,32 +418,37 @@ impl Terminals {
     }
 }
 
-#[test]
-fn device_queue_leaves_room_for_local_input() {
-    let (send, receive) = mpsc::sync_channel(64);
-    let terminals = Terminals {
-        requests: Some(Arc::new(send)),
-        worker: None,
-    };
-    let (tx, _rx) = tokio::sync::mpsc::channel(100);
-    let device = crate::phone::Session::default();
-    let submit = |who| terminals.submit(1, "terminal.write".into(), Value::Null, tx.clone(), who);
-    for _ in 0..8 {
-        submit(Some(device.clone())).unwrap();
-    }
-    assert!(submit(Some(device.clone())).is_err());
-    submit(None).unwrap();
-    submit(Some(crate::phone::Session::default())).unwrap();
-    drop(receive.recv().unwrap());
-    submit(Some(device)).unwrap();
-}
-
 impl Drop for Terminals {
     fn drop(&mut self) {
         self.requests.take();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    #[test]
+    fn device_queue_leaves_room_for_local_input() {
+        let (send, receive) = mpsc::sync_channel(64);
+        let terminals = Terminals {
+            requests: Some(Arc::new(send)),
+            worker: None,
+        };
+        let (tx, _rx) = tokio::sync::mpsc::channel(100);
+        let device = crate::phone::Session::default();
+        let submit =
+            |who| terminals.submit(1, "terminal.write".into(), Value::Null, tx.clone(), who);
+        for _ in 0..8 {
+            submit(Some(device.clone())).unwrap();
+        }
+        assert!(submit(Some(device.clone())).is_err());
+        submit(None).unwrap();
+        submit(Some(crate::phone::Session::default())).unwrap();
+        drop(receive.recv().unwrap());
+        submit(Some(device)).unwrap();
     }
 }
 
