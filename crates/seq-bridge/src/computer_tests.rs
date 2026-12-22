@@ -88,6 +88,10 @@ struct Side {
 }
 
 async fn side(seed: u8, name: &'static str, book: &MemoryLookup) -> Side {
+    side_with_loss(seed, name, book, 0).await
+}
+
+async fn side_with_loss(seed: u8, name: &'static str, book: &MemoryLookup, loss: usize) -> Side {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path().to_owned();
     let app: Booted =
@@ -96,7 +100,10 @@ async fn side(seed: u8, name: &'static str, book: &MemoryLookup) -> Side {
             .unwrap();
     let listener = crate::listen().await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (phones, joined) = phones(dir.path(), seed, name, book).await;
+    let (mut phones, joined) = phones(dir.path(), seed, name, book).await;
+    if loss > 0 {
+        crate::phone::tests::lose_replies(&mut phones, loss);
+    }
     let computers = Computers::new(
         dir.path().join("computers.json"),
         phones.clone(),
@@ -369,8 +376,10 @@ async fn a_network_change_bypasses_the_freshness_cache() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_second_welcome_heals_when_the_network_returns() {
     let book = MemoryLookup::new();
-    let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
-    a.phones.lose_replies(2);
+    let (a, b) = tokio::join!(
+        side_with_loss(1, "Aster", &book, 2),
+        side(2, "Birch", &book)
+    );
     let ka = b.add(&a).await;
     assert_eq!(keys(&b).await, [ka]);
     assert_eq!(keys(&a).await, [b.phones.address().unwrap()]);
