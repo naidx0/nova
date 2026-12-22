@@ -6,7 +6,7 @@
 //!
 //! `computers.json` holds each one's address and name, nothing secret. This computer's own key for the link is in the
 //! OS credential store.
-use crate::phone::{keep, take, Phones};
+use crate::phone::{keep, take, PairError, Phones};
 use crate::Socket;
 use futures_util::{SinkExt, Stream, StreamExt};
 use seq_remote::iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
@@ -38,11 +38,7 @@ const BACKOFF: [u64; 6] = [0, 1000, 2000, 5000, 10_000, 20_000];
 const LOOK: Duration = Duration::from_secs(8);
 const FRESH: Duration = Duration::from_secs(20);
 
-const NOT_A_LINK: &str = "That is not a link from Nova. Copy it again on the other computer.";
-const THIS_ONE: &str = "That link is for this computer. Paste it in Nova on the other one.";
 const GONE: &str = "This computer is not in your list any more. Connect to it again in Settings.";
-const AWAY: &str =
-    "That computer did not answer. Check that it is awake, online and lets devices connect.";
 
 pub(crate) fn address(host: EndpointId, relay: Option<RelayUrl>) -> EndpointAddr {
     #[cfg(debug_assertions)]
@@ -298,10 +294,7 @@ impl Computers {
             } else if *online != true && item["online"] != true {
                 (
                     "Offline",
-                    Some(format!(
-                        "{} did not answer. Check that it is awake, online and Nova is running.",
-                        name.as_str().unwrap_or("That device")
-                    )),
+                    Some(PairError::NoAnswer(name.as_str().unwrap_or("That device")).sentence()),
                 )
             } else if saved
                 .and_then(|s| s["version"].as_str())
@@ -415,7 +408,7 @@ impl Computers {
         };
         dial(&ep, to, &hello).await.map_err(|why| {
             if why == UNREACHABLE {
-                No::Away(AWAY.into())
+                No::Away(PairError::NoAnswer("That computer").sentence())
             } else if why.starts_with("Too many") {
                 No::Away(why)
             } else {
@@ -426,13 +419,15 @@ impl Computers {
 
     async fn add(self: &Arc<Self>, link: &str, own: Option<String>) -> R<()> {
         if !link.trim().starts_with("https://go.trysequence.app/#") {
-            return Err(NOT_A_LINK.into());
+            return Err(PairError::InvalidLink.sentence());
         }
-        let ticket: Ticket = link.parse().map_err(|_| NOT_A_LINK)?;
+        let ticket: Ticket = link
+            .parse()
+            .map_err(|_| PairError::InvalidLink.sentence())?;
         let key = hex(ticket.host.as_bytes());
         self.phones.set(true).await?;
         if own.as_ref() == Some(&key) || self.phones.address().as_ref() == Some(&key) {
-            return Err(THIS_ONE.into());
+            return Err(PairError::OwnLink.sentence());
         }
         let before = self.known(&key);
         if before.is_none() && self.with(|s| s.known.len() >= MAX_KNOWN) {
@@ -507,11 +502,7 @@ impl Computers {
             };
             let outcome = timeout(Duration::from_secs(610), decision)
                 .await
-                .unwrap_or_else(|_| {
-                    Err(format!(
-                        "Nobody pressed Allow on {name}. Make a new link there."
-                    ))
-                });
+                .unwrap_or_else(|_| Err(PairError::TimedOut(&name).sentence()));
             link.conn.close(0u32.into(), b"done");
             this.with(|s| {
                 if s.joining

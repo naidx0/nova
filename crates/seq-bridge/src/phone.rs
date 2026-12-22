@@ -862,7 +862,7 @@ impl Phones {
                 Ok(())
             }
             Err(why) => {
-                let why = format!("Phone access could not start: {why}");
+                let why = PairError::KeyStore(&why).sentence();
                 self.with(|s| s.last_error = Some(why.clone()));
                 Err(why)
             }
@@ -873,8 +873,12 @@ impl Phones {
         let ep = self
             .with(|s| s.listening.as_ref().map(|l| l.ep.clone()))
             .ok_or("Phone access is off")?;
-        // The relay makes the first dial quick. Without one the phone looks the key up.
         let _ = timeout(RELAY, ep.online()).await;
+        let isolated = cfg!(test)
+            || (cfg!(debug_assertions) && std::env::var_os("NOVA_CAPTURE_PORTS").is_some());
+        if !isolated && ep.addr().relay_urls().next().is_none() {
+            return Err(PairError::Offline.sentence());
+        }
         let mut secret = [0; SECRET];
         getrandom::fill(&mut secret).map_err(e)?;
         let ticket = Ticket {
@@ -955,7 +959,7 @@ impl Phones {
                 };
             }
             if s.saved.devices.len() >= MAX_DEVICES {
-                return Err("The computer has 16 paired devices. Remove one there first.".into());
+                return Err(PairError::DeviceLimit.sentence());
             }
             let now = now_ms();
             self.save(s, |saved| {
@@ -1253,7 +1257,7 @@ impl Phones {
                 return Err(say.off.into());
             }
             if hello.v != VERSION {
-                return Err(say.version.into());
+                return Err(say.version);
             }
             let known = s
                 .saved
@@ -1263,11 +1267,11 @@ impl Phones {
                 .map(|d| d.role);
             let role = hello.role;
             if known.is_some_and(|r| r != role) {
-                return Err(say.code.into());
+                return Err(say.code);
             }
             if hello.pair.is_some() {
                 if approved != Some(s.asked) {
-                    return Err(say.code.into());
+                    return Err(say.code);
                 }
             } else if known.is_none() {
                 return Err(say.unknown.into());
@@ -1285,7 +1289,7 @@ impl Phones {
                 old.close(0u32.into(), b"replaced");
             }
             if known.is_none() && s.saved.devices.len() >= MAX_DEVICES {
-                return Err("The computer has 16 paired devices. Remove one there first.".into());
+                return Err(PairError::DeviceLimit.sentence());
             }
             if known.is_some() {
                 self.save(s, |saved| {
@@ -1368,12 +1372,63 @@ impl Drop for Live {
 }
 
 /// What a device that is not let in is told, in the words of what it says it is.
+#[derive(Clone, Copy)]
+pub(crate) enum PairError<'a> {
+    InvalidLink,
+    OwnLink,
+    Expired,
+    NoAnswer(&'a str),
+    Offline,
+    Declined(&'a str),
+    TimedOut(&'a str),
+    Older,
+    Newer,
+    DeviceLimit,
+    KeyStore(&'a str),
+}
+impl PairError<'_> {
+    pub(crate) fn sentence(self) -> String {
+        match self {
+            Self::InvalidLink => {
+                "That is not a link from Nova. Copy it again on the other computer.".into()
+            }
+            Self::OwnLink => {
+                "That link is for this computer. Paste it in Nova on the other one.".into()
+            }
+            Self::Expired => {
+                "That link was used or ran out. Make a new one on the other computer.".into()
+            }
+            Self::NoAnswer(name) => format!(
+                "{name} did not answer. Check that it is awake, online and Nova is running."
+            ),
+            Self::Offline => {
+                "Nova cannot reach the internet. Devices cannot be added until it can.".into()
+            }
+            Self::Declined(name) => format!("{name} said no."),
+            Self::TimedOut(name) => {
+                format!("Nobody pressed Allow on {name}. Make a new link there.")
+            }
+            Self::Older => {
+                "That computer runs an older Nova than this one can talk to. Update Nova there."
+                    .into()
+            }
+            Self::Newer => {
+                "That computer runs a newer Nova than this one can talk to. Update Nova here."
+                    .into()
+            }
+            Self::DeviceLimit => {
+                "The computer has 16 paired devices. Remove one there first.".into()
+            }
+            Self::KeyStore(reason) => format!("Devices could not start: {reason}"),
+        }
+    }
+}
 struct Words {
     name: &'static str,
     off: &'static str,
-    version: &'static str,
+    version: String,
     unknown: &'static str,
-    code: &'static str,
+    code: String,
     /// Starts with "Too many": the device keeps trying, as for a computer that is away (go/link.ts, computers.rs).
     full: &'static str,
 }
@@ -1384,21 +1439,17 @@ impl Words {
             Role::Phone => Words {
                 name: "Phone",
                 off: "Phone access is off on the computer.",
-                version: "Nova on this computer and on your phone are different versions. Update Nova on the computer, then reload this page.",
+                version: "Nova on this computer and on your phone are different versions. Update Nova on the computer, then reload this page.".into(),
                 unknown: "This device is not paired with the computer any more. Scan a new code.",
-                code: "That code was used or ran out. Show a new one on the computer.",
+                code: "That code was used or ran out. Show a new one on the computer.".into(),
                 full: "Too many phones are connected to this computer right now.",
             },
             Role::Computer => Words {
                 name: "Computer",
                 off: "That computer lets no device connect right now. Turn it on there in Settings, Phone and computers.",
-                version: if hello.v > VERSION {
-                    "That computer runs an older Nova than this one can talk to. Update Nova there."
-                } else {
-                    "That computer runs a newer Nova than this one can talk to. Update Nova here."
-                },
+                version: if hello.v > VERSION { PairError::Older } else { PairError::Newer }.sentence(),
                 unknown: "That computer does not know this one any more. Make a new link there in Settings, Phone and computers.",
-                code: "That link was used, ran out or is not for a computer. Make a new one there with Let a computer connect.",
+                code: PairError::Expired.sentence(),
                 full: "Too many computers are connected to that one right now.",
             },
         }
@@ -1448,7 +1499,7 @@ async fn request(
     use seq_remote::wire::{random_half, Reveal};
     let say = Words::to(hello);
     if hello.v != VERSION {
-        return Err(say.version.into());
+        return Err(say.version);
     }
     let key = hex(conn.remote_id().as_bytes());
     if hello.role == Role::Computer {
@@ -1456,22 +1507,22 @@ async fn request(
             .back
             .as_ref()
             .filter(|b| b.key == key)
-            .ok_or(say.code)?;
+            .ok_or_else(|| say.code.clone())?;
         if let Some(relay) = &back.relay {
             let relay = relay
                 .parse::<seq_remote::iroh::RelayUrl>()
-                .map_err(|_| say.code)?;
+                .map_err(|_| say.code.clone())?;
             if !seq_remote::iroh::defaults::prod::default_relay_map()
                 .urls::<Vec<_>>()
                 .contains(&relay)
             {
-                return Err(say.code.into());
+                return Err(say.code);
             }
         }
     } else if hello.back.is_some() {
-        return Err(say.code.into());
+        return Err(say.code);
     }
-    let commitment = hello.commitment.ok_or(say.code)?;
+    let commitment = hello.commitment.ok_or_else(|| say.code.clone())?;
     let (host, turn) = phones.with(|s| -> R<_> {
         if !s.saved.on {
             return Err(say.off.into());
@@ -1482,7 +1533,7 @@ async fn request(
             .iter()
             .any(|d| d.key == key && d.role != hello.role)
         {
-            return Err(say.code.into());
+            return Err(say.code.clone());
         }
         if s.live
             .values()
@@ -1494,11 +1545,14 @@ async fn request(
         {
             return Err(say.full.into());
         }
+        if s.saved.devices.len() >= MAX_DEVICES && !s.saved.devices.iter().any(|d| d.key == key) {
+            return Err(PairError::DeviceLimit.sentence());
+        }
         if !s
             .codes
             .redeem(hello.pair.as_deref().unwrap_or_default(), now_ms())
         {
-            return Err(say.code.into());
+            return Err(say.code.clone());
         }
         s.link = None;
         Ok((ep.id(), s.asked))
@@ -1516,11 +1570,11 @@ async fn request(
     };
     let proof = timeout(HANDSHAKE, async {
         write(send, &serde_json::to_vec(&waiting).map_err(e)?).await?;
-        let bytes = read(recv, HELLO).await?.ok_or(say.code)?;
+        let bytes = read(recv, HELLO).await?.ok_or_else(|| say.code.clone())?;
         serde_json::from_slice::<Reveal>(&bytes).map_err(e)
     })
     .await
-    .map_err(|_| say.code)??;
+    .map_err(|_| say.code.clone())??;
     let digits = proof.check(
         &commitment,
         host.as_bytes(),
@@ -1531,7 +1585,7 @@ async fn request(
     let life = seq_remote::pairing::LIFE_MS;
     phones.with(|s| -> R<()> {
         if s.asked != turn || !s.saved.on || s.pending.is_some() {
-            return Err(say.code.into());
+            return Err(say.code.clone());
         }
         let name = hello
             .name
@@ -1555,10 +1609,10 @@ async fn request(
     let answer = tokio::select! {
         biased;
         _=recv.read(&mut early)=>Err(say.code.to_owned()),
-        _=tokio::time::sleep(Duration::from_millis(life as u64))=>Err(format!("Nobody pressed Allow on {host_name}. Make a new link there.")),
+        _=tokio::time::sleep(Duration::from_millis(life as u64))=>Err(PairError::TimedOut(&host_name).sentence()),
         yes=rx=> match yes {
             Ok(true) if conn.close_reason().is_none()=>Ok(turn),
-            _=>Err(format!("{host_name} said no.")),
+            _=>Err(PairError::Declined(&host_name).sentence()),
         }
     };
     phones.with(|s| {
@@ -1829,6 +1883,49 @@ pub mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_full_host_never_offers_to_allow_a_seventeenth_device() {
+        let b = bench().await;
+        b.phones.with(|s| {
+            for i in 0..MAX_DEVICES {
+                s.saved.devices.push(Device {
+                    key: i.to_string(),
+                    name: "Known".into(),
+                    role: Role::Phone,
+                    added_ms: 1,
+                    seen_ms: 1,
+                    binding: String::new(),
+                    via: vec![],
+                    relay: None,
+                });
+            }
+        });
+        let ep = local(9, false).await;
+        let hello = Hello {
+            v: VERSION,
+            pair: Some(b.code()),
+            ..Default::default()
+        };
+        let answer = seq_remote::dial(&ep, b.host.clone(), &hello).await;
+        assert_eq!(
+            answer.err().as_deref(),
+            Some("The computer has 16 paired devices. Remove one there first.")
+        );
+        assert!(b.phones.status()["pending"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_spent_link_never_blames_the_requested_kind() {
+        let hello = Hello {
+            v: VERSION,
+            role: Role::Computer,
+            ..Default::default()
+        };
+        assert_eq!(
+            Words::to(&hello).code,
+            "That link was used or ran out. Make a new one on the other computer."
+        );
+    }
     #[tokio::test]
     async fn silent_strangers_leave_room_for_a_known_phone() {
         let mut b = bench().await;

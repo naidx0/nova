@@ -3464,6 +3464,7 @@ u32 of SHA-256 over `nova-digits-2`, both TLS keys (host first), the reveal and 
 No digits travel over the link. A final Welcome ends the wait. Each side checks
 the other's `v` and says which one to update. A frame is a big-endian u32 length, its top bit set when the body is
 deflated, then the body: at most 1 MiB from a phone, and 16 MiB from a computer or from the host.
+Device setup distinguishes invalid and own links, expiry, refusal, timeout, unavailable network, key store, incompatible versions and the 16-device limit. The desktop RPC returns the corresponding plain message. An isolated test can use loopback without a relay.
 A code works once and for ten minutes, and a wrong secret never spends it. A known device that presents a code must also
 spend it. A reconnect uses the device's key alone. Removing a device cancels any outstanding code. Ticket relay hints
 must name a configured production relay. Both ends reject mismatched roles. The person approves the requested role locally after checking both displays. The pending request expires after ten minutes or on disconnect. No window, calls, events or saved device precede Allow. The role is saved with the device
