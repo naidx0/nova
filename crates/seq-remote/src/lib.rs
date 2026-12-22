@@ -24,7 +24,7 @@ pub use ticket::Ticket;
 use iroh::endpoint::{presets, Builder, Connection, RecvStream, SendStream};
 use iroh::{address_lookup, Endpoint, EndpointAddr, RelayMode, SecretKey};
 use n0_future::time::{timeout, Duration};
-use wire::{read, write, Hello, Role, Welcome, HELLO, VERSION};
+use wire::{read, write, Hello, Role, Welcome, VERSION};
 
 pub const ALPN: &[u8] = b"nova-remote/1";
 const DIAL: Duration = Duration::from_secs(20);
@@ -88,7 +88,7 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
         let (mut send, mut recv) = conn.open_bi().await.ok()?;
         let hello = serde_json::to_vec(&request).ok()?;
         write(&mut send, &hello).await.ok()?;
-        let reply = read(&mut recv, HELLO).await.ok()??;
+        let reply = read(&mut recv, 64 * 1024).await.ok()??;
         Some((send, recv, serde_json::from_slice::<Welcome>(&reply).ok()?))
     };
     let (mut send, recv, welcome) = timeout(DIAL, greet)
@@ -133,7 +133,7 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
 }
 
 pub async fn finish(recv: &mut RecvStream, role: Role) -> Result<Welcome, String> {
-    let bytes = timeout(Duration::from_secs(610), read(recv, HELLO))
+    let bytes = timeout(Duration::from_secs(610), read(recv, 64 * 1024))
         .await
         .ok()
         .and_then(Result::ok)

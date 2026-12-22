@@ -227,6 +227,12 @@ impl Computers {
     pub async fn call(self: Arc<Self>, method: String, p: Value, own: Option<String>) -> R<Value> {
         let s = |k: &str| p[k].as_str().ok_or_else(|| format!("Missing {k}"));
         match method.as_str() {
+            "computers.devices" => {
+                if p["check"] == true {
+                    self.look();
+                }
+                return Ok(self.devices());
+            }
             "computers.list" => {
                 if p["check"] == true {
                     self.look();
@@ -267,6 +273,60 @@ impl Computers {
             _ => return Err("Unknown command".into()),
         }
         Ok(self.status())
+    }
+
+    fn devices(&self) -> Value {
+        let local = self.phones.status();
+        let remote = self.status();
+        let mut rows = vec![
+            json!({"key":self.phones.address(),"name":self.phones.name(),"kind":"computer","state":"This computer","waiting":false,"reason":null,"seen_ms":null}),
+        ];
+        let mut merge = |item: &Value, waiting: bool| {
+            let key = &item["key"];
+            let saved = remote["computers"]
+                .as_array()
+                .and_then(|v| v.iter().find(|d| d["key"] == *key));
+            let name = saved.map(|s| &s["name"]).unwrap_or(&item["name"]);
+            let online = saved.map(|v| &v["online"]).unwrap_or(&item["online"]);
+            let (state, reason) = if item["unsaved"] == true {
+                (
+                    "Removed this one",
+                    Some("Access ended. Keep Nova open while the change is saved.".to_string()),
+                )
+            } else if waiting || online.is_null() {
+                ("Connecting", None)
+            } else if *online != true && item["online"] != true {
+                (
+                    "Offline",
+                    Some(format!(
+                        "{} did not answer. Check that it is awake, online and Nova is running.",
+                        name.as_str().unwrap_or("That device")
+                    )),
+                )
+            } else if saved
+                .and_then(|s| s["version"].as_str())
+                .is_some_and(|v| !v.is_empty() && v != env!("CARGO_PKG_VERSION"))
+            {
+                (
+                    "Needs update",
+                    Some("Update Nova on the older computer.".into()),
+                )
+            } else {
+                ("Online", None)
+            };
+            rows.retain(|r| r["key"] != *key);
+            rows.push(json!({"key":key,"kind":item["role"].as_str().unwrap_or("computer"),"name":name,"state":state,"reason":reason,"waiting":waiting,"digits":item["digits"],"seen_ms":item["seen_ms"],"by":item["by"]}));
+        };
+        for row in local["devices"].as_array().into_iter().flatten() {
+            merge(row, false);
+        }
+        for row in local["pending"].as_array().into_iter().flatten() {
+            merge(row, true);
+        }
+        if remote["joining"].is_object() {
+            merge(&remote["joining"], true);
+        }
+        json!({"devices":rows,"error":remote["error"]})
     }
 
     fn status(&self) -> Value {
@@ -439,6 +499,9 @@ impl Computers {
                     generation,
                     welcome.binding.ok_or(GONE)?,
                 )?;
+                if let Some(roster) = welcome.roster {
+                    this.phones.merge(&key, roster)?;
+                }
                 this.saw(&key, true, Some(&welcome.version));
                 Ok(())
             };

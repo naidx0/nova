@@ -282,6 +282,43 @@ async fn removing_one_computer_revokes_both_directions_even_after_being_offline(
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn three_devices_share_a_list_and_a_removal_follows_the_chain() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "Aster", &book),
+        side(2, "Birch", &book),
+        side(3, "Cedar", &book)
+    );
+    let ka = b.add(&a).await;
+    let kb = c.add(&b).await;
+    let kc = c.phones.address().unwrap();
+    for side in [&a, &b, &c] {
+        let mut expected = vec![ka.clone(), kb.clone(), kc.clone()];
+        expected.retain(|k| Some(k) != side.phones.address().as_ref());
+        expected.sort();
+        assert_eq!(keys(side).await, expected);
+    }
+    let list = a
+        .open("/")
+        .await
+        .call("computers.devices", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(list["devices"].as_array().unwrap().len(), 3);
+    assert!(list["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["key"] == kc && d["by"] == kb));
+    a.phones
+        .call("phone.forget", &json!({"key":kb}))
+        .await
+        .unwrap();
+    assert!(keys(&a).await.is_empty());
+    assert!(!keys(&c).await.contains(&ka));
+}
+
 async fn allow(here: &mut Win, there: &Arc<Phones>, link: String) -> Value {
     let joining = here
         .call("computers.add", json!({"link":link}))

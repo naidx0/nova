@@ -378,6 +378,8 @@ pub(crate) struct Device {
     pub relay: Option<String>,
     #[serde(default)]
     binding: String,
+    #[serde(default)]
+    via: Vec<String>,
     pub key: String,
     pub name: String,
     /// A device saved before there were roles is a phone.
@@ -400,6 +402,7 @@ struct Saved {
 #[derive(Default)]
 struct State {
     saved: Saved,
+    notices: Vec<String>,
     generation: u64,
     /// Whether a code is open; `link` is that code as the person sees it.
     codes: Pairing,
@@ -431,6 +434,26 @@ struct Shown {
 }
 
 impl State {
+    fn revoke(&mut self, key: &str) {
+        self.close_code();
+        self.generation += 1;
+        let mut ids = vec![key.to_owned()];
+        for d in &self.saved.devices {
+            if d.via.iter().any(|k| k == key) {
+                ids.push(d.key.clone())
+            }
+        }
+        for id in ids {
+            self.cut(Some(&id));
+            if let Some(i) = self.saved.devices.iter().position(|d| d.key == id) {
+                let removed = self.saved.devices.remove(i);
+                self.saved
+                    .retired
+                    .insert(removed.key.clone(), removed.binding.clone());
+                self.removed.push(removed);
+            }
+        }
+    }
     fn close_code(&mut self) {
         self.asked += 1;
         self.codes.close();
@@ -717,12 +740,12 @@ impl Phones {
         });
     }
 
-    fn status(&self) -> Value {
+    pub(crate) fn status(&self) -> Value {
         let now = now_ms();
         self.with(|s| {
             let devices: Vec<_> = s.saved.devices.iter().chain(&s.removed)
                 .map(|d| {
-                    json!({"key":d.key,"name":d.name,"role":d.role,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
+                    json!({"by":d.via.last(),"chain":d.via,"key":d.key,"name":d.name,"role":d.role,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
                         "unsaved":s.removed.iter().any(|r| r.key==d.key),"online":s.live.contains_key(&d.key)})
                 })
                 .collect();
@@ -731,6 +754,7 @@ impl Phones {
                 "listening": s.listening.is_some(),
                 "error": if s.dirty {Some("Access ended. Nova is still saving the change. Keep Nova open.".to_string())} else {s.last_error.clone()},
                 "devices": devices,
+                "introduced":s.notices,
                 "pending": s.pending.iter().filter(|r|r.until>now).map(|r|json!({
                     "key":r.key,"role":r.role,"name":r.name,"digits":r.digits,"until_ms":r.until
                 })).collect::<Vec<_>>(),
@@ -886,8 +910,10 @@ impl Phones {
             }
             let now = now_ms();
             self.save(s, |saved| {
+                saved.retired.remove(key);
                 saved.devices.push(Device {
                     key: key.into(),
+                    via: Vec::new(),
                     binding,
                     name: name.into(),
                     role: Role::Computer,
@@ -902,12 +928,132 @@ impl Phones {
     }
 
     pub async fn remove(self: &Arc<Self>, key: &str) -> R<()> {
-        let peer = self.computers().into_iter().find(|d| d.key == key);
+        let peers = self.computers();
         let result = self.forget(key);
-        if let Some(peer) = peer {
-            self.exchange(peer, true).await;
-        }
+        futures_util::stream::iter(peers)
+            .for_each_concurrent(4, |peer| {
+                let leave = peer.key == key || peer.via.iter().any(|k| k == key);
+                self.exchange(peer, leave)
+            })
+            .await;
         result
+    }
+
+    fn roster(&self, role: Role) -> Value {
+        self.with(|s| {
+            if role==Role::Phone {
+                return json!({"computers":s.saved.devices.iter().filter(|d|d.role==Role::Computer).map(|d|json!({"host":d.key,"relay":d.relay,"name":d.name})).collect::<Vec<_>>()});
+            }
+            json!({"devices":s.saved.devices,"retired":s.saved.retired})
+        })
+    }
+
+    // Only an authenticated, still-paired computer can supply a list. Keep the path through
+    // the sender even if it claims that someone else introduced the device.
+    pub(crate) fn merge(self: &Arc<Self>, from: &str, roster: Value) -> R<()> {
+        let incoming: Saved = serde_json::from_value(roster).map_err(e)?;
+        let own = self.address().ok_or(ELSEWHERE)?;
+        let changed = self.with(|s| -> R<bool> {
+            if !s.saved.on {
+                return Err(ELSEWHERE.into());
+            }
+            let source = s
+                .saved
+                .devices
+                .iter()
+                .find(|d| d.key == from && d.role == Role::Computer)
+                .cloned()
+                .ok_or(ELSEWHERE)?;
+            if incoming.devices.len() > MAX_DEVICES || incoming.retired.len() > 512 {
+                return Err(ELSEWHERE.into());
+            }
+            let mut changed = false;
+            for (key, binding) in incoming.retired {
+                if key == own
+                    || key == from
+                    || seq_remote::ticket::unhex::<32>(&key).is_none()
+                    || seq_remote::ticket::unhex::<32>(&binding).is_none()
+                {
+                    continue;
+                }
+                if s.saved.retired.contains_key(&key) {
+                    continue;
+                }
+                if s.saved
+                    .devices
+                    .iter()
+                    .any(|d| d.key == key && d.binding != binding && d.via.is_empty())
+                {
+                    continue;
+                }
+                s.saved.retired.insert(key.clone(), binding);
+                s.revoke(&key);
+                changed = true;
+            }
+            if changed {
+                self.persist_revocation(s)?;
+            }
+            if !s.saved.devices.iter().any(|d| d.key == from) {
+                return Ok(changed);
+            }
+            let mut added = Vec::new();
+            for mut d in incoming.devices {
+                if d.key == own
+                    || d.key == from
+                    || s.saved.retired.contains_key(&d.key)
+                    || s.saved
+                        .devices
+                        .iter()
+                        .chain(&added)
+                        .any(|existing: &Device| existing.key == d.key)
+                    || s.saved.devices.len() + added.len() >= MAX_DEVICES
+                {
+                    continue;
+                }
+                if d.via.len() >= MAX_DEVICES
+                    || d.via
+                        .iter()
+                        .any(|k| k == &own || s.saved.retired.contains_key(k))
+                    || seq_remote::ticket::unhex::<32>(&d.key)
+                        .and_then(|b| seq_remote::iroh::EndpointId::from_bytes(&b).ok())
+                        .is_none()
+                    || seq_remote::ticket::unhex::<32>(&d.binding).is_none()
+                {
+                    continue;
+                }
+                let mut path = source.via.clone();
+                path.push(from.into());
+                path.append(&mut d.via);
+                if path.len() > MAX_DEVICES
+                    || path
+                        .iter()
+                        .any(|k| seq_remote::ticket::unhex::<32>(k).is_none())
+                {
+                    continue;
+                }
+                d.via = path;
+                d.name = crate::computers::named(&d.name);
+                d.relay = None;
+                d.seen_ms = 0;
+                d.added_ms = now_ms();
+                added.push(d);
+            }
+            if !added.is_empty() {
+                let notices = added
+                    .iter()
+                    .map(|d| format!("{} was added by {}.", d.name, source.name))
+                    .collect::<Vec<_>>();
+                self.save(s, |saved| saved.devices.extend(added))?;
+                s.notices.extend(notices);
+                changed = true;
+            }
+            Ok(changed)
+        })?;
+        if changed {
+            (self.emit)();
+            self.reconcile()?;
+        }
+        Ok(())
     }
 
     async fn refresh(self: &Arc<Self>) {
@@ -932,13 +1078,24 @@ impl Phones {
             leave: leave.then(|| peer.binding.clone()),
             ..Default::default()
         };
-        let Ok(Ok(link)) =
+        let Ok(Ok(mut link)) =
             timeout(Duration::from_secs(4), seq_remote::dial(&ep, addr, &hello)).await
         else {
             return;
         };
         if !leave && link.welcome.removed.as_ref() == Some(&peer.binding) {
             self.withdraw(&peer.key, &peer.binding);
+        } else if !leave {
+            if let Some(roster) = link.welcome.roster.take() {
+                if self.merge(&peer.key, roster).is_ok() {
+                    let bytes = self.roster(Role::Computer).to_string();
+                    let _ = timeout(HANDSHAKE, async {
+                        write(&mut link.send, bytes.as_bytes()).await?;
+                        read(&mut link.recv, 16).await
+                    })
+                    .await;
+                }
+            }
         }
         link.conn.close(0u32.into(), b"synced");
     }
@@ -969,6 +1126,9 @@ impl Phones {
             Welcome {
                 v: VERSION,
                 role: Role::Computer,
+                roster: removed
+                    .is_none()
+                    .then(|| json!({"devices":s.saved.devices,"retired":s.saved.retired})),
                 removed,
                 ..Default::default()
             }
@@ -982,25 +1142,15 @@ impl Phones {
     fn forget_if(self: &Arc<Self>, key: &str, binding: Option<&str>) -> R<()> {
         let saved = self.with(|s| {
             if let Some(id) = binding {
-                if !s
-                    .saved
-                    .devices
-                    .iter()
-                    .any(|d| d.key == key && d.role == Role::Computer && d.binding == id)
-                {
+                if !s.saved.devices.iter().any(|d| {
+                    d.key == key
+                        && d.role == Role::Computer
+                        && (d.binding == id || !d.via.is_empty())
+                }) {
                     return Ok(());
                 }
             }
-            s.close_code();
-            s.generation += 1;
-            s.cut(Some(key));
-            if let Some(i) = s.saved.devices.iter().position(|d| d.key == key) {
-                let removed = s.saved.devices.remove(i);
-                s.saved
-                    .retired
-                    .insert(removed.key.clone(), removed.binding.clone());
-                s.removed.push(removed);
-            }
+            s.revoke(key);
             self.persist_revocation(s)
         });
         (self.emit)();
@@ -1100,9 +1250,11 @@ impl Phones {
                     .take(40)
                     .collect();
                 self.save(s, |saved| {
+                    saved.retired.remove(key);
                     saved.devices.push(Device {
                         relay: hello.back.as_ref().and_then(|b| b.relay.clone()),
                         key: key.to_owned(),
+                        via: Vec::new(),
                         binding: hello
                             .commitment
                             .as_ref()
@@ -1385,10 +1537,29 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         let reply = phones.exchange_reply(&key, &hello);
         if let Ok(bytes) = serde_json::to_vec(&reply) {
             let _ = timeout(HANDSHAKE, write(&mut send, &bytes)).await;
+            if reply.roster.is_some() {
+                if let Ok(Ok(Some(bytes))) = timeout(HANDSHAKE, read(&mut recv, 64 * 1024)).await {
+                    if let Ok(roster) = serde_json::from_slice(&bytes) {
+                        if phones.merge(&key, roster).is_ok() {
+                            let _ = timeout(HANDSHAKE, write(&mut send, b"ok")).await;
+                        }
+                    }
+                }
+            }
             let _ = send.finish();
             let _ = timeout(HANDSHAKE, send.stopped()).await;
         }
         return;
+    }
+    if hello.pair.is_none()
+        && phones.with(|s| {
+            s.saved
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.role == hello.role)
+        })
+    {
+        phones.refresh().await;
     }
     // A place among the windows first: a phone there is no room for does not spend the code.
     let place = phones.joined.clone().try_reserve_owned();
@@ -1407,6 +1578,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
     };
     if answer.is_ok() && hello.pair.is_some() && hello.role == Role::Computer {
         let _ = phones.reconcile();
+        phones.refresh().await;
     }
     let welcome = match &answer {
         Ok(_) => Welcome {
@@ -1416,6 +1588,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
             role: hello.role,
             refused: None,
             client: phones.address(),
+            roster: Some(phones.roster(hello.role)),
             binding: phones.with(|s| {
                 s.saved
                     .devices
@@ -1505,7 +1678,7 @@ pub mod tests {
         "connector_sign_in_cancel", "devices_account_start", "devices_answer", "devices_confirm", "devices_link",
         "devices_link_again", "devices_link_over_ssh", "devices_pair", "devices_rejoin", "devices_remove",
         "devices_set_host", "env_call", "github_sign_in_cancel", "github_sign_in_start", "github_sign_in_wait",
-        "computers.confirm", "computers.cancel", "phone.answer", "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
+        "computers.devices", "computers.confirm", "computers.cancel", "phone.answer", "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
         "phone.code_close", "phone.forget", "phone.set", "phone.status", "preview.answer", "preview.inspect",
         "preview.share", "preview.state", "provider_code_cancel", "provider_code_login", "provider_code_submit",
         "provider_env", "provider_env_secure", "provider_env_set", "update_download", "update_unpack",

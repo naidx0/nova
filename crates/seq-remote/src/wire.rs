@@ -125,6 +125,7 @@ pub struct Welcome {
     pub client: Option<String>,
     pub binding: Option<String>,
     pub removed: Option<String>,
+    pub roster: Option<serde_json::Value>,
 }
 
 impl Welcome {

@@ -1518,6 +1518,7 @@ export interface DesktopRpc {
   "phone.code_close": [NoArgs, PhoneStatus];
   "phone.answer": [{ key: string; yes: boolean }, PhoneStatus];
   "phone.forget": [{ key: string }, PhoneStatus];
+  "computers.devices": [{ check?: boolean }, { devices: { key: string | null; name: string; kind: "phone" | "computer"; state: "This computer" | "Connecting" | "Offline" | "Online" | "Needs update" | "Removed this one"; reason: string | null; seen_ms: number | null; waiting: boolean; by?: string | null }[] }];
   "computers.list": [{ check?: boolean }, KnownComputers];
   "computers.add": [{ link: string }, KnownComputers];
   "computers.confirm": [{ key: string; digits: string }, KnownComputers];

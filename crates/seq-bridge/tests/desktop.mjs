@@ -77,9 +77,9 @@ function client(socket) {
     events = [],
     unasked = [];
   socket.on("message", (bytes) => {
-    const { method, params, id, result, error } = JSON.parse(bytes);
+    const { method, params, id, result, error, link } = JSON.parse(bytes);
     if (method === "event") events.push(params);
-    else if (!pending.has(id)) unasked.push({ id, error });
+    else if (!pending.has(id)) unasked.push(link ? { link } : { id, error });
     else {
       const { resolve, reject } = pending.get(id);
       pending.delete(id);
@@ -97,10 +97,11 @@ function client(socket) {
   return { call, events, socket, unasked };
 }
 
-async function persistent(t) {
+async function persistent(t, ports) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-host-")));
   const env = makeWorld({ world, evidence: join(world, "proof") }, { env: [] }, fileURLToPath(import.meta.url));
   env.SEQUENCE_ID_URL = "";
+  if (ports) env.NOVA_CAPTURE_PORTS = ports;
   const path = join(env.SEQUENCE_DATA, "host.json");
   const children = [], sockets = [];
   t.after(async () => {
@@ -136,6 +137,87 @@ async function persistent(t) {
   }
   return { ...await launch(), launch, start, attach, path, project: join(world, "Studio"), env };
 }
+
+test("one link connects two computers, introduces a third and cuts both ways", { timeout: 90000 }, async t => {
+  const ports = realpathSync(mkdtempSync(join(tmpdir(), "nova-ports-")));
+  t.after(() => rm(ports, { recursive: true, force: true, maxRetries: 10 }));
+  const waitFor = async check => {
+    for (let i = 0; i < 200; i++) {
+      const result = await check();
+      if (result) return result;
+      await delay(40);
+    }
+    assert.fail("device state did not converge");
+  };
+  const machine = async () => {
+    const h = await persistent(t, ports);
+    return { ...h, ...(await h.attach()) };
+  };
+  const a = await machine(), b = await machine();
+  const list = async h => (await h.call("computers.list")).computers.map(c => c.key).sort();
+  const add = async (host, join) => {
+    const { code } = await host.call("phone.code");
+    const before = await list(join);
+    const { joining } = await join.call("computers.add", { link: code.link });
+    assert.match(joining.digits, /^\d{6}$/);
+    const request = await waitFor(async () => (await host.call("phone.status")).pending[0]);
+    assert.equal(request.digits, joining.digits);
+    assert.equal(request.role, "computer");
+    assert.deepEqual(await list(join), before);
+    await join.call("computers.confirm", { key: joining.key, digits: request.digits });
+    await host.call("phone.answer", { key: request.key, yes: true });
+    await waitFor(async () => (await list(join)).includes(joining.key));
+    assert.ok((await list(host)).includes(request.key));
+    return [joining.key, request.key];
+  };
+  const [ka,kb] = await add(a,b);
+  const { attach } = createRequire(import.meta.url)("../../../desktop/host.cjs");
+  const open = async (from,key) => {
+    const socket = await attach(from.env, undefined, key);
+    t.after(() => socket.terminate());
+    const remote = client(socket);
+    socket.resume();
+    const state = await waitFor(() => remote.unasked[0]);
+    assert.equal(state.link.at, "online");
+    return remote;
+  };
+  const remote = await open(b,ka);
+  await assert.rejects(remote.call("phone.answer", { key: kb, yes: true }));
+  await a.call("project", { path: a.project, name: "Studio" });
+  await a.call("settings.save", { patch: { added: ["claude"] } });
+  const model = (await a.call("models")).providers.find(p => p.id === "claude").models[0];
+  const run = async caller => {
+    const thread = await caller.call("send", { project: a.project, provider: "claude", model: model.id,
+      effort: model.recommended || model.efforts[0] || "", text: "ASK Bash git push", permission_mode: "default" });
+    const q = await waitFor(async () => (await caller.call("home")).pending[0]);
+    await caller.call("answer", { thread, id: q.item.id, decision: "deny" });
+    await waitFor(async () => JSON.stringify((await a.call("detail", {thread})).messages).includes("ask 0 Bash: deny"));
+  };
+  await run(remote);
+  assert.ok(await (await open(a,kb)).call("home"));
+  const c = await machine();
+  const [,kc] = await add(a,c);
+  await waitFor(async () => (await list(b)).length === 2);
+  assert.deepEqual(await list(b), [ka,kc].sort());
+  assert.deepEqual(await list(c), [ka,kb].sort());
+  assert.deepEqual(await list(a), [kb,kc].sort());
+  await run(await open(c,ka));
+  const rows = (await b.call("computers.devices")).devices;
+  assert.equal(rows.length, 3);
+  assert.equal(rows.filter(d => d.state === "This computer").length, 1);
+  await c.call("phone.set", { on: false });
+  await a.call("computers.forget", { key: kb });
+  assert.deepEqual(await list(a), [kc]);
+  await waitFor(() => remote.socket.readyState >= 2);
+  await c.call("phone.set", { on: true });
+  await waitFor(async () => !(await list(c)).includes(kb));
+  await waitFor(async () => !(await list(b)).includes(ka));
+  const refused = await attach(b.env, undefined, ka);
+  const first = once(refused,"message");
+  refused.resume();
+  assert.equal(JSON.parse((await first)[0]).link.at, "refused");
+  refused.terminate();
+});
 
 test("the saved login entry starts a host that answers host.hello", async t => {
   const h = await persistent(t);
@@ -1495,7 +1577,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
   const computers = read("../src/computers.rs").split("    pub async fn call(")[1].split("\n    }\n")[0].replaceAll("\n    ", "\n");
   assert.deepEqual(
     [...handlers(computers)].sort(),
-    ["computers.add", "computers.cancel", "computers.confirm", "computers.forget", "computers.list", "computers.rename"],
+    ["computers.add", "computers.cancel", "computers.confirm", "computers.devices", "computers.forget", "computers.list", "computers.rename"],
   );
   const rust = ["rpc", "engine", "terminal", "preview"]
     .map((name) => read("../src/" + name + ".rs"))

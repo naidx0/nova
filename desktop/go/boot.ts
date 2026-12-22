@@ -25,6 +25,8 @@ export function connect(computer: Computer, secret?: string) {
     secret = undefined;
     return wire;
   }, welcome => {
+    for (const peer of welcome.roster?.computers ?? [])
+      if (/^[a-f0-9]{64}$/.test(peer.host)) remember({host:peer.host, relay:null, name:peer.name});
     remember({ ...computer, name: welcome.host });
   });
   const none = () => Promise.reject(new Error("Do this on the computer."));
