@@ -13,5 +13,6 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 [dev-dependencies]
+rusqlite.workspace = true
 sequence-core = { path = "../core" }
 tempfile = "3"

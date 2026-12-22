@@ -82,8 +82,10 @@ fn engine() -> PathBuf {
         .args(["build", "-q", "--locked", "-p", "seq-bridge"])
         .args(["-p", "sequence-daemon", "--features", "seq-vault/testing"])
         .args(profile.ends_with("release").then_some("--release"))
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("CARGO_TARGET_DIR", profile.parent().unwrap());
+        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    if std::env::var_os("CARGO_TARGET_DIR").is_none() {
+        cargo.env("CARGO_TARGET_DIR", profile.parent().unwrap());
+    }
     let built = cargo.output().expect("cargo runs");
     let why = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "the engine did not build:\n{why}");
@@ -452,7 +454,7 @@ impl Relay {
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let (mut open, wanted) = (open.clone(), wanted.clone());
-                if !*open.borrow() {
+                if !*open.borrow_and_update() {
                     continue;
                 }
                 let (real_options, hello) = (real_options.clone(), hello.clone());

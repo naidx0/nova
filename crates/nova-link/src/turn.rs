@@ -1,6 +1,6 @@
 //! A turn as blocks. Stored rows and live events go through this one fold, so both read the same.
-use crate::call::{count, tally, title, Call, State};
-use nova_model::{Agent, Block, Phase, Pick, Status, Step};
+use crate::call::{tally, title, Call, Results, State};
+use nova_model::{Agent, Block, FileDiff, Phase, Pick, Status, Step};
 use serde_json::Value;
 
 /// Words with no declared phase that are longer than this are an answer, whatever comes after them.
@@ -35,7 +35,12 @@ pub struct Turn {
     own: bool,
     failed: bool,
     finished_ms: Option<i64>,
+    ended_ms: Option<i64>,
+    pub results: Results,
 }
+
+/// Tokens in the model's memory, and how many it can hold.
+pub type Memory = (u64, u64);
 
 /// Whether an event shows in a chat. Everything else (usage, sessions, modes) says nothing there.
 pub fn shows(event: &Value) -> bool {
@@ -99,23 +104,19 @@ impl Turn {
     }
 
     /// Any event but text. Hearing one twice changes nothing.
-    pub fn push(&mut self, event: &Value, at_ms: i64) {
+    pub fn push(&mut self, event: &Value, at_ms: i64, row: Option<i64>) {
         let words = |k: &str| event[k].as_str().unwrap_or_default().to_owned();
         match event["type"].as_str().unwrap_or_default() {
             "thinking" => self.once(Item::Thought(words("text"))),
             "step" => {
-                let next = Call::read(event, &self.folder);
+                let mut next = Call::read(event, &self.folder, at_ms);
+                next.row = row;
                 let had = self.items.iter_mut().rev().find_map(|i| match i {
                     Item::Call(c) if c.same(&next) => Some(c),
                     _ => None,
                 });
                 match had {
-                    Some(had) if next.state == State::Running && had.state != State::Running => {}
-                    Some(had) => {
-                        let diff = had.diff.take().filter(|_| next.state != State::Failed);
-                        *had = next;
-                        had.diff = had.diff.take().or(diff);
-                    }
+                    Some(had) => had.update(next, at_ms),
                     None => self.items.push(Item::Call(next)),
                 }
             }
@@ -161,6 +162,7 @@ impl Turn {
         if self.ended() {
             return;
         }
+        self.ended_ms = Some(at_ms);
         let since = u64::try_from(at_ms - self.began_ms).unwrap_or(0);
         self.items.push(Item::End {
             took_ms: took_ms.filter(|ms| *ms > 0).unwrap_or(since),
@@ -185,6 +187,14 @@ impl Turn {
         let last_work = (self.items.iter())
             .rposition(|i| matches!(i, Item::Call(_) | Item::Thought(_)))
             .unwrap_or(0);
+        let over_ms = self.ended_ms.or((!live).then_some(self.began_ms));
+        let shut = |out: &mut Vec<Block>, work: &mut Option<Work>, open: bool| {
+            if let Some(mut work) = work.take() {
+                let diffs = std::mem::take(&mut work.diffs);
+                out.push(work.block(open, &self.results, over_ms));
+                out.extend(diffs.into_iter().cloned().map(Block::Diff));
+            }
+        };
         let mut out = Vec::new();
         let mut work: Option<Work> = None;
         for (i, item) in self.items.iter().enumerate() {
@@ -196,18 +206,17 @@ impl Turn {
                             w.text.push_str(text);
                         }
                         _ => {
-                            out.extend(work.take().map(|w| w.block(false)));
+                            shut(&mut out, &mut work, false);
                             work = Some(Work::new(text, true));
                         }
                     }
                     continue;
                 }
                 Item::Call(call) => {
-                    let Some(diff) = &call.diff else {
-                        work.get_or_insert_with(Work::default).calls.push(call);
-                        continue;
-                    };
-                    Block::Diff(diff.clone())
+                    let work = work.get_or_insert_with(Work::default);
+                    work.calls.push(call);
+                    work.diffs.extend(&call.diff);
+                    continue;
                 }
                 Item::Text { raw, phase, closed } => {
                     let text = raw.trim_start();
@@ -223,7 +232,7 @@ impl Turn {
                         }
                     };
                     if narrates {
-                        out.extend(work.take().map(|w| w.block(false)));
+                        shut(&mut out, &mut work, false);
                         work = Some(Work::new(text, false));
                         continue;
                     }
@@ -248,11 +257,37 @@ impl Turn {
                     status: *status,
                 },
             };
-            out.extend(work.take().map(|w| w.block(false)));
+            shut(&mut out, &mut work, false);
             out.push(block);
         }
-        out.extend(work.map(|w| w.block(live)));
+        shut(&mut out, &mut work, live);
         out
+    }
+
+    fn calls(&mut self) -> impl DoubleEndedIterator<Item = &mut Call> {
+        self.items.iter_mut().filter_map(|i| match i {
+            Item::Call(call) => Some(call),
+            _ => None,
+        })
+    }
+
+    /// The newest commands whose output is kept and not read yet: their rows, and when they ended.
+    pub fn unread(&mut self, most: usize) -> Vec<(i64, i64)> {
+        let results = std::mem::take(&mut self.results);
+        let kept = self.calls().rev().filter(|c| c.output);
+        let rows = kept.filter_map(|c| Some((c.row?, c.ended_ms())));
+        let rows = rows.filter(|(row, _)| !results.contains_key(row));
+        let rows = rows.take(most).collect();
+        self.results = results;
+        rows
+    }
+
+    /// Live events do not say where they are stored: `row` does, for a call by its id.
+    pub fn stored(&mut self, id: &str, row: i64) {
+        let mut calls = self.calls().rev();
+        if let Some(call) = calls.find(|c| c.output && c.id.as_deref() == Some(id)) {
+            call.row.get_or_insert(row);
+        }
     }
 }
 
@@ -261,6 +296,8 @@ struct Work<'a> {
     text: String,
     thought: bool,
     calls: Vec<&'a Call>,
+    /// The edits' lines, shown under the block that made them.
+    diffs: Vec<&'a FileDiff>,
 }
 
 impl Work<'_> {
@@ -268,11 +305,11 @@ impl Work<'_> {
         Work {
             text: text.into(),
             thought,
-            calls: Vec::new(),
+            ..Work::default()
         }
     }
 
-    fn block(self, open: bool) -> Block {
+    fn block(self, open: bool, results: &Results, over_ms: Option<i64>) -> Block {
         let line = |c: &Call| match c.state {
             State::Running if open => c.doing(),
             _ => c.said(),
@@ -284,7 +321,9 @@ impl Work<'_> {
         };
         Block::Work {
             title,
-            calls: self.calls.iter().map(|c| line(c)).collect(),
+            calls: (self.calls.iter())
+                .map(|c| c.shown(results, over_ms))
+                .collect(),
             text: self.text,
             done: !open,
         }
@@ -300,13 +339,14 @@ pub struct Snapshot {
     pub running: bool,
     pub plan: Option<Vec<Phase>>,
     pub agents: Vec<Agent>,
-    pub memory: Option<f32>,
+    pub memory: Option<Memory>,
     pub pick: Option<Pick>,
 }
 
 impl Snapshot {
     /// The engine's `detail` reply. `folder` is the session's own, left out of the paths shown.
-    pub fn read(detail: &Value, folder: &str) -> Snapshot {
+    /// `results`: what is known already of the commands in it.
+    pub fn read(detail: &Value, folder: &str, results: Results) -> Snapshot {
         let about = &detail["detail"];
         let mut snap = Snapshot {
             running: !about["turn_started_at_ms"].is_null()
@@ -323,6 +363,7 @@ impl Snapshot {
             ..Snapshot::default()
         };
         snap.turn.folder = folder.into();
+        snap.turn.results = results;
         for row in detail["messages"].as_array().into_iter().flatten() {
             snap.row(row);
         }
@@ -338,7 +379,9 @@ impl Snapshot {
     fn next(&mut self, at_ms: i64) {
         self.turn.settle();
         self.past.extend(self.turn.blocks(false));
+        let results = std::mem::take(&mut self.turn.results);
         self.turn = Turn::new(&self.turn.folder, at_ms);
+        self.turn.results = results;
     }
 
     fn row(&mut self, row: &Value) {
@@ -383,7 +426,7 @@ impl Snapshot {
                 }
             }
             Some("plan") => self.plan = Some(plan(&event)),
-            _ => self.turn.push(&event, at_ms),
+            _ => self.turn.push(&event, at_ms, row["id"].as_i64()),
         }
     }
 }
@@ -417,9 +460,9 @@ pub fn steps(plan: &[Phase]) -> Option<(u32, u32)> {
     (all > 0).then_some((done as u32, all as u32))
 }
 
-pub fn memory(used: &Value, most: &Value) -> Option<f32> {
-    let most = count(most);
-    (most > 0).then(|| (count(used) as f32 / most as f32).min(1.0))
+pub fn memory(used: &Value, limit: &Value) -> Option<Memory> {
+    let limit = limit.as_u64().filter(|n| *n > 0)?;
+    Some((used.as_u64()?, limit))
 }
 
 pub fn pick(seat: &Value, provider: &str) -> Option<Pick> {
@@ -455,6 +498,7 @@ fn agents(rows: &[Value]) -> Vec<Agent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nova_model::Kind;
     use serde_json::json;
 
     fn row(role: &str, body: Value, at: i64) -> Value {
@@ -475,14 +519,32 @@ mod tests {
         Snapshot::read(
             &json!({"detail":{"turn_started_at_ms":began},"messages":rows}),
             "",
+            Results::new(),
         )
     }
-    fn work(title: &str, text: &str, calls: &[&str], done: bool) -> Block {
+    fn work(title: &str, text: &str, calls: &[(&str, i64, u64)], done: bool) -> Block {
         Block::Work {
             title: title.into(),
             text: text.into(),
-            calls: calls.iter().map(|c| c.to_string()).collect(),
+            calls: calls
+                .iter()
+                .map(|(target, at, took)| call(target, *at, *took))
+                .collect(),
             done,
+        }
+    }
+    fn call(target: &str, at_ms: i64, took_ms: u64) -> nova_model::Call {
+        nova_model::Call {
+            kind: if target.contains('.') {
+                Kind::Read
+            } else {
+                Kind::Run
+            },
+            target: target.into(),
+            result: String::new(),
+            at_ms,
+            took_ms: Some(took_ms),
+            failed: false,
         }
     }
     fn you(text: &str) -> Block {
@@ -533,7 +595,7 @@ mod tests {
                 work(
                     "Let me look",
                     "Let me look.",
-                    &["Ran ls", "Read x.rs"],
+                    &[("ls", 1003, 2), ("x.rs", 1004, 2)],
                     true
                 ),
                 say("Fixed it.", true),
@@ -552,21 +614,47 @@ mod tests {
                    "id":"e","added":1,"removed":1,"patch":"-x\n+y\n"})
         };
         let ok = read(vec![row("agent", edit("done"), 1)], true).turn;
-        assert!(matches!(&ok.blocks(true)[..], [Block::Diff(d)] if d.lines.len() == 2));
+        let blocks = ok.blocks(true);
+        let [Block::Work { title, calls, .. }, Block::Diff(diff)] = &blocks[..] else {
+            panic!("{blocks:?}");
+        };
+        assert_eq!(title, "Edited a.rs");
+        assert_eq!(
+            (calls[0].kind, calls[0].result.as_str()),
+            (Kind::Edit, "+1 -1")
+        );
+        assert_eq!(diff.lines.len(), 2);
         let rows = vec![
             row("agent", edit("running"), 1),
             row("agent", edit("failed"), 2),
         ];
         let bad = read(rows, true).turn;
-        assert_eq!(
-            bad.blocks(false),
-            [work(
-                "Edited a.rs, failed",
-                "",
-                &["Edited a.rs, failed"],
-                true
-            )]
-        );
+        let blocks = bad.blocks(false);
+        assert!(matches!(&blocks[..], [Block::Work { title, calls, .. }]
+            if title == "Edited a.rs, failed" && calls[0].failed && calls[0].took_ms == Some(1)));
+    }
+
+    #[test]
+    fn a_commands_output_is_asked_for_by_its_row_and_said_once_known() {
+        let mut end = step("a", "Ran", "npm test", "done");
+        end["output_hash"] = json!("ab");
+        let mut rows = vec![row("agent", step("a", "Ran", "npm test", "running"), 1)];
+        rows.push(row("agent", end.clone(), 2));
+        rows[1]["id"] = json!(12);
+        let mut turn = read(rows, true).turn;
+        assert_eq!(turn.unread(9), [(12, 2)]);
+        turn.results.insert(12, "48 passed".into());
+        assert!(turn.unread(9).is_empty());
+        let said = |turn: &Turn| match &turn.blocks(true)[0] {
+            Block::Work { calls, .. } => calls[0].result.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(said(&turn), "48 passed");
+        let mut live = Turn::default();
+        live.push(&end, 2, None);
+        assert!(live.unread(9).is_empty(), "not known where it is stored");
+        live.stored("a", 12);
+        assert_eq!(live.unread(9), [(12, 2)]);
     }
 
     #[test]

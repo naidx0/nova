@@ -145,7 +145,7 @@ impl Doing {
             Some("session") => self.now = "Starting".into(),
             Some("thinking") => self.now = "Thinking".into(),
             Some("step") => {
-                self.now = Call::read(event, folder).doing();
+                self.now = Call::read(event, folder, 0).doing();
                 self.said.clear();
             }
             Some("text") => {
@@ -387,6 +387,13 @@ pub fn models(models: &Value, settings: &Value) -> (Vec<Model>, Option<Pick>) {
         out,
         pick(&models["defaults"]["default"], "provider").or(first),
     )
+}
+
+/// Whether an agent runs only on accounts the person signed in to with its own CLI, which no one bills by the token.
+pub fn on_plan(models: &Value, provider: &str) -> bool {
+    let known = has(&models["configured"], provider);
+    let mut accounts = list(&models["accounts"]).filter(|a| a["provider"] == provider);
+    known && accounts.all(|a| a["kind"] == "cli")
 }
 
 /// What the published score and list price say of each model, both from 0 to 1.

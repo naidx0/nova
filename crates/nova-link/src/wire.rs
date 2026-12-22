@@ -104,11 +104,11 @@ pub fn parse(text: &str) -> Option<Heard> {
     Some(Heard::Reply { id, result })
 }
 
-/// The result of the first call on a new socket. Events before it are for a window that has read nothing yet.
+/// The result of call 0 on a new socket. Events before it are for a window that has read nothing yet.
 pub async fn first_reply(socket: &mut Socket) -> Option<Result<Value, Fault>> {
     loop {
         if let Message::Text(text) = socket.next().await?.ok()? {
-            if let Some(Heard::Reply { result, .. }) = parse(&text) {
+            if let Some(Heard::Reply { id: 0, result }) = parse(&text) {
                 return Some(result);
             }
         }

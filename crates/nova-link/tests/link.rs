@@ -1,10 +1,34 @@
 //! The link against the real engine, with fake agents and no account, token or network.
 mod world;
 
-use nova_link::model::{Act, Block, Event, Link, Status};
+use nova_link::model::{Act, Block, Call, Event, Kind, Link, Status};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use world::{Claims, Relay, Window, World};
+
+fn calls(window: &Window, session: &str) -> Vec<Call> {
+    let chat = window.chats[session].iter();
+    let calls = chat.filter_map(|b| match b {
+        Block::Work { calls, .. } => Some(calls.clone()),
+        _ => None,
+    });
+    calls.flatten().collect()
+}
+
+/// A chat without what two windows may say a moment apart: when a call was heard, and what its output came to.
+fn settled(window: &Window, session: &str) -> Vec<Block> {
+    let mut chat = window.chats[session].clone();
+    for block in &mut chat {
+        if let Block::Work { calls, .. } = block {
+            for call in calls {
+                call.at_ms = 0;
+                call.took_ms = call.took_ms.map(|_| 0);
+                call.result.clear();
+            }
+        }
+    }
+    chat
+}
 
 fn failure(event: &Event) -> &str {
     match event {
@@ -99,6 +123,33 @@ async fn a_question_waits_for_its_answer_and_a_no_carries_its_reason() {
     assert!(window
         .says(&id)
         .ends_with("with a pluggable training step."));
+    window
+        .until("what the tests said", |w| {
+            calls(w, &id)
+                .iter()
+                .any(|c| c.target == "npm test" && c.result == "42 passed")
+        })
+        .await;
+    let done = calls(&window, &id);
+    assert!(done
+        .iter()
+        .all(|c| c.took_ms.is_some() && !c.failed && c.at_ms > 0));
+    let read = done.iter().find(|c| c.kind == Kind::Read);
+    assert_eq!(
+        read.map(|c| c.target.as_str()),
+        Some("NOTES.md"),
+        "below the folder"
+    );
+    let paced = |kind: Kind| -> u32 {
+        let paces = window.log.iter().filter_map(|e| match e {
+            Event::Pace {
+                kind: k, amount, ..
+            } if *k == kind => Some(*amount),
+            _ => None,
+        });
+        paces.sum()
+    };
+    assert!(paced(Kind::Think) > 0 && paced(Kind::Run) > 0);
 
     let mode = json!({"thread":id,"model":"default","mode":"default","provider":"claude"});
     world.call("mode", mode).await;
@@ -197,7 +248,7 @@ async fn a_dropped_connection_loses_and_repeats_nothing() {
         let mut fresh = Window::open(&world.options);
         fresh.watch(&id);
         fresh.ended(&id, 1).await;
-        assert_eq!(window.chats[&id], fresh.chats[&id]);
+        assert_eq!(settled(&window, &id), settled(&fresh, &id));
         assert_eq!(window.says(&id).matches(half).count(), 1);
     }
     drop(first);
@@ -209,7 +260,7 @@ async fn an_engine_that_dies_is_started_again() {
     let mut window = world.ready().await;
     let id = window.start("NARRATE").await;
     window.ended(&id, 1).await;
-    let chat = window.chats[&id].clone();
+    let chat = settled(&window, &id);
     let pid = world.host()["pid"].clone();
     world.kill();
     window.until("the loss", |w| w.why_lost().is_some()).await;
@@ -220,7 +271,7 @@ async fn an_engine_that_dies_is_started_again() {
         text: "NARRATE".into(),
     });
     window.ended(&id, 2).await;
-    assert_eq!(window.chats[&id][..chat.len()], chat[..]);
+    assert_eq!(settled(&window, &id)[..chat.len()], chat[..]);
 }
 
 #[tokio::test]
@@ -411,31 +462,38 @@ async fn a_chat_of_two_thousand_blocks_arrives_whole() {
     let world = World::new();
     let app = world.path("app");
     std::fs::create_dir_all(&app).unwrap();
-    let id = {
-        let store = sequence_core::Store::open(app.join("sequence.db")).unwrap();
-        let id = store.create_thread("Long", "claude", None).unwrap();
-        let agent = |event: serde_json::Value| {
-            let kind = event["type"].as_str().unwrap().to_owned();
-            store
-                .add_message(id, "agent", &kind, &event.to_string())
-                .unwrap();
-        };
-        for turn in 0..500 {
-            store.add_message(id, "user", "text", "Go on").unwrap();
-            agent(json!({"type":"thinking","text":"A thought about the next step. ".repeat(8)}));
-            for step in 0..3 {
-                for status in ["running", "done"] {
-                    let call = format!("{turn}-{step}");
-                    agent(
-                        json!({"type":"step","kind":"term","label":"Ran","target":"npm test","status":status,"id":call}),
-                    );
-                }
-            }
-            agent(json!({"type":"text","delta":"A paragraph of the answer. ".repeat(20)}));
-            agent(json!({"type":"exit","code":0,"duration_ms":1000}));
-        }
-        id.to_string()
+    let store = sequence_core::Store::open(app.join("sequence.db")).unwrap();
+    let id = store.create_thread("Long", "claude", None).unwrap();
+    drop(store);
+    // In one go: the store saves each row by itself, which takes most of a minute for this many.
+    let mut db = rusqlite::Connection::open(app.join("sequence.db")).unwrap();
+    let rows = db.transaction().unwrap();
+    let add = |role: &str, kind: &str, body: String| {
+        let sql = "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,?2,?3,?4,1)";
+        rows.execute(sql, rusqlite::params![id, role, kind, body])
+            .unwrap();
     };
+    let agent = |event: serde_json::Value| {
+        add("agent", event["type"].as_str().unwrap(), event.to_string());
+    };
+    for turn in 0..500 {
+        add("user", "text", "Go on".into());
+        agent(json!({"type":"thinking","text":"A thought about the next step. ".repeat(8)}));
+        for step in 0..3 {
+            for status in ["running", "done"] {
+                let call = format!("{turn}-{step}");
+                agent(
+                    json!({"type":"step","kind":"term","label":"Ran","target":"npm test",
+                    "status":status,"id":call}),
+                );
+            }
+        }
+        agent(json!({"type":"text","delta":"A paragraph of the answer. ".repeat(20)}));
+        agent(json!({"type":"exit","code":0,"duration_ms":1000}));
+    }
+    rows.commit().unwrap();
+    drop(db);
+    let id = id.to_string();
     let mut window = world.ready().await;
     let asked = Instant::now();
     window.watch(&id);
