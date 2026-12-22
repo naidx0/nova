@@ -30,6 +30,7 @@ struct Frame {
     thread: Option<i64>,
     /// Only for windows that watch the thread.
     watched: bool,
+    watch_token: Option<u64>,
     text: Arc<str>,
 }
 
@@ -179,14 +180,15 @@ pub async fn run(listener: TcpListener) -> R<()> {
                 }
                 Ok((topic, payload)) = app.events.recv() => {
                     let thread = (topic == "thread://event").then(|| payload["thread_id"].as_i64()).flatten();
+                    let watch_token = payload["watch_token"].as_u64();
                     let watched = topic == "thread://event" && payload["watched"] == true;
                     if watched && thread.is_none() { continue }
                     let text = event_frame(&app.api, &topic, payload).to_string().into();
-                    let _ = events.send(Frame { topic: topic.as_str().into(), thread, watched, text });
+                    let _ = events.send(Frame { topic: topic.as_str().into(), thread, watched, watch_token, text });
                 }
                 Some(frame) = output.recv() => {
                     // A terminal's output: no phone hears it.
-                    let _ = events.send(Frame { topic: "terminal://data".into(), thread: None, watched: false, text: frame.to_string().into() });
+                    let _ = events.send(Frame { topic: "terminal://data".into(), thread: None, watched: false, watch_token: None, text: frame.to_string().into() });
                 }
             }
         }
@@ -257,7 +259,7 @@ async fn window(
         let mut shutdown = false;
         let text: Arc<str> = tokio::select! {
             event = events.recv() => match event {
-                Ok(f) if f.watched && !f.thread.is_some_and(|t| window.watches.0.contains_key(&t)) => continue,
+                Ok(f) if f.watched && !f.thread.is_some_and(|t| window.watches.0.get(&t).is_some_and(|hold| f.watch_token.is_none_or(|token| hold.token() == token))) => continue,
                 Ok(f) if is_phone && !phone::hears(&f.topic, f.thread, &open) => continue,
                 Ok(f) => f.text,
                 Err(_) => return End::Gone,

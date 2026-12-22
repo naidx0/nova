@@ -20,6 +20,8 @@ use std::sync::Arc;
 pub mod defaults;
 pub mod limits;
 pub mod mesh;
+pub mod operation;
+use operation::Operation;
 pub mod stations;
 pub use defaults::{V2ModelDefaults, V2ModelPick};
 pub use mesh::{V2MeshMachine, V2MeshProject, V2MeshThread, V2MeshThreads};
@@ -1433,7 +1435,13 @@ impl Api {
     /// The desktop steers only the row this submission inserted locally. A start or a remote
     /// continuation has no such row. The public send reply remains the thread ID string.
     pub fn v2_send_prompt_with_queue(&self, req: V2PromptRequest) -> R<(i64, Option<i64>)> {
-        self.submit_prompt_inner(req.clone(), None, None, Some(req))?
+        self.submit_prompt_inner(req.clone(), None, None, Some(req), None)?
+            .ok_or_else(|| "A turn is already starting on this thread.".into())
+    }
+
+    pub fn v2_send_once(&self, req: V2PromptRequest, op: &Operation) -> R<String> {
+        self.submit_prompt_inner(req.clone(), None, None, Some(req), Some(op))?
+            .map(|(tid, _)| tid.to_string())
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
@@ -1465,7 +1473,9 @@ impl Api {
                 }
                 Err(why) => {
                     if let Ok(db) = api.store.lock() {
-                        let _ = db.add_message(tid, "agent", "error", &why);
+                        if let Err(err) = db.add_message(tid, "agent", "error", &why) {
+                            crate::save_failed(api.events.as_ref(), tid, &err.to_string());
+                        }
                     }
                     api.events.emit(
                         "thread://event",
@@ -1489,7 +1499,7 @@ impl Api {
         queued: Option<i64>,
         reservation: Option<sequence_core::runs::StartReservation>,
     ) -> R<Option<(i64, Option<i64>)>> {
-        self.submit_prompt_inner(req, queued, reservation, None)
+        self.submit_prompt_inner(req, queued, reservation, None, None)
     }
 
     fn submit_prompt_inner(
@@ -1498,6 +1508,7 @@ impl Api {
         queued: Option<i64>,
         mut reservation: Option<sequence_core::runs::StartReservation>,
         desktop: Option<V2PromptRequest>,
+        operation: Option<&Operation>,
     ) -> R<Option<(i64, Option<i64>)>> {
         let text = req.text.trim();
         if text.is_empty() {
@@ -1598,7 +1609,8 @@ impl Api {
                         return Ok(Some((tid, None)));
                     }
                 }
-                let working = if let Some(live) = self.live.get().filter(|_| desktop.is_some()) {
+                let mut working = if let Some(live) = self.live.get().filter(|_| desktop.is_some())
+                {
                     if working {
                         target = live.steer_target(tid);
                     }
@@ -1610,10 +1622,11 @@ impl Api {
                     return Ok(None);
                 }
                 if live_app.is_some() && !working && reservation.is_none() {
-                    let Ok(start) = self.runs.reserve_start(tid) else {
-                        return Ok(None);
-                    };
-                    reservation = Some(start);
+                    match self.runs.reserve_start(tid) {
+                        Ok(start) => reservation = Some(start),
+                        Err(_) if desktop.is_some() => working = true,
+                        Err(_) => return Ok(None),
+                    }
                 }
                 let pilot_dm = project.is_none()
                     && thread.project.is_none()
@@ -1690,20 +1703,30 @@ impl Api {
                     thread: Some(uid),
                     ..Default::default()
                 };
-                self.peers()?.with(|m| {
-                    m.device_ask_routed(
-                        &computer.key,
-                        &pick.provider,
-                        text,
-                        sequence_core::approval::Mode::Ask,
-                        None,
-                        None,
-                        Some(&pick),
-                        place,
-                        DeviceTarget::Continue(tid),
-                        now_ms(),
-                    )
-                })?;
+                let deliver = || {
+                    self.peers()?.with(|m| {
+                        m.device_ask_routed(
+                            &computer.key,
+                            &pick.provider,
+                            text,
+                            sequence_core::approval::Mode::Ask,
+                            None,
+                            None,
+                            Some(&pick),
+                            place,
+                            DeviceTarget::Continue(tid),
+                            now_ms(),
+                        )
+                    })
+                };
+                if let Some(op) = operation {
+                    op.deliver(self, tid, &serde_json::json!(text), || {
+                        deliver()?;
+                        Ok(serde_json::json!(tid.to_string()))
+                    })?;
+                } else {
+                    deliver()?;
+                }
                 return Ok(Some((tid, None)));
             }
             let resolved_project = project.or(thread.project);
@@ -1802,7 +1825,27 @@ impl Api {
                 .ok_or("A queued message needs a live thread.")?;
             let s = self.store.lock().map_err(crate::e)?;
             let mut steers = live.steers.guard();
-            let row = s.queue_add(tid, text).map_err(|e| e.message)?.id;
+            let row = if let Some(op) = operation {
+                s.queue_transaction(|| {
+                    let item = match s.queue_add(tid, text) {
+                        Ok(item) => item,
+                        Err(e) if e.code != "store" => return Ok(Err(e.message)),
+                        Err(e) => return Err(e.message),
+                    };
+                    op.record(&s, serde_json::json!(tid.to_string()))?;
+                    Ok(Ok(item.id))
+                })
+                .inspect_err(|err| crate::save_failed(self.events.as_ref(), tid, err))??
+            } else {
+                s.queue_add(tid, text)
+                    .map_err(|e| {
+                        if e.code == "store" {
+                            crate::save_failed(self.events.as_ref(), tid, &e.message);
+                        }
+                        e.message
+                    })?
+                    .id
+            };
             let first = !steers.contains_key(&tid);
             let pending = steers.entry(tid).or_default();
             pending.push_back((row, request));
@@ -1829,6 +1872,7 @@ impl Api {
             return Ok(Some((tid, Some(row))));
         }
         let mut claimed = None;
+        let run_id = self.runs.run_id(tid, &agent);
         if let Some(row) = queued {
             let s = self.store.lock().map_err(crate::e)?;
             // Stop may have cleared the FIFO after the worker copied its head.
@@ -1845,27 +1889,29 @@ impl Api {
                 .as_mut()
                 .ok_or("A queued turn needs a start reservation.")?;
             // A second connection can edit or remove the row. Check and claim in one transaction.
-            let taken = s.queue_transaction(|| {
-                let own = s
-                    .queue_list(tid)
-                    .map_err(|e| e.message)?
-                    .into_iter()
-                    .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text);
-                if !own {
-                    return Ok(false);
-                }
-                if let Some(m) = &picked_mode {
-                    s.set_thread_permission_mode(tid, &agent, m)
-                        .map_err(crate::e)?;
-                }
-                s.queue_remove(row).map_err(|e| e.message)
-            })?;
+            let taken = s
+                .queue_transaction(|| {
+                    let own = s
+                        .queue_list(tid)
+                        .map_err(|e| e.message)?
+                        .into_iter()
+                        .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text);
+                    if !own {
+                        return Ok(false);
+                    }
+                    if let Some(m) = &picked_mode {
+                        s.set_thread_permission_mode(tid, &agent, m)
+                            .map_err(crate::e)?;
+                    }
+                    s.stage_prompt(&run_id, tid, text).map_err(crate::e)?;
+                    s.queue_remove(row).map_err(|e| e.message)
+                })
+                .inspect_err(|err| crate::save_failed(self.events.as_ref(), tid, err))?;
             if !taken {
                 return Ok(Some((tid, None)));
             }
             // Stop uses this same lock. From dequeue through startup it can signal this exact run.
-            let run_id = self.runs.run_id(tid, &agent);
-            claimed = Some((start.watch(&run_id), run_id));
+            claimed = Some((start.watch(&run_id), run_id.clone()));
         } else if let Some(m) = &picked_mode {
             self.store
                 .lock()
@@ -1879,6 +1925,18 @@ impl Api {
                 let item = self.queue_add(tid, text).map_err(|e| e.message)?;
                 return Ok(Some((tid, Some(item.id))));
             } else {
+                if let Some(start) = reservation.as_mut().filter(|_| queued.is_none()) {
+                    let s = self.store.guard();
+                    s.queue_transaction(|| {
+                        s.stage_prompt(&run_id, tid, text).map_err(crate::e)?;
+                        if let Some(op) = operation {
+                            op.record(&s, serde_json::json!(tid.to_string()))?;
+                        }
+                        Ok(())
+                    })
+                    .inspect_err(|err| crate::save_failed(self.events.as_ref(), tid, err))?;
+                    claimed = Some((start.watch(&run_id), run_id.clone()));
+                }
                 if let Some(live) = self.live.get().filter(|_| new_thread) {
                     live.name_new_thread(tid, text.to_owned(), prompt_title(text));
                 }
@@ -1923,13 +1981,21 @@ impl Api {
                         )
                         .await;
                     if let Err(why) = run {
-                        note_failed_start(&app, tid, &said, &why, started);
+                        note_failed_start(&app, tid, &said, &why, started, Some(&run_id));
+                    } else if let Err(error) = app.store.guard().finish_prompt(&run_id) {
+                        crate::save_failed(app.events.as_ref(), tid, &error.to_string());
                     }
                 });
             }
         } else {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-            s.add_message(tid, "user", "text", text).map_err(crate::e)?;
+            s.queue_transaction(|| {
+                s.add_message(tid, "user", "text", text).map_err(crate::e)?;
+                if let Some(op) = operation {
+                    op.record(&s, serde_json::json!(tid.to_string()))?;
+                }
+                Ok(())
+            })?;
             let _ = s.set_thread_settled(tid, false, now_ms());
         }
 
@@ -2103,16 +2169,25 @@ impl Api {
     /// `thread_set_pinned`, `thread_rename`, `thread_settle` and `thread_set_archived`.
     /// An unknown thread is an error. An empty rename is the store's own error.
     pub fn v2_thread_action(&self, thread_id: String, action: V2ThreadAction) -> R<()> {
+        self.v2_action_once(thread_id, action, None)
+    }
+
+    pub fn v2_action_once(
+        &self,
+        thread_id: String,
+        action: V2ThreadAction,
+        op: Option<Operation>,
+    ) -> R<()> {
         let tid = parse_thread_id(&thread_id)?;
         let store = Arc::clone(&self.store);
         let events = Arc::clone(&self.events);
-        off_ui(move || apply_thread_action(&store, events.as_ref(), tid, action))?
+        off_ui(move || apply_thread_action(&store, events.as_ref(), tid, action, op))?
     }
 }
 
 /// A run that never started: the prompt (unless the run kept it already) and the reason stay in the
 /// thread, and the views hear it, so a refused turn never reads as sent or as silence.
-fn note_failed_start(app: &Api, tid: i64, said: &str, why: &str, started: i64) {
+fn note_failed_start(app: &Api, tid: i64, said: &str, why: &str, started: i64, run: Option<&str>) {
     {
         let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
         // A driver can already have recorded the structured failure followed by an exit.
@@ -2141,13 +2216,25 @@ fn note_failed_start(app: &Api, tid: i64, said: &str, why: &str, started: i64) {
                 }
             }
         };
-        if kept && recorded {
-            return;
+        let result = s.queue_transaction(|| {
+            let missing = match run {
+                Some(run) => s.finish_prompt(run).map_err(crate::e)?,
+                None => !kept,
+            };
+            if missing {
+                s.add_message(tid, "user", "text", said).map_err(crate::e)?;
+            } else if recorded {
+                return Ok(false);
+            }
+            s.add_message(tid, "agent", "error", why)
+                .map_err(crate::e)?;
+            Ok(true)
+        });
+        match result {
+            Ok(false) => return,
+            Err(err) => crate::save_failed(app.events.as_ref(), tid, &err),
+            Ok(true) => {}
         }
-        if !kept {
-            let _ = s.add_message(tid, "user", "text", said);
-        }
-        let _ = s.add_message(tid, "agent", "error", why);
     }
     let _ = app.events.send(
         "thread://event",
@@ -2210,6 +2297,7 @@ fn apply_thread_action(
     events: &dyn Events,
     tid: i64,
     action: V2ThreadAction,
+    op: Option<Operation>,
 ) -> R<()> {
     let notice = {
         let s = store.lock().unwrap_or_else(|e| e.into_inner());
@@ -2230,9 +2318,19 @@ fn apply_thread_action(
                 None
             }
             V2ThreadAction::Rename(title) => {
-                if !s.rename_thread(tid, &title).map_err(crate::e)? {
-                    return Err(format!("thread {tid} not found"));
+                if title.trim().is_empty() {
+                    return Err("a thread needs a name".into());
                 }
+                s.queue_transaction(|| {
+                    if !s.rename_thread(tid, &title).map_err(crate::e)? {
+                        return Err(format!("thread {tid} not found"));
+                    }
+                    if let Some(op) = op {
+                        op.record(&s, serde_json::Value::Null)?;
+                    }
+                    Ok(())
+                })
+                .inspect_err(|err| crate::save_failed(events, tid, err))?;
                 Some(ThreadNotice::Renamed(title))
             }
             V2ThreadAction::Settle | V2ThreadAction::Unsettle => {
@@ -3462,11 +3560,11 @@ mod tests {
             tid
         };
         let rows = || api.store.lock().unwrap().messages(tid, 0, 10).unwrap();
-        note_failed_start(&api, tid, "Review", "Refused", 0);
+        note_failed_start(&api, tid, "Review", "Refused", 0, None);
         assert_eq!(rows().len(), 3);
         // A subsequent prompt still needs its own refusal even with the same reason.
-        note_failed_start(&api, tid, "Again", "Refused", 0);
-        note_failed_start(&api, tid, "Again", "Refused", 0);
+        note_failed_start(&api, tid, "Again", "Refused", 0, None);
+        note_failed_start(&api, tid, "Again", "Refused", 0, None);
         let messages = rows();
         assert_eq!(messages.len(), 5);
         assert_eq!(messages[3].body, "Again");

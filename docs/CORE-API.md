@@ -6542,7 +6542,7 @@ process in Electron. `host.hello` returns `{host_generation,pid}`, checked again
 `host.stop` returns true on acceptance and ends the host, stopping runs, warm sessions, project actions
 and PTYs. Explicit Quit or `--stop-host` requests this. Closing the last window only detaches. There is
 no idle shutdown in this mode. Runs, warm sessions (within their usual limits), PTYs and project actions
-continue. The last disconnect ends the preview server and GitHub sign-in and denies pending asks.
+continue. The last disconnect ends the preview server and GitHub sign-in and denies pending asks after a bounded grace period when a phone is paired, immediately otherwise.
 New approval requests while detached are denied. Existing permission policies still govern which calls ask.
 
 Each authenticated window has its own watches, Connect state and reply queue. Up to eight sockets follow
@@ -6555,6 +6555,27 @@ have method event and params containing topic and payload. The transport adapts 
 in crates/seq-bridge/src/rpc.rs. The answer method requires
 both the thread and the pending request id. Only a reply with validated answers can complete a vendor
 question affirmatively. Declining uses deny. Previews and folder selection are separate Electron IPC calls.
+
+Desktop clients may add a nonblank `operation_id` string of at most 128 bytes to `send` (new turn or steer),
+`action` with `{"Rename":"..."}`, `answer`, `always_allow`, `thread_hotswap`, `session.send` and `session.answer`.
+Generate a fresh UUID per intent and keep the exact params and id across retries, including reconnects. The
+numeric JSON-RPC id remains per call. The same operation returns its original success result (thread id string
+for `send`, true for `answer`, null for Rename). Reusing the id with different input fails. Without it, calls
+remain independent. The bridge orders admitted sends per existing thread. On busy (-32001), retry that request
+before advancing the thread's outbox. Approval ids are opaque and expire with their engine. Never rebind an
+answer to another pending id. An interrupted handoff to a peer or approval channel can return a delivery
+uncertain error. Keep the words for review and do not repeat the action with a new id.
+
+An accepted local prompt waits durably until the run stores its user row. On startup, interrupted starts are
+visible first in `queue_list` for that thread, ahead of later queued steers. Keep them waiting for review.
+A receipt acknowledges acceptance, not provider execution. Replay when a window subscribes to a linked thread
+goes only to that hold. On a watched `thread://event` with `watch_reset:true`, clear the thread's live overlay
+and cursor before applying further watched events, including after reconnect. Reload synced rows. A reset
+does not itself give a run finish time. The host routes `watch_token` internally.
+
+All attached windows receive `store://failed` with `{thread_id:number,message:string,keep_live:true,sticky:true}`.
+Zero means the store as a whole. Keep the notice outside the transcript until locally dismissed. Preserve the
+unsaved turn across error, exit and detail refresh. A read from the failed store cannot confirm that turn.
 
 The desktop contract is the `DesktopRpc` map in `desktop/src/api.ts`. Its entries pair the
 parameter object with the response type. The bridge test checks the names against the Rust dispatchers.

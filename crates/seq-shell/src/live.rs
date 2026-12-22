@@ -875,6 +875,9 @@ impl Live {
         #[cfg(all(windows, any(test, feature = "testing")))]
         crate::browser::contain_test_children();
 
+        if let Err(error) = store.guard().recover_prompts() {
+            crate::save_failed(events.as_ref(), 0, &error.to_string());
+        }
         // A handoff claimed by a process that died before it recorded the delivery goes back to waiting.
         let _ = sequence_core::inbox::recover(&store.guard());
         // A linked-computer child has no local process to resume. Record its result as unknown and close the local

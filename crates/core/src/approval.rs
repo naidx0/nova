@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
@@ -527,9 +526,8 @@ pub struct ApprovalHub {
     /// one lock, so a child registers whole and `detach` forgets whole. `run_agent` registers every
     /// run, so starting a run never changes how another run is judged.
     states: Mutex<HashMap<String, RunState>>,
-    questions: Mutex<BTreeMap<u64, Question>>,
+    questions: Mutex<BTreeMap<u128, Question>>,
     asks: mpsc::UnboundedSender<ApprovalRequest>,
-    seq: AtomicU64,
     /// Called when a held run asks and when that question ends ([`on_held`](Self::on_held)).
     held: Mutex<Option<HeldFn>>,
     /// What a declining run was refused, as (run id, label), until its card is made ([`take_declined`](Self::take_declined)).
@@ -585,7 +583,6 @@ impl ApprovalHub {
                 states: Mutex::default(),
                 questions: Mutex::default(),
                 asks: tx,
-                seq: AtomicU64::new(1),
                 held: Mutex::default(),
                 declined: Mutex::default(),
             }),
@@ -930,7 +927,7 @@ impl ApprovalHub {
     }
     /// What waiting card `id` says of its yes. `None`: no such card is waiting.
     pub fn always_terms(&self, id: &str) -> Option<AlwaysTerms> {
-        let n = id.strip_prefix("ap")?.parse::<u64>().ok()?;
+        let n = id.strip_prefix("ap")?.parse::<u128>().ok()?;
         let questions = self.questions.lock().unwrap();
         let q = questions.get(&n).filter(|q| q.request.id == id)?;
         Some(AlwaysTerms { once: q.once })
@@ -1520,7 +1517,10 @@ impl ApprovalHub {
         label: String,
         once: Option<&'static str>,
     ) -> Answer {
-        let id = format!("ap{}", self.seq.fetch_add(1, Ordering::Relaxed));
+        let id = format!(
+            "ap{}",
+            u128::from_be_bytes(*crate::ids::new_id().as_bytes())
+        );
         let control = is_computer_tool(tool);
         let seat = self.policy_of(run_id).seat;
         if seat == Seat::Declining {
@@ -1622,7 +1622,7 @@ impl ApprovalHub {
                     self.questions
                         .lock()
                         .unwrap()
-                        .remove(&id[2..].parse::<u64>().unwrap());
+                        .remove(&id[2..].parse::<u128>().unwrap());
                     // Nobody could be asked: unanswered, like a hold that ran out (no hold here, so no held event).
                     return Answer::denied(true);
                 }
@@ -1685,7 +1685,7 @@ impl ApprovalHub {
             self.questions
                 .lock()
                 .unwrap()
-                .remove(&id[2..].parse::<u64>().unwrap());
+                .remove(&id[2..].parse::<u128>().unwrap());
         }
         cleanup.resolved = Some(d);
         for s in &cleanup.sinks {
@@ -1706,7 +1706,7 @@ impl ApprovalHub {
         self.questions
             .lock()
             .unwrap()
-            .remove(&id[2..].parse::<u64>().unwrap());
+            .remove(&id[2..].parse::<u128>().unwrap());
         let decision = cleanup.resolved.unwrap_or_else(|| {
             // respond sends under the same lock, so no answer can arrive after this read.
             let answer = cleanup
@@ -1747,7 +1747,7 @@ impl ApprovalHub {
     fn expire_pending(&self, id: &str, rx: &mut oneshot::Receiver<Answer>) -> Answer {
         let mut questions = self.questions.lock().unwrap();
         let received = rx.try_recv();
-        questions.remove(&id[2..].parse::<u64>().unwrap());
+        questions.remove(&id[2..].parse::<u128>().unwrap());
         received.unwrap_or_else(|_| Answer::denied(true))
     }
 
@@ -1777,7 +1777,7 @@ impl ApprovalHub {
     }
 
     fn respond_with(&self, id: &str, d: Decision, reply: Option<String>) -> bool {
-        let Ok(key) = id.strip_prefix("ap").unwrap_or("").parse::<u64>() else {
+        let Ok(key) = id.strip_prefix("ap").unwrap_or("").parse::<u128>() else {
             return false;
         };
         let mut questions = self.questions.lock().unwrap();
@@ -3115,6 +3115,31 @@ mod tests {
             .unwrap();
         hub.respond(&q.id, Decision::Allow);
         assert_eq!(t.await.unwrap(), Decision::Allow);
+    }
+
+    #[tokio::test]
+    async fn restarted_hub_rejects_the_first_hubs_answer() {
+        let mut old = None;
+        for action in ["click", "type"] {
+            let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+            hub.set_run_device("same-run", Mode::Auto, 30_000, None);
+            let h = hub.clone();
+            let task =
+                tokio::spawn(
+                    async move { h.ask_person("same-run", CU, cu(action, "editor")).await },
+                );
+            let id = tokio::time::timeout(std::time::Duration::from_secs(5), asks.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .id;
+            if let Some(previous) = old.as_deref() {
+                assert!(!hub.respond(previous, Decision::Allow));
+            }
+            assert!(hub.respond(&id, Decision::Deny));
+            assert_eq!(task.await.unwrap(), Decision::Deny);
+            old = Some(id);
+        }
     }
 
     /// The asking computer is not connected: the question is held for the hold time, then denied — never allowed.

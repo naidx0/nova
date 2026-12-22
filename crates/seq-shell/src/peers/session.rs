@@ -150,6 +150,7 @@ pub fn send_if_shared(
     api: &Arc<Api>,
     tid: i64,
     req: &crate::v2_bridge::V2PromptRequest,
+    operation: Option<&crate::v2_bridge::operation::Operation>,
 ) -> R<bool> {
     let Some(chat) = binding(api, tid)? else {
         return Ok(false);
@@ -169,16 +170,26 @@ pub fn send_if_shared(
         {
             return Ok(false);
         }
-        host_call(
-            api,
-            m,
-            &chat,
-            m.key(),
-            "session.send",
-            &json!(req),
-            None,
-            &req.mentions,
-        )?;
+        let mut send = || {
+            host_call(
+                api,
+                m,
+                &chat,
+                m.key(),
+                "session.send",
+                &json!(req),
+                None,
+                &req.mentions,
+            )
+        };
+        if let Some(op) = operation {
+            op.deliver(api, tid, &json!(req.text), || {
+                send()?;
+                Ok(json!(tid.to_string()))
+            })?;
+        } else {
+            send()?;
+        }
         Ok(true)
     })
 }

@@ -4622,6 +4622,9 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         let (msg_id, _) =
             Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, origin)?;
+        if role == "user" && kind == "text" {
+            self.finish_prompt(run_id)?;
+        }
         tx.commit()?;
         if role == "user" && kind == "text" {
             self.runlog_sink_user(thread_id, body, origin.author());
@@ -4694,6 +4697,7 @@ impl Store {
             self.record_context_handoff(thread, plan, run, None)?;
         }
         let (id, at) = Self::insert_run_message(&tx, run, thread, "user", "text", prompt, origin)?;
+        self.finish_prompt(run)?;
         self.set_kv(
             &crate::turnqueue::own_prompt_key(thread),
             &format!("{id}:{at}"),

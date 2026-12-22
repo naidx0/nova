@@ -239,9 +239,10 @@ impl Live {
         let hide = self.proof_scrubber(thread_id);
         let live = self.clone();
         let taps = self.taps.clone();
+        let events = self.events.clone();
         crate::rt::spawn(async move {
-            let result = pump_events_hiding_for_run(
-                run_id,
+            let result = pump_events_hiding_inner(
+                Some(run_id),
                 class,
                 store,
                 usage,
@@ -254,6 +255,7 @@ impl Live {
                 hide,
                 Some(taps),
                 resume,
+                Some(events),
             )
             .await;
             if let Err(error) = &result {
@@ -511,11 +513,13 @@ pub(super) async fn pump_events_hiding(
         hide,
         None,
         resume,
+        None,
     )
     .await
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) async fn pump_events_hiding_for_run(
     run_id: String,
     class: seq_usage::RunClass,
@@ -545,6 +549,7 @@ pub(super) async fn pump_events_hiding_for_run(
         hide,
         taps,
         resume,
+        None,
     )
     .await
 }
@@ -564,7 +569,13 @@ pub(super) async fn pump_events_hiding_inner(
     hide: crate::peers::sanitize::Hide,
     taps: Option<Arc<Taps>>,
     resume: Option<ResumeContext>,
+    events: Option<Arc<dyn crate::Events>>,
 ) -> Result<(), String> {
+    let warn = |message: &str| {
+        if let Some(events) = &events {
+            crate::save_failed(events.as_ref(), thread_id, message);
+        }
+    };
     let day = format!(
         "d{}",
         SystemTime::now()
@@ -601,7 +612,7 @@ pub(super) async fn pump_events_hiding_inner(
             (None, Some(due)) => match tokio::time::timeout_at(due, rx.recv()).await {
                 Ok(next) => next,
                 Err(_) => {
-                    held.keep().map_err(|err| unsaved(&emit, err))?;
+                    held.keep().map_err(|err| unsaved(&emit, &warn, err))?;
                     continue;
                 }
             },
@@ -665,7 +676,7 @@ pub(super) async fn pump_events_hiding_inner(
                 }
                 let Some(full) = held
                     .push(&piece, phase, &agent)
-                    .map_err(|err| unsaved(&emit, err))?
+                    .map_err(|err| unsaved(&emit, &warn, err))?
                 else {
                     said = false;
                     return Ok(false);
@@ -692,7 +703,7 @@ pub(super) async fn pump_events_hiding_inner(
                 }
             }
             if open || full {
-                held.keep().map_err(|err| unsaved(&emit, err))?;
+                held.keep().map_err(|err| unsaved(&emit, &warn, err))?;
             }
             continue;
         }
@@ -701,7 +712,7 @@ pub(super) async fn pump_events_hiding_inner(
         if !matches!(ev, AgentEvent::Context { .. }) {
             said = false;
         }
-        held.keep().map_err(|err| unsaved(&emit, err))?;
+        held.keep().map_err(|err| unsaved(&emit, &warn, err))?;
         process_live_event(
             ev,
             run_id.as_deref(),
@@ -720,9 +731,9 @@ pub(super) async fn pump_events_hiding_inner(
             &mut viewer,
             &emit,
         )
-        .map_err(|err| unsaved(&emit, err))?;
+        .map_err(|err| unsaved(&emit, &warn, err))?;
     }
-    held.keep().map_err(|err| unsaved(&emit, err))?;
+    held.keep().map_err(|err| unsaved(&emit, &warn, err))?;
     if finished && successful_exit && !terminal_failed && !session_id.is_empty() {
         if let Some(identity) = resume.filter(|r| r.agent == agent && r.account_id == account_id) {
             let record = sequence_core::resume::Resumable {
@@ -735,6 +746,7 @@ pub(super) async fn pump_events_hiding_inner(
             if let Err(error) = store.guard().record_resume(thread_id, &record) {
                 let message =
                     format!("This run stopped because its session could not be saved: {error}");
+                warn(&message);
                 let _ = emit(AgentEvent::Error {
                     message: message.clone(),
                 });
@@ -918,8 +930,9 @@ impl sequence_core::store::PendingText for TextBatch {
 }
 
 /// A write the store refused ends the run: the page is told why, and that the run exited.
-fn unsaved(emit: &impl Fn(AgentEvent) -> bool, err: String) -> String {
+fn unsaved(emit: &impl Fn(AgentEvent) -> bool, warn: &impl Fn(&str), err: String) -> String {
     let error = format!("This run stopped because its output could not be saved: {err}");
+    warn(&error);
     let _ = emit(AgentEvent::Error {
         message: error.clone(),
     });

@@ -35,6 +35,60 @@ pub fn dispatch(
     method: &str,
     p: Value,
 ) -> R<Value> {
+    use seq_shell::v2_bridge::operation::Operation;
+    let tracked = matches!(
+        method,
+        "send" | "answer" | "always_allow" | "thread_hotswap" | "session.send" | "session.answer"
+    ) || (method == "action" && p["action"]["Rename"].is_string());
+    let mut operation = None;
+    // Different sockets can retry while the original RPC is still executing.
+    static WRITES: [sequence_core::sync::Mutex<()>; 64] =
+        [const { sequence_core::sync::Mutex::new(()) }; 64];
+    let _guard;
+    if let Some(value) = p.get("operation_id").filter(|_| tracked) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let key = value.as_str().ok_or("Invalid operation_id")?;
+        let op = Operation::new(key, method, &p)?;
+        let mut hash = DefaultHasher::new();
+        key.hash(&mut hash);
+        _guard = WRITES[hash.finish() as usize % WRITES.len()]
+            .lock()
+            .map_err(e)?;
+        if let Some(result) = op.receipt(&*api.store.lock().map_err(e)?)? {
+            return Ok(result);
+        }
+        if !matches!(method, "send" | "action") {
+            let mut params = p;
+            params
+                .as_object_mut()
+                .ok_or("Invalid request")?
+                .remove("operation_id");
+            let tid = params["thread"]
+                .as_str()
+                .and_then(|v| v.parse().ok())
+                .or_else(|| params["thread_id"].as_i64())
+                .ok_or("Missing thread")?;
+            let words = match method {
+                "answer" if params["decision"] == "reply" => {
+                    let requests = api.approvals_pending();
+                    let q = requests
+                        .iter()
+                        .find(|q| params["id"] == q.id() && q.thread_id() == Some(tid))
+                        .ok_or("Question expired")?;
+                    sequence_core::asks::vendor_answer(q.tool(), q.input(), &params["answers"])
+                        .ok_or("Question expired or incomplete")?["answers"]
+                        .clone()
+                }
+                "answer" if params["decision"] == "decline" => params["reason"].clone(),
+                "session.send" => params["text"].clone(),
+                _ => params["decision"].clone(),
+            };
+            return op.deliver(api, tid, &words, || {
+                dispatch(api, login, connect, peer_start, method, params)
+            });
+        }
+        operation = Some(op);
+    }
     let s = |k: &str| {
         p[k].as_str()
             .map(str::to_owned)
@@ -396,10 +450,14 @@ pub fn dispatch(
                 {
                     return Err(sequence_core::store::READ_ONLY.into());
                 }
-                if seq_shell::peers::session::send_if_shared(api, tid, &req)? {
+                if seq_shell::peers::session::send_if_shared(api, tid, &req, operation.as_ref())? {
                     return Ok(json!(tid.to_string()));
                 }
-            } else {
+            }
+            if let Some(op) = operation {
+                return Ok(json!(api.v2_send_once(req, &op)?));
+            }
+            if thread_of(&req).is_none() {
                 return Ok(json!(api.v2_send_prompt(req)?));
             }
             json!(api.v2_send_prompt_with_queue(req)?.0.to_string())
@@ -457,7 +515,11 @@ pub fn dispatch(
         "stopChild" => json!(api.v2_stop_subagent(s("thread")?, s("id")?)?),
         "stop" => json!(api.v2_stop_thread(s("thread")?)?),
         "action" => {
-            json!(api.v2_thread_action(s("thread")?, from_value(p["action"].clone()).map_err(e)?)?)
+            json!(api.v2_action_once(
+                s("thread")?,
+                from_value(p["action"].clone()).map_err(e)?,
+                operation
+            )?)
         }
         "access" => {
             let app = Arc::clone(api);
@@ -995,6 +1057,138 @@ pub fn dispatch(
 mod tests {
     use seq_shell::sidebar::{LastMessage, SidebarSnapshot};
     use serde_json::json;
+
+    #[test]
+    fn concurrent_start_and_answer_retries_return_only_the_original_receipts() {
+        use crate::room_tests::{call, start, wait};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        call(&app, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
+        let request = json!({"operation_id":"start","project":root.path(),"model":"", "effort":"","text":"one turn"});
+        let send = || call(&app, "send", request.clone()).unwrap();
+        let result = std::thread::scope(|scope| {
+            let first = scope.spawn(send);
+            let second = send();
+            assert_eq!(first.join().unwrap(), second);
+            second
+        });
+        let tid = result.as_str().unwrap().parse().unwrap();
+        let mut changed = request.clone();
+        changed["text"] = json!("different");
+        assert!(call(&app, "send", changed).is_err());
+        wait(|| {
+            app.api
+                .store
+                .lock()
+                .unwrap()
+                .messages(tid, 0, 50)
+                .unwrap()
+                .iter()
+                .any(|m| m.role == "user")
+        });
+        assert_eq!(send(), result);
+        let db = app.api.store.lock().unwrap();
+        assert_eq!(
+            db.messages(tid, 0, 50)
+                .unwrap()
+                .iter()
+                .filter(|m| m.role == "user")
+                .count(),
+            1
+        );
+        let thread = db.create_thread("question", "codex", None).unwrap();
+        drop(db);
+        let run = app.api.runs.run_id(thread, "codex");
+        let hub = app.api.hub.clone();
+        hub.set_run_mode(&run, sequence_core::approval::Mode::Ask);
+        let answer = seq_shell::rt::spawn(async move {
+            hub.ask_person(&run, "Write", json!({"path":"sample.txt"}))
+                .await
+        });
+        wait(|| !app.api.approvals_pending().is_empty());
+        let id = app.api.approvals_pending()[0].id().to_owned();
+        let reply = |op: &str, t: i64| {
+            call(
+                &app,
+                "answer",
+                json!({"thread":t.to_string(),"id":id,
+            "decision":"deny","operation_id":op}),
+            )
+        };
+        assert!(reply("wrong", tid).is_err());
+        assert_eq!(reply("reply", thread).unwrap(), true);
+        assert_eq!(
+            seq_shell::rt::block_on(answer).unwrap(),
+            sequence_core::approval::Decision::Deny
+        );
+        assert_eq!(reply("reply", thread).unwrap(), true);
+        assert!(reply("expired", thread).is_err());
+    }
+
+    #[test]
+    fn retry_after_lost_reply_keeps_one_steer_and_first_rename() {
+        use crate::room_tests::{call, start};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        call(&app, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
+        let tid = {
+            let db = app.api.store.lock().unwrap();
+            let t = db.create_thread("draft", "codex", None).unwrap();
+            db.set_status(t, "running").unwrap();
+            t
+        };
+        let send = |op: usize| {
+            call(
+                &app,
+                "send",
+                json!({"operation_id":format!("send-{op}"),
+            "thread_id":tid.to_string(),"project":root.path(),"model":"","effort":"","text":"again"}),
+            )
+        };
+        let mut times = Vec::new();
+        for n in 0..31 {
+            let start = std::time::Instant::now();
+            assert_eq!(send(n).unwrap(), tid.to_string());
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!("31 accepted send calls, median {:?}", times[15]);
+        assert_eq!(send(0).unwrap(), tid.to_string());
+        assert_eq!(app.api.queue_list(tid).unwrap().len(), 31);
+        let rename = |op: &str, title: &str| {
+            call(
+                &app,
+                "action",
+                json!({"operation_id":op,
+            "thread":tid.to_string(),"action":{"Rename":title}}),
+            )
+            .unwrap()
+        };
+        let first = rename("one", "first");
+        rename("two", "second");
+        assert_eq!(rename("one", "first"), first);
+        assert_eq!(
+            app.api
+                .store
+                .lock()
+                .unwrap()
+                .thread(tid)
+                .unwrap()
+                .unwrap()
+                .title,
+            "second"
+        );
+    }
 
     #[test]
     fn send_steers_only_its_own_row_when_another_writer_queues_the_same_words() {

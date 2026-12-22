@@ -706,6 +706,59 @@ fn attach_api(live: &Arc<Live>, dir: &std::path::Path) -> Arc<crate::Api> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restart_between_acceptance_and_launch_shows_waiting_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("sequence.db");
+    let app = live_app_on(
+        dir.path(),
+        Arc::new(Mutex::new(Store::open(&db).unwrap())),
+        vec![("claude", fake_bin("fake-claude"))],
+    );
+    let api = attach_api(&app.live, dir.path());
+    let tid = thread_of(&app.live, "claude");
+    let tail = app.live.turn_tail(tid, "prior");
+    api.store
+        .guard()
+        .add_run_message("prior", tid, "agent", "exit", "{}")
+        .unwrap();
+    let request = |text: &str| {
+        serde_json::from_value(json!({
+            "thread_id":tid.to_string(), "project":dir.path(), "model":"", "effort":"", "text":text
+        }))
+        .unwrap()
+    };
+    api.store.guard().set_status(tid, "queued").unwrap();
+    for text in ["first", "second"] {
+        api.v2_send_prompt_with_queue(request(text)).unwrap();
+    }
+    api.store.guard().set_status(tid, "done").unwrap();
+    for _ in 0..200 {
+        if api.queue_list(tid).unwrap().len() == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(api.queue_list(tid).unwrap().len(), 1);
+    let copy = dir.path().join("restart.db");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+        .unwrap();
+    api.v2_stop_thread(tid.to_string()).unwrap();
+    drop(tail);
+    let restarted = live_app_on(
+        dir.path(),
+        Arc::new(Mutex::new(Store::open(copy).unwrap())),
+        vec![],
+    );
+    let rows = restarted.live.store.guard().queue_list(tid).unwrap();
+    assert_eq!(
+        rows.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_when_queued_cancels_only_the_desktop_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let app = live_app(dir.path(), vec![("claude", fake_bin("fake-claude"))]);

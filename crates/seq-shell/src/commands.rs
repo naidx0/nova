@@ -988,7 +988,7 @@ impl Api {
                     .is_some_and(|p| p.device.is_none())
         }) {
             if let Err(err) = s.add_message(thread, "agent", "form_record", &record.to_string()) {
-                eprintln!("Could not keep the form in thread {thread}: {err}");
+                crate::save_failed(self.events.as_ref(), thread, &err.to_string());
             }
         }
         true
@@ -1028,7 +1028,7 @@ impl Api {
             .unwrap()
             .add_message(thread_id, "user", "text", reason)
         {
-            eprintln!("decline_pending: keeping the typed reason in thread {thread_id}: {err}");
+            crate::save_failed(self.events.as_ref(), thread_id, &err.to_string());
         }
         Some(q.id)
     }

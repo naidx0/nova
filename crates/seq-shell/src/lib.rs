@@ -119,7 +119,17 @@ pub trait Events: Send + Sync {
 impl dyn Events {
     /// Emit any payload that serializes, as `AppHandle::emit` took it.
     pub fn send<S: serde::Serialize>(&self, topic: &str, payload: S) -> serde_json::Result<()> {
-        Events::emit(self, topic, serde_json::to_value(payload)?);
+        let payload = serde_json::to_value(payload)?;
+        if topic == "thread://settlement" {
+            if let Some(error) = payload["persistence_error"].as_str() {
+                save_failed(
+                    self,
+                    payload["thread_id"].as_i64().unwrap_or_default(),
+                    error,
+                );
+            }
+        }
+        Events::emit(self, topic, payload);
         Ok(())
     }
 }
@@ -132,6 +142,14 @@ pub fn archived_event(
     source: sequence_core::store::ArchiveSource,
 ) -> serde_json::Value {
     serde_json::json!({ "thread_id": thread_id, "archived": archived, "source": source.word() })
+}
+
+/// A separate event survives replacing the transcript and reaches windows without a watch.
+pub fn save_failed(events: &dyn Events, thread_id: i64, message: &str) {
+    events.emit(
+        "store://failed",
+        serde_json::json!({"thread_id":thread_id,"message":message,"keep_live":true,"sticky":true}),
+    );
 }
 
 /// Events that go nowhere: tests, and work with no window to tell.

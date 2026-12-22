@@ -103,6 +103,9 @@ const BUSY: i64 = -32001;
 struct Admission {
     calls: std::sync::Arc<tokio::sync::Semaphore>,
     control: std::sync::Arc<tokio::sync::Semaphore>,
+    sends: sequence_core::sync::Mutex<
+        std::collections::HashMap<i64, tokio::sync::oneshot::Receiver<()>>,
+    >,
 }
 impl Admission {
     fn new() -> Self {
@@ -112,8 +115,28 @@ impl Admission {
         Admission {
             calls: std::sync::Arc::new(tokio::sync::Semaphore::new(calls)),
             control: std::sync::Arc::new(tokio::sync::Semaphore::new(control)),
+            sends: Default::default(),
         }
     }
+    // Take a place before spawning. A worker only waits for acceptance, never for the run.
+    fn order_send(
+        &self,
+        thread: i64,
+    ) -> (
+        Option<tokio::sync::oneshot::Receiver<()>>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let mut sends = self.sends.lock().unwrap();
+        sends.retain(|_, rx| {
+            matches!(
+                rx.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            )
+        });
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        (sends.insert(thread, rx), tx)
+    }
+
     /// A permit for `method` now, or the busy reply for call `id`.
     fn admit(&self, id: u64, method: &str) -> Result<tokio::sync::OwnedSemaphorePermit, Value> {
         let calls = || self.calls.clone().try_acquire_owned();
@@ -279,12 +302,29 @@ impl Window {
             Ok(permit) => permit,
             Err(busy) => return Some(busy),
         };
+        let order = match method.as_str() {
+            "send" => params["thread_id"]
+                .as_str()
+                .and_then(|s| s.trim().parse().ok()),
+            "session.send" | "action" => params["thread"].as_str().and_then(|s| s.parse().ok()),
+            "thread_hotswap" => params["thread_id"].as_i64(),
+            _ => None,
+        }
+        .map(|thread| admission.order_send(thread));
         let login = self.login.clone();
         let connect = self.connect.clone();
         let tx = tx.clone();
         let api = app.api.clone();
         let peers = app.peer_start.clone();
         tokio::spawn(async move {
+            let next_send = if let Some((prior, next)) = order {
+                if let Some(prior) = prior {
+                    let _ = prior.await;
+                }
+                Some(next)
+            } else {
+                None
+            };
             let job = if let Some(line) = &phone {
                 let session = line.session.clone();
                 spawn_blocking(move || {
@@ -296,6 +336,7 @@ impl Window {
                 spawn_blocking(move || rpc::dispatch(&api, login, connect, peers, &method, params))
             };
             let result = job.await.unwrap_or_else(|_| Err("Command failed".into()));
+            drop(next_send);
             let reply = response(id, result);
             match phone {
                 Some(line) => _ = line.send(phone::frame(reply)).await,
@@ -418,6 +459,22 @@ mod tests {
             (3, "home".to_owned(), json!({"a":1}))
         );
     }
+    #[tokio::test]
+    async fn sends_wait_only_for_their_own_threads_prior_acceptance() {
+        let a = super::Admission::new();
+        let (none, first) = a.order_send(7);
+        assert!(none.is_none());
+        let (prior, _second) = a.order_send(7);
+        assert!(a.order_send(8).0.is_none());
+        let mut prior = prior.unwrap();
+        assert!(matches!(
+            prior.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        drop(first);
+        assert!(prior.await.is_err());
+    }
+
     /// Slow calls holding every shared permit get a stop, a deny and the rest of the control calls through; another
     /// call is answered busy at once, never queued in front of the loop. A freed permit admits calls again.
     #[test]

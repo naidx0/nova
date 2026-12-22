@@ -813,6 +813,30 @@ async fn two_holds_on_one_thread_make_one_watch_and_each_word_comes_once() {
         vec![end(), text("Reading ")],
         "control: the second hold reads the run so far"
     );
+    // A link appends text until exit. The second hold's replay must be private.
+    {
+        let all = lw.0.lock().unwrap();
+        let words: Vec<_> = all
+            .iter()
+            .filter(|(_, topic, p)| {
+                topic == "thread://event"
+                    && p["thread_id"] == lc
+                    && p["event"]["delta"] == "Reading "
+            })
+            .collect();
+        assert_eq!(words.len(), 2);
+        assert!(words[0].2["watch_token"].is_null());
+        assert!(words[1].2["watch_token"].is_u64());
+        assert_eq!(words[1].2["watch_token"], second.token());
+        assert_ne!(words[1].2["watch_token"], first.token());
+        let visible = |hold: &ThreadWatch| {
+            words
+                .iter()
+                .filter(|(_, _, p)| p["watch_token"].is_null() || p["watch_token"] == hold.token())
+                .count()
+        };
+        assert_eq!(visible(&first), 1);
+    }
     tx.send(text("the form.")).await.unwrap();
     tx.send(end()).await.unwrap();
     drop(tx);

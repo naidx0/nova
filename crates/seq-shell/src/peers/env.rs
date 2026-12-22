@@ -139,6 +139,10 @@ pub struct ThreadWatch {
 }
 
 impl ThreadWatch {
+    pub fn token(&self) -> u64 {
+        self.token
+    }
+
     /// Recheck an existing hold without replacing its cursor or replaying its stream.
     pub fn check(&self) {
         lock(&self.opens).push((self.token, Some(self.copy)));
@@ -560,16 +564,16 @@ struct Opened {
     /// The windows' holds on it ([`EnvHandle::watch_thread`]): one watch, however many windows show it.
     holds: BTreeSet<u64>,
     /// What the window is told at the end of the pass, once the uids it reads ([`EnvHandle::live_uids`]) moved.
-    out: Vec<AgentEvent>,
+    out: Vec<(Option<u64>, AgentEvent)>,
 }
 
 impl Opened {
     /// A window that opened it now reads the thread as stored: the runs going show again from what came so far, and so
     /// do runs that ended whose end waits for their messages (their stored rows are left out till then).
-    fn reshow(&mut self) {
+    fn reshow(&mut self, token: Option<u64>) {
         let runs = self.live(None);
         if !runs.is_empty() {
-            self.show_again(runs);
+            self.show_again(runs, token);
         }
     }
 
@@ -586,10 +590,15 @@ impl Opened {
     }
 
     /// The window reads the thread again (an end), then `runs` show from what came so far.
-    fn show_again(&mut self, runs: Vec<(String, Vec<AgentEvent>)>) {
-        self.out.push(ended());
+    fn show_again(&mut self, runs: Vec<(String, Vec<AgentEvent>)>, token: Option<u64>) {
+        self.out.push((token, ended()));
         for (_, so_far) in runs {
-            (self.out).extend(so_far.into_iter().filter(|e| !ends_run(e)));
+            (self.out).extend(
+                so_far
+                    .into_iter()
+                    .filter(|e| !ends_run(e))
+                    .map(|e| (token, e)),
+            );
         }
     }
 
@@ -598,7 +607,7 @@ impl Opened {
     fn drop_live(&mut self) -> bool {
         let shown = !self.view.going().is_empty() || !self.held.is_empty();
         if shown {
-            self.out.push(ended());
+            self.out.push((None, ended()));
         }
         self.view = ThreadView::default();
         self.held.clear();
@@ -625,11 +634,11 @@ struct Viewing {
     unreadable: u64,
 }
 
-fn emit(side: Option<&Side>, copy: i64, ev: &AgentEvent) {
+fn emit(side: Option<&Side>, copy: i64, token: Option<u64>, ev: &AgentEvent) {
     if let Some(side) = side {
         side.events.emit(
             "thread://event",
-            json!({ "thread_id": copy, "watched": true, "event": ev }),
+            json!({ "thread_id": copy, "watched": true, "watch_token":token, "watch_reset":matches!(ev, AgentEvent::Done { .. }), "event": ev }),
         );
     }
 }
@@ -647,7 +656,7 @@ fn tell(o: &mut Opened, run: &str, events: Vec<AgentEvent>, at: i64) {
     let cut = events.iter().position(ends_run).unwrap_or(events.len());
     let mut events = events;
     let rest = events.split_off(cut);
-    o.out.extend(events);
+    o.out.extend(events.into_iter().map(|e| (None, e)));
     if !rest.is_empty() {
         let uids = o.view.uids_of(run).union(&o.missing).cloned().collect();
         o.held.push(Held {
@@ -979,7 +988,7 @@ impl Viewing {
             };
             let going = o.view.going();
             ping(ep, t, id);
-            o.reshow();
+            o.reshow(None);
             for (run, _) in going {
                 if let Some(mut c) = o.view.cursor(&run) {
                     c.resend = true;
@@ -1132,7 +1141,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 if let Some(copy) = copy {
                     if let Some(o) = view.threads.get_mut(&copy) {
                         if o.holds.insert(token) {
-                            o.reshow();
+                            o.reshow(Some(token));
                         }
                         // A restarted peer may have lost both feeds without a link event.
                         o.w.check(at, &view.starting);
@@ -1253,7 +1262,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             o.held = keep;
             for h in due {
                 o.missing.retain(|u| !h.uids.contains(u));
-                o.out.extend(h.events);
+                o.out.extend(h.events.into_iter().map(|e| (None, e)));
                 changed = true;
             }
         }
@@ -1287,11 +1296,11 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         // The window is told after what it reads moved: an end it reads the thread again on already leaves out the
         // stored rows of the runs it shows live, and keeps those of a run whose end it was told.
         for copy in ended_copies {
-            emit(side, copy, &ended());
+            emit(side, copy, None, &ended());
         }
         for o in view.threads.values_mut() {
-            for ev in o.out.drain(..) {
-                emit(side, o.copy, &ev);
+            for (token, ev) in o.out.drain(..) {
+                emit(side, o.copy, token, &ev);
             }
         }
         (host.threads_fed).store(host.reached(), SeqCst);
@@ -1639,7 +1648,7 @@ fn note(
                     // shown live show again, then this one.
                     o.held.retain(|h| h.run != run);
                     let others = o.live(Some(&run));
-                    o.show_again(others);
+                    o.show_again(others, None);
                     tell(o, &run, e, at);
                 }
                 Shown::Nothing => {}

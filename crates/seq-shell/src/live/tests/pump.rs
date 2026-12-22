@@ -175,6 +175,60 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
 }
 
 #[tokio::test]
+async fn save_failure_reaches_windows_outside_the_turn_before_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("sequence.db");
+    let store = Store::open(&db).unwrap();
+    let thread = store.create_thread("t", "codex", None).unwrap();
+    let (events, notices) = crate::channel_events();
+    let live = Live::new_in(
+        Arc::new(Mutex::new(store)),
+        sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask).0,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        events.clone(),
+        dir.path().into(),
+        dir.path().into(),
+        Box::new(Vec::new),
+    );
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch("CREATE TRIGGER no_messages BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk is full'); END;").unwrap();
+    let (tx, rx) = mpsc::channel(2);
+    tx.send(AgentEvent::Text {
+        delta: "unsaved".into(),
+        phase: None,
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    let pump = live.pump(
+        thread,
+        "codex".into(),
+        rx,
+        move |ev| {
+            events.send("stream", ev).unwrap();
+            true
+        },
+        |_| {},
+    );
+    assert!(pump.await.unwrap().unwrap_err().contains("disk is full"));
+    let mut warned = false;
+    while let Ok((topic, p)) = notices.try_recv() {
+        if topic == "store://failed" && p["thread_id"] == thread {
+            assert!(p["message"].as_str().unwrap().contains("disk is full"));
+            assert_eq!(p["sticky"], true);
+            assert_eq!(p["keep_live"], true);
+            warned = true;
+        }
+        if topic == "stream" && p["type"] == "exit" {
+            assert!(warned);
+        }
+    }
+    assert!(warned);
+}
+
+#[tokio::test]
 async fn the_event_pump_stops_and_surfaces_a_store_write_failure() {
     let dir = scratch("pump-store-failure");
     let db = dir.join("sequence.db");
