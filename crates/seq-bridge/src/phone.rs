@@ -1867,9 +1867,7 @@ pub mod tests {
                         .find(|(conn, _)| conn.close_reason().is_none())
                     {
                         if remaining
-                            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                                n.checked_sub(1)
-                            })
+                            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
                             .is_ok()
                         {
                             conn.close(0u32.into(), b"lost");
