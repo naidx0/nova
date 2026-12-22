@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use stencil_ui::{Document, Event, EventKind, Key, NodeId, ui};
 
-use super::Shared;
+use super::{Shared, icons::Icon};
 use crate::{
     rows::tokens,
     state::{Float, Held, Input, Land, Menu, State},
@@ -123,11 +123,10 @@ fn memory(doc: &mut Document, to: NodeId, state: &State, pane: u64) -> NodeId {
     const GREYS: [&str; 4] = ["#e6e6e6", "#a0a0a0", "#6e6e6e", "#474747"];
     let session = state.menu_session();
     let full = session.and_then(|id| state.talk(&id)?.memory.clone()).unwrap_or_default();
-    let used = full.limit.map(|limit| tokens((limit as f32 * full.used) as u64));
     ui!(retain doc, to =>
         <div class="mem">
             if full.parts.is_empty() {
-                <div class="mr">"In use"<small>{used.unwrap_or_else(|| format!("{:.0}%", full.used * 100.0))}</small></div>
+                <div class="mr">"In use"<small>{tokens(full.used)}</small></div>
             } else {
                 <div>
                     <div class="sg">

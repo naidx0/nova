@@ -21,7 +21,7 @@ use stencil_ui::{Document, NodeId, css::TimingFunction, sheet};
 
 use crate::{
     reveal::Reveals,
-    state::{Dirty, Input, State},
+    state::{Input, State},
 };
 
 /// How everything in the window moves: quick away, soft to rest.
@@ -107,11 +107,7 @@ impl View {
 
     /// Draws the parts that changed.
     pub fn draw(&self, doc: &mut Document) {
-        let dirty = {
-            let mut state = self.shared.state.borrow_mut();
-            let pace = state.dirty.pace;
-            std::mem::replace(&mut state.dirty, Dirty { pace, ..Dirty::default() })
-        };
+        let dirty = std::mem::take(&mut self.shared.state.borrow_mut().dirty);
         let (root, shared) = (self.root, &self.shared);
         doc.toggle_class(root, "slim", shared.state.borrow().slim);
         if dirty.left {
@@ -130,8 +126,7 @@ impl View {
 
     /// Shows the newest pace in the graphs on screen, and nothing else.
     pub fn draw_pace(&self, doc: &mut Document) {
-        let mut state = self.shared.state.borrow_mut();
-        state.dirty.pace = false;
+        let state = self.shared.state.borrow();
         for pane in state.panes() {
             let Some(session) = pane.show.chat() else { continue };
             if let Some(talk) = state.talk(session)
@@ -143,16 +138,16 @@ impl View {
         }
     }
 
-    /// When a clock on screen shows its next second. Drawing it is asked for once that is here.
-    pub fn next_second(&self, now: f64) -> Option<f64> {
+    /// How long until a clock on screen shows its next second, when there is one.
+    pub fn next_second(&self) -> Option<f64> {
         let mut state = self.shared.state.borrow_mut();
-        let began = state.panes().iter().filter_map(|p| p.show.chat()).filter(|id| state.is_working(id));
-        let began = began.filter_map(|id| state.talk(id)?.began_ms).min()?;
-        let second = ((self.shared.epoch_ms - began) as f64 + now) / 1000.0;
-        if self.second.replace(second as u64) != second as u64 {
+        let clocks = state.panes().iter().filter_map(|p| p.show.chat()).filter(|id| state.is_working(id));
+        let began = clocks.filter_map(|id| state.began(id)).min()?;
+        let ran = (state.now_ms - began).max(0) as u64;
+        if self.second.replace(ran / 1000) != ran / 1000 {
             state.dirty.panes = true;
         }
-        Some(now + (1.0 - second.fract()) * 1000.0 + 1.0)
+        Some((1000 - ran % 1000) as f64)
     }
 
     /// Chats that show their end keep showing it while they grow.

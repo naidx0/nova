@@ -77,7 +77,7 @@ fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: boo
         Show::Session(id) => state.project_of(id).map(|p| p.name.clone()),
         Show::Tool { tool: Tool::Changes, session: Some(id) } => changes(id),
         Show::Tool { tool: Tool::Files, session: Some(id) } => {
-            state.changes(id).map(|c| format!("{} changed", c.files))
+            state.changes(id).and_then(|c| c.files).map(|n| format!("{n} changed"))
         }
         Show::Tool { tool: Tool::Terminal, session: Some(id) } => state.project_of(id).map(|p| p.name.clone()),
         _ => None,

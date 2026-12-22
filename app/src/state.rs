@@ -11,16 +11,20 @@ use std::collections::{HashMap, HashSet};
 pub use find::{Choice, Hit, engine_name, how_name};
 pub use hands::{Area, Held, Land, Place};
 use nova_model::{
-    Act, Agent, Ask, Block, Changes, Computer, Event, FileDiff, How, Id, Link, Model, Phase, Pick, Project, Session,
-    Space, Status, Step, Tool,
+    Act, Agent, Ask, Block, Call, Changes, Computer, Event, FileDiff, How, Id, Kind, Link, Model, Phase, Pick, Project,
+    Session, Space, Status, Step, Tool,
 };
-
-use crate::news::{Call, Kind, Memory, News, Usage};
 
 /// Below this a window has room for one thing beside the main one, and only with the left side away.
 const ROOM: f32 = 900.0;
 /// About four minutes at five values a second.
 const MOST_PACE: usize = 1200;
+/// Characters in one beat that fill the graph to its top.
+const FULL: f32 = 120.0;
+/// This many silent beats leave the whole graph flat.
+const FLAT: usize = 20;
+/// The live graph moves this often, in ms.
+pub const BEAT: f64 = 200.0;
 
 /// What one pane shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +74,31 @@ pub struct Desk {
     pub cur: usize,
 }
 
+/// How full a model's memory is, in tokens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Memory {
+    pub used: u64,
+    pub limit: u64,
+    /// What fills it, largest first; empty when that is not known.
+    pub parts: Vec<(String, u64)>,
+}
+
+impl Memory {
+    /// 0 to 1.
+    pub fn share(&self) -> f32 {
+        (self.used as f32 / self.limit.max(1) as f32).min(1.0)
+    }
+}
+
+/// What a turn has used so far, in tokens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Usage {
+    pub read: u64,
+    pub written: u64,
+    pub usd: Option<f64>,
+    pub plan: bool,
+}
+
 /// What the engine told about one session's inside.
 #[derive(Clone, Debug, Default)]
 pub struct Talk {
@@ -79,12 +108,12 @@ pub struct Talk {
     pub plan: Vec<Phase>,
     pub agents: Vec<Agent>,
     pub memory: Option<Memory>,
-    /// The calls of each `Work` block.
-    pub calls: HashMap<usize, Vec<Call>>,
-    /// How fast the last turn went, first to last.
+    /// How fast the last turn went, first to last: one value for every [`BEAT`].
     pub pace: Vec<(Kind, f32)>,
+    /// The kind of work heard of last, and how much came back since the last beat.
+    coming: Option<(Kind, u32)>,
     pub usage: Option<Usage>,
-    pub began_ms: Option<i64>,
+    began_ms: Option<i64>,
     /// How many agents were stopped with it.
     stopped: Option<usize>,
     pub diffs: Option<Vec<FileDiff>>,
@@ -169,6 +198,8 @@ pub enum Input {
         ask: Id,
         text: String,
     },
+    /// Pick or drop one answer of a question that takes several.
+    PickAnswer(String),
     Drawer {
         pane: u64,
         drawer: Drawer,
@@ -252,12 +283,10 @@ pub struct Dirty {
     pub top: bool,
     pub panes: bool,
     pub float: bool,
-    /// Only the live graphs.
-    pub pace: bool,
 }
 
 impl Dirty {
-    pub const ALL: Self = Self { left: true, top: true, panes: true, float: true, pace: true };
+    pub const ALL: Self = Self { left: true, top: true, panes: true, float: true };
 }
 
 pub struct State {
@@ -301,6 +330,12 @@ pub struct State {
     pub naming: Option<u64>,
 
     last: Option<Id>,
+    /// A session that started and has no row yet.
+    awaited: Option<Id>,
+    /// The time of day, set by the window before anything else happens.
+    pub now_ms: i64,
+    /// Picked so far, for a question with more than one answer.
+    pub picked: Vec<String>,
     watching: HashSet<Id>,
     /// Tools on screen whose contents were asked for.
     asked: HashSet<(Tool, Id)>,
@@ -341,6 +376,9 @@ impl Default for State {
             went: 0,
             naming: None,
             last: None,
+            awaited: None,
+            now_ms: 0,
+            picked: Vec::new(),
             watching: HashSet::new(),
             asked: HashSet::new(),
             width: 1280.0,
@@ -411,7 +449,7 @@ impl State {
         match show {
             Show::New { .. } => "New tab".into(),
             Show::Starting { text } => short(text),
-            Show::Session(id) => self.session(id).map_or_else(String::new, |s| s.title.clone()),
+            Show::Session(id) => self.session(id).map_or_else(|| "New session".into(), |s| s.title.clone()),
             Show::Agent { session, id } => self
                 .talk(session)
                 .and_then(|t| t.agents.iter().find(|a| a.id == *id))
@@ -493,19 +531,20 @@ impl State {
 
     /// What kind of work a session is at.
     pub fn kind(&self, session: &str) -> Kind {
-        self.talk(session).and_then(|t| t.pace.last()).map_or(Kind::Think, |p| p.0)
+        self.talk(session).and_then(|t| t.coming).map_or(Kind::Think, |c| c.0)
     }
 
-    /// The call a block is making now.
-    pub fn calling(&self, session: &str, at: usize) -> Option<&Call> {
-        self.talk(session)?.calls.get(&at)?.last().filter(|c| c.took_ms.is_none())
-    }
-
-    /// Every call since the person last said something.
-    pub fn trace(&self, session: &str) -> Vec<&Call> {
+    /// Every call since the person last said something, with when it was made in that turn, in ms.
+    pub fn trace(&self, session: &str) -> Vec<(u64, &Call)> {
         let Some(talk) = self.talk(session) else { return Vec::new() };
         let from = talk.blocks.iter().rposition(|b| matches!(b, Block::You { queued: false, .. })).unwrap_or(0);
-        (from..talk.blocks.len()).filter_map(|i| talk.calls.get(&i)).flatten().collect()
+        let calls = talk.blocks[from..].iter().flat_map(|b| match b {
+            Block::Work { calls, .. } => &calls[..],
+            _ => &[],
+        });
+        let calls: Vec<&Call> = calls.collect();
+        let began = talk.began_ms.or(calls.first().map(|c| c.at_ms)).unwrap_or(0);
+        calls.into_iter().map(|c| ((c.at_ms - began).max(0) as u64, c)).collect()
     }
 
     /// One line for what a session is doing, or how it ended.
@@ -515,12 +554,8 @@ impl State {
         match s.status {
             Status::Working | Status::Queued | Status::Asks => {
                 let blocks = self.talk(session).map_or(&[][..], |t| &t.blocks);
-                let at = blocks.len().saturating_sub(1);
                 match blocks.last() {
-                    Some(Block::Work { title, done: false, .. }) => match self.calling(session, at) {
-                        Some(call) => format!("{} {}", call.doing, call.target),
-                        None => title.clone(),
-                    },
+                    Some(Block::Work { title, text, calls, done: false }) => working_on(title, text, calls),
                     Some(Block::Say { done: false, .. }) => "Writing the answer".into(),
                     _ => s.now.clone(),
                 }
@@ -530,18 +565,22 @@ impl State {
             Status::Stopped => "Stopped".into(),
             Status::Failed => "Failed".into(),
             Status::Done | Status::Idle => match self.changes(session) {
-                Some(Changes { files: 1, .. }) => "Done, 1 file changed".into(),
-                Some(c) => format!("Done, {} files changed", c.files),
-                None => "Done".into(),
+                Some(Changes { files: Some(1), .. }) => "Done, 1 file changed".into(),
+                Some(Changes { files: Some(n), .. }) => format!("Done, {n} files changed"),
+                _ => "Done".into(),
             },
         }
     }
 
+    pub fn began(&self, session: &str) -> Option<i64> {
+        self.talk(session)?.began_ms
+    }
+
     /// How long the turn has run, or how long the last one took.
-    pub fn turn_time(&self, session: &str, now_ms: i64) -> Option<u64> {
+    pub fn turn_time(&self, session: &str) -> Option<u64> {
         let talk = self.talk(session)?;
         if self.is_working(session) {
-            return Some((now_ms - talk.began_ms?).max(0) as u64 / 1000);
+            return Some((self.now_ms - talk.began_ms?).max(0) as u64 / 1000);
         }
         talk.blocks.iter().rev().find_map(|b| match b {
             Block::Ended { took_ms, .. } => Some(took_ms / 1000),
@@ -558,21 +597,15 @@ impl State {
     }
 
     pub fn changes(&self, session: &str) -> Option<Changes> {
-        self.session(session)?.changes.filter(|c| c.files > 0)
+        self.session(session)?.changes.filter(|c| c.files.unwrap_or(c.added + c.removed) > 0)
     }
 
     // News from the engine.
 
-    pub fn apply(&mut self, news: impl Into<News>) -> Vec<Act> {
-        let event = match news.into() {
-            News::Event(event) => event,
-            news => {
-                self.note(news);
-                return Vec::new();
-            }
-        };
+    pub fn apply(&mut self, event: Event) -> Vec<Act> {
         self.dirty = match &event {
-            Event::Text { .. } | Event::Memory { .. } | Event::Term { .. } | Event::TermEnded { .. } => {
+            Event::Pace { .. } => self.dirty,
+            Event::Text { .. } | Event::Usage { .. } | Event::Term { .. } | Event::TermEnded { .. } => {
                 Dirty { panes: true, ..self.dirty }
             }
             _ => Dirty::ALL,
@@ -590,6 +623,12 @@ impl State {
             }
             Event::Projects(list) => self.projects = list,
             Event::Sessions(list) => {
+                // One that works already began about when it was last spoken to.
+                for s in list.iter().filter(|s| s.status == Status::Working) {
+                    if !self.is_working(&s.id) {
+                        self.begin(&s.id, s.last_at_ms);
+                    }
+                }
                 self.sessions = list;
                 self.forget_missing();
             }
@@ -598,12 +637,20 @@ impl State {
                 if changed && self.shows_tool(Tool::Changes, &session.id) {
                     acts.push(Act::Diffs { session: session.id.clone() });
                 }
+                let was = self.session(&session.id).map(|s| s.status);
+                if session.status == Status::Working && was != Some(Status::Working) {
+                    self.begin(&session.id, self.now_ms);
+                }
                 match self.sessions.iter_mut().find(|s| s.id == session.id) {
                     Some(old) => *old = session,
-                    None => self.started(session),
+                    None => {
+                        self.awaited.take_if(|id| *id == session.id);
+                        self.sessions.push(session);
+                    }
                 }
             }
             Event::Gone(id) => {
+                self.awaited.take_if(|a| *a == id);
                 self.sessions.retain(|s| s.id != id);
                 self.forget_missing();
             }
@@ -624,69 +671,68 @@ impl State {
             }
             Event::Plan { session, phases } => self.talks.entry(session).or_default().plan = phases,
             Event::Agents { session, list } => self.talks.entry(session).or_default().agents = list,
-            Event::Memory { session, used } => {
-                self.talks.entry(session).or_default().memory.get_or_insert_default().used = used;
+            Event::Memory { session, used, limit, parts } => {
+                self.talks.entry(session).or_default().memory = Some(Memory { used, limit, parts });
             }
+            Event::Usage { session, read, written, usd, plan } => {
+                self.talks.entry(session).or_default().usage = Some(Usage { read, written, usd, plan });
+            }
+            Event::Pace { session, kind, amount } => {
+                let coming = &mut self.talks.entry(session).or_default().coming;
+                // Another kind of work changes the marks too.
+                if coming.map(|c| c.0) != Some(kind) {
+                    self.dirty = Dirty::ALL;
+                }
+                *coming = Some((kind, coming.map_or(0, |c| c.1).saturating_add(amount)));
+            }
+            Event::Pick { session, pick } => _ = self.picks.insert(session, pick),
+            Event::Started { session, .. } => self.started(session),
             Event::Diffs { session, files } => self.talks.entry(session).or_default().diffs = Some(files),
             Event::Files { session, folder, entries } => {
                 self.talks.entry(session).or_default().folders.insert(folder, entries);
             }
             Event::Term { .. } | Event::TermEnded { .. } => {}
-            Event::Failed { why } => {
+            Event::Failed { session, why, unsent } => {
                 self.failed = Some(why);
-                self.not_started();
+                match (session, unsent) {
+                    (Some(id), Some(words)) => {
+                        let draft = self.drafts.entry(id).or_default();
+                        *draft = format!("{words} {draft}").trim_end().to_owned();
+                    }
+                    (None, _) => self.not_started(),
+                    _ => {}
+                }
             }
         }
         self.watch(&mut acts);
         acts
     }
 
-    /// News the shared model has no word for yet.
-    fn note(&mut self, news: News) {
-        self.stamp += 1;
-        let was = |talk: &Talk| talk.pace.last().map(|p| p.0);
-        match news {
-            News::Event(_) => {}
-            News::Pace { session, kind, rate } => {
-                self.dirty.pace = true;
-                let talk = self.talks.entry(session).or_default();
-                // Another kind of work changes the marks too.
-                if was(talk) != Some(kind) {
-                    self.dirty = Dirty::ALL;
-                }
-                talk.pace.push((kind, rate.clamp(0.0, 1.0)));
-                // A long turn keeps its shape at half the detail.
-                if talk.pace.len() > MOST_PACE {
-                    let mut keep = false;
-                    talk.pace.retain(|_| {
-                        keep = !keep;
-                        keep
-                    });
-                }
+    /// Closes one [`BEAT`] for the sessions on screen that work. The engine says nothing while nothing comes back, so
+    /// the silence is counted here. `false` once every graph is flat: the next pace wakes the window by itself.
+    pub fn beat(&mut self) -> bool {
+        let shown: Vec<Id> = self.panes().iter().filter_map(|p| p.show.chat().cloned()).collect();
+        let mut moves = false;
+        for id in shown.iter().filter(|id| self.is_working(id)) {
+            let Some(talk) = self.talks.get_mut(id) else { continue };
+            let Some((kind, amount)) = &mut talk.coming else { continue };
+            if *amount == 0 && talk.pace.iter().rev().take(FLAT).all(|p| p.1 == 0.0) {
+                continue;
             }
-            News::Calls { session, at, list } => {
-                self.dirty.panes = true;
-                let talk = self.talks.entry(session).or_default();
-                if let Some(stamp) = talk.stamps.get_mut(at) {
-                    *stamp = self.stamp;
-                }
-                talk.calls.insert(at, list);
-            }
-            News::Usage { session, usage } => {
-                self.dirty.panes = true;
-                self.talks.entry(session).or_default().usage = Some(usage);
-            }
-            News::Memory { session, memory } => {
-                (self.dirty.panes, self.dirty.float) = (true, true);
-                self.talks.entry(session).or_default().memory = Some(memory);
-            }
-            News::Turn { session, began_ms } => {
-                self.dirty = Dirty::ALL;
-                let talk = self.talks.entry(session).or_default();
-                (talk.began_ms, talk.stopped, talk.usage) = (Some(began_ms), None, None);
-                talk.pace.clear();
+            moves = true;
+            // Ten characters are already something, and a page at once is not a hundred times as much.
+            let rate = (1.0 + std::mem::take(amount) as f32).ln() / FULL.ln();
+            talk.pace.push((*kind, rate.min(1.0)));
+            // A long turn keeps its shape at half the detail.
+            if talk.pace.len() > MOST_PACE {
+                let mut keep = false;
+                talk.pace.retain(|_| {
+                    keep = !keep;
+                    keep
+                });
             }
         }
+        moves
     }
 
     fn chat(&mut self, session: Id, at: usize, blocks: Vec<Block>) {
@@ -710,20 +756,24 @@ impl State {
                 talk.stamps[i] = self.stamp;
             }
         }
-        talk.calls.retain(|i, _| *i < at || matches!(blocks.get(*i - at), Some(Block::Work { .. })));
         talk.blocks.truncate(at);
         talk.blocks.extend(blocks);
     }
 
-    /// A session nobody knew: the pane that asked for one becomes it.
-    fn started(&mut self, session: Session) {
-        let id = session.id.clone();
+    fn begin(&mut self, session: &str, at_ms: i64) {
+        let talk = self.talks.entry(session.to_owned()).or_default();
+        (talk.began_ms, talk.stopped, talk.usage, talk.coming) = (Some(at_ms), None, None, None);
+        talk.pace.clear();
+    }
+
+    /// The page that asked for a session becomes it.
+    fn started(&mut self, id: Id) {
         let mut panes = self.desks.values_mut().flat_map(|d| d.tabs.iter_mut().flatten());
         if let Some(pane) = panes.find(|p| matches!(p.show, Show::Starting { .. })) {
             pane.show = Show::Session(id.clone());
-            self.last = Some(id);
+            self.last = Some(id.clone());
         }
-        self.sessions.push(session);
+        self.awaited = Some(id);
     }
 
     /// The words go back into the box they came from.
@@ -738,7 +788,9 @@ impl State {
 
     /// Panes of sessions that are gone go too.
     fn forget_missing(&mut self) {
-        let known: HashSet<&Id> = self.sessions.iter().map(|s| &s.id).collect();
+        // A new session can be on screen before its row comes.
+        self.awaited.take_if(|id| self.sessions.iter().any(|s| s.id == *id));
+        let known: HashSet<&Id> = self.sessions.iter().map(|s| &s.id).chain(&self.awaited).collect();
         let gone = |show: &Show| match show {
             Show::Session(id) | Show::Agent { session: id, .. } | Show::Tool { session: Some(id), .. } => {
                 !known.contains(id)
@@ -826,7 +878,12 @@ impl State {
             }
             Input::Settled => self.old_open = !self.old_open,
             Input::Settle { session, on } => acts.push(Act::Settle { session, on }),
+            Input::PickAnswer(text) => match self.picked.iter().position(|p| *p == text) {
+                Some(i) => _ = self.picked.remove(i),
+                None => self.picked.push(text),
+            },
             Input::Answer { ask, text } => {
+                self.picked.clear();
                 if let Some(i) = self.asks.iter().position(|a| a.id == ask) {
                     let ask = self.asks.remove(i);
                     acts.push(Act::Answer { ask: ask.id, session: ask.session, text });
@@ -1204,6 +1261,25 @@ fn draft_key(show: &Show) -> &Id {
     match show {
         Show::Session(id) => id,
         _ => &NEW,
+    }
+}
+
+/// The live line of a chat: the call being made, else that it thinks.
+pub fn working_on(title: &str, text: &str, calls: &[Call]) -> String {
+    match calls.last().filter(|c| c.took_ms.is_none()) {
+        Some(call) => format!("{} {}", doing(call.kind), call.target),
+        // A title comes from the thought itself, which is open right below while it is live.
+        None if text.is_empty() && !title.is_empty() => title.into(),
+        None => doing(Kind::Think).into(),
+    }
+}
+
+fn doing(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Think => "Thinking",
+        Kind::Read => "Reading",
+        Kind::Edit => "Changing",
+        Kind::Run => "Running",
     }
 }
 

@@ -2,14 +2,13 @@
 
 use std::rc::Rc;
 
-use nova_model::{Block, FileDiff, Id, Line, Side, Status, Tool};
+use nova_model::{Block, Call, FileDiff, Id, Kind as Work, Line, Side, Tool};
 use stencil_ui::{Document, Event, ItemSelection, NodeId, ui};
 
 use super::{Shared, dots::css, icons::Icon, md};
 use crate::{
-    news::{Call, Kind},
     rows::{self, Kind, Row},
-    state::{Input, State, Talk},
+    state::{Input, State, Talk, working_on},
 };
 
 /// Scrolled up further than this, a chat stays where the person put it.
@@ -154,17 +153,16 @@ fn row(doc: &mut Document, at: NodeId, state: &State, shared: &Shared, session: 
             node
         }
         Block::Work { title, text, calls, done } => {
-            let some = !text.is_empty()
-                || !calls.is_empty()
-                || state.talk(session).is_some_and(|t| t.calls.contains_key(&row.at));
+            let mut thought = NodeId::default();
+            let some = !text.is_empty() || !calls.is_empty();
             let open = !done || state.is_unfolded(session, row.at);
             let turn = state.moving.iter().any(|(id, end)| id == session && *end > row.at);
-            let mut thought = NodeId::default();
-            let list = state.talk(session).and_then(|t| t.calls.get(&row.at)).map_or(&[][..], Vec::as_slice);
-            let now = state.calling(session, row.at);
-            // While it works the line says what it does now, afterwards what it was mostly about.
-            let kind = if *done { list.iter().map(|c| c.kind).max_by_key(|k| *k as u8) } else { now.map(|c| c.kind) };
-            let line = now.filter(|_| !done).map_or(title.clone(), |c| format!("{} {}", c.doing, c.target));
+            // While it works the mark says what it does now, afterwards what it was mostly about.
+            let kind = match calls.last() {
+                _ if *done => calls.iter().map(|c| c.kind).max_by_key(|k| *k as u8),
+                Some(call) if call.took_ms.is_none() => Some(call.kind),
+                _ => None,
+            };
             let node = ui!(retain doc, at =>
                 <div class="gr" class:c={row.shut} class:grow={turn && !row.shut && *done}><div>
                     if some && *done {
@@ -173,19 +171,17 @@ fn row(doc: &mut Document, at: NodeId, state: &State, shared: &Shared, session: 
                         </button>
                     } else {
                         <div class="hd">
-                            {|doc: &mut Document, at| kind_mark(doc, at, kind, !done)}<span class:sh={!done}>{line}</span>
+                            {|doc: &mut Document, at| kind_mark(doc, at, kind, !done)}<span class:sh={!done}>{working_on(title, text, calls)}</span>
                         </div>
                     }
                     <div class="gr" class:c={!open}><div>
                         <p ref={&mut thought} class="th" class:gone={text.is_empty()}></p>
-                        if !list.is_empty() && *done {
+                        if !calls.is_empty() && *done {
                             <div class="tls">
-                                for (i, c) in list.iter().enumerate(), key = i {
-                                    {|doc: &mut Document, at| call(doc, at, c, false)}
+                                for (i, c) in calls.iter().enumerate(), key = i {
+                                    <div>{|doc: &mut Document, at| call(doc, at, c, None)}</div>
                                 }
                             </div>
-                        } else if !calls.is_empty() {
-                            <p class="tls">{calls.join(", ")}</p>
                         }
                     </div></div>
                 </div></div>
@@ -207,21 +203,21 @@ fn row(doc: &mut Document, at: NodeId, state: &State, shared: &Shared, session: 
 }
 
 /// The icon of a kind of work, in its colour while it is live.
-fn kind_mark(doc: &mut Document, at: NodeId, kind: Option<Kind>, live: bool) -> NodeId {
-    let kind = kind.unwrap_or(Kind::Think);
+fn kind_mark(doc: &mut Document, at: NodeId, kind: Option<Work>, live: bool) -> NodeId {
+    let kind = kind.unwrap_or(Work::Think);
     let colour = live.then(|| css(kind));
     ui!(retain doc, at => <i class="mk" style:color={colour.as_deref()}><i:{Icon::from(kind)}/></i>)
 }
 
 /// One call: its kind, what it was made on, what came of it and how long it took.
-pub fn call(doc: &mut Document, at: NodeId, call: &Call, timed: bool) -> NodeId {
+pub fn call(doc: &mut Document, at: NodeId, call: &Call, at_ms: Option<u64>) -> NodeId {
     let took =
         call.took_ms.map(|ms| if ms > 999 { format!("{:.1} s", ms as f64 / 1000.0) } else { format!("{ms} ms") });
     ui!(retain doc, at =>
-        <div class="tw" class:timed={timed} class:now={call.took_ms.is_none()}>
-            if timed { <small>{rows::minutes(call.at_ms / 1000)}</small> }
+        <div class="tw" class:timed={at_ms.is_some()} class:now={call.took_ms.is_none()}>
+            if let Some(ms) = at_ms { <small>{rows::minutes(ms / 1000)}</small> }
             <i class="mk" style:color={css(call.kind).as_str()}><i:{Icon::from(call.kind)}/></i>
-            <span>{&call.target}</span><em>{&call.result}</em><small class="end">{took}</small>
+            <span>{&call.target}</span><em>{if call.failed && call.result.is_empty() { "Failed" } else { &call.result }}</em><small class="end">{took}</small>
         </div>
     )
 }
@@ -232,7 +228,7 @@ fn diff(doc: &mut Document, at: NodeId, file: &FileDiff) -> NodeId {
         <div class="code">
             <div class="f"><span>{&file.path}</span><span>{counts(file.added, file.removed)}</span></div>
             for (i, l) in file.lines.iter().take(LINES).enumerate(), key = i {
-                {|doc: &mut Document, at| line(doc, at, l)}
+                <div>{|doc: &mut Document, at| line(doc, at, l)}</div>
             }
             if more > 0 {
                 <button class="more" on:click={Input::Side(Tool::Changes)}>{format!("{more} more lines")}</button>

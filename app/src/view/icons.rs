@@ -1,8 +1,7 @@
 //! The mockup's icons, each one path on a 16 by 16 grid.
 
+use nova_model::Kind as Work;
 use stencil_ui::{Document, NodeId, RetainedComponent, SvgElement, Tag};
-
-use crate::news::Kind;
 
 macro_rules! icons {
     ($($name:ident $width:literal $path:literal)*) => {
@@ -73,13 +72,13 @@ impl RetainedComponent for Icon {
     }
 }
 
-impl From<Kind> for Icon {
-    fn from(kind: Kind) -> Self {
+impl From<Work> for Icon {
+    fn from(kind: Work) -> Self {
         match kind {
-            Kind::Think => Self::Think,
-            Kind::Read => Self::Read,
-            Kind::Edit => Self::Edit,
-            Kind::Run => Self::Run,
+            Work::Think => Self::Think,
+            Work::Read => Self::Read,
+            Work::Edit => Self::Edit,
+            Work::Run => Self::Run,
         }
     }
 }

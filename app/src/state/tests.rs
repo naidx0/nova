@@ -183,7 +183,7 @@ fn changes_and_files_are_asked_for_when_they_come_on_screen() {
     assert_eq!(s.on(Input::Side(Tool::Files)), [Act::Files { session: "cart".into(), folder: String::new() }]);
     assert_eq!(s.on(Input::Slim), []);
     let more = Session {
-        changes: Some(Changes { files: 1, added: 2, removed: 0 }),
+        changes: Some(Changes { files: Some(1), added: 2, removed: 0 }),
         ..session("cart", "shop", Status::Working)
     };
     assert_eq!(s.apply(Event::Session(more)), [Act::Diffs { session: "cart".into() }], "more changed");
@@ -518,74 +518,128 @@ fn a_gap_drags_only_so_far() {
 }
 
 fn call(target: &str, took_ms: Option<u64>) -> Call {
-    Call { kind: Kind::Read, doing: "Reading".into(), target: target.into(), took_ms, ..Call::default() }
+    Call { kind: Kind::Read, target: target.into(), took_ms, at_ms: 5000, ..Call::default() }
 }
 
-fn working(s: &mut State, title: &str) {
-    let work = Block::Work { title: title.into(), text: String::new(), calls: vec![], done: false };
+/// Block 1 of the chat "cart": a thought that is under way, with these calls.
+fn thinks(s: &mut State, calls: Vec<Call>) {
+    let work = Block::Work { title: String::new(), text: "Hm".into(), calls, done: false };
     s.apply(Event::Chat { session: "cart".into(), at: 0, blocks: vec![you("Fix it"), work] });
 }
 
 #[test]
 fn the_line_above_the_box_names_the_call_being_made() {
     let mut s = state();
-    working(&mut s, "Thinking");
+    thinks(&mut s, vec![]);
     assert_eq!(s.doing("cart"), "Thinking");
-    let calls = |list| News::Calls { session: "cart".into(), at: 1, list };
-    s.apply(calls(vec![call("a.rs", Some(4)), call("b.rs", None)]));
+    thinks(&mut s, vec![call("a.rs", Some(4)), call("b.rs", None)]);
     assert_eq!(s.doing("cart"), "Reading b.rs");
-    s.apply(calls(vec![call("a.rs", Some(4)), call("b.rs", Some(9))]));
+    thinks(&mut s, vec![call("a.rs", Some(4)), call("b.rs", Some(9))]);
     assert_eq!(s.doing("cart"), "Thinking");
-    let changes = Some(Changes { files: 1, added: 2, removed: 0 });
+    let changes = Some(Changes { files: Some(1), added: 2, removed: 0 });
     s.apply(Event::Session(Session { changes, ..session("cart", "shop", Status::Done) }));
     assert_eq!(s.doing("cart"), "Done, 1 file changed");
 }
 
 #[test]
-fn the_trace_holds_this_turn_and_calls_go_with_their_block() {
+fn the_trace_holds_this_turn_only() {
     let mut s = state();
-    working(&mut s, "Thinking");
-    s.apply(News::Calls { session: "cart".into(), at: 1, list: vec![call("a.rs", Some(4))] });
+    thinks(&mut s, vec![call("a.rs", Some(4))]);
     assert_eq!(s.trace("cart").len(), 1);
     s.apply(Event::Chat { session: "cart".into(), at: 2, blocks: vec![ended(), you("And now?")] });
     assert_eq!(s.trace("cart").len(), 0);
-    s.apply(Event::Chat { session: "cart".into(), at: 1, blocks: vec![you("Again")] });
-    assert!(s.talk("cart").unwrap().calls.is_empty());
+}
+
+fn pace(s: &mut State, kind: Kind, amount: u32) {
+    s.apply(Event::Pace { session: "cart".into(), kind, amount });
 }
 
 #[test]
-fn pace_draws_only_the_graph_until_the_kind_of_work_changes() {
+fn only_another_kind_of_work_draws_more_than_the_graph() {
     let mut s = state();
-    let pace = |kind, rate| News::Pace { session: "cart".into(), kind, rate };
-    s.apply(pace(Kind::Read, 0.4));
+    pace(&mut s, Kind::Read, 40);
     s.dirty = Dirty::default();
-    s.apply(pace(Kind::Read, 7.0));
-    assert_eq!(s.dirty, Dirty { pace: true, ..Dirty::default() });
-    assert_eq!(s.talk("cart").unwrap().pace[1].1, 1.0);
-    s.apply(pace(Kind::Run, 0.4));
+    pace(&mut s, Kind::Read, 40);
+    assert_eq!(s.dirty, Dirty::default());
+    pace(&mut s, Kind::Run, 1);
     assert!(s.dirty.left && s.dirty.top);
     assert_eq!(s.kind("cart"), Kind::Run);
 }
 
 #[test]
+fn the_graph_goes_flat_when_nothing_comes_back_and_then_rests() {
+    let mut s = state();
+    assert!(!s.beat());
+    s.on(Input::Go("cart".into()));
+    pace(&mut s, Kind::Read, 5000);
+    assert!(s.beat());
+    assert_eq!(s.talk("cart").unwrap().pace, [(Kind::Read, 1.0)]);
+    assert!((0..FLAT).all(|_| s.beat()));
+    assert!(!s.beat(), "a flat graph has nothing more to show");
+    pace(&mut s, Kind::Read, 9);
+    assert!(s.beat());
+    s.apply(Event::Session(session("cart", "shop", Status::Done)));
+    pace(&mut s, Kind::Read, 9);
+    assert!(!s.beat(), "a session at rest costs nothing");
+}
+
+#[test]
 fn a_long_turn_keeps_a_bounded_pace_and_a_new_one_starts_flat() {
     let mut s = state();
+    s.on(Input::Go("cart".into()));
     for _ in 0..5000 {
-        s.apply(News::Pace { session: "cart".into(), kind: Kind::Read, rate: 0.5 });
+        pace(&mut s, Kind::Read, 30);
+        s.beat();
     }
     assert!((MOST_PACE / 2..=MOST_PACE).contains(&s.talk("cart").unwrap().pace.len()));
-    s.apply(News::Turn { session: "cart".into(), began_ms: 1000 });
+    s.apply(Event::Session(session("cart", "shop", Status::Done)));
+    s.apply(Event::Session(session("cart", "shop", Status::Working)));
     assert!(s.talk("cart").unwrap().pace.is_empty());
 }
 
 #[test]
 fn a_turn_counts_up_and_then_says_how_long_it_took() {
     let mut s = state();
-    assert_eq!(s.turn_time("cart", 9000), None);
-    s.apply(News::Turn { session: "cart".into(), began_ms: 1000 });
-    assert_eq!(s.turn_time("cart", 9000), Some(8));
+    s.now_ms = 1000;
+    s.apply(Event::Session(session("page", "site", Status::Working)));
+    s.now_ms = 9000;
+    assert_eq!(s.turn_time("page"), Some(8));
     s.apply(Event::Chat { session: "page".into(), at: 0, blocks: vec![you("Hi"), ended()] });
-    assert_eq!(s.turn_time("page", 9_000_000), Some(1));
+    s.apply(Event::Session(session("page", "site", Status::Done)));
+    assert_eq!(s.turn_time("page"), Some(1));
+}
+
+#[test]
+fn several_answers_go_out_one_to_a_line() {
+    let mut s = state();
+    for word in ["Mugs", "Cards", "Mugs", "Posters"] {
+        s.on(Input::PickAnswer(word.into()));
+    }
+    assert_eq!(s.picked, ["Cards", "Posters"]);
+    s.on(Input::Answer { ask: "none".into(), text: String::new() });
+    assert!(s.picked.is_empty());
+}
+
+#[test]
+fn a_new_session_stays_on_screen_until_its_row_comes() {
+    let mut s = state();
+    send(&mut s, 0, "Tidy up");
+    s.apply(Event::Started { session: "new".into(), how: How::Chat });
+    s.apply(Event::Sessions(vec![session("cart", "shop", Status::Done)]));
+    assert_eq!(shows(&s), [&Show::Session("new".into())]);
+    s.apply(Event::Sessions(vec![session("new", "shop", Status::Working)]));
+    s.apply(Event::Sessions(vec![]));
+    assert_eq!(shows(&s), [&Show::NEW]);
+}
+
+#[test]
+fn words_that_did_not_go_out_come_back() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    send(&mut s, 0, "Also Norway");
+    let (session, unsent) = (Some("cart".into()), Some("Also Norway".into()));
+    s.apply(Event::Failed { session, why: "No network".into(), unsent });
+    assert_eq!(s.draft(&Show::Session("cart".into())), "Also Norway");
 }
 
 #[test]

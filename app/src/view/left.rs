@@ -203,13 +203,12 @@ fn card(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     let row = id.as_ref().and_then(|id| doc.get_element_by_id(&format!("row-{id}")));
     let shown = shared.tip.shown.get() && session.is_some() && row.is_some();
     let Some(s) = session else { return };
-    let now = shared.epoch_ms + doc.now as i64;
     let mut card = NodeId::default();
     ui!(retain doc, root =>
         <div ref={&mut card} class="tipc" class:v={shown} role="tooltip">
             <p>{&s.now}</p>
             <div>
-                for (name, value) in facts(state, s, now), key = name {
+                for (name, value) in facts(state, s), key = name {
                     <div class="kv"><span>{name}</span><span>{value}</span></div>
                 }
             </div>
@@ -223,7 +222,7 @@ fn card(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
 }
 
 /// What is worth knowing about a session before opening it.
-fn facts(state: &State, s: &Session, now_ms: i64) -> Vec<(&'static str, String)> {
+fn facts(state: &State, s: &Session) -> Vec<(&'static str, String)> {
     let mut facts = Vec::new();
     if s.settled {
         facts.extend(state.project(&s.project).map(|p| ("Project", p.name.clone())));
@@ -236,17 +235,17 @@ fn facts(state: &State, s: &Session, now_ms: i64) -> Vec<(&'static str, String)>
     if s.agents > 0 && working {
         facts.push(("Agents", s.agents.to_string()));
     }
-    if let Some(c) = s.changes.filter(|c| c.files > 0 && !working) {
-        facts.push(("Changed", files(c.files)));
+    if let Some(c) = s.changes.and_then(|c| c.files).filter(|n| *n > 0 && !working) {
+        facts.push(("Changed", files(c)));
     }
     if working || s.status == Status::Asks {
         facts.push(("Runs on", state.computer_name(s.computer.as_deref()).into()));
     } else {
-        facts.push(("Finished", ago(now_ms - s.last_at_ms)));
+        facts.push(("Finished", ago(state.now_ms - s.last_at_ms)));
     }
     facts
 }
 
-pub fn files(count: u32) -> String {
+fn files(count: u32) -> String {
     if count == 1 { "1 file".into() } else { format!("{count} files") }
 }

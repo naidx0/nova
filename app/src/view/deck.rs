@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use nova_model::{Agent, Ask, Id, Phase, Status, Step, Tool};
+use nova_model::{Agent, Ask, Call, Id, Phase, Status, Step, Tool};
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, ui};
 
 use super::{
@@ -12,7 +12,6 @@ use super::{
     icons::Icon,
 };
 use crate::{
-    news::Call,
     rows::{clock, minutes, tokens},
     state::{Drawer, Input, Menu, State, engine_name, how_name},
 };
@@ -25,7 +24,6 @@ pub fn graph_id(pane: u64) -> String {
 }
 
 pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &State, pane: u64, id: &Id) -> NodeId {
-    let now_ms = shared.epoch_ms + doc.now as i64;
     let empty = Default::default();
     let talk = state.talk(id).unwrap_or(&empty);
     let ask = state.asks.iter().find(|a| a.session == *id);
@@ -37,10 +35,13 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
         return ui!(retain doc, parent => <div class="gone"></div>);
     }
     if let Some(ask) = ask {
-        return question(doc, parent, ask);
+        return question(doc, parent, state, ask);
     }
     let open = state.drawer.filter(|(p, _)| *p == pane).map(|d| d.1);
-    let time = state.turn_time(id, now_ms).map(minutes);
+    let time = state.turn_time(id).map(minutes);
+    let plan = state.progress(id).filter(|p| changed.is_none() && p.2 > 0);
+    let full = plan.map_or(0, |(_, done, of)| done * of.min(TICKS) / of);
+    let colour = css(state.kind(id));
     let toggle = |drawer| Input::Drawer { pane, drawer };
     ui!(retain doc, parent =>
         <div class="deck">
@@ -50,7 +51,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                         Drawer::Trace => <div>{|doc: &mut Document, at| trace(doc, at, shared, state, id)}</div>,
                         Drawer::Plan => <div>{|doc: &mut Document, at| steps(doc, at, &talk.plan, working)}</div>,
                         Drawer::Agents => <div>
-                            {|doc: &mut Document, at| cards(doc, at, state, id, &talk.agents, now_ms)}
+                            {|doc: &mut Document, at| cards(doc, at, state, id, &talk.agents, state.now_ms)}
                         </div>,
                     }
                 </div></div>
@@ -79,18 +80,13 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                         "Open a pull request"
                     </button>
                 }
-                if let Some((_, done, of)) = state.progress(id).filter(|p| changed.is_none() && p.2 > 0) {
+                if let Some((_, done, of)) = plan {
                     <button class="k" class:on={open == Some(Drawer::Plan)} title="Plan" aria-label={format!("Plan, {done} of {of} done")}
                         aria-expanded={(open == Some(Drawer::Plan)).to_string()} on:click={toggle(Drawer::Plan)}>
                         <span class="ticks">
                             for i in 0..of.min(TICKS), key = i {
-                                {|doc: &mut Document, at| {
-                                    let full = done * of.min(TICKS) / of;
-                                    let now = i == full && working;
-                                    let colour = now.then(|| css(state.kind(id)));
-                                    ui!(retain doc, at => <i class:d={i < full} class:w={now}
-                                        style:background-color={colour.as_deref()}></i>)
-                                }}
+                                <i class:d={i < full} class:w={i == full && working}
+                                    style:background-color={(i == full && working).then_some(colour.as_str())}></i>
                             }
                         </span>
                         <small>{format!("{done}/{of}")}</small>
@@ -101,7 +97,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                         aria-label={agents(talk.agents.len())} aria-expanded={(open == Some(Drawer::Agents)).to_string()}
                         on:click={toggle(Drawer::Agents)}>
                         for a in talk.agents.iter().take(8), key = a.id.clone() {
-                            {|doc: &mut Document, at| agent_mark(doc, at, state, a)}
+                            <i>{|doc: &mut Document, at| agent_mark(doc, at, state, a)}</i>
                         }
                     </button>
                 }
@@ -127,13 +123,21 @@ fn agent_mark(doc: &mut Document, at: NodeId, state: &State, agent: &Agent) -> N
     )
 }
 
-fn question(doc: &mut Document, parent: NodeId, ask: &Ask) -> NodeId {
+fn question(doc: &mut Document, parent: NodeId, state: &State, ask: &Ask) -> NodeId {
     ui!(retain doc, parent =>
         <div class="deck"><div class="dk">
             <div class="do"><i class="mk ask"><i:ask/></i><span class="n" role="status">{&ask.text}</span></div>
             for (i, option) in ask.options.iter().enumerate(), key = i {
-                <button class="k" class:y={i == 0}
-                    on:click={Input::Answer { ask: ask.id.clone(), text: option.clone() }}>{option}</button>
+                <button class="k" class:y={!ask.many && i == 0} class:on={state.picked.contains(option)}
+                    on:click={
+                        if ask.many { Input::PickAnswer(option.clone()) }
+                        else { Input::Answer { ask: ask.id.clone(), text: option.clone() } }
+                    }>{option}</button>
+            }
+            if ask.many && !state.picked.is_empty() {
+                <button class="k y" on:click={Input::Answer { ask: ask.id.clone(), text: state.picked.join("\n") }}>
+                    "Answer"
+                </button>
             }
         </div></div>
     )
@@ -141,9 +145,10 @@ fn question(doc: &mut Document, parent: NodeId, ask: &Ask) -> NodeId {
 
 /// Every call of this turn, then what it used.
 fn trace(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &State, id: &Id) -> NodeId {
-    let calls: Rc<[Call]> = state.trace(id).into_iter().cloned().collect();
+    let calls: Rc<[(u64, Call)]> = state.trace(id).into_iter().map(|(at, c)| (at, c.clone())).collect();
     let usage = state.talk(id).and_then(|t| t.usage);
-    let stamp = |(i, c): (usize, &Call)| (i as u64, stencil_hash::hash((&c.target, &c.result, c.took_ms, c.kind)));
+    let stamp =
+        |(i, (_, c)): (usize, &(u64, Call))| (i as u64, stencil_hash::hash((&c.target, &c.result, c.took_ms, c.kind)));
     let stamps: Vec<_> = calls.iter().enumerate().map(stamp).collect();
     let mut list = NodeId::default();
     let of = Rc::clone(shared);
@@ -153,13 +158,13 @@ fn trace(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &State,
             <div ref={&mut list} class="trace sc" tabindex="0" role="log" aria-label="Every step it takes"
                 on:scroll={move |doc: &mut Document, ev: &mut Event| chat::scrolled(doc, &of, ev.current)}>
                 <VirtualList rows={stamps} selection={ItemSelection::Mount} estimate={|_, _| 22.0}>
-                    |index, _key| <div>{|doc: &mut Document, at| chat::call(doc, at, &calls[index], true)}</div>
+                    |index, _key| <div>{|doc: &mut Document, at| chat::call(doc, at, &calls[index].1, Some(calls[index].0))}</div>
                 </VirtualList>
             </div>
             if let Some(u) = usage {
                 <div class="tot">
                     <span>{format!("{} read", tokens(u.read))}</span><span>{format!("{} written", tokens(u.written))}</span>
-                    <span>{u.cost.map_or("on your plan".into(), |c| format!("${c:.2}"))}</span>
+                    <span>{if u.plan { Some("on your plan".to_owned()) } else { u.usd.map(|c| format!("${c:.2}")) }}</span>
                 </div>
             }
         </div>

@@ -1,23 +1,20 @@
-//! Sample data behind `--demo`: the approved mockup's story, told through the same [`News`] an engine sends.
+//! Sample data behind `--demo`: the approved mockup's story, told through the same [`Event`]s an engine sends.
 //! It keeps no clock of its own, so a test or a picture can run it as fast as it likes.
 
 use std::collections::HashMap;
 
 use nova_model::{
-    Act, Agent, Ask, Block, Changes, Computer, Event, FileDiff, Id, Line, Link, Model, Phase, Pick, Project, Session,
-    Side, Space, Status, Step,
+    Act, Agent, Ask, Block, Call, Changes, Computer, Event, FileDiff, Id, Kind, Line, Link, Model, Phase, Pick,
+    Project, Session, Side, Space, Status, Step,
 };
 
-use crate::{
-    news::{Call, Kind, Memory, News, Usage},
-    state::Input,
-};
+use crate::state::Input;
 
 struct Timed {
     at: f64,
     /// The session whose turn this belongs to; stopping it drops the rest.
     turn: Option<Id>,
-    news: News,
+    event: Event,
 }
 
 pub struct Demo {
@@ -36,13 +33,13 @@ pub struct Demo {
 }
 
 const CART: &str = "cart";
-/// What a call says while it runs, its target, its result and how long it took.
-type Made = (Kind, &'static str, &'static str, &'static str, u64);
+/// The kind of a call, its target, its result and how long it took.
+type Made = (Kind, &'static str, &'static str, u64);
 
 const FIX: [(&str, Made); 3] = [
-    ("Compared 212 orders with the bank", (Kind::Run, "Running", "compare 212 orders", "31 off", 1840)),
-    ("Found three small errors that add up to a cent", (Kind::Read, "Reading", "cart/totals.rs", "96 lines", 25)),
-    ("Moved the rounding to the end", (Kind::Edit, "Changing", "cart/totals.rs", "+12 \u{2212}4", 28)),
+    ("Compared 212 orders with the bank", (Kind::Run, "compare 212 orders", "31 off", 1840)),
+    ("Found three small errors that add up to a cent", (Kind::Read, "cart/totals.rs", "96 lines", 25)),
+    ("Moved the rounding to the end", (Kind::Edit, "cart/totals.rs", "+12 \u{2212}4", 28)),
 ];
 const PLAN: [(&str, &[&str]); 3] = [
     ("Understand", &["Find the missing cent", "Compare with the bank"]),
@@ -69,10 +66,10 @@ const STEPS: [Thought; 4] = [
         after: "Checked every country",
         text: "The fix changes every country at once, and I only checked one. Switzerland rounds to five cents, so a single rule will be wrong there. I want to see how each country does it before I touch more.",
         calls: &[
-            (Kind::Read, "Reading", "tax/rules.json", "218 lines", 40),
-            (Kind::Read, "Reading", "cart/totals.rs", "96 lines", 22),
-            (Kind::Read, "Searching", "round(", "9 places", 61),
-            (Kind::Read, "Reading", "tax/apply.rs", "74 lines", 19),
+            (Kind::Read, "tax/rules.json", "218 lines", 40),
+            (Kind::Read, "cart/totals.rs", "96 lines", 22),
+            (Kind::Read, "round(", "9 places", 61),
+            (Kind::Read, "tax/apply.rs", "74 lines", 19),
         ],
     },
     Thought {
@@ -82,9 +79,9 @@ const STEPS: [Thought; 4] = [
         after: "Added up two receipts by hand",
         text: "Two tests still want the old cent. They could be wrong, or they could be the only ones that saw the problem. Both come out one cent lower by hand, so the tests were written for the bug.",
         calls: &[
-            (Kind::Read, "Reading", "cart/tests/old_receipts.rs", "140 lines", 24),
-            (Kind::Edit, "Changing", "cart/tests/old_receipts.rs", "+9 \u{2212}9", 31),
-            (Kind::Edit, "Changing", "tax/rules.json", "+4", 18),
+            (Kind::Read, "cart/tests/old_receipts.rs", "140 lines", 24),
+            (Kind::Edit, "cart/tests/old_receipts.rs", "+9 \u{2212}9", 31),
+            (Kind::Edit, "tax/rules.json", "+4", 18),
         ],
     },
     Thought {
@@ -93,7 +90,7 @@ const STEPS: [Thought; 4] = [
         now: "Running all 48 tests",
         after: "Ran all 48 tests",
         text: "Everything passes. That does not show the number on the page changed, so I also want to see a real cart with a real order in it.",
-        calls: &[(Kind::Run, "Running", "cargo test", "48 passed", 3140)],
+        calls: &[(Kind::Run, "cargo test", "48 passed", 3140)],
     },
     Thought {
         done: 7,
@@ -101,10 +98,7 @@ const STEPS: [Thought; 4] = [
         now: "Looking at the cart page",
         after: "Looked at the cart page",
         text: "The page says 41.97 and the bank says 41.97. The old receipts agree too. I have what I need.",
-        calls: &[
-            (Kind::Read, "Opening", "localhost:3000/cart", "200 OK", 212),
-            (Kind::Read, "Reading", "total on the page", "41.97", 35),
-        ],
+        calls: &[(Kind::Read, "localhost:3000/cart", "200 OK", 212), (Kind::Read, "total on the page", "41.97", 35)],
     },
 ];
 const ANSWER: &str = "Every country now rounds by its own rule, and all 48 tests pass. Switzerland was the odd one, since it rounds to five cents. I checked the real cart page too, and it matches the bank.";
@@ -200,24 +194,24 @@ impl Demo {
     }
 
     /// What happened by `now`.
-    pub fn due(&mut self, now: f64) -> Vec<News> {
+    pub fn due(&mut self, now: f64) -> Vec<Event> {
         let mut events = Vec::new();
         while self.queue.first().is_some_and(|t| t.at <= now) {
             let mut timed = self.queue.remove(0);
             let at = timed.at;
-            match &mut timed.news {
-                News::Event(Event::Session(session)) => match self.sessions.iter_mut().find(|s| s.id == session.id) {
+            match &mut timed.event {
+                Event::Session(session) => match self.sessions.iter_mut().find(|s| s.id == session.id) {
                     Some(old) => old.clone_from(session),
                     None => self.sessions.push(session.clone()),
                 },
-                News::Event(Event::Chat { session, at, blocks }) => {
+                Event::Chat { session, at, blocks } => {
                     let chat = self.chats.entry(session.clone()).or_default();
                     chat.truncate(*at);
                     chat.extend(blocks.iter().cloned());
                     let waiting = self.waiting.get(session).into_iter().flatten();
                     blocks.extend(waiting.map(|text| Block::You { text: text.clone(), queued: true }));
                 }
-                News::Event(Event::Text { session, at, more }) => {
+                Event::Text { session, at, more } => {
                     if let Some(Block::Work { text, .. } | Block::Say { text, .. }) =
                         self.chats.get_mut(session).and_then(|c| c.get_mut(*at))
                     {
@@ -226,13 +220,11 @@ impl Demo {
                 }
                 _ => {}
             }
-            let over = match &timed.news {
-                News::Event(Event::Session(s)) if s.status != Status::Working && timed.turn.is_some() => {
-                    Some(s.id.clone())
-                }
+            let over = match &timed.event {
+                Event::Session(s) if s.status != Status::Working && timed.turn.is_some() => Some(s.id.clone()),
                 _ => None,
             };
-            events.push(timed.news);
+            events.push(timed.event);
             if let Some(id) = over
                 && let Some(texts) = self.waiting.remove(&id)
             {
@@ -263,7 +255,7 @@ impl Demo {
             }
             Act::Settle { session, on } => self.change(now, None, &session, |s| s.settled = on),
             Act::Rename { session, title } => self.change(now, None, &session, |s| s.title = title),
-            Act::Start { project, text, computer, .. } => {
+            Act::Start { project, text, computer, how, .. } => {
                 self.started += 1;
                 let id = format!("new{}", self.started);
                 let title = if text.chars().count() > 20 {
@@ -282,6 +274,7 @@ impl Demo {
                     ..Session::default()
                 });
                 let new = self.sessions.last().cloned().unwrap_or_default();
+                self.at(now, None, Event::Started { session: id.clone(), how });
                 self.at(now, None, Event::Session(new));
                 self.say(now, &id, &text);
             }
@@ -306,13 +299,13 @@ impl Demo {
         if self.fast { 1.0 } else { ms }
     }
 
-    fn send(&mut self, event: impl Into<News>) {
+    fn send(&mut self, event: Event) {
         self.at(0.0, None, event);
     }
 
-    fn at(&mut self, at: f64, turn: Option<&str>, news: impl Into<News>) {
+    fn at(&mut self, at: f64, turn: Option<&str>, event: Event) {
         let i = self.queue.partition_point(|t| t.at <= at);
-        self.queue.insert(i, Timed { at, turn: turn.map(Id::from), news: news.into() });
+        self.queue.insert(i, Timed { at, turn: turn.map(Id::from), event });
     }
 
     fn is_working(&self, id: &str) -> bool {
@@ -327,17 +320,14 @@ impl Demo {
     }
 
     fn memory(&mut self, at: f64, session: &str, used: f32) {
-        let part = |name: &str, share: f32| (name.to_owned(), (used * share * 1e6) as u64);
-        let parts =
-            vec![part("Files it read", 0.46), part("This chat", 0.3), part("Results", 0.16), part("Your rules", 0.08)];
-        self.at(
-            at,
-            None,
-            News::Memory { session: session.into(), memory: Memory { used, limit: Some(1_000_000), parts } },
-        );
+        const LIMIT: u64 = 1_000_000;
+        let used = (used * LIMIT as f32).round() as u64;
+        let parts = [("Files it read", 46), ("This chat", 30), ("Results", 16), ("Your rules", 8)];
+        let parts = parts.map(|(name, share)| (name.to_owned(), used * share / 100)).into();
+        self.at(at, None, Event::Memory { session: session.into(), used, limit: LIMIT, parts });
     }
 
-    /// How fast it goes from `from` to `to`, five and a half times a second.
+    /// How fast it goes from `from` to `to`, five times a second.
     fn pace(&mut self, from: f64, to: f64, session: &str, kind: Kind) {
         let mut t = from;
         while t < to && !self.fast {
@@ -349,26 +339,33 @@ impl Demo {
                 Kind::Edit => 0.5 + any * 0.3,
                 Kind::Run => 0.25 + any * 0.25,
             };
-            self.at(t, Some(session), News::Pace { session: session.into(), kind, rate });
-            t += 180.0;
+            // As many characters as fill the graph this far.
+            let amount = (121.0_f32.powf(rate) - 1.0) as u32;
+            self.at(t, Some(session), Event::Pace { session: session.into(), kind, amount });
+            t += 200.0;
         }
     }
 
-    /// Makes `calls` one after the other for the block at `index`, and gives the time the last one is done.
-    fn calls(&mut self, mut t: f64, began: f64, session: &str, index: usize, calls: &[Made]) -> f64 {
+    /// Makes `calls` one after the other for the thought at `index`, and gives the time the last one is done.
+    fn calls(&mut self, mut t: f64, session: &str, index: usize, text: &str, calls: &[Made]) -> f64 {
         let mut list = Vec::new();
         for made in calls {
-            list.push(Call { took_ms: None, ..call(made, (t - began) as u64) });
-            self.at(t, Some(session), News::Calls { session: session.into(), at: index, list: list.clone() });
+            list.push(Call { took_ms: None, ..self.call(made, t) });
+            self.at(t, Some(session), chat(session, index, vec![work("", text, &list, false)]));
             let over = t + self.ms(if made.0 == Kind::Run { 1900.0 } else { 640.0 });
             self.pace(t, over, session, made.0);
             t = over;
             if let Some(last) = list.last_mut() {
-                last.took_ms = Some(made.4);
+                last.took_ms = Some(made.3);
             }
-            self.at(t, Some(session), News::Calls { session: session.into(), at: index, list: list.clone() });
+            self.at(t, Some(session), chat(session, index, vec![work("", text, &list, false)]));
         }
         t
+    }
+
+    fn call(&self, &(kind, target, result, took_ms): &Made, at: f64) -> Call {
+        let at_ms = self.epoch_ms + at as i64;
+        Call { kind, target: target.into(), result: result.into(), at_ms, took_ms: Some(took_ms), failed: false }
     }
 
     /// Types `text` into the block at `index` from `t` on, and gives the time it is all there.
@@ -382,20 +379,18 @@ impl Demo {
 
     /// The person says something and a short answer comes.
     fn say(&mut self, now: f64, id: &str, text: &str) {
-        let chat = |at, blocks| Event::Chat { session: id.into(), at, blocks };
         let at = self.chats.get(id).map_or(0, Vec::len);
         let you = Block::You { text: text.into(), queued: false };
-        self.at(now, Some(id), chat(at, vec![you, work("Thinking", "", &[], false)]));
+        self.at(now, Some(id), chat(id, at, vec![you, work("Thinking", "", &[], false)]));
         self.change(now, Some(id), id, |s| (s.status, s.now) = (Status::Working, "Thinking".into()));
-        self.at(now, Some(id), News::Turn { session: id.into(), began_ms: self.epoch_ms + now as i64 });
         let t = now + self.ms(1300.0);
-        self.at(t, Some(id), chat(at + 1, vec![Block::Say { text: String::new(), done: false }]));
+        self.at(t, Some(id), chat(id, at + 1, vec![Block::Say { text: String::new(), done: false }]));
         let from = now;
         let t = self.typed(t, id, at + 1, REPLY, 28.0);
         self.pace(from, t, id, Kind::Think);
         let took_ms = (t - now) as u64;
         let done = vec![Block::Say { text: REPLY.into(), done: true }, Block::Ended { took_ms, status: Status::Done }];
-        self.at(t, Some(id), chat(at + 1, done));
+        self.at(t, Some(id), chat(id, at + 1, done));
         let last_at_ms = self.epoch_ms + t as i64;
         self.change(t, Some(id), id, |s| {
             (s.status, s.now, s.last_at_ms) = (Status::Done, "Waiting for your next message.".into(), last_at_ms);
@@ -420,7 +415,7 @@ impl Demo {
     fn stories(&mut self) {
         let day = 24 * HOUR;
         let ago = |ms: i64| self.epoch_ms - ms;
-        let changed = |files| Some(Changes { files, ..Changes::default() });
+        let changed = |files| Some(Changes { files: Some(files), ..Changes::default() });
         let session = |id: &str, project: &str, title: &str, status, now: &str| Session {
             id: id.into(),
             project: project.into(),
@@ -433,10 +428,10 @@ impl Demo {
         use Status::{Asks, Done, Working};
         let mut sessions = vec![
             Session {
-                changes: Some(Changes { files: 12, added: 84, removed: 20 }),
+                changes: Some(Changes { files: Some(12), added: 84, removed: 20 }),
                 steps: Some((3, 8)),
                 agents: 4,
-                ..session(CART, "shop", "Cart totals", Working, STEPS[0].2)
+                ..session(CART, "shop", "Cart totals", Working, STEPS[0].now)
             },
             Session {
                 changes: changed(4),
@@ -520,6 +515,7 @@ impl Demo {
             text: "Keep the original photos?".into(),
             options: vec!["Keep".into(), "Delete".into()],
             free_text: true,
+            many: false,
         }];
         self.send(Event::Asks(self.asks.clone()));
         for (id, you, answer) in texts {
@@ -539,7 +535,7 @@ impl Demo {
         self.sessions.clone_from(&sessions);
         self.send(Event::Sessions(sessions));
         for (id, kind) in [("pics", Kind::Run), ("drafts", Kind::Edit)] {
-            self.send(News::Pace { session: id.into(), kind, rate: 0.5 });
+            self.send(Event::Pace { session: id.into(), kind, amount: 0 });
         }
         for id in ["uploads", "pics", "home", "drafts"] {
             self.memory(0.0, id, 0.08);
@@ -549,23 +545,16 @@ impl Demo {
 
     /// The turn the mockup plays: four thoughts, then the answer and what changed.
     fn cart(&mut self) {
-        let chat = |at, blocks| Event::Chat { session: CART.into(), at, blocks };
         let mut blocks =
             vec![Block::You { text: "Some orders are off by a cent. Find out why and fix it.".into(), queued: false }];
-        blocks.extend(FIX.map(|(title, _)| work(title, "", &[], true)));
+        blocks.extend(FIX.iter().map(|(title, made)| work(title, "", &[self.call(made, -90_000.0)], true)));
         blocks.push(Block::Ended { took_ms: 48_000, status: Status::Done });
         blocks.push(said("Tax was rounded on every line and then added up. I now round once, at the end, and all 212 orders match the bank."));
         blocks.push(Block::You { text: "Check the other countries too. Plan it first.".into(), queued: false });
         let first = blocks.len();
-        self.send(chat(0, blocks));
-        for (i, (_, made)) in FIX.iter().enumerate() {
-            let list = vec![call(made, 3000 + 6000 * i as u64)];
-            self.send(News::Calls { session: CART.into(), at: i + 1, list });
-        }
-        let began = -31_000.0;
-        self.send(News::Turn { session: CART.into(), began_ms: self.epoch_ms + began as i64 });
+        self.send(chat(CART, 0, blocks));
         for (i, kind) in [(0, Kind::Edit), (1, Kind::Run), (3, Kind::Read)] {
-            self.send(News::Pace { session: format!("agent{i}"), kind, rate: 0.5 });
+            self.send(Event::Pace { session: format!("agent{i}"), kind, amount: 0 });
         }
         for (i, agent) in AGENTS.iter().enumerate() {
             self.send(Event::Chat { session: format!("agent{i}"), at: 0, blocks: vec![said(agent.2)] });
@@ -575,25 +564,26 @@ impl Demo {
             let from = t;
             self.at(t, Some(CART), Event::Plan { session: CART.into(), phases: plan(step.done) });
             self.memory(t, CART, step.memory);
-            let usage = Usage { read: 41_200 + 4000 * i as u64, written: 3100 + 700 * i as u64, cost: None };
-            self.at(t, Some(CART), News::Usage { session: CART.into(), usage });
+            let (read, written) = (41_200 + 4000 * i as u64, 3100 + 700 * i as u64);
+            self.at(t, Some(CART), Event::Usage { session: CART.into(), read, written, usd: None, plan: true });
             self.at(t, Some(CART), Event::Agents { session: CART.into(), list: agents(i, true) });
             self.change(t, Some(CART), CART, |s| (s.now, s.steps) = (step.now.into(), Some((step.done as u32, 8))));
-            self.at(t, Some(CART), chat(first + i, vec![work("Thinking", "", &[], false)]));
+            self.at(t, Some(CART), chat(CART, first + i, vec![work("Thinking", "", &[], false)]));
             t = self.typed(t + self.ms(350.0), CART, first + i, step.text, 34.0) + self.ms(260.0);
             self.pace(from, t, CART, Kind::Think);
-            t = self.calls(t, began, CART, first + i, step.calls);
-            self.at(t, Some(CART), chat(first + i, vec![work(step.after, step.text, &[], true)]));
+            let calls: Vec<Call> = step.calls.iter().map(|made| self.call(made, t)).collect();
+            t = self.calls(t, CART, first + i, step.text, step.calls);
+            self.at(t, Some(CART), chat(CART, first + i, vec![work(step.after, step.text, &calls, true)]));
             t += self.ms(320.0);
         }
         self.at(t, Some(CART), Event::Plan { session: CART.into(), phases: plan(8) });
         let at = first + STEPS.len();
         let ended = Block::Ended { took_ms: 31_000 + t as u64, status: Status::Done };
-        self.at(t, Some(CART), chat(at, vec![ended, Block::Say { text: String::new(), done: false }]));
+        self.at(t, Some(CART), chat(CART, at, vec![ended, Block::Say { text: String::new(), done: false }]));
         let from = t;
         t = self.typed(t, CART, at + 1, ANSWER, 24.0) + self.ms(260.0);
         self.pace(from, t, CART, Kind::Think);
-        self.at(t, Some(CART), chat(at + 1, vec![said(ANSWER), Block::Diff(diffs().remove(0))]));
+        self.at(t, Some(CART), chat(CART, at + 1, vec![said(ANSWER), Block::Diff(diffs().remove(0))]));
         self.at(t, Some(CART), Event::Agents { session: CART.into(), list: agents(9, false) });
         let last_at_ms = self.epoch_ms + t as i64;
         self.change(t, Some(CART), CART, |s| {
@@ -611,7 +601,7 @@ impl Demo {
             }
             blocks.push(match i % 8 {
 				0 => Block::You { text: format!("Question {}: why is order {} a cent off, and what else could be?", i / 8 + 1, 800 + i), queued: false },
-				1 | 2 => work("Compared the orders with the bank", STEPS[i % 4].text, &["Read 4 files"], true),
+				1 | 2 => work("Compared the orders with the bank", STEPS[i % 4].text, &[self.call(&FIX[i % 3].1, -HOUR as f64)], true),
 				3 => Block::Ended { took_ms: 48_000, status: Status::Done },
 				4 => said(&format!("{ANSWER}\n\n- **Switzerland** rounds to `0.05`\n- Sweden drops coins only for cash\n- Everyone else rounds once per order\n\nSee [the table](tax/rules.json) for the rest.")),
 				5 => Block::Diff(diffs().remove(i / 8 % 3)),
@@ -649,12 +639,12 @@ fn project(id: &str, space: &str, name: &str, branch: Option<&str>) -> Project {
     }
 }
 
-fn work(title: &str, text: &str, calls: &[&str], done: bool) -> Block {
-    Block::Work { title: title.into(), text: text.into(), calls: calls.iter().map(|&c| c.into()).collect(), done }
+fn work(title: &str, text: &str, calls: &[Call], done: bool) -> Block {
+    Block::Work { title: title.into(), text: text.into(), calls: calls.into(), done }
 }
 
-fn call(&(kind, doing, target, result, took_ms): &Made, at_ms: u64) -> Call {
-    Call { kind, doing: doing.into(), target: target.into(), result: result.into(), at_ms, took_ms: Some(took_ms) }
+fn chat(session: &str, at: usize, blocks: Vec<Block>) -> Event {
+    Event::Chat { session: session.into(), at, blocks }
 }
 
 fn said(text: &str) -> Block {
@@ -768,13 +758,16 @@ fn diffs() -> Vec<FileDiff> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::State;
+    use crate::state::{BEAT, State};
 
-    /// Runs until nothing is left to happen and gives the time that took.
+    /// Runs until nothing is left to happen, with the graph moving as in the window, and gives the time that took.
     fn run(demo: &mut Demo, state: &mut State) -> f64 {
-        let mut now = 0.0;
+        let (mut now, mut beat) = (0.0, 0.0);
         while let Some(next) = demo.next() {
             now = next;
+            if now >= beat && state.beat() {
+                beat = now + BEAT;
+            }
             for event in demo.due(now) {
                 for act in state.apply(event) {
                     demo.act(now, act);
@@ -833,9 +826,11 @@ mod tests {
     #[test]
     fn each_thought_ends_with_its_calls_and_the_graph_has_moved() {
         let (mut demo, mut state) = (Demo::new(false, None, 0), State::default());
+        demo.due(0.0).into_iter().for_each(|e| _ = state.apply(e));
+        on(&mut demo, &mut state, 0.0, Input::Go(CART.into()));
         run(&mut demo, &mut state);
         assert_eq!(state.trace(CART).len(), STEPS.iter().map(|s| s.calls.len()).sum::<usize>());
-        assert!(state.trace(CART).iter().all(|c| c.took_ms.is_some()));
+        assert!(state.trace(CART).iter().all(|(_, c)| c.took_ms.is_some()));
         assert!(state.talk(CART).unwrap().pace.len() > 100);
         assert_eq!(state.doing(CART), "Done, 12 files changed");
     }

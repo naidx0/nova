@@ -258,7 +258,7 @@ input::placeholder { color: var(--t3); }
 .edge i { position: absolute; left: 0; top: -.5px; height: 2px; width: calc(var(--m) * 100%); border-radius: 1px; background: #d8d8d8; transition: width .7s var(--ez); }
 .edge .n1, .edge .n2 { position: absolute; top: -8px; padding: 0 6px; background: var(--bg); font: 400 11.5px/16px M, monospace; }
 .edge .n1 { left: clamp(24px, calc(var(--m) * 100%), calc(100% - 64px)); transform: translateX(-50%); color: var(--t1); transition: left .7s var(--ez); }
-.edge .n1:hover { text-decoration: underline; text-underline-offset: 3px; }
+.edge .n1:hover { text-decoration: underline; }
 .edge .n2 { right: 8px; color: var(--t3); }
 .mod { height: 28px; line-height: 28px; padding: 0 6px 0 8px; border-radius: 14px; color: var(--t2); white-space: nowrap; }
 .mod:hover { color: var(--t1); }

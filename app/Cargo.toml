@@ -19,7 +19,7 @@ stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc
 stencil-hash = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-markdown = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930", features = ["system"] }
 
 [target.'cfg(windows)'.dependencies]
 # The pure Rust reader the kit already brings; it opens the pack of compiled shaders.

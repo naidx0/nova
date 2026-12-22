@@ -2,13 +2,12 @@
 
 use std::cell::Cell;
 
+use nova_model::Kind;
 use stencil_ui::{
     Document, NodeId, PaintCx, Painted, RetainedComponent, Tag,
     color::Rgba,
     gfx::{Radii, Rect},
 };
-
-use crate::news::Kind;
 
 /// Between two steps of a turning mark.
 const STEP: f64 = 80.0;
@@ -88,7 +87,7 @@ pub struct Graph([Column; WIDE]);
 impl Graph {
     /// The newest values while a turn runs, all of it squeezed in afterwards.
     pub fn of(pace: &[(Kind, f32)], running: bool) -> Self {
-        let column = |&(kind, rate): &(Kind, f32)| (kind, (rate * f32::from(HIGH)).round().max(1.0) as u8);
+        let column = |&(kind, rate): &(Kind, f32)| (kind, (rate * f32::from(HIGH)).round() as u8);
         let mut columns = [None; WIDE];
         if running || pace.len() < WIDE {
             for (to, from) in columns.iter_mut().rev().zip(pace.iter().rev()) {
@@ -150,7 +149,7 @@ mod tests {
         let graph = Graph::of(&[(Kind::Read, 1.0), (Kind::Run, 0.5)], true);
         assert_eq!(graph.0[17..], [None, Some((Kind::Read, 4)), Some((Kind::Run, 2))]);
         let long: Vec<_> = (0..100).map(|i| (Kind::Read, if i < 80 { 1.0 } else { 0.0 })).collect();
-        assert!(Graph::of(&long, true).0.iter().all(|c| *c == Some((Kind::Read, 1))));
+        assert!(Graph::of(&long, true).0.iter().all(|c| *c == Some((Kind::Read, 0))));
     }
 
     #[test]
