@@ -135,7 +135,6 @@ impl Call {
             next.took_ms = next.took_ms.or(Some(0));
         }
         next.at_ms = self.at_ms;
-        next.row = next.row.or(self.row);
         let diff = self.diff.take().filter(|_| next.state != State::Failed);
         next.diff = next.diff.or(diff);
         *self = next;

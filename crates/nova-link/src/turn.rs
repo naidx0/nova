@@ -653,6 +653,10 @@ mod tests {
         let mut live = Turn::default();
         live.push(&end, 2, None);
         assert!(live.unread(9).is_empty(), "not known where it is stored");
+        let mut half = Turn::default();
+        half.push(&step("a", "Ran", "npm test", "running"), 1, Some(11));
+        half.push(&end, 2, None);
+        assert!(half.unread(9).is_empty(), "its start's row has no output");
         live.stored("a", 12);
         assert_eq!(live.unread(9), [(12, 2)]);
     }
