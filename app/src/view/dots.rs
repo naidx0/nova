@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use crate::pace::BEAT;
 use nova_model::Kind;
 use stencil_ui::{
     Document, NodeId, PaintCx, Painted, RetainedComponent, Tag,
@@ -9,8 +10,6 @@ use stencil_ui::{
     gfx::{Radii, Rect},
 };
 
-/// Between two steps of a turning mark.
-const STEP: f64 = 80.0;
 /// Once round.
 const ROUND: f64 = 960.0;
 /// The graph, in dots.
@@ -45,7 +44,7 @@ impl Painted for Turning {
         const ROUND_THE_CELL: [(f32, f32); 6] =
             [(2.0, 2.0), (6.0, 2.0), (6.0, 6.0), (6.0, 10.0), (2.0, 10.0), (2.0, 6.0)];
         let still = cx.doc.preferences().reduce_motion;
-        let now = if still { 0.0 } else { (cx.now / STEP).floor() * STEP };
+        let now = if still { 0.0 } else { ((cx.now + 1.0) / BEAT).floor() * BEAT };
         let (lit, dark) = (Rgba::from_u32(colour(self.0)), Rgba::from_u32(0x33_3333));
         for (i, (x, y)) in ROUND_THE_CELL.into_iter().enumerate() {
             let age = (now / ROUND - i as f64 / 6.0).rem_euclid(1.0);
@@ -54,7 +53,7 @@ impl Painted for Turning {
             dot(cx, x, y, 1.25, shade);
         }
         if !still {
-            cx.request_frame_at(now + STEP);
+            cx.request_frame_at(now + BEAT);
         }
     }
 }

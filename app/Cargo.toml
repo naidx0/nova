@@ -27,6 +27,8 @@ stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4
 tokio = { version = "1", default-features = false, features = ["sync"] }
 
 [target.'cfg(windows)'.dependencies]
+# Whether other windows cover this one.
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 # The pure Rust reader the kit already brings; it opens the pack of compiled shaders.
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 

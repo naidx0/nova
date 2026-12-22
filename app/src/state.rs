@@ -554,6 +554,11 @@ impl State {
         self.session(session).is_some_and(|s| s.status == Status::Working)
     }
 
+    /// An agent works, so something on screen moves.
+    pub fn works(&self) -> bool {
+        self.sessions.iter().any(|s| s.status == Status::Working)
+    }
+
     /// The project a session started from this page goes to.
     pub fn target(&self, project: Option<&str>) -> Option<&Project> {
         project

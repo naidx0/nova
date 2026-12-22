@@ -3,6 +3,7 @@
 #![cfg_attr(not(feature = "harness"), windows_subsystem = "windows")]
 
 mod demo;
+mod pace;
 mod place;
 mod reveal;
 mod rows;
@@ -12,12 +13,18 @@ mod state;
 mod tests;
 mod view;
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use demo::Demo;
 use nova_model::{Act, Event};
 use state::{BEAT, Input, State};
-use stencil_ui::{Document, color::Rgba};
+use stencil_ui::{Document, anim::FramePolicy, color::Rgba};
 use stencil_window::{
     Chrome, Clipboard, Doc, GpuOptions, Host, Mode, Size, Wake, WindowOptions, read_clipboard,
     system::{DialogId, DialogResult, FileFilter, OpenDialog},
@@ -45,6 +52,9 @@ struct App {
     next_beat: f64,
     /// The window has the keyboard.
     focused: bool,
+    sight: pace::Sight,
+    /// The next beat is asked for already, so news of words alone need not wake the window.
+    awake: Arc<AtomicBool>,
 }
 
 /// A new effort is named this long beside its bars.
@@ -85,8 +95,20 @@ fn boot(args: &[String], mode: Mode) -> Result<App, String> {
         ui.fonts.add_face_data(name, bytes, weights, false).map_err(|e| e.to_string())?;
     }
     let epoch_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
+    ui.set_frame_policy(FramePolicy { beat: Some(pace::policy()), ..ui.frame_policy() });
     let view = View::new(&mut ui, State::default(), epoch_ms);
-    let mut app = App { ui, view, link: None, demo: None, moving: 0, dialog: None, next_beat: 0.0, focused: true };
+    let mut app = App {
+        ui,
+        view,
+        link: None,
+        demo: None,
+        moving: 0,
+        dialog: None,
+        next_beat: 0.0,
+        focused: true,
+        sight: pace::Sight::default(),
+        awake: Arc::default(),
+    };
     // `--long` is one quiet chat of 2,000 blocks, for measuring.
     if has("--demo") || has("--long") {
         let long = has("--long").then_some(2000);
@@ -183,12 +205,16 @@ impl Doc for App {
         if let Some(link) = &mut self.link {
             let (pass, events) = unbounded_channel();
             let mut from = std::mem::replace(&mut link.events, events);
+            let awake = Arc::clone(&self.awake);
             std::thread::spawn(move || {
                 while let Some(event) = from.blocking_recv() {
+                    let waits = matches!(event, Event::Text { .. } | Event::Pace { .. } | Event::Usage { .. });
                     if pass.send(event).is_err() {
                         return;
                     }
-                    wake.wake();
+                    if !waits || !awake.load(Ordering::Relaxed) {
+                        wake.wake();
+                    }
                 }
             });
         }
@@ -213,7 +239,21 @@ impl Doc for App {
             }
         }
         if let Some(next) = self.demo.as_ref().and_then(|d| d.0.next()) {
-            self.ui.wake_at(next.max(now + 1.0));
+            self.ui.wake_at(pace::word(next.max(now + 1.0) - 1.0));
+        }
+        let works = self.view.shared.state.borrow().works();
+        self.awake.store(works, Ordering::Relaxed);
+        if let Some(again) = self.sight.look(now, works, pace::covered) {
+            self.ui.wake_at(again);
+        }
+        if self.sight.hidden {
+            // What changes is remembered, and drawn once somebody can see it.
+            self.ui.set_occluded(true);
+            self.speak();
+            return false;
+        }
+        if works {
+            self.ui.wake_at(pace::beat(now + 2.0));
         }
         let shared = &self.view.shared;
         let still = self.ui.preferences().reduce_motion;
@@ -223,12 +263,15 @@ impl Doc for App {
             state.dirty.panes |= words;
             words
         };
+        if words {
+            self.ui.wake_at(pace::word(now));
+        }
         // The clock above a chat box counts seconds, while there is one to see.
         if let Some(wait) = self.view.next_second() {
-            self.ui.wake_at(now + wait);
+            self.ui.wake_at(pace::beat(now + wait));
         }
         if now >= self.next_beat && shared.state.borrow_mut().beat() {
-            self.next_beat = now + BEAT;
+            self.next_beat = pace::beat(now + BEAT - 2.0);
             self.view.draw_pace(&mut self.ui);
         }
         if self.next_beat > now {
@@ -244,7 +287,7 @@ impl Doc for App {
         }
         self.moving = moving;
         self.speak();
-        words || glides
+        glides
     }
 
     fn fit(&mut self, _now_ms: f64) -> bool {
