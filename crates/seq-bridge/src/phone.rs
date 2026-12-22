@@ -376,6 +376,8 @@ pub fn hears(topic: &str, thread: Option<i64>, open: &[i64]) -> bool {
 pub(crate) struct Device {
     #[serde(default)]
     pub relay: Option<String>,
+    #[serde(default)]
+    binding: String,
     pub key: String,
     pub name: String,
     /// A device saved before there were roles is a phone.
@@ -391,6 +393,8 @@ struct Saved {
     on: bool,
     #[serde(default)]
     devices: Vec<Device>,
+    #[serde(default)]
+    retired: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -623,7 +627,9 @@ impl Phones {
         let _turn = self.switch.lock().await;
         self.flush();
         if self.with(|s| s.saved.on) {
-            let _ = self.listen().await;
+            if self.listen().await.is_ok() {
+                self.refresh().await;
+            }
         }
     }
 
@@ -665,7 +671,13 @@ impl Phones {
         async move {
             match method.as_str() {
                 "phone.status" | "phone.code_close" => {}
-                "phone.set" => this.set(p["on"].as_bool().ok_or("Missing on")?).await?,
+                "phone.set" => {
+                    let on = p["on"].as_bool().ok_or("Missing on")?;
+                    this.set(on).await?;
+                    if on {
+                        this.refresh().await;
+                    }
+                }
                 "phone.code" => {
                     let role = match &p["role"] {
                         Value::Null => Role::Phone,
@@ -684,7 +696,7 @@ impl Phones {
                         .map_err(|_| "That request has ended.")?;
                     (this.emit)();
                 }
-                "phone.forget" => this.forget(p["key"].as_str().ok_or("Missing key")?)?,
+                "phone.forget" => this.remove(p["key"].as_str().ok_or("Missing key")?).await?,
                 _ => return Err("Unknown command".into()),
             }
             Ok(this.status())
@@ -850,7 +862,14 @@ impl Phones {
     pub fn generation(&self) -> u64 {
         self.with(|s| s.generation)
     }
-    pub fn reverse(&self, key: &str, name: &str, relay: Option<String>, generation: u64) -> R<()> {
+    pub fn reverse(
+        &self,
+        key: &str,
+        name: &str,
+        relay: Option<String>,
+        generation: u64,
+        binding: String,
+    ) -> R<()> {
         self.with(|s| {
             if generation != s.generation || !s.saved.on {
                 return Err("Connection cancelled.".into());
@@ -869,6 +888,7 @@ impl Phones {
             self.save(s, |saved| {
                 saved.devices.push(Device {
                     key: key.into(),
+                    binding,
                     name: name.into(),
                     role: Role::Computer,
                     relay,
@@ -881,13 +901,105 @@ impl Phones {
         self.reconcile()
     }
 
+    pub async fn remove(self: &Arc<Self>, key: &str) -> R<()> {
+        let peer = self.computers().into_iter().find(|d| d.key == key);
+        let result = self.forget(key);
+        if let Some(peer) = peer {
+            self.exchange(peer, true).await;
+        }
+        result
+    }
+
+    async fn refresh(self: &Arc<Self>) {
+        futures_util::stream::iter(self.computers())
+            .for_each_concurrent(4, |peer| self.exchange(peer, false))
+            .await;
+    }
+
+    async fn exchange(self: &Arc<Self>, peer: Device, leave: bool) {
+        let Some(ep) = self.endpoint() else { return };
+        let Some(id) = seq_remote::ticket::unhex::<32>(&peer.key)
+            .and_then(|b| seq_remote::iroh::EndpointId::from_bytes(&b).ok())
+        else {
+            return;
+        };
+        let addr =
+            crate::computers::address(id, peer.relay.as_deref().and_then(|r| r.parse().ok()));
+        let hello = Hello {
+            v: VERSION,
+            role: Role::Computer,
+            sync: true,
+            leave: leave.then(|| peer.binding.clone()),
+            ..Default::default()
+        };
+        let Ok(Ok(link)) =
+            timeout(Duration::from_secs(4), seq_remote::dial(&ep, addr, &hello)).await
+        else {
+            return;
+        };
+        if !leave && link.welcome.removed.as_ref() == Some(&peer.binding) {
+            self.withdraw(&peer.key, &peer.binding);
+        }
+        link.conn.close(0u32.into(), b"synced");
+    }
+
+    fn withdraw(self: &Arc<Self>, key: &str, binding: &str) {
+        let _ = self.forget_if(key, Some(binding));
+    }
+
+    fn exchange_reply(self: &Arc<Self>, key: &str, hello: &Hello) -> Welcome {
+        if hello.v != VERSION || hello.role != Role::Computer || hello.pair.is_some() {
+            return Welcome::refuse(ELSEWHERE);
+        }
+        if let Some(binding) = &hello.leave {
+            self.withdraw(key, binding);
+        }
+        self.with(|s| {
+            let removed = s.saved.retired.get(key).cloned();
+            if !s.saved.on
+                || (removed.is_none()
+                    && !s
+                        .saved
+                        .devices
+                        .iter()
+                        .any(|d| d.key == key && d.role == Role::Computer))
+            {
+                return Welcome::refuse(ELSEWHERE);
+            }
+            Welcome {
+                v: VERSION,
+                role: Role::Computer,
+                removed,
+                ..Default::default()
+            }
+        })
+    }
+
     pub(crate) fn forget(self: &Arc<Self>, key: &str) -> R<()> {
+        self.forget_if(key, None)
+    }
+
+    fn forget_if(self: &Arc<Self>, key: &str, binding: Option<&str>) -> R<()> {
         let saved = self.with(|s| {
+            if let Some(id) = binding {
+                if !s
+                    .saved
+                    .devices
+                    .iter()
+                    .any(|d| d.key == key && d.role == Role::Computer && d.binding == id)
+                {
+                    return Ok(());
+                }
+            }
             s.close_code();
             s.generation += 1;
             s.cut(Some(key));
             if let Some(i) = s.saved.devices.iter().position(|d| d.key == key) {
-                s.removed.push(s.saved.devices.remove(i));
+                let removed = s.saved.devices.remove(i);
+                s.saved
+                    .retired
+                    .insert(removed.key.clone(), removed.binding.clone());
+                s.removed.push(removed);
             }
             self.persist_revocation(s)
         });
@@ -991,6 +1103,11 @@ impl Phones {
                     saved.devices.push(Device {
                         relay: hello.back.as_ref().and_then(|b| b.relay.clone()),
                         key: key.to_owned(),
+                        binding: hello
+                            .commitment
+                            .as_ref()
+                            .map(|c| hex(c))
+                            .unwrap_or_default(),
                         name: if name.is_empty() {
                             say.name.into()
                         } else {
@@ -1264,6 +1381,15 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
     let Some(hello) = hello else {
         return conn.close(400u32.into(), b"hello");
     };
+    if hello.sync {
+        let reply = phones.exchange_reply(&key, &hello);
+        if let Ok(bytes) = serde_json::to_vec(&reply) {
+            let _ = timeout(HANDSHAKE, write(&mut send, &bytes)).await;
+            let _ = send.finish();
+            let _ = timeout(HANDSHAKE, send.stopped()).await;
+        }
+        return;
+    }
     // A place among the windows first: a phone there is no room for does not spend the code.
     let place = phones.joined.clone().try_reserve_owned();
     let answer = match &place {
@@ -1290,6 +1416,13 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
             role: hello.role,
             refused: None,
             client: phones.address(),
+            binding: phones.with(|s| {
+                s.saved
+                    .devices
+                    .iter()
+                    .find(|d| d.key == key)
+                    .map(|d| d.binding.clone())
+            }),
             ..Default::default()
         },
         Err(why) => Welcome::refuse(why),

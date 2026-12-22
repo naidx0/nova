@@ -58,13 +58,13 @@ async fn phones(
     name: &'static str,
     book: &MemoryLookup,
 ) -> (Arc<Phones>, mpsc::Receiver<Phone>) {
-    let ep = endpoint(seed, book, true).await;
+    let book = book.clone();
     Phones::new(
         dir.join("phone.json"),
         Box::new(move || name.into()),
         Box::new(move || {
-            let ep = ep.clone();
-            Box::pin(async move { Ok(ep) })
+            let book = book.clone();
+            Box::pin(async move { Ok(endpoint(seed, &book, true).await) })
         }),
         Box::new(|| {}),
     )
@@ -239,6 +239,47 @@ impl Win {
             .await;
         row.unwrap()["row"]["title"].as_str().unwrap().to_owned()
     }
+}
+
+async fn keys(side: &Side) -> Vec<String> {
+    let mut window = side.open("/").await;
+    let list = window.call("computers.list", json!({})).await.unwrap();
+    let mut keys = list["computers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["key"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    keys.sort();
+    keys
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_one_computer_revokes_both_directions_even_after_being_offline() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    let ka = b.add(&a).await;
+    let kb = b.phones.address().unwrap();
+    assert_eq!(keys(&a).await, [kb.clone()]);
+    assert_eq!(keys(&b).await, [ka.clone()]);
+    b.phones
+        .call("phone.set", &json!({"on":false}))
+        .await
+        .unwrap();
+    a.phones
+        .call("phone.forget", &json!({"key":kb}))
+        .await
+        .unwrap();
+    assert!(keys(&a).await.is_empty());
+    b.phones
+        .call("phone.set", &json!({"on":true}))
+        .await
+        .unwrap();
+    assert!(keys(&b).await.is_empty());
+    b.open(&format!("/computer/{ka}"))
+        .await
+        .link("refused")
+        .await;
 }
 
 async fn allow(here: &mut Win, there: &Arc<Phones>, link: String) -> Value {

@@ -98,6 +98,10 @@ pub struct Hello {
     pub pair: Option<String>,
     pub commitment: Option<Half>,
     pub back: Option<Back>,
+    /// A device-list exchange never opens an RPC window.
+    #[serde(default)]
+    pub sync: bool,
+    pub leave: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -119,6 +123,8 @@ pub struct Welcome {
     pub waiting: bool,
     pub b: Option<Half>,
     pub client: Option<String>,
+    pub binding: Option<String>,
+    pub removed: Option<String>,
 }
 
 impl Welcome {

@@ -3490,12 +3490,15 @@ relay (`computers.json`) and this computer's own link key (`seq-vault`). There i
 | `computers.add` | `{ link }` | `KnownComputers`. Returns a pending `joining { key, digits, name, confirmed }` immediately. |
 | `computers.confirm` | `{ key, digits }` | `KnownComputers`. The local person matched both displays. |
 | `computers.cancel` | `{}` | `KnownComputers`. Ends the pending dial. |
-| `computers.forget` | `{ key }` | `KnownComputers`. Its windows here close. The same key authorizes both directions. Removing it ends both here. |
+| `computers.forget` | `{ key }` | `KnownComputers`. Its windows here close. The same key authorizes both directions. Removal ends both and notifies the other computer. |
 | `computers.rename` | `{ key, name }` | `KnownComputers`. The name is this computer's own. |
 
 ```text
 KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | null, version: string | null }], version }
 ```
+
+A computer exchanges a removal receipt on a dedicated `sync` greeting, also on restart and when access resumes.
+It names the public pairing commitment so an old receipt cannot remove a later pairing. No RPC passes on that stream.
 
 Both directions use the same TLS identity. The joining computer starts listening before dialing and supplies
 `back { key, relay }`. Each end checks the advertised key against TLS. A replacement link can name a dishonest

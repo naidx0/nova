@@ -251,7 +251,7 @@ impl Computers {
                 (self.emit)();
             }
             "computers.forget" => {
-                self.phones.forget(s("key")?)?;
+                self.phones.remove(s("key")?).await?;
             }
             "computers.rename" => {
                 let (key, name) = (s("key")?, named(s("name")?));
@@ -437,6 +437,7 @@ impl Computers {
                     &name,
                     ticket.relay.map(|r| r.to_string()),
                     generation,
+                    welcome.binding.ok_or(GONE)?,
                 )?;
                 this.saw(&key, true, Some(&welcome.version));
                 Ok(())
@@ -521,7 +522,11 @@ impl Computers {
                 _ = removed.wait_for(|gone| *gone) => break,
             }
         }
-        refuse(out, GONE).await;
+        refuse(
+            out,
+            "That computer does not know this one any more. Make a new link there.",
+        )
+        .await;
     }
 }
 
