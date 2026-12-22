@@ -404,7 +404,7 @@ impl WhereOnce {
 
 fn text_of(b: &ContentBlock) -> Option<String> {
     match b {
-        ContentBlock::Text(t) => (!t.text.trim().is_empty()).then(|| t.text.clone()),
+        ContentBlock::Text(t) => (!t.text.is_empty()).then(|| t.text.clone()),
         _ => None,
     }
 }
@@ -704,6 +704,7 @@ fn call_tool(servers: &[String], name: Option<&str>) -> Option<sequence_core::St
 /// input) resolve the same row: the row is keyed by the tool call id.
 #[derive(Default)]
 pub struct Mapper {
+    loading: Option<Vec<SessionUpdate>>,
     calls: HashMap<String, (sequence_core::StepKind, String, String)>,
     titles: HashMap<String, String>,
     inputs: HashMap<String, serde_json::Value>,
@@ -1156,9 +1157,9 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
         SessionUpdate::AgentMessageChunk(c) => {
             text_of(&c.content).map(|delta| AgentEvent::Text { delta, phase: None })
         }
-        SessionUpdate::AgentThoughtChunk(c) => {
-            text_of(&c.content).map(|text| AgentEvent::Thinking { text })
-        }
+        SessionUpdate::AgentThoughtChunk(c) => text_of(&c.content)
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| AgentEvent::Thinking { text }),
         SessionUpdate::ToolCall(t) => Some(tool_step(
             t.title.clone(),
             t.tool_call_id.to_string(),
@@ -1561,6 +1562,9 @@ impl AcpSession {
                 .map(|m| m.name.clone())
                 .chain(["seq".to_string()]),
         )));
+        if resume.is_some() {
+            mapper.lock().unwrap().loading = Some(Vec::new());
+        }
         let permission_mapper = mapper.clone();
         let start_mapper = mapper.clone();
         let own = Mutex::new(OwnServers::new(
@@ -1572,16 +1576,26 @@ impl AcpSession {
                 .builder()
                 .on_receive_notification(
                     async move |n: SessionNotification, _cx| {
+                        let evs = {
+                            let mut map = mapper.lock().unwrap();
+                            if let Some(pending) = &mut map.loading {
+                                // Load replays history before the receiver exists. Keep only the
+                                // latest capability snapshots, without touching live tool state.
+                                if matches!(n.update, SessionUpdate::AvailableCommandsUpdate(_)
+                                    | SessionUpdate::CurrentModeUpdate(_) | SessionUpdate::ConfigOptionUpdate(_)) {
+                                    pending.retain(|old| std::mem::discriminant(old) != std::mem::discriminant(&n.update));
+                                    pending.push(n.update);
+                                }
+                                return Ok(());
+                            }
+                            map.events(&n.session_id.to_string(), &n.update)
+                        };
                         if let Some(sink) = &brought {
                             let record = own.lock().unwrap().note(&n.update);
                             if let Some(record) = record {
                                 (sink.0)(record);
                             }
                         }
-                        let evs = mapper
-                            .lock()
-                            .unwrap()
-                            .events(&n.session_id.to_string(), &n.update);
                         for ev in evs {
                             let _ = ntx.send(ev).await;
                         }
@@ -1812,6 +1826,13 @@ impl AcpSession {
                         }
                     };
                     *csid.lock().unwrap() = Some(session.to_string());
+                    let snapshots = start_mapper.lock().unwrap().loading.take();
+                    for update in snapshots.unwrap_or_default() {
+                        let events = start_mapper.lock().unwrap().events(&session.to_string(), &update);
+                        for ev in events {
+                            let _ = tx.send(ev).await;
+                        }
+                    }
                     let model =
                         match apply_options(&conn, &session, &options, &models, &wanted).await {
                             Ok(name) => name,
@@ -2576,6 +2597,26 @@ mod tests {
         )));
         assert_eq!((got.0, got.1.as_str()), (StepKind::Tool, "Showed links"));
     }
+    #[test]
+    fn message_chunk_boundaries_preserve_whitespace() {
+        for chunks in [
+            vec!["one two"],
+            vec!["one", " ", "two"],
+            vec!["```", "\n", "    ", "one", "\n", "```"],
+        ] {
+            let mut text = String::new();
+            for chunk in &chunks {
+                let update = SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                    ContentBlock::Text(TextContent::new(*chunk)),
+                ));
+                if let Some(AgentEvent::Text { delta, .. }) = map_update(&update) {
+                    text.push_str(&delta);
+                }
+            }
+            assert_eq!(text, chunks.concat());
+        }
+    }
+
     /// Antigravity can announce a call bare and send its title only in a later update with no status.
     /// The row takes the late title, never a blank or the internal call id; empty thought chunks make no event.
     #[test]

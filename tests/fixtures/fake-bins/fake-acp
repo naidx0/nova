@@ -89,6 +89,12 @@ while True:
         if p.get("sessionId", "").startswith("expired"):
             out({"id": i, "error": {"code": -32002, "message": "session not found"}})
         else:
+            if "FAKE_ACP_REPLAY" in os.environ:
+                sid = p["sessionId"]
+                update(sid, {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "review", "description": "Review"}]})
+                count = int(os.environ["FAKE_ACP_REPLAY"])
+                for n in range(count): chunk(sid, f"old {n}")
+                if count: update(sid, {"sessionUpdate": "usage_update", "used": 42, "size": 100})
             out({"id": i, "result": modes({})})
     elif meth in ("session/new", "session/fork"):
         reject_file = os.path.join(os.environ.get("GEMINI_HOME", ""), ".reject-acp-session")

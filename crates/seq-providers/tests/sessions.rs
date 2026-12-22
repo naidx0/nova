@@ -336,6 +336,42 @@ fn approval_id(evs: &[AgentEvent]) -> String {
         .expect("approval event")
 }
 
+#[tokio::test]
+async fn pi_handled_settles_once_and_started_and_queued_wait_for_text() {
+    let (acct, _d) = account("pi", "PI_CODING_AGENT_DIR");
+    let mut s = pi::PiSession::start(SessionSpec::new(bin("fake-pi"), acct))
+        .await
+        .unwrap();
+    for message in ["/handled", "started", "/handled-settled", "queued"] {
+        s.prompt(message).await.unwrap();
+        let events = tokio::time::timeout(Duration::from_secs(3), until(&mut s, is_done))
+            .await
+            .expect("Pi command did not settle");
+        if message.starts_with("/handled") {
+            assert!(text(&events).is_empty());
+        } else {
+            assert_eq!(text(&events), format!("pi got: {message}"));
+        }
+    }
+    s.close().await;
+}
+
+#[tokio::test]
+async fn pi_cancels_unsupported_blocking_dialogs() {
+    let (acct, _d) = account("pi", "PI_CODING_AGENT_DIR");
+    let mut s = pi::PiSession::start(SessionSpec::new(bin("fake-pi"), acct))
+        .await
+        .unwrap();
+    for method in ["select", "input", "editor"] {
+        s.prompt(method).await.unwrap();
+        let events = tokio::time::timeout(Duration::from_secs(3), until(&mut s, is_done))
+            .await
+            .expect("Pi dialog was not answered");
+        assert_eq!(text(&events), format!("pi got: cancelled {method}"));
+    }
+    s.close().await;
+}
+
 /// Pi's RPC transport: the launch owns `--mode rpc` and the session switch, a prompt streams text and
 /// usage to Done, Stop aborts a held turn, command failures surface, and a mid-turn process exit closes as Exit.
 #[tokio::test]
@@ -641,6 +677,37 @@ async fn a_claude_that_dies_mid_session_ends_with_its_stderr_tail() {
         "the Exit carries why the CLI died: {tail:?}"
     );
     s.close().await;
+}
+
+#[tokio::test]
+async fn codex_failed_approval_write_does_not_consume_the_request() {
+    let (acct, _d) = account("codex", "CODEX_HOME");
+    let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))
+        .await
+        .unwrap();
+    s.prompt("approve").await.unwrap();
+    let id = approval_id(&until(&mut s, |ev| matches!(ev, AgentEvent::Approval { .. })).await);
+    s.close().await;
+    until(&mut s, |ev| matches!(ev, AgentEvent::Exit { .. })).await;
+    for _ in 0..2 {
+        let err = s.respond(&id, Decision::Deny).await.unwrap_err();
+        assert!(matches!(err, seq_providers::Error::Closed), "{err:?}");
+    }
+}
+
+#[tokio::test]
+async fn codex_completion_appends_only_a_proven_suffix() {
+    let (acct, _d) = account("codex", "CODEX_HOME");
+    let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))
+        .await
+        .unwrap();
+    s.prompt("complete streamed items").await.unwrap();
+    let events = until(&mut s, is_done).await;
+    s.close().await;
+    assert_eq!(text(&events), "same\n\nhello\n\nwhole\n\nshown");
+    assert!(events
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Text { delta, phase: Some(_) } if delta == "lo")));
 }
 
 #[tokio::test]
@@ -1413,6 +1480,45 @@ async fn acp_tool_call_updates_change_step_status() {
         ]
     );
     s.close().await;
+}
+
+async fn check_load_replay(count: &str) {
+    let d = tempdir::Dir::new("acp-replay");
+    let account = acp_account(&d, &[("FAKE_ACP_LOAD", "1"), ("FAKE_ACP_REPLAY", count)]);
+    let mut spec = SessionSpec::new(bin("fake-acp"), account);
+    spec.resume = Some("acp-old".into());
+    let mut s = tokio::time::timeout(Duration::from_secs(10), acp::AcpSession::start(spec))
+        .await
+        .expect("history must not block startup")
+        .unwrap();
+    s.prompt("fresh").await.unwrap();
+    let events = until(&mut s, is_done).await;
+    s.close().await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|ev| matches!(ev, AgentEvent::Text { .. }))
+            .count(),
+        1
+    );
+    assert!(text(&events).ends_with("got: fresh"));
+    assert!(!events
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Usage { .. })));
+    assert!(events
+        .iter()
+        .any(|ev| matches!(ev, AgentEvent::Commands { .. })));
+}
+
+#[tokio::test]
+async fn acp_load_keeps_commands_without_replaying_history() {
+    check_load_replay("0").await;
+    check_load_replay("2").await;
+}
+
+#[tokio::test]
+async fn acp_load_larger_than_the_event_queue_starts() {
+    check_load_replay("300").await;
 }
 
 /// An ACP session's answer that lists its modes: the run hears the current one by name right after the session event,
