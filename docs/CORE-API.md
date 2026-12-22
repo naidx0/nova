@@ -3421,6 +3421,46 @@ when a code is used, locks or expires, and `restarted` for each code the app's r
 `peers://redeemed` (a pending join was answered: the `RedeemReply` view, with the code's `target` on a refusal too, 840, and the `request` its pending reply named), `peers://team` (`{ team_id }`: a newer chain
 arrived) and `peers://notice`.
 
+## Phone access (`crates/seq-bridge/src/phone.rs`, `crates/seq-remote`)
+
+A phone or any browser is one more window of the background host. It opens `desktop/go` (built by
+`scripts/remote-web.mjs`), dials the host's endpoint and speaks the desktop's own JSON-RPC over one stream.
+
+| Command | args | returns |
+|---|---|---|
+| `phone.status` | `{}` | `PhoneStatus` |
+| `phone.set` | `{ on: bool }` | `PhoneStatus`. Off ends every phone's connection and stops listening. Paired devices are kept. |
+| `phone.code` | `{}` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. |
+| `phone.code_close` | `{}` | `PhoneStatus`. The open code stops working, as it does when the window that asked for it closes. |
+| `phone.forget` | `{ key }` | `PhoneStatus`. The device is cut off and needs a new code. |
+
+```text
+PhoneStatus { on, listening, error: string | null,
+  devices: [{ key: "<64 hex>", name, added_ms, seen_ms, online }],
+  code: { link: "<page>#<host key>.<secret>.<relay host>", until_ms } | null }
+```
+
+Event: `phone://changed` (null payload; read `phone.status` again). Only the background host answers these commands,
+and only to a desktop window. An engine that ends with its window refuses them.
+
+The link (`nova-remote/1`): QUIC with TLS 1.3 between the two keys, over n0's public relays, which pass ciphertext. The
+first frame is `Hello { v, name, pair? }`, the answer `Welcome { v, host, version, refused? }`. A frame is a big-endian
+u32 length, its top bit set when the body is deflated, then the body: at most 1 MiB to the host and 16 MiB to the phone.
+A code works once and for ten minutes, and five wrong secrets close it. Afterwards the device's own key lets it in.
+
+A phone may make only the calls in `phone::CALLS`, each with only the arguments listed there: read threads, their
+changed files, models and usage; send, stop, answer and file threads. Anything else answers "Do this on the computer."
+It names a thread, never a folder. `send` to a thread takes no project, computer, worktree or permission mode; a new
+thread needs a `project` this computer has added. `patch { thread, name }` returns `{ add, del, text, cut }`, the hunks
+of one file that `changes` lists now, at most 256 KiB. `models` leaves out `accounts`, and `usage`
+has totals and plan windows with each account a number, never its name. Removing a phone or turning
+access off ends its connections and every call that has not started. It hears `thread://`, `threads://`, `queue://`,
+`usage://` and `providers://` events and `peers://device_question`, and the streamed `thread://event` only for the
+threads it named last in `watch_threads` (at most two). `detail` takes `limit` and `before` (a message id) to read a long
+thread in pages: at most 200 messages and 4 MiB, with `earlier: true` when there are more before the first. A reply over
+8 MiB is that call's error. Each phone has six calls of its own at once, and two more for stop and answer. While a phone is connected an agent's question waits for it. After the last one leaves, a question
+waits ten minutes for it to come back, then is denied.
+
 ## Connectors: the person's own MCP servers for every agent
 
 Settings > Connectors keeps one list of MCP servers (`sequence_core::connectors`, Tauri `src/connectors.rs`, UI

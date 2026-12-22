@@ -621,6 +621,14 @@ export type PairCode = {
   qr: boolean[][];
 };
 /** One turn of a coding thread, as the `runs` station reads it (docs/CORE-API.md "Command Center stations"). */
+/** Phone access on this computer: the switch, the paired devices, and the code on screen while one is open. */
+export type PhoneStatus = {
+  on: boolean;
+  listening: boolean;
+  error: string | null;
+  devices: { key: string; name: string; added_ms: number; seen_ms: number; online: boolean }[];
+  code: { link: string; until_ms: number } | null;
+};
 export type Run = { thread_id: string; started_at_ms: number; ended_at_ms: number | null; result: string; asks: number[] };
 
 export type Machine = {
@@ -1230,6 +1238,8 @@ export interface DesktopRpc {
   branches: [ProjectScope, string[]];
   files: [ProjectScope, string[]];
   changes: [ProjectScope, Change[]];
+  /** One changed file's hunks with three lines of context; `cut` when the end is missing. */
+  patch: [ProjectScope & { name: string }, { add: number | null; del: number | null; text: string; cut: boolean }];
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   owner_folder: [{ thread: string; machine_key: string }, string | null];
@@ -1491,6 +1501,11 @@ export interface DesktopRpc {
   devices_link_again: [NoArgs, boolean];
   devices_link_over_ssh: [{ host: string }, null];
   devices_pair: [NoArgs, PairCode];
+  "phone.status": [NoArgs, PhoneStatus];
+  "phone.set": [{ on: boolean }, PhoneStatus];
+  "phone.code": [NoArgs, PhoneStatus];
+  "phone.code_close": [NoArgs, PhoneStatus];
+  "phone.forget": [{ key: string }, PhoneStatus];
   devices_rejoin: [NoArgs, Data | null];
   devices_remove: [{ key: string }, boolean];
   devices_rename: [{ key: string; name: string }, null];

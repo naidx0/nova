@@ -42,6 +42,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/` | peer group chats: signed envelopes, roles, sealing, codes, friends, transports (WebSocket, iroh) |
 | `crates/seq-providers/` | provider sessions for agent CLIs: Claude stream-json, Codex app-server, Pi RPC and ACP drivers, failover, model discovery |
 | `crates/seq-relay/` | seq-relay, the self-hostable WebSocket relay for peer chats; stores nothing; its Worker twin is deploy/nova-connect/src/relay.js, which must keep the same protocol |
+| `crates/seq-remote/` | phone and browser access: pairing, the end-to-end encrypted link over public relays, and its WebAssembly client |
 | `crates/seq-shell/` | desktop engine API, events and runtime used by the Rust bridge |
 | `crates/seq-sync/` | device sync of the memory op log between a person's computers: version vectors, signed chain heads, batches over the circle's sync channel; no network code of its own |
 | `crates/seq-usage/` | usage and limits from the CLIs' own logs: incremental ingest, 5 h blocks, pricing, rollups, habits |
@@ -139,8 +140,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/resume.rs` | native continuation of a thread's last vendor session instead of replaying history |
 | `crates/core/src/review.rs` | a code review's findings (P1/P2/P3, title, why, file and lines, fix) parsed strictly from the reviewer's JSON reply, the review prompt and the Fix selected message, and the review kept with its thread |
 | `crates/core/src/rooms.rs` | canonical Schema v55 rooms registry, triggers, legacy thread backfill, host transfer, stage tabs, the send and invite log, and peer-chat import |
-| `crates/core/src/routine_templates.rs` | the routines a person can start from (inbox triage, yesterday's pull requests, failing checks, dependency updates, standup notes), each expanded and checked like a routine the person wrote |
 | `crates/core/src/router.rs` | Auto: which agent, model and effort answer a turn |
+| `crates/core/src/routine_templates.rs` | the routines a person can start from (inbox triage, yesterday's pull requests, failing checks, dependency updates, standup notes), each expanded and checked like a routine the person wrote |
 | `crates/core/src/runfolder.rs` | the folder an agent run may use: refuses the data folder and any folder that holds Sequence's own settings, and gives group turns a default folder |
 | `crates/core/src/runlog.rs` | append-only JSONL per thread: user, assistant, tool_call, tool_result and provider_switch, with blobs, redaction, crash recovery, FTS5 search, a linear-scan fallback and continue-by-retrieval |
 | `crates/core/src/runner.rs` | spawns an agent CLI as a child, streams stdout as events; stop kills the process group |
@@ -207,14 +208,15 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/actions.rs` | One-click project actions: the commands a project offers (its files, its `.nova/actions.json`), run and stopped for the person, an agent and a new worktree's setup |
 | `crates/seq-bridge/src/boot.rs` | Profile selection, single instance, store startup and shell services |
 | `crates/seq-bridge/src/connect.rs` | Headless enrollment and the Connect RPCs for sign-in, admissions, fleet, previews and handoff |
+| `crates/seq-bridge/src/device_tests.rs` | Linking two fresh computers through the bridge starts peer chats on demand, and the saved display name is the name peers see |
 | `crates/seq-bridge/src/endpoint.rs` | Profile discovery and owner-only local IPC for authenticating desktop connections |
 | `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |
 | `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution; a thread another computer runs reads its files from there |
 | `crates/seq-bridge/src/host.rs` | Persistent desktop runtime, client attachment, approval handling and shutdown |
+| `crates/seq-bridge/src/phone.rs` | phone access on this computer: the switch, paired devices, the open code, and which calls and events a phone gets |
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
-| `crates/seq-bridge/src/device_tests.rs` | Linking two fresh computers through the bridge starts peer chats on demand, and the saved display name is the name peers see |
-| `crates/seq-bridge/src/room_tests.rs` | Live coding sessions, isolated room invitations, admission, message delivery and restart without accounts |
 | `crates/seq-bridge/src/project_history.rs` | first-run and Settings discovery, selection checks and import progress for local Claude Code and Codex conversations |
+| `crates/seq-bridge/src/room_tests.rs` | Live coding sessions, isolated room invitations, admission, message delivery and restart without accounts |
 | `crates/seq-bridge/src/rpc.rs` | Desktop commands translated to the shell API |
 | `crates/seq-bridge/src/session_bench_tests.rs` | A live coding guest's read-only files, changes, terminal and preview through the session, closed on removal and unsharing |
 | `crates/seq-bridge/src/teach.rs` | Validates and writes personal skills and project rules exported by the Browser recorder |
@@ -340,6 +342,15 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-relay/src/proto.rs` | the relay's small protocol: JSON text frames tagged by t |
 | `crates/seq-relay/src/server.rs` | the relay server: a task per connection, a room table, bounded queues |
 
+## crates/seq-remote/src: modules
+
+| Path | Owns |
+|---|---|
+| `crates/seq-remote/src/pairing.rs` | the one-time code that lets a new device in: ten minutes, one use, five wrong tries |
+| `crates/seq-remote/src/ticket.rs` | what a scanned code carries: the computer's key, the secret and the relay it is on |
+| `crates/seq-remote/src/web.rs` | what the browser page calls through WebAssembly: a device key, reading a code, one connection |
+| `crates/seq-remote/src/wire.rs` | the frames of the phone link: hello, welcome, length-prefixed and deflated JSON with limits each way |
+
 ## crates/seq-shell/src: modules
 
 | Path | Owns |
@@ -366,8 +377,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/connectors_github_app_tests.rs` | tests for the GitHub row on Nova's GitHub sign-in: no token, Connected while signed in, the bridge sends the live token, Remove sticks |
 | `crates/seq-shell/src/connectors_rev1253_tests.rs` | tests for Sign in with Google on Tools rows: the client secret stays in the vault, Cancel and Remove keep nothing, the old-row move runs once |
 | `crates/seq-shell/src/connectors_rev1259_tests.rs` | PR 1259 review tests: Disconnect by the connector's own id, catalogue tools can read under the default grant |
-| `crates/seq-shell/src/connectors_web_search_tests.rs` | tests for the Web search row on fakes: its sign-in, a pasted key on its second address, the three-tool allowlist on list, count and call, out of credits, and a planted key found nowhere |
 | `crates/seq-shell/src/connectors_try_tests.rs` | tests for the add sheet's Test connection on the fake server (nothing saved, a failure says why, a 401 says sign in) and each row's last answer in the list |
+| `crates/seq-shell/src/connectors_web_search_tests.rs` | tests for the Web search row on fakes: its sign-in, a pasted key on its second address, the three-tool allowlist on list, count and call, out of credits, and a planted key found nowhere |
 | `crates/seq-shell/src/context_handoff.rs` | a handed turn's session: the record says delivered when the new agent takes the first prompt, else failed, and why a handoff that never reached its agent ended; the same plan for a thread from New, whose turns are its chat's |
 | `crates/seq-shell/src/control.rs` | control plane, gates, skills and rules-file commands: thin wrappers over core |
 | `crates/seq-shell/src/dm.rs` | direct messages with a teammate: one store thread per AI teammate |
@@ -512,6 +523,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/release-local.sh` | the Mac release built on this machine: builds seqd, seq-node and the app in a slot, checks the size cap, and packs release.yml's archives with checksums into dist-release/ |
 | `scripts/release.mjs` | one command packs a Nova release for naidx0/nova: the Mac archives, the Windows pair built on the PC over ssh, nova.json (what the updater reads) signed with the release key from the keychain or Windows Credential Manager, checksums, installers and notes in dist-release/; refuses what its own build would refuse, prints the one `gh release create` command and never publishes |
 | `scripts/remote-gate.mjs` | second gate runner: every eligible touched gate goes over ssh to another machine first (WSL Linux on the PC); native changes stay here |
+| `scripts/remote-web.mjs` | builds the phone page: seq-remote as WebAssembly into desktop/go/dist, then the page into target/phone-page |
 | `scripts/render-captures.mjs` | renders shots/core-*.txt to PNG with headless Chrome |
 | `scripts/repomap.mjs` | writes .sequence/map.md and map-index.json: defs and imports per file, most-imported first, at 1k/4k/16k token budgets |
 | `scripts/sccache-rustc.sh` | rustc wrapper for sccache: hides target-local cargo variables so cold target dirs share compile cache keys |

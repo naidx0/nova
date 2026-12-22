@@ -1,18 +1,78 @@
 //! The host owns the runtime, PTYs and a single event pump. Each socket owns only its window state.
 use crate::{
-    actions, authenticate, boot, boot_app, endpoint, event_frame, preview, request, response,
-    terminal, Admission, Socket, Window,
+    actions, authenticate, boot, boot_app, endpoint, event_frame,
+    phone::{self, Phone, Phones},
+    preview, request, response, terminal, Admission, Socket, Window,
 };
 use futures_util::{stream::FuturesUnordered, SinkExt, StreamExt};
 use seq_shell::{e, R};
 use serde_json::{json, Value};
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
 use tokio::{
     net::TcpListener,
     sync::{broadcast, mpsc},
     time::timeout,
 };
 use tokio_tungstenite::tungstenite::Message;
+
+/// A phone locks its screen or loses signal in the middle of a question. Its last window stays an approver this long;
+/// then nobody can answer and every question is denied, as when a desktop window goes.
+const PHONE_GRACE: Duration = Duration::from_secs(10 * 60);
+
+/// One frame for every window. `thread` is set for a thread's streamed events.
+#[derive(Clone)]
+struct Frame {
+    topic: Arc<str>,
+    thread: Option<i64>,
+    /// Only for windows that watch the thread.
+    watched: bool,
+    text: Arc<str>,
+}
+
+/// A window's transport: the desktop's loopback socket, or a paired phone's stream.
+enum Wire {
+    Desk(Box<Socket>),
+    Phone(Phone),
+}
+
+impl Wire {
+    /// The next request, or `None` when the window went.
+    async fn next(&mut self) -> Option<String> {
+        match self {
+            Wire::Desk(ws) => loop {
+                let frame = ws.next().await?.ok()?;
+                if frame.is_close() {
+                    return None;
+                }
+                if frame.is_text() {
+                    return Some(frame.to_text().unwrap_or_default().to_owned());
+                }
+            },
+            Wire::Phone(p) => p.rx.recv().await,
+        }
+    }
+
+    /// Whether the window took the frame. A phone's own writer drops a phone that stops taking them.
+    async fn send(&mut self, text: &str) -> bool {
+        match self {
+            Wire::Desk(ws) => matches!(
+                timeout(Duration::from_secs(3), ws.send(Message::Text(text.into()))).await,
+                Ok(Ok(()))
+            ),
+            Wire::Phone(p) => p.line.send(text.to_owned()).await,
+        }
+    }
+
+    fn phone(&self) -> Option<phone::Line> {
+        match self {
+            Wire::Desk(_) => None,
+            Wire::Phone(p) => Some(p.line.clone()),
+        }
+    }
+}
 
 fn deny_pending(app: &boot::Booted) {
     for id in app.api.hub.pending_ids() {
@@ -64,11 +124,24 @@ pub async fn run(listener: TcpListener) -> R<()> {
         endpoint::Endpoint::publish(&app.paths, listener.local_addr().map_err(e)?.port(), &key)
             .map_err(e)?;
     let admission = Admission::new();
+    let events_out = app.api.events.clone();
+    let (phones, mut joined) = Phones::new(
+        app.paths.data.join("phone.json"),
+        Box::new(seq_shell::peers::devices::default_device_name),
+        phone::app_bind(),
+        Box::new(move || events_out.emit("phone://changed", Value::Null)),
+    );
+    {
+        // The credential store may ask the person first; the desktop never waits for it.
+        let phones = phones.clone();
+        tokio::spawn(async move { phones.resume().await });
+    }
     let (events, _) = broadcast::channel(128);
     {
         let mut clients = FuturesUnordered::new();
         let mut upgrades = FuturesUnordered::new();
         let mut transient = None;
+        let mut grace = None;
         loop {
             tokio::select! {
                 next = listener.accept(), if upgrades.len() < 16 && clients.len() < 8 => {
@@ -77,33 +150,42 @@ pub async fn run(listener: TcpListener) -> R<()> {
                 Some(result) = upgrades.next(), if !upgrades.is_empty() => {
                     if let Ok(ws) = result {
                         if clients.len() >= 8 { continue; }
-                        if clients.is_empty() {
-                            // Cover questions already registered but still in transit to the offline drain.
-                            deny_pending(&app);
-                            app.detached.store(false, Ordering::Release);
-                            transient = Some((preview::Teardown, seq_shell::github_app::here::closes()));
+                        if clients.is_empty() && grace.take().is_none() {
+                            attach(&app, &mut transient);
                         }
-                        clients.push(window(ws, &app, &admission, &terminals, events.subscribe(), &endpoint.hello));
+                        clients.push(window(Wire::Desk(Box::new(ws)), &app, &admission, &terminals, &phones, events.subscribe(), &endpoint.hello));
                     }
                 }
-                Some(shutdown) = clients.next(), if !clients.is_empty() => {
-                    if shutdown { break; }
-                    if clients.is_empty() {
-                        app.detached.store(true, Ordering::Release);
-                        deny_pending(&app);
-                        transient.take();
+                Some(phone) = joined.recv() => {
+                    if clients.is_empty() && grace.take().is_none() {
+                        attach(&app, &mut transient);
                     }
+                    clients.push(window(Wire::Phone(phone), &app, &admission, &terminals, &phones, events.subscribe(), &endpoint.hello));
+                }
+                Some(end) = clients.next(), if !clients.is_empty() => {
+                    if end == End::Shutdown { break; }
+                    if clients.is_empty() {
+                        if end == End::Phone {
+                            grace = Some(Box::pin(tokio::time::sleep(PHONE_GRACE)));
+                        } else {
+                            detach(&app, &mut transient);
+                        }
+                    }
+                }
+                () = async { match grace.as_mut() { Some(g) => g.await, None => std::future::pending().await } } => {
+                    grace = None;
+                    detach(&app, &mut transient);
                 }
                 Ok((topic, payload)) = app.events.recv() => {
-                    let watched = if topic == "thread://event" && payload["watched"] == true {
-                        let Some(thread) = payload["thread_id"].as_i64() else { continue };
-                        Some(thread)
-                    } else { None };
-                    let frame = event_frame(&app.api, &topic, payload);
-                    let _ = events.send((watched, Message::Text(frame.to_string().into())));
+                    let thread = (topic == "thread://event").then(|| payload["thread_id"].as_i64()).flatten();
+                    let watched = topic == "thread://event" && payload["watched"] == true;
+                    if watched && thread.is_none() { continue }
+                    let text = event_frame(&app.api, &topic, payload).to_string().into();
+                    let _ = events.send(Frame { topic: topic.as_str().into(), thread, watched, text });
                 }
                 Some(frame) = output.recv() => {
-                    let _ = events.send((None, Message::Text(frame.to_string().into())));
+                    // A terminal's output: no phone hears it.
+                    let _ = events.send(Frame { topic: "terminal://data".into(), thread: None, watched: false, text: frame.to_string().into() });
                 }
             }
         }
@@ -116,52 +198,119 @@ pub async fn run(listener: TcpListener) -> R<()> {
     Ok(())
 }
 
+type Transient = Option<(preview::Teardown, seq_shell::github_app::Closes<'static>)>;
+
+/// The first window came: questions reach a person again.
+fn attach(app: &boot::Booted, transient: &mut Transient) {
+    // Cover questions already registered but still in transit to the offline drain.
+    deny_pending(app);
+    app.detached.store(false, Ordering::Release);
+    *transient = Some((preview::Teardown, seq_shell::github_app::here::closes()));
+}
+
+/// The last window went: nobody is there to approve.
+fn detach(app: &boot::Booted, transient: &mut Transient) {
+    app.detached.store(true, Ordering::Release);
+    deny_pending(app);
+    transient.take();
+}
+
+/// The pairing code a window asked for. The host outlives the window, so the code ends here when the window goes.
+struct Code<'a>(&'a Phones, Option<u64>);
+
+impl Drop for Code<'_> {
+    fn drop(&mut self) {
+        if let Some(turn) = self.1 {
+            self.0.close_turn(turn);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    Shutdown,
+    Desk,
+    Phone,
+}
+
 // A stalled writer or a missed broadcast disconnects only that window. A fresh attach reads snapshots.
 async fn window(
-    mut ws: Socket,
+    mut wire: Wire,
     app: &boot::Booted,
     admission: &Admission,
     terminals: &terminal::Terminals,
-    mut events: broadcast::Receiver<(Option<i64>, Message)>,
+    phones: &Arc<Phones>,
+    mut events: broadcast::Receiver<Frame>,
     hello: &Value,
-) -> bool {
+) -> End {
     let (tx, mut rx) = mpsc::channel::<Value>(128);
     let mut window = Window::default();
+    // The threads a phone shows: it hears their streams and no others.
+    let mut open: Vec<i64> = Vec::new();
+    let line = wire.phone();
+    let is_phone = line.is_some();
+    let mut code = Code(phones, None);
+    // Each phone has calls of its own to spend: a slow one never takes the desktop's or another phone's.
+    let own = is_phone.then(|| Admission::of(6, 2));
+    let admission = own.as_ref().unwrap_or(admission);
+    let gone = if is_phone { End::Phone } else { End::Desk };
     loop {
         let mut shutdown = false;
-        let frame = tokio::select! {
+        let text: Arc<str> = tokio::select! {
             event = events.recv() => match event {
-                Ok((Some(thread), _)) if !window.watches.0.contains_key(&thread) => continue,
-                Ok((_, frame)) => frame,
-                Err(_) => break,
+                Ok(f) if f.watched && !f.thread.is_some_and(|t| window.watches.0.contains_key(&t)) => continue,
+                Ok(f) if is_phone && !phone::hears(&f.topic, f.thread, &open) => continue,
+                Ok(f) => f.text,
+                Err(_) => return gone,
             },
-            Some(reply) = rx.recv() => Message::Text(reply.to_string().into()),
-            packet = ws.next() => {
-                let Some(Ok(frame)) = packet else { break };
-                if frame.is_close() {break}
-                if !frame.is_text() {continue}
-                let reply = match request(frame.to_text().unwrap_or_default()) {
+            Some(reply) = rx.recv() => reply.to_string().into(),
+            packet = wire.next() => {
+                let Some(frame) = packet else { return gone };
+                if line.as_ref().is_some_and(|l| l.session.ended()) {
+                    return gone;
+                }
+                let reply = match request(&frame) {
+                    Ok((id, method, params)) if is_phone && !phone::may(&method, &params) => {
+                        response(id, Err(phone::ELSEWHERE.into()))
+                    }
                     Ok((id, method, _)) if method == "host.hello" => response(id, Ok(hello.clone())),
                     Ok((id, method, _)) if method == "host.stop" => {
                         shutdown = true;
                         response(id, Ok(json!(true)))
                     }
-                    Ok(req) => match window.dispatch(app,admission,terminals,&tx,req) {
-                        Some(reply) => reply,
-                        None => continue,
-                    },
+                    Ok((id, method, params)) if method.starts_with("phone.") => {
+                        let (answer, tx) = (phones.call(&method, &params), tx.clone());
+                        if method == "phone.code" {
+                            code.1 = Some(phones.turn());
+                        }
+                        tokio::spawn(async move {
+                            let _ = tx.send(response(id, answer.await)).await;
+                        });
+                        continue;
+                    }
+                    Ok(req) => {
+                        if is_phone && req.1 == "watch_threads" {
+                            open = (req.2["threads"].as_array().into_iter().flatten())
+                                .filter_map(|t| t.as_str()?.parse().ok())
+                                .take(2)
+                                .collect();
+                        }
+                        match window.dispatch(app, admission, terminals, &tx, req, line.clone()) {
+                            Some(reply) => reply,
+                            None => continue,
+                        }
+                    }
                     Err(reply) => reply,
                 };
-                Message::Text(reply.to_string().into())
+                reply.to_string().into()
             }
         };
-        let sent = timeout(Duration::from_secs(3), ws.send(frame)).await;
+        let sent = wire.send(&text).await;
         if shutdown {
-            return true;
+            return End::Shutdown;
         }
-        if !matches!(sent, Ok(Ok(()))) {
-            break;
+        if !sent {
+            return gone;
         }
     }
-    false
 }

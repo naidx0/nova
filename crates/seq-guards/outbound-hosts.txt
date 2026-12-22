@@ -29,6 +29,7 @@ mcp.firecrawl.dev	crates/core/src/connectors.rs,crates/seq-shell/src/connectors_
 mcp.linear.app	crates/seq-shell/src/connectors.rs
 mcp.slack.com	crates/seq-shell/src/connectors.rs
 # myaccount.google.com and slack.com: browser links Disconnect opens to revoke a grant at the provider, not app traffic.
+naidx0.github.io	crates/seq-bridge/src/phone.rs
 oauth2.googleapis.com	crates/seq-accounts/src/oauth/google.rs,crates/seq-shell/src/antigravity_limits.rs
 openrouter.ai	crates/seq-accounts/src/lib.rs,crates/seq-accounts/src/oauth.rs
 registry.npmjs.org	crates/daemon/src/cli.rs,crates/seq-shell/src/cli_job.rs

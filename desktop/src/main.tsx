@@ -71,6 +71,7 @@ import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, modeForSend, pointOf, under, type Modes, type Point } from "./menu";
 import { Admit, arrived, ConnectContext, copyOwner, destinations, HandoffItem, JoinedNotice, menuSignIn, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
+import { ago, rowState, type RowState } from "./row_state";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -311,10 +312,8 @@ function Status({ status }: { status: string }) {
     </span>
   );
 }
-export type RowState = "NeedsYou" | "Working" | "Waiting" | "Failed" | "Stopped" | "Done" | "Idle";
-// A thread row's corner state, derived on every draw and never stored: Needs you, then Working or Waiting from the
-// live run, then Failed, Stopped or Done while the thread last changed after the person last saw it (the open thread
-// is seen), else Idle, which shows only how long ago it last moved. Opened Done threads are not settled for the person.
+export type { RowState };
+export { ago, rowState };
 // When the chat lists files, as the key of one read: a thread's own folder, or the project while Search or an @
 // mention picks a file. A thread with no folder has no files to list. The key moves with the folder, a picker
 // opening and the count of changed files, so a new file shows up without rereading on every step.
@@ -325,12 +324,6 @@ export function fileListing(o: { thread?: string; workspace?: string; project?: 
 // A reread that lists the same files keeps the list it had, so what is built from it is built once.
 export function steadyList(last: string[] | undefined, next: string[] | undefined) {
   return last && next && last.length === next.length && last.every((f, i) => f === next[i]) ? last : next;
-}
-export function rowState(t: { status: string; last_at_ms?: number }, needs: boolean, seenAt = 0, open = false): RowState {
-  if (needs) return "NeedsYou";
-  if (t.status === "Working" || t.status === "Waiting") return t.status;
-  const unseen = !open && (t.last_at_ms ?? 0) > seenAt;
-  return unseen && (t.status === "Failed" || t.status === "Stopped" || t.status === "Done") ? t.status : "Idle";
 }
 // A turn waiting on its side threads is still running: Stop shows and Control counts it with the working ones.
 export const inTurn = (status?: string) => status === "Working" || status === "Waiting";
@@ -388,11 +381,6 @@ export function offerNote(list: { id: string }[], current = "", there?: { id: st
 }
 // Whose plan the gauges under an open thread show: the thread's own agent (`detail.limits`), else the chip's.
 export const planOf = (bars?: Data[], chip?: string) => bars?.[0]?.provider || chip;
-// How long ago a thread last moved, in one unit: now, 9m, 2h, 1d.
-export function ago(at?: number, now = Date.now()) {
-  const s = Math.max(0, (now - (at || now)) / 1000);
-  return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
-}
 // A channel's or a Pilot's sidebar row: its tile, its name with when it last moved and a dot while unread, and its
 // newest message (`quiet` when nothing has been said).
 export function Room({ face, name, last, quiet, open, ...rest }: {

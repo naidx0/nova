@@ -1454,7 +1454,7 @@ try {
     await page.screenshot({
       path: join(evidence, "shots", "settings-" + theme + ".png"),
     });
-    assert.equal(await page.locator(".sheet nav button").count(), 7);
+    assert.equal(await page.locator(".sheet nav button").count(), 8);
     await btn("Approvals");
     await page.getByLabel("Thread access").waitFor();
     await page.waitForTimeout(600);

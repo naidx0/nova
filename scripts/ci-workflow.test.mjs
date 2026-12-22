@@ -92,13 +92,21 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
   }
 });
 
-test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand, caches.yml, which tidies main's caches, deps.yml, which never blocks, and pr.yml", () => {
+test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand, caches.yml, which tidies main's caches, deps.yml, which never blocks, phone-page.yml, which publishes the phone page by hand, and pr.yml", () => {
   // One CI, on every pull request and every push to main. pr.yml checks a pull request's title and sections
   // (scripts/pr-shape.mjs) and runs again on an edit, which ci.yml must not (an edit would cancel its run). Contract
   // change: the GPUI app's workflows (windows-tests.yml, linux-app.yml and the two shots workflows) went with native/.
   // Contract change: v2-fast.yml duplicated ci.yml's lint, Rust, desktop and formal jobs on every pull request; it is gone.
   const pubKeys = [...PUB.keys()].sort();
-  assert.deepEqual(pubKeys, ["caches.yml", "ci.yml", "deps.yml", "pr.yml", "release.yml"], "the workflow set");
+  assert.deepEqual(pubKeys, ["caches.yml", "ci.yml", "deps.yml", "phone-page.yml", "pr.yml", "release.yml"], "the workflow set");
+  // Contract change: phone-page.yml is new. A pull request builds the page with a read-only token; only a run by hand on
+  // main may publish it, and only that job may write.
+  const phone = loadPublic("phone-page.yml");
+  assert.deepEqual(Object.keys(phone.on).sort(), ["pull_request", "workflow_dispatch"]);
+  assert.deepEqual(phone.permissions, {});
+  assert.deepEqual(phone.jobs.build.permissions, { contents: "read" });
+  assert.deepEqual(phone.jobs.publish.permissions, { pages: "write", "id-token": "write" });
+  assert.equal(phone.jobs.publish.if, "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");
   // caches.yml tidies main's caches after each CI run of main: the one job that may write, and only to the caches. It
   // runs from the default branch after the run, never on a pull request's code.
   const caches = loadPublic("caches.yml");

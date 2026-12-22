@@ -871,7 +871,7 @@ fn research_ipc_keeps_command_arguments_out_of_witness_calls() {
 }
 
 #[cfg(test)]
-fn test_api() -> (tempfile::TempDir, Arc<Api>) {
+pub fn test_api() -> (tempfile::TempDir, Arc<Api>) {
     let dir = tempfile::tempdir().unwrap();
     let (hub, _) = sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
     let api = Arc::new(Api {

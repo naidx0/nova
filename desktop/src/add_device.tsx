@@ -43,7 +43,7 @@ export const escapeKey = (close: () => void, busy: () => boolean) => (e: Keyboar
 
 // The code always sits on a light tile with dark modules, in both themes (pages_v2.css .qrTile), so any camera reads
 // it. A link too long for a code (a very long server address) is copied instead.
-function QrTile({ link }: { link: string }) {
+export function QrTile({ link }: { link: string }) {
   const code = useMemo(() => {
     try {
       return qrPath(link);

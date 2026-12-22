@@ -100,8 +100,8 @@ fn seed(from: &Path, to: &Path) -> bool {
             .is_ok()
 }
 
-/// Strip Windows' verbatim `\\?\` prefix so Git for Windows accepts the path in `GIT_INDEX_FILE`.
-fn plain(p: &Path) -> PathBuf {
+/// Strip Windows' verbatim `\\?\` prefix so Git for Windows accepts the path, in `GIT_INDEX_FILE` or as its folder.
+pub fn plain(p: &Path) -> PathBuf {
     #[cfg(windows)]
     if let Some(s) = p.to_str() {
         if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {

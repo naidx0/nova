@@ -1,0 +1,71 @@
+# The phone page (desktop/go over crates/seq-remote as WebAssembly): built on every pull request that touches it, and
+# published to GitHub Pages only by hand. The code in Settings > Phone opens it there (PAGE in crates/seq-bridge/src/phone.rs).
+name: phone page
+
+on:
+  pull_request:
+    paths:
+      - crates/seq-remote/**
+      - desktop/go/**
+      - desktop/src/**
+      - desktop/package-lock.json
+      - desktop/vite.go.config.ts
+      - scripts/remote-web.mjs
+      - Cargo.lock
+      - .github/workflows/phone-page.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: phone-page-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build the phone page
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: wasm32-unknown-unknown
+      # The version is the one in Cargo.lock; scripts/remote-web.mjs refuses any other.
+      - name: wasm-bindgen
+        shell: bash
+        run: |
+          name=wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wb.tgz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$name.tar.gz"
+          echo "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  $RUNNER_TEMP/wb.tgz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/wb.tgz" -C "$RUNNER_TEMP"
+          echo "WASM_BINDGEN=$RUNNER_TEMP/$name/wasm-bindgen" >> "$GITHUB_ENV"
+      - run: npm ci --prefix desktop --no-audit --no-fund --ignore-scripts
+      - run: node scripts/remote-web.mjs
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          path: target/phone-page
+
+  publish:
+    name: publish to GitHub Pages
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

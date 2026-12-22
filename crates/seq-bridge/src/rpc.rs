@@ -301,8 +301,10 @@ pub fn dispatch(
                     .and_then(|r| r.preview_uid))
             };
             let preview_uid = identity()?;
-            let mut rows =
-                api.thread_messages(tid, imported.as_ref().map(|_| VISIBLE + 1), None)?;
+            // A phone asks for the end of a long thread, then for earlier pages.
+            let page = p["limit"].as_i64().filter(|_| imported.is_none());
+            let limit = imported.as_ref().map(|_| VISIBLE + 1).or(page);
+            let mut rows = api.thread_messages(tid, limit, p["before"].as_i64())?;
             if preview_uid != identity()? {
                 return Err("This thread changed while it was opening.".into());
             }
@@ -903,6 +905,7 @@ pub fn dispatch(
             &api.thread_messages(id()?, None, None)?,
         ),
         "changes" => files::changes_kept(&folder()?)?,
+        "patch" => files::patch(&folder()?, &s("name")?)?,
         "read" => match files::host(api, &p)? {
             Some(h) => files::read_remote(api, &h, &s("name")?)?,
             None => files::read(&folder()?, &s("name")?)?,
@@ -948,6 +951,10 @@ pub fn dispatch(
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
         "account_signout" | "account_set_url" => {
             connect.registry_change(|| crate::engine::dispatch(api, method, &p))?
+        }
+        // The background host answers these itself (host.rs); this engine ends with its window.
+        m if m.starts_with("phone.") => {
+            return Err("Phone access needs the installed app, which keeps Nova running.".into())
         }
         _ => {
             let result = crate::engine::dispatch(api, method, &p)?;
