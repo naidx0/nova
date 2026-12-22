@@ -10,11 +10,19 @@ window.addEventListener("keydown", (event) => {
   // Chromium's page zoom runs from 25% to 500%.
   webFrame.setZoomLevel(step ? Math.min(8.5, Math.max(-7.5, webFrame.getZoomLevel() + step)) : 0);
 });
+// In a window onto another of the person's computers (computers.cjs): that computer's name.
+const computer = process.argv?.find((arg) => arg.startsWith("--nova-computer="))?.slice(16);
 // Only a real paste in the composer grants a single native image read.
 let paste;
 // A disconnection is terminal. A renderer still starting up must hear it too.
 let disconnected = false;
 ipcRenderer.once("offline", () => { disconnected = true; });
+// The link to another computer comes back, so only its last word counts.
+let lost;
+if (computer) ipcRenderer.on("event", (_, event) => {
+  if (event?.topic === "offline") lost = event;
+  else if (event?.topic === "online") lost = undefined;
+});
 window.addEventListener("paste", (event) => {
   if (event.isTrusted && event.target?.matches?.(".composer textarea")) paste = event;
 }, true);
@@ -25,7 +33,10 @@ contextBridge.exposeInMainWorld("nova", {
     paste = undefined;
     return ipcRenderer.invoke("clipboardImage");
   },
-  filePath: (file) => webUtils.getPathForFile(file),
+  computer: computer && decodeURIComponent(computer),
+  openComputer: (key) => ipcRenderer.invoke("openComputer", key),
+  // A file dropped here is on this computer, which another one cannot read.
+  filePath: (file) => computer ? "" : webUtils.getPathForFile(file),
   saveImage: (bytes) => ipcRenderer.invoke("saveImage", bytes),
   roomLink: () => ipcRenderer.invoke("roomLink"),
   connectLink: () => ipcRenderer.invoke("connectLink"),
@@ -44,13 +55,15 @@ contextBridge.exposeInMainWorld("nova", {
   outputAction: (ref, action, id) => ipcRenderer.invoke("outputAction", ref, action, id),
   openFile: (spec) => ipcRenderer.invoke("openFile", spec),
   showFile: (spec) => ipcRenderer.invoke("showFile", spec),
-  update: (op, arg) => ipcRenderer.invoke("update", op, arg),
+  // Each computer's own window updates the app there.
+  update: computer ? undefined : (op, arg) => ipcRenderer.invoke("update", op, arg),
   notify: (notice) => ipcRenderer.invoke("notify", notice),
   listen: (fn) => {
     const event = (_, data) => fn(data);
     const offline = () => fn({ topic: "offline" });
     ipcRenderer.on("event", event).on("offline", offline);
     if (disconnected) offline();
+    if (lost) fn(lost);
     return () => {
       ipcRenderer.off("event", event).off("offline", offline);
     };

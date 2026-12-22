@@ -57,6 +57,15 @@ const RUNNER: &str = "crates/core/src/runner.rs";
 // Reap: an agent run lives in a job object that dies with the engine.
 const RUNNER_FACTS: &[&str] = &["wrap.wrap(JobObject);"];
 const ELECTRON: &str = "desktop/main.cjs";
+/// What a window calls over, main.cjs's own and one onto another computer.
+const CONNECTION: &str = "desktop/connection.cjs";
+const CONNECTION_FACTS: &[&str] = &[
+    // stop() ends it: pending calls fail and the socket closes.
+    "for (const call of calls) call.reject(new Error(why));",
+    "line.drop(\"Engine disconnected\"); socket?.terminate();",
+    // request() refuses a closed socket: no answer travels after the loss.
+    "if (socket.readyState !== WebSocket.OPEN) throw Error(\"Engine unavailable\");",
+];
 const TEACH_PRELOAD: &str = "desktop/teach_preload.ts";
 const TEACH_REGISTRATION: &str = r#"if (teachView) teachPreload = sandbox.registerPreloadScript({
   type: "frame",
@@ -94,9 +103,8 @@ const ELECTRON_FACTS: &[&str] = &[
     "const credential = randomBytes(32).toString(\"hex\");",
     "child.stdin.write(credential + \"\\n\");",
     "new WebSocket(\"ws://127.0.0.1:\" + port,",
-    // stop(): pending calls fail, the socket and the pipe close, the kill is armed.
-    "call.reject(new Error(\"Engine disconnected\"));",
-    "socket?.terminate();",
+    // stop(): the connection and the pipe close, the kill is armed.
+    "own.end();",
     "child?.stdin.end();",
     "setTimeout(() => child.kill(), 3000)",
     // Lost and Quit.
@@ -109,8 +117,7 @@ const ELECTRON_FACTS: &[&str] = &[
     "if (!held) child.once(\"exit\", () => app.quit());",
     "else if (running()) child.once(\"exit\", () => app.exit(1));",
     "win.webContents.on(\"render-process-gone\", () => { stop(); app.quit(); });",
-    // request() refuses a closed socket: no answer travels after the loss.
-    "if (socket.readyState !== WebSocket.OPEN) throw Error(\"Engine unavailable\");",
+    "return own.request(method, params);",
     // The preview: its own session, no shell preload, nothing but web, blob and data URLs, and for a PDF only its own
     // file and Chromium's viewer (preview.cjs `admits`). Only a PDF's view has plugins: the viewer is one.
     "if (doc !== undefined && (doc !== documentUrl || html != null)) throw Error(\"No such document\");",
@@ -151,6 +158,7 @@ fn the_bridge_session_model_matches_the_code() {
         (TERMINAL, TERMINAL_FACTS),
         (RUNNER, RUNNER_FACTS),
         (ELECTRON, ELECTRON_FACTS),
+        (CONNECTION, CONNECTION_FACTS),
     ] {
         let off = broken(&read(path), facts);
         assert!(

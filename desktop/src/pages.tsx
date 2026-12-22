@@ -4204,7 +4204,7 @@ const sections = {
   Appearance: Palette,
   Providers: Plug,
   "Computers & Mesh": Computer,
-  Phone,
+  "Phone and computers": Phone,
   Approvals: Shield,
   Pilots: BotIcon,
   Keybinds: Keyboard,
@@ -5358,7 +5358,9 @@ export function Settings({
           {Object.entries(sections)
             .filter(([name]) =>
               (name + (name === "General" ? " version updates profile icon avatar photo portrait display name" : name === "Appearance" ? " motion low power theme"
-                : name === "Computers & Mesh" ? " devices sync connection" : name === "Phone" ? " mobile tablet browser qr remote" : "")).toLowerCase().includes(filter.trim().toLowerCase()),
+                : name === "Computers & Mesh" ? " devices sync connection" : name === "Phone and computers" ? " mobile tablet browser qr remote link" : "")).toLowerCase().includes(filter.trim().toLowerCase()) &&
+              // Who may open a computer is set on that computer.
+              !(window.nova.computer && name === "Phone and computers"),
             )
             .map(([name, Icon]) => (
               <button
@@ -5559,7 +5561,7 @@ export function Settings({
             <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
           {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} joining={joining} />}
-          {tab === "Phone" && <Suspense fallback={null}><PhoneSettings /></Suspense>}
+          {tab === "Phone and computers" && <Suspense fallback={null}><PhoneSettings /></Suspense>}
           {tab === "Pilots" && (
             <>
               <h3>Workspace Pilots</h3>

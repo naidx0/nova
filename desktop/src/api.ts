@@ -305,6 +305,9 @@ declare global {
   interface Window {
     nova: {
       clipboardImage: () => Promise<Uint8Array<ArrayBuffer> | null>;
+      // In a window onto another of the person's computers, that computer's name (desktop/computers.cjs).
+      computer?: string;
+      openComputer?: (key: string) => Promise<void>;
       filePath: (file: File) => string;
       saveImage: (bytes: Uint8Array) => Promise<string>;
       platform: string;
@@ -626,8 +629,13 @@ export type PhoneStatus = {
   on: boolean;
   listening: boolean;
   error: string | null;
-  devices: { key: string; name: string; added_ms: number; seen_ms: number; online: boolean }[];
-  code: { link: string; until_ms: number } | null;
+  devices: { key: string; name: string; role: "phone" | "computer"; added_ms: number; seen_ms: number; online: boolean }[];
+  code: { link: string; until_ms: number; role: "phone" | "computer" } | null;
+};
+/** The person's other computers, as this one can open them. `version` is this computer's own. */
+export type KnownComputers = {
+  computers: { key: string; name: string; added_ms: number; online: boolean | null; version: string | null }[];
+  version: string;
 };
 export type Run = { thread_id: string; started_at_ms: number; ended_at_ms: number | null; result: string; asks: number[] };
 
@@ -1503,9 +1511,14 @@ export interface DesktopRpc {
   devices_pair: [NoArgs, PairCode];
   "phone.status": [NoArgs, PhoneStatus];
   "phone.set": [{ on: boolean }, PhoneStatus];
-  "phone.code": [NoArgs, PhoneStatus];
+  "phone.code": [{ role?: "phone" | "computer" }, PhoneStatus];
   "phone.code_close": [NoArgs, PhoneStatus];
   "phone.forget": [{ key: string }, PhoneStatus];
+  "computers.list": [{ check?: boolean }, KnownComputers];
+  "computers.add": [{ link: string }, KnownComputers];
+  "computers.forget": [{ key: string }, KnownComputers];
+  "computers.rename": [{ key: string; name: string }, KnownComputers];
+  picture_save: [{ name?: string; at: number; data: string; done: boolean }, string];
   devices_rejoin: [NoArgs, Data | null];
   devices_remove: [{ key: string }, boolean];
   devices_rename: [{ key: string; name: string }, null];

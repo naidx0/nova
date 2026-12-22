@@ -13,8 +13,9 @@ function dataDir(env) {
     ? join(env.SEQUENCE_DEBUG_PROFILE, "data") : join(home, ".sequence")));
 }
 
-// The profile file has no credential. The host supplies it only through an OS user-restricted channel.
-async function attach(env, cancellation) {
+// The profile file has no credential. The host supplies it only through an OS user-restricted channel. With `computer`,
+// the key of another one, the socket is that computer's: paused, so its first word waits for whoever listens.
+async function attach(env, cancellation, computer) {
   cancellation?.throwIfAborted();
   const data = dataDir(env);
   const { port, pid, host_generation, profile } = JSON.parse(await readFile(join(data, "host.json"), "utf8"));
@@ -40,10 +41,12 @@ async function attach(env, cancellation) {
         identity.profile !== profile || resolve(identity.data) !== data ||
         !/^[0-9a-f]{64}$/.test(identity.credential)) throw Error("Host changed");
     pipe.destroy();
-    socket = new WebSocket("ws://127.0.0.1:" + port, {
+    socket = new WebSocket("ws://127.0.0.1:" + port + (computer ? "/computer/" + computer : ""), {
       headers: { Authorization: "Bearer " + identity.credential }, perMessageDeflate: false,
     });
+    if (computer) socket.once("open", () => socket.pause());
     await once(socket, "open", { signal });
+    if (computer) return socket;
     const hello = await control(socket, "host.hello", signal);
     if (hello?.host_generation !== host_generation || hello?.pid !== pid) throw Error("Unexpected host");
     return socket;

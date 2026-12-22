@@ -23,6 +23,8 @@ const { once } = require("node:events");
 const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
 const host = require("./host.cjs");
+const { connection } = require("./connection.cjs");
+const { computers } = require("./computers.cjs");
 
 const { googleLogin } = require("./google.cjs");
 const {
@@ -80,7 +82,6 @@ let win,
   source,
   sandbox,
   closing = false,
-  serial = 0,
   // The Browser's page: the width it is shown at, the address the person opened, and its console.
   viewport = "desktop",
   opened,
@@ -96,7 +97,7 @@ let paneTeachView, paneTarget, teachPreload, failedTarget = "";
 let paneThread = null;
 // The PDF the preview view may show (previewDocument): its private file's URL, and the folder that holds it.
 let documentUrl, documentFolder, documentRequest;
-const pending = new Map();
+const own = connection();
 const discovery = new AbortController();
 function stop(quit) {
   if (closing) return;
@@ -117,10 +118,7 @@ function stop(quit) {
   closing = true;
   discovery.abort();
   google?.cancel();
-  for (const call of pending.values())
-    call.reject(new Error("Engine disconnected"));
-  pending.clear();
-  socket?.terminate();
+  own.end();
   child?.stdin.end();
   // Let the engine close its PTYs and reap their shells before forcing a hung process down.
   if (child?.exitCode === null) {
@@ -157,7 +155,7 @@ async function engine() {
     await ephemeralEngine(binary);
   }
   socket.on("error", lost).on("close", lost);
-  socket.on("message", receive);
+  own.open(socket);
   if (!persistent) await once(socket, "open", startup());
 }
 async function ephemeralEngine(binary) {
@@ -178,40 +176,15 @@ async function ephemeralEngine(binary) {
     perMessageDeflate: false,
   });
 }
-function receive(bytes) {
-    let msg;
-    try {
-      msg = JSON.parse(bytes.toString());
-    } catch {
-      return;
-    }
-    if (msg === null || typeof msg !== "object") return;
-    if (msg.method === "event") {
-      if (msg.params?.topic === "preview.inspect") inspect(msg.params.payload ?? {});
-      if (win && !win.isDestroyed()) win.webContents.send("event", msg.params);
-      return;
-    }
-    const call = pending.get(msg.id);
-    if (!call) return;
-    pending.delete(msg.id);
-    if (msg.error) call.reject(Error(msg.error.message));
-    else call.resolve(msg.result);
-}
+own.event = (event) => {
+  if (event?.topic === "preview.inspect") inspect(event.payload ?? {});
+  if (win && !win.isDestroyed()) win.webContents.send("event", event);
+};
 let connected;
 async function request(method, params) {
   await connected;
   if (closing) throw Error("Engine disconnected");
-  return new Promise((resolve, reject) => {
-    if (socket.readyState !== WebSocket.OPEN) throw Error("Engine unavailable");
-    const id = ++serial;
-    // Serialized before it is pending: params that cannot be sent leave nothing behind.
-    const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-    pending.set(id, { resolve, reject });
-    socket.send(frame, (err) => {
-      if (!err || !pending.delete(id)) return;
-      reject(err);
-    });
-  });
+  return own.request(method, params);
 }
 const isolated = {
   contextIsolation: true,
@@ -526,17 +499,93 @@ async function saveImage(bytes) {
       await unlink(join(dir, file)).catch(() => {});
   return path;
 }
+function permit(ev, win) {
+  if (
+    ev.sender !== win.webContents ||
+    ev.senderFrame !== win.webContents.mainFrame ||
+    ev.senderFrame.url !== entry
+  )
+    throw Error("Unexpected sender");
+}
+// `fn` serves this computer's own window. One onto another computer gets what computers.cjs says, or a refusal.
 function handle(name, fn) {
   ipcMain.handle(name, (ev, ...args) => {
-    if (
-      ev.sender !== win.webContents ||
-      ev.senderFrame !== win.webContents.mainFrame ||
-      ev.senderFrame.url !== entry
-    )
-      throw Error("Unexpected sender");
-    return fn(...args);
+    const at = others.of(ev.sender);
+    permit(ev, at ? at.win : win);
+    if (!at) return fn(...args);
+    const does = others.there[name];
+    if (!does) throw Error("This works only in this computer's own window.");
+    return does(at, fn, ...args);
   });
 }
+/** A window with the app's page: this computer's own, or one onto `computer`. */
+function frame(computer) {
+  const mac = process.platform === "darwin";
+  const win = new BrowserWindow({
+    title: computer?.name ?? "Nova",
+    width: 1440,
+    height: 940,
+    minWidth: 940,
+    minHeight: 660,
+    show: false,
+    autoHideMenuBar: true,
+    icon: appIcon,
+    // macOS draws its own lights, centred in the 48px strip theme.css keeps for them (--mac-bar); elsewhere the
+    // window's controls overlay the header's right end.
+    titleBarStyle: mac ? "hiddenInset" : "hidden",
+    ...(mac
+      ? { trafficLightPosition: { x: 16, y: 18 } }
+      : { titleBarOverlay: { height: 40, color: "#00000000", symbolColor: "#888888" } }),
+    webPreferences: {
+      ...isolated,
+      preload: join(__dirname, "preload.cjs"),
+      ...(computer && {
+        session: inMemory(computer),
+        additionalArguments: ["--nova-computer=" + encodeURIComponent(computer.name)],
+      }),
+    },
+  });
+  // The page's own title would hide whose window it is.
+  if (computer) win.on("page-title-updated", (event) => event.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // Back and Forward the window hears itself: a keyboard's browser keys and a mouse's side buttons as app commands
+  // (Windows, Linux), and a trackpad swipe (macOS).
+  const nav = (by) => win.webContents.send("event", { topic: "nav", payload: { by } });
+  win.on("app-command", (_, command) => {
+    if (command === "browser-backward") nav(-1);
+    else if (command === "browser-forward") nav(1);
+  });
+  win.on("swipe", (_, direction) => {
+    if (direction === "left") nav(-1);
+    else if (direction === "right") nav(1);
+  });
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  return win;
+}
+// The page of another computer keeps nothing here: its storage is in memory, one for every such window's computer, and
+// is wiped when the window closes.
+const memory = new Map();
+function inMemory(computer) {
+  let box = memory.get(computer.key);
+  if (!box) {
+    box = session.fromPartition("computer-" + computer.key);
+    lock(box, entry);
+    memory.set(computer.key, box);
+  }
+  return box;
+}
+const others = computers({
+  dial: (key) => host.attach(engineEnv(), undefined, key),
+  list: async () => (await request("computers.list", {})).computers,
+  frame: (computer) => {
+    const win = frame(computer);
+    win.on("closed", () => void inMemory(computer).clearStorageData());
+    return win;
+  },
+  load: (win) => win.loadURL(entry),
+  connection,
+  notifier: (window, open) => notifier({ Notification, window, open }),
+});
 const roomLinks = require("./room_links.cjs");
 const wake = (topic, payload) => () => {
   if (!win || win.isDestroyed()) return;
@@ -584,45 +633,17 @@ else app
     // The window and the engine start together. Only RPCs wait for authentication.
     connected = engine().catch(lost);
     lock(session.defaultSession, entry);
-    const mac = process.platform === "darwin";
-    if (!mac) Menu.setApplicationMenu(null);
+    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     // A packaged Nova.app shows its bundle's own nova.icns; only a source run would show Electron's.
     if (!app.isPackaged) app.dock?.setIcon(join(__dirname, "icons", "nova.png"));
-    win = new BrowserWindow({
-      width: 1440,
-      height: 940,
-      minWidth: 940,
-      minHeight: 660,
-      show: false,
-      autoHideMenuBar: true,
-      icon: appIcon,
-      // macOS draws its own lights, centred in the 48px strip theme.css keeps for them (--mac-bar); elsewhere the
-      // window's controls overlay the header's right end.
-      titleBarStyle: mac ? "hiddenInset" : "hidden",
-      ...(mac
-        ? { trafficLightPosition: { x: 16, y: 18 } }
-        : { titleBarOverlay: { height: 40, color: "#00000000", symbolColor: "#888888" } }),
-      webPreferences: { ...isolated, preload: join(__dirname, "preload.cjs") },
-    });
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    // Back and Forward the window hears itself: a keyboard's browser keys and a mouse's side buttons as app commands
-    // (Windows, Linux), and a trackpad swipe (macOS).
-    const nav = (by) => win.webContents.send("event", { topic: "nav", payload: { by } });
-    win.on("app-command", (_, command) => {
-      if (command === "browser-backward") nav(-1);
-      else if (command === "browser-forward") nav(1);
-    });
-    win.on("swipe", (_, direction) => {
-      if (direction === "left") nav(-1);
-      else if (direction === "right") nav(1);
-    });
-    win.webContents.on("will-navigate", (e) => e.preventDefault());
+    win = frame();
     win.webContents.on("render-process-gone", () => {
       stop();
       app.quit();
     });
     win.on("close", () => {
       notices.clear();
+      others.close();
       dispose();
       stop();
       documentRequest = documentUrl = undefined;
@@ -634,6 +655,7 @@ else app
       if (typeof method !== "string" || method.startsWith("host.")) throw Error("Unexpected method");
       return request(method, params);
     });
+    handle("openComputer", others.open);
     handle("roomLink", links.take);
     handle("connectLink", connectLinks.take);
     handle("connectCheck", (host) => roomLinks.checkConnect(host, fetch));

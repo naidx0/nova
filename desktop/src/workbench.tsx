@@ -63,6 +63,7 @@ import {
   type Change,
   type Data,
   type Home,
+  type KnownComputers,
   type SessionPreview,
   type ActionRun,
   type ProjectScope,
@@ -1339,7 +1340,9 @@ export function SideComposer({ title, running, send, stop, provider, model, effo
     const images = next.filter(f => f.type.startsWith("image/"));
     if (invalidImages(images)) return report(imageWarning);
     if (next.some(f => !f.type.startsWith("image/") && !window.nova.filePath(f)))
-      return report("Choose a file on this computer.");
+      return report(window.nova.computer
+        ? "That file is on the computer in front of you. Copy it to " + window.nova.computer + " first."
+        : "Choose a file on this computer.");
     report("");
     setFiles(prev => [...prev, ...next]);
   }
@@ -1761,6 +1764,31 @@ export function tell(was: Home, now: Home, open: string | false | undefined, who
     notice.needsYou("needs-you", askLine(asks, n.note), () => go(n.page, n.thread));
   }
 }
+/** "Open <name>" for each of the person's other computers, in this computer's own window. */
+function Computers({ Command, query, ranked, close }: {
+  Command: typeof import("cmdk")["Command"];
+  query: string;
+  ranked: <T>(items: T[], query: string, words: (item: T) => string[]) => T[];
+  close: () => void;
+}) {
+  const [known, set] = useState<KnownComputers["computers"]>([]);
+  useEffect(() => {
+    if (!window.nova.computer) rpc("computers.list", {}).then((r) => set(r.computers), () => {});
+  }, []);
+  const items = ranked(known, query, (c) => ["Open " + c.name]);
+  if (!items.length) return null;
+  return <Command.Group heading="Computers">
+    {items.map((c) => (
+      <Command.Item key={c.key} value={"computer " + c.key} onSelect={() => {
+        close();
+        void window.nova.openComputer?.(c.key);
+      }}>
+        <Monitor />
+        <span className="truncate">Open {c.name}</span>
+      </Command.Item>
+    ))}
+  </Command.Group>;
+}
 // Secondary dialogs and the command palette are never drawn at launch, so they ride the after-first-paint bench chunk.
 export function Popups({
   popup, creating, setCreating, rename, archived, act, useProject, report, go, menu,
@@ -1881,6 +1909,7 @@ export function Popups({
                 <span className="truncate">{t.title}</span>
               </Command.Item>
             )))}
+            <Computers Command={Command} query={query} ranked={ranked} close={() => menu("")} />
             {group("Commands", ranked(commands, query, (c) => [c]).map((t) => (
               <Command.Item key={t} value={"command " + t} onSelect={() => command(t)}>
                 <ChevronRight />

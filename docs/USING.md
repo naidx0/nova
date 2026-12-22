@@ -287,7 +287,7 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 
 ### Your phone, or any browser
 
-1. Open **Settings > Phone** and select **Connect a phone**.
+1. Open **Settings > Phone and computers** and select **Connect a phone**.
 2. Point the phone's camera at the code and open the link. Your threads appear.
 
 Read threads as they run, answer an agent's question, reply, stop a turn, start a thread and see your usage. There is no
@@ -297,9 +297,31 @@ iPhone keeps that copy apart from the browser, so select **Copy link** in Settin
 Your computer runs everything, so it has to be awake and online. Closing Nova's window is fine. The connection is
 encrypted between the phone and the computer. A public relay passes the traffic and cannot read it, though it sees both
 IP addresses. With a phone connected, an agent's question waits for you up to 12 hours after you close every window;
-without one it is declined as soon as the last window closes. A code works once, for 10 minutes. Remove a device in **Settings > Phone** and it is cut off at once. To
-add another computer on the phone, tap the computer's name at the top. Settings, accounts and terminals stay on the
+without one it is declined as soon as the last window closes. A code works once, for 10 minutes. Remove a device in
+**Settings > Phone and computers** and it is cut off at once. To add another computer on the phone, tap the computer's name at the top. Settings, accounts and terminals stay on the
 computer.
+
+### Your other computer, in its own window
+
+1. On the computer to open, go to **Settings > Phone and computers** and select **Let a computer connect**. Copy the link.
+2. On the one in front of you, paste it on the same page and select **Connect to a computer**.
+3. Select **Open** beside its name, or press Ctrl+K (Cmd+K on a Mac) and type "Open" and the name.
+
+A window titled with that computer's name opens. It is Nova as it runs there, with its threads, files, changes and
+terminals live. Paste the link once: afterwards only the name is needed. There is no account.
+
+The link gives **full control of Nova on that computer**, its terminals and files included, so use it only between
+computers of your own. It works once, for 10 minutes. To take the access back, remove the device in **Settings > Phone and
+computers** on the computer it opens: the other one is cut off at once. A shell it left open there keeps running until you
+close it.
+
+Both computers have to be awake and online, and neither keeps the other's threads or files. When the connection drops, the
+window says so and comes back by itself; a message that got no answer is never sent twice, so check the thread before you
+send it again. Closing Nova's main window closes these windows too.
+
+Some things belong to the screen you sit at, so they are off in such a window and say so: choosing or dropping a folder or
+a file, opening a file in another app, the built-in browser and local web previews, app updates, signing in to accounts, and the
+phone and computers page itself. Do those on that computer. Pasting a picture works.
 
 ### Other ways to connect
 

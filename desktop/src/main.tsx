@@ -196,6 +196,8 @@ const ModelPicker = (props: React.ComponentProps<typeof import("./picker").Model
 // The Run on menu opens only once the chunk is in, so its rows draw with it, in one frame.
 const ComputerRow = (props: React.ComponentProps<typeof import("./picker").ComputerRow>) =>
   pickerChunk && <pickerChunk.ComputerRow {...props} />;
+// The computer this window shows: its name in a window onto another one (desktop/computers.cjs).
+const thisName = window.nova.computer || "This computer";
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -849,6 +851,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     [rev, bump] = useState(0),
     [fileRefresh, refreshFiles] = useState(0),
     [error, report] = useState("");
+  // Why a window onto another computer has nothing to show: its link is away or refused.
+  const [lost, lose] = useState("");
   // What the composer could not do with the draft: a line under it, in place, until the next edit.
   const [draftError, sayInComposer] = useState("");
   // A linked send can return before the owner refuses it, even after a switch to another thread.
@@ -1304,7 +1308,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     (thread && home.workbench.machine_by_thread?.[thread]) ||
     machines.find((m) => m.key === machine || (machine === "local" && m.this))
       ?.name ||
-    "This computer";
+    thisName;
   const activity = useQuery(work ? "activity" : "");
   async function messagePilot(id: string) {
     const dm = await call("dm", { id });
@@ -1512,8 +1516,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       if (topic === "nav") return now.current.travel(nativeNav(payload?.by));
       if (topic === "offline") {
         queued.current = undefined;
-        report("Engine disconnected. Restart Nova.");
+        report(payload?.why || "Engine disconnected. Restart Nova.");
       }
+      if (window.nova.computer && (topic === "offline" || topic === "online")) lose(payload?.why || "");
+      if (topic === "online") report("");
       if (topic === "thread://archived" && payload?.archived !== false &&
         String(payload?.thread_id) === opened.current) {
         // Archive cancels preparation here. A dispatched request still owns its reply.
@@ -1971,7 +1977,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
             <span className="truncate rowTitle">{t.title}</span>
             <span className="rowMeta">
               <OwnerIcon />
-              <span className="truncate">{t.machine_name || host?.name || (hosted ? "Another computer" : "This computer")}</span>
+              <span className="truncate">{t.machine_name || host?.name || (hosted ? "Another computer" : thisName)}</span>
               {offline && <span className="ownerOffline" role="img" title="Computer is offline" aria-label="Computer is offline"><WifiSlash /></span>}
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
@@ -2387,7 +2393,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
             })()}
             <Item
               icon={Monitor}
-              label={machines.find((m) => m.this)?.name || "This computer"}
+              label={machines.find((m) => m.this)?.name || thisName}
               hint={
                 machines.filter((m) => m.online).length +
                 " of " +
@@ -2523,7 +2529,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
           ) : (
             <>
               <div className="line">
-                <b className="grow">Threads</b>
+                <b className="grow truncate">{window.nova.computer ? "Threads on " + thisName : "Threads"}</b>
                 <button title="Search threads" onClick={() => menu("Search")}>
                   <Search />
                 </button>
@@ -2556,8 +2562,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               )}
               {!rows.length && (
                 <div className="empty">
-                  <b>No threads yet</b>
-                  <p>Start one with New thread</p>
+                  <b>{lost ? "Not connected" : "No threads yet"}</b>
+                  <p>{lost || "Start one with New thread"}</p>
                 </div>
               )}
               <div className="scroll shelves">
@@ -2807,7 +2813,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                       }}>
                       <MachineIcon />
                       <span className="truncate">
-                        {machines.find((m) => m.key === machine)?.name || (machine === "local" ? "This computer" : "Another computer")}
+                        {machines.find((m) => m.key === machine)?.name || (machine === "local" ? thisName : "Another computer")}
                       </span>
                       <ChevronDown />
                     </button>
@@ -2855,7 +2861,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                         machine={thisComputer}
                         live={moving.includes(thisComputer.key)}
                         icon={machineIcon(localForm || "monitor")}
-                        label="This computer"
+                        label={thisName}
                         hint={path}
                         title={path}
                         current={machine === "local" && path === localPath}
@@ -2869,7 +2875,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                         machine={thisComputer}
                         live={moving.includes(thisComputer.key)}
                         icon={machineIcon(localForm || "monitor")}
-                        label="This computer"
+                        label={thisName}
                         current={machine === "local"}
                         disabled={!!elsewhere}
                         hint={elsewhere ? "Open this repo there first" : undefined}

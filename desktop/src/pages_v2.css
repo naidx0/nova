@@ -2004,7 +2004,7 @@ button.connectCopy {
   height: 16px;
 }
 
-/* Settings > Phone: the code beside the two steps, or under them in a narrow window. */
+/* Settings > Phone and computers: the code beside the two steps, or under them in a narrow window. */
 .phonePair {
   display: flex;
   flex-wrap: wrap;
@@ -2035,4 +2035,26 @@ button.connectCopy {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
+}
+/* A computer link is copied, never read: one line. */
+.phoneLink {
+  display: block;
+  overflow: hidden;
+  margin-bottom: var(--space-12);
+  color: var(--t2);
+  font-size: var(--f11);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phoneForm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.group + .phoneForm {
+  margin-top: var(--space-12);
+}
+.phoneForm input {
+  flex: 1;
+  min-width: 0;
 }

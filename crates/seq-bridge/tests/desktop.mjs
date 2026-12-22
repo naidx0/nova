@@ -1478,9 +1478,15 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
     [...handlers(phone)].sort(),
     ["phone.code", "phone.code_close", "phone.forget", "phone.set", "phone.status"],
   );
+  // And every `computers.*` call to computers.rs.
+  const computers = read("../src/computers.rs").split("    pub async fn call(")[1].split("\n    }\n")[0].replaceAll("\n    ", "\n");
+  assert.deepEqual(
+    [...handlers(computers)].sort(),
+    ["computers.add", "computers.forget", "computers.list", "computers.rename"],
+  );
   const rust = ["rpc", "engine", "terminal", "preview"]
     .map((name) => read("../src/" + name + ".rs"))
-    .concat(actions, phone)
+    .concat(actions, phone, computers)
     .join("\n");
   for (const name of ["history.list", "history.import", "history.batches", "history.undo"]) assert.ok(handlers(rust).has(name), name);
   // Window subscriptions run in socket order before dispatch. Count exact method branches in Window, not test
