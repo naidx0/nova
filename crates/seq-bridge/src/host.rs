@@ -1,7 +1,7 @@
 //! The host owns the runtime, PTYs and a single event pump. Each socket owns only its window state.
 use crate::{
     actions, authenticate, boot, boot_app,
-    computers::{self, Computers},
+    computers::Computers,
     endpoint, event_frame,
     phone::{self, Phone, Phones},
     preview, request, response, terminal, Admission, Socket, Window,
@@ -139,8 +139,7 @@ pub async fn run(listener: TcpListener) -> R<()> {
     let events_out = app.api.events.clone();
     let computers = Computers::new(
         app.paths.data.join("computers.json"),
-        Box::new(seq_shell::peers::devices::default_device_name),
-        phone::app_bind(computers::LABEL, seq_remote::client),
+        phones.clone(),
         Box::new(move || events_out.emit("computers://changed", Value::Null)),
     );
     {

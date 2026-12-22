@@ -373,13 +373,15 @@ pub fn hears(topic: &str, thread: Option<i64>, open: &[i64]) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Device {
-    key: String,
-    name: String,
+pub(crate) struct Device {
+    #[serde(default)]
+    pub relay: Option<String>,
+    pub key: String,
+    pub name: String,
     /// A device saved before there were roles is a phone.
     #[serde(default)]
     role: Role,
-    added_ms: i64,
+    pub added_ms: i64,
     seen_ms: i64,
 }
 
@@ -394,6 +396,7 @@ struct Saved {
 #[derive(Default)]
 struct State {
     saved: Saved,
+    generation: u64,
     /// Whether a code is open; `link` is that code as the person sees it.
     codes: Pairing,
     pending: Option<Pending>,
@@ -502,6 +505,7 @@ pub type Bind =
     Box<dyn Fn() -> futures_util::future::BoxFuture<'static, R<Endpoint>> + Send + Sync>;
 
 pub struct Phones {
+    outbound: std::sync::OnceLock<std::sync::Weak<crate::computers::Computers>>,
     file: PathBuf,
     name: Box<dyn Fn() -> String + Send + Sync>,
     bind: Bind,
@@ -601,6 +605,7 @@ impl Phones {
         };
         (
             Arc::new(Phones {
+                outbound: Default::default(),
                 file,
                 name,
                 bind,
@@ -739,6 +744,7 @@ impl Phones {
             })
         } else {
             self.with(|s| {
+                s.generation += 1;
                 s.saved.on = false;
                 s.close_code();
                 s.last_error = None;
@@ -816,9 +822,69 @@ impl Phones {
         self.with(|s| s.saved.on && !s.saved.devices.is_empty())
     }
 
-    fn forget(self: &Arc<Self>, key: &str) -> R<()> {
+    pub fn attach(&self, outbound: &Arc<crate::computers::Computers>) {
+        let _ = self.outbound.set(Arc::downgrade(outbound));
+    }
+    fn reconcile(&self) -> R<()> {
+        if let Some(c) = self.outbound.get().and_then(std::sync::Weak::upgrade) {
+            c.reconcile()?;
+        }
+        Ok(())
+    }
+    pub(crate) fn computers(&self) -> Vec<Device> {
+        self.with(|s| {
+            s.saved
+                .devices
+                .iter()
+                .filter(|d| d.role == Role::Computer)
+                .cloned()
+                .collect()
+        })
+    }
+    pub fn endpoint(&self) -> Option<Endpoint> {
+        self.with(|s| s.listening.as_ref().map(|l| l.ep.clone()))
+    }
+    pub fn name(&self) -> String {
+        (self.name)()
+    }
+    pub fn generation(&self) -> u64 {
+        self.with(|s| s.generation)
+    }
+    pub fn reverse(&self, key: &str, name: &str, relay: Option<String>, generation: u64) -> R<()> {
+        self.with(|s| {
+            if generation != s.generation || !s.saved.on {
+                return Err("Connection cancelled.".into());
+            }
+            if let Some(d) = s.saved.devices.iter().find(|d| d.key == key) {
+                return if d.role == Role::Computer {
+                    Ok(())
+                } else {
+                    Err(ELSEWHERE.into())
+                };
+            }
+            if s.saved.devices.len() >= MAX_DEVICES {
+                return Err("The computer has 16 paired devices. Remove one there first.".into());
+            }
+            let now = now_ms();
+            self.save(s, |saved| {
+                saved.devices.push(Device {
+                    key: key.into(),
+                    name: name.into(),
+                    role: Role::Computer,
+                    relay,
+                    added_ms: now,
+                    seen_ms: now,
+                })
+            })
+        })?;
+        (self.emit)();
+        self.reconcile()
+    }
+
+    pub(crate) fn forget(self: &Arc<Self>, key: &str) -> R<()> {
         let saved = self.with(|s| {
             s.close_code();
+            s.generation += 1;
             s.cut(Some(key));
             if let Some(i) = s.saved.devices.iter().position(|d| d.key == key) {
                 s.removed.push(s.saved.devices.remove(i));
@@ -826,7 +892,8 @@ impl Phones {
             self.persist_revocation(s)
         });
         (self.emit)();
-        saved
+        let mirrored = self.reconcile();
+        saved.and(mirrored)
     }
 
     // A write error must never restore access in the running host.
@@ -922,6 +989,7 @@ impl Phones {
                     .collect();
                 self.save(s, |saved| {
                     saved.devices.push(Device {
+                        relay: hello.back.as_ref().and_then(|b| b.relay.clone()),
                         key: key.to_owned(),
                         name: if name.is_empty() {
                             say.name.into()
@@ -1064,6 +1132,27 @@ async fn request(
         return Err(say.version.into());
     }
     let key = hex(conn.remote_id().as_bytes());
+    if hello.role == Role::Computer {
+        let back = hello
+            .back
+            .as_ref()
+            .filter(|b| b.key == key)
+            .ok_or(say.code)?;
+        if let Some(relay) = &back.relay {
+            let relay = relay
+                .parse::<seq_remote::iroh::RelayUrl>()
+                .map_err(|_| say.code)?;
+            if !seq_remote::iroh::defaults::prod::default_relay_map()
+                .urls::<Vec<_>>()
+                .iter()
+                .any(|r| *r == relay)
+            {
+                return Err(say.code.into());
+            }
+        }
+    } else if hello.back.is_some() {
+        return Err(say.code.into());
+    }
     let commitment = hello.commitment.ok_or(say.code)?;
     let (host, turn) = phones.with(|s| -> R<_> {
         if !s.saved.on {
@@ -1190,6 +1279,9 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         }
         Err(_) => Err(Words::to(&hello).full.into()),
     };
+    if answer.is_ok() && hello.pair.is_some() && hello.role == Role::Computer {
+        let _ = phones.reconcile();
+    }
     let welcome = match &answer {
         Ok(_) => Welcome {
             v: VERSION,
@@ -1197,6 +1289,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
             version: env!("CARGO_PKG_VERSION").into(),
             role: hello.role,
             refused: None,
+            client: phones.address(),
             ..Default::default()
         },
         Err(why) => Welcome::refuse(why),
@@ -1279,7 +1372,7 @@ pub mod tests {
         "connector_sign_in_cancel", "devices_account_start", "devices_answer", "devices_confirm", "devices_link",
         "devices_link_again", "devices_link_over_ssh", "devices_pair", "devices_rejoin", "devices_remove",
         "devices_set_host", "env_call", "github_sign_in_cancel", "github_sign_in_start", "github_sign_in_wait",
-        "phone.answer", "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
+        "computers.confirm", "computers.cancel", "phone.answer", "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
         "phone.code_close", "phone.forget", "phone.set", "phone.status", "preview.answer", "preview.inspect",
         "preview.share", "preview.state", "provider_code_cancel", "provider_code_login", "provider_code_submit",
         "provider_env", "provider_env_secure", "provider_env_set", "update_download", "update_unpack",
@@ -1637,7 +1730,11 @@ pub mod tests {
         // Another device can request computer access even from the QR link.
         let other = local(3, false).await;
         let made = b.phones.call("phone.code", &Value::Null).await.unwrap();
-        let hello = says(Role::Computer, Some(code(made)));
+        let mut hello = says(Role::Computer, Some(code(made)));
+        hello.back = Some(seq_remote::wire::Back {
+            key: device_key(&other),
+            relay: None,
+        });
         let mut link = seq_remote::dial(&other, b.host.clone(), &hello)
             .await
             .unwrap();

@@ -70,19 +70,6 @@ async fn phones(
     )
 }
 
-async fn computers(dir: &Path, seed: u8, book: &MemoryLookup) -> Arc<Computers> {
-    let ep = endpoint(seed, book, false).await;
-    Computers::new(
-        dir.join("computers.json"),
-        Box::new(|| "Aster".into()),
-        Box::new(move || {
-            let ep = ep.clone();
-            Box::pin(async move { Ok(ep) })
-        }),
-        Box::new(|| {}),
-    )
-}
-
 async fn link_for(phones: &Arc<Phones>, role: &str) -> String {
     let asked = phones.call("phone.code", &json!({"role":role})).await;
     let status = asked.unwrap();
@@ -110,7 +97,11 @@ async fn side(seed: u8, name: &'static str, book: &MemoryLookup) -> Side {
     let listener = crate::listen().await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (phones, joined) = phones(dir.path(), seed, name, book).await;
-    let computers = computers(dir.path(), seed + 100, book).await;
+    let computers = Computers::new(
+        dir.path().join("computers.json"),
+        phones.clone(),
+        Box::new(|| {}),
+    );
     let (prints, mut output) = mpsc::channel(128);
     let out = Side {
         port,
@@ -144,9 +135,7 @@ impl Side {
         let link = link_for(&other.phones, "computer").await;
         let ticket: Ticket = link.parse().unwrap();
         let mut desk = self.open("/").await;
-        desk.call("computers.add", json!({ "link": link }))
-            .await
-            .unwrap();
+        allow(&mut desk, &other.phones, link).await;
         seq_remote::ticket::hex(ticket.host.as_bytes())
     }
 
@@ -252,16 +241,69 @@ impl Win {
     }
 }
 
-async fn raw(ep: &Endpoint, link: &str, role: Role) -> Result<Link, String> {
+async fn allow(here: &mut Win, there: &Arc<Phones>, link: String) -> Value {
+    let joining = here
+        .call("computers.add", json!({"link":link}))
+        .await
+        .unwrap();
+    let request = timeout(SOON, async {
+        loop {
+            let status = there.call("phone.status", &json!({})).await.unwrap();
+            if let Some(row) = status["pending"].get(0) {
+                break row.clone();
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(joining["joining"]["digits"], request["digits"]);
+    let key = &joining["joining"]["key"];
+    here.call(
+        "computers.confirm",
+        json!({"key":key,"digits":request["digits"]}),
+    )
+    .await
+    .unwrap();
+    there
+        .call("phone.answer", &json!({"key":request["key"],"yes":true}))
+        .await
+        .unwrap();
+    timeout(SOON, async {
+        loop {
+            let list = here.call("computers.list", json!({})).await.unwrap();
+            assert!(list["error"].is_null(), "{}", list["error"]);
+            if list["computers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["key"] == *key && d["online"] == true)
+            {
+                break list;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+async fn raw(phones: &Arc<Phones>, ep: &Endpoint, link: &str, role: Role) -> Result<Link, String> {
     let ticket: Ticket = link.parse().unwrap();
     let hello = Hello {
         v: VERSION,
         role,
         name: "Raw".into(),
+        back: (role == Role::Computer).then(|| seq_remote::wire::Back {
+            key: seq_remote::ticket::hex(ep.id().as_bytes()),
+            relay: None,
+        }),
         pair: Some(seq_remote::ticket::hex(&ticket.secret)),
         ..Default::default()
     };
-    seq_remote::dial(ep, ticket.host.into(), &hello).await
+    let mut link = seq_remote::dial(ep, ticket.host.into(), &hello).await?;
+    crate::phone::tests::approve(phones, &mut link).await?;
+    Ok(link)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -362,7 +404,9 @@ async fn a_computer_does_what_a_window_there_does_but_for_what_is_only_done_ther
     // Its terminals are heard here, as in a window there. A phone hears none.
     let phone = endpoint(9, &book, false).await;
     let code = link_for(&birch.phones, "phone").await;
-    let mut phone = raw(&phone, &code, Role::Phone).await.unwrap();
+    let mut phone = raw(&birch.phones, &phone, &code, Role::Phone)
+        .await
+        .unwrap();
     write(&mut phone.send, br#"{"id":1,"method":"home"}"#)
         .await
         .unwrap();
@@ -461,7 +505,10 @@ async fn a_forgotten_computer_closes_its_windows_here() {
         .call("computers.add", json!({"link":"hello"}))
         .await
         .unwrap_err();
-    assert!(why.contains("not a link to a computer"), "{why}");
+    assert_eq!(
+        why,
+        "That is not a link from Nova. Copy it again on the other computer."
+    );
 }
 
 // Forget a computer when the list cannot be saved. Its window must still go away.
@@ -492,10 +539,7 @@ async fn a_dropped_link_comes_back_and_never_sends_a_call_twice() {
     let (there, mut joined) = phones(dir.path(), 2, "Birch", &book).await;
     let link = link_for(&there, "computer").await;
     let mut desk = here.open("/").await;
-    let list = desk
-        .call("computers.add", json!({ "link": link }))
-        .await
-        .unwrap();
+    let list = allow(&mut desk, &there, link).await;
     joined.recv().await.unwrap();
     let key = list["computers"][0]["key"].as_str().unwrap();
     let mut win = here.open(&format!("/computer/{key}")).await;
@@ -526,14 +570,14 @@ async fn a_full_computer_is_tried_again_and_nothing_asked_meanwhile_arrives() {
     let (there, mut joined) = phones(dir.path(), 2, "Birch", &book).await;
     let link = link_for(&there, "computer").await;
     let mut desk = here.open("/").await;
-    let list = desk.call("computers.add", json!({ "link": link })).await;
-    let key = list.unwrap()["computers"][0]["key"].clone();
+    let list = allow(&mut desk, &there, link).await;
+    let key = list["computers"][0]["key"].clone();
     drop(joined.recv().await.unwrap());
     let mut others = vec![];
     while others.len() < MAX_LIVE {
         let ep = endpoint(50 + others.len() as u8, &book, false).await;
         let code = link_for(&there, "computer").await;
-        match raw(&ep, &code, Role::Computer).await {
+        match raw(&there, &ep, &code, Role::Computer).await {
             Ok(link) => others.push((ep, link, joined.recv().await.unwrap())),
             // The connection that added this computer is not gone yet.
             Err(why) => assert!(why.starts_with("Too many computers"), "{why}"),
@@ -565,9 +609,13 @@ async fn a_stalled_computer_slows_nobody_else() {
         endpoint(9, &book, false).await,
     );
     let code = link_for(&birch.phones, "computer").await;
-    let slow = raw(&slow_ep, &code, Role::Computer).await.unwrap();
+    let slow = raw(&birch.phones, &slow_ep, &code, Role::Computer)
+        .await
+        .unwrap();
     let code = link_for(&birch.phones, "phone").await;
-    let mut phone = raw(&phone_ep, &code, Role::Phone).await.unwrap();
+    let mut phone = raw(&birch.phones, &phone_ep, &code, Role::Phone)
+        .await
+        .unwrap();
 
     // Output that does not deflate, several times what one computer may have waiting.
     let mut noise = vec![0u8; 32 * 1024];

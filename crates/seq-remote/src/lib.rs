@@ -43,6 +43,7 @@ pub fn client(key: SecretKey) -> Builder {
 pub fn host(key: SecretKey) -> Builder {
     Endpoint::builder(presets::Minimal)
         .secret_key(key)
+        .address_lookup(address_lookup::PkarrResolver::n0_dns())
         .alpns(vec![ALPN.to_vec()])
         .transport_config(
             iroh::endpoint::QuicTransportConfig::builder()

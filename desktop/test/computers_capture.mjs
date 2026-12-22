@@ -113,6 +113,12 @@ try {
   await field.fill(code.link);
   let from = Date.now();
   await win.getByRole("button", { name: "Connect to a computer" }).click();
+  await win.getByRole("button", { name: "Digits match" }).waitFor({ timeout: 40_000 });
+  const request = (await there.desk("phone.status")).pending[0];
+  assert.equal((await here.desk("computers.list")).joining.digits, request.digits);
+  await shoot(win, "3-compare");
+  await win.getByRole("button", { name: "Digits match" }).click();
+  await there.desk("phone.answer", { key: request.key, yes: true });
   await win.getByRole("button", { name: "Open Birch" }).waitFor({ timeout: 40_000 });
   times.pair = Date.now() - from;
   await shoot(win, "4-known");

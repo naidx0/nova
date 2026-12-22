@@ -635,6 +635,8 @@ export type PhoneStatus = {
 };
 /** The person's other computers, as this one can open them. `version` is this computer's own. */
 export type KnownComputers = {
+  joining?: { key: string; digits: string; name: string; confirmed: boolean } | null;
+  error?: string | null;
   computers: { key: string; name: string; added_ms: number; online: boolean | null; version: string | null }[];
   version: string;
 };
@@ -1518,6 +1520,8 @@ export interface DesktopRpc {
   "phone.forget": [{ key: string }, PhoneStatus];
   "computers.list": [{ check?: boolean }, KnownComputers];
   "computers.add": [{ link: string }, KnownComputers];
+  "computers.confirm": [{ key: string; digits: string }, KnownComputers];
+  "computers.cancel": [NoArgs, KnownComputers];
   "computers.forget": [{ key: string }, KnownComputers];
   "computers.rename": [{ key: string; name: string }, KnownComputers];
   picture_save: [{ name?: string; at: number; data: string; done: boolean }, string];

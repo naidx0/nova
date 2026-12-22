@@ -3487,13 +3487,20 @@ relay (`computers.json`) and this computer's own link key (`seq-vault`). There i
 | Command | args | returns |
 |---|---|---|
 | `computers.list` | `{ check?: bool }` | `KnownComputers`. With `check`, each computer is asked first whether it answers. |
-| `computers.add` | `{ link }` | `KnownComputers`. Uses the one-time link once; at most 32 computers. |
-| `computers.forget` | `{ key }` | `KnownComputers`. Its windows here close. The other computer keeps this one listed until it is removed there. |
+| `computers.add` | `{ link }` | `KnownComputers`. Returns a pending `joining { key, digits, name, confirmed }` immediately. |
+| `computers.confirm` | `{ key, digits }` | `KnownComputers`. The local person matched both displays. |
+| `computers.cancel` | `{}` | `KnownComputers`. Ends the pending dial. |
+| `computers.forget` | `{ key }` | `KnownComputers`. Its windows here close. The same key authorizes both directions. Removing it ends both here. |
 | `computers.rename` | `{ key, name }` | `KnownComputers`. The name is this computer's own. |
 
 ```text
 KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | null, version: string | null }], version }
 ```
+
+Both directions use the same TLS identity. The joining computer starts listening before dialing and supplies
+`back { key, relay }`. Each end checks the advertised key against TLS. A replacement link can name a dishonest
+host, so reverse access requires a local digits check as well as the final Welcome. The result or a refusal in
+`error` is announced by `computers://changed`.
 
 The link is `https://go.trysequence.app/#<host key>.<secret>.<relay host>`, from `phone.code { role: "computer" }`. `online` is null
 until the computer was asked. Event: `computers://changed` (null payload). Only the background host answers these

@@ -1495,7 +1495,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
   const computers = read("../src/computers.rs").split("    pub async fn call(")[1].split("\n    }\n")[0].replaceAll("\n    ", "\n");
   assert.deepEqual(
     [...handlers(computers)].sort(),
-    ["computers.add", "computers.forget", "computers.list", "computers.rename"],
+    ["computers.add", "computers.cancel", "computers.confirm", "computers.forget", "computers.list", "computers.rename"],
   );
   const rust = ["rpc", "engine", "terminal", "preview"]
     .map((name) => read("../src/" + name + ".rs"))

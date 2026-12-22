@@ -102,15 +102,18 @@ const answers = (c: KnownComputers["computers"][number], version: string) =>
     : c.version && c.version !== version ? `Online with Nova ${c.version}, this one is ${version}` : "Online";
 
 /** The person's other computers, as this one can open them. */
-export function ComputersView({ known, busy, error, add, open, rename, forget }: {
+export function ComputersView({ known, busy, error, add, open, rename, forget, confirm, cancel }: {
   known?: KnownComputers;
   busy: boolean;
   error?: string;
+  confirm?: (key: string, digits: string) => void;
+  cancel?: () => void;
   add: (link: string) => Promise<boolean>;
   open: (key: string) => void;
   rename: (key: string, name: string) => void;
   forget: (key: string) => void;
 }) {
+  const joining = known?.joining;
   const [naming, name] = useState("");
   const value = (e: React.SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -138,15 +141,22 @@ export function ComputersView({ known, busy, error, add, open, rename, forget }:
           ))}
         </section>
       )}
-      <form className="phoneForm" onSubmit={async (e) => {
+      {joining ? <section className="group">
+        <h3>Connecting to {joining.name}</h3>
+        <p>Check that your other computer shows <b>{joining.digits.slice(0,3)} {joining.digits.slice(3)}</b>.</p>
+        <p>Both computers will have full control of Nova on each other.</p>
+        {joining.confirmed ? <p>Press Allow on {joining.name}.</p> :
+          <button className="sq row solid" disabled={busy} onClick={() => confirm?.(joining.key, joining.digits)}>Digits match</button>}
+        <button className="sq row" onClick={cancel}>Cancel</button>
+      </section> : <form className="phoneForm" onSubmit={async (e) => {
         const form = e.currentTarget;
         if (await add(value(e))) form.reset();
       }}>
         <input required name="value" autoComplete="off" spellCheck={false} maxLength={400} aria-label="Link from your other computer"
           placeholder="Paste the link from your other computer" disabled={busy} />
         <button className="sq" disabled={busy}>{busy ? "Connecting…" : "Connect to a computer"}</button>
-      </form>
-      {error && <p role="alert">{error}</p>}
+      </form>}
+      {(error || known?.error) && <p role="alert">{error || known?.error}</p>}
       <p className="muted mt-3!">Each computer keeps its own threads and files. A public relay may pass the encrypted traffic and cannot read it.</p>
     </>
   );
@@ -178,6 +188,8 @@ function Computers() {
     return () => { off(); window.removeEventListener("focus", back); };
   }, []);
   return <ComputersView known={data} busy={busy} error={error}
+    confirm={(key, digits) => void ask(rpc("computers.confirm", { key, digits }))}
+    cancel={() => void ask(rpc("computers.cancel"))}
     add={(link) => ask(rpc("computers.add", { link }))}
     open={(key) => void window.nova.openComputer?.(key).catch(failed)}
     rename={(key, name) => void ask(rpc("computers.rename", { key, name }))}

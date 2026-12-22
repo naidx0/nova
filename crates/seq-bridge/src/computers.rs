@@ -6,12 +6,12 @@
 //!
 //! `computers.json` holds each one's address and name, nothing secret. This computer's own key for the link is in the
 //! OS credential store.
-use crate::phone::{keep, take, Bind};
+use crate::phone::{keep, take, Phones};
 use crate::Socket;
 use futures_util::{SinkExt, Stream, StreamExt};
 use seq_remote::iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
 use seq_remote::ticket::{hex, unhex};
-use seq_remote::wire::{read, write, Hello, Role, COMPUTER, VERSION};
+use seq_remote::wire::{read, write, Back, Hello, Role, COMPUTER, VERSION};
 use seq_remote::{dial, Link, Ticket, ALPN, UNREACHABLE};
 use seq_shell::{e, R};
 use sequence_core::sync::Mutex;
@@ -24,12 +24,11 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{watch, OnceCell, Semaphore},
+    sync::{oneshot, watch, Semaphore},
     time::{sleep, timeout},
 };
 use tokio_tungstenite::tungstenite::{Error, Message};
 
-pub const LABEL: &str = "computer-link";
 const MAX_KNOWN: usize = 32;
 /// Windows onto other computers, open at once.
 const MAX_WINDOWS: usize = 8;
@@ -39,13 +38,13 @@ const BACKOFF: [u64; 6] = [0, 1000, 2000, 5000, 10_000, 20_000];
 const LOOK: Duration = Duration::from_secs(8);
 const FRESH: Duration = Duration::from_secs(20);
 
-const NOT_A_LINK: &str = "That is not a link to a computer. On the other computer open Settings, Phone and computers, choose Let a computer connect and copy the link.";
+const NOT_A_LINK: &str = "That is not a link from Nova. Copy it again on the other computer.";
 const THIS_ONE: &str = "That link is for this computer. Paste it in Nova on the other one.";
 const GONE: &str = "This computer is not in your list any more. Connect to it again in Settings.";
 const AWAY: &str =
     "That computer did not answer. Check that it is awake, online and lets devices connect.";
 
-fn address(host: EndpointId, relay: Option<RelayUrl>) -> EndpointAddr {
+pub(crate) fn address(host: EndpointId, relay: Option<RelayUrl>) -> EndpointAddr {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("NOVA_CAPTURE_PORTS") {
         let port = std::fs::read_to_string(PathBuf::from(dir).join(hex(host.as_bytes())))
@@ -99,15 +98,21 @@ struct Seen {
 struct State {
     known: Vec<Known>,
     seen: HashMap<String, Seen>,
+    joining: Option<Joining>,
+    error: Option<String>,
+}
+
+struct Joining {
+    key: String,
+    name: String,
+    digits: String,
+    confirm: Option<oneshot::Sender<()>>,
 }
 
 pub struct Computers {
     file: PathBuf,
-    name: Box<dyn Fn() -> String + Send + Sync>,
-    bind: Bind,
+    phones: Arc<Phones>,
     emit: Box<dyn Fn() + Send + Sync>,
-    /// Made on first use: a person with one computer never has it.
-    ep: OnceCell<Endpoint>,
     state: Mutex<State>,
     windows: Semaphore,
 }
@@ -134,7 +139,7 @@ enum Over {
     Forgotten,
 }
 
-fn named(name: &str) -> String {
+pub(crate) fn named(name: &str) -> String {
     (name.trim().chars())
         .filter(|c| !c.is_control())
         .take(40)
@@ -142,28 +147,24 @@ fn named(name: &str) -> String {
 }
 
 impl Computers {
-    pub fn new(
-        file: PathBuf,
-        name: Box<dyn Fn() -> String + Send + Sync>,
-        bind: Bind,
-        emit: Box<dyn Fn() + Send + Sync>,
-    ) -> Arc<Self> {
+    pub fn new(file: PathBuf, phones: Arc<Phones>, emit: Box<dyn Fn() + Send + Sync>) -> Arc<Self> {
         // A file that does not parse knows of no computer.
         let known = (std::fs::read(&file).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        Arc::new(Computers {
+        let out = Arc::new(Computers {
             file,
-            name,
-            bind,
+            phones: phones.clone(),
             emit,
-            ep: OnceCell::new(),
             state: Mutex::new(State {
                 known,
                 ..State::default()
             }),
             windows: Semaphore::new(MAX_WINDOWS),
-        })
+        });
+        phones.attach(&out);
+        let _ = out.reconcile();
+        out
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
@@ -187,8 +188,39 @@ impl Computers {
         self.with(|s| s.known.iter().find(|k| k.key == key).cloned())
     }
 
-    async fn endpoint(&self) -> R<&Endpoint> {
-        self.ep.get_or_try_init(|| (self.bind)()).await
+    async fn endpoint(&self) -> R<Endpoint> {
+        self.phones
+            .endpoint()
+            .ok_or_else(|| "Device access is off.".into())
+    }
+
+    // phone.json authorizes both directions. computers.json keeps local names and addresses only.
+    pub(crate) fn reconcile(&self) -> R<()> {
+        let result = self.with(|s| {
+            let devices = self.phones.computers();
+            s.known.retain(|k| {
+                if devices.iter().any(|d| d.key == k.key) {
+                    return true;
+                }
+                k.removed.send_replace(true);
+                s.seen.remove(&k.key);
+                false
+            });
+            for device in devices {
+                if !s.known.iter().any(|k| k.key == device.key) {
+                    s.known.push(Known {
+                        key: device.key,
+                        name: device.name,
+                        relay: device.relay,
+                        added_ms: device.added_ms,
+                        removed: lifetime(),
+                    });
+                }
+            }
+            keep(&self.file, &s.known)
+        });
+        (self.emit)();
+        result
     }
 
     /// Answer a `computers.*` command. `own` is this computer's own address, so it is never added to itself.
@@ -201,21 +233,25 @@ impl Computers {
                 }
             }
             "computers.add" => self.add(s("link")?, own).await?,
-            "computers.forget" => {
+            "computers.confirm" => {
                 let key = s("key")?;
-                let saved = self.with(|s| {
-                    s.known.retain(|k| {
-                        if k.key != key {
-                            return true;
-                        }
-                        k.removed.send_replace(true);
-                        false
-                    });
-                    s.seen.remove(key);
-                    keep(&self.file, &s.known)
-                });
+                let digits = s("digits")?;
+                let tx = self
+                    .with(|st| {
+                        st.joining
+                            .as_mut()
+                            .filter(|j| j.key == key && j.digits == digits)
+                            .and_then(|j| j.confirm.take())
+                    })
+                    .ok_or("Those digits do not match. Check the other computer.")?;
+                tx.send(()).map_err(|_| GONE)?;
+            }
+            "computers.cancel" => {
+                self.with(|s| s.joining = None);
                 (self.emit)();
-                saved.map_err(|why| format!("The window closed but the change could not be saved. Try again before restarting Nova. {why}"))?;
+            }
+            "computers.forget" => {
+                self.phones.forget(s("key")?)?;
             }
             "computers.rename" => {
                 let (key, name) = (s("key")?, named(s("name")?));
@@ -240,7 +276,9 @@ impl Computers {
                 json!({"key":k.key,"name":k.name,"added_ms":k.added_ms,
                     "online":seen.and_then(|s| s.online),"version":seen.map(|s| &s.version)})
             });
-            json!({"computers":rows.collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION")})
+            json!({"computers":rows.collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION"),
+                 "joining":s.joining.as_ref().map(|j|json!({"name":j.name,"key":j.key,"digits":j.digits,"confirmed":j.confirm.is_none()})),
+                 "error":s.error})
         })
     }
 
@@ -265,7 +303,7 @@ impl Computers {
     /// Ask each computer not heard of lately whether it answers. A bare connection says so: it opens no window there.
     fn look(self: &Arc<Self>) {
         let due: Vec<Known> = self.with(|s| {
-            let State { known, seen } = s;
+            let State { known, seen, .. } = s;
             (known.iter())
                 .filter(|k| {
                     let fresh = |s: &Seen| s.at.elapsed() < FRESH;
@@ -307,11 +345,15 @@ impl Computers {
         let hello = Hello {
             v: VERSION,
             role: Role::Computer,
-            name: (self.name)(),
+            name: self.phones.name(),
+            back: Some(Back {
+                key: hex(ep.id().as_bytes()),
+                relay: ep.addr().relay_urls().next().map(ToString::to_string),
+            }),
             pair,
             ..Default::default()
         };
-        dial(ep, to, &hello).await.map_err(|why| {
+        dial(&ep, to, &hello).await.map_err(|why| {
             if why == UNREACHABLE {
                 No::Away(AWAY.into())
             } else if why.starts_with("Too many") {
@@ -322,10 +364,14 @@ impl Computers {
         })
     }
 
-    async fn add(&self, link: &str, own: Option<String>) -> R<()> {
+    async fn add(self: &Arc<Self>, link: &str, own: Option<String>) -> R<()> {
+        if !link.trim().starts_with("https://go.trysequence.app/#") {
+            return Err(NOT_A_LINK.into());
+        }
         let ticket: Ticket = link.parse().map_err(|_| NOT_A_LINK)?;
         let key = hex(ticket.host.as_bytes());
-        if own.as_ref() == Some(&key) {
+        self.phones.set(true).await?;
+        if own.as_ref() == Some(&key) || self.phones.address().as_ref() == Some(&key) {
             return Err(THIS_ONE.into());
         }
         let before = self.known(&key);
@@ -333,36 +379,86 @@ impl Computers {
             return Err("Nova knows 32 computers. Remove one first.".into());
         }
         let to = address(ticket.host, ticket.relay.clone());
-        let link = (self.reach(to, Some(hex(&ticket.secret))).await).map_err(No::why)?;
-        link.conn.close(0u32.into(), b"added");
-        self.save(|all| {
-            if before.is_some_and(|k| *k.removed.borrow()) {
-                return Err(GONE.into());
+        let mut link = self
+            .reach(to.clone(), Some(hex(&ticket.secret)))
+            .await
+            .map_err(No::why)?;
+        let digits = link.digits.clone().ok_or(GONE)?;
+        let (tx, rx) = oneshot::channel();
+        let name = named(&link.welcome.host);
+        let generation = self.phones.generation();
+        self.with(|s| -> R<()> {
+            if s.joining.is_some() {
+                return Err("Finish the other connection first.".into());
             }
-            let relay = ticket.relay.map(|r| r.to_string());
-            if let Some(known) = all.iter_mut().find(|k| k.key == key) {
-                // Paired again: a name the person gave it stays.
-                known.relay = relay;
-                return Ok(());
-            }
-            if all.len() >= MAX_KNOWN {
-                return Err("Nova knows 32 computers. Remove one first.".into());
-            }
-            let name = named(&link.welcome.host);
-            all.push(Known {
+            s.error = None;
+            s.joining = Some(Joining {
                 key: key.clone(),
-                relay,
-                name: if name.is_empty() {
-                    "Computer".into()
-                } else {
-                    name
-                },
-                added_ms: seq_shell::routines::now_ms(),
-                removed: lifetime(),
+                name: name.clone(),
+                digits: digits.clone(),
+                confirm: Some(tx),
             });
             Ok(())
         })?;
-        self.saw(&key, true, Some(&link.welcome.version));
+        (self.emit)();
+        let this = self.clone();
+        tokio::spawn(async move {
+            // Closing the send half cancels the pending request on the host.
+            let _sending = link.send;
+            let decision = async {
+                // A substituted link can name a host which sends Welcome without anyone pressing Allow.
+                // Never admit its key here until a local person has compared the displays.
+                let welcome = async {
+                    match seq_remote::finish(&mut link.recv, Role::Computer).await {
+                        Err(why) if why == UNREACHABLE => {
+                            let again = this.reach(to, None).await.map_err(No::why)?;
+                            Ok(again.welcome)
+                        }
+                        answer => answer,
+                    }
+                };
+                let (_, welcome) = tokio::try_join!(
+                    async { rx.await.map_err(|_| "Connection cancelled.".to_owned()) },
+                    welcome
+                )?;
+                if welcome.client.as_deref() != Some(&key) {
+                    return Err(GONE.to_owned());
+                }
+                let current = this.with(|s| {
+                    s.joining
+                        .as_ref()
+                        .is_some_and(|j| j.key == key && j.digits == digits)
+                });
+                if !current {
+                    return Err(GONE.to_owned());
+                }
+                this.phones.reverse(
+                    &key,
+                    &name,
+                    ticket.relay.map(|r| r.to_string()),
+                    generation,
+                )?;
+                this.saw(&key, true, Some(&welcome.version));
+                Ok(())
+            };
+            let outcome = timeout(Duration::from_secs(610), decision)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(format!(
+                        "Nobody pressed Allow on {name}. Make a new link there."
+                    ))
+                });
+            link.conn.close(0u32.into(), b"done");
+            this.with(|s| {
+                if s.joining
+                    .take_if(|j| j.key == key && j.digits == digits)
+                    .is_some()
+                {
+                    s.error = outcome.err();
+                }
+            });
+            (this.emit)();
+        });
         Ok(())
     }
 
