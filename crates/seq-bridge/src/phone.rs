@@ -630,11 +630,19 @@ pub fn app_bind(label: &'static str, build: fn(SecretKey) -> endpoint::Builder) 
             let (key, dir) = (key.clone(), PathBuf::from(&dir));
             Box::pin(async move {
                 let serve = label == LABEL;
+                let key = key?;
+                // This loopback world has no relay or discovery. Retain its assigned address on
+                // restart so a peer's cached UDP route still names this host.
+                let port_file = dir.join(hex(key.public().as_bytes()));
+                let port = std::fs::read_to_string(&port_file)
+                    .ok()
+                    .and_then(|s| s.parse::<u16>().ok())
+                    .unwrap_or(0);
                 let builder = Endpoint::builder(endpoint::presets::Minimal)
-                    .secret_key(key?)
+                    .secret_key(key)
                     .relay_mode(seq_remote::iroh::RelayMode::Disabled)
                     .clear_ip_transports()
-                    .bind_addr("127.0.0.1:0")
+                    .bind_addr(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
                     .map_err(e)?;
                 let builder = if serve {
                     builder.alpns(vec![seq_remote::ALPN.to_vec()])
@@ -648,8 +656,7 @@ pub fn app_bind(label: &'static str, build: fn(SecretKey) -> endpoint::Builder) 
                         .first()
                         .ok_or("Missing capture port")?
                         .port();
-                    std::fs::write(dir.join(hex(ep.id().as_bytes())), port.to_string())
-                        .map_err(e)?;
+                    std::fs::write(port_file, port.to_string()).map_err(e)?;
                 }
                 Ok(ep)
             })
