@@ -1,0 +1,172 @@
+//! What floats over the window: menus, the model list with its chart, the search, the switcher, and a short word when
+//! something did not work. Also every key that works anywhere.
+
+use std::rc::Rc;
+
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, ui};
+
+use super::Shared;
+use crate::state::{Float, Input, Menu, State};
+
+pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
+    let state = &*shared.state.borrow();
+    let before = doc.focused();
+    let was_open = doc.get_element_by_id("float").is_some();
+    let mut field = None;
+    let mut pop = None;
+    ui!(retain doc, root =>
+        <div class="over">
+            if let Some(why) = &state.failed {
+                <div class="oops" role="alert"><span>{why}</span>
+                    <button class="ic" title="Close" aria-label="Close" on:click={Input::Dismiss}><i:x/></button></div>
+            }
+            match &state.float {
+                Some(Float::Menu { menu, at, .. }) => <div>
+                    <div class="veil" on:click={Input::Escape}></div>
+                    <div ref={&mut pop} id="float" class="pop" class:mp={*menu == Menu::Model} role="menu" tabindex="-1"
+                        aria-activedescendant={format!("choice-{at}")}>
+                        {|doc: &mut Document, to| menu_rows(doc, to, state, *at)}
+                        if *menu == Menu::Model { {|doc: &mut Document, to| chart(doc, to, state)} }
+                    </div>
+                </div>,
+                Some(Float::Find { at, .. }) => <div>
+                    <div class="veil dim" on:click={Input::Escape}></div>
+                    <div id="float" class="pop srch" role="dialog" aria-label="Search">
+                        <input ref={&mut field} placeholder="Search" aria-label="Search" role="combobox"
+                            aria-expanded="true" aria-activedescendant={format!("hit-{at}")}
+                            on:input={|doc: &mut Document, ev: &mut Event| {
+                                let text = doc.input_value(ev.current).to_owned();
+                                doc.emit(ev.current, Input::Query(text));
+                            }}/>
+                        <div role="listbox">
+                            for (i, hit) in state.hits().into_iter().enumerate(), key = i {
+                                <button id={format!("hit-{i}")} class="r" class:hi={i == *at} role="option" tabindex="-1"
+                                    aria-selected={(i == *at).to_string()} on:click={hit.input}>
+                                    <span class="n">{hit.label}</span><small>{hit.note}</small>
+                                </button>
+                            }
+                        </div>
+                        if state.hits().is_empty() { <p>"Nothing by that name."</p> }
+                    </div>
+                </div>,
+                Some(Float::Switch(at)) => <div id="float" class="pop swi" role="listbox" aria-label="Tabs">
+                    for (i, tab) in state.desk().tabs.iter().enumerate(), key = i {
+                        <button class="r" class:hi={i == *at} role="option" aria-selected={(i == *at).to_string()}
+                            on:click={Input::Tab(i)}><span class="n">{state.name(&tab[0].show)}</span></button>
+                    }
+                </div>,
+                None => <div class="gone"></div>,
+            }
+        </div>
+    );
+    if let (Some(pop), Some(Float::Menu { menu, pane, .. })) = (pop, &state.float) {
+        place(doc, pop, &format!("menu-{menu:?}-{pane}"));
+    }
+    let open = matches!(state.float, Some(Float::Menu { .. } | Float::Find { .. }));
+    if open && !was_open {
+        shared.before.set(before);
+        if let Some(node) = field.or(pop) {
+            doc.focus(node);
+        }
+    } else if state.float.is_none()
+        && was_open
+        && let Some(node) = shared.before.take().filter(|n| doc.contains(*n))
+        && doc.focused().is_none_or(|n| !doc.contains(n) || doc.closest(n, "#float").is_some())
+    {
+        doc.focus(node);
+    }
+}
+
+fn menu_rows(doc: &mut Document, to: NodeId, state: &State, at: usize) -> NodeId {
+    ui!(retain doc, to =>
+        <div class="menu">
+            for (i, choice) in state.choices().into_iter().enumerate(), key = i {
+                <button id={format!("choice-{i}")} class="r" class:hi={i == at} role="menuitemradio" tabindex="-1"
+                    aria-checked={choice.on.to_string()} on:click={choice.input}>
+                    <span class="n">{choice.label}</span>
+                    if choice.on { <i:check/> }
+                </button>
+            }
+        </div>
+    )
+}
+
+/// Where each model sits: dearer to the right, smarter to the top.
+fn chart(doc: &mut Document, to: NodeId, state: &State) -> NodeId {
+    let session = state.menu_session();
+    let picked = state.pick_for(session.as_deref());
+    ui!(retain doc, to =>
+        <div class="rt" aria-hidden="true">
+            <span>"Smarter"</span>
+            <div class="plot">
+                for m in state.models_for(session.as_deref()), key = (m.provider.clone(), m.id.clone()) {
+                    <i class:on={picked.is_some_and(|p| p.provider == m.provider && p.model == m.id)}
+                        class:gone={m.cost.is_none() || m.smart.is_none()}
+                        style:left={format!("{:.1}%", 8.0 + 84.0 * m.cost.unwrap_or(0.0)).as_str()}
+                        style:top={format!("{:.1}%", 92.0 - 84.0 * m.smart.unwrap_or(0.0)).as_str()}></i>
+                }
+            </div>
+            <span class="end">"Costs more"</span>
+        </div>
+    )
+}
+
+/// Beside the button that opened it, on the side with more room.
+fn place(doc: &mut Document, pop: NodeId, button: &str) {
+    let Some(button) = doc.get_element_by_id(button) else { return };
+    let at = doc.rect(button).raw();
+    let (width, window) = (doc.node(pop).layout.width, doc.viewport);
+    let left = if at.x + at.w > window.w * 0.62 { at.x + at.w - width } else { at.x };
+    let left = left.min(window.w - width - 8.0).max(8.0);
+    doc.set_style(
+        pop,
+        if at.y > window.h / 2.0 {
+            format!("left: {left}px; bottom: {}px", window.h - at.y + 8.0)
+        } else {
+            format!("left: {left}px; top: {}px", at.y + at.h + 6.0)
+        },
+    );
+}
+
+/// Keys that work wherever the keyboard is.
+pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
+    let of = Rc::clone(shared);
+    let window = doc.root();
+    doc.on_capture_event(window, EventKind::KeyDown, move |doc, ev| {
+        if let Some(input) = pressed(&of.state.borrow(), ev) {
+            ev.prevent();
+            ev.stop();
+            doc.emit(root, input);
+        }
+    });
+    let of = Rc::clone(shared);
+    doc.on_event(window, EventKind::KeyUp, move |doc, ev| {
+        if !ev.mods.primary && matches!(of.state.borrow().float, Some(Float::Switch(_))) {
+            doc.emit(root, Input::Release);
+        }
+    });
+}
+
+fn pressed(state: &State, ev: &Event) -> Option<Input> {
+    let key = ev.key?.lowercase();
+    if ev.mods.primary && !ev.mods.alt {
+        return match key {
+            Key::Tab => Some(Input::Switch(if ev.mods.shift { -1 } else { 1 })),
+            Key::Char('k') => Some(Input::Find(None)),
+            Key::Char('t') => Some(Input::NewTab(None)),
+            Key::Char('w') => Some(Input::Shut(state.desk().cur)),
+            Key::Char('\\') => Some(Input::Beside),
+            Key::Char('b') => Some(Input::Slim),
+            _ => None,
+        };
+    }
+    let list = matches!(state.float, Some(Float::Menu { .. } | Float::Find { .. }));
+    match key {
+        Key::Escape => Some(Input::Escape),
+        Key::Down | Key::Tab if list && !ev.mods.shift => Some(Input::Move(1)),
+        Key::Up | Key::Tab if list => Some(Input::Move(-1)),
+        Key::Enter if list => Some(Input::Take),
+        Key::Space if matches!(state.float, Some(Float::Menu { .. })) => Some(Input::Take),
+        _ => None,
+    }
+}

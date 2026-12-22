@@ -1,6 +1,12 @@
 //! Words that arrive one at a time. The engine sends text in lumps; this decides how much of it shows by now and
 //! which words are still sharpening.
 
+use std::collections::HashMap;
+
+use nova_model::{Block, Event, Id};
+
+use crate::state::State;
+
 /// A word takes this long to sharpen.
 pub const SHARPEN: f64 = 280.0;
 /// Time between two words, when the engine is no faster than that.
@@ -46,6 +52,11 @@ impl Reveal {
         self.shown < text.len() || !self.fresh.is_empty()
     }
 
+    /// How many bytes show.
+    pub fn len(&self) -> usize {
+        self.shown
+    }
+
     pub fn shown<'t>(&self, text: &'t str) -> &'t str {
         &text[..self.shown.min(text.len())]
     }
@@ -53,6 +64,57 @@ impl Reveal {
     /// How old each word still sharpening is, first to last.
     pub fn ages(&self, now: f64) -> impl DoubleEndedIterator<Item = f64> + '_ {
         self.fresh.iter().map(move |w| (now - w.1).max(0.0))
+    }
+}
+
+/// The texts that are arriving, by session and block.
+#[derive(Default)]
+pub struct Reveals(HashMap<(Id, usize), Reveal>);
+
+impl Reveals {
+    pub fn get(&self, session: &Id, at: usize) -> Option<&Reveal> {
+        self.0.get(&(session.clone(), at))
+    }
+
+    /// Notes which words `event` is about to bring to a chat that is already known.
+    pub fn hear(&mut self, state: &State, event: &Event) {
+        let known = |session: &Id, at| state.talk(session).and_then(|t| t.blocks.get(at)).and_then(words).unwrap_or("");
+        match event {
+            Event::Text { session, at, .. } => self.start(session, *at, known(session, *at).len()),
+            Event::Chat { session, at, blocks } if state.talk(session).is_some_and(|t| !t.blocks.is_empty()) => {
+                self.0.retain(|(id, i), _| id != session || i < at || *i < at + blocks.len());
+                for (i, block) in (*at..).zip(blocks) {
+                    let old = known(session, i);
+                    match words(block) {
+                        Some(new) if new.len() > old.len() && new.starts_with(old) => self.start(session, i, old.len()),
+                        Some(new) if new == old => {}
+                        _ => _ = self.0.remove(&(session.clone(), i)),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn start(&mut self, session: &Id, at: usize, known: usize) {
+        self.0.entry((session.clone(), at)).or_insert_with(|| Reveal::after(known));
+    }
+
+    /// Moves every text on to `now`; `false` once nothing moves. `still` shows everything at once.
+    pub fn step(&mut self, state: &State, now: f64, still: bool) -> bool {
+        self.0.retain(|(session, at), reveal| {
+            let text = state.talk(session).and_then(|t| t.blocks.get(*at)).and_then(words);
+            !still && text.is_some_and(|text| reveal.step(text, now))
+        });
+        !self.0.is_empty()
+    }
+}
+
+/// The part of a block that arrives in words.
+fn words(block: &Block) -> Option<&str> {
+    match block {
+        Block::Work { text, .. } | Block::Say { text, .. } => Some(text),
+        _ => None,
     }
 }
 
@@ -109,6 +171,38 @@ mod tests {
         words.step(&text, 0.0);
         words.step(&text, 60_000.0);
         assert!(words.shown(&text).len() == text.len());
+    }
+
+    fn chat(at: usize, text: &str) -> Event {
+        Event::Chat { session: "a".into(), at, blocks: vec![Block::Say { text: text.into(), done: false }] }
+    }
+
+    fn told(state: &mut State, reveals: &mut Reveals, event: Event) {
+        reveals.hear(state, &event);
+        state.apply(event);
+    }
+
+    #[test]
+    fn a_chat_that_opens_is_there_at_once_and_what_comes_after_is_not() {
+        let (mut state, mut reveals) = (State::default(), Reveals::default());
+        told(&mut state, &mut reveals, chat(0, "Tax was"));
+        assert!(!reveals.step(&state, 0.0, false));
+        let more = Event::Text { session: "a".into(), at: 0, more: " rounded twice".into() };
+        told(&mut state, &mut reveals, more);
+        assert!(reveals.step(&state, 0.0, false));
+        assert!(reveals.get(&"a".into(), 0).is_some_and(|r| r.len() < "Tax was rounded twice".len()));
+        told(&mut state, &mut reveals, chat(1, "A new part"));
+        reveals.step(&state, 0.0, false);
+        assert!(reveals.get(&"a".into(), 1).is_some_and(|r| r.len() < 5));
+    }
+
+    #[test]
+    fn less_motion_shows_every_word_at_once() {
+        let (mut state, mut reveals) = (State::default(), Reveals::default());
+        told(&mut state, &mut reveals, chat(0, "Tax"));
+        told(&mut state, &mut reveals, chat(0, "Tax was rounded"));
+        assert!(!reveals.step(&state, 0.0, true));
+        assert!(reveals.get(&"a".into(), 0).is_none());
     }
 
     #[test]

@@ -1,0 +1,228 @@
+//! The left side: this space's sessions by project, the question waiting for an answer, and the card beside a session
+//! you point at.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use nova_model::{Id, Session, Status};
+use stencil_ui::{Document, ExitTransition, NodeId, ui};
+
+use super::{
+    Shared,
+    icons::{Icon, STAR},
+};
+use crate::{
+    rows::ago,
+    state::{Input, Menu, State},
+};
+
+/// Resting on a session this long shows its card; with a card up already, the next comes at once.
+const REST: f64 = 380.0;
+
+/// The pointer or the keyboard came to a session, or left it.
+#[derive(Clone)]
+struct Point(Option<Id>);
+
+/// The card's session. It keeps the last one while it fades.
+#[derive(Default)]
+pub struct Tip {
+    session: RefCell<Option<Id>>,
+    shown: Cell<bool>,
+}
+
+pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
+    let to = Rc::clone(shared);
+    doc.on_action::<Point>(root, move |doc, Point(session)| {
+        let (shared, session) = (Rc::clone(&to), session.clone());
+        let wait = match (&session, shared.tip.shown.get()) {
+            (None, _) => 60.0,
+            (Some(_), true) => 20.0,
+            (Some(_), false) => REST,
+        };
+        doc.debounce(root, wait, move |doc| {
+            shared.tip.shown.set(session.is_some() && !shared.state.borrow().slim);
+            if session.is_some() {
+                shared.tip.session.replace(session);
+            }
+            card(doc, root, &shared);
+        });
+        true
+    });
+}
+
+pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
+    {
+        let state = &*shared.state.borrow();
+        list(doc, root, state);
+        question(doc, root, state);
+    }
+    card(doc, root, shared);
+}
+
+fn list(doc: &mut Document, root: NodeId, state: &State) {
+    let space = state.spaces.iter().find(|s| s.id == state.space).map_or("Nova", |s| &s.name);
+    let old: Vec<_> = state.listed(true).collect();
+    let mut list = NodeId::default();
+    ui!(retain doc, root =>
+        <nav class="left" aria-label="Sessions">
+            <div class="sp">
+                <button id="menu-Space-0" class="nm" aria-haspopup="menu"
+                    on:click={Input::Menu { menu: Menu::Space, pane: 0 }}>
+                    <svg viewBox="0 0 100 100" aria-hidden="true"><path d={STAR}/></svg>{space}
+                </button>
+            </div>
+            <button class="r neo" on:click={Input::NewTab(None)}>
+                <i:pen/><span class="n">"New session"</span><small>"Ctrl T"</small>
+            </button>
+            for id in [&state.space], key = id.clone() {
+                <div ref={&mut list} class="list sc" class:asks={state.ask().is_some()}>
+                    for project in state.here(), key = project.id.clone() {
+                        <section class="pj">
+                            <button class="h" title={format!("New session in {}", project.name)}
+                                on:click={Input::NewTab(Some(project.id.clone()))}>
+                                <span>{&project.name}</span><span>{project.branch.as_deref()}</span>
+                            </button>
+                            <div class="rows">
+                                for s in state.listed(false).filter(|s| s.project == project.id), key = s.id.clone() {
+                                    <div class="ro" exit={ExitTransition::class("bye")}>
+                                        {|doc: &mut Document, at| row(doc, at, state, s)}
+                                    </div>
+                                }
+                            </div>
+                        </section>
+                    }
+                    if !old.is_empty() {
+                        <div>
+                            <button class="r stl" class:op={state.old_open} on:click={Input::Settled}
+                                aria-expanded={state.old_open.to_string()}>
+                                <span>"Settled"</span><i:right/>
+                            </button>
+                            if state.old_open {
+                                <div class="rows old">
+                                    for s in old, key = s.id.clone() {
+                                        <div class="ro" exit={ExitTransition::class("bye")}>
+                                            {|doc: &mut Document, at| row(doc, at, state, s)}
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </nav>
+    );
+    // Rows that come after the first drawing grow into place.
+    if !doc.has_class(list, "live") {
+        doc.after_for(list, 1.0, move |doc| doc.add_class(list, "live"));
+    }
+}
+
+fn row(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeId {
+    let on = state.panes().iter().any(|p| p.show.chat() == Some(&s.id));
+    let note = match s.status {
+        Status::Asks => "Asks you",
+        Status::Queued => "Waiting",
+        Status::Failed => "Failed",
+        _ => "",
+    };
+    let can_settle = !matches!(s.status, Status::Working | Status::Asks | Status::Queued);
+    let settle = if s.settled { "Bring back" } else { "Settle" };
+    ui!(retain doc, at =>
+        <div class="rw" on:pointerenter={Point(Some(s.id.clone()))} on:pointerleave={Point(None)}
+            on:focusin={Point(Some(s.id.clone()))} on:focusout={Point(None)} on:pointerdown={Point(None)}>
+            <button id={format!("row-{}", s.id)} class="r" class:on={on} class:ask={s.status == Status::Asks}
+                class:can={can_settle} aria-current={on.then_some("page")} on:click={Input::Go(s.id.clone())}>
+                <span class="n"><span class:sh={s.status == Status::Working}>{&s.title}</span></span>
+                if !note.is_empty() { <small>{note}</small> }
+            </button>
+            if can_settle {
+                <button class="se" title={settle} aria-label={format!("{settle} {}", s.title)}
+                    on:click={Input::Settle { session: s.id.clone(), on: !s.settled }}>
+                    <i:{if s.settled { Icon::Up } else { Icon::Check }}/>
+                </button>
+            }
+        </div>
+    )
+}
+
+fn question(doc: &mut Document, root: NodeId, state: &State) {
+    ui!(retain doc, root =>
+        <div class="need" role="status">
+            for ask in state.ask(), key = ask.id.clone() {
+                <div class="c" exit={ExitTransition::class("bye")}>
+                    <button class="w" on:click={Input::Go(ask.session.clone())}>
+                        {state.session(&ask.session).map(|s| &s.title)}
+                    </button>
+                    <p>{&ask.text}</p>
+                    <div class="bt">
+                        for (i, option) in ask.options.iter().enumerate(), key = i {
+                            <button class="b" class:p={i == 0}
+                                on:click={Input::Answer { ask: ask.id.clone(), text: option.clone() }}>{option}</button>
+                        }
+                        if ask.options.is_empty() {
+                            <button class="b p" on:click={Input::Go(ask.session.clone())}>"Answer"</button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    );
+}
+
+fn card(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
+    let state = &*shared.state.borrow();
+    let id = shared.tip.session.borrow();
+    let session = id.as_ref().and_then(|id| state.session(id));
+    let row = id.as_ref().and_then(|id| doc.get_element_by_id(&format!("row-{id}")));
+    let shown = shared.tip.shown.get() && session.is_some() && row.is_some();
+    let Some(s) = session else { return };
+    let now = shared.epoch_ms + doc.now as i64;
+    let mut card = NodeId::default();
+    ui!(retain doc, root =>
+        <div ref={&mut card} class="tipc" class:v={shown} role="tooltip">
+            <p><span class:sh={s.status == Status::Working}>{&s.now}</span></p>
+            <div>
+                for (name, value) in facts(state, s, now), key = name {
+                    <div class="kv"><span>{name}</span><span>{value}</span></div>
+                }
+            </div>
+        </div>
+    );
+    if let Some(row) = row.filter(|_| shown) {
+        let top = doc.rect(row).raw().y - 6.0;
+        let most = doc.viewport.h - doc.node(card).layout.height - 10.0;
+        doc.set_style(card, format!("top: {}px", top.min(most)));
+    }
+}
+
+/// What is worth knowing about a session before opening it.
+fn facts(state: &State, s: &Session, now_ms: i64) -> Vec<(&'static str, String)> {
+    let mut facts = Vec::new();
+    if s.settled {
+        facts.extend(state.project(&s.project).map(|p| ("Project", p.name.clone())));
+        return facts;
+    }
+    let working = s.status == Status::Working;
+    if let Some((done, of)) = s.steps.filter(|_| working) {
+        facts.push(("Plan", format!("{done} of {of}")));
+    }
+    if s.agents > 0 && working {
+        facts.push(("Agents", s.agents.to_string()));
+    }
+    if let Some(c) = s.changes.filter(|c| c.files > 0 && !working) {
+        facts.push(("Changed", files(c.files)));
+    }
+    if working || s.status == Status::Asks {
+        facts.push(("Runs on", state.computer_name(s.computer.as_deref()).into()));
+    } else {
+        facts.push(("Finished", ago(now_ms - s.last_at_ms)));
+    }
+    facts
+}
+
+pub fn files(count: u32) -> String {
+    if count == 1 { "1 file".into() } else { format!("{count} files") }
+}

@@ -21,6 +21,10 @@ stencil-markdown = { git = "https://github.com/stencil-hq/tern", rev = "555f8abf
 stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 
+[target.'cfg(windows)'.dependencies]
+# The pure Rust reader the kit already brings; it opens the pack of compiled shaders.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+
 [profile.dev]
 opt-level = 1
 debug = false
@@ -34,6 +38,5 @@ strip = "debuginfo"
 [patch.crates-io]
 android-activity = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 khronos-egl = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
-mio = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 tracing-core = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
 x11rb = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
