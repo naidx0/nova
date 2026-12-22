@@ -23,8 +23,9 @@ export function connect(computer: Computer, secret?: string) {
     const wire = await Remote.connect(deviceKey(device_key), computer.host, computer.relay ?? undefined, deviceName(), secret) as Wire;
     // The code is spent once it lets this device in; its key opens every later connection.
     secret = undefined;
-    remember({ ...computer, name: JSON.parse(wire.welcome).host });
     return wire;
+  }, welcome => {
+    remember({ ...computer, name: welcome.host });
   });
   const none = () => Promise.reject(new Error("Do this on the computer."));
   window.nova = {

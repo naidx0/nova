@@ -6,6 +6,8 @@ declare module "*/dist/seq_remote.js" {
   export class Remote {
     static connect(key: string, host: string, relay: string | undefined, name: string, secret?: string): Promise<Remote>;
     readonly welcome: string;
+    readonly digits?: string;
+    finish(): Promise<string>;
     send(text: string): Promise<void>;
     next(): Promise<string | undefined>;
     close(): Promise<void>;

@@ -6,11 +6,13 @@ import type { Data } from "../src/api";
 /** One open connection (crates/seq-remote/src/web.rs `Remote`). */
 export type Wire = {
   welcome: string;
+  digits?: string;
+  finish?(): Promise<string>;
   send(text: string): Promise<void>;
   next(): Promise<string | undefined>;
   close(): Promise<void>;
 };
-export type LinkState = { at: "connecting" | "online" | "away" | "refused"; why?: string; name?: string };
+export type LinkState = { digits?: string; at: "connecting" | "waiting" | "online" | "away" | "refused"; why?: string; name?: string };
 
 const WRITES = new Set(["action", "answer", "send", "stop", "stopChild"]);
 // A relay carries about 120 KB a second, so the two large reads run at most once in this long however often they are due.
@@ -41,7 +43,7 @@ export class Link {
   private wake?: () => void;
   private ended = false;
 
-  constructor(private dial: () => Promise<Wire>) {}
+  constructor(private dial: () => Promise<Wire>, private accepted?: (welcome: any) => void) {}
 
   subscribe = (fn: () => void) => {
     this.watchers.add(fn);
@@ -60,10 +62,23 @@ export class Link {
   /** Connect, and connect again whenever the link drops, until the computer refuses this device. */
   async run() {
     while (!this.ended) {
-      let wire: Wire;
+      let wire: Wire | undefined;
+      let welcome;
       try {
         wire = await this.dial();
+        welcome = JSON.parse(wire.welcome);
+        if (welcome.waiting) {
+          if (!wire.digits || !wire.finish) throw Error("refused: Update Nova here.");
+          this.wire = wire;
+          this.set({ at: "waiting", name: welcome.host, digits: wire.digits });
+          welcome = JSON.parse(await wire.finish());
+          this.wire = undefined;
+        }
+        if (!this.ended) this.accepted?.(welcome);
       } catch (e) {
+        this.wire = undefined;
+        void wire?.close().catch(() => {});
+        if (this.ended) return;
         const why = said(e);
         // A full computer has room again when another phone leaves: that is a wait, never an answer.
         if (why.startsWith("refused: ") && !why.startsWith("refused: Too many phones")) {
@@ -81,7 +96,7 @@ export class Link {
       const over = new Promise<void>((done) => (this.over = done));
       this.wire = wire;
       this.sending = Promise.resolve();
-      this.set({ at: "online", name: JSON.parse(wire.welcome).host });
+      this.set({ at: "online", name: welcome.host });
       if (this.open.length) void this.call("watch_threads", { threads: this.open }).catch(() => {});
       waited.forEach((c) => this.put(c));
       this.tell({ topic: "online" });
@@ -143,7 +158,7 @@ export class Link {
 
   private put(c: Call) {
     const wire = this.wire;
-    if (!wire) return;
+    if (!wire || this.state.at === "waiting") return;
     const text = JSON.stringify({ jsonrpc: "2.0", id: c.id, method: c.method, params: c.params });
     this.sending = this.sending
       .then(() => (this.wire === wire ? wire.send(text) : undefined))
@@ -163,7 +178,7 @@ export class Link {
       if (at > now) await wait(at - now);
     }
     if (this.state.at === "refused") throw new Error(this.state.why);
-    if (!this.wire && WRITES.has(method)) throw new Error(AWAY);
+    if ((!this.wire || this.state.at === "waiting") && WRITES.has(method)) throw new Error(AWAY);
     return new Promise<T>((ok, no) => {
       const c = { id: ++this.ids, method, params, ok, no };
       this.calls.set(c.id, c);
@@ -180,6 +195,7 @@ export class Link {
   /** The page is back on screen or the network came back. A link that slept can look open and carry nothing. */
   async check() {
     this.tries = 0;
+    if (this.state.at === "waiting") return;
     if (!this.wire) return this.wake?.();
     const wire = this.wire;
     const alive = this.call("watch_threads", { threads: this.open }).then(() => true, () => true);

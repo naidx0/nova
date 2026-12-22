@@ -31,6 +31,26 @@ function computer(...ends: string[]) {
   return { link, dials };
 }
 
+test("a waiting phone sends nothing until the final welcome", async () => {
+  const sent: string[] = [];
+  let allow!: () => void;
+  const decision = new Promise<void>(ok => allow = ok);
+  const link = new Link(async () => ({
+    welcome: JSON.stringify({host:"Desk", waiting:true}), digits: "002345",
+    finish: async () => { await decision; return JSON.stringify({host:"Desk"}); },
+    send: async text => { sent.push(text); }, next: () => new Promise(() => {}), close: async () => {},
+  }));
+  void link.run();
+  await tick();
+  try {
+    assert.equal(link.state.at,"waiting");
+    assert.equal(link.state.digits,"002345");
+    assert.equal(sent.length,0);
+    allow();
+    await tick();
+    assert.equal(link.getState().at,"online");
+  } finally { link.end(); }
+});
 test("a phone hears an event by its own topic and payload", async () => {
   const { link, dials } = computer();
   const heard: unknown[] = [];

@@ -478,6 +478,13 @@ function App({ link }: { link: Link }) {
     set({ page: "threads" });
   };
   const joined = state.at === "online" || !!home.data;
+  if (state.at === "waiting") return (
+    <main className="hello">
+      <h1>Now press Allow on {state.name}.</h1>
+      <p>Check that {state.name} shows <b>{state.digits?.slice(0,3)} {state.digits?.slice(3)}</b>.</p>
+      <button className="sq row" onClick={() => { link.end(); location.reload(); }}>Cancel</button>
+    </main>
+  );
   if (state.at === "refused") return (
     <main className="hello"><Orb /><h1>Not connected</h1><p role="alert">{state.why}</p>
       <PasteCode />
