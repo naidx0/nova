@@ -64,6 +64,8 @@ pub fn start(to: PathBuf) {
     }
 }
 
+// The signature is the one Windows calls.
+#[allow(clippy::too_many_arguments)]
 unsafe extern "system" fn compile(
     source: Pointer,
     len: usize,
