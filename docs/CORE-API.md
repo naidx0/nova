@@ -6528,9 +6528,11 @@ Authorization bearer and no Origin header. Neither the renderer nor a preview re
 - Persistent (packaged desktop with the normal profile, or `--persist` with an explicit debug profile).
   Electron tries to attach before starting a detached `seq-bridge --persist`. The host holds the store
   and data directory locks and atomically publishes owner-only `<data>/host.json` with
-  `{port,pid,host_generation,profile}`. The generation is 16 fresh random bytes in hex. Profile is the
-  absolute debug profile or null. A same-user Unix socket at `<data>/host.sock` or a protected local
-  Windows pipe named `nova-<host_generation>` returns one JSON line with those fields, the absolute
+  `{port,pid,host_generation,profile,version}`. The generation is 16 fresh random bytes in hex. Profile is the
+  absolute debug profile or null. Version is the engine's own (`0.4.1`): the native window's link
+  (`crates/nova-link`) uses only an engine of its own version, and names the difference otherwise.
+  A same-user Unix socket at `<data>/host.sock` or a protected local Windows pipe named
+  `nova-<host_generation>` returns one JSON line with those fields except the version, the absolute
   `data` directory and the per-host 32-byte hex `credential`. Only this local channel carries the
   credential to Electron. A stale file confers no ownership. OS locks release on exit and the next
   lock holder replaces stale discovery state.
