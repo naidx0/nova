@@ -1069,7 +1069,7 @@ mod tests {
             "Aster",
         );
         call(&app, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
-        let request = json!({"operation_id":"start","project":root.path(),"model":"", "effort":"","text":"one turn"});
+        let request = json!({"operation_id":"start","project":root.path(),"model":"codex", "effort":"","text":"one turn"});
         let send = || call(&app, "send", request.clone()).unwrap();
         let result = std::thread::scope(|scope| {
             let first = scope.spawn(send);
@@ -1092,17 +1092,18 @@ mod tests {
                 .any(|m| m.role == "user")
         });
         assert_eq!(send(), result);
-        let db = app.api.store.lock().unwrap();
-        assert_eq!(
-            db.messages(tid, 0, 50)
-                .unwrap()
-                .iter()
-                .filter(|m| m.role == "user")
-                .count(),
-            1
-        );
-        let thread = db.create_thread("question", "codex", None).unwrap();
-        drop(db);
+        let thread = {
+            let db = app.api.store.lock().unwrap();
+            assert_eq!(
+                db.messages(tid, 0, 50)
+                    .unwrap()
+                    .iter()
+                    .filter(|m| m.role == "user")
+                    .count(),
+                1
+            );
+            db.create_thread("question", "codex", None).unwrap()
+        };
         let run = app.api.runs.run_id(thread, "codex");
         let hub = app.api.hub.clone();
         hub.set_run_mode(&run, sequence_core::approval::Mode::Ask);
