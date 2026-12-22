@@ -24,19 +24,35 @@ const REST: f64 = 380.0;
 
 /// The pointer or the keyboard came to a session, or left it.
 #[derive(Clone)]
-struct Point(Option<Id>);
+enum Point {
+    At(Id),
+    Away,
+    Press(Id),
+}
 
 /// The card's session. It keeps the last one while it fades.
 #[derive(Default)]
 pub struct Tip {
     session: RefCell<Option<Id>>,
     shown: Cell<bool>,
+    /// Clicked, so its card stays away until another session is pointed at.
+    hushed: RefCell<Option<Id>>,
 }
 
 pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     let to = Rc::clone(shared);
-    doc.on_action::<Point>(root, move |doc, Point(session)| {
-        let (shared, session) = (Rc::clone(&to), session.clone());
+    doc.on_action::<Point>(root, move |doc, point| {
+        let shared = Rc::clone(&to);
+        let session = match point {
+            Point::At(id) if shared.tip.hushed.borrow().as_ref() == Some(id) => return true,
+            Point::At(id) => Some(id.clone()),
+            Point::Away | Point::Press(_) => None,
+        };
+        match point {
+            Point::At(_) => _ = shared.tip.hushed.take(),
+            Point::Press(id) => _ = shared.tip.hushed.replace(Some(id.clone())),
+            Point::Away => {}
+        }
         let wait = match (&session, shared.tip.shown.get()) {
             (None, _) => 60.0,
             (Some(_), true) => 20.0,
@@ -126,8 +142,8 @@ fn row(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeId {
     let can_settle = !matches!(s.status, Status::Working | Status::Asks | Status::Queued);
     let settle = if s.settled { "Bring back" } else { "Settle" };
     ui!(retain doc, at =>
-        <div class="rw" on:pointerenter={Point(Some(s.id.clone()))} on:pointerleave={Point(None)}
-            on:focusin={Point(Some(s.id.clone()))} on:focusout={Point(None)} on:pointerdown={Point(None)}>
+        <div class="rw" on:pointerenter={Point::At(s.id.clone())} on:pointerleave={Point::Away}
+            on:focusin={Point::At(s.id.clone())} on:focusout={Point::Away} on:pointerdown={Point::Press(s.id.clone())}>
             <button id={format!("row-{}", s.id)} class="r" data-drag={format!("s:{}", s.id)} class:on={on} class:ask={s.status == Status::Asks}
                 class:can={can_settle} aria-current={on.then_some("page")}
                 on:keydown={open_with(s.id.clone())} on:click={Input::Go(s.id.clone())}>

@@ -124,7 +124,7 @@ fn inside_of(doc: &mut Document, parent: NodeId, state: &State, shared: &Rc<Shar
                 (Tool::Plan, Some(_)) if talk.plan.is_empty() => note(doc, parent, "No plan yet."),
                 (Tool::Plan, Some(id)) => ui!(retain doc, parent =>
                     <div class="body sc" tabindex="0">
-                        {|doc: &mut Document, at| deck::steps(doc, at, &talk.plan, state.is_working(id))}
+                        {|doc: &mut Document, at| deck::steps(doc, at, &talk.plan, state.is_working(id).then(|| state.kind(id)))}
                     </div>
                 ),
             }

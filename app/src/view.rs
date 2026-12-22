@@ -19,6 +19,9 @@ use std::{
 
 use stencil_ui::{Document, NodeId, css::TimingFunction, sheet};
 
+#[cfg(test)]
+pub use hands::all;
+
 use crate::{
     reveal::Reveals,
     state::{Input, State},

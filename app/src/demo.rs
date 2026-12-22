@@ -431,6 +431,7 @@ impl Demo {
                 changes: Some(Changes { files: Some(12), added: 84, removed: 20 }),
                 steps: Some((3, 8)),
                 agents: 4,
+                last_at_ms: ago(31_000),
                 ..session(CART, "shop", "Cart totals", Working, STEPS[0].now)
             },
             Session {

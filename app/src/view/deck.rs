@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use nova_model::{Agent, Ask, Call, Id, Phase, Status, Step, Tool};
+use nova_model::{Agent, Ask, Call, Id, Kind, Phase, Status, Step, Tool};
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, ui};
 
 use super::{
@@ -42,6 +42,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
     let plan = state.progress(id).filter(|p| changed.is_none() && p.2 > 0);
     let full = plan.map_or(0, |(_, done, of)| done * of.min(TICKS) / of);
     let colour = css(state.kind(id));
+    let live = working.then(|| state.kind(id));
     let toggle = |drawer| Input::Drawer { pane, drawer };
     ui!(retain doc, parent =>
         <div class="deck">
@@ -49,7 +50,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                 <div class="gr grow" exit={ExitTransition::class("c")}><div>
                     match open {
                         Drawer::Trace => <div>{|doc: &mut Document, at| trace(doc, at, shared, state, id)}</div>,
-                        Drawer::Plan => <div>{|doc: &mut Document, at| steps(doc, at, &talk.plan, working)}</div>,
+                        Drawer::Plan => <div>{|doc: &mut Document, at| steps(doc, at, &talk.plan, live)}</div>,
                         Drawer::Agents => <div>
                             {|doc: &mut Document, at| cards(doc, at, state, id, &talk.agents, state.now_ms)}
                         </div>,
@@ -191,8 +192,8 @@ pub fn runs(doc: &mut Document, parent: NodeId, state: &State, pane: u64) -> Nod
     )
 }
 
-/// The plan, a phase at a time; finished phases are one line.
-pub fn steps(doc: &mut Document, parent: NodeId, plan: &[Phase], working: bool) -> NodeId {
+/// The plan, a phase at a time; finished phases are one line. While someone works on it, the step being done turns.
+pub fn steps(doc: &mut Document, parent: NodeId, plan: &[Phase], live: Option<Kind>) -> NodeId {
     ui!(retain doc, parent =>
         <div class="plan">
             for (i, phase) in plan.iter().enumerate(), key = i {
@@ -206,9 +207,13 @@ pub fn steps(doc: &mut Document, parent: NodeId, plan: &[Phase], working: bool) 
                         if !over {
                             <div>
                                 for (i, (name, step)) in phase.steps.iter().enumerate(), key = i {
-                                    <div class="sx" class:d={*step == Step::Done}>
-                                        <i:{if *step == Step::Done { Icon::Check } else { Icon::Todo }}/>
-                                        <span class:sh={*step == Step::Now && working}>{name}</span>
+                                    <div class="sx" class:d={*step == Step::Done} class:w={*step == Step::Now}>
+                                        match (step, live) {
+                                            (Step::Now, Some(kind)) => <span class="mark"><Turning props={kind}/></span>,
+                                            (Step::Done, _) => <i:check/>,
+                                            _ => <i:todo/>,
+                                        }
+                                        <span>{name}</span>
                                     </div>
                                 }
                             </div>

@@ -209,6 +209,7 @@ button.hd:hover { color: var(--t1); }
 .comp > * { max-width: 664px; margin: 0 auto; }
 .deck { padding: 0 10px 10px 12px; }
 .deck .gr > div { margin-bottom: 6px; }
+.deck .gr > div:has(.plan, .tr) { border-top: 1px solid var(--ln); padding-top: 8px; }
 .dk { display: flex; align-items: center; gap: 2px; height: 28px; white-space: nowrap; }
 .dk .do { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 28px; margin-left: -4px; padding: 0 4px; border-radius: 7px; color: var(--t1); }
 .dk button.do:hover, .dk .do.on { background: var(--s3); }
@@ -242,6 +243,8 @@ button.hd:hover { color: var(--t1); }
 .sx { display: flex; gap: 8px; align-items: center; min-height: 24px; color: var(--t2); }
 .sx svg { width: 14px; height: 14px; color: #5a5a5a; }
 .sx.d, .sx.d svg { color: var(--t3); }
+.sx.w { color: var(--t1); }
+.sx .mark { width: 14px; justify-content: center; }
 .cards { display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; scrollbar-width: none; padding: 0 0 4px; cursor: grab; }
 .cards.drag { cursor: grabbing; scroll-snap-type: none; }
 .cd { flex: 1 0 158px; scroll-snap-align: center; border-radius: 8px; padding: 8px 12px; background: var(--s3); min-width: 0; max-width: 240px; transition: background .15s; }
@@ -276,7 +279,7 @@ input::placeholder { color: var(--t3); }
 /* What is in hand, and where it would land. */
 .dragging, .dragging * { cursor: grabbing !important; }
 .ghost { position: absolute; left: 0; top: 0; z-index: 40; height: 28px; line-height: 28px; padding: 0 12px; border-radius: 8px; background: var(--t1); color: #000; pointer-events: none; white-space: nowrap; }
-.zone { position: absolute; z-index: 30; border-radius: 10px; border: 2px solid var(--t1); background: #141414; display: grid; place-items: center; pointer-events: none; transition: left .14s var(--ez), top .14s var(--ez), width .14s var(--ez), height .14s var(--ez); }
+.zone { position: absolute; z-index: 30; border-radius: 10px; border: 2px solid var(--t1); background: #141414; padding: 10px 14px; pointer-events: none; transition: left .14s var(--ez), top .14s var(--ez), width .14s var(--ez), height .14s var(--ez); }
 .hint { position: absolute; z-index: 45; background: var(--t1); color: #000; font-size: 12px; line-height: 16px; padding: 4px 8px; border-radius: 7px; pointer-events: none; white-space: nowrap; }
 
 /* Menus and search: solid. */

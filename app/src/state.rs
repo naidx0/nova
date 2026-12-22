@@ -249,9 +249,9 @@ pub enum Input {
     Named,
     /// Make room in the model's memory.
     Tidy(u64),
-    /// Two tabs change places.
+    /// A tab goes to another place in the strip.
     Swap {
-        from: usize,
+        tab: u64,
         to: usize,
     },
     Drop {
@@ -458,9 +458,11 @@ impl State {
         }
     }
 
-    /// The question to show: the first one from this space.
+    /// The question to show at the side: the first one from this space whose session is not in front of the person,
+    /// because there it stands above the chat box.
     pub fn ask(&self) -> Option<&Ask> {
-        self.asks.iter().find(|a| self.session(&a.session).is_some_and(|s| self.in_space(s)))
+        let open = |a: &Ask| self.panes().iter().any(|p| p.show.chat() == Some(&a.session));
+        self.asks.iter().find(|a| !open(a) && self.session(&a.session).is_some_and(|s| self.in_space(s)))
     }
 
     /// The model a session runs, or the one the next session starts with.
@@ -534,7 +536,8 @@ impl State {
         self.talk(session).and_then(|t| t.coming).map_or(Kind::Think, |c| c.0)
     }
 
-    /// Every call since the person last said something, with when it was made in that turn, in ms.
+    /// Every call since the person last said something, with when it was made, in ms since the turn began. The times
+    /// only go up, also when a clock was set back in between.
     pub fn trace(&self, session: &str) -> Vec<(u64, &Call)> {
         let Some(talk) = self.talk(session) else { return Vec::new() };
         let from = talk.blocks.iter().rposition(|b| matches!(b, Block::You { queued: false, .. })).unwrap_or(0);
@@ -543,8 +546,14 @@ impl State {
             _ => &[],
         });
         let calls: Vec<&Call> = calls.collect();
-        let began = talk.began_ms.or(calls.first().map(|c| c.at_ms)).unwrap_or(0);
-        calls.into_iter().map(|c| ((c.at_ms - began).max(0) as u64, c)).collect()
+        let first = calls.first().map_or(0, |c| c.at_ms);
+        let began = talk.began_ms.map_or(first, |b| b.min(first));
+        let mut last = 0;
+        let timed = calls.into_iter().map(|c| {
+            last = last.max((c.at_ms - began).max(0) as u64);
+            (last, c)
+        });
+        timed.collect()
     }
 
     /// One line for what a session is doing, or how it ended.
@@ -999,7 +1008,7 @@ impl State {
                     acts.push(Act::Send { session, text: "/compact".into() });
                 }
             }
-            Input::Swap { from, to } => self.swap_tabs(from, to),
+            Input::Swap { tab, to } => self.swap_tabs(tab, to),
             Input::Drop { held, land } => self.drop_on(held, land),
             Input::Fold { session, at } => self.fold(session, at),
             Input::Folder { session, folder } => {

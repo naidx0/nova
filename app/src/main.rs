@@ -7,6 +7,8 @@ mod reveal;
 mod rows;
 mod shaders;
 mod state;
+#[cfg(test)]
+mod tests;
 mod view;
 
 use std::{

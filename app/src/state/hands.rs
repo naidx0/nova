@@ -76,12 +76,25 @@ impl State {
         }
     }
 
-    /// Two tabs change places; the one shown stays shown.
-    pub(super) fn swap_tabs(&mut self, from: usize, to: usize) {
+    /// The place a held tab takes with the pointer at `x`; `tabs` are where the tabs rest, never where they slide.
+    pub fn passes(&self, held: &Held, x: f32, tabs: &[Area]) -> Option<(u64, usize)> {
+        let &Held::Tab(key) = held else { return None };
+        let from = self.desk().tabs.iter().position(|t| t[0].key == key)?;
+        let own = tabs.get(from)?.w;
+        // Far enough into a neighbour that it lies beside the pointer afterwards, whatever their widths, or the two
+        // would swap back and forth.
+        let far = |a: &Area| own.min(a.w * 0.6);
+        let left = tabs[..from].iter().position(|a| x < a.x + far(a));
+        let right = || tabs.iter().rposition(|a| x > a.x + a.w - far(a)).filter(|to| *to > from);
+        left.or_else(right).map(|to| (key, to))
+    }
+
+    /// A tab goes to another place; the one shown stays shown. Saying it twice changes nothing.
+    pub(super) fn swap_tabs(&mut self, tab: u64, to: usize) {
         let desk = self.desk_mut();
-        if from.max(to) >= desk.tabs.len() {
+        let Some(from) = desk.tabs.iter().position(|t| t[0].key == tab).filter(|_| to < desk.tabs.len()) else {
             return;
-        }
+        };
         let shown = desk.tabs[desk.cur][0].key;
         let tab = desk.tabs.remove(from);
         desk.tabs.insert(to, tab);

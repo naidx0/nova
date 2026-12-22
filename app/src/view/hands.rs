@@ -32,7 +32,7 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     let now = Rc::new(RefCell::new(Now::default()));
 
     let to = Rc::clone(&now);
-    doc.on_event(root, EventKind::PointerDown, move |doc, ev| {
+    doc.on_capture_event(root, EventKind::PointerDown, move |doc, ev| {
         hint(doc, root, None);
         let mut now = to.borrow_mut();
         now.dropped = false;
@@ -54,6 +54,9 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
         let hand = to_up.borrow_mut().hand.take();
         if let Some(Hand { held, moving: true, land, .. }) = hand {
             to_up.borrow_mut().dropped = true;
+            // Not every drop ends in a click; the next one is meant.
+            let to = Rc::clone(&to_up);
+            doc.after_for(root, 1.0, move |_| to.borrow_mut().dropped = false);
             let_go(doc, root);
             if let Some(land) = land {
                 doc.emit(root, Input::Drop { held, land });
@@ -103,8 +106,23 @@ fn area(doc: &mut Document, node: NodeId) -> Area {
     Area { x: r.x, y: r.y, w: r.w, h: r.h }
 }
 
+/// Where a node rests: laid out, without the slide it may still be in.
+fn at_rest(doc: &mut Document, node: NodeId) -> Area {
+    let mut area = area(doc, node);
+    let own = doc.node(node).layout;
+    (area.x, area.y) = (own.x, own.y);
+    let mut next = doc.parent(node);
+    while let Some(parent) = next {
+        let node = doc.node(parent);
+        area.x += node.layout.x - node.scroll.x;
+        area.y += node.layout.y - node.scroll.y;
+        next = doc.parent(parent);
+    }
+    area
+}
+
 /// The nodes with a class, in reading order.
-fn all(doc: &Document, under: NodeId, class: &str) -> Vec<NodeId> {
+pub fn all(doc: &Document, under: NodeId, class: &str) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut next = vec![under];
     while let Some(node) = next.pop() {
@@ -128,24 +146,15 @@ fn moved(doc: &mut Document, root: NodeId, shared: &Shared, now: &mut Now, ev: &
         doc.add_class(root, "dragging");
     }
     let state = shared.state.borrow();
-    let tabs = all(doc, root, "tab");
-    if let Held::Tab(key) = hand.held
-        && ev.y < 40.0
-        && let Some(from) = state.desk().tabs.iter().position(|t| t[0].key == key)
-    {
-        // It passes a neighbour once it is well into it, so two of different widths do not swap back and forth.
-        let passed = tabs.iter().enumerate().find(|(i, node)| {
-            let a = area(doc, **node);
-            let share = (ev.x - a.x) / a.w;
-            *i != from && if *i < from { (0.0..0.6).contains(&share) } else { (0.4..1.0).contains(&share) }
-        });
-        if let Some((to, _)) = passed {
-            doc.emit(root, Input::Swap { from, to });
+    if ev.y < 40.0 {
+        let tabs: Vec<Area> = all(doc, root, "tab").into_iter().map(|n| at_rest(doc, n)).collect();
+        if let Some((tab, to)) = state.passes(&hand.held, ev.x, &tabs) {
+            doc.emit(root, Input::Swap { tab, to });
         }
     }
     let strip = all(doc, root, "tabs").first().map(|n| area(doc, *n)).unwrap_or_default();
     let strip = Area { x: strip.x - 10.0, y: 0.0, w: doc.viewport.w - strip.x, h: 42.0 };
-    let panes: Vec<Area> = all(doc, root, "pane").into_iter().map(|n| area(doc, n)).collect();
+    let panes: Vec<Area> = all(doc, root, "pane").into_iter().map(|n| at_rest(doc, n)).collect();
     let place = state.landing(&hand.held, (ev.x, ev.y), strip, &panes);
     hand.land = place.map(|p| p.0);
     let name = match &hand.held {

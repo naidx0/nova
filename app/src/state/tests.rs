@@ -304,6 +304,11 @@ fn words_typed_in_a_session_that_asks_are_the_answer() {
     let mut s = state();
     let ask = Ask { id: "q1".into(), session: "photos".into(), free_text: true, ..Ask::default() };
     s.apply(Event::Asks(vec![ask]));
+    assert!(s.ask().is_some());
+    s.on(Input::Go("photos".into()));
+    assert_eq!(s.ask(), None, "one question shows in one place");
+    s.on(Input::Go("cart".into()));
+    assert!(s.ask().is_some());
     s.on(Input::Go("photos".into()));
     let acts = send(&mut s, 0, "Only the last ten");
     assert_eq!(acts, [Act::Answer { ask: "q1".into(), session: "photos".into(), text: "Only the last ten".into() }]);
@@ -550,6 +555,18 @@ fn the_trace_holds_this_turn_only() {
     assert_eq!(s.trace("cart").len(), 0);
 }
 
+#[test]
+fn trace_times_count_from_the_start_of_the_turn_and_only_go_up() {
+    let mut s = state();
+    s.now_ms = 4000;
+    s.apply(Event::Session(session("cart", "shop", Status::Done)));
+    s.apply(Event::Session(session("cart", "shop", Status::Working)));
+    let at = |at_ms| Call { at_ms, ..call("a.rs", Some(4)) };
+    thinks(&mut s, vec![at(5000), at(9000), at(7000), at(12_000)]);
+    let times: Vec<u64> = s.trace("cart").iter().map(|c| c.0).collect();
+    assert_eq!(times, [1000, 5000, 5000, 8000]);
+}
+
 fn pace(s: &mut State, kind: Kind, amount: u32) {
     s.apply(Event::Pace { session: "cart".into(), kind, amount });
 }
@@ -733,7 +750,9 @@ fn a_tab_swaps_with_others_and_joins_the_one_shown() {
     s.on(Input::Go("cart".into()));
     s.on(Input::OpenTab("page".into()));
     s.on(Input::OpenTab("photos".into()));
-    s.on(Input::Swap { from: 2, to: 0 });
+    let photos = key(&s, 0);
+    s.on(Input::Swap { tab: photos, to: 0 });
+    s.on(Input::Swap { tab: photos, to: 0 });
     assert_eq!((s.desk().cur, shows(&s)), (0, vec![&Show::Session("photos".into())]));
     let own = Held::Tab(key(&s, 0));
     assert_eq!(land(&s, &own, 300.0, 300.0), None);
@@ -741,6 +760,31 @@ fn a_tab_swaps_with_others_and_joins_the_one_shown() {
     s.on(Input::Drop { held: cart, land: Land::In(1) });
     assert_eq!(s.desk().tabs.len(), 2);
     assert_eq!(shows(&s), [&Show::Session("photos".into()), &Show::Session("cart".into())]);
+}
+
+#[test]
+fn a_dragged_tab_never_undoes_its_own_swap() {
+    let mut s = state();
+    s.on(Input::Go("cart".into()));
+    s.on(Input::OpenTab("page".into()));
+    let tab = s.desk().tabs[0][0].key;
+    let held = Held::Tab(tab);
+    // Tabs of any two widths, and every place the pointer can be.
+    for (own, other) in [(50.0, 400.0), (120.0, 120.0), (400.0, 50.0)] {
+        for x in 0..450 {
+            s.on(Input::Swap { tab, to: 0 });
+            let x = x as f32;
+            let areas = [Area { w: own, ..Area::default() }, Area { x: own, w: other, ..Area::default() }];
+            let Some((_, to)) = s.passes(&held, x, &areas) else { continue };
+            s.on(Input::Swap { tab, to });
+            let areas = [Area { w: other, ..Area::default() }, Area { x: other, w: own, ..Area::default() }];
+            assert_eq!(s.passes(&held, x, &areas), None, "{own} and {other} wide, at {x}");
+        }
+    }
+    let areas = [Area { w: 100.0, ..Area::default() }, Area { x: 100.0, w: 100.0, ..Area::default() }];
+    s.on(Input::Swap { tab, to: 0 });
+    assert_eq!(s.passes(&held, 120.0, &areas), None);
+    assert_eq!(s.passes(&held, 170.0, &areas), Some((tab, 1)));
 }
 
 #[test]
