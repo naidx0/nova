@@ -4,9 +4,7 @@
 //! asks for one of them by its key, and this module dials it and passes frames both ways, unchanged. It reads none of
 //! them and keeps none: a thread, a file or a terminal of that computer is only ever in the window that shows it.
 //!
-//! `computers.json` holds each one's address and name, nothing secret. This computer's own key for the link is in the
-//! OS credential store.
-use crate::phone::{keep, take, PairError, Phones};
+use crate::phone::{take, Device, PairError, Phones, PAGE};
 use crate::Socket;
 use futures_util::{SinkExt, Stream, StreamExt};
 use seq_remote::iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
@@ -15,11 +13,9 @@ use seq_remote::wire::{read, write, Back, Hello, Role, COMPUTER, VERSION};
 use seq_remote::{dial, Link, Ticket, ALPN, UNREACHABLE};
 use seq_shell::{e, R};
 use sequence_core::sync::Mutex;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -29,7 +25,6 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::{Error, Message};
 
-const MAX_KNOWN: usize = 32;
 /// Windows onto other computers, open at once.
 const MAX_WINDOWS: usize = 8;
 /// The waits between tries, as on the phone page (desktop/go/link.ts).
@@ -43,9 +38,10 @@ const GONE: &str = "This computer is not in your list any more. Connect to it ag
 pub(crate) fn address(host: EndpointId, relay: Option<RelayUrl>) -> EndpointAddr {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("NOVA_CAPTURE_PORTS") {
-        let port = std::fs::read_to_string(PathBuf::from(dir).join(hex(host.as_bytes())))
-            .ok()
-            .and_then(|p| p.parse::<u16>().ok());
+        let port =
+            std::fs::read_to_string(std::path::PathBuf::from(dir).join(hex(host.as_bytes())))
+                .ok()
+                .and_then(|p| p.parse::<u16>().ok());
         let addr = EndpointAddr::new(host);
         return match port {
             Some(port) => addr.with_ip_addr(([127, 0, 0, 1], port).into()),
@@ -55,23 +51,7 @@ pub(crate) fn address(host: EndpointId, relay: Option<RelayUrl>) -> EndpointAddr
     seq_remote::ticket::address(host, relay)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Known {
-    key: String,
-    /// Where it was when it was added. Its key finds it after a move.
-    relay: Option<String>,
-    name: String,
-    added_ms: i64,
-    // A new pairing of the same key must never revive an old window.
-    #[serde(skip, default = "lifetime")]
-    removed: watch::Sender<bool>,
-}
-
-fn lifetime() -> watch::Sender<bool> {
-    watch::channel(false).0
-}
-
-impl Known {
+impl Device {
     fn address(&self) -> R<EndpointAddr> {
         let id = unhex::<32>(&self.key).and_then(|b| EndpointId::from_bytes(&b).ok());
         let relay = (self.relay.as_ref()).and_then(|r| r.parse::<RelayUrl>().ok());
@@ -92,7 +72,6 @@ struct Seen {
 
 #[derive(Default)]
 struct State {
-    known: Vec<Known>,
     seen: HashMap<String, Seen>,
     joining: Option<Joining>,
     error: Option<String>,
@@ -107,7 +86,6 @@ struct Joining {
 }
 
 pub struct Computers {
-    file: PathBuf,
     phones: Arc<Phones>,
     emit: Box<dyn Fn() + Send + Sync>,
     state: Mutex<State>,
@@ -145,24 +123,15 @@ pub(crate) fn named(name: &str) -> String {
 }
 
 impl Computers {
-    pub fn new(file: PathBuf, phones: Arc<Phones>, emit: Box<dyn Fn() + Send + Sync>) -> Arc<Self> {
-        // A file that does not parse knows of no computer.
-        let known = (std::fs::read(&file).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+    pub fn new(phones: Arc<Phones>, emit: Box<dyn Fn() + Send + Sync>) -> Arc<Self> {
         let out = Arc::new(Computers {
-            file,
             phones: phones.clone(),
             emit,
-            state: Mutex::new(State {
-                known,
-                ..State::default()
-            }),
+            state: Mutex::default(),
             windows: Semaphore::new(MAX_WINDOWS),
             wake: watch::channel(()).0,
         });
         phones.attach(&out);
-        let _ = out.reconcile();
         out
     }
 
@@ -170,56 +139,14 @@ impl Computers {
         f(&mut self.state.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    /// Change the list: on disk first, as phone.rs does.
-    fn save<T>(&self, f: impl FnOnce(&mut Vec<Known>) -> R<T>) -> R<T> {
-        let out = self.with(|s| {
-            let mut next = s.known.clone();
-            let out = f(&mut next)?;
-            keep(&self.file, &next)?;
-            s.known = next;
-            Ok::<_, String>(out)
-        })?;
-        (self.emit)();
-        Ok(out)
-    }
-
-    fn known(&self, key: &str) -> Option<Known> {
-        self.with(|s| s.known.iter().find(|k| k.key == key).cloned())
+    fn known(&self, key: &str) -> Option<Device> {
+        self.phones.computers().into_iter().find(|d| d.key == key)
     }
 
     async fn endpoint(&self) -> R<Endpoint> {
         self.phones
             .endpoint()
             .ok_or_else(|| "Device access is off.".into())
-    }
-
-    // phone.json authorizes both directions. computers.json keeps local names and addresses only.
-    pub(crate) fn reconcile(&self) -> R<()> {
-        let result = self.with(|s| {
-            let devices = self.phones.computers();
-            s.known.retain(|k| {
-                if devices.iter().any(|d| d.key == k.key) {
-                    return true;
-                }
-                k.removed.send_replace(true);
-                s.seen.remove(&k.key);
-                false
-            });
-            for device in devices {
-                if !s.known.iter().any(|k| k.key == device.key) {
-                    s.known.push(Known {
-                        key: device.key,
-                        name: device.name,
-                        relay: device.relay,
-                        added_ms: device.added_ms,
-                        removed: lifetime(),
-                    });
-                }
-            }
-            keep(&self.file, &s.known)
-        });
-        (self.emit)();
-        result
     }
 
     /// Answer a `computers.*` command. `own` is this computer's own address, so it is never added to itself.
@@ -263,11 +190,7 @@ impl Computers {
                 if name.is_empty() {
                     return Err("Give it a name.".into());
                 }
-                self.save(|all| {
-                    let one = all.iter_mut().find(|k| k.key == key).ok_or(GONE)?;
-                    one.name = name;
-                    Ok(())
-                })?;
+                self.phones.rename(key, name)?;
             }
             _ => return Err("Unknown command".into()),
         }
@@ -327,7 +250,8 @@ impl Computers {
 
     fn status(&self) -> Value {
         self.with(|s| {
-            let rows = s.known.iter().map(|k| {
+            let computers=self.phones.computers();
+            let rows = computers.iter().map(|k| {
                 let seen = s.seen.get(&k.key);
                 json!({"key":k.key,"name":k.name,"added_ms":k.added_ms,
                     "online":seen.and_then(|s| s.online),"version":seen.map(|s| &s.version)})
@@ -364,8 +288,10 @@ impl Computers {
         (self.emit)();
     }
     fn look(self: &Arc<Self>) {
-        let due: Vec<Known> = self.with(|s| {
-            let State { known, seen, .. } = s;
+        let due: Vec<Device> = self.with(|s| {
+            let known = self.phones.computers();
+            let seen = &mut s.seen;
+            seen.retain(|k, _| known.iter().any(|d| d.key == *k));
             (known.iter())
                 .filter(|k| {
                     let fresh = |s: &Seen| s.at.elapsed() < FRESH;
@@ -409,7 +335,6 @@ impl Computers {
             role: Role::Computer,
             name: self.phones.name(),
             back: Some(Back {
-                key: hex(ep.id().as_bytes()),
                 relay: ep.addr().relay_urls().next().map(ToString::to_string),
             }),
             pair,
@@ -427,7 +352,11 @@ impl Computers {
     }
 
     async fn add(self: &Arc<Self>, link: &str, own: Option<String>) -> R<()> {
-        if !link.trim().starts_with("https://go.trysequence.app/#") {
+        if !link
+            .trim()
+            .strip_prefix(PAGE)
+            .is_some_and(|s| s.starts_with('#'))
+        {
             return Err(PairError::InvalidLink.sentence());
         }
         let ticket: Ticket = link
@@ -437,10 +366,6 @@ impl Computers {
         self.phones.set(true).await?;
         if own.as_ref() == Some(&key) || self.phones.address().as_ref() == Some(&key) {
             return Err(PairError::OwnLink.sentence());
-        }
-        let before = self.known(&key);
-        if before.is_none() && self.with(|s| s.known.len() >= MAX_KNOWN) {
-            return Err("Nova knows 32 computers. Remove one first.".into());
         }
         let to = address(ticket.host, ticket.relay.clone());
         let mut link = self

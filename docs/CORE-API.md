@@ -3456,7 +3456,7 @@ Event: `phone://changed` (null payload; read `phone.status` again). Only the bac
 and only to a desktop window. An engine that ends with its window refuses them.
 
 The link (`nova-remote/1`): QUIC with TLS 1.3 between the two keys, over n0's public relays, which pass ciphertext. The
-first frame is `Hello { v: 2, name, role, pair?, commitment?, back? }`. The answer is
+first frame is `Hello { v: 2, name, role, pair?, commitment?, back?: { relay? } }`. The answer is
 `Welcome { v, host, version, role, waiting, b?, client?, refused? }`. For a new pairing the client commits to
 32 random bytes with SHA-256. The host replies with waiting and its fresh 32 bytes. Only then does the client
 reveal its bytes. After checking the commitment, both display six zero-padded digits from the first big-endian
@@ -3485,8 +3485,9 @@ waits up to twelve hours for a paired device to come back, then is denied.
 
 ## Other computers (`crates/seq-bridge/src/computers.rs`, `phone.rs`)
 
-A desktop opens another computer's Nova as its own window. Nothing of that computer is stored here but its key, name and
-relay (`computers.json`) and this computer's own link key (`seq-vault`). There is no account and no server of Nova's.
+A desktop opens another computer's Nova as its own window. Both directions use one device record in `phone.json`.
+Local names stay on this computer. Earlier test lists are kept as backup copies and need pairing again.
+The host keeps its own link key in `seq-vault`. There is no account and no server of Nova's.
 
 | Command | args | returns |
 |---|---|---|

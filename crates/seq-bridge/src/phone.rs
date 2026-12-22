@@ -8,6 +8,8 @@
 //!
 //! Off until the person turns it on. Then one endpoint listens under a key of its own, kept in the OS credential store.
 //! `phone.json` in the data folder holds the switch and the paired devices' public keys, nothing secret.
+#[path = "roster.rs"]
+mod roster;
 use futures_util::StreamExt;
 use seq_remote::iroh::endpoint::{self, Connection};
 use seq_remote::iroh::{Endpoint, SecretKey};
@@ -435,6 +437,10 @@ pub fn hears(topic: &str, thread: Option<i64>, open: &[i64]) -> bool {
 pub(crate) struct Device {
     #[serde(default)]
     pub relay: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_name: Option<String>,
+    #[serde(skip, default = "lifetime")]
+    pub removed: tokio::sync::watch::Sender<bool>,
     #[serde(default)]
     binding: String,
     #[serde(default)]
@@ -461,7 +467,6 @@ struct Saved {
 #[derive(Default)]
 struct State {
     saved: Saved,
-    notices: Vec<String>,
     generation: u64,
     /// Whether a code is open; `link` is that code as the person sees it.
     codes: Pairing,
@@ -474,6 +479,7 @@ struct State {
     work: HashMap<String, Arc<Mutex<Work>>>,
     last_error: Option<String>,
     dirty: bool,
+    blocked: Option<String>,
     removed: Vec<Device>,
 }
 
@@ -493,6 +499,10 @@ struct Shown {
     role: Role,
 }
 
+fn lifetime() -> tokio::sync::watch::Sender<bool> {
+    tokio::sync::watch::channel(false).0
+}
+
 impl State {
     fn revoke(&mut self, key: &str) {
         self.close_code();
@@ -510,6 +520,7 @@ impl State {
                 self.saved
                     .retired
                     .insert(removed.key.clone(), removed.binding.clone());
+                removed.removed.send_replace(true);
                 self.removed.push(removed);
             }
         }
@@ -681,10 +692,61 @@ pub fn app_bind(label: &'static str, build: fn(SecretKey) -> endpoint::Builder) 
 }
 
 /// Replace a saved list whole, so a crash leaves the old one or the new one.
-pub fn keep(file: &std::path::Path, what: &impl Serialize) -> R<()> {
+fn keep(file: &std::path::Path, saved: &Saved) -> R<()> {
+    use std::io::Write;
     let tmp = file.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec(what).map_err(e)?).map_err(e)?;
+    let mut data = serde_json::to_value(saved).map_err(e)?;
+    data["format"] = json!(1);
+    let mut writer = std::fs::File::create(&tmp).map_err(e)?;
+    writer
+        .write_all(&serde_json::to_vec(&data).map_err(e)?)
+        .map_err(e)?;
+    writer.sync_all().map_err(e)?;
+    drop(writer);
     std::fs::rename(&tmp, file).map_err(e)
+}
+
+fn archive(path: &std::path::Path) -> R<()> {
+    if !path.try_exists().map_err(e)? {
+        return Ok(());
+    }
+    let mut copy = path.as_os_str().to_owned();
+    loop {
+        copy.push(".bak");
+        if !std::path::Path::new(&copy).try_exists().map_err(e)? {
+            return std::fs::rename(path, copy).map_err(e);
+        }
+    }
+}
+
+fn load(file: &std::path::Path) -> R<State> {
+    archive(&file.with_file_name("computers.json"))?;
+    let pending = file.with_extension("revoked.json");
+    let dirty = pending.try_exists().map_err(e)?;
+    if !dirty && !file.try_exists().map_err(e)? {
+        return Ok(State::default());
+    }
+    let bytes = std::fs::read(if dirty { &pending } else { file }).map_err(e)?;
+    let saved = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .filter(|v| v["format"] == 1)
+        .and_then(|v| serde_json::from_value(v).ok());
+    if let Some(saved) = saved {
+        return Ok(State {
+            saved,
+            dirty,
+            ..Default::default()
+        });
+    }
+    // Archive the main file first so an unreadable revocation never revives an older grant.
+    archive(file)?;
+    archive(&pending)?;
+    Ok(State {
+        last_error: Some(
+            "Nova kept a backup of the old device list. Add your devices again.".into(),
+        ),
+        ..Default::default()
+    })
 }
 
 impl Phones {
@@ -694,19 +756,12 @@ impl Phones {
         bind: Bind,
         emit: Box<dyn Fn() + Send + Sync>,
     ) -> (Arc<Self>, mpsc::Receiver<Phone>) {
-        // A file that does not parse pairs nobody and listens to nobody.
-        let pending = file.with_extension("revoked.json");
-        let dirty = pending.try_exists().unwrap_or(true);
-        let saved = std::fs::read(if dirty { &pending } else { &file })
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
         let (joined, rx) = mpsc::channel(2 * MAX_LIVE);
-        let state = State {
-            dirty,
-            saved,
-            ..State::default()
-        };
+        let state = load(&file).unwrap_or_else(|why| State {
+            blocked: Some(why.clone()),
+            last_error: Some(why),
+            ..Default::default()
+        });
         (
             Arc::new(Phones {
                 outbound: Default::default(),
@@ -737,6 +792,9 @@ impl Phones {
 
     /// Persist new grants before allowing access.
     fn save(&self, s: &mut State, f: impl FnOnce(&mut Saved)) -> R<()> {
+        if let Some(why) = &s.blocked {
+            return Err(why.clone());
+        }
         let mut next = s.saved.clone();
         f(&mut next);
         keep(&self.file, &next)?;
@@ -744,6 +802,15 @@ impl Phones {
             match std::fs::remove_file(self.file.with_extension("revoked.json")) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(e(err)),
                 _ => {}
+            }
+        }
+        for old in &s.saved.devices {
+            if !next
+                .devices
+                .iter()
+                .any(|new| old.removed.same_channel(&new.removed))
+            {
+                old.removed.send_replace(true);
             }
         }
         s.saved = next;
@@ -820,7 +887,7 @@ impl Phones {
         self.with(|s| {
             let devices: Vec<_> = s.saved.devices.iter().chain(&s.removed)
                 .map(|d| {
-                    json!({"by":d.via.last(),"chain":d.via,"key":d.key,"name":d.name,"role":d.role,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
+                    json!({"by":d.via.last(),"chain":d.via,"key":d.key,"name":d.local_name.as_ref().unwrap_or(&d.name),"role":d.role,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
                         "unsaved":s.removed.iter().any(|r| r.key==d.key),"online":s.live.contains_key(&d.key)})
                 })
                 .collect();
@@ -829,7 +896,6 @@ impl Phones {
                 "listening": s.listening.is_some(),
                 "error": if s.dirty {Some("Access ended. Nova is still saving the change. Keep Nova open.".to_string())} else {s.last_error.clone()},
                 "devices": devices,
-                "introduced":s.notices,
                 "pending": s.pending.iter().filter(|r|r.until>now).map(|r|json!({
                     "key":r.key,"role":r.role,"name":r.name,"digits":r.digits,"until_ms":r.until
                 })).collect::<Vec<_>>(),
@@ -945,10 +1011,17 @@ impl Phones {
             c.recheck();
         }
     }
-    fn reconcile(&self) -> R<()> {
-        if let Some(c) = self.outbound.get().and_then(std::sync::Weak::upgrade) {
-            c.reconcile()?;
-        }
+    pub fn rename(&self, key: &str, name: String) -> R<()> {
+        self.with(|s| {
+            let i = s
+                .saved
+                .devices
+                .iter()
+                .position(|d| d.key == key && d.role == Role::Computer)
+                .ok_or(ELSEWHERE)?;
+            self.save(s, |saved| saved.devices[i].local_name = Some(name))
+        })?;
+        (self.emit)();
         Ok(())
     }
     pub(crate) fn computers(&self) -> Vec<Device> {
@@ -958,6 +1031,12 @@ impl Phones {
                 .iter()
                 .filter(|d| d.role == Role::Computer)
                 .cloned()
+                .map(|mut d| {
+                    if let Some(n) = d.local_name.take() {
+                        d.name = n;
+                    }
+                    d
+                })
                 .collect()
         })
     }
@@ -992,8 +1071,12 @@ impl Phones {
             let now = now_ms();
             self.save(s, |saved| {
                 saved.retired.remove(key);
-                saved.devices.retain(|d| d.key != key);
+                if let Some(i) = saved.devices.iter().position(|d| d.key == key) {
+                    saved.devices.remove(i);
+                }
                 saved.devices.push(Device {
+                    local_name: None,
+                    removed: lifetime(),
                     key: key.into(),
                     via: Vec::new(),
                     binding,
@@ -1006,215 +1089,7 @@ impl Phones {
             })
         })?;
         (self.emit)();
-        self.reconcile()
-    }
-
-    pub async fn remove(self: &Arc<Self>, key: &str) -> R<()> {
-        let peers = self.computers();
-        let result = self.forget(key);
-        futures_util::stream::iter(peers)
-            .for_each_concurrent(4, |peer| {
-                let leave = peer.key == key || peer.via.iter().any(|k| k == key);
-                self.exchange(peer, leave)
-            })
-            .await;
-        result
-    }
-
-    fn roster(&self, role: Role) -> Value {
-        self.with(|s| {
-            if role==Role::Phone {
-                return json!({"computers":s.saved.devices.iter().filter(|d|d.role==Role::Computer).map(|d|json!({"host":d.key,"relay":d.relay,"name":d.name})).collect::<Vec<_>>()});
-            }
-            json!({"devices":s.saved.devices,"retired":s.saved.retired})
-        })
-    }
-
-    // Only an authenticated, still-paired computer can supply a list. Keep the path through
-    // the sender even if it claims that someone else introduced the device.
-    pub(crate) fn merge(self: &Arc<Self>, from: &str, roster: Value) -> R<()> {
-        let incoming: Saved = serde_json::from_value(roster).map_err(e)?;
-        let own = self.address().ok_or(ELSEWHERE)?;
-        let changed = self.with(|s| -> R<bool> {
-            if !s.saved.on {
-                return Err(ELSEWHERE.into());
-            }
-            let source = s
-                .saved
-                .devices
-                .iter()
-                .find(|d| d.key == from && d.role == Role::Computer)
-                .cloned()
-                .ok_or(ELSEWHERE)?;
-            if incoming.devices.len() > MAX_DEVICES || incoming.retired.len() > 512 {
-                return Err(ELSEWHERE.into());
-            }
-            let mut changed = false;
-            for (key, binding) in incoming.retired {
-                if key == own
-                    || key == from
-                    || seq_remote::ticket::unhex::<32>(&key).is_none()
-                    || seq_remote::ticket::unhex::<32>(&binding).is_none()
-                {
-                    continue;
-                }
-                if s.saved.retired.contains_key(&key) {
-                    continue;
-                }
-                if s.saved
-                    .devices
-                    .iter()
-                    .any(|d| d.key == key && d.binding != binding && d.via.is_empty())
-                {
-                    continue;
-                }
-                s.saved.retired.insert(key.clone(), binding);
-                s.revoke(&key);
-                changed = true;
-            }
-            if changed {
-                self.persist_revocation(s)?;
-            }
-            if !s.saved.devices.iter().any(|d| d.key == from) {
-                return Ok(changed);
-            }
-            let mut added = Vec::new();
-            for mut d in incoming.devices {
-                if d.key == own
-                    || d.key == from
-                    || s.saved.retired.contains_key(&d.key)
-                    || s.saved
-                        .devices
-                        .iter()
-                        .chain(&added)
-                        .any(|existing: &Device| existing.key == d.key)
-                    || s.saved.devices.len() + added.len() >= MAX_DEVICES
-                {
-                    continue;
-                }
-                if d.via.len() >= MAX_DEVICES
-                    || d.via
-                        .iter()
-                        .any(|k| k == &own || s.saved.retired.contains_key(k))
-                    || seq_remote::ticket::unhex::<32>(&d.key)
-                        .and_then(|b| seq_remote::iroh::EndpointId::from_bytes(&b).ok())
-                        .is_none()
-                    || seq_remote::ticket::unhex::<32>(&d.binding).is_none()
-                {
-                    continue;
-                }
-                let mut path = source.via.clone();
-                path.push(from.into());
-                path.append(&mut d.via);
-                if path.len() > MAX_DEVICES
-                    || path
-                        .iter()
-                        .any(|k| seq_remote::ticket::unhex::<32>(k).is_none())
-                {
-                    continue;
-                }
-                d.via = path;
-                d.name = crate::computers::named(&d.name);
-                d.relay = None;
-                d.seen_ms = 0;
-                d.added_ms = now_ms();
-                added.push(d);
-            }
-            if !added.is_empty() {
-                let notices = added
-                    .iter()
-                    .map(|d| format!("{} was added by {}.", d.name, source.name))
-                    .collect::<Vec<_>>();
-                self.save(s, |saved| saved.devices.extend(added))?;
-                s.notices.extend(notices);
-                changed = true;
-            }
-            Ok(changed)
-        })?;
-        if changed {
-            (self.emit)();
-            self.reconcile()?;
-        }
         Ok(())
-    }
-
-    async fn refresh(self: &Arc<Self>) {
-        futures_util::stream::iter(self.computers())
-            .for_each_concurrent(4, |peer| self.exchange(peer, false))
-            .await;
-    }
-
-    async fn exchange(self: &Arc<Self>, peer: Device, leave: bool) {
-        let Some(ep) = self.endpoint() else { return };
-        let Some(id) = seq_remote::ticket::unhex::<32>(&peer.key)
-            .and_then(|b| seq_remote::iroh::EndpointId::from_bytes(&b).ok())
-        else {
-            return;
-        };
-        let addr =
-            crate::computers::address(id, peer.relay.as_deref().and_then(|r| r.parse().ok()));
-        let hello = Hello {
-            v: VERSION,
-            role: Role::Computer,
-            sync: true,
-            leave: leave.then(|| peer.binding.clone()),
-            ..Default::default()
-        };
-        let Ok(Ok(mut link)) =
-            timeout(Duration::from_secs(4), seq_remote::dial(&ep, addr, &hello)).await
-        else {
-            return;
-        };
-        if !leave && link.welcome.removed.as_ref() == Some(&peer.binding) {
-            self.withdraw(&peer.key, &peer.binding);
-        } else if !leave {
-            if let Some(roster) = link.welcome.roster.take() {
-                if self.merge(&peer.key, roster).is_ok() {
-                    let bytes = self.roster(Role::Computer).to_string();
-                    let _ = timeout(HANDSHAKE, async {
-                        write(&mut link.send, bytes.as_bytes()).await?;
-                        read(&mut link.recv, 16).await
-                    })
-                    .await;
-                }
-            }
-        }
-        link.conn.close(0u32.into(), b"synced");
-    }
-
-    fn withdraw(self: &Arc<Self>, key: &str, binding: &str) {
-        let _ = self.forget_if(key, Some(binding));
-    }
-
-    fn exchange_reply(self: &Arc<Self>, key: &str, hello: &Hello) -> Welcome {
-        if hello.v != VERSION || hello.role != Role::Computer || hello.pair.is_some() {
-            return Welcome::refuse(ELSEWHERE);
-        }
-        if let Some(binding) = &hello.leave {
-            self.withdraw(key, binding);
-        }
-        self.with(|s| {
-            let removed = s.saved.retired.get(key).cloned();
-            if !s.saved.on
-                || (removed.is_none()
-                    && !s
-                        .saved
-                        .devices
-                        .iter()
-                        .any(|d| d.key == key && d.role == Role::Computer))
-            {
-                return Welcome::refuse(ELSEWHERE);
-            }
-            Welcome {
-                v: VERSION,
-                role: Role::Computer,
-                roster: removed
-                    .is_none()
-                    .then(|| json!({"devices":s.saved.devices,"retired":s.saved.retired})),
-                removed,
-                ..Default::default()
-            }
-        })
     }
 
     pub(crate) fn forget(self: &Arc<Self>, key: &str) -> R<()> {
@@ -1236,12 +1111,14 @@ impl Phones {
             self.persist_revocation(s)
         });
         (self.emit)();
-        let mirrored = self.reconcile();
-        saved.and(mirrored)
+        saved
     }
 
     // A write error must never restore access in the running host.
     fn persist_revocation(self: &Arc<Self>, s: &mut State) -> R<()> {
+        if let Some(why) = &s.blocked {
+            return Err(why.clone());
+        }
         if let Err(why) = self.save(s, |_| {}) {
             // If only the main file is locked, boot from the revoked state until it can be replaced.
             let _ = keep(&self.file.with_extension("revoked.json"), &s.saved);
@@ -1333,8 +1210,12 @@ impl Phones {
                     .collect();
                 self.save(s, |saved| {
                     saved.retired.remove(key);
-                    saved.devices.retain(|d| d.key != key);
+                    if let Some(i) = saved.devices.iter().position(|d| d.key == key) {
+                        saved.devices.remove(i);
+                    }
                     saved.devices.push(Device {
+                        local_name: None,
+                        removed: lifetime(),
                         relay: hello.back.as_ref().and_then(|b| b.relay.clone()),
                         key: key.to_owned(),
                         via: Vec::new(),
@@ -1552,19 +1433,12 @@ async fn request(
     }
     let key = hex(conn.remote_id().as_bytes());
     if hello.role == Role::Computer {
-        let back = hello
-            .back
-            .as_ref()
-            .filter(|b| b.key == key)
-            .ok_or_else(|| say.code.clone())?;
+        let back = hello.back.as_ref().ok_or_else(|| say.code.clone())?;
         if let Some(relay) = &back.relay {
             let relay = relay
                 .parse::<seq_remote::iroh::RelayUrl>()
                 .map_err(|_| say.code.clone())?;
-            if !seq_remote::iroh::defaults::prod::default_relay_map()
-                .urls::<Vec<_>>()
-                .contains(&relay)
-            {
+            if !seq_remote::ticket::allowed_relay(&relay) {
                 return Err(say.code);
             }
         }
@@ -1729,9 +1603,6 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         Err(_) => Err(Words::to(&hello).full.into()),
     };
     if answer.is_ok() && hello.pair.is_some() {
-        if hello.role == Role::Computer {
-            let _ = phones.reconcile();
-        }
         phones.refresh().await;
     }
     let welcome = match &answer {
@@ -1970,6 +1841,8 @@ pub mod tests {
         b.phones.with(|s| {
             for i in 0..MAX_DEVICES {
                 s.saved.devices.push(Device {
+                    local_name: None,
+                    removed: lifetime(),
                     key: i.to_string(),
                     name: "Known".into(),
                     role: Role::Phone,
@@ -2191,10 +2064,7 @@ pub mod tests {
             v: VERSION,
             role: Role::Computer,
             pair: Some(b.code()),
-            back: Some(seq_remote::wire::Back {
-                key: device_key(&ep),
-                relay: None,
-            }),
+            back: Some(seq_remote::wire::Back { relay: None }),
             ..Default::default()
         };
         let mut link = seq_remote::dial(&ep, b.host.clone(), &hello).await.unwrap();
@@ -2372,10 +2242,7 @@ pub mod tests {
         let other = local(3, false).await;
         let made = b.phones.call("phone.code", &Value::Null).await.unwrap();
         let mut hello = says(Role::Computer, Some(code(made)));
-        hello.back = Some(seq_remote::wire::Back {
-            key: device_key(&other),
-            relay: None,
-        });
+        hello.back = Some(seq_remote::wire::Back { relay: None });
         let mut link = seq_remote::dial(&other, b.host.clone(), &hello)
             .await
             .unwrap();
@@ -2759,7 +2626,7 @@ pub mod tests {
     async fn off_wins_over_a_start_still_under_way() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("phone.json");
-        std::fs::write(&file, r#"{"on":true}"#).unwrap();
+        std::fs::write(&file, r#"{"format":1,"on":true}"#).unwrap();
         let ep = local(1, true).await;
         let (began, go) = (
             Arc::new(tokio::sync::Notify::new()),

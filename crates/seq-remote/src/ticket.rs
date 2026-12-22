@@ -60,6 +60,18 @@ impl fmt::Debug for Ticket {
     }
 }
 
+pub fn allowed_relay(relay: &RelayUrl) -> bool {
+    iroh::defaults::prod::default_relay_map()
+        .urls::<Vec<_>>()
+        .iter()
+        .any(|r| {
+            r == relay
+                || r.host_str().is_some_and(|h| {
+                    format!("https://{}/", h.trim_end_matches('.')) == relay.to_string()
+                })
+        })
+}
+
 impl FromStr for Ticket {
     type Err = String;
     /// A bare code or any link that ends in `#<code>`.
@@ -76,16 +88,7 @@ impl FromStr for Ticket {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')) =>
             {
                 let relay = format!("https://{host}/").parse().map_err(|_| bad())?;
-                // A fully qualified DNS name may end with a dot.
-                let name = host.strip_suffix('.').unwrap_or(host);
-                if !iroh::defaults::prod::default_relay_map()
-                    .urls::<Vec<_>>()
-                    .iter()
-                    .any(|r| {
-                        r.host_str()
-                            .is_some_and(|h| h.trim_end_matches('.').eq_ignore_ascii_case(name))
-                    })
-                {
+                if !allowed_relay(&relay) {
                     return Err(bad());
                 }
                 Some(relay)

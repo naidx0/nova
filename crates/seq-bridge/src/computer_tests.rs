@@ -104,11 +104,7 @@ async fn side_with_loss(seed: u8, name: &'static str, book: &MemoryLookup, loss:
     if loss > 0 {
         crate::phone::tests::lose_replies(&mut phones, loss);
     }
-    let computers = Computers::new(
-        dir.path().join("computers.json"),
-        phones.clone(),
-        Box::new(|| {}),
-    );
+    let computers = Computers::new(phones.clone(), Box::new(|| {}));
     let (prints, mut output) = mpsc::channel(128);
     let out = Side {
         port,
@@ -471,10 +467,7 @@ async fn raw(phones: &Arc<Phones>, ep: &Endpoint, link: &str, role: Role) -> Res
         v: VERSION,
         role,
         name: "Raw".into(),
-        back: (role == Role::Computer).then(|| seq_remote::wire::Back {
-            key: seq_remote::ticket::hex(ep.id().as_bytes()),
-            relay: None,
-        }),
+        back: (role == Role::Computer).then(|| seq_remote::wire::Back { relay: None }),
         pair: Some(seq_remote::ticket::hex(&ticket.secret)),
         ..Default::default()
     };
@@ -697,7 +690,7 @@ async fn remote_policy_forget_cuts_the_outgoing_window_even_on_write_error() {
     let mut win = here.open(&format!("/computer/{key}")).await;
     win.link("online").await;
     let mut desk = here.open("/").await;
-    std::fs::create_dir(here.dir.path().join("computers.tmp")).unwrap();
+    std::fs::create_dir(here.dir.path().join("phone.tmp")).unwrap();
     assert!(desk
         .call("computers.forget", json!({"key":key}))
         .await
@@ -921,4 +914,65 @@ async fn repair_introduced_from_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn repair_introduced_from_second() {
     repair(true, 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_record_keeps_the_local_name_and_archives_old_lists() {
+    let book = MemoryLookup::new();
+    let a = side(1, "A", &book).await;
+    let b = side(2, "B", &book).await;
+    let key = b.add(&a).await;
+    b.open("/")
+        .await
+        .call("computers.rename", json!({"key":key,"name":"Local"}))
+        .await
+        .unwrap();
+    let dir = b.dir.path();
+    let (again, _) = phones(dir, 2, "B", &book).await;
+    assert_eq!(again.status()["devices"][0]["name"], "Local");
+    assert!(!dir.join("computers.json").exists());
+    let old = tempfile::tempdir().unwrap();
+    for file in ["phone.json", "computers.json"] {
+        std::fs::write(old.path().join(file), br#"{"on":true,"devices":[]}"#).unwrap();
+    }
+    let (clean, _) = phones(old.path(), 3, "C", &book).await;
+    assert_eq!(clean.status()["on"], false);
+    clean.set(true).await.unwrap();
+    for file in ["phone.json", "computers.json"] {
+        assert_eq!(
+            std::fs::read(old.path().join(format!("{file}.bak"))).unwrap(),
+            br#"{"on":true,"devices":[]}"#
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn incoming_removal_closes_a_window_even_when_saving_fails() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "A", &book),
+        side(2, "B", &book),
+        side(3, "C", &book)
+    );
+    let ka = b.add(&a).await;
+    c.add(&a).await;
+    let kc = c.phones.address().unwrap();
+    let mut win = b.open(&format!("/computer/{kc}")).await;
+    win.link("online").await;
+    std::fs::create_dir(b.dir.path().join("phone.tmp")).unwrap();
+    let value: Value =
+        serde_json::from_slice(&std::fs::read(b.dir.path().join("phone.json")).unwrap()).unwrap();
+    let binding = &value["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["key"] == kc)
+        .unwrap()["binding"];
+    assert!(binding.is_string());
+    assert!(b
+        .phones
+        .merge(&ka, json!({"retired":{(kc.clone()):binding}}))
+        .is_err());
+    assert_eq!(keys(&b).await.len(), 1);
+    win.link("refused").await;
 }

@@ -66,7 +66,6 @@ impl Reveal {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Back {
-    pub key: String,
     pub relay: Option<String>,
 }
 

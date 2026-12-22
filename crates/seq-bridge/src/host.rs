@@ -134,11 +134,13 @@ pub async fn run(listener: TcpListener) -> R<()> {
         app.paths.data.join("phone.json"),
         Box::new(seq_shell::peers::devices::default_device_name),
         phone::app_bind(phone::LABEL, seq_remote::host),
-        Box::new(move || events_out.emit("phone://changed", Value::Null)),
+        Box::new(move || {
+            events_out.emit("phone://changed", Value::Null);
+            events_out.emit("computers://changed", Value::Null);
+        }),
     );
     let events_out = app.api.events.clone();
     let computers = Computers::new(
-        app.paths.data.join("computers.json"),
         phones.clone(),
         Box::new(move || events_out.emit("computers://changed", Value::Null)),
     );

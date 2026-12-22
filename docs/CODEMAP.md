@@ -216,6 +216,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution; a thread another computer runs reads its files from there |
 | `crates/seq-bridge/src/host.rs` | Persistent desktop runtime, client attachment, approval handling and shutdown |
 | `crates/seq-bridge/src/paste.rs` | Saves a picture pasted in a window onto this computer from another one, part by part |
+| `crates/seq-bridge/src/roster.rs` | Share devices and removal receipts between linked computers |
 | `crates/seq-bridge/src/phone.rs` | phone and computer access to this computer: the switch, paired devices and their roles, the open code, and which calls and events each gets |
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
 | `crates/seq-bridge/src/project_history.rs` | first-run and Settings discovery, selection checks and import progress for local Claude Code and Codex conversations |
