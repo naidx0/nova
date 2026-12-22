@@ -19,7 +19,7 @@ input:focus-visible { outline: 0; }
 .ic svg { width: 16px; height: 16px; }
 
 /* Light through words, for the live line of a chat only. */
-/* What moves without end moves in steps: at every refresh it costs twice as much and looks the same. */
+/* What moves without end moves in steps, so that it asks for fewer frames. */
 .sh { --sb: #868686; background: linear-gradient(100deg, var(--sb) 36%, #fff 50%, var(--sb) 64%) 100% 0 / 240% 100%; background-clip: text; color: transparent !important; animation: sh 1.8s steps(36) infinite; }
 @keyframes sh { to { background-position: -30% 0; } }
 .gone { display: none !important; }
