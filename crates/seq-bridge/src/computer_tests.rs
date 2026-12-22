@@ -449,11 +449,12 @@ async fn allow(here: &mut Win, there: &Arc<Phones>, link: String) -> Value {
         loop {
             let list = here.call("computers.list", json!({})).await.unwrap();
             assert!(list["error"].is_null(), "{}", list["error"]);
-            if list["computers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|d| d["key"] == *key && d["online"] == true)
+            if list["joining"].is_null()
+                && list["computers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["key"] == *key && d["online"] == true)
             {
                 break list;
             }
@@ -837,4 +838,84 @@ async fn a_stalled_computer_slows_nobody_else() {
     }
     assert!(worst < Duration::from_secs(5), "{worst:?}");
     drop(slow);
+}
+
+async fn repair(reverse: bool, case: u8) {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    if case == 2 {
+        let c = side(3, "C", &book).await;
+        a.add(&c).await;
+        b.add(&c).await;
+        let kc = c.phones.address().unwrap();
+        assert_eq!(keys(&a).await.len(), 2);
+        if reverse {
+            a.add(&b).await;
+        } else {
+            b.add(&a).await;
+        }
+        a.phones.remove(&kc).await.unwrap();
+    } else {
+        b.add(&a).await;
+        // Lose just the leave message, as when the peer sleeps through Remove.
+        a.phones.forget(&b.phones.address().unwrap()).unwrap();
+        if case == 0 {
+            b.add(&a).await;
+        } else {
+            a.add(&b).await;
+        }
+    }
+    for (here, there) in [(&a, &b), (&b, &a)] {
+        assert!(keys(here).await == [there.phones.address().unwrap()]);
+        assert_eq!(here.phones.status()["devices"][0]["chain"], json!([]));
+    }
+    let (here, there) = if reverse { (&b, &a) } else { (&a, &b) };
+    here.phones
+        .remove(&there.phones.address().unwrap())
+        .await
+        .unwrap();
+    for (here, there) in [(&a, &b), (&b, &a)] {
+        assert!(keys(here).await.is_empty());
+        let hello = Hello {
+            v: VERSION,
+            role: Role::Computer,
+            ..Default::default()
+        };
+        let ep = here.phones.endpoint().unwrap();
+        let host = there.phones.endpoint().unwrap().id();
+        assert!(seq_remote::dial(&ep, host.into(), &hello)
+            .await
+            .err()
+            .is_some_and(|why| why.contains("does not know")));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_stale_joiner_from_first() {
+    repair(false, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_stale_joiner_from_second() {
+    repair(true, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_stale_host_from_first() {
+    repair(false, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_stale_host_from_second() {
+    repair(true, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_introduced_from_first() {
+    repair(false, 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_introduced_from_second() {
+    repair(true, 2).await;
 }
