@@ -1,0 +1,39 @@
+# The native app: one Rust window on StencilKit (MIT, Stencil Labs), for every screen Nova runs on.
+# A workspace of its own: the kit needs a pinned nightly and patched crates, and the engine keeps stable Rust.
+[workspace]
+
+[package]
+name = "nova"
+version = "0.5.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+nova-model = { path = "../crates/nova-model" }
+stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-markdown-view = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+
+[profile.dev]
+opt-level = 1
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = "debuginfo"
+
+# The kit's own patched sources; Cargo does not take these from a dependency.
+[patch.crates-io]
+android-activity = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+khronos-egl = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+merman-render = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+mio = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+noq-proto = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+syntect = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+sysinfo = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+tracing-core = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+tree-sitter = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }
+x11rb = { git = "https://github.com/stencil-hq/tern", rev = "555f8abfc4bb38ad9d1e1f06123bcd1c08b2b930" }

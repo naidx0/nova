@@ -38,6 +38,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-http-bridge/` | Streamable HTTP MCP client for HTTP connectors; lives in the app process only |
 | `crates/seq-id/` | the optional Sequence account registry (coordination, never data): persons, email-code and provider-claims sign-in, machine-key attestations, admit/revoke by a trusted computer; holds no private key and no payload |
 | `crates/seq-idd/` | `seq-idd`: the account registry served over HTTP on loopback (TLS proxy in front): code sign-in, attestation, admit/revoke, sign-out; sendmail or log mailer; its Worker twin is deploy/nova-connect/src/idd.js, which must keep the same calls |
+| `crates/nova-model/` | what the native window (`app/`) shows and what it can ask for: plain types shared by the window and its engine link |
 | `crates/seq-mcp/` | rmcp harness MCP server (approve, delegate, await, memory, run_search, run_read, artifact, show, browser, computer) and its in-process host |
 | `crates/seq-peer/` | peer group chats: signed envelopes, roles, sealing, codes, friends, transports (WebSocket, iroh) |
 | `crates/seq-providers/` | provider sessions for agent CLIs: Claude stream-json, Codex app-server, Pi RPC and ACP drivers, failover, model discovery |
@@ -247,6 +248,12 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | Path | Owns |
 |---|---|
 | `crates/seq-id/src/store.rs` | the registry's sqlite store: persons, sessions and machines tables, one transaction per write, stored keys parsed back through `KeyId` so corrupt rows fail loud |
+
+## crates/nova-model/src: modules
+
+| Path | Owns |
+|---|---|
+| `crates/nova-model/src/lib.rs` | the window's types, the events that fill it and the acts it sends |
 
 ## crates/seq-idd/src: modules
 

@@ -1,0 +1,6 @@
+[package]
+name = "nova-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the native window shows and what it can ask for: plain types, no window, no network, no dependencies."
