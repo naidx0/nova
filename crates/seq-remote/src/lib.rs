@@ -44,6 +44,15 @@ pub fn host(key: SecretKey) -> Builder {
     Endpoint::builder(presets::Minimal)
         .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
+        .transport_config(
+            iroh::endpoint::QuicTransportConfig::builder()
+                .max_concurrent_bidi_streams(1u32.into())
+                .max_concurrent_uni_streams(0u32.into())
+                .datagram_receive_buffer_size(None)
+                .datagram_send_buffer_size(0)
+                .receive_window((3u32 * 1024 * 1024).into())
+                .build(),
+        )
         .relay_mode(RelayMode::Default)
         .address_lookup(
             address_lookup::PkarrPublisher::n0_dns()
@@ -111,6 +120,44 @@ pub const UNREACHABLE: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_host_only_buffers_its_one_rpc_stream() {
+        let local = |b: Builder| {
+            b.clear_address_lookup()
+                .relay_mode(RelayMode::Disabled)
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .unwrap()
+        };
+        let server = local(host(SecretKey::from_bytes(&[1; 32])))
+            .bind()
+            .await
+            .unwrap();
+        let ep = local(Endpoint::builder(presets::Minimal))
+            .bind()
+            .await
+            .unwrap();
+        let addr = EndpointAddr::new(server.id()).with_ip_addr(server.bound_sockets()[0]);
+        let (c, _incoming) = tokio::join!(ep.connect(addr, ALPN), async {
+            server.accept().await.unwrap().await.unwrap()
+        });
+        let c = c.unwrap();
+        let mut streams = Vec::new();
+        for _ in 0..8 {
+            let Ok(Ok((mut send, recv))) = timeout(Duration::from_millis(200), c.open_bi()).await
+            else {
+                break;
+            };
+            send.write_all(&[0; 16384]).await.unwrap();
+            streams.push((send, recv));
+        }
+        assert_eq!(streams.len(), 1, "simultaneous streams accepting 16 KiB");
+        assert!(timeout(Duration::from_millis(200), c.open_uni())
+            .await
+            .is_err());
+        assert!(c.max_datagram_size().is_none());
+    }
 
     #[test]
     fn a_host_of_another_version_says_which_end_to_update() {
