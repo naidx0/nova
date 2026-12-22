@@ -3521,6 +3521,9 @@ commands, and only to a desktop window.
 and then every 20 seconds. A frame sent while the link is away is dropped, never kept: the window fails its waiting calls
 at `away`, and no call is sent twice. `refused` is final and closes the socket. At most 8 such sockets are open at once.
 
+Removal closes its connection, shells, running project actions and preview. It cannot undo other commands,
+changes or detached work. A computer with a shell can run programs with the local user's permissions.
+
 **What a computer may do.** Before dispatch the host checks the paired role and the exact method name. Unknown
 methods are refused. The three lists in `phone.rs` record the decision for each engine method.
 
@@ -6781,7 +6784,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
   `start` in `package.json`), `framework` (`Vite`, `Next.js`, `Astro` or null) and `url`. `.nova/preview.json` may
   name the `script` (one the project has, a plain word) and the `url` (a loopback http(s) address); anything else
   in it is ignored. `server` is the running dev server (`{script, url}`) or null.
-- `preview.run` starts that script (ending the one before) and returns `{script, url}`; with no script it starts
+- `preview.run` starts that script (ending the one before) and returns `{script, url, generation?}`; with no script it starts
   nothing and returns the configured `url`. `preview.stop` ends it. One dev server runs at a time, with no console
   window. On Windows it runs in its own kill-on-close job and on Unix it leads its own process group, so stopping
   it, starting another or ending the bridge ends everything it started. `preview.server` events say

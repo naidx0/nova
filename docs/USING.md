@@ -288,7 +288,7 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 ### Your phone, or any browser
 
 1. Open **Settings > Phone and computers** and select **Connect a phone**.
-2. Point the phone's camera at the code and open the link. Your threads appear.
+2. Point the phone's camera at the code. Check the six digits on both screens and press **Allow** on the computer.
 
 Read threads as they run, answer an agent's question, reply, stop a turn, start a thread and see your usage. There is no
 account to make and nothing to install. To keep Nova beside your other apps, use the browser's "Add to Home Screen". An
@@ -305,15 +305,16 @@ computer.
 
 1. On the computer to open, go to **Settings > Phone and computers** and select **Let a computer connect**. Copy the link.
 2. On the one in front of you, paste it on the same page and select **Connect to a computer**.
-3. Select **Open** beside its name, or press Ctrl+K (Cmd+K on a Mac) and type "Open" and the name.
+3. Compare the digits on both computers. If they match, select **Digits match** here and **Allow** there.
+4. Select **Open** beside its name, or press Ctrl+K (Cmd+K on a Mac) and type "Open" and the name.
 
 A window titled with that computer's name opens. It is Nova as it runs there, with its threads, files, changes and
 terminals live. Paste the link once: afterwards only the name is needed. There is no account.
 
-Anyone with the link can take full control of Nova on that computer, including its files and terminals. Share it only
+Both computers gain full control of Nova, including files and terminals. Use this only
 between computers of your own. The link works once and expires after 10 minutes. To end access, go to
 **Settings > Phone and computers** on the computer you opened and remove the device. This also cancels any unused link.
-Terminals opened over the link close whenever it disconnects. If Nova cannot save the change, try again before restarting.
+Removal closes the connection, shells, project actions and preview. It cannot undo other work or changes that computer made. Keep Nova open until the removal is saved.
 
 Both computers have to be awake and online, and neither keeps the other's threads or files. When the connection drops, the
 window says so and comes back by itself; a message that got no answer is never sent twice, so check the thread before you

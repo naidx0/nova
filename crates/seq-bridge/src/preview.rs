@@ -338,7 +338,18 @@ fn start(root: &Path, dev: &DevServer, events: Arc<dyn Events>) -> R<Value> {
         script: script.clone(),
         url,
     });
-    Ok(json!({"script":script,"url":dev.url}))
+    Ok(json!({"script":script,"url":dev.url,"generation":generation}))
+}
+
+pub fn stop_generation(generation: u64, events: &dyn Events) {
+    let gone = SERVER
+        .lock()
+        .ok()
+        .and_then(|mut s| s.take_if(|v| v.generation == generation));
+    if gone.is_some() {
+        LINK.clear("The preview was stopped");
+        events.emit("preview.server", json!({"state":"stopped"}));
+    }
 }
 
 fn current(generation: u64) -> bool {

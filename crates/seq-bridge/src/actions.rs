@@ -741,6 +741,11 @@ fn ended(id: u64, events: &dyn Events) {
     }
 }
 
+pub fn running(id: u64) -> bool {
+    RUNS.lock()
+        .is_ok_and(|runs| runs.iter().any(|r| r.id == id && r.state == State::Running))
+}
+
 /// Stop run `id` if it runs, and everything it started.
 pub fn stop(id: u64, events: &dyn Events) -> bool {
     let gone = {

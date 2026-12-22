@@ -200,11 +200,34 @@ pub fn may(method: &str, p: &Value) -> bool {
             })
 }
 
+#[derive(Default)]
+struct Work {
+    cancelled: bool,
+    actions: Vec<u64>,
+    preview: Option<u64>,
+    events: Option<Arc<dyn seq_shell::Events>>,
+}
+
+impl Work {
+    fn cancel(&mut self) {
+        self.cancelled = true;
+        if let Some(events) = self.events.take() {
+            for id in self.actions.drain(..) {
+                crate::actions::stop(id, &*events);
+            }
+            if let Some(generation) = self.preview.take() {
+                crate::preview::stop_generation(generation, &*events);
+            }
+        }
+    }
+}
+
 /// A device's right to act, taken back the moment the person removes it or turns access off. A call that waits for a
 /// thread asks again before it runs.
 #[derive(Clone, Default)]
 pub struct Session {
     ended: Arc<AtomicBool>,
+    work: Arc<Mutex<Work>>,
     pub terminals: Arc<std::sync::OnceLock<crate::terminal::Wake>>,
     role: Role,
 }
@@ -278,7 +301,27 @@ impl Session {
             return Err(ELSEWHERE.into());
         }
         if self.role == Role::Computer {
-            return call(p);
+            let result = call(p)?;
+            let id = match method {
+                "actions.run" => result["id"].as_u64(),
+                "preview.run" => result["generation"].as_u64(),
+                _ => None,
+            };
+            if let Some(id) = id {
+                let mut work = self.work.lock().unwrap_or_else(|p| p.into_inner());
+                work.events = Some(api.events.clone());
+                if method == "actions.run" {
+                    work.actions.retain(|id| crate::actions::running(*id));
+                    work.actions.push(id);
+                } else {
+                    work.preview = Some(id);
+                }
+                if work.cancelled {
+                    work.cancel();
+                    return Err(ELSEWHERE.into());
+                }
+            }
+            return Ok(result);
         }
         if method == "send" && p["thread_id"].is_null() {
             let path = p["project"].as_str().unwrap_or_default();
@@ -412,6 +455,7 @@ struct State {
     asked: u64,
     listening: Option<Listening>,
     live: HashMap<String, Vec<(Connection, Session)>>,
+    work: HashMap<String, Arc<Mutex<Work>>>,
     last_error: Option<String>,
     dirty: bool,
     removed: Vec<Device>,
@@ -463,6 +507,13 @@ impl State {
 
     /// End every connection of one device, or of all.
     fn cut(&mut self, key: Option<&str>) {
+        self.work.retain(|k, work| {
+            if key.is_some_and(|key| key != k) {
+                return true;
+            }
+            work.lock().unwrap_or_else(|p| p.into_inner()).cancel();
+            false
+        });
         self.live.retain(|k, all| {
             if key.is_some_and(|key| key != k) {
                 return true;
@@ -1271,7 +1322,8 @@ impl Phones {
                     })
                 })?;
             }
-            let session = Session::new(role);
+            let mut session = Session::new(role);
+            session.work = s.work.entry(key.to_owned()).or_default().clone();
             (s.live.entry(key.to_owned()).or_default()).push((conn.clone(), session.clone()));
             Ok(Live {
                 phones: Arc::clone(self),
@@ -1951,6 +2003,58 @@ pub mod tests {
             !shared,
             "remote terminal frames entered the shared broadcast queue"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removal_stops_the_devices_actions_but_leaves_local_work_running() {
+        use crate::actions::{Action, Kind};
+        let mut b = bench().await;
+        let ep = local(9, true).await;
+        let hello = Hello {
+            v: VERSION,
+            role: Role::Computer,
+            pair: Some(b.code()),
+            back: Some(seq_remote::wire::Back {
+                key: device_key(&ep),
+                relay: None,
+            }),
+            ..Default::default()
+        };
+        let mut link = seq_remote::dial(&ep, b.host.clone(), &hello).await.unwrap();
+        approve(&b.phones, &mut link).await.unwrap();
+        let window = b.joined.recv().await.unwrap();
+        let (dir, api) = crate::engine::test_api();
+        let start = |name: &str| {
+            crate::actions::start(
+                dir.path(),
+                &Action {
+                    name: name.into(),
+                    command: if cfg!(windows) {
+                        "ping -n 60 127.0.0.1"
+                    } else {
+                        "sleep 60"
+                    }
+                    .into(),
+                    kind: Kind::Other,
+                    icon: None,
+                    source: "test",
+                    run_on_worktree_create: false,
+                },
+                api.events.clone(),
+            )
+        };
+        let local = start("local").unwrap()["id"].as_u64().unwrap();
+        let remote = window
+            .line
+            .session
+            .run(&api, "actions.run", json!({}), |_| start("remote"))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        b.phones.forget(&device_key(&ep)).unwrap();
+        let remote_running = crate::actions::stop(remote, &*api.events);
+        assert!(crate::actions::stop(local, &*api.events));
+        assert!(!remote_running);
     }
 
     fn device_key(ep: &Endpoint) -> String {

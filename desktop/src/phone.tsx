@@ -81,6 +81,7 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
       {(error || status?.error) && <p role="alert">{error || status?.error}</p>}
       {(status?.on || !!devices.length) && <>
         <h3>Can open this computer</h3>
+        <p>Remove closes its connection, shells, running project actions and preview. It cannot undo other work or changes that computer made.</p>
         <section className="group">
           <Row title="Phone and computer access" note={status!.on ? "Paired devices can connect while this computer is awake" : "Off: no device can connect"}>
             <Toggle name="Phone and computer access" checked={status!.on} change={() => turn(!status!.on)} />
