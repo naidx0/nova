@@ -1,6 +1,6 @@
 //! Always-on (543; docs/design/device-to-device.md, "What is wrong" 7). Start at login writes and removes the
 //! app's own value under the current user's Run key (macOS: a LaunchAgent, Linux: XDG autostart; 648) with `--persist` (no admin, no service); Keep awake
-//! holds the power request while a linked computer is connected or a run is active and lets it go otherwise.
+//! holds the power request only on mains during work or with the explicit always-on choice.
 //! The registry and the power call sit behind [`Os`]; tests drive a fake.
 
 use sequence_core::sync::Mutex;
@@ -35,6 +35,9 @@ pub trait Os: Send + Sync {
     fn set_at_login(&self, exe: Option<&Path>) -> R<()>;
     /// Hold the power request or let it go: system-required only, the display may still sleep.
     fn stay_awake(&self, on: bool) -> R<()>;
+    fn mains(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(windows)]
@@ -127,16 +130,38 @@ mod win {
     }
 
     /// ES_SYSTEM_REQUIRED, never ES_DISPLAY_REQUIRED: the display may sleep while the system stays up.
+    pub fn mains() -> bool {
+        use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+        let mut power = SYSTEM_POWER_STATUS::default();
+        unsafe { GetSystemPowerStatus(&mut power).is_ok() && power.ACLineStatus == 1 }
+    }
+    // Windows ties the request to the calling thread. A Tokio task may resume on a different one.
     pub fn stay_awake(on: bool) -> R<()> {
-        let flags = if on {
-            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
-        } else {
-            ES_CONTINUOUS
-        };
-        match unsafe { SetThreadExecutionState(flags) } {
-            s if s.0 == 0 => Err("Windows refused the power request.".into()),
-            _ => Ok(()),
+        use std::sync::mpsc;
+        static ACTIVE: std::sync::Mutex<Option<mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+        let mut held = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
+        if !on {
+            held.take();
+            return Ok(());
         }
+        let (release, wait) = mpsc::channel();
+        let (ready, started) = mpsc::channel();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let state = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+                if ready.send(state.0 != 0).is_ok() && state.0 != 0 {
+                    let _ = wait.recv();
+                    unsafe {
+                        let _ = SetThreadExecutionState(ES_CONTINUOUS);
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        if !started.recv().unwrap_or(false) {
+            return Err("Windows refused the power request.".into());
+        }
+        *held = Some(release);
+        Ok(())
     }
 }
 
@@ -168,6 +193,9 @@ const LOGIN_FILE: &str = "start-at-login";
 pub struct Throwaway(Option<PathBuf>);
 
 impl Os for Throwaway {
+    fn mains(&self) -> bool {
+        Platform.mains()
+    }
     fn at_login(&self) -> R<Option<String>> {
         match self.0.as_deref().map(std::fs::read_to_string) {
             None => Ok(None),
@@ -196,6 +224,42 @@ impl Os for Throwaway {
 struct Platform;
 
 impl Os for Platform {
+    #[cfg(windows)]
+    fn mains(&self) -> bool {
+        win::mains()
+    }
+    #[cfg(target_os = "macos")]
+    fn mains(&self) -> bool {
+        Command::new("/usr/bin/pmset")
+            .args(["-g", "batt"])
+            .output()
+            .is_ok_and(|o| {
+                o.status.success()
+                    && String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .next()
+                        .is_some_and(|line| line.contains("AC Power"))
+            })
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    fn mains(&self) -> bool {
+        let Ok(supplies) = std::fs::read_dir("/sys/class/power_supply") else {
+            return false;
+        };
+        let mut battery = false;
+        for supply in supplies.flatten() {
+            let read =
+                |name: &str| std::fs::read_to_string(supply.path().join(name)).unwrap_or_default();
+            match read("type").trim() {
+                "Battery" => battery = true,
+                "Mains" | "USB" | "USB_C" | "USB_PD" if read("online").trim() == "1" => {
+                    return true
+                }
+                _ => {}
+            }
+        }
+        !battery
+    }
     #[cfg(windows)]
     fn at_login(&self) -> R<Option<String>> {
         win::at_login()
@@ -396,7 +460,7 @@ pub fn caffeinate(pid: u32) -> Vec<String> {
 
 pub fn inhibit(cat: &Path) -> Vec<String> {
     let (who, cat) = (format!("--who={PRODUCT}"), cat.display().to_string());
-    let why = "--why=A linked computer or a run is active";
+    let why = "--why=Nova is keeping the computer awake on mains power";
     ["--what=sleep", &who, why, "--mode=block", &cat]
         .map(String::from)
         .into()
@@ -503,10 +567,9 @@ pub fn chose(store: &Store) -> R<()> {
     }
 }
 
-/// The hold rule: Keep awake is on or this computer is the host (always on without the switch), and a linked computer
-/// is connected or a run is active.
-pub fn needed(on: bool, host: bool, link: bool, run: bool) -> bool {
-    (on || host) && (link || run)
+/// A connection alone never justifies keeping the computer awake.
+pub fn needed(mains: bool, always: bool, run: bool, question: bool) -> bool {
+    mains && (always || run || question)
 }
 
 /// Applies `want` to the power request, calling the OS only on a change. `held` is what the OS has.
@@ -518,22 +581,15 @@ pub fn hold(os: &dyn Os, held: &mut bool, want: bool) -> R<()> {
     Ok(())
 }
 
-/// What the watcher holds for: the Keep awake choice, or this computer being the host (always on without the switch),
-/// with a linked computer connected or a run active. Also whether this computer is the host (`None`: peers not up).
+/// Host status controls login only. The watcher samples power only while a hold is wanted.
 fn want(live: &Live) -> (bool, Option<bool>) {
-    let peers = live.peers.get().and_then(|p| {
-        p.with_quiet(|m| {
-            let link = m.device_list().devices.iter().any(|d| !d.this && d.online);
-            Ok((link, m.is_host()))
-        })
-        .ok()
-    });
-    let (link, host) = peers.unwrap_or((false, false));
+    let host = live
+        .peers
+        .get()
+        .and_then(|p| p.with_quiet(|m| Ok(m.is_host())).ok());
     let run = !live.runs.lock().unwrap().is_empty();
-    (
-        needed(pref(&live.store), host, link, run),
-        peers.map(|(_, host)| host),
-    )
+    let question = !live.hub.pending_ids().is_empty();
+    (needed(true, pref(&live.store), run, question), host)
 }
 
 /// The Keep awake choice (`Api::keep_awake` reads the same store the same way).
@@ -602,7 +658,7 @@ async fn drive(
             }
         }
         let before = held;
-        match tick(os, holder, &mut held, want) {
+        match tick(os, holder, &mut held, want && os.mains()) {
             Ok(()) => warned &= held != before,
             Err(e) => {
                 if !warned {
@@ -618,7 +674,7 @@ async fn drive(
         }
 
         let holder_live = holder.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-        let needs_poll = holder_live || (want && !held);
+        let needs_poll = holder_live || want || held;
         if needs_poll {
             tokio::select! {
                 _ = &mut notified => {}

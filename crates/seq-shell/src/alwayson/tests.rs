@@ -308,23 +308,23 @@ fn keep_awake_without_its_program_is_one_plain_line_and_holds_nothing() {
 }
 
 #[test]
-fn awake_is_held_only_while_a_link_is_connected_or_a_run_is_active() {
-    for (on, host, link, run, want) in [
-        (false, false, true, true, false),
-        (true, false, true, false, true),
-        (true, false, false, true, true),
-        (true, false, false, false, false),
-        // The host holds it with the switch off, on the same rule.
-        (false, true, true, false, true),
-        (false, true, false, true, true),
-        (false, true, false, false, false),
-    ] {
-        assert_eq!(
-            needed(on, host, link, run),
-            want,
-            "on={on} host={host} link={link} run={run}"
-        );
+fn a_power_hold_requires_mains_and_work_or_an_explicit_override() {
+    for mains in [false, true] {
+        for always in [false, true] {
+            for run in [false, true] {
+                for question in [false, true] {
+                    assert_eq!(
+                        needed(mains, always, run, question),
+                        mains && (always || run || question)
+                    );
+                }
+            }
+        }
     }
+}
+
+#[test]
+fn changing_power_or_work_updates_the_hold_once() {
     let os = Fake::default();
     let mut held = false;
     hold(&os, &mut held, needed(true, false, true, false)).unwrap();
@@ -605,9 +605,9 @@ async fn idle_loop_does_not_poll_every_5s_and_reacts_immediately_to_run_and_host
             move || {
                 c2.fetch_add(1, Ordering::SeqCst);
                 let host = hf2.load(Ordering::SeqCst);
-                let link = lo2.load(Ordering::SeqCst);
+                let _link = lo2.load(Ordering::SeqCst);
                 let run = r2.load(Ordering::SeqCst);
-                (needed(true, host, link, run), Some(host))
+                (needed(true, false, run, false), Some(host))
             },
             move |now| {
                 hs2.lock().unwrap().push(now);
@@ -647,12 +647,16 @@ async fn idle_loop_does_not_poll_every_5s_and_reacts_immediately_to_run_and_host
     tokio::task::yield_now().await;
     assert_eq!(*os.awake.lock().unwrap(), vec![true, false]);
 
-    // Peer hosting turns on and a linked computer connects: engages immediately.
+    // Peer hosting and a connected computer never create a power hold.
     host_flag.store(true, Ordering::SeqCst);
     link_online.store(true, Ordering::SeqCst);
     notify.notify_one();
     tokio::task::yield_now().await;
     assert_eq!(*host_seen.lock().unwrap(), vec![false, true]);
+    assert_eq!(*os.awake.lock().unwrap(), vec![true, false]);
+    run_active.store(true, Ordering::SeqCst);
+    notify.notify_one();
+    tokio::task::yield_now().await;
     assert_eq!(*os.awake.lock().unwrap(), vec![true, false, true]);
 
     // Clean shutdown releases the hold and exits the task.
@@ -709,15 +713,18 @@ async fn live_run_and_keep_awake_preference_wake_the_loop_without_polling() {
     tokio::task::yield_now().await;
     assert_eq!(checks.load(Ordering::SeqCst), 1);
 
-    // Enabling keep-awake + starting a live run engages immediately.
+    // The explicit always-on choice works without a run.
     api.keep_awake_set(true).unwrap();
     tokio::task::yield_now().await;
-    assert_eq!(*os.awake.lock().unwrap(), Vec::<bool>::new());
+    assert_eq!(*os.awake.lock().unwrap(), vec![true]);
 
     assert!(live.activate_run("run-awake-1", 1));
     tokio::task::yield_now().await;
     assert_eq!(*os.awake.lock().unwrap(), vec![true]);
 
+    api.keep_awake_set(false).unwrap();
+    tokio::task::yield_now().await;
+    assert_eq!(*os.awake.lock().unwrap(), vec![true]);
     // Clearing the run releases keep-awake immediately.
     live.clear_run_context("run-awake-1");
     tokio::task::yield_now().await;

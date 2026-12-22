@@ -200,6 +200,8 @@ function Computers() {
 export default function PhoneSettings() {
   const { data: status, set, busy, error, failed, ask } = useAsk<PhoneStatus>();
   const [copied, mark] = useState(false);
+  const [always, setAlways] = useState(false);
+  useEffect(() => { void rpc("keep_awake").then(setAlways, failed); }, []);
   useEffect(() => {
     const read = () => rpc("phone.status").then(set, failed);
     void read();
@@ -219,5 +221,10 @@ export default function PhoneSettings() {
       turn={(on) => void ask(rpc("phone.set", { on }))}
       forget={(key) => void ask(rpc("phone.forget", { key }))} />
     <Computers />
+    <section className="group">
+      <Row title="Always while plugged in" note="Normally Nova keeps this computer awake only during work or a waiting question on mains power. Closing the lid still puts it to sleep.">
+        <Toggle name="Always while plugged in" checked={always} change={() => void rpc("keep_awake_set", { on: !always }).then(() => setAlways(!always), failed)} />
+      </Row>
+    </section>
   </>;
 }
