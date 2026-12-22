@@ -4,7 +4,7 @@
 //! asks for one of them by its key, and this module dials it and passes frames both ways, unchanged. It reads none of
 //! them and keeps none: a thread, a file or a terminal of that computer is only ever in the window that shows it.
 //!
-use crate::phone::{take, Device, PairError, Phones, PAGE};
+use crate::phone::{offline, take, Device, Offer, PairError, Phones, PAGE, UNKNOWN};
 use crate::Socket;
 use futures_util::{SinkExt, Stream, StreamExt};
 use seq_remote::iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
@@ -32,6 +32,11 @@ const BACKOFF: [u64; 6] = [0, 1000, 2000, 5000, 10_000, 20_000];
 /// How long a look at whether a computer answers may take, and how long its answer is good for.
 const LOOK: Duration = Duration::from_secs(8);
 const FRESH: Duration = Duration::from_secs(20);
+/// How long an open link has to show a sign of life after this computer woke, as on the phone page.
+const WAKE: Duration = Duration::from_secs(4);
+/// The id of the question that asks for one. No window counts this far.
+const PING: u64 = u64::MAX;
+const BUSY: &str = "Finish the other connection first.";
 
 const GONE: &str = "This computer is not in your list any more. Connect to it again in Settings.";
 
@@ -68,6 +73,8 @@ struct Seen {
     /// Unknown while the first look is under way.
     online: Option<bool>,
     version: String,
+    /// What it said when it last turned this computer away.
+    refused: Option<String>,
 }
 
 #[derive(Default)]
@@ -81,6 +88,7 @@ struct Joining {
     key: String,
     name: String,
     digits: String,
+    binding: String,
     confirm: Option<oneshot::Sender<()>>,
     _cancel: oneshot::Sender<()>,
 }
@@ -91,6 +99,18 @@ pub struct Computers {
     state: Mutex<State>,
     windows: Semaphore,
     wake: watch::Sender<()>,
+    /// One link is made at a time, and a cancelled one is cleared up before the next.
+    adding: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// A link under way: the open connection, and what the person's press and Cancel are heard on.
+struct Attempt {
+    link: Link,
+    to: EndpointAddr,
+    offer: Offer,
+    generation: u64,
+    pressed: oneshot::Receiver<()>,
+    cancelled: oneshot::Receiver<()>,
 }
 
 /// Why a computer could not be reached: it may answer later, or it said no.
@@ -130,6 +150,7 @@ impl Computers {
             state: Mutex::default(),
             windows: Semaphore::new(MAX_WINDOWS),
             wake: watch::channel(()).0,
+            adding: Arc::default(),
         });
         phones.attach(&out);
         out
@@ -149,8 +170,8 @@ impl Computers {
             .ok_or_else(|| "Device access is off.".into())
     }
 
-    /// Answer a `computers.*` command. `own` is this computer's own address, so it is never added to itself.
-    pub async fn call(self: Arc<Self>, method: String, p: Value, own: Option<String>) -> R<Value> {
+    /// Answer a `computers.*` command.
+    pub async fn call(self: Arc<Self>, method: String, p: Value) -> R<Value> {
         let s = |k: &str| p[k].as_str().ok_or_else(|| format!("Missing {k}"));
         match method.as_str() {
             "computers.devices" => {
@@ -164,7 +185,7 @@ impl Computers {
                     self.look();
                 }
             }
-            "computers.add" => self.add(s("link")?, own).await?,
+            "computers.add" => self.add(s("link")?).await?,
             "computers.confirm" => {
                 let key = s("key")?;
                 let digits = s("digits")?;
@@ -210,18 +231,34 @@ impl Computers {
                 .and_then(|v| v.iter().find(|d| d["key"] == *key));
             let name = saved.map(|s| &s["name"]).unwrap_or(&item["name"]);
             let online = saved.map(|v| &v["online"]).unwrap_or(&item["online"]);
+            let refused = saved.and_then(|v| v["refused"].as_str());
             let (state, reason) = if item["unsaved"] == true {
                 (
-                    "Removed this one",
+                    "Removing",
                     Some("Access ended. Keep Nova open while the change is saved.".to_string()),
                 )
-            } else if waiting || online.is_null() {
+            } else if waiting {
                 ("Connecting", None)
-            } else if *online != true && item["online"] != true {
+            } else if local["on"] != true {
                 (
                     "Offline",
-                    Some(PairError::NoAnswer(name.as_str().unwrap_or("That device")).sentence()),
+                    Some("Device access is off on this computer.".into()),
                 )
+            } else if let Some(why) = refused {
+                let state = if why == UNKNOWN {
+                    "Removed this one"
+                } else {
+                    "Offline"
+                };
+                (state, Some(why.into()))
+            } else if online.is_null() {
+                ("Connecting", None)
+            } else if *online != true && item["online"] != true {
+                // A phone is away whenever its page is closed. That is no fault to explain.
+                let why = (item["role"] != "phone").then(|| {
+                    PairError::NoAnswer(name.as_str().unwrap_or("That device")).sentence()
+                });
+                ("Offline", why)
             } else if saved
                 .and_then(|s| s["version"].as_str())
                 .is_some_and(|v| !v.is_empty() && v != env!("CARGO_PKG_VERSION"))
@@ -254,7 +291,8 @@ impl Computers {
             let rows = computers.iter().map(|k| {
                 let seen = s.seen.get(&k.key);
                 json!({"key":k.key,"name":k.name,"added_ms":k.added_ms,
-                    "online":seen.and_then(|s| s.online),"version":seen.map(|s| &s.version)})
+                    "online":seen.and_then(|s| s.online),"version":seen.map(|s| &s.version),
+                    "refused":seen.and_then(|s| s.refused.as_ref())})
             });
             json!({"computers":rows.collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION"),
                  "joining":s.joining.as_ref().map(|j|json!({"name":j.name,"key":j.key,"digits":j.digits,"confirmed":j.confirm.is_none()})),
@@ -268,16 +306,39 @@ impl Computers {
                 at: Instant::now(),
                 online: None,
                 version: String::new(),
+                refused: None,
             });
             seen.at = Instant::now();
             if let Some(v) = version {
                 v.clone_into(&mut seen.version);
+                seen.refused = None;
             }
             seen.online.replace(online) != Some(online)
         });
         if news {
             (self.emit)();
         }
+    }
+
+    /// It answered, and turned this computer away.
+    fn turned_away(&self, key: &str, why: &str) {
+        self.saw(key, false, None);
+        self.with(|s| {
+            if let Some(seen) = s.seen.get_mut(key) {
+                seen.refused = Some(why.to_owned());
+            }
+        });
+        (self.emit)();
+    }
+
+    /// The other computer took back the pairing this one is still deciding on.
+    pub(crate) fn ended(&self, key: &str, binding: &str) {
+        self.with(|s| {
+            if let Some(j) = (s.joining).take_if(|j| j.key == key && j.binding == binding) {
+                s.error = Some(PairError::Ended(&j.name).sentence());
+            }
+        });
+        (self.emit)();
     }
 
     /// Ask each computer not heard of lately whether it answers. A bare connection says so: it opens no window there.
@@ -305,6 +366,7 @@ impl Computers {
                         Seen {
                             at: Instant::now(),
                             online: last.as_ref().and_then(|l| l.online),
+                            refused: last.as_ref().and_then(|l| l.refused.clone()),
                             version: last.map(|l| l.version).unwrap_or_default(),
                         },
                     );
@@ -341,7 +403,13 @@ impl Computers {
             ..Default::default()
         };
         dial(&ep, to, &hello).await.map_err(|why| {
-            if why == UNREACHABLE {
+            if why == UNREACHABLE && offline(&ep) {
+                No::Away(if hello.pair.is_some() {
+                    PairError::Offline.sentence()
+                } else {
+                    "This computer is offline.".into()
+                })
+            } else if why == UNREACHABLE {
                 No::Away(PairError::NoAnswer("That computer").sentence())
             } else if why.starts_with("Too many") {
                 No::Away(why)
@@ -351,119 +419,158 @@ impl Computers {
         })
     }
 
-    async fn add(self: &Arc<Self>, link: &str, own: Option<String>) -> R<()> {
-        if !link
-            .trim()
-            .strip_prefix(PAGE)
-            .is_some_and(|s| s.starts_with('#'))
-        {
-            return Err(PairError::InvalidLink.sentence());
+    async fn add(self: &Arc<Self>, link: &str) -> R<()> {
+        let bad = || PairError::InvalidLink.sentence();
+        if !(link.trim().strip_prefix(PAGE)).is_some_and(|s| s.starts_with('#')) {
+            return Err(bad());
         }
-        let ticket: Ticket = link
-            .parse()
-            .map_err(|_| PairError::InvalidLink.sentence())?;
-        let key = hex(ticket.host.as_bytes());
-        self.phones.set(true).await?;
-        if own.as_ref() == Some(&key) || self.phones.address().as_ref() == Some(&key) {
-            return Err(PairError::OwnLink.sentence());
+        let ticket: Ticket = link.parse().map_err(|_| bad())?;
+        if self.with(|s| s.joining.is_some()) {
+            return Err(BUSY.into());
         }
-        let to = address(ticket.host, ticket.relay.clone());
-        let mut link = self
-            .reach(to.clone(), Some(hex(&ticket.secret)))
-            .await
-            .map_err(No::why)?;
-        let digits = link.digits.clone().ok_or(GONE)?;
-        let (tx, rx) = oneshot::channel();
-        let (cancel, cancelled) = oneshot::channel();
-        let name = named(&link.welcome.host);
-        let generation = self.phones.generation();
-        self.with(|s| -> R<()> {
-            if s.joining.is_some() {
-                return Err("Finish the other connection first.".into());
+        let turn = timeout(Duration::from_secs(5), self.adding.clone().lock_owned());
+        let turn = turn.await.map_err(|_| BUSY)?;
+        let started = match self.phones.reach_out().await {
+            Ok(()) => self.ask(ticket).await,
+            Err(why) => Err(why),
+        };
+        let attempt = match started {
+            Ok(attempt) => attempt,
+            Err(why) => {
+                self.phones.reached().await;
+                return Err(why);
             }
-            s.error = None;
-            s.joining = Some(Joining {
-                key: key.clone(),
-                name: name.clone(),
-                digits: digits.clone(),
-                confirm: Some(tx),
-                _cancel: cancel,
-            });
-            Ok(())
-        })?;
+        };
         (self.emit)();
         let this = self.clone();
         tokio::spawn(async move {
-            // Closing the send half cancels the pending request on the host.
-            let _sending = link.send;
-            let decision = async {
-                // A substituted link can name a host which sends Welcome without anyone pressing Allow.
-                // Never admit its key here until a local person has compared the displays.
-                let welcome = async {
-                    match seq_remote::finish(&mut link.recv, Role::Computer).await {
-                        Err(why) if why == UNREACHABLE => {
-                            let mut tries = 0;
-                            loop {
-                                sleep(Duration::from_millis(BACKOFF[tries])).await;
-                                match this.reach(to.clone(), None).await {
-                                    Ok(again) => break Ok(again.welcome),
-                                    Err(No::Refused(why)) => break Err(why),
-                                    Err(No::Away(_)) => tries = (tries + 1).min(BACKOFF.len() - 1),
-                                }
-                            }
-                        }
-                        answer => answer,
-                    }
-                };
-                let (_, welcome) = tokio::try_join!(
-                    async { rx.await.map_err(|_| "Connection cancelled.".to_owned()) },
-                    welcome
-                )?;
-                if welcome.client.as_deref() != Some(&key) {
-                    return Err(GONE.to_owned());
-                }
-                let current = this.with(|s| {
-                    s.joining
-                        .as_ref()
-                        .is_some_and(|j| j.key == key && j.digits == digits)
-                });
-                if !current {
-                    return Err(GONE.to_owned());
-                }
-                this.phones.reverse(
-                    &key,
-                    &name,
-                    ticket.relay.map(|r| r.to_string()),
-                    generation,
-                    welcome.binding.ok_or(GONE)?,
-                )?;
-                if let Some(roster) = welcome.roster {
-                    this.phones.merge(&key, roster)?;
-                }
-                this.saw(&key, true, Some(&welcome.version));
-                Ok(())
-            };
-            let outcome = tokio::select! {
-                biased;
-                _ = cancelled => Err("Connection cancelled.".into()),
-                result = timeout(Duration::from_secs(610), decision) => result
-                    .unwrap_or_else(|_| Err(PairError::TimedOut(&name).sentence())),
-            };
-            link.conn.close(0u32.into(), b"done");
-            this.with(|s| {
-                if s.joining
-                    .take_if(|j| j.key == key && j.digits == digits)
-                    .is_some()
-                {
-                    s.error = outcome.err();
-                }
-            });
-            (this.emit)();
+            this.decide(attempt).await;
+            this.phones.reached().await;
+            drop(turn);
         });
         Ok(())
     }
 
-    /// One window onto one computer, until the window goes, the computer says no or the person forgets it. The link is
+    /// Dial the link's computer and show its digits here.
+    async fn ask(&self, ticket: Ticket) -> R<Attempt> {
+        let key = hex(ticket.host.as_bytes());
+        if self.phones.address().as_ref() == Some(&key) {
+            return Err(PairError::OwnLink.sentence());
+        }
+        let to = address(ticket.host, ticket.relay.clone());
+        let link = (self.reach(to.clone(), Some(hex(&ticket.secret))).await).map_err(No::why)?;
+        let (Some(digits), Some(binding)) = (link.digits.clone(), link.binding.clone()) else {
+            return Err(GONE.into());
+        };
+        let (confirm, pressed) = oneshot::channel();
+        let (cancel, cancelled) = oneshot::channel();
+        let name = named(&link.welcome.host);
+        self.with(|s| {
+            s.error = None;
+            s.joining = Some(Joining {
+                key: key.clone(),
+                name: name.clone(),
+                digits,
+                binding: binding.clone(),
+                confirm: Some(confirm),
+                _cancel: cancel,
+            });
+        });
+        Ok(Attempt {
+            link,
+            to,
+            offer: Offer {
+                key,
+                name,
+                relay: ticket.relay.map(|r| r.to_string()),
+                binding,
+            },
+            generation: self.phones.generation(),
+            pressed,
+            cancelled,
+        })
+    }
+
+    /// Save the other computer once the person here and the one there both said yes. Anything else leaves nothing on
+    /// either.
+    async fn decide(self: &Arc<Self>, attempt: Attempt) {
+        let Attempt {
+            mut link,
+            to,
+            offer,
+            generation,
+            pressed,
+            cancelled,
+        } = attempt;
+        let mine = |j: &mut Joining| j.binding == offer.binding;
+        let decision = async {
+            let welcome = async {
+                match seq_remote::finish(&mut link.recv, Role::Computer).await {
+                    Err(why) if why == UNREACHABLE => {
+                        let mut tries = 0;
+                        loop {
+                            sleep(Duration::from_millis(BACKOFF[tries])).await;
+                            match self.reach(to.clone(), None).await {
+                                Ok(again) => break Ok(again.welcome),
+                                Err(No::Refused(why)) => break Err(why),
+                                Err(No::Away(_)) => tries = (tries + 1).min(BACKOFF.len() - 1),
+                            }
+                        }
+                    }
+                    answer => answer,
+                }
+            };
+            // A substituted link can name a host which sends Welcome without anyone pressing Allow.
+            // Never admit its key here until a local person has compared the displays.
+            let (_, welcome) = tokio::try_join!(
+                async {
+                    pressed
+                        .await
+                        .map_err(|_| "Connection cancelled.".to_owned())
+                },
+                welcome
+            )?;
+            // One step: a Cancel or a removal there comes before it and stops it, or after it and finds it saved.
+            self.with(|s| {
+                if !s.joining.as_mut().is_some_and(mine) {
+                    return Err(GONE.to_owned());
+                }
+                self.phones.reverse(&offer, generation)?;
+                s.joining = None;
+                Ok(())
+            })?;
+            Ok(welcome)
+        };
+        let outcome = tokio::select! {
+            biased;
+            _ = cancelled => Err("Connection cancelled.".into()),
+            result = timeout(Duration::from_secs(610), decision) => result
+                .unwrap_or_else(|_| Err(PairError::TimedOut(&offer.name).sentence())),
+        };
+        link.conn.close(0u32.into(), b"done");
+        match outcome {
+            Ok(welcome) => {
+                // What it could not take now it takes at the next exchange.
+                if let Some(roster) = welcome.roster {
+                    let _ = self.phones.merge(&offer.key, roster);
+                }
+                self.saw(&offer.key, true, Some(&welcome.version));
+                (self.emit)();
+                self.phones.refresh().await;
+            }
+            Err(why) => {
+                self.with(|s| {
+                    if s.joining.take_if(mine).is_some() {
+                        s.error = Some(why);
+                    }
+                });
+                (self.emit)();
+                self.phones.leave(offer).await;
+            }
+        }
+    }
+
+    /// One window onto one computer, until    /// One window onto one computer, until the window goes, the computer says no or the person forgets it. The link is
     /// dialled again whenever it drops. What was on its way then is lost, never sent again: the window hears `away`
     /// and ends those calls itself.
     pub async fn window(self: Arc<Self>, ws: Socket, key: String) {
@@ -496,7 +603,7 @@ impl Computers {
                     let hello = json!({"at":"online","version":link.welcome.version});
                     let over = if say(&mut out, hello).await {
                         tokio::select! {
-                            over = pass(link, &mut out, &mut asks) => over,
+                            over = pass(link, &mut out, &mut asks, &mut wake) => over,
                             _ = removed.wait_for(|gone| *gone) => Over::Forgotten,
                         }
                     } else {
@@ -509,7 +616,10 @@ impl Computers {
                         Over::Link => "The connection dropped.".to_owned(),
                     }
                 }
-                Err(No::Refused(why)) => return refuse(out, &why).await,
+                Err(No::Refused(why)) => {
+                    self.turned_away(&key, &why);
+                    return refuse(out, &why).await;
+                }
                 Err(No::Away(why)) => why,
             };
             self.saw(&key, false, None);
@@ -561,14 +671,25 @@ async fn closed(asks: &mut (impl Stream<Item = Result<Message, Error>> + Unpin))
 }
 
 /// Pass frames both ways, one at a time each way, so a slow end holds one frame here and the rest waits where it is.
-/// Neither way waits for the other.
+/// Neither way waits for the other. After a wake the link has a moment to show that it still carries anything.
 async fn pass(
     mut link: Link,
     out: &mut Out,
     asks: &mut (impl Stream<Item = Result<Message, Error>> + Unpin),
+    wake: &mut watch::Receiver<()>,
 ) -> Over {
+    let (conn, ping) = (link.conn.clone(), tokio::sync::Notify::new());
+    let heard = || conn.stats().udp_rx.datagrams;
     let up = async {
-        while let Some(Ok(frame)) = asks.next().await {
+        loop {
+            let frame = tokio::select! {
+                frame = asks.next() => frame,
+                () = ping.notified() => {
+                    let ask = json!({"jsonrpc":"2.0","id":PING,"method":"host.hello"});
+                    Some(Ok(Message::Text(ask.to_string().into())))
+                }
+            };
+            let Some(Ok(frame)) = frame else { break };
             let Message::Text(text) = frame else {
                 if frame.is_close() {
                     break;
@@ -588,7 +709,9 @@ async fn pass(
                 break;
             };
             // Only this engine authors link status. A remote frame is never link news.
-            if serde_json::from_str::<Value>(&text).is_ok_and(|v| v.get("link").is_some()) {
+            if serde_json::from_str::<Value>(&text)
+                .is_ok_and(|v| v.get("link").is_some() || v["id"] == PING)
+            {
                 continue;
             }
             if !deliver(out, text).await {
@@ -597,5 +720,16 @@ async fn pass(
         }
         Over::Link
     };
-    tokio::select! { over = up => over, over = down => over }
+    let alive = async {
+        while wake.changed().await.is_ok() {
+            let before = heard();
+            ping.notify_one();
+            sleep(WAKE).await;
+            if heard() == before {
+                break;
+            }
+        }
+        Over::Link
+    };
+    tokio::select! { over = up => over, over = down => over, over = alive => over }
 }

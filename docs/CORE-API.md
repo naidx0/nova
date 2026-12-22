@@ -3437,8 +3437,8 @@ computer comes in the same way with the role `computer` ("Other computers", belo
 |---|---|---|
 | `phone.status` | `{}` | `PhoneStatus` |
 | `phone.set` | `{ on: bool }` | `PhoneStatus`. Off ends every device's connection and stops listening. Paired devices are kept. |
-| `phone.code` | `{ role?: "phone" \| "computer" }` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. `role` selects how the desktop displays the same link. |
-| `phone.code_close` | `{}` | `PhoneStatus`. The open code stops working, as it does when the window that asked for it closes. |
+| `phone.code` | `{}` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. A phone and a computer use the same link. |
+| `phone.code_close` | `{}` | `PhoneStatus`. The open code stops working, as it does when the window that asked for it closes. A request waiting for an answer ends too, and the other device reads that it ended, not that anyone declined. |
 | `phone.answer` | `{ key, yes }` | `PhoneStatus`. Only the local window may decide a pending request. |
 | `phone.forget` | `{ key }` | `PhoneStatus`. The device is cut off and needs a new code. |
 
@@ -3446,7 +3446,7 @@ computer comes in the same way with the role `computer` ("Other computers", belo
 PhoneStatus { on, listening, untold: string[], error: string | null,
   pending: [{ key, name, role, digits, until_ms }],
   devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online, unsaved?, by?, chain? }],
-  code: { link: "<page>#<host key>.<secret>.<relay host>", role, until_ms } | null }
+  code: { link: "<page>#<host key>.<secret>.<relay host>", until_ms } | null }
 ```
 
 A failed removal cuts access immediately. Until the retry saves it, the row stays visible with `unsaved: true`
@@ -3457,7 +3457,7 @@ and only to a desktop window. An engine that ends with its window refuses them.
 
 The link (`nova-remote/1`): QUIC with TLS 1.3 between the two keys, over n0's public relays, which pass ciphertext. The
 first frame is `Hello { v: 2, name, role, pair?, commitment?, back?: { relay? } }`. The answer is
-`Welcome { v, host, version, role, waiting, b?, client?, refused? }`. For a new pairing the client commits to
+`Welcome { v, host, version, role, waiting, b?, removed?, roster?, refused? }`. For a new pairing the client commits to
 32 random bytes with SHA-256. The host replies with waiting and its fresh 32 bytes. Only then does the client
 reveal its bytes. After checking the commitment, both display six zero-padded digits from the first big-endian
 u32 of SHA-256 over `nova-digits-2`, both TLS keys (host first), the reveal and the host bytes, modulo 1000000.
@@ -3467,8 +3467,10 @@ deflated, then the body: at most 1 MiB from a phone, and 16 MiB from a computer 
 Device setup distinguishes invalid and own links, expiry, refusal, timeout, unavailable network, key store, incompatible versions and the 16-device limit. The desktop RPC returns the corresponding plain message. A phone distinguishes offline, an unavailable relay, a silent computer with the last response time, and a failed paste. An isolated test can use loopback without a relay.
 A code works once and for ten minutes, and a wrong secret never spends it. A known device that presents a code must also
 spend it. A reconnect uses the device's key alone. Removing a device cancels any outstanding code. Ticket relay hints
-must name a configured production relay. Both ends reject mismatched roles. The person approves the requested role locally after checking both displays. The pending request expires after ten minutes or on disconnect. No window, calls, events or saved device precede Allow. The role is saved with the device
-(one saved before there were roles is a phone). A hello's `role` grants nothing: one that differs is refused.
+must name a configured production relay. Both ends reject mismatched roles. The person approves the requested role locally after checking both displays. The pending request expires after ten minutes or on disconnect. No window, calls, events or saved device precede Allow. If an allowed device cannot be saved, `error` says so on this
+computer as well. The role is saved with the device
+(one saved before there were roles is a phone). A saved or shared device with a role this version does not know is
+skipped and the others stay. A phone that cancels after Allow closes its link with code 499, and the computer forgets it. A hello's `role` grants nothing: one that differs is refused.
 
 A phone may make only the calls in `phone::CALLS`, each with only the arguments listed there: read threads, their
 changed files, models and usage; send, stop, answer and file threads. Anything else answers "Do this on the computer."
@@ -3491,11 +3493,11 @@ The host keeps its own link key in `seq-vault`. There is no account and no serve
 
 | Command | args | returns |
 |---|---|---|
-| `computers.devices` | `{ check?: bool }` | `{ devices: [{ key, name, kind, state, reason, seen_ms, waiting, digits?, by? }], error }`. One row per device including this computer, phones and pending requests. |
+| `computers.devices` | `{ check?: bool }` | `{ devices: [{ key, name, kind, state, reason, seen_ms, waiting, digits?, by? }], error }`. One row per device including this computer, phones and pending requests. `state` is `This computer`, `Online`, `Connecting`, `Offline`, `Needs update`, `Removing` (gone here, still being saved) or `Removed this one` (that computer has no record of this one). `reason` is null for a phone whose page is closed. |
 | `computers.list` | `{ check?: bool }` | `KnownComputers`. With `check`, each computer is asked first whether it answers. |
-| `computers.add` | `{ link }` | `KnownComputers`. Returns a pending `joining { key, digits, name, confirmed }` immediately. |
+| `computers.add` | `{ link }` | `KnownComputers`. Returns a pending `joining { key, digits, name, confirmed }` immediately. With access off this computer listens for the attempt alone and keeps every other device out. Access turns on when the link is saved, never when it fails. |
 | `computers.confirm` | `{ key, digits }` | `KnownComputers`. The local person matched both displays. |
-| `computers.cancel` | `{}` | `KnownComputers`. Ends the pending dial, even after comparing digits. If the final reply is lost the dialler retries with its identity alone until refusal, cancellation or timeout. |
+| `computers.cancel` | `{}` | `KnownComputers`. Ends the pending dial, even after comparing digits, and takes back a grant the other computer already saved. If that computer does not answer, `untold` names it until it does. Remove on the other computer ends a pending dial the same way. If the final reply is lost the dialler retries with its identity alone until refusal, cancellation or timeout. |
 | `computers.forget` | `{ key }` | `KnownComputers`. Its windows here close. The same key authorizes both directions. Removal ends both and notifies the other computer. |
 | `computers.rename` | `{ key, name }` | `KnownComputers`. The name is this computer's own. |
 
@@ -3505,7 +3507,8 @@ KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | n
 
 Each authenticated computer exchanges a device roster on its control stream (128 KiB after inflation).
 A normal computer reconnect carries no duplicate roster. Nova keeps 256 removal receipts. A full list
-rejects further shared receipts. Local removal always works. If it must displace an old receipt, new devices
+rejects further shared receipts for devices this computer does not have. A removal of one it has always works, whether
+made here or shared. If it must displace an old receipt, new devices
 on this computer need direct pairing so an older shared list cannot restore access. A new device carries
 its introduction path through the sender. Removing a computer removes descendants too. Retired keys cannot
 be introduced by a stale list. Only a fresh direct pairing can readmit one. Both ends replace the old binding, relay and introduction path
@@ -3518,24 +3521,26 @@ The desktop announces each introduction once per profile and lists descendants b
 
 After starting or waking, the host gives all computers together four seconds to exchange removals before
 admitting devices. Later connections and network changes refresh in the background. `untold` lists computers
-that have yet to acknowledge a removal. Nova retries while access is on, including after restarting.
+that have yet to acknowledge a removal or a cancelled link. One that has no record of this computer acknowledges at once. Nova retries while access is on, including after restarting.
 Across windows a remote computer can hold three shells and eight terminal calls at once. Remote opens stop at twelve of the sixteen shells so the local desktop keeps room.
 A computer exchanges a removal receipt on a dedicated `sync` greeting, also on restart and when access resumes.
 It names the public pairing commitment so an old receipt cannot remove a later pairing. No RPC passes on that stream.
 
 Both directions use the same TLS identity. The joining computer starts listening before dialing and supplies
-`back { key, relay }`. Each end checks the advertised key against TLS. A replacement link can name a dishonest
-host, so reverse access requires a local digits check as well as the final Welcome. The result or a refusal in
+`back { relay }`. Its key is the one TLS proved. The commitment in its hello names the pairing on both ends. A replacement link can name a dishonest
+host, so reverse access requires a local digits check as well as the final Welcome. The joining computer then exchanges
+lists with all its computers at once. The result or a refusal in
 `error` is announced by `computers://changed`.
 
-The link is `https://go.trysequence.app/#<host key>.<secret>.<relay host>`, from `phone.code { role: "computer" }`. `online` is null
+The link is `https://go.trysequence.app/#<host key>.<secret>.<relay host>`, from `phone.code`. `online` is null
 until the computer was asked. Event: `computers://changed` (null payload). Only the background host answers these
 commands, and only to a desktop window.
 
 **The window's connection.** An authenticated desktop opens a second WebSocket on the same loopback listener at
 `/computer/<key>`. The host dials that computer and passes RPC frames both ways. A remote frame with a top-level `link` field is discarded. Its own frames are no JSON-RPC:
 `{ "link": { "at": "online" | "away" | "refused", "why"?, "version"? } }`. It dials again by itself after 0, 1, 2, 5, 10
-and then every 20 seconds. A frame sent while the link is away is dropped, never kept: the window fails its waiting calls
+and then every 20 seconds. After this computer wakes or its network changes, an open link that stays silent for four
+seconds counts as dropped. A frame sent while the link is away is dropped, never kept: the window fails its waiting calls
 at `away`, and no call is sent twice. `refused` is final and closes the socket. At most 8 such sockets are open at once.
 
 Removal closes its connection, shells, running project actions and preview. It cannot undo other commands,

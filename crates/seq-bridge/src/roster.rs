@@ -13,11 +13,18 @@ impl Saved {
                 .cloned()
             {
                 self.retired.remove(&old);
-                self.untold.remove(&old);
                 self.direct_only = true;
             }
         }
         self.retired.insert(d.key.clone(), d.binding.clone());
+    }
+
+    /// A pairing both people approved replaces everything kept for that key.
+    pub(super) fn pair(&mut self, d: Device) {
+        self.retired.remove(&d.key);
+        self.untold.remove(&d.key);
+        self.devices.retain(|old| old.key != d.key);
+        self.devices.push(d);
     }
 
     fn shared(&self) -> Value {
@@ -77,18 +84,18 @@ impl Phones {
                 if s.saved.retired.contains_key(&key) {
                     continue;
                 }
-                if s.saved
-                    .devices
-                    .iter()
-                    .any(|d| d.key == key && d.binding != binding && d.via.is_empty())
-                {
-                    continue;
+                match s.saved.devices.iter().find(|d| d.key == key) {
+                    Some(d) if d.binding != binding && d.via.is_empty() => continue,
+                    // One that is here goes whatever else the list holds.
+                    Some(_) => {}
+                    None if s.saved.retired.len() >= MAX_RETIRED => {
+                        accepted = false;
+                        continue;
+                    }
+                    None => {
+                        s.saved.retired.insert(key.clone(), binding);
+                    }
                 }
-                if s.saved.retired.len() >= MAX_RETIRED {
-                    accepted = false;
-                    continue;
-                }
-                s.saved.retired.insert(key.clone(), binding);
                 s.revoke(&key);
                 changed = true;
             }
@@ -192,8 +199,8 @@ impl Phones {
             for d in s.saved.devices.iter().filter(|d| d.role == Role::Computer) {
                 peers.push((d.key.clone(), d.binding.clone(), d.relay.clone(), false));
             }
-            for key in s.saved.untold.keys() {
-                if let Some(binding) = s.saved.retired.get(key) {
+            for (key, told) in &s.saved.untold {
+                if let Some(binding) = &told.leave {
                     peers.push((key.clone(), binding.clone(), None, true));
                 }
             }
@@ -231,13 +238,19 @@ impl Phones {
         let Ok(mut link) = seq_remote::dial(&ep, addr, &hello).await else {
             return;
         };
+        let known = self
+            .with(|s| (s.saved.devices.iter().find(|d| d.key == key)).map(|d| d.binding.clone()));
         let mut confirmed = false;
         if link.welcome.removed.as_ref() == Some(&binding) {
-            if !leave {
-                self.withdraw(&key, &binding);
+            // After a cancelled second link that computer may have nothing left of the first one either.
+            if let Some(saved) = known {
+                self.withdraw(&key, &saved);
             }
             confirmed = true;
-        } else if !leave {
+        } else if leave {
+            // A second link was cancelled before it was allowed. The first one still stands on both.
+            confirmed = known.is_some();
+        } else {
             if let Some(roster) = link.welcome.roster.take() {
                 if self.merge(&key, roster).is_ok() {
                     let bytes = self.roster(Role::Computer).to_string();
@@ -248,13 +261,15 @@ impl Phones {
         }
         if confirmed
             && self.with(|s| {
-                s.generation == generation
-                    && s.saved.untold.contains_key(&key)
-                    && self
-                        .save(s, |saved| {
-                            saved.untold.remove(&key);
-                        })
-                        .is_ok()
+                (s.saved.untold.get(&key)).is_some_and(|told| match &told.leave {
+                    Some(said) => leave && *said == binding,
+                    // A removal since then is news it has not had.
+                    None => !leave && s.generation == generation,
+                }) && self
+                    .save(s, |saved| {
+                        saved.untold.remove(&key);
+                    })
+                    .is_ok()
             })
         {
             (self.emit)();
@@ -262,8 +277,31 @@ impl Phones {
         link.conn.close(0u32.into(), b"synced");
     }
 
-    fn withdraw(self: &Arc<Self>, key: &str, binding: &str) {
+    pub(crate) fn withdraw(self: &Arc<Self>, key: &str, binding: &str) {
         let _ = self.forget_if(key, Some(binding));
+    }
+
+    /// A pairing this computer gave up may be saved on the other one. Take it back there, now or once it answers.
+    pub(crate) async fn leave(self: &Arc<Self>, to: Offer) {
+        let Offer {
+            key,
+            name,
+            relay,
+            binding,
+        } = to;
+        let generation = self.with(|s| {
+            let told = Untold {
+                name,
+                leave: Some(binding.clone()),
+            };
+            let _ = self.save(s, |saved| {
+                saved.untold.insert(key.clone(), told);
+            });
+            s.generation
+        });
+        let told = self.exchange(key, binding, relay, true, generation);
+        let _ = timeout(Duration::from_secs(4), told).await;
+        (self.emit)();
     }
 
     pub(super) fn exchange_reply(self: &Arc<Self>, key: &str, hello: &Hello) -> Welcome {
@@ -271,19 +309,22 @@ impl Phones {
             return Welcome::refuse(ELSEWHERE);
         }
         if let Some(binding) = &hello.leave {
+            if let Some(c) = self.outbound.get().and_then(std::sync::Weak::upgrade) {
+                c.ended(key, binding);
+            }
+            self.with(|s| s.pending.take_if(|p| p.key == key && p.binding == *binding));
             self.withdraw(key, binding);
         }
         self.with(|s| {
-            let removed = s.saved.retired.get(key).cloned();
-            if !s.saved.on
-                || s.dirty
-                || (removed.is_none()
-                    && !s
-                        .saved
-                        .devices
-                        .iter()
-                        .any(|d| d.key == key && d.role == Role::Computer))
-            {
+            let role = (s.saved.devices.iter().find(|d| d.key == key)).map(|d| d.role);
+            let removed = match &hello.leave {
+                // Nothing is saved here for it, so nothing is left to take back, whether or not access is on.
+                Some(binding) if role.is_none() => Some(binding.clone()),
+                _ if s.saved.on => s.saved.retired.get(key).cloned(),
+                _ => None,
+            };
+            let linked = s.saved.on && role == Some(Role::Computer);
+            if s.dirty || (removed.is_none() && !linked) {
                 return Welcome::refuse(ELSEWHERE);
             }
             Welcome {

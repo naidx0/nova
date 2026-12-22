@@ -150,6 +150,13 @@ impl Remote {
             .transpose()
     }
 
+    /// The person cancelled before this link was used: a computer that allowed it forgets this device.
+    pub async fn cancel(&self) {
+        self.conn
+            .close(VarInt::from_u32(crate::CANCELLED), b"cancelled");
+        self.ep.close().await;
+    }
+
     /// End the connection. A read under way ends with it, so this must not need the object to itself.
     pub async fn close(&self) {
         self.conn.close(VarInt::from_u32(0), b"done");

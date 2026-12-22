@@ -348,7 +348,7 @@ async fn window(
                         continue;
                     }
                     Ok((id, method, params)) if method.starts_with("computers.") => {
-                        let (answer, tx) = (computers.clone().call(method, params, phones.address()), tx.clone());
+                        let (answer, tx) = (computers.clone().call(method, params), tx.clone());
                         tokio::spawn(async move {
                             let _ = tx.send(response(id, answer.await)).await;
                         });

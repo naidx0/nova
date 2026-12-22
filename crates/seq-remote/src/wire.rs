@@ -122,8 +122,6 @@ pub struct Welcome {
     #[serde(default)]
     pub waiting: bool,
     pub b: Option<Half>,
-    pub client: Option<String>,
-    pub binding: Option<String>,
     pub removed: Option<String>,
     pub roster: Option<serde_json::Value>,
 }

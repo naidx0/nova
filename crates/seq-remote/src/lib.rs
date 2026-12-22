@@ -68,7 +68,12 @@ pub struct Link {
     pub recv: RecvStream,
     pub welcome: Welcome,
     pub digits: Option<String>,
+    /// The name of this pairing, which the host saves with the device.
+    pub binding: Option<String>,
 }
+
+/// How a device closes a link its person cancelled, so a host that already allowed it forgets it.
+pub const CANCELLED: u32 = 499;
 
 /// Dial the host and say hello. The host's refusal is the error, as a sentence a person can act on.
 pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Link, String> {
@@ -134,6 +139,7 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
     };
     Ok(Link {
         digits,
+        binding: request.commitment.map(|c| ticket::hex(&c)),
         conn,
         send,
         recv,

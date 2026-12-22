@@ -70,10 +70,9 @@ async fn phones(
     )
 }
 
-async fn link_for(phones: &Arc<Phones>, role: &str) -> String {
-    let asked = phones.call("phone.code", &json!({"role":role})).await;
+async fn link_for(phones: &Arc<Phones>) -> String {
+    let asked = phones.call("phone.code", &json!({})).await;
     let status = asked.unwrap();
-    assert_eq!(status["code"]["role"], role);
     status["code"]["link"].as_str().unwrap().to_owned()
 }
 
@@ -135,7 +134,7 @@ impl Side {
 
     /// Let `self` into `other` with a link, and give the key it is known by.
     async fn add(&self, other: &Side) -> String {
-        let link = link_for(&other.phones, "computer").await;
+        let link = link_for(&other.phones).await;
         let ticket: Ticket = link.parse().unwrap();
         let mut desk = self.open("/").await;
         allow(&mut desk, &other.phones, link).await;
@@ -328,7 +327,7 @@ async fn a_new_phone_can_open_both_hosts_and_never_supplies_a_list() {
     let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
     b.add(&a).await;
     let phone = endpoint(3, &book, false).await;
-    let link = link_for(&a.phones, "phone").await;
+    let link = link_for(&a.phones).await;
     let first = raw(&a.phones, &phone, &link, Role::Phone).await.unwrap();
     assert_eq!(
         first.welcome.roster.unwrap()["computers"]
@@ -385,7 +384,7 @@ async fn a_lost_second_welcome_heals_when_the_network_returns() {
 async fn cancelling_after_comparison_closes_the_hosts_card() {
     let book = MemoryLookup::new();
     let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
-    let link = link_for(&a.phones, "computer").await;
+    let link = link_for(&a.phones).await;
     let mut desk = b.open("/").await;
     let request = desk
         .call("computers.add", json!({"link":link}))
@@ -573,7 +572,7 @@ async fn a_computer_does_what_a_window_there_does_but_for_what_is_only_done_ther
 
     // Its terminals are heard here, as in a window there. A phone hears none.
     let phone = endpoint(9, &book, false).await;
-    let code = link_for(&birch.phones, "phone").await;
+    let code = link_for(&birch.phones).await;
     let mut phone = raw(&birch.phones, &phone, &code, Role::Phone)
         .await
         .unwrap();
@@ -665,7 +664,7 @@ async fn a_forgotten_computer_closes_its_windows_here() {
     // Never one that was not added, nor this computer itself.
     let mut win = here.open(&format!("/computer/{key}")).await;
     win.link("refused").await;
-    let own = link_for(&here.phones, "computer").await;
+    let own = link_for(&here.phones).await;
     let why = desk
         .call("computers.add", json!({"link":own}))
         .await
@@ -707,7 +706,7 @@ async fn a_dropped_link_comes_back_and_never_sends_a_call_twice() {
     let here = side(1, "Aster", &book).await;
     let dir = tempfile::tempdir().unwrap();
     let (there, mut joined) = phones(dir.path(), 2, "Birch", &book).await;
-    let link = link_for(&there, "computer").await;
+    let link = link_for(&there).await;
     let mut desk = here.open("/").await;
     let list = allow(&mut desk, &there, link).await;
     joined.recv().await.unwrap();
@@ -750,7 +749,7 @@ async fn a_full_computer_is_tried_again_and_nothing_asked_meanwhile_arrives() {
     let here = side(1, "Aster", &book).await;
     let dir = tempfile::tempdir().unwrap();
     let (there, mut joined) = phones(dir.path(), 2, "Birch", &book).await;
-    let link = link_for(&there, "computer").await;
+    let link = link_for(&there).await;
     let mut desk = here.open("/").await;
     let list = allow(&mut desk, &there, link).await;
     let key = list["computers"][0]["key"].clone();
@@ -758,7 +757,7 @@ async fn a_full_computer_is_tried_again_and_nothing_asked_meanwhile_arrives() {
     let mut others = vec![];
     while others.len() < MAX_LIVE {
         let ep = endpoint(50 + others.len() as u8, &book, false).await;
-        let code = link_for(&there, "computer").await;
+        let code = link_for(&there).await;
         match raw(&there, &ep, &code, Role::Computer).await {
             Ok(link) => others.push((ep, link, joined.recv().await.unwrap())),
             // The connection that added this computer is not gone yet.
@@ -790,11 +789,11 @@ async fn a_stalled_computer_slows_nobody_else() {
         endpoint(8, &book, false).await,
         endpoint(9, &book, false).await,
     );
-    let code = link_for(&birch.phones, "computer").await;
+    let code = link_for(&birch.phones).await;
     let slow = raw(&birch.phones, &slow_ep, &code, Role::Computer)
         .await
         .unwrap();
-    let code = link_for(&birch.phones, "phone").await;
+    let code = link_for(&birch.phones).await;
     let mut phone = raw(&birch.phones, &phone_ep, &code, Role::Phone)
         .await
         .unwrap();
@@ -983,7 +982,7 @@ async fn reconnect_does_not_wait_for_a_sleeping_computer() {
     let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
     b.add(&a).await;
     let phone = endpoint(3, &book, false).await;
-    let link = link_for(&a.phones, "phone").await;
+    let link = link_for(&a.phones).await;
     let first = raw(&a.phones, &phone, &link, Role::Phone).await.unwrap();
     first.conn.close(0u32.into(), b"done");
     b.phones.set(false).await.unwrap();
@@ -1072,4 +1071,540 @@ async fn hundreds_of_receipts_leave_room_for_remove_and_reconnect() {
     assert!(disk()["retired"][&ka].is_string());
     assert_eq!(disk()["retired"].as_object().unwrap().len(), 256);
     assert!(!keys(&a).await.contains(&kb));
+}
+
+async fn until(what: &str, mut ok: impl AsyncFnMut() -> bool) {
+    timeout(SOON, async {
+        while !ok().await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never: {what}"));
+}
+
+/// `here` pastes a link from `there`. Give the window, what it shows and the request on the other screen.
+async fn joining(here: &Side, there: &Side) -> (Win, Value, Value) {
+    let link = link_for(&there.phones).await;
+    let mut win = here.open("/").await;
+    let shown = win
+        .call("computers.add", json!({ "link": link }))
+        .await
+        .unwrap()["joining"]
+        .take();
+    until("a request", async || {
+        there.phones.status()["pending"][0].is_object()
+    })
+    .await;
+    let request = there.phones.status()["pending"][0].take();
+    (win, shown, request)
+}
+
+async fn answer(there: &Side, request: &Value, yes: bool) {
+    there
+        .phones
+        .call("phone.answer", &json!({"key":request["key"],"yes":yes}))
+        .await
+        .unwrap();
+}
+
+fn disk(side: &Side) -> Value {
+    std::fs::read(side.dir.path().join("phone.json"))
+        .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_after_allow_takes_back_the_grant_and_keeps_access_off() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let (mut win, _, request) = joining(&b, &a).await;
+    answer(&a, &request, true).await;
+    until("the grant", async || !keys(&a).await.is_empty()).await;
+    // The answer is there. Without the press here it changes nothing on this computer.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(keys(&b).await.is_empty());
+    assert_eq!(disk(&b)["devices"].as_array().map_or(0, Vec::len), 0);
+    assert_eq!(b.phones.status()["on"], false, "not before it is linked");
+    win.call("computers.cancel", json!({})).await.unwrap();
+    until("both forgot", async || {
+        keys(&a).await.is_empty() && b.phones.status()["listening"] == false
+    })
+    .await;
+    assert!(keys(&b).await.is_empty());
+    assert_eq!(b.phones.status()["on"], false);
+    assert_eq!(b.phones.status()["untold"], json!([]));
+    assert_eq!(a.phones.status()["untold"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_on_the_host_after_allow_leaves_nothing_on_either() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let (mut win, shown, request) = joining(&b, &a).await;
+    answer(&a, &request, true).await;
+    until("the grant", async || !keys(&a).await.is_empty()).await;
+    a.phones
+        .remove(request["key"].as_str().unwrap())
+        .await
+        .unwrap();
+    until("the request ends", async || {
+        let list = win.call("computers.list", json!({})).await.unwrap();
+        list["joining"].is_null()
+    })
+    .await;
+    let late = json!({"key":shown["key"],"digits":shown["digits"]});
+    assert!(win.call("computers.confirm", late).await.is_err());
+    let list = win.call("computers.list", json!({})).await.unwrap();
+    assert!(list["error"].as_str().unwrap().contains("ended"), "{list}");
+    until("off again", async || {
+        b.phones.status()["listening"] == false
+    })
+    .await;
+    assert!(keys(&a).await.is_empty() && keys(&b).await.is_empty());
+    assert_eq!(b.phones.status()["on"], false);
+    assert_eq!(
+        a.phones.status()["untold"],
+        json!([]),
+        "nothing left to tell"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_the_host_missed_reaches_it_later() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    b.phones.set(true).await.unwrap();
+    let (mut win, _, request) = joining(&b, &a).await;
+    answer(&a, &request, true).await;
+    until("the grant", async || !keys(&a).await.is_empty()).await;
+    a.phones.set(false).await.unwrap();
+    win.call("computers.cancel", json!({})).await.unwrap();
+    until("a note to tell it", async || {
+        b.phones.status()["untold"] == json!(["A"])
+    })
+    .await;
+    assert_eq!(keys(&a).await.len(), 1, "control: it missed the cancel");
+    a.phones.set(true).await.unwrap();
+    until("told", async || {
+        b.phones.network_changed();
+        keys(&a).await.is_empty() && b.phones.status()["untold"] == json!([])
+    })
+    .await;
+    assert!(keys(&b).await.is_empty());
+    assert_eq!(b.phones.status()["on"], true, "it was on before");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_second_link_keeps_the_first() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let ka = b.add(&a).await;
+    let (mut win, _, _) = joining(&b, &a).await;
+    win.call("computers.cancel", json!({})).await.unwrap();
+    until("nothing to tell", async || {
+        b.phones.status()["untold"] == json!([]) && a.phones.status()["pending"] == json!([])
+    })
+    .await;
+    assert_eq!(keys(&b).await, [ka]);
+    assert_eq!(keys(&a).await, [b.phones.address().unwrap()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_add_preserves_the_access_switch() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let spent = link_for(&a.phones).await;
+    a.phones.call("phone.code_close", &json!({})).await.unwrap();
+    let own = link_for(&b.phones).await;
+    for on in [false, true] {
+        for link in [&spent, &own] {
+            b.phones.set(on).await.unwrap();
+            let mut win = b.open("/").await;
+            assert!(win
+                .call("computers.add", json!({ "link": link }))
+                .await
+                .is_err());
+            let status = b.phones.status();
+            assert_eq!(
+                (&status["on"], &status["listening"]),
+                (&json!(on), &json!(on))
+            );
+        }
+    }
+    // The person there says no.
+    b.phones.set(false).await.unwrap();
+    let (_win, _, request) = joining(&b, &a).await;
+    answer(&a, &request, false).await;
+    until("off again", async || {
+        b.phones.status()["listening"] == false
+    })
+    .await;
+    assert_eq!(b.phones.status()["on"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_stay_out_while_a_link_is_tried_with_access_off() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let phone = endpoint(3, &book, false).await;
+    let link = link_for(&b.phones).await;
+    let first = raw(&b.phones, &phone, &link, Role::Phone).await.unwrap();
+    first.conn.close(0u32.into(), b"done");
+    b.phones.set(false).await.unwrap();
+    let (_win, shown, _) = joining(&b, &a).await;
+    assert!(shown["digits"].is_string());
+    let hello = Hello {
+        v: VERSION,
+        ..Default::default()
+    };
+    let host = b.phones.endpoint().unwrap().id();
+    let why = seq_remote::dial(&phone, host.into(), &hello).await;
+    assert!(why.err().unwrap().contains("off"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_request_blames_nobody() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let (mut win, _, _) = joining(&b, &a).await;
+    a.phones.call("phone.code_close", &json!({})).await.unwrap();
+    let mut why = Value::Null;
+    until("a reason", async || {
+        why = win.call("computers.list", json!({})).await.unwrap()["error"].take();
+        why.is_string()
+    })
+    .await;
+    assert_eq!(why, "The request on A ended. Make a new link there.");
+}
+
+/// News of another device's removal leaves the link on this screen alone. News of this very device ends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_from_elsewhere_ends_only_that_devices_request() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "A", &book),
+        side(2, "B", &book),
+        side(3, "C", &book)
+    );
+    let ka = b.add(&a).await;
+    c.add(&a).await;
+    let kc = c.phones.address().unwrap();
+    until("the list", async || keys(&b).await.contains(&kc)).await;
+    let binding = |key: &str| {
+        let devices = disk(&b)["devices"].take();
+        let rows = devices.as_array().unwrap();
+        rows.iter().find(|d| d["key"] == *key).unwrap()["binding"].clone()
+    };
+    let gone = json!({"retired":{(kc.clone()):binding(&kc)}});
+    let d = side(4, "D", &book).await;
+    let (_win, _, request) = joining(&d, &b).await;
+    b.phones.merge(&ka, gone).unwrap();
+    assert!(!keys(&b).await.contains(&kc), "control: it went");
+    answer(&b, &request, false).await;
+
+    let (_win, _, request) = joining(&a, &b).await;
+    assert_eq!(request["key"], ka);
+    b.phones.withdraw(&ka, binding(&ka).as_str().unwrap());
+    assert_eq!(b.phones.status()["pending"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_that_cannot_be_saved_says_so_on_both_screens() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let (mut win, _, request) = joining(&b, &a).await;
+    std::fs::create_dir(a.dir.path().join("phone.tmp")).unwrap();
+    answer(&a, &request, true).await;
+    until("a reason there", async || {
+        let why = a.phones.status()["error"].take();
+        why.as_str()
+            .is_some_and(|w| w.starts_with("B was not added"))
+    })
+    .await;
+    until("a reason here", async || {
+        win.call("computers.list", json!({})).await.unwrap()["error"].is_string()
+    })
+    .await;
+    assert!(keys(&a).await.is_empty() && keys(&b).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_shares_its_existing_computers_immediately() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "A", &book),
+        side(2, "B", &book),
+        side(3, "C", &book)
+    );
+    let ka = b.add(&a).await;
+    let kc = b.add(&c).await;
+    until("they know each other", async || {
+        keys(&a).await.contains(&kc) && keys(&c).await.contains(&ka)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_entries_preserve_good_devices_and_removals() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "A", &book),
+        side(2, "B", &book),
+        side(3, "C", &book)
+    );
+    let ka = b.add(&a).await;
+    c.add(&a).await;
+    let kc = c.phones.address().unwrap();
+    until("the list", async || keys(&b).await.len() == 2).await;
+    let mut saved = disk(&b);
+    let unknown = json!({"role":"future","key":"future","name":"future","added_ms":0,"seen_ms":0});
+    (saved["devices"].as_array_mut().unwrap()).push(unknown.clone());
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join("phone.json"), saved.to_string()).unwrap();
+    let (again, _) = phones(other.path(), 2, "B", &book).await;
+    assert_eq!(again.computers().len(), 2);
+    let retired = json!({(kc.clone()):"0".repeat(64)});
+    b.phones
+        .merge(&ka, json!({"devices":[unknown],"retired":retired}))
+        .unwrap();
+    assert!(keys(&b).await == [ka]);
+}
+
+/// What a paired computer may and may not add with its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_list_adds_only_what_it_may() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "A", &book),
+        side(2, "B", &book),
+        side(3, "C", &book)
+    );
+    let ka = b.add(&a).await;
+    let kb = b.phones.address().unwrap();
+    let kc = c.add(&a).await.replace(&ka, &c.phones.address().unwrap());
+    until("the list", async || keys(&b).await.contains(&kc)).await;
+    let devices = disk(&b)["devices"].take();
+    let stale = (devices.as_array().unwrap().iter())
+        .find(|d| d["key"] == kc)
+        .unwrap()
+        .clone();
+    // B sleeps through the removal and comes back with its old list.
+    b.phones.set(false).await.unwrap();
+    a.phones.remove(&kc).await.unwrap();
+    let offer = |device: &Value| {
+        a.phones.merge(&kb, json!({"devices":[device]})).unwrap();
+        a.phones.computers().len()
+    };
+    let new = |seed: u8| {
+        let mut device = stale.clone();
+        let key = SecretKey::from_bytes(&[seed; 32]).public();
+        device["key"] = json!(seq_remote::ticket::hex(key.as_bytes()));
+        device["via"] = json!([]);
+        device
+    };
+    assert_eq!(offer(&stale), 1, "removed");
+    let mut own = new(20);
+    own["key"] = json!(ka);
+    assert_eq!(offer(&own), 1, "itself");
+    for (seed, via) in [
+        (21, vec![ka.clone()]),
+        (22, vec![kc.clone()]),
+        (23, vec![kb.clone(); 16]),
+        (24, vec!["nonsense".into()]),
+    ] {
+        let mut device = new(seed);
+        device["via"] = json!(via);
+        assert_eq!(offer(&device), 1, "a path like {via:?}");
+    }
+    let mut unbound = new(25);
+    unbound["binding"] = json!("");
+    assert_eq!(offer(&unbound), 1, "no pairing to name");
+    assert_eq!(offer(&new(26)), 2, "control");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_receipt_list_still_takes_the_removal_of_a_known_device() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "A", &book),
+        side(2, "B", &book),
+        side(3, "C", &book)
+    );
+    let ka = b.add(&a).await;
+    c.add(&a).await;
+    let kc = c.phones.address().unwrap();
+    until("the list", async || keys(&b).await.contains(&kc)).await;
+    let made_up = (0..500)
+        .map(|i| (format!("{i:064x}"), json!(format!("{i:064x}"))))
+        .collect::<serde_json::Map<_, _>>();
+    b.phones.merge(&ka, json!({"retired":made_up})).unwrap();
+    assert_eq!(disk(&b)["retired"].as_object().unwrap().len(), 256);
+    a.phones.remove(&kc).await.unwrap();
+    until("gone there too", async || !keys(&b).await.contains(&kc)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_with_no_record_confirms_a_removal() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    b.add(&a).await;
+    let kb = b.phones.address().unwrap();
+    b.phones.set(false).await.unwrap();
+    // Set up again from nothing under the same key.
+    let fresh = tempfile::tempdir().unwrap();
+    let (again, _joined) = phones(fresh.path(), 2, "B", &book).await;
+    again.set(true).await.unwrap();
+    a.phones.remove(&kb).await.unwrap();
+    assert_eq!(a.phones.status()["untold"], json!([]));
+}
+
+/// The words of the device list name the right side and the right cause.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_device_list_says_why_one_is_away() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    let phone = endpoint(3, &book, false).await;
+    let link = link_for(&b.phones).await;
+    let first = raw(&b.phones, &phone, &link, Role::Phone).await.unwrap();
+    first.conn.close(0u32.into(), b"done");
+    let ka = b.add(&a).await;
+    let mut win = b.open("/").await;
+    let mut row = async |key: &str| {
+        let list = win.call("computers.devices", json!({})).await.unwrap();
+        let rows = list["devices"].as_array().unwrap().clone();
+        rows.into_iter().find(|d| d["key"] == key).unwrap()
+    };
+    let pocket = seq_remote::ticket::hex(phone.id().as_bytes());
+    let mut seen = Value::Null;
+    until("the phone left", async || {
+        seen = row(&pocket).await;
+        seen["state"] == "Offline"
+    })
+    .await;
+    assert_eq!(seen["reason"], Value::Null, "a closed page is no fault");
+
+    // A forgets this computer without a word: its list was lost.
+    a.phones.set(false).await.unwrap();
+    let fresh = tempfile::tempdir().unwrap();
+    let (again, _joined) = phones(fresh.path(), 1, "A", &book).await;
+    again.set(true).await.unwrap();
+    let mut far = b.open(&format!("/computer/{ka}")).await;
+    far.link("refused").await;
+    assert_eq!(row(&ka).await["state"], "Removed this one");
+    b.phones.set(false).await.unwrap();
+    let off = row(&ka).await;
+    assert_eq!(off["reason"], "Device access is off on this computer.");
+}
+
+/// A wire between two computers that the test can cut: datagrams go through while it is `open`.
+async fn wire(to: Endpoint) -> (EndpointAddr, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let left = Arc::new(AtomicUsize::new(usize::MAX));
+    let near = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = EndpointAddr::from_parts(to.id(), [TransportAddr::Ip(near.local_addr().unwrap())]);
+    let far = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    far.connect(to.bound_sockets()[0]).await.unwrap();
+    let back = left.clone();
+    tokio::spawn(async move {
+        let (mut up, mut down) = (vec![0; 65536], vec![0; 65536]);
+        let mut from = None;
+        loop {
+            tokio::select! {
+                Ok((n, who)) = near.recv_from(&mut up) => {
+                    from = Some(who);
+                    let _ = far.send(&up[..n]).await;
+                }
+                Ok(n) = far.recv(&mut down) => {
+                    if back.load(Ordering::Relaxed) > 0 {
+                        if let Some(who) = from { let _ = near.send_to(&down[..n], who).await; }
+                    }
+                }
+            }
+        }
+    });
+    (addr, left)
+}
+
+/// A computer on a thread of its own, with access on. One word on the channel stops everything it runs, as sleep does,
+/// until the channel goes.
+async fn sleeper(
+    seed: u8,
+    name: &'static str,
+    book: &MemoryLookup,
+) -> (Side, std::sync::mpsc::Sender<()>) {
+    let (sleep, asleep) = std::sync::mpsc::channel();
+    let (made, side_made) = tokio::sync::oneshot::channel();
+    let book = book.clone();
+    std::thread::spawn(move || {
+        let one = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        one.block_on(async {
+            let it = side(seed, name, &book).await;
+            it.phones.set(true).await.unwrap();
+            let _ = made.send(it);
+            while let Err(std::sync::mpsc::TryRecvError::Empty) = asleep.try_recv() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let _ = asleep.recv();
+        });
+    });
+    (side_made.await.unwrap(), sleep)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_whose_link_died_in_its_sleep_dials_again_soon_after_waking() {
+    let book = MemoryLookup::new();
+    let here = side(1, "Aster", &book).await;
+    let (there, sleep) = sleeper(2, "Birch", &book).await;
+    let key = here.add(&there).await;
+    let mut win = here.open(&format!("/computer/{key}")).await;
+    win.link("online").await;
+    // Awake and answering: the link stays.
+    here.phones.network_changed();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(win.call("home", json!({})).await.is_ok());
+    assert!(win.links.is_empty(), "{:?}", win.links);
+    sleep.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    here.phones.network_changed();
+    timeout(Duration::from_secs(7), win.link("away"))
+        .await
+        .expect("within seconds of waking");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handshakes_that_never_finish_keep_no_known_device_out() {
+    let (book, apart) = (MemoryLookup::new(), MemoryLookup::new());
+    let a = side(1, "A", &book).await;
+    let phone = endpoint(3, &book, false).await;
+    let link = link_for(&a.phones).await;
+    let first = raw(&a.phones, &phone, &link, Role::Phone).await.unwrap();
+    first.conn.close(0u32.into(), b"done");
+    let host = a.phones.endpoint().unwrap();
+    // Each stranger's first words arrive and the answer never does.
+    let mut strangers = vec![];
+    for seed in 60..80 {
+        let (addr, left) = wire(host.clone()).await;
+        left.store(0, std::sync::atomic::Ordering::Relaxed);
+        let ep = endpoint(seed, &apart, false).await;
+        strangers.push(tokio::spawn(async move {
+            let _ = ep.connect(addr, seq_remote::ALPN).await;
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let hello = Hello {
+        v: VERSION,
+        ..Default::default()
+    };
+    timeout(
+        Duration::from_secs(2),
+        seq_remote::dial(&phone, host.id().into(), &hello),
+    )
+    .await
+    .expect("let in at once")
+    .unwrap();
+    strangers.iter().for_each(|s| s.abort());
 }
