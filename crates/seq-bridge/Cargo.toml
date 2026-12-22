@@ -15,6 +15,7 @@ serde_json.workspace = true
 jiff.workspace = true
 tokio.workspace = true
 async-channel = "2"
+base64 = "0.22"
 dirs = "7"
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", features=["sink"] }

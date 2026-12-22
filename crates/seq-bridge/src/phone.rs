@@ -2,13 +2,18 @@
 //! set up (crates/seq-remote). A paired phone is one more window of the persistent host (host.rs) that may make only
 //! the calls in [`CALLS`] and hears only the events in [`hears`].
 //!
+//! A device paired with a computer link is the person's own second computer ([`Role::Computer`], its end is
+//! computers.rs). It is a window like the desktop's: every call but [`HERE_ONLY`], and every event. The role is fixed
+//! when this computer makes the code and is kept with the device. Nothing the device says changes it.
+//!
 //! Off until the person turns it on. Then one endpoint listens under a key of its own, kept in the OS credential store.
 //! `phone.json` in the data folder holds the switch and the paired devices' public keys, nothing secret.
 use futures_util::StreamExt;
-use seq_remote::iroh::{endpoint::Connection, Endpoint, SecretKey};
+use seq_remote::iroh::endpoint::{self, Connection};
+use seq_remote::iroh::{Endpoint, SecretKey};
 use seq_remote::pairing::Pairing;
 use seq_remote::ticket::{hex, SECRET};
-use seq_remote::wire::{read, write, Hello, Welcome, HELLO, TO_HOST, VERSION};
+use seq_remote::wire::{read, write, Hello, Role, Welcome, COMPUTER, HELLO, TO_HOST, VERSION};
 use seq_remote::Ticket;
 use seq_shell::{e, Api, R};
 use sequence_core::sync::Mutex;
@@ -31,14 +36,19 @@ use tokio::{
 /// Where the phone page is served: GitHub Pages under a name of its own, so no other site shares the browser storage
 /// that holds a device's key. The code travels in the fragment, which is never sent to it.
 pub const PAGE: &str = "https://go.trysequence.app/";
-const LABEL: &str = "phone-access";
-/// Devices one computer remembers, and phones connected at once. The host keeps window places for the desktop.
+/// What a computer link starts with.
+pub const COMPUTER_LINK: &str = "nova-computer";
+pub const LABEL: &str = "phone-access";
+/// Devices one computer remembers, and phones connected at once. As many computers may be, so neither takes the other's
+/// places. The host keeps window places for the desktop.
 const MAX_DEVICES: usize = 16;
 pub const MAX_LIVE: usize = 4;
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const RELAY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 10_000 });
-/// A phone on a slow relay gets this long to take a frame before its connection is dropped.
-const TAKE: Duration = Duration::from_secs(30);
+/// How long the far end of a slow relay gets to take a frame of `len` bytes before its connection is dropped.
+pub fn take(len: usize) -> Duration {
+    Duration::from_secs(30 + len as u64 / 100_000)
+}
 
 /// The largest reply a phone is sent, and the most bytes that may wait for one slow phone.
 const REPLY: usize = 8 * 1024 * 1024;
@@ -46,6 +56,43 @@ const REPLY: usize = 8 * 1024 * 1024;
 const PAGE_BYTES: usize = 4 * 1024 * 1024;
 const PAGE_ROWS: i64 = 200;
 pub const ELSEWHERE: &str = "Do this on the computer.";
+
+/// What a second computer may not ask for, whole or by its first part. Everything else a desktop window may ask for,
+/// it may too.
+pub const HERE_ONLY: &[&str] = &[
+    // Ends the host for everyone who uses it.
+    "host.",
+    // Who may reach this computer, and which computers it reaches, is decided at it.
+    "phone.",
+    "computers.",
+    // The page in this computer's own preview, which its desktop window reports and an agent looks at.
+    "preview.state",
+    "preview.share",
+    "preview.inspect",
+    "preview.answer",
+    // The app that swaps itself for the downloaded one is this computer's own.
+    "update_download",
+    "update_unpack",
+    // Sign-ins that open a browser on this computer's screen and wait for it to come back here.
+    "accounts_login",
+    "accounts_connect",
+    "accounts_connect_own",
+    "accounts_sign_in_again",
+    "connector_sign_in",
+    "oauth_start",
+    "oauth_finish",
+    "browser_use",
+    // "Does this number match the one on the other screen?", asked of the person in front of this one.
+    "devices_answer",
+    "devices_confirm",
+    "connect.admit",
+    "connect.invite_allow",
+    "account_admit",
+];
+
+fn computer_may(method: &str) -> bool {
+    !(HERE_ONLY.iter()).any(|no| *no == method || (no.ends_with('.') && method.starts_with(no)))
+}
 
 /// What a phone may ask for, each with the arguments it may give: read threads and usage, drive a thread, answer a
 /// question. Never settings, accounts, credentials, connectors, pairing, terminals or this computer's other files. An
@@ -112,21 +159,64 @@ pub fn may(method: &str, p: &Value) -> bool {
             })
 }
 
-/// A phone's right to act, taken back the moment the person removes it or turns phone access off. A call that waits for
-/// a thread asks again before it runs.
+/// A device's right to act, taken back the moment the person removes it or turns access off. A call that waits for a
+/// thread asks again before it runs.
 #[derive(Clone, Default)]
-pub struct Session(Arc<AtomicBool>);
+pub struct Session {
+    ended: Arc<AtomicBool>,
+    role: Role,
+}
 
 impl Session {
+    fn new(role: Role) -> Self {
+        Session {
+            role,
+            ..Session::default()
+        }
+    }
+
     pub fn ended(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.ended.load(Ordering::Acquire)
     }
 
     fn end(&self) {
-        self.0.store(true, Ordering::Release);
+        self.ended.store(true, Ordering::Release);
     }
 
-    /// Run a call the phone may make, and keep from its reply what a phone has no use for.
+    pub fn is_phone(&self) -> bool {
+        self.role == Role::Phone
+    }
+
+    pub fn may(&self, method: &str, p: &Value) -> bool {
+        match self.role {
+            Role::Phone => may(method, p),
+            Role::Computer => computer_may(method),
+        }
+    }
+
+    /// The largest frame it is sent, and the most bytes that may wait for it.
+    fn reply(&self) -> usize {
+        match self.role {
+            Role::Phone => REPLY,
+            Role::Computer => COMPUTER,
+        }
+    }
+
+    /// A reply as it goes to the device. One the link cannot carry becomes that call's own error, not a dropped
+    /// connection.
+    pub fn frame(&self, reply: Value) -> String {
+        let text = reply.to_string();
+        if text.len() <= self.reply() {
+            return text;
+        }
+        let why = match self.role {
+            Role::Phone => "This is too long to send to a phone. Open it on the computer.",
+            Role::Computer => "This is too long to send to another computer. Open it on that one.",
+        };
+        json!({"jsonrpc":"2.0","id":reply["id"],"error":{"code":-32000,"message":why}}).to_string()
+    }
+
+    /// Run a call the device may make, and keep from its reply what a phone has no use for.
     pub fn run(
         &self,
         api: &Api,
@@ -134,6 +224,13 @@ impl Session {
         mut p: Value,
         call: impl FnOnce(Value) -> R<Value>,
     ) -> R<Value> {
+        if self.role == Role::Computer {
+            return if self.ended() {
+                Err(ELSEWHERE.into())
+            } else {
+                call(p)
+            };
+        }
         if method == "send" && p["thread_id"].is_null() {
             let path = p["project"].as_str().unwrap_or_default();
             if !api.projects_list()?.iter().any(|row| row.path == path) {
@@ -207,17 +304,6 @@ fn page(detail: &mut Value, rows: usize) {
     detail["earlier"] = json!(earlier);
 }
 
-/// A reply as it goes to a phone. One the link cannot carry becomes that call's own error, not a dropped connection.
-pub fn frame(reply: Value) -> String {
-    let text = reply.to_string();
-    if text.len() <= REPLY {
-        return text;
-    }
-    json!({"jsonrpc":"2.0","id":reply["id"],"error":{"code":-32000,
-        "message":"This is too long to send to a phone. Open it on the computer."}})
-    .to_string()
-}
-
 /// Whether a phone that has `open` threads on screen hears `topic`. Streamed text goes only to the thread it shows.
 pub fn hears(topic: &str, thread: Option<i64>, open: &[i64]) -> bool {
     match topic {
@@ -241,6 +327,9 @@ pub fn hears(topic: &str, thread: Option<i64>, open: &[i64]) -> bool {
 struct Device {
     key: String,
     name: String,
+    /// A device saved before there were roles is a phone.
+    #[serde(default)]
+    role: Role,
     added_ms: i64,
     seen_ms: i64,
 }
@@ -258,12 +347,19 @@ struct State {
     saved: Saved,
     /// Whether a code is open; `link` is that code as the person sees it.
     codes: Pairing,
-    link: Option<(String, i64)>,
+    link: Option<Shown>,
     /// Counts codes asked for and closed. One that is still being made when a later step came is never opened.
     asked: u64,
     listening: Option<Listening>,
     live: HashMap<String, Vec<(Connection, Session)>>,
     last_error: Option<String>,
+}
+
+/// The open code as the person sees it.
+struct Shown {
+    link: String,
+    until: i64,
+    role: Role,
 }
 
 impl State {
@@ -293,7 +389,7 @@ struct Listening {
     task: tokio::task::JoinHandle<()>,
 }
 
-/// One paired phone, connected. `window` in host.rs reads requests from `rx` and writes frames to `line`.
+/// One paired device, connected. `window` in host.rs reads requests from `rx` and writes frames to `line`.
 pub struct Phone {
     pub rx: mpsc::Receiver<String>,
     pub line: Line,
@@ -318,14 +414,15 @@ pub struct Line {
 impl Line {
     fn new(session: Session) -> (Self, mpsc::Receiver<(String, OwnedSemaphorePermit)>) {
         let (tx, frames) = mpsc::channel(64);
-        let room = Arc::new(Semaphore::new(REPLY));
+        let room = Arc::new(Semaphore::new(session.reply()));
         (Line { tx, room, session }, frames)
     }
 
-    /// Queue a frame, waiting while a slow phone has [`REPLY`] bytes to take. False once the phone is gone, or for a
-    /// frame the link cannot carry.
+    /// Queue a frame, waiting while a slow device has [`Session::reply`] bytes to take. False once the device is gone,
+    /// or for a frame the link cannot carry.
     pub async fn send(&self, text: String) -> bool {
-        let Some(room) = (u32::try_from(text.len()).ok()).filter(|n| *n as usize <= REPLY) else {
+        let most = self.session.reply();
+        let Some(room) = (u32::try_from(text.len()).ok()).filter(|n| *n as usize <= most) else {
             return false;
         };
         let place = tokio::select! {
@@ -339,7 +436,8 @@ impl Line {
     }
 }
 
-type Bind = Box<dyn Fn() -> futures_util::future::BoxFuture<'static, R<Endpoint>> + Send + Sync>;
+pub type Bind =
+    Box<dyn Fn() -> futures_util::future::BoxFuture<'static, R<Endpoint>> + Send + Sync>;
 
 pub struct Phones {
     file: PathBuf,
@@ -356,27 +454,31 @@ fn now_ms() -> i64 {
     seq_shell::routines::now_ms()
 }
 
-/// The app's endpoint: its key from the OS credential store, made on first use.
-pub fn app_bind() -> Bind {
-    Box::new(|| {
-        Box::pin(async {
-            let key = tokio::task::spawn_blocking(|| -> R<[u8; 32]> {
-                if let Some(k) = seq_vault::load(LABEL).map_err(e)? {
+/// An endpoint of the app's: its key from the OS credential store, made on first use.
+pub fn app_bind(label: &'static str, build: fn(SecretKey) -> endpoint::Builder) -> Bind {
+    Box::new(move || {
+        Box::pin(async move {
+            let key = tokio::task::spawn_blocking(move || -> R<[u8; 32]> {
+                if let Some(k) = seq_vault::load(label).map_err(e)? {
                     return Ok(k);
                 }
                 let mut k = [0; 32];
                 getrandom::fill(&mut k).map_err(e)?;
-                seq_vault::store(LABEL, &k).map_err(e)?;
+                seq_vault::store(label, &k).map_err(e)?;
                 Ok(k)
             })
             .await
             .map_err(e)??;
-            seq_remote::host(SecretKey::from_bytes(&key))
-                .bind()
-                .await
-                .map_err(e)
+            build(SecretKey::from_bytes(&key)).bind().await.map_err(e)
         })
     })
+}
+
+/// Replace a saved list whole, so a crash leaves the old one or the new one.
+pub fn keep(file: &std::path::Path, what: &impl Serialize) -> R<()> {
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(what).map_err(e)?).map_err(e)?;
+    std::fs::rename(&tmp, file).map_err(e)
 }
 
 impl Phones {
@@ -391,7 +493,7 @@ impl Phones {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let (joined, rx) = mpsc::channel(MAX_LIVE);
+        let (joined, rx) = mpsc::channel(2 * MAX_LIVE);
         let state = State {
             saved,
             ..State::default()
@@ -426,9 +528,7 @@ impl Phones {
     fn save(&self, s: &mut State, f: impl FnOnce(&mut Saved)) -> R<()> {
         let mut next = s.saved.clone();
         f(&mut next);
-        let tmp = self.file.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_vec(&next).map_err(e)?).map_err(e)?;
-        std::fs::rename(&tmp, &self.file).map_err(e)?;
+        keep(&self.file, &next)?;
         s.saved = next;
         Ok(())
     }
@@ -452,8 +552,12 @@ impl Phones {
                 "phone.status" | "phone.code_close" => {}
                 "phone.set" => this.set(p["on"].as_bool().ok_or("Missing on")?).await?,
                 "phone.code" => {
+                    let role = match &p["role"] {
+                        Value::Null => Role::Phone,
+                        said => serde_json::from_value(said.clone()).map_err(e)?,
+                    };
                     this.set(true).await?;
-                    this.open_code(turn).await?;
+                    this.open_code(turn, role).await?;
                 }
                 "phone.forget" => this.forget(p["key"].as_str().ok_or("Missing key")?)?,
                 _ => return Err("Unknown command".into()),
@@ -481,7 +585,7 @@ impl Phones {
         self.with(|s| {
             let devices: Vec<_> = (s.saved.devices.iter())
                 .map(|d| {
-                    json!({"key":d.key,"name":d.name,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
+                    json!({"key":d.key,"name":d.name,"role":d.role,"added_ms":d.added_ms,"seen_ms":d.seen_ms,
                         "online":s.live.contains_key(&d.key)})
                 })
                 .collect();
@@ -490,9 +594,10 @@ impl Phones {
                 "listening": s.listening.is_some(),
                 "error": s.last_error,
                 "devices": devices,
-                "code": s.link.as_ref().filter(|_| s.codes.is_open(now)).map(|(link, until)| json!({
-                    "link": link,
-                    "until_ms": until,
+                "code": s.link.as_ref().filter(|_| s.codes.is_open(now)).map(|c| json!({
+                    "link": c.link,
+                    "until_ms": c.until,
+                    "role": c.role,
                 })),
             })
         })
@@ -550,7 +655,7 @@ impl Phones {
         }
     }
 
-    async fn open_code(&self, turn: u64) -> R<()> {
+    async fn open_code(&self, turn: u64, role: Role) -> R<()> {
         let ep = self
             .with(|s| s.listening.as_ref().map(|l| l.ep.clone()))
             .ok_or("Phone access is off")?;
@@ -568,9 +673,23 @@ impl Phones {
                 return;
             }
             let until = s.codes.open(secret, now_ms());
-            s.link = Some((format!("{PAGE}#{ticket}"), until));
+            // A computer link is no web address: it is pasted in Nova, and a browser has nothing to open.
+            let page = match role {
+                Role::Phone => PAGE,
+                Role::Computer => COMPUTER_LINK,
+            };
+            s.link = Some(Shown {
+                link: format!("{page}#{ticket}"),
+                until,
+                role,
+            });
         });
         Ok(())
+    }
+
+    /// This computer's own address on the link, while it listens.
+    pub fn address(&self) -> Option<String> {
+        self.with(|s| (s.listening.as_ref()).map(|l| hex(l.ep.id().as_bytes())))
     }
 
     /// Whether a paired phone may come back: access is on and at least one is paired.
@@ -592,37 +711,57 @@ impl Phones {
     /// removed, or access turned off, while it says hello is not among the live ones afterwards.
     fn admit(self: &Arc<Self>, key: &str, hello: &Hello, conn: &Connection) -> R<Live> {
         let now = now_ms();
+        let say = Words::to(hello);
         self.with(|s| {
             if !s.saved.on {
-                return Err("Phone access is off on the computer.".into());
+                return Err(say.off.into());
             }
             if hello.v != VERSION {
-                return Err("Nova on this computer and on your phone are different versions. Update Nova on the computer, then reload this page.".into());
+                return Err(say.version.into());
             }
-            if s.live.values().map(Vec::len).sum::<usize>() >= MAX_LIVE {
-                // A phone that lost its signal leaves connections the computer has not missed yet: its own oldest one
-                // makes room for it, never another phone's.
-                let Some((old, session)) = (s.live.get_mut(key)).and_then(|v| (!v.is_empty()).then(|| v.remove(0))) else {
-                    return Err(FULL.into());
+            // The role this computer keeps for the key, else the one it made the open code for. What the hello claims
+            // is only held against it.
+            let known = s
+                .saved
+                .devices
+                .iter()
+                .find(|d| d.key == key)
+                .map(|d| d.role);
+            let role = match known {
+                Some(role) => role,
+                None if hello.pair.is_none() => return Err(say.unknown.into()),
+                None => s.link.as_ref().map_or(Role::Phone, |c| c.role),
+            };
+            if role != hello.role {
+                return Err(say.code.into());
+            }
+            let live = (s.live.values().flatten()).filter(|(_, session)| session.role == role);
+            if live.count() >= MAX_LIVE {
+                // A device that lost its signal leaves connections the computer has not missed yet: its own oldest one
+                // makes room for it, never another device's.
+                let Some((old, session)) =
+                    (s.live.get_mut(key)).and_then(|v| (!v.is_empty()).then(|| v.remove(0)))
+                else {
+                    return Err(say.full.into());
                 };
                 session.end();
                 old.close(0u32.into(), b"replaced");
             }
-            if s.saved.devices.iter().any(|d| d.key == key) {
+            if known.is_some() {
                 self.save(s, |saved| {
                     for d in saved.devices.iter_mut().filter(|d| d.key == key) {
                         d.seen_ms = now;
                     }
                 })?;
             } else {
-                let said = hello.pair.as_ref().ok_or(
-                    "This device is not paired with the computer any more. Scan a new code.",
-                )?;
+                let said = hello.pair.as_ref().ok_or(say.unknown)?;
                 if s.saved.devices.len() >= MAX_DEVICES {
-                    return Err("The computer has 16 paired devices. Remove one there first.".into());
+                    return Err(
+                        "The computer has 16 paired devices. Remove one there first.".into(),
+                    );
                 }
                 if !s.codes.redeem(said, now) {
-                    return Err("That code was used or ran out. Show a new one on the computer.".into());
+                    return Err(say.code.into());
                 }
                 let name: String = (hello.name.trim().chars())
                     .filter(|c| !c.is_control())
@@ -631,13 +770,18 @@ impl Phones {
                 self.save(s, |saved| {
                     saved.devices.push(Device {
                         key: key.to_owned(),
-                        name: if name.is_empty() { "Phone".into() } else { name },
+                        name: if name.is_empty() {
+                            say.name.into()
+                        } else {
+                            name
+                        },
+                        role,
                         added_ms: now,
                         seen_ms: now,
                     })
                 })?;
             }
-            let session = Session::default();
+            let session = Session::new(role);
             (s.live.entry(key.to_owned()).or_default()).push((conn.clone(), session.clone()));
             Ok(Live {
                 phones: Arc::clone(self),
@@ -683,7 +827,43 @@ impl Drop for Live {
     }
 }
 
-const FULL: &str = "Too many phones are connected to this computer right now.";
+/// What a device that is not let in is told, in the words of what it says it is.
+struct Words {
+    name: &'static str,
+    off: &'static str,
+    version: &'static str,
+    unknown: &'static str,
+    code: &'static str,
+    /// Starts with "Too many": the device keeps trying, as for a computer that is away (go/link.ts, computers.rs).
+    full: &'static str,
+}
+
+impl Words {
+    fn to(hello: &Hello) -> Words {
+        match hello.role {
+            Role::Phone => Words {
+                name: "Phone",
+                off: "Phone access is off on the computer.",
+                version: "Nova on this computer and on your phone are different versions. Update Nova on the computer, then reload this page.",
+                unknown: "This device is not paired with the computer any more. Scan a new code.",
+                code: "That code was used or ran out. Show a new one on the computer.",
+                full: "Too many phones are connected to this computer right now.",
+            },
+            Role::Computer => Words {
+                name: "Computer",
+                off: "That computer lets no device connect right now. Turn it on there in Settings, Phone and computers.",
+                version: if hello.v > VERSION {
+                    "That computer runs an older Nova than this one can talk to. Update Nova there."
+                } else {
+                    "That computer runs a newer Nova than this one can talk to. Update Nova here."
+                },
+                unknown: "That computer does not know this one any more. Make a new link there in Settings, Phone and computers.",
+                code: "That link was used, ran out or is not for a computer. Make a new one there with Let a computer connect.",
+                full: "Too many computers are connected to that one right now.",
+            },
+        }
+    }
+}
 
 async fn accept(phones: Arc<Phones>, ep: Endpoint) {
     let mut greeting = futures_util::stream::FuturesUnordered::new();
@@ -720,13 +900,14 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
     let place = phones.joined.clone().try_reserve_owned();
     let answer = match &place {
         Ok(_) => phones.admit(&key, &hello, &conn),
-        Err(_) => Err(FULL.into()),
+        Err(_) => Err(Words::to(&hello).full.into()),
     };
     let welcome = match &answer {
         Ok(_) => Welcome {
             v: VERSION,
             host: (phones.name)(),
             version: env!("CARGO_PKG_VERSION").into(),
+            role: hello.role,
             refused: None,
         },
         Err(why) => Welcome::refuse(why),
@@ -748,13 +929,18 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         return;
     }
 
-    let (to_host, rx) = mpsc::channel::<String>(16);
+    // What one device may have waiting here: its largest frame, a few times over.
+    let (largest, waiting) = match live.session.role {
+        Role::Phone => (TO_HOST, 16),
+        Role::Computer => (COMPUTER, 2),
+    };
+    let (to_host, rx) = mpsc::channel::<String>(waiting);
     let (line, mut to_phone) = Line::new(live.session.clone());
     (phones.emit)();
     place.send(Phone { rx, line });
     tokio::spawn(async move {
         let reads = async {
-            while let Ok(Some(b)) = read(&mut recv, TO_HOST).await {
+            while let Ok(Some(b)) = read(&mut recv, largest).await {
                 let Ok(text) = String::from_utf8(b) else {
                     break;
                 };
@@ -765,7 +951,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         };
         let writes = async {
             while let Some((text, _place)) = to_phone.recv().await {
-                match timeout(TAKE, write(&mut send, text.as_bytes())).await {
+                match timeout(take(text.len()), write(&mut send, text.as_bytes())).await {
                     Ok(Ok(())) => {}
                     _ => break,
                 }
@@ -848,6 +1034,7 @@ mod tests {
                 v: VERSION,
                 name: "Pocket".into(),
                 pair,
+                ..Hello::default()
             };
             seq_remote::dial(ep, self.host.clone(), &hello).await
         }
@@ -941,6 +1128,148 @@ mod tests {
             .await
             .unwrap();
         assert!(!b.phones.paired(), "with access off no phone comes back");
+    }
+
+    /// What a device may do is what the person here made the code for. Nothing it says changes that, then or later.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_phone_never_becomes_a_computer() {
+        let mut b = bench().await;
+        let says = |role, pair| Hello {
+            v: VERSION,
+            role,
+            name: "Pocket".into(),
+            pair,
+        };
+        let phone = local(2, false).await;
+        let code = |status: Value| {
+            let link = status["code"]["link"].as_str().unwrap().to_owned();
+            hex(&link.parse::<Ticket>().unwrap().secret)
+        };
+        let host = b.host.clone();
+        let dial = |hello: Hello| {
+            let (phone, host) = (&phone, host.clone());
+            async move { seq_remote::dial(phone, host, &hello).await }
+        };
+
+        // A phone's code used by something that says it is a computer, and the other way round: neither is let in, and
+        // the code is still there for the one it was made for.
+        let made = b.phones.call("phone.code", &Value::Null).await.unwrap();
+        assert_eq!(made["code"]["role"], "phone");
+        let for_phone = code(made);
+        let why = dial(says(Role::Computer, Some(for_phone.clone())))
+            .await
+            .err()
+            .unwrap();
+        assert!(why.contains("not for a computer"), "{why}");
+        dial(says(Role::Phone, Some(for_phone))).await.unwrap();
+        let window = b.joined.recv().await.unwrap();
+        assert!(!window.line.session.may("terminal.open", &json!({})));
+        assert!(!window.line.session.may("settings", &json!({})));
+
+        // Known as a phone, it says it is a computer, alone and with a code for one.
+        assert!(dial(says(Role::Computer, None)).await.is_err());
+        let ask = json!({"role":"computer"});
+        let made = b.phones.call("phone.code", &ask).await.unwrap();
+        let link = made["code"]["link"].as_str().unwrap();
+        assert!(
+            link.starts_with("nova-computer#"),
+            "no address a browser opens"
+        );
+        let for_computer = code(made.clone());
+        assert!(dial(says(Role::Computer, Some(for_computer.clone())))
+            .await
+            .is_err());
+        assert_eq!(b.phones.status()["devices"][0]["role"], "phone");
+        assert_eq!(b.phones.status()["devices"].as_array().unwrap().len(), 1);
+
+        // Another device: the computer's code never makes a phone, and does make a computer.
+        let other = local(3, false).await;
+        let hello = says(Role::Phone, Some(for_computer.clone()));
+        assert!(seq_remote::dial(&other, b.host.clone(), &hello)
+            .await
+            .is_err());
+        let hello = says(Role::Computer, Some(for_computer));
+        let link = seq_remote::dial(&other, b.host.clone(), &hello)
+            .await
+            .unwrap();
+        assert_eq!(link.welcome.role, Role::Computer);
+        let window = b.joined.recv().await.unwrap();
+        assert!(window.line.session.may("terminal.open", &json!({})));
+        for wrong in [json!("owner"), json!(1)] {
+            let asked = b.phones.call("phone.code", &json!({ "role": wrong })).await;
+            assert!(asked.is_err());
+        }
+
+        // And after a restart, from the file.
+        let (again, _rx) = phones(b.dir.path(), local(1, true).await);
+        assert_eq!(again.status()["devices"][0]["role"], "phone");
+        assert_eq!(again.status()["devices"][1]["role"], "computer");
+    }
+
+    #[test]
+    fn a_device_saved_before_there_were_roles_is_a_phone() {
+        let old = r#"{"on":true,"devices":[{"key":"k","name":"Pocket","added_ms":1,"seen_ms":1}]}"#;
+        let saved: Saved = serde_json::from_str(old).unwrap();
+        assert_eq!(saved.devices[0].role, Role::Phone);
+        let grand = old.replace(r#""key""#, r#""role":"owner","key""#);
+        assert!(
+            serde_json::from_str::<Saved>(&grand).is_err(),
+            "pairs nobody"
+        );
+    }
+
+    /// A computer that is removed while its calls and keystrokes wait: none of them runs.
+    #[test]
+    fn a_removed_computers_waiting_calls_do_not_run() {
+        let (_dir, api) = crate::engine::test_api();
+        let computer = Session::new(Role::Computer);
+        let run = || computer.run(&api, "settings", Value::Null, |_| Ok(json!(1)));
+        assert_eq!(run().unwrap(), 1);
+        computer.end();
+        assert_eq!(run().unwrap_err(), ELSEWHERE);
+
+        let (prints, _output) = mpsc::channel(8);
+        let terminals = crate::terminal::Terminals::start(api.clone(), prints).unwrap();
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut ask = |device| {
+            let p = json!({"id":"t"});
+            (terminals.submit(1, "terminal.close".into(), p, tx.clone(), device)).unwrap();
+            rx.blocking_recv().unwrap()
+        };
+        assert_eq!(ask(Some(computer))["error"]["message"], ELSEWHERE);
+        assert_eq!(
+            ask(Some(Session::new(Role::Computer)))["result"],
+            Value::Null
+        );
+        assert!(ask(None)["error"].is_null(), "control");
+    }
+
+    /// Each name a computer may not call is a name the bridge answers: a rename there would open it unseen.
+    #[test]
+    fn what_a_computer_may_not_call_exists() {
+        let sources = [
+            include_str!("rpc.rs"),
+            include_str!("engine.rs"),
+            include_str!("preview.rs"),
+        ]
+        .concat();
+        let answered = |name: &str| sources.contains(&format!("\"{name}\""));
+        assert!(!answered("accounts_connect_somehow"), "control");
+        for name in HERE_ONLY.iter().filter(|n| !n.ends_with('.')) {
+            assert!(answered(name), "{name}");
+        }
+        let computer = Session::new(Role::Computer);
+        for open in [
+            "home",
+            "terminal.write",
+            "settings.save",
+            "answer",
+            "preview.run",
+            "files",
+        ] {
+            assert!(computer.may(open, &Value::Null), "{open}");
+        }
+        assert!(!computer.may("host.anything", &Value::Null));
     }
 
     /// The phone says hello again at the moment it is removed: whichever comes first, it is not left connected.
@@ -1085,8 +1414,7 @@ mod tests {
         let link = b.dial(&phone, Some(b.code())).await.unwrap();
         let hello = Hello {
             v: VERSION,
-            name: String::new(),
-            pair: None,
+            ..Hello::default()
         };
         let before = b
             .phones
@@ -1160,8 +1488,8 @@ mod tests {
         let b = bench().await;
         let hello = Hello {
             v: VERSION + 1,
-            name: String::new(),
             pair: Some(b.code()),
+            ..Hello::default()
         };
         let phone = local(2, false).await;
         let why = seq_remote::dial(&phone, b.host.clone(), &hello)
@@ -1298,14 +1626,15 @@ mod tests {
 
     #[test]
     fn a_reply_too_long_for_the_link_is_that_calls_error() {
-        let big = frame(json!({"jsonrpc":"2.0","id":7,"result":"x".repeat(REPLY)}));
+        let phone = Session::default();
+        let big = phone.frame(json!({"jsonrpc":"2.0","id":7,"result":"x".repeat(REPLY)}));
         let big: Value = serde_json::from_str(&big).unwrap();
         assert_eq!(big["id"], 7);
         assert!(big["error"]["message"]
             .as_str()
             .unwrap()
             .contains("too long"));
-        assert_eq!(frame(json!({"id":7})), r#"{"id":7}"#);
+        assert_eq!(phone.frame(json!({"id":7})), r#"{"id":7}"#);
     }
 
     #[test]

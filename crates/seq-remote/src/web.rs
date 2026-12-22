@@ -64,6 +64,7 @@ impl Remote {
             v: VERSION,
             name,
             pair: secret,
+            ..Hello::default()
         };
         match dial(&ep, address(host, relay), &hello).await {
             Ok(link) => Ok(Remote {

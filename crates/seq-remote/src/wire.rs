@@ -10,15 +10,36 @@ pub const VERSION: u32 = 1;
 pub const TO_HOST: usize = 1024 * 1024;
 /// The largest frame a host may send: a page of a long thread.
 pub const TO_CLIENT: usize = 16 * 1024 * 1024;
+/// The largest frame either way between two computers. A pasted picture is sent in parts (seq-bridge's `picture_save`),
+/// so one never holds up what else the link carries.
+pub const COMPUTER: usize = 16 * 1024 * 1024;
 /// A hello is small, and is read before the client is known.
 pub const HELLO: usize = 4 * 1024;
 const DEFLATED: u32 = 1 << 31;
 /// Below this a frame goes as it is.
 const DEFLATE_FROM: usize = 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What a paired device may do. The host fixes it when it makes the code and keeps it with the device.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    #[default]
+    Phone,
+    Computer,
+}
+
+impl Role {
+    fn is_phone(&self) -> bool {
+        *self == Role::Phone
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Hello {
     pub v: u32,
+    /// What the dialing end is. It grants nothing: a host refuses a hello that differs from the role it keeps.
+    #[serde(default, skip_serializing_if = "Role::is_phone")]
+    pub role: Role,
     /// What the device calls itself, shown in the list of paired devices.
     pub name: String,
     /// The code's secret, on the first connection only.
@@ -35,6 +56,9 @@ pub struct Welcome {
     /// The app version on the computer.
     #[serde(default)]
     pub version: String,
+    /// What the host lets this device be. A host too old to know of computers leaves it out.
+    #[serde(default, skip_serializing_if = "Role::is_phone")]
+    pub role: Role,
     /// Why the host will not talk to this client. Everything else is empty then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,

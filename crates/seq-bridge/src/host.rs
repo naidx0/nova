@@ -1,6 +1,8 @@
 //! The host owns the runtime, PTYs and a single event pump. Each socket owns only its window state.
 use crate::{
-    actions, authenticate, boot, boot_app, endpoint, event_frame,
+    actions, authenticate, boot, boot_app,
+    computers::{self, Computers},
+    endpoint, event_frame,
     phone::{self, Phone, Phones},
     preview, request, response, terminal, Admission, Socket, Window,
 };
@@ -23,6 +25,9 @@ use tokio_tungstenite::tungstenite::Message;
 /// allows nothing: the agent stays stopped at its question.
 const AWAY: Duration = Duration::from_secs(12 * 60 * 60);
 
+/// The windows open at once: some of the desktop's own, whatever phones and other computers are connected.
+const WINDOWS: usize = 4 + 2 * phone::MAX_LIVE;
+
 /// One frame for every window. `thread` is set for a thread's streamed events.
 #[derive(Clone)]
 struct Frame {
@@ -33,7 +38,7 @@ struct Frame {
     text: Arc<str>,
 }
 
-/// A window's transport: the desktop's loopback socket, or a paired phone's stream.
+/// A window's transport: the desktop's loopback socket, or a paired device's stream.
 enum Wire {
     Desk(Box<Socket>),
     Phone(Phone),
@@ -124,79 +129,120 @@ pub async fn run(listener: TcpListener) -> R<()> {
     let endpoint =
         endpoint::Endpoint::publish(&app.paths, listener.local_addr().map_err(e)?.port(), &key)
             .map_err(e)?;
-    let admission = Admission::new();
     let events_out = app.api.events.clone();
-    let (phones, mut joined) = Phones::new(
+    let (phones, joined) = Phones::new(
         app.paths.data.join("phone.json"),
         Box::new(seq_shell::peers::devices::default_device_name),
-        phone::app_bind(),
+        phone::app_bind(phone::LABEL, seq_remote::host),
         Box::new(move || events_out.emit("phone://changed", Value::Null)),
+    );
+    let events_out = app.api.events.clone();
+    let computers = Computers::new(
+        app.paths.data.join("computers.json"),
+        Box::new(seq_shell::peers::devices::default_device_name),
+        phone::app_bind(computers::LABEL, seq_remote::client),
+        Box::new(move || events_out.emit("computers://changed", Value::Null)),
     );
     {
         // The credential store may ask the person first; the desktop never waits for it.
         let phones = phones.clone();
         tokio::spawn(async move { phones.resume().await });
     }
-    let (events, _) = broadcast::channel(128);
-    {
-        let mut clients = FuturesUnordered::new();
-        let mut upgrades = FuturesUnordered::new();
-        let mut transient = None;
-        let mut grace = None;
-        loop {
-            tokio::select! {
-                next = listener.accept(), if upgrades.len() < 16 && clients.len() < 8 => {
-                    upgrades.push(authenticate(next.map_err(e)?.0, &bearer));
-                }
-                Some(result) = upgrades.next(), if !upgrades.is_empty() => {
-                    if let Ok(ws) = result {
-                        if clients.len() >= 8 { continue; }
-                        if clients.is_empty() && grace.take().is_none() {
-                            attach(&app, &mut transient);
-                        }
-                        clients.push(window(Wire::Desk(Box::new(ws)), &app, &admission, &terminals, &phones, events.subscribe(), &endpoint.hello));
-                    }
-                }
-                Some(phone) = joined.recv() => {
-                    if clients.is_empty() && grace.take().is_none() {
-                        attach(&app, &mut transient);
-                    }
-                    clients.push(window(Wire::Phone(phone), &app, &admission, &terminals, &phones, events.subscribe(), &endpoint.hello));
-                }
-                Some(end) = clients.next(), if !clients.is_empty() => {
-                    if end == End::Shutdown { break; }
-                    if clients.is_empty() {
-                        if phones.paired() {
-                            grace = Some(Box::pin(tokio::time::sleep(AWAY)));
-                        } else {
-                            detach(&app, &mut transient);
-                        }
-                    }
-                }
-                () = async { match grace.as_mut() { Some(g) => g.await, None => std::future::pending().await } } => {
-                    grace = None;
-                    detach(&app, &mut transient);
-                }
-                Ok((topic, payload)) = app.events.recv() => {
-                    let thread = (topic == "thread://event").then(|| payload["thread_id"].as_i64()).flatten();
-                    let watched = topic == "thread://event" && payload["watched"] == true;
-                    if watched && thread.is_none() { continue }
-                    let text = event_frame(&app.api, &topic, payload).to_string().into();
-                    let _ = events.send(Frame { topic: topic.as_str().into(), thread, watched, text });
-                }
-                Some(frame) = output.recv() => {
-                    // A terminal's output: no phone hears it.
-                    let _ = events.send(Frame { topic: "terminal://data".into(), thread: None, watched: false, text: frame.to_string().into() });
-                }
-            }
-        }
-    }
+    let host = Host {
+        app: &app,
+        terminals: &terminals,
+        phones: &phones,
+        computers: &computers,
+        hello: &endpoint.hello,
+    };
+    host.serve(&listener, &bearer, &mut output, joined).await?;
     drop(listener);
     drop(endpoint);
     drop(output);
     drop(terminals);
     stop(&app).await;
     Ok(())
+}
+
+/// What every window of the host shares.
+pub(crate) struct Host<'a> {
+    pub app: &'a boot::Booted,
+    pub terminals: &'a terminal::Terminals,
+    pub phones: &'a Arc<Phones>,
+    pub computers: &'a Arc<Computers>,
+    pub hello: &'a Value,
+}
+
+impl Host<'_> {
+    /// Serve windows until one of them stops the host.
+    pub(crate) async fn serve(
+        &self,
+        listener: &TcpListener,
+        bearer: &str,
+        output: &mut mpsc::Receiver<Value>,
+        mut joined: mpsc::Receiver<Phone>,
+    ) -> R<()> {
+        let admission = Admission::new();
+        let (events, _) = broadcast::channel(128);
+        {
+            let mut clients = FuturesUnordered::new();
+            let mut upgrades = FuturesUnordered::new();
+            let mut transient = None;
+            let mut grace = None;
+            loop {
+                tokio::select! {
+                    next = listener.accept(), if upgrades.len() < 16 && clients.len() < WINDOWS => {
+                        upgrades.push(authenticate(next.map_err(e)?.0, bearer));
+                    }
+                    Some(result) = upgrades.next(), if !upgrades.is_empty() => {
+                        if let Ok((ws, Some(key))) = result {
+                            // A window onto another computer has a task of its own: however slow that computer is, this loop
+                            // never waits for it. Nobody in it can answer this computer's questions either.
+                            tokio::spawn(self.computers.clone().window(ws, key));
+                        } else if let Ok((ws, None)) = result {
+                            if clients.len() >= WINDOWS { continue; }
+                            if clients.is_empty() && grace.take().is_none() {
+                                attach(self.app, &mut transient);
+                            }
+                            clients.push(window(Wire::Desk(Box::new(ws)), self, &admission, events.subscribe()));
+                        }
+                    }
+                    Some(phone) = joined.recv() => {
+                        if clients.is_empty() && grace.take().is_none() {
+                            attach(self.app, &mut transient);
+                        }
+                        clients.push(window(Wire::Phone(phone), self, &admission, events.subscribe()));
+                    }
+                    Some(end) = clients.next(), if !clients.is_empty() => {
+                        if end == End::Shutdown { break; }
+                        if clients.is_empty() {
+                            if self.phones.paired() {
+                                grace = Some(Box::pin(tokio::time::sleep(AWAY)));
+                            } else {
+                                detach(self.app, &mut transient);
+                            }
+                        }
+                    }
+                    () = async { match grace.as_mut() { Some(g) => g.await, None => std::future::pending().await } } => {
+                        grace = None;
+                        detach(self.app, &mut transient);
+                    }
+                    Ok((topic, payload)) = self.app.events.recv() => {
+                        let thread = (topic == "thread://event").then(|| payload["thread_id"].as_i64()).flatten();
+                        let watched = topic == "thread://event" && payload["watched"] == true;
+                        if watched && thread.is_none() { continue }
+                        let text = event_frame(&self.app.api, &topic, payload).to_string().into();
+                        let _ = events.send(Frame { topic: topic.as_str().into(), thread, watched, text });
+                    }
+                    Some(frame) = output.recv() => {
+                        // A terminal's output: no phone hears it, a second computer does.
+                        let _ = events.send(Frame { topic: "terminal://data".into(), thread: None, watched: false, text: frame.to_string().into() });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 type Transient = Option<(preview::Teardown, seq_shell::github_app::Closes<'static>)>;
@@ -236,22 +282,32 @@ enum End {
 // A stalled writer or a missed broadcast disconnects only that window. A fresh attach reads snapshots.
 async fn window(
     mut wire: Wire,
-    app: &boot::Booted,
+    host: &Host<'_>,
     admission: &Admission,
-    terminals: &terminal::Terminals,
-    phones: &Arc<Phones>,
     mut events: broadcast::Receiver<Frame>,
-    hello: &Value,
 ) -> End {
+    let Host {
+        app,
+        terminals,
+        phones,
+        computers,
+        hello,
+    } = *host;
     let (tx, mut rx) = mpsc::channel::<Value>(128);
     let mut window = Window::default();
     // The threads a phone shows: it hears their streams and no others.
     let mut open: Vec<i64> = Vec::new();
     let line = wire.phone();
-    let is_phone = line.is_some();
+    let is_phone = line.as_ref().is_some_and(|l| l.session.is_phone());
     let mut code = Code(phones, None);
-    // Each phone has calls of its own to spend: a slow one never takes the desktop's or another phone's.
-    let own = is_phone.then(|| Admission::of(6, 2));
+    // Each device has calls of its own to spend: a slow one never takes the desktop's or another device's.
+    let own = (line.is_some()).then(|| {
+        if is_phone {
+            Admission::of(6, 2)
+        } else {
+            Admission::new()
+        }
+    });
     let admission = own.as_ref().unwrap_or(admission);
     loop {
         let mut shutdown = false;
@@ -269,7 +325,9 @@ async fn window(
                     return End::Gone;
                 }
                 let reply = match request(&frame) {
-                    Ok((id, method, params)) if is_phone && !phone::may(&method, &params) => {
+                    Ok((id, method, params))
+                        if (line.as_ref()).is_some_and(|l| !l.session.may(&method, &params)) =>
+                    {
                         response(id, Err(phone::ELSEWHERE.into()))
                     }
                     Ok((id, method, _)) if method == "host.hello" => response(id, Ok(hello.clone())),
@@ -282,6 +340,13 @@ async fn window(
                         if method == "phone.code" {
                             code.1 = Some(phones.turn());
                         }
+                        tokio::spawn(async move {
+                            let _ = tx.send(response(id, answer.await)).await;
+                        });
+                        continue;
+                    }
+                    Ok((id, method, params)) if method.starts_with("computers.") => {
+                        let (answer, tx) = (computers.clone().call(method, params, phones.address()), tx.clone());
                         tokio::spawn(async move {
                             let _ = tx.send(response(id, answer.await)).await;
                         });

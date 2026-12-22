@@ -3424,29 +3424,32 @@ arrived) and `peers://notice`.
 ## Phone access (`crates/seq-bridge/src/phone.rs`, `crates/seq-remote`)
 
 A phone or any browser is one more window of the background host. It opens `desktop/go` (built by
-`scripts/remote-web.mjs`), dials the host's endpoint and speaks the desktop's own JSON-RPC over one stream.
+`scripts/remote-web.mjs`), dials the host's endpoint and speaks the desktop's own JSON-RPC over one stream. Another
+computer comes in the same way with the role `computer` ("Other computers", below).
 
 | Command | args | returns |
 |---|---|---|
 | `phone.status` | `{}` | `PhoneStatus` |
-| `phone.set` | `{ on: bool }` | `PhoneStatus`. Off ends every phone's connection and stops listening. Paired devices are kept. |
-| `phone.code` | `{}` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. |
+| `phone.set` | `{ on: bool }` | `PhoneStatus`. Off ends every device's connection and stops listening. Paired devices are kept. |
+| `phone.code` | `{ role?: "phone" \| "computer" }` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. `role` (default `phone`) is what the device that uses the code becomes. |
 | `phone.code_close` | `{}` | `PhoneStatus`. The open code stops working, as it does when the window that asked for it closes. |
 | `phone.forget` | `{ key }` | `PhoneStatus`. The device is cut off and needs a new code. |
 
 ```text
 PhoneStatus { on, listening, error: string | null,
-  devices: [{ key: "<64 hex>", name, added_ms, seen_ms, online }],
-  code: { link: "<page>#<host key>.<secret>.<relay host>", until_ms } | null }
+  devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online }],
+  code: { link: "<page>#<host key>.<secret>.<relay host>", role, until_ms } | null }
 ```
 
 Event: `phone://changed` (null payload; read `phone.status` again). Only the background host answers these commands,
 and only to a desktop window. An engine that ends with its window refuses them.
 
 The link (`nova-remote/1`): QUIC with TLS 1.3 between the two keys, over n0's public relays, which pass ciphertext. The
-first frame is `Hello { v, name, pair? }`, the answer `Welcome { v, host, version, refused? }`. A frame is a big-endian
-u32 length, its top bit set when the body is deflated, then the body: at most 1 MiB to the host and 16 MiB to the phone.
-A code works once and for ten minutes, and five wrong secrets close it. Afterwards the device's own key lets it in.
+first frame is `Hello { v, name, role, pair? }`, the answer `Welcome { v, host, version, role, refused? }`. Each side checks
+the other's `v` and says which one to update. A frame is a big-endian u32 length, its top bit set when the body is
+deflated, then the body: at most 1 MiB from a phone, and 16 MiB from a computer or from the host.
+A code works once and for ten minutes, and five wrong secrets close it. Afterwards the device's own key lets it in. The role is set by the window that made the code and saved with the device
+(one saved before there were roles is a phone). A hello's `role` grants nothing: one that differs is refused.
 
 A phone may make only the calls in `phone::CALLS`, each with only the arguments listed there: read threads, their
 changed files, models and usage; send, stop, answer and file threads. Anything else answers "Do this on the computer."
@@ -3460,6 +3463,53 @@ threads it named last in `watch_threads` (at most two). `detail` takes `limit` a
 thread in pages: at most 200 messages and 4 MiB, with `earlier: true` when there are more before the first. A reply over
 8 MiB is that call's error. Each phone has six calls of its own at once, and two more for stop and answer. While a phone is connected an agent's question waits for it. After the last one leaves, a question
 waits ten minutes for it to come back, then is denied.
+
+## Other computers (`crates/seq-bridge/src/computers.rs`, `phone.rs`)
+
+A desktop opens another computer's Nova as its own window. Nothing of that computer is stored here but its key, name and
+relay (`computers.json`) and this computer's own link key (`seq-vault`). There is no account and no server of Nova's.
+
+| Command | args | returns |
+|---|---|---|
+| `computers.list` | `{ check?: bool }` | `KnownComputers`. With `check`, each computer is asked first whether it answers. |
+| `computers.add` | `{ link }` | `KnownComputers`. Uses the one-time link once; at most 32 computers. |
+| `computers.forget` | `{ key }` | `KnownComputers`. Its windows here close. The other computer keeps this one listed until it is removed there. |
+| `computers.rename` | `{ key, name }` | `KnownComputers`. The name is this computer's own. |
+
+```text
+KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | null, version: string | null }], version }
+```
+
+The link is `nova-computer#<host key>.<secret>.<relay host>`, from `phone.code { role: "computer" }`. `online` is null
+until the computer was asked. Event: `computers://changed` (null payload). Only the background host answers these
+commands, and only to a desktop window.
+
+**The window's connection.** An authenticated desktop opens a second WebSocket on the same loopback listener at
+`/computer/<key>`. The host dials that computer and passes frames both ways unchanged. Its own frames are no JSON-RPC:
+`{ "link": { "at": "online" | "away" | "refused", "why"?, "version"? } }`. It dials again by itself after 0, 1, 2, 5, 10
+and then every 20 seconds. A frame sent while the link is away is dropped, never kept: the window fails its waiting calls
+at `away`, and no call is sent twice. `refused` is final and closes the socket. At most 8 such sockets are open at once.
+
+**What a computer may do.** Every call a desktop window there may make, but for `phone::HERE_ONLY`, which answers "Do
+this on the computer.":
+
+| Not over the link | Why |
+|---|---|
+| `host.*` | names or ends the host for every window of it |
+| `phone.*`, `computers.*` | who may reach a computer, and whom it reaches, is decided at it |
+| `preview.state`, `preview.share`, `preview.inspect`, `preview.answer` | the page in a preview pane of a window there |
+| `update_download`, `update_unpack` | the app there replaces itself |
+| `accounts_login`, `accounts_connect`, `accounts_connect_own`, `accounts_sign_in_again`, `connector_sign_in`, `oauth_start`, `oauth_finish`, `browser_use` | open a browser on that screen and wait for it |
+| `devices_answer`, `devices_confirm`, `connect.admit`, `connect.invite_allow`, `account_admit` | ask whether a number matches one on another screen |
+
+It hears every event a window there hears, terminals included. Removing it (`phone.forget`) or turning access off ends its
+connections and every call that has not started, a queued terminal write too. A shell it opened stays open there. At most
+4 computers and 4 phones are connected at once, each with its own call limits. A connection that falls 128 events behind is
+dropped and comes back.
+
+`picture_save { name?, at, data, done }` saves a picture pasted in a window onto another computer, in parts: `data` is
+base64, `at` the byte offset, `name` the one the first part returned. A part returns that name; the last one, with
+`done`, returns the picture's path there. At most 25 MB, and only PNG, JPEG, GIF or WebP.
 
 ## Connectors: the person's own MCP servers for every agent
 

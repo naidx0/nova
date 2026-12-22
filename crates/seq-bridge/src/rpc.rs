@@ -948,13 +948,20 @@ pub fn dispatch(
             &p,
             seq_shell::peers::thread_files::attachments_dir().as_deref(),
         )?,
+        "picture_save" => crate::paste::save(
+            seq_shell::peers::thread_files::attachments_dir().as_deref(),
+            &p,
+        )?,
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
         "account_signout" | "account_set_url" => {
             connect.registry_change(|| crate::engine::dispatch(api, method, &p))?
         }
         // The background host answers these itself (host.rs); this engine ends with its window.
-        m if m.starts_with("phone.") => {
-            return Err("Phone access needs the installed app, which keeps Nova running.".into())
+        m if m.starts_with("phone.") || m.starts_with("computers.") => {
+            return Err(
+                "Phones and other computers need the installed app, which keeps Nova running."
+                    .into(),
+            )
         }
         _ => {
             let result = crate::engine::dispatch(api, method, &p)?;

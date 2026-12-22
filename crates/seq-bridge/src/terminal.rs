@@ -305,6 +305,7 @@ type Request = (
     String,
     Value,
     Sender<Value>,
+    Option<crate::phone::Session>,
     tokio::sync::mpsc::OwnedPermit<Value>,
 );
 
@@ -333,8 +334,13 @@ impl Terminals {
                         }
                     };
                     sessions.retain(|_, s| matches!(s.child.try_wait(), Ok(None)));
-                    if let Some((id, method, p, owner, reply)) = request {
-                        let result = dispatch(&mut sessions, &api, &method, &p, &tx, &owner);
+                    if let Some((id, method, p, owner, device, reply)) = request {
+                        // A computer removed while its keystrokes waited here types nothing more.
+                        let result = if device.is_some_and(|d| d.ended()) {
+                            Err(crate::phone::ELSEWHERE.into())
+                        } else {
+                            dispatch(&mut sessions, &api, &method, &p, &tx, &owner)
+                        };
                         reply.send(crate::response(id, result));
                     }
                 }
@@ -345,7 +351,15 @@ impl Terminals {
             worker: Some(worker),
         })
     }
-    pub fn submit(&self, id: u64, method: String, params: Value, tx: Sender<Value>) -> R<()> {
+    /// `device` is the paired one that asks, none for a window of this computer.
+    pub fn submit(
+        &self,
+        id: u64,
+        method: String,
+        params: Value,
+        tx: Sender<Value>,
+        device: Option<crate::phone::Session>,
+    ) -> R<()> {
         let reply = tx
             .clone()
             .try_reserve_owned()
@@ -353,7 +367,7 @@ impl Terminals {
         self.requests
             .as_ref()
             .ok_or("Terminal closed")?
-            .try_send((id, method, params, tx, reply))
+            .try_send((id, method, params, tx, device, reply))
             .map_err(|_| "Terminal busy or closed".into())
     }
 }

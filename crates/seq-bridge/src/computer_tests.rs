@@ -1,0 +1,588 @@
+//! Two and three whole hosts in one process, each with its own store, linked over iroh on this machine alone: no relay
+//! and no lookup but the one the test fills in.
+use crate::{
+    boot::Booted,
+    computers::Computers,
+    host::Host,
+    phone::{Phone, Phones, ELSEWHERE, HERE_ONLY, MAX_LIVE},
+    room_tests::start,
+    terminal::Terminals,
+};
+use futures_util::{SinkExt, StreamExt};
+use seq_remote::iroh::{
+    address_lookup::memory::MemoryLookup, endpoint::presets, Endpoint, EndpointAddr, RelayMode,
+    SecretKey, TransportAddr,
+};
+use seq_remote::wire::{read, write, Hello, Role, COMPUTER, TO_CLIENT, TO_HOST, VERSION};
+use seq_remote::{Link, Ticket};
+use seq_shell::{peers::net::MemNetwork, Api, R};
+use serde_json::{json, Value};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+    time::timeout,
+};
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+use tokio_tungstenite::WebSocketStream;
+
+const SOON: Duration = Duration::from_secs(20);
+const BEARER: &str = "Bearer test";
+
+async fn endpoint(seed: u8, book: &MemoryLookup, serves: bool) -> Endpoint {
+    let b = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[seed; 32]))
+        .relay_mode(RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .address_lookup(book.clone());
+    let b = if serves {
+        b.alpns(vec![seq_remote::ALPN.to_vec()])
+    } else {
+        b
+    };
+    let ep = b.bind().await.unwrap();
+    if serves {
+        book.add_endpoint_info(EndpointAddr::from_parts(
+            ep.id(),
+            ep.bound_sockets().into_iter().map(TransportAddr::Ip),
+        ));
+    }
+    ep
+}
+
+async fn phones(
+    dir: &Path,
+    seed: u8,
+    name: &'static str,
+    book: &MemoryLookup,
+) -> (Arc<Phones>, mpsc::Receiver<Phone>) {
+    let ep = endpoint(seed, book, true).await;
+    Phones::new(
+        dir.join("phone.json"),
+        Box::new(move || name.into()),
+        Box::new(move || {
+            let ep = ep.clone();
+            Box::pin(async move { Ok(ep) })
+        }),
+        Box::new(|| {}),
+    )
+}
+
+async fn computers(dir: &Path, seed: u8, book: &MemoryLookup) -> Arc<Computers> {
+    let ep = endpoint(seed, book, false).await;
+    Computers::new(
+        dir.join("computers.json"),
+        Box::new(|| "Aster".into()),
+        Box::new(move || {
+            let ep = ep.clone();
+            Box::pin(async move { Ok(ep) })
+        }),
+        Box::new(|| {}),
+    )
+}
+
+async fn link_for(phones: &Arc<Phones>, role: &str) -> String {
+    let asked = phones.call("phone.code", &json!({"role":role})).await;
+    let status = asked.unwrap();
+    assert_eq!(status["code"]["role"], role);
+    status["code"]["link"].as_str().unwrap().to_owned()
+}
+
+/// One computer: everything `host::run` starts, in a folder and on endpoints of its own.
+struct Side {
+    port: u16,
+    api: Arc<Api>,
+    phones: Arc<Phones>,
+    /// What its terminals print.
+    prints: mpsc::Sender<Value>,
+    dir: tempfile::TempDir,
+}
+
+async fn side(seed: u8, name: &'static str, book: &MemoryLookup) -> Side {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    let app: Booted =
+        tokio::task::spawn_blocking(move || start(&at, &MemNetwork::new(), Arc::default(), name))
+            .await
+            .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (phones, joined) = phones(dir.path(), seed, name, book).await;
+    let computers = computers(dir.path(), seed + 100, book).await;
+    let (prints, mut output) = mpsc::channel(128);
+    let out = Side {
+        port,
+        api: app.api.clone(),
+        phones: phones.clone(),
+        prints: prints.clone(),
+        dir,
+    };
+    tokio::spawn(async move {
+        let terminals = Terminals::start(app.api.clone(), prints).unwrap();
+        let hello = json!({ "name": name });
+        let host = Host {
+            app: &app,
+            terminals: &terminals,
+            phones: &phones,
+            computers: &computers,
+            hello: &hello,
+        };
+        host.serve(&listener, BEARER, &mut output, joined).await
+    });
+    out
+}
+
+impl Side {
+    async fn open(&self, path: &str) -> Win {
+        Win::open(self.port, path, BEARER).await.unwrap()
+    }
+
+    /// Let `self` into `other` with a link, and give the key it is known by.
+    async fn add(&self, other: &Side) -> String {
+        let link = link_for(&other.phones, "computer").await;
+        let ticket: Ticket = link.parse().unwrap();
+        let mut desk = self.open("/").await;
+        desk.call("computers.add", json!({ "link": link }))
+            .await
+            .unwrap();
+        seq_remote::ticket::hex(ticket.host.as_bytes())
+    }
+
+    fn thread(&self, title: &str) -> i64 {
+        (self.api.store.lock().unwrap())
+            .create_thread(title, "codex", None)
+            .unwrap()
+    }
+}
+
+/// A desktop window's socket.
+struct Win {
+    ws: WebSocketStream<TcpStream>,
+    ids: u64,
+    events: Vec<Value>,
+    links: Vec<Value>,
+}
+
+impl Win {
+    async fn open(port: u16, path: &str, bearer: &str) -> Result<Win, String> {
+        let mut req = format!("ws://127.0.0.1:{port}{path}")
+            .into_client_request()
+            .unwrap();
+        (req.headers_mut()).insert("authorization", bearer.parse().unwrap());
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (ws, _) =
+            (tokio_tungstenite::client_async(req, tcp).await).map_err(|e| e.to_string())?;
+        Ok(Win {
+            ws,
+            ids: 0,
+            events: vec![],
+            links: vec![],
+        })
+    }
+
+    /// The next reply, with events and link news put aside. `None` once the host closed the window.
+    async fn next(&mut self) -> Option<Value> {
+        let frame = timeout(SOON, self.ws.next())
+            .await
+            .expect("a frame in time")?
+            .ok()?;
+        let Message::Text(text) = frame else {
+            return None;
+        };
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        if v["method"] == "event" {
+            self.events.push(v["params"].take());
+        } else if v["link"].is_object() {
+            self.links.push(v["link"].take());
+        } else {
+            return Some(v);
+        }
+        Some(Value::Null)
+    }
+
+    /// News of the link that says `at`.
+    async fn link(&mut self, at: &str) -> Value {
+        loop {
+            if let Some(i) = self.links.iter().position(|l| l["at"] == at) {
+                return self.links.drain(..=i).next_back().unwrap();
+            }
+            assert!(self.next().await.is_some(), "closed before {at}");
+        }
+    }
+
+    async fn event(&mut self, topic: &str) -> Value {
+        loop {
+            if let Some(i) = self.events.iter().position(|e| e["topic"] == topic) {
+                return self.events.remove(i);
+            }
+            assert!(self.next().await.is_some(), "closed before {topic}");
+        }
+    }
+
+    async fn ask(&mut self, method: &str, params: Value) -> u64 {
+        self.ids += 1;
+        let ask = json!({"jsonrpc":"2.0","id":self.ids,"method":method,"params":params});
+        self.ws
+            .send(Message::Text(ask.to_string().into()))
+            .await
+            .unwrap();
+        self.ids
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> R<Value> {
+        let id = self.ask(method, params).await;
+        loop {
+            let mut v = self.next().await.ok_or("closed")?;
+            if v["id"] == id {
+                return match v["error"]["message"].as_str() {
+                    Some(why) => Err(why.into()),
+                    None => Ok(v["result"].take()),
+                };
+            }
+        }
+    }
+
+    async fn title(&mut self, thread: i64) -> String {
+        let row = self
+            .call("thread", json!({"thread":thread.to_string()}))
+            .await;
+        row.unwrap()["row"]["title"].as_str().unwrap().to_owned()
+    }
+}
+
+async fn raw(ep: &Endpoint, link: &str, role: Role) -> Result<Link, String> {
+    let ticket: Ticket = link.parse().unwrap();
+    let hello = Hello {
+        v: VERSION,
+        role,
+        name: "Raw".into(),
+        pair: Some(seq_remote::ticket::hex(&ticket.secret)),
+    };
+    seq_remote::dial(ep, ticket.host.into(), &hello).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_computers_with_the_same_thread_ids_never_mix() {
+    let book = MemoryLookup::new();
+    let (here, birch, cedar) = tokio::join!(
+        side(1, "Aster", &book),
+        side(2, "Birch", &book),
+        side(3, "Cedar", &book)
+    );
+    let id = here.thread("On Aster");
+    assert_eq!(birch.thread("On Birch"), id);
+    assert_eq!(cedar.thread("On Cedar"), id);
+    let (b, c) = (here.add(&birch).await, here.add(&cedar).await);
+
+    let mut desk = here.open("/").await;
+    let list = desk.call("computers.list", json!({})).await.unwrap();
+    let names: Vec<_> = (list["computers"].as_array().unwrap().iter())
+        .map(|c| (c["name"].as_str().unwrap(), c["online"].as_bool()))
+        .collect();
+    assert_eq!(names, [("Birch", Some(true)), ("Cedar", Some(true))]);
+
+    let mut on_b = here.open(&format!("/computer/{b}")).await;
+    let mut on_c = here.open(&format!("/computer/{c}")).await;
+    on_b.link("online").await;
+    on_c.link("online").await;
+    assert_eq!(on_b.title(id).await, "On Birch");
+    assert_eq!(on_c.title(id).await, "On Cedar");
+    assert_eq!(desk.title(id).await, "On Aster");
+
+    // A change and what is heard of it stay with the computer it was made on.
+    let rename = json!({"thread":id.to_string(),"action":{"Rename":"Birch only"}});
+    on_b.call("action", rename).await.unwrap();
+    birch
+        .api
+        .events
+        .emit("probe://birch", json!({"thread_id":id}));
+    on_b.event("probe://birch").await;
+    assert_eq!(on_b.title(id).await, "Birch only");
+    assert_eq!(on_c.title(id).await, "On Cedar");
+    assert_eq!(desk.title(id).await, "On Aster");
+    for win in [&on_c, &desk] {
+        assert!(!win.events.iter().any(|e| e["topic"] == "probe://birch"));
+    }
+
+    // Nothing of the other computer is kept on this one but its address and name.
+    let mut files = vec![here.dir.path().to_owned()];
+    let mut read_some = 0;
+    while let Some(at) = files.pop() {
+        if at.is_dir() {
+            files.extend(std::fs::read_dir(at).unwrap().map(|f| f.unwrap().path()));
+        } else if let Ok(bytes) = std::fs::read(&at) {
+            let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+            assert!(!has("Birch only") && !has("On Cedar"), "{}", at.display());
+            read_some += usize::from(has("On Aster"));
+        }
+    }
+    assert!(
+        read_some > 0,
+        "control: the scan reads this computer's store"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_does_what_a_window_there_does_but_for_what_is_only_done_there() {
+    let book = MemoryLookup::new();
+    let (here, birch) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    let key = here.add(&birch).await;
+    let path = format!("/computer/{key}");
+    assert!(Win::open(here.port, &path, "Bearer other").await.is_err());
+    let mut win = here.open(&path).await;
+    win.link("online").await;
+
+    for no in HERE_ONLY {
+        let method = match *no {
+            "host." => "host.stop",
+            "phone." => "phone.status",
+            "computers." => "computers.list",
+            one => one,
+        };
+        let why = win.call(method, json!({})).await.unwrap_err();
+        assert_eq!(why, ELSEWHERE, "{method}");
+    }
+    // A folder of this computer, its settings and a long paste: a phone gets none of them.
+    let folder = birch.dir.path().join("Site");
+    std::fs::create_dir(&folder).unwrap();
+    let project = json!({"path":folder,"name":"Site"});
+    win.call("project", project).await.unwrap();
+    let long = json!({"padding":"x".repeat(3 * TO_HOST)});
+    win.call("settings", long).await.unwrap();
+    assert_eq!(
+        win.call("watch_threads", json!({"threads":["0"]}))
+            .await
+            .unwrap_err(),
+        "Invalid thread"
+    );
+
+    // Its terminals are heard here, as in a window there. A phone hears none.
+    let phone = endpoint(9, &book, false).await;
+    let code = link_for(&birch.phones, "phone").await;
+    let mut phone = raw(&phone, &code, Role::Phone).await.unwrap();
+    write(&mut phone.send, br#"{"id":1,"method":"home"}"#)
+        .await
+        .unwrap();
+    let first = read(&mut phone.recv, TO_CLIENT).await.unwrap().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&first).unwrap()["id"], 1);
+    birch
+        .prints
+        .send(json!({"method":"event","params":{"topic":"terminal://data","payload":{"id":"t"}}}))
+        .await
+        .unwrap();
+    birch.api.events.emit("usage://changed", Value::Null);
+    win.event("terminal://data").await;
+    let heard = read(&mut phone.recv, TO_CLIENT).await.unwrap().unwrap();
+    let heard: Value = serde_json::from_slice(&heard).unwrap();
+    assert_eq!(heard["params"]["topic"], "usage://changed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_computer_cuts_it_while_its_call_waits() {
+    let book = MemoryLookup::new();
+    let (here, birch) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    let id = birch.thread("On Birch");
+    let key = here.add(&birch).await;
+    let mut win = here.open(&format!("/computer/{key}")).await;
+    win.link("online").await;
+    let mut there = birch.open("/").await;
+    let status = there.call("phone.status", json!({})).await.unwrap();
+    let device = &status["devices"][0];
+    assert_eq!(
+        (&device["role"], &device["online"]),
+        (&json!("computer"), &json!(true))
+    );
+
+    // Its call waits for the store while the person removes it.
+    let (held, release) = (birch.api.clone(), std::sync::mpsc::channel::<()>());
+    let (locked, ready) = std::sync::mpsc::channel();
+    let hold = std::thread::spawn(move || {
+        let _store = held.store.lock().unwrap();
+        locked.send(()).unwrap();
+        let _ = release.1.recv();
+    });
+    ready.recv().unwrap();
+    let asked = win.ask("thread", json!({"thread":id.to_string()})).await;
+    birch
+        .phones
+        .call("phone.forget", &json!({"key":device["key"]}))
+        .await
+        .unwrap();
+    win.link("away").await;
+    let refused = win.link("refused").await;
+    assert!(refused["why"]
+        .as_str()
+        .unwrap()
+        .contains("does not know this one"));
+    release.0.send(()).unwrap();
+    hold.join().unwrap();
+    while let Some(v) = win.next().await {
+        assert_ne!(v["id"], asked, "a reply after it was removed");
+    }
+
+    // Turning access off cuts one the same way, and the person here is told what to do.
+    let key = here.add(&birch).await;
+    let mut win = here.open(&format!("/computer/{key}")).await;
+    win.link("online").await;
+    let off = birch.phones.call("phone.set", &json!({"on":false})).await;
+    assert_eq!(off.unwrap()["listening"], false);
+    win.link("away").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forgotten_computer_closes_its_windows_here() {
+    let book = MemoryLookup::new();
+    let (here, birch) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
+    let key = here.add(&birch).await;
+    let mut win = here.open(&format!("/computer/{key}")).await;
+    win.link("online").await;
+    let mut desk = here.open("/").await;
+    let named = desk
+        .call("computers.rename", json!({"key":key,"name":" Attic\n"}))
+        .await;
+    assert_eq!(named.unwrap()["computers"][0]["name"], "Attic");
+    let left = desk.call("computers.forget", json!({"key":key})).await;
+    assert_eq!(left.unwrap()["computers"], json!([]));
+    win.link("refused").await;
+    assert!(win.next().await.is_none(), "the window's socket ends");
+    // Never one that was not added, nor this computer itself.
+    let mut win = here.open(&format!("/computer/{key}")).await;
+    win.link("refused").await;
+    let own = link_for(&here.phones, "computer").await;
+    let why = desk
+        .call("computers.add", json!({"link":own}))
+        .await
+        .unwrap_err();
+    assert!(why.contains("for this computer"), "{why}");
+    let why = desk
+        .call("computers.add", json!({"link":"hello"}))
+        .await
+        .unwrap_err();
+    assert!(why.contains("not a link to a computer"), "{why}");
+}
+
+/// The other end here is only the link, so the test sees every frame that arrives there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_link_comes_back_and_never_sends_a_call_twice() {
+    let book = MemoryLookup::new();
+    let here = side(1, "Aster", &book).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (there, mut joined) = phones(dir.path(), 2, "Birch", &book).await;
+    let link = link_for(&there, "computer").await;
+    let mut desk = here.open("/").await;
+    let list = desk
+        .call("computers.add", json!({ "link": link }))
+        .await
+        .unwrap();
+    joined.recv().await.unwrap();
+    let key = list["computers"][0]["key"].as_str().unwrap();
+    let mut win = here.open(&format!("/computer/{key}")).await;
+    win.link("online").await;
+
+    let mut one = joined.recv().await.unwrap();
+    win.ask("send", json!({"text":"once"})).await;
+    assert!(one.rx.recv().await.unwrap().contains("once"));
+    // The computer takes the call, and the link goes before it answers.
+    drop(one);
+    win.link("away").await;
+    win.link("online").await;
+    let mut two = joined.recv().await.unwrap();
+    win.ask("send", json!({"text":"after"})).await;
+    let first = two.rx.recv().await.unwrap();
+    assert!(
+        first.contains("after") && !first.contains("once"),
+        "{first}"
+    );
+}
+
+/// No room there is a wait, never an answer. What the window asks for in the meantime goes nowhere, then or later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_computer_is_tried_again_and_nothing_asked_meanwhile_arrives() {
+    let book = MemoryLookup::new();
+    let here = side(1, "Aster", &book).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (there, mut joined) = phones(dir.path(), 2, "Birch", &book).await;
+    let link = link_for(&there, "computer").await;
+    let mut desk = here.open("/").await;
+    let list = desk.call("computers.add", json!({ "link": link })).await;
+    let key = list.unwrap()["computers"][0]["key"].clone();
+    drop(joined.recv().await.unwrap());
+    let mut others = vec![];
+    while others.len() < MAX_LIVE {
+        let ep = endpoint(50 + others.len() as u8, &book, false).await;
+        let code = link_for(&there, "computer").await;
+        match raw(&ep, &code, Role::Computer).await {
+            Ok(link) => others.push((ep, link, joined.recv().await.unwrap())),
+            // The connection that added this computer is not gone yet.
+            Err(why) => assert!(why.starts_with("Too many computers"), "{why}"),
+        }
+    }
+    let mut win = here
+        .open(&format!("/computer/{}", key.as_str().unwrap()))
+        .await;
+    let away = win.link("away").await;
+    assert!(away["why"].as_str().unwrap().starts_with("Too many"));
+    win.ask("send", json!({"text":"lost"})).await;
+    others.clear();
+    win.link("online").await;
+    let mut window = joined.recv().await.unwrap();
+    win.ask("send", json!({"text":"kept"})).await;
+    let first = window.rx.recv().await.unwrap();
+    assert!(first.contains("kept"), "{first}");
+}
+
+/// One computer that stops reading holds up neither the window on the host's own screen nor a phone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_computer_slows_nobody_else() {
+    let book = MemoryLookup::new();
+    let birch = side(2, "Birch", &book).await;
+    let id = birch.thread("On Birch");
+    let mut desk = birch.open("/").await;
+    let (slow_ep, phone_ep) = (
+        endpoint(8, &book, false).await,
+        endpoint(9, &book, false).await,
+    );
+    let code = link_for(&birch.phones, "computer").await;
+    let slow = raw(&slow_ep, &code, Role::Computer).await.unwrap();
+    let code = link_for(&birch.phones, "phone").await;
+    let mut phone = raw(&phone_ep, &code, Role::Phone).await.unwrap();
+
+    // Output that does not deflate, several times what one computer may have waiting.
+    let mut noise = vec![0u8; 32 * 1024];
+    let mut sent = 0;
+    let mut worst = Duration::ZERO;
+    for turn in 0u64.. {
+        for _ in 0..32 {
+            getrandom::fill(&mut noise).unwrap();
+            let data = seq_remote::ticket::hex(&noise);
+            sent += data.len();
+            let print = json!({"method":"event","params":{"topic":"terminal://data","payload":{"id":"t","data":data}}});
+            birch.prints.send(print).await.unwrap();
+        }
+        let asked = Instant::now();
+        assert_eq!(desk.title(id).await, "On Birch");
+        // Its reply may overtake the output: it hears all of it too.
+        for _ in 0..32 {
+            desk.event("terminal://data").await;
+        }
+        let ask = json!({"id":turn,"method":"home"}).to_string();
+        write(&mut phone.send, ask.as_bytes()).await.unwrap();
+        let reply = timeout(SOON, read(&mut phone.recv, TO_CLIENT))
+            .await
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&reply.unwrap().unwrap()).unwrap();
+        assert_eq!(reply["id"], turn);
+        worst = worst.max(asked.elapsed());
+        if sent > 3 * COMPUTER {
+            break;
+        }
+    }
+    assert!(worst < Duration::from_secs(5), "{worst:?}");
+    drop(slow);
+}

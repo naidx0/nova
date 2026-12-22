@@ -1,6 +1,9 @@
 //! Authenticated desktop connections. Only --persist owns a runtime beyond the launcher.
 mod actions;
 mod boot;
+#[cfg(test)]
+mod computer_tests;
+mod computers;
 mod connect;
 #[cfg(test)]
 mod device_tests;
@@ -8,6 +11,7 @@ mod endpoint;
 mod engine;
 mod files;
 mod host;
+mod paste;
 mod phone;
 mod preview;
 mod project_history;
@@ -193,12 +197,19 @@ impl Watches {
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
-async fn authenticate(tcp: tokio::net::TcpStream, bearer: &str) -> R<Socket> {
+/// The path of a window onto another computer: this, then that computer's key (computers.rs).
+const COMPUTER: &str = "/computer/";
+
+/// The window's socket, and the computer it asked for when that is another one.
+async fn authenticate(tcp: tokio::net::TcpStream, bearer: &str) -> R<(Socket, Option<String>)> {
     tcp.set_nodelay(true).map_err(e)?;
+    let mut computer = None;
     #[allow(clippy::result_large_err)]
     let auth = |req: &Request, res: Response| -> Result<Response, ErrorResponse> {
         let h = req.headers();
-        if req.uri().path() == "/"
+        let path = req.uri().path();
+        computer = path.strip_prefix(COMPUTER).map(str::to_owned);
+        if (path == "/" || computer.is_some())
             && allowed(
                 h.get("authorization").and_then(|v| v.to_str().ok()),
                 h.contains_key("origin"),
@@ -213,10 +224,11 @@ async fn authenticate(tcp: tokio::net::TcpStream, bearer: &str) -> R<Socket> {
         }
     };
 
-    tokio::time::timeout(Duration::from_secs(2), accept_hdr_async(tcp, auth))
+    let ws = tokio::time::timeout(Duration::from_secs(2), accept_hdr_async(tcp, auth))
         .await
         .map_err(e)?
-        .map_err(e)
+        .map_err(e)?;
+    Ok((ws, computer))
 }
 
 async fn boot_app(opened: boot::Opened, persistent: bool) -> R<boot::Booted> {
@@ -271,7 +283,7 @@ impl Window {
         }
         if method.starts_with("terminal.") {
             return terminals
-                .submit(id, method, params, tx.clone())
+                .submit(id, method, params, tx.clone(), phone.map(|l| l.session))
                 .err()
                 .map(|msg| response(id, Err(msg)));
         }
@@ -298,7 +310,7 @@ impl Window {
             let result = job.await.unwrap_or_else(|_| Err("Command failed".into()));
             let reply = response(id, result);
             match phone {
-                Some(line) => _ = line.send(phone::frame(reply)).await,
+                Some(line) => _ = line.send(line.session.frame(reply)).await,
                 None => _ = tx.send(reply).await,
             }
             drop(permit);
@@ -328,7 +340,8 @@ async fn run() -> R<()> {
     let connect = async {
         loop {
             let (tcp, _) = listener.accept().await.map_err(e)?;
-            if let Ok(ws) = authenticate(tcp, &bearer).await {
+            // Only the background host reaches other computers.
+            if let Ok((ws, None)) = authenticate(tcp, &bearer).await {
                 return Ok::<_, String>(ws);
             }
         }

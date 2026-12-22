@@ -1,4 +1,4 @@
-//! Nova on a phone or in a browser.
+//! Nova on a phone, in a browser or on the person's other computer.
 //!
 //! In plain words: the computer that runs the threads opens one iroh endpoint with a key of its own. A phone scans a
 //! code that names that key, dials it, and gets one stream that carries the desktop's own JSON-RPC. The connection is
@@ -7,7 +7,8 @@
 //!
 //! Who may connect: a key the person paired. A code works once and for ten minutes ([`pairing`]); the TLS handshake
 //! proves the phone holds its key, so the key alone names it afterwards. What a paired phone may ask for is the
-//! bridge's list (crates/seq-bridge/src/phone.rs), not this crate's.
+//! bridge's list (crates/seq-bridge/src/phone.rs), not this crate's. A second computer dials with [`client`] too, and
+//! the code it was given made it a [`wire::Role::Computer`].
 //!
 //! What a relay and n0's address lookup can see: both ends' IP addresses, these two keys, when they talk and how much.
 //! The host key is used for nothing else, so it does not tie to the person's machine key.
@@ -23,7 +24,7 @@ pub use ticket::Ticket;
 use iroh::endpoint::{presets, Builder, Connection, RecvStream, SendStream};
 use iroh::{address_lookup, Endpoint, EndpointAddr, RelayMode, SecretKey};
 use n0_future::time::{timeout, Duration};
-use wire::{read, write, Hello, Welcome, HELLO};
+use wire::{read, write, Hello, Role, Welcome, HELLO, VERSION};
 
 pub const ALPN: &[u8] = b"nova-remote/1";
 const DIAL: Duration = Duration::from_secs(20);
@@ -79,6 +80,10 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
     if let Some(why) = &welcome.refused {
         return Err(why.clone());
     }
+    if let Some(why) = mismatch(hello, &welcome) {
+        conn.close(400u32.into(), b"version");
+        return Err(why.to_owned());
+    }
     Ok(Link {
         conn,
         send,
@@ -87,5 +92,49 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
     })
 }
 
+/// Why this end will not go on with a host that let it in.
+fn mismatch(hello: &Hello, welcome: &Welcome) -> Option<&'static str> {
+    if welcome.v > VERSION {
+        Some("That computer runs a newer Nova than this one can talk to. Update Nova here.")
+    } else if welcome.v < VERSION || (hello.role == Role::Computer && welcome.role == Role::Phone) {
+        Some("That computer runs an older Nova than this one can talk to. Update Nova there.")
+    } else {
+        None
+    }
+}
+
 pub const UNREACHABLE: &str =
     "Your computer did not answer. Check that it is awake, online and has phone access on.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_of_another_version_says_which_end_to_update() {
+        let hello = |role| Hello {
+            role,
+            ..Hello::default()
+        };
+        let host = |v, role| Welcome {
+            v,
+            role,
+            ..Welcome::default()
+        };
+        let says = |role, w| mismatch(&hello(role), &w).unwrap_or_default();
+        assert!(says(Role::Phone, host(VERSION + 1, Role::Phone)).contains("Update Nova here"));
+        assert!(says(Role::Phone, host(VERSION - 1, Role::Phone)).contains("Update Nova there"));
+        // A host that does not know of computers would give this one a phone's calls.
+        assert!(says(Role::Computer, host(VERSION, Role::Phone)).contains("Update Nova there"));
+        assert_eq!(says(Role::Computer, host(VERSION, Role::Computer)), "");
+        assert_eq!(says(Role::Phone, host(VERSION, Role::Phone)), "");
+    }
+
+    #[test]
+    fn a_phone_and_a_host_without_roles_still_talk() {
+        let old: Hello = serde_json::from_str(r#"{"v":1,"name":"Pocket"}"#).unwrap();
+        assert_eq!(old.role, Role::Phone);
+        assert!(!serde_json::to_string(&old).unwrap().contains("role"));
+        assert!(serde_json::from_str::<Hello>(r#"{"v":1,"name":"x","role":"owner"}"#).is_err());
+    }
+}

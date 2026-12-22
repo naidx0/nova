@@ -42,7 +42,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-peer/` | peer group chats: signed envelopes, roles, sealing, codes, friends, transports (WebSocket, iroh) |
 | `crates/seq-providers/` | provider sessions for agent CLIs: Claude stream-json, Codex app-server, Pi RPC and ACP drivers, failover, model discovery |
 | `crates/seq-relay/` | seq-relay, the self-hostable WebSocket relay for peer chats; stores nothing; its Worker twin is deploy/nova-connect/src/relay.js, which must keep the same protocol |
-| `crates/seq-remote/` | phone and browser access: pairing, the end-to-end encrypted link over public relays, and its WebAssembly client |
+| `crates/seq-remote/` | phone, browser and computer access: pairing, the end-to-end encrypted link over public relays, and its WebAssembly client |
 | `crates/seq-shell/` | desktop engine API, events and runtime used by the Rust bridge |
 | `crates/seq-sync/` | device sync of the memory op log between a person's computers: version vectors, signed chain heads, batches over the circle's sync channel; no network code of its own |
 | `crates/seq-usage/` | usage and limits from the CLIs' own logs: incremental ingest, 5 h blocks, pricing, rollups, habits |
@@ -207,13 +207,16 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 |---|---|
 | `crates/seq-bridge/src/actions.rs` | One-click project actions: the commands a project offers (its files, its `.nova/actions.json`), run and stopped for the person, an agent and a new worktree's setup |
 | `crates/seq-bridge/src/boot.rs` | Profile selection, single instance, store startup and shell services |
+| `crates/seq-bridge/src/computer_tests.rs` | Whole hosts on local encrypted links: one computer driving another, cut off, dropped, full and stalled |
+| `crates/seq-bridge/src/computers.rs` | The other computers this one can open: the saved list and the pipe between a window here and the host there |
 | `crates/seq-bridge/src/connect.rs` | Headless enrollment and the Connect RPCs for sign-in, admissions, fleet, previews and handoff |
 | `crates/seq-bridge/src/device_tests.rs` | Linking two fresh computers through the bridge starts peer chats on demand, and the saved display name is the name peers see |
 | `crates/seq-bridge/src/endpoint.rs` | Profile discovery and owner-only local IPC for authenticating desktop connections |
 | `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |
 | `crates/seq-bridge/src/files.rs` | Scoped project reads, working tree comparison and command execution; a thread another computer runs reads its files from there |
 | `crates/seq-bridge/src/host.rs` | Persistent desktop runtime, client attachment, approval handling and shutdown |
-| `crates/seq-bridge/src/phone.rs` | phone access on this computer: the switch, paired devices, the open code, and which calls and events a phone gets |
+| `crates/seq-bridge/src/paste.rs` | Saves a picture pasted in a window onto this computer from another one, part by part |
+| `crates/seq-bridge/src/phone.rs` | phone and computer access to this computer: the switch, paired devices and their roles, the open code, and which calls and events each gets |
 | `crates/seq-bridge/src/preview.rs` | The Browser build preview: the project's dev server run and stopped for the person, and the fail-closed link an agent inspects the preview through |
 | `crates/seq-bridge/src/project_history.rs` | first-run and Settings discovery, selection checks and import progress for local Claude Code and Codex conversations |
 | `crates/seq-bridge/src/room_tests.rs` | Live coding sessions, isolated room invitations, admission, message delivery and restart without accounts |

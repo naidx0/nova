@@ -1,0 +1,464 @@
+//! The person's other computers, seen from this one: the list of them, and the windows onto them.
+//!
+//! In plain words: a link pasted once lets this computer in there (phone.rs is that end). From then on a local window
+//! asks for one of them by its key, and this module dials it and passes frames both ways, unchanged. It reads none of
+//! them and keeps none: a thread, a file or a terminal of that computer is only ever in the window that shows it.
+//!
+//! `computers.json` holds each one's address and name, nothing secret. This computer's own key for the link is in the
+//! OS credential store.
+use crate::phone::{keep, take, Bind};
+use crate::Socket;
+use futures_util::{SinkExt, Stream, StreamExt};
+use seq_remote::iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl};
+use seq_remote::ticket::{address, hex, unhex};
+use seq_remote::wire::{read, write, Hello, Role, COMPUTER, VERSION};
+use seq_remote::{dial, Link, Ticket, ALPN, UNREACHABLE};
+use seq_shell::{e, R};
+use sequence_core::sync::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{
+    sync::{watch, OnceCell, Semaphore},
+    time::{sleep, timeout},
+};
+use tokio_tungstenite::tungstenite::{Error, Message};
+
+pub const LABEL: &str = "computer-link";
+const MAX_KNOWN: usize = 32;
+/// Windows onto other computers, open at once.
+const MAX_WINDOWS: usize = 8;
+/// The waits between tries, as on the phone page (desktop/go/link.ts).
+const BACKOFF: [u64; 6] = [0, 1000, 2000, 5000, 10_000, 20_000];
+/// How long a look at whether a computer answers may take, and how long its answer is good for.
+const LOOK: Duration = Duration::from_secs(8);
+const FRESH: Duration = Duration::from_secs(20);
+
+const NOT_A_LINK: &str = "That is not a link to a computer. On the other computer open Settings, Phone and computers, choose Let a computer connect and copy the link.";
+const THIS_ONE: &str = "That link is for this computer. Paste it in Nova on the other one.";
+const GONE: &str = "This computer is not in your list any more. Connect to it again in Settings.";
+const AWAY: &str =
+    "That computer did not answer. Check that it is awake, online and lets devices connect.";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Known {
+    key: String,
+    /// Where it was when it was added. Its key finds it after a move.
+    relay: Option<String>,
+    name: String,
+    added_ms: i64,
+}
+
+impl Known {
+    fn address(&self) -> R<EndpointAddr> {
+        let id = unhex::<32>(&self.key).and_then(|b| EndpointId::from_bytes(&b).ok());
+        let relay = (self.relay.as_ref()).and_then(|r| r.parse::<RelayUrl>().ok());
+        Ok(address(
+            id.ok_or("That computer's address is damaged.")?,
+            relay,
+        ))
+    }
+}
+
+/// What the last try at a computer found.
+struct Seen {
+    at: Instant,
+    /// Unknown while the first look is under way.
+    online: Option<bool>,
+    version: String,
+}
+
+#[derive(Default)]
+struct State {
+    known: Vec<Known>,
+    seen: HashMap<String, Seen>,
+}
+
+pub struct Computers {
+    file: PathBuf,
+    name: Box<dyn Fn() -> String + Send + Sync>,
+    bind: Bind,
+    emit: Box<dyn Fn() + Send + Sync>,
+    /// Made on first use: a person with one computer never has it.
+    ep: OnceCell<Endpoint>,
+    state: Mutex<State>,
+    /// Told when a computer is forgotten, so its windows end.
+    list: watch::Sender<()>,
+    windows: Semaphore,
+}
+
+/// Why a computer could not be reached: it may answer later, or it said no.
+#[derive(Debug)]
+enum No {
+    Away(String),
+    Refused(String),
+}
+
+impl No {
+    fn why(self) -> String {
+        match self {
+            No::Away(why) | No::Refused(why) => why,
+        }
+    }
+}
+
+/// How the time on one open link ended.
+enum Over {
+    Window,
+    Link,
+    Forgotten,
+}
+
+fn named(name: &str) -> String {
+    (name.trim().chars())
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect()
+}
+
+impl Computers {
+    pub fn new(
+        file: PathBuf,
+        name: Box<dyn Fn() -> String + Send + Sync>,
+        bind: Bind,
+        emit: Box<dyn Fn() + Send + Sync>,
+    ) -> Arc<Self> {
+        // A file that does not parse knows of no computer.
+        let known = (std::fs::read(&file).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Arc::new(Computers {
+            file,
+            name,
+            bind,
+            emit,
+            ep: OnceCell::new(),
+            state: Mutex::new(State {
+                known,
+                ..State::default()
+            }),
+            list: watch::channel(()).0,
+            windows: Semaphore::new(MAX_WINDOWS),
+        })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.state.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Change the list: on disk first, as phone.rs does.
+    fn save<T>(&self, f: impl FnOnce(&mut Vec<Known>) -> R<T>) -> R<T> {
+        let out = self.with(|s| {
+            let mut next = s.known.clone();
+            let out = f(&mut next)?;
+            keep(&self.file, &next)?;
+            s.known = next;
+            Ok::<_, String>(out)
+        })?;
+        (self.emit)();
+        Ok(out)
+    }
+
+    fn known(&self, key: &str) -> Option<Known> {
+        self.with(|s| s.known.iter().find(|k| k.key == key).cloned())
+    }
+
+    async fn endpoint(&self) -> R<&Endpoint> {
+        self.ep.get_or_try_init(|| (self.bind)()).await
+    }
+
+    /// Answer a `computers.*` command. `own` is this computer's own address, so it is never added to itself.
+    pub async fn call(self: Arc<Self>, method: String, p: Value, own: Option<String>) -> R<Value> {
+        let s = |k: &str| p[k].as_str().ok_or_else(|| format!("Missing {k}"));
+        match method.as_str() {
+            "computers.list" => {
+                if p["check"] == true {
+                    self.look();
+                }
+            }
+            "computers.add" => self.add(s("link")?, own).await?,
+            "computers.forget" => {
+                let key = s("key")?;
+                self.save(|all| {
+                    all.retain(|k| k.key != key);
+                    Ok(())
+                })?;
+                self.list.send_replace(());
+            }
+            "computers.rename" => {
+                let (key, name) = (s("key")?, named(s("name")?));
+                if name.is_empty() {
+                    return Err("Give it a name.".into());
+                }
+                self.save(|all| {
+                    let one = all.iter_mut().find(|k| k.key == key).ok_or(GONE)?;
+                    one.name = name;
+                    Ok(())
+                })?;
+            }
+            _ => return Err("Unknown command".into()),
+        }
+        Ok(self.status())
+    }
+
+    fn status(&self) -> Value {
+        self.with(|s| {
+            let rows = s.known.iter().map(|k| {
+                let seen = s.seen.get(&k.key);
+                json!({"key":k.key,"name":k.name,"added_ms":k.added_ms,
+                    "online":seen.and_then(|s| s.online),"version":seen.map(|s| &s.version)})
+            });
+            json!({"computers":rows.collect::<Vec<_>>(),"version":env!("CARGO_PKG_VERSION")})
+        })
+    }
+
+    fn saw(&self, key: &str, online: bool, version: Option<&str>) {
+        let news = self.with(|s| {
+            let seen = s.seen.entry(key.to_owned()).or_insert(Seen {
+                at: Instant::now(),
+                online: None,
+                version: String::new(),
+            });
+            seen.at = Instant::now();
+            if let Some(v) = version {
+                v.clone_into(&mut seen.version);
+            }
+            seen.online.replace(online) != Some(online)
+        });
+        if news {
+            (self.emit)();
+        }
+    }
+
+    /// Ask each computer not heard of lately whether it answers. A bare connection says so: it opens no window there.
+    fn look(self: &Arc<Self>) {
+        let due: Vec<Known> = self.with(|s| {
+            let State { known, seen } = s;
+            (known.iter())
+                .filter(|k| {
+                    let fresh = |s: &Seen| s.at.elapsed() < FRESH;
+                    if seen.get(&k.key).is_some_and(fresh) {
+                        return false;
+                    }
+                    // Marked now, so a second list in the meantime starts no second look.
+                    let last = seen.remove(&k.key);
+                    seen.insert(
+                        k.key.clone(),
+                        Seen {
+                            at: Instant::now(),
+                            online: last.as_ref().and_then(|l| l.online),
+                            version: last.map(|l| l.version).unwrap_or_default(),
+                        },
+                    );
+                    true
+                })
+                .cloned()
+                .collect()
+        });
+        for k in due {
+            let this = Arc::clone(self);
+            tokio::spawn(async move {
+                let found = async {
+                    let conn =
+                        (this.endpoint().await?.connect(k.address()?, ALPN).await).map_err(e)?;
+                    conn.close(0u32.into(), b"look");
+                    Ok::<_, String>(())
+                };
+                let online = matches!(timeout(LOOK, found).await, Ok(Ok(())));
+                this.saw(&k.key, online, None);
+            });
+        }
+    }
+
+    async fn reach(&self, to: EndpointAddr, pair: Option<String>) -> Result<Link, No> {
+        let ep = self.endpoint().await.map_err(No::Away)?;
+        let hello = Hello {
+            v: VERSION,
+            role: Role::Computer,
+            name: (self.name)(),
+            pair,
+        };
+        dial(ep, to, &hello).await.map_err(|why| {
+            if why == UNREACHABLE {
+                No::Away(AWAY.into())
+            } else if why.starts_with("Too many") {
+                No::Away(why)
+            } else {
+                No::Refused(why)
+            }
+        })
+    }
+
+    async fn add(&self, link: &str, own: Option<String>) -> R<()> {
+        let ticket: Ticket = link.parse().map_err(|_| NOT_A_LINK)?;
+        let key = hex(ticket.host.as_bytes());
+        if own.as_ref() == Some(&key) {
+            return Err(THIS_ONE.into());
+        }
+        if self.with(|s| s.known.len() >= MAX_KNOWN && !s.known.iter().any(|k| k.key == key)) {
+            return Err("Nova knows 32 computers. Remove one first.".into());
+        }
+        let to = address(ticket.host, ticket.relay.clone());
+        let link = (self.reach(to, Some(hex(&ticket.secret))).await).map_err(No::why)?;
+        link.conn.close(0u32.into(), b"added");
+        self.save(|all| {
+            let relay = ticket.relay.map(|r| r.to_string());
+            if let Some(known) = all.iter_mut().find(|k| k.key == key) {
+                // Paired again: a name the person gave it stays.
+                known.relay = relay;
+                return Ok(());
+            }
+            let name = named(&link.welcome.host);
+            all.push(Known {
+                key: key.clone(),
+                relay,
+                name: if name.is_empty() {
+                    "Computer".into()
+                } else {
+                    name
+                },
+                added_ms: seq_shell::routines::now_ms(),
+            });
+            Ok(())
+        })?;
+        self.saw(&key, true, Some(&link.welcome.version));
+        Ok(())
+    }
+
+    /// One window onto one computer, until the window goes, the computer says no or the person forgets it. The link is
+    /// dialled again whenever it drops. What was on its way then is lost, never sent again: the window hears `away`
+    /// and ends those calls itself.
+    pub async fn window(self: Arc<Self>, ws: Socket, key: String) {
+        let (mut out, mut asks) = ws.split();
+        let Ok(_place) = self.windows.try_acquire() else {
+            return refuse(out, "Too many windows onto other computers are open.").await;
+        };
+        let mut list = self.list.subscribe();
+        let mut tries = 0;
+        loop {
+            let Some(known) = self.known(&key) else {
+                return refuse(out, GONE).await;
+            };
+            let to = match known.address() {
+                Ok(to) => to,
+                Err(why) => return refuse(out, &why).await,
+            };
+            let tried = tokio::select! {
+                tried = self.reach(to, None) => tried,
+                () = closed(&mut asks) => return,
+                () = self.forgotten(&mut list, &key) => continue,
+            };
+            let why = match tried {
+                Ok(link) => {
+                    tries = 0;
+                    self.saw(&key, true, Some(&link.welcome.version));
+                    let conn = link.conn.clone();
+                    let hello = json!({"at":"online","version":link.welcome.version});
+                    let over = if say(&mut out, hello).await {
+                        tokio::select! {
+                            over = pass(link, &mut out, &mut asks) => over,
+                            () = self.forgotten(&mut list, &key) => Over::Forgotten,
+                        }
+                    } else {
+                        Over::Window
+                    };
+                    conn.close(0u32.into(), b"done");
+                    match over {
+                        Over::Window => return,
+                        Over::Forgotten => continue,
+                        Over::Link => "The connection dropped.".to_owned(),
+                    }
+                }
+                Err(No::Refused(why)) => return refuse(out, &why).await,
+                Err(No::Away(why)) => why,
+            };
+            self.saw(&key, false, None);
+            if !say(&mut out, json!({"at":"away","why":why})).await {
+                return;
+            }
+            let wait = BACKOFF[tries.min(BACKOFF.len() - 1)];
+            tries += 1;
+            tokio::select! {
+                () = sleep(Duration::from_millis(wait)) => {}
+                () = closed(&mut asks) => return,
+                () = self.forgotten(&mut list, &key) => {}
+            }
+        }
+    }
+
+    async fn forgotten(&self, list: &mut watch::Receiver<()>, key: &str) {
+        while self.known(key).is_some() {
+            if list.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+    }
+}
+
+type Out = futures_util::stream::SplitSink<Socket, Message>;
+
+/// Tell the window about the link itself. It is no JSON-RPC, so nothing the other computer sends means the same to it.
+async fn say(out: &mut Out, link: Value) -> bool {
+    deliver(out, json!({ "link": link }).to_string()).await
+}
+
+async fn deliver(out: &mut Out, text: String) -> bool {
+    let frame = out.send(Message::Text(text.into()));
+    matches!(timeout(take(0), frame).await, Ok(Ok(())))
+}
+
+async fn refuse(mut out: Out, why: &str) {
+    if say(&mut out, json!({"at":"refused","why":why})).await {
+        let _ = timeout(take(0), out.close()).await;
+    }
+}
+
+/// Read a window that has no link until it goes. What it asks for meanwhile goes nowhere.
+async fn closed(asks: &mut (impl Stream<Item = Result<Message, Error>> + Unpin)) {
+    while let Some(Ok(frame)) = asks.next().await {
+        if frame.is_close() {
+            return;
+        }
+    }
+}
+
+/// Pass frames both ways, one at a time each way, so a slow end holds one frame here and the rest waits where it is.
+/// Neither way waits for the other.
+async fn pass(
+    mut link: Link,
+    out: &mut Out,
+    asks: &mut (impl Stream<Item = Result<Message, Error>> + Unpin),
+) -> Over {
+    let up = async {
+        while let Some(Ok(frame)) = asks.next().await {
+            let Message::Text(text) = frame else {
+                if frame.is_close() {
+                    break;
+                }
+                continue;
+            };
+            let sent = timeout(take(text.len()), write(&mut link.send, text.as_bytes())).await;
+            if !matches!(sent, Ok(Ok(()))) {
+                return Over::Link;
+            }
+        }
+        Over::Window
+    };
+    let down = async {
+        while let Ok(Some(body)) = read(&mut link.recv, COMPUTER).await {
+            let Ok(text) = String::from_utf8(body) else {
+                break;
+            };
+            if !deliver(out, text).await {
+                return Over::Window;
+            }
+        }
+        Over::Link
+    };
+    tokio::select! { over = up => over, over = down => over }
+}

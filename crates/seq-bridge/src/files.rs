@@ -1643,7 +1643,7 @@ pub(crate) mod tests {
         let terminals = crate::terminal::Terminals::start(api.clone(), tx.clone()).unwrap();
         let mut call = |method: &str, args| {
             terminals
-                .submit(1, method.into(), args, tx.clone())
+                .submit(1, method.into(), args, tx.clone(), None)
                 .unwrap();
             loop {
                 let msg = rx.blocking_recv().unwrap();
@@ -1734,7 +1734,7 @@ pub(crate) mod tests {
             }
             // Omit dimensions so even a regression cannot start a real shell.
             terminals
-                .submit(1, "terminal.open".into(), p, tx.clone())
+                .submit(1, "terminal.open".into(), p, tx.clone(), None)
                 .unwrap();
             assert_eq!(rx.blocking_recv().unwrap()["error"]["message"], NOT_LOCAL);
         }
