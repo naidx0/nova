@@ -12,8 +12,8 @@ import { constants, zstdCompressSync } from "node:zlib";
 
 const PORT = 47412;
 const TOUR = [
-  "click .mod", "key Escape", "key Meta+k", "key Escape", "click .ticks", "click .ags", "click .do", "click .do",
-  "hover button[id=row-drafts]", "key Meta+t", "key Escape", "click button[id=row-uploads]", "click button[id=row-cart]", "resize 760 640",
+  "key Meta+k", "key Escape", "click .ticks", "click .ags", "click .do", "click .do",
+  "hover button[id=row-drafts]", "key Meta+t", "key Escape", "click button[id=row-uploads]", "click button[id=row-cart]", "click .mod", "key Escape", "resize 760 640",
 ];
 
 const dir = mkdtempSync(join(tmpdir(), "nova-shaders-"));

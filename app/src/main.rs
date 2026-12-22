@@ -53,7 +53,7 @@ fn options() -> WindowOptions {
     WindowOptions {
         title: "Nova".into(),
         size: Size::new(1280.0, 800.0),
-        min_size: Size::new(420.0, 480.0),
+        min_size: Size::new(640.0, 480.0),
         background: Rgba::BLACK,
         chrome: Chrome::Client,
         titlebar_height: 40.0,

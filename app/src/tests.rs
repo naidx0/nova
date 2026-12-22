@@ -1,7 +1,7 @@
 //! The whole window without a screen: the sample story, a pointer, and frames as they would come.
 
 use nova_model::Id;
-use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton};
 use stencil_window::{Doc, Mode};
 
 use super::{App, boot, view::all};
@@ -108,6 +108,23 @@ fn a_chat_at_its_last_line_stays_there_when_the_trace_opens_below_it() {
         assert!(left(&s) < 1.0, "{} px short", left(&s));
     }
     assert!(s.app.ui.max_scroll(body).y > before + 20.0, "the trace took some room");
+}
+
+#[test]
+fn letters_typed_right_after_opening_search_go_into_it() {
+    let mut s = Screen::new();
+    let mods = Modifiers { primary: true, ..Modifiers::default() };
+    s.app.ui.handle_input(InputEvent::KeyDown {
+        key: Key::Char('k'),
+        mods,
+        repeat: false,
+        physical: Physical::default(),
+    });
+    s.app.ui.handle_input(InputEvent::Text("dra".into()));
+    s.run(32.0);
+    let state = s.app.view.shared.state.borrow();
+    assert_eq!(state.hits().first().map(|h| h.label.as_str()), Some("Offline drafts"));
+    assert_eq!(state.draft(&state.panes()[0].show), "");
 }
 
 #[test]

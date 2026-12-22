@@ -166,9 +166,14 @@ pub fn listen(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     let of = Rc::clone(shared);
     let window = doc.root();
     doc.on_capture_event(window, EventKind::KeyDown, move |doc, ev| {
-        if let Some(input) = pressed(&of.state.borrow(), ev) {
-            ev.prevent();
-            ev.stop();
+        let Some(input) = pressed(&of.state.borrow(), ev) else { return };
+        ev.prevent();
+        ev.stop();
+        if matches!(input, Input::Find(_)) {
+            // At once, so that no letter typed right after it lands in the chat box.
+            of.state.borrow_mut().on(input);
+            draw(doc, root, &of);
+        } else {
             doc.emit(root, input);
         }
     });
