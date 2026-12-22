@@ -316,6 +316,10 @@ impl fo::Host for LiveHost {
         crate::commands::ask_as_driver(&self.live.hub, &self.run_id, tool, input).await
     }
 
+    fn asking(&self) -> bool {
+        self.live.hub.waiting_for(&self.run_id).is_some()
+    }
+
     fn account_id(&self, agent: &str) -> String {
         self.live.account_for(self.thread_id, agent).account_id
     }

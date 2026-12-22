@@ -232,7 +232,11 @@ impl Session for SilentSession {
     async fn close(&mut self) {}
 }
 
-struct QuietHost;
+/// It says a question waits this many more times.
+#[derive(Default)]
+struct QuietHost {
+    asks: AtomicUsize,
+}
 
 #[async_trait]
 impl Host for QuietHost {
@@ -251,6 +255,31 @@ impl Host for QuietHost {
     fn quiet_deadline(&self) -> Duration {
         Duration::from_millis(50)
     }
+    fn asking(&self) -> bool {
+        let less = |n: usize| n.checked_sub(1);
+        (self
+            .asks
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, less))
+        .is_ok()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_silent_at_a_persons_question_is_left_alone() {
+    let (session_tx, session_rx) = mpsc::channel(4);
+    let session = SilentSession {
+        _tx: session_tx,
+        rx: session_rx,
+        interrupted: Arc::default(),
+    };
+    let (out, _events) = mpsc::channel(8);
+    let (_keep, mut stop) = oneshot::channel::<()>();
+    let host = QuietHost { asks: 9.into() };
+    let began = tokio::time::Instant::now();
+    let session = Box::new(session);
+    drive_outcome(&host, session, "claude", PROMPT, None, &out, &mut stop).await;
+    // Nine deadlines passed over the question. The tenth found none.
+    assert!(began.elapsed() >= Duration::from_millis(500));
 }
 
 #[tokio::test]
@@ -265,7 +294,7 @@ async fn a_silent_session_is_reported_failed_and_interrupted() {
     let (out, mut events) = mpsc::channel(8);
     let (_keep, mut stop) = oneshot::channel::<()>();
     let (_, outcome) = drive_outcome(
-        &QuietHost,
+        &QuietHost::default(),
         Box::new(session),
         "claude",
         PROMPT,
@@ -383,8 +412,16 @@ async fn repeated_identical_failed_tools_stop_the_turn_even_when_call_ids_change
     let (session, interrupted) = tool_session((0..12).map(failed_tool).collect());
     let (out, mut events) = mpsc::channel(16);
     let (_keep, mut stop) = oneshot::channel::<()>();
-    let (_, outcome) =
-        drive_outcome(&QuietHost, session, "claude", PROMPT, None, &out, &mut stop).await;
+    let (_, outcome) = drive_outcome(
+        &QuietHost::default(),
+        session,
+        "claude",
+        PROMPT,
+        None,
+        &out,
+        &mut stop,
+    )
+    .await;
     assert!(
         matches!(outcome, Outcome::Failed(ref why) if why.contains("same tool call failed 12 times"))
     );
@@ -430,8 +467,16 @@ async fn a_high_confidence_alternating_failed_command_cycle_stops_after_the_exis
     let (session, interrupted) = tool_session(script);
     let (out, _events) = mpsc::channel(16);
     let (_keep, mut stop) = oneshot::channel::<()>();
-    let (_, outcome) =
-        drive_outcome(&QuietHost, session, "claude", PROMPT, None, &out, &mut stop).await;
+    let (_, outcome) = drive_outcome(
+        &QuietHost::default(),
+        session,
+        "claude",
+        PROMPT,
+        None,
+        &out,
+        &mut stop,
+    )
+    .await;
     assert!(matches!(outcome, Outcome::Failed(ref why) if why.contains("alternated for 12 calls")));
     assert!(interrupted.load(Ordering::SeqCst));
 }
@@ -487,8 +532,16 @@ async fn alternating_reads_and_tests_with_changing_evidence_are_not_cycles() {
     let (session, interrupted) = tool_session(script);
     let (out, _events) = mpsc::channel(32);
     let (_keep, mut stop) = oneshot::channel::<()>();
-    let (_, outcome) =
-        drive_outcome(&QuietHost, session, "claude", PROMPT, None, &out, &mut stop).await;
+    let (_, outcome) = drive_outcome(
+        &QuietHost::default(),
+        session,
+        "claude",
+        PROMPT,
+        None,
+        &out,
+        &mut stop,
+    )
+    .await;
     assert_eq!(outcome, Outcome::Finished);
     assert!(!interrupted.load(Ordering::SeqCst));
 }
@@ -502,8 +555,16 @@ async fn replayed_failure_events_with_the_same_call_id_do_not_look_like_a_loop()
     let (session, interrupted) = tool_session(script);
     let (out, mut events) = mpsc::channel(32);
     let (_keep, mut stop) = oneshot::channel::<()>();
-    let (_, outcome) =
-        drive_outcome(&QuietHost, session, "claude", PROMPT, None, &out, &mut stop).await;
+    let (_, outcome) = drive_outcome(
+        &QuietHost::default(),
+        session,
+        "claude",
+        PROMPT,
+        None,
+        &out,
+        &mut stop,
+    )
+    .await;
     assert_eq!(outcome, Outcome::Finished);
     assert!(!interrupted.load(Ordering::SeqCst));
     drop(out);
@@ -531,8 +592,16 @@ async fn visible_progress_clears_the_repeated_failure_streak() {
     let (session, interrupted) = tool_session(script);
     let (out, mut events) = mpsc::channel(32);
     let (_keep, mut stop) = oneshot::channel::<()>();
-    let (_, outcome) =
-        drive_outcome(&QuietHost, session, "claude", PROMPT, None, &out, &mut stop).await;
+    let (_, outcome) = drive_outcome(
+        &QuietHost::default(),
+        session,
+        "claude",
+        PROMPT,
+        None,
+        &out,
+        &mut stop,
+    )
+    .await;
     assert_eq!(outcome, Outcome::Finished);
     assert!(!interrupted.load(Ordering::SeqCst));
     drop(out);
@@ -893,7 +962,15 @@ async fn a_stalled_consumer_does_not_hold_the_drive_and_still_gets_done_then_exi
     // Nobody reads `events` while the drive runs: the queue stays full.
     let driven = tokio::time::timeout(
         Duration::from_secs(20),
-        drive_outcome(&QuietHost, session, "claude", PROMPT, None, &out, &mut stop),
+        drive_outcome(
+            &QuietHost::default(),
+            session,
+            "claude",
+            PROMPT,
+            None,
+            &out,
+            &mut stop,
+        ),
     )
     .await;
     let (text, outcome) =

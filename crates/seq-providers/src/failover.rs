@@ -44,6 +44,10 @@ pub trait Host: Send + Sync {
     fn quiet_deadline(&self) -> Duration {
         Duration::from_secs(15 * 60)
     }
+    /// Whether the run waits on a person's answer to a question its tools asked. The agent's stream says nothing of it.
+    fn asking(&self) -> bool {
+        false
+    }
     /// How long an event may wait for room in the output queue before its consumer counts as stalled ([`DELIVERY_GRACE`]).
     fn delivery_grace(&self) -> Duration {
         DELIVERY_GRACE
@@ -1021,6 +1025,9 @@ async fn turn(
             biased;
             _ = &mut *stop => { *outcome = Outcome::Stopped; interrupt(s).await; return End::Finished; }
             _ = tokio::time::sleep(quiet_deadline) => {
+                if host.asking() {
+                    continue;
+                }
                 let message = format!("{} produced no activity for {} seconds; the turn was stopped.", agent_label(agent), quiet_deadline.as_secs());
                 *outcome = Outcome::Failed(message.clone());
                 let _ = out.send(AgentEvent::Error { message }).await;
