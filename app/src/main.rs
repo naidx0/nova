@@ -21,7 +21,7 @@ use nova_model::{Act, Event};
 use state::{BEAT, Input, State};
 use stencil_ui::{Document, color::Rgba};
 use stencil_window::{
-    Chrome, Doc, GpuOptions, Host, Mode, Rect, Size, Wake, WindowOptions,
+    Chrome, Doc, GpuOptions, Host, Mode, Size, Wake, WindowOptions,
     system::{DialogId, DialogResult, FileFilter, OpenDialog},
 };
 use view::{Do, SETTLE, View};
@@ -218,11 +218,8 @@ impl Doc for App {
     }
 
     fn sync(&mut self, host: &mut Host) {
-        host.set_maximize_rect(
-            self.view
-                .maximize_button(&mut self.ui)
-                .map(|r| Rect::new(f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h))),
-        );
+        #[cfg(windows)]
+        host.set_maximize_rect(self.view.maximize_button(&mut self.ui));
         for wish in self.view.shared.wishes.take() {
             match wish {
                 Do::Minimize => host.minimize(),

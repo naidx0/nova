@@ -68,8 +68,8 @@ fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: boo
         let project = state.project_of(id);
         return ui!(retain doc, parent =>
             <header class="bar m" data-drag={format!("p:{}", pane.key)}>
-                <span>{project.map(|p| &p.name)}</span><small>{project.and_then(|p| p.branch.as_deref())}</small>
-                <div class="gap"></div><small>{changes(id)}</small>
+                <span>{project.map(|p| &p.name)}</span><span class="sm">{project.and_then(|p| p.branch.as_deref())}</span>
+                <div class="gap"></div><span class="sm">{changes(id)}</span>
             </header>
         );
     }
@@ -84,7 +84,7 @@ fn bar(doc: &mut Document, parent: NodeId, state: &State, pane: &Pane, main: boo
     };
     ui!(retain doc, parent =>
         <header class="bar" data-drag={format!("p:{}", pane.key)}>
-            <span>{state.name(&pane.show)}</span><small>{note}</small><div class="gap"></div>
+            <span>{state.name(&pane.show)}</span><span class="sm">{note}</span><div class="gap"></div>
             if !main {
                 <button class="ic" title="Make it a tab" aria-label="Make it a tab"
                     on:click={Input::ToTab(pane.key)}><i:tab/></button>
@@ -214,7 +214,7 @@ fn folders(doc: &mut Document, parent: NodeId, state: &State, talk: &Talk, sessi
                     false => <button class="r file" style:padding-left={indent(entries[index].0.deep)}
                         on:click={Input::Side(Tool::Changes)}>
                         <span class="n">{&entries[index].0.name}</span>
-                        <small>{entries[index].1.then_some("Changed")}</small></button>,
+                        <span class="sm">{entries[index].1.then_some("Changed")}</span></button>,
                 }
             </VirtualList>
         </div>
@@ -291,7 +291,7 @@ fn page(doc: &mut Document, parent: NodeId, state: &State, pane: u64) -> NodeId 
                 if let Some(word) = &word { <p class="none" role="status">{word}</p> }
                 for s in state.recent(), key = s.id.clone() {
                     <button class="r" on:click={Input::Here { pane, show: Show::Session(s.id.clone()) }}>
-                        <span class="n">{&s.title}</span><small>{state.project_of(&s.id).map(|p| &p.name)}</small>
+                        <span class="n">{&s.title}</span><span class="sm">{state.project_of(&s.id).map(|p| &p.name)}</span>
                     </button>
                 }
             </div>

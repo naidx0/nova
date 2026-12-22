@@ -49,7 +49,7 @@ pub fn draw(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
                             for (i, hit) in state.hits().into_iter().enumerate(), key = i {
                                 <button id={format!("hit-{i}")} class="r" class:hi={i == *at} role="option" tabindex="-1"
                                     aria-selected={(i == *at).to_string()} on:click={hit.input}>
-                                    <span class="n">{hit.label}</span><small>{hit.note}</small>
+                                    <span class="n">{hit.label}</span><span class="sm">{hit.note}</span>
                                 </button>
                             }
                         </div>
@@ -126,7 +126,7 @@ fn memory(doc: &mut Document, to: NodeId, state: &State, pane: u64) -> NodeId {
     ui!(retain doc, to =>
         <div class="mem">
             if full.parts.is_empty() {
-                <div class="mr">"In use"<small>{tokens(full.used)}</small></div>
+                <div class="mr">"In use"<span class="sm">{tokens(full.used)}</span></div>
             } else {
                 <div>
                     <div class="sg">
@@ -135,7 +135,7 @@ fn memory(doc: &mut Document, to: NodeId, state: &State, pane: u64) -> NodeId {
                         }
                     </div>
                     for (i, (name, count)) in full.parts.iter().enumerate(), key = i {
-                        <div class="mr"><i style:background-color={GREYS[i.min(3)]}></i>{name}<small>{tokens(*count)}</small></div>
+                        <div class="mr"><i style:background-color={GREYS[i.min(3)]}></i>{name}<span class="sm">{tokens(*count)}</span></div>
                     }
                 </div>
             }
@@ -148,7 +148,7 @@ fn memory(doc: &mut Document, to: NodeId, state: &State, pane: u64) -> NodeId {
 fn place(doc: &mut Document, pop: NodeId, button: &str) {
     let Some(button) = doc.get_element_by_id(button) else { return };
     let at = doc.rect(button).raw();
-    let (width, window) = (doc.node(pop).layout.width, doc.viewport);
+    let (width, window) = (doc.box_size(pop).w, doc.viewport);
     let left = if at.x + at.w > window.w * 0.62 { at.x + at.w - width } else { at.x };
     let left = left.min(window.w - width - 8.0).max(8.0);
     doc.set_style(
@@ -184,6 +184,7 @@ fn pressed(state: &State, ev: &Event) -> Option<Input> {
     let key = ev.key?.lowercase();
     if ev.mods.primary && !ev.mods.alt {
         let cur = state.desk().cur;
+        let tab = state.panes()[0].key;
         return match key {
             Key::Tab => Some(Input::Switch(if ev.mods.shift { -1 } else { 1 })),
             Key::Char('k') => Some(Input::Find(None)),
@@ -192,8 +193,8 @@ fn pressed(state: &State, ev: &Event) -> Option<Input> {
             Key::Char('\\') => Some(Input::Beside),
             Key::Char('b') => Some(Input::Slim),
             // What a hand does with a tab or a pane.
-            Key::PageUp if ev.mods.shift && cur > 0 => Some(Input::Swap { from: cur, to: cur - 1 }),
-            Key::PageDown if ev.mods.shift => Some(Input::Swap { from: cur, to: cur + 1 }),
+            Key::PageUp if ev.mods.shift && cur > 0 => Some(Input::Swap { tab, to: cur - 1 }),
+            Key::PageDown if ev.mods.shift => Some(Input::Swap { tab, to: cur + 1 }),
             Key::Right | Key::Left if ev.mods.shift && state.panes().len() > 1 => {
                 Some(Input::Drop { held: Held::Pane(state.panes()[0].key), land: Land::Swap(1) })
             }

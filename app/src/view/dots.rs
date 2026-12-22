@@ -49,7 +49,9 @@ impl Painted for Turning {
         let (lit, dark) = (Rgba::from_u32(colour(self.0)), Rgba::from_u32(0x33_3333));
         for (i, (x, y)) in ROUND_THE_CELL.into_iter().enumerate() {
             let age = (now / ROUND - i as f64 / 6.0).rem_euclid(1.0);
-            dot(cx, x, y, 1.25, lit.lerp(dark, (age / 0.7).min(1.0) as f32));
+            let gone = (age / 0.7).min(1.0) as f32;
+            let shade = Rgba(std::array::from_fn(|c| lit.0[c] + (dark.0[c] - lit.0[c]) * gone));
+            dot(cx, x, y, 1.25, shade);
         }
         if !still {
             cx.request_frame_at(now + STEP);

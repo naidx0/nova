@@ -8,8 +8,8 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 
-pub use find::{Choice, Hit, engine_name, how_name};
-pub use hands::{Area, Held, Land, Place};
+pub use find::{engine_name, how_name};
+pub use hands::{Area, Held, Land};
 use nova_model::{
     Act, Agent, Ask, Block, Call, Changes, Computer, Event, FileDiff, How, Id, Kind, Link, Model, Phase, Pick, Project,
     Session, Space, Status, Step, Tool,
@@ -722,8 +722,9 @@ impl State {
     pub fn beat(&mut self) -> bool {
         let shown: Vec<Id> = self.panes().iter().filter_map(|p| p.show.chat().cloned()).collect();
         let mut moves = false;
-        for id in shown.iter().filter(|id| self.is_working(id)) {
-            let Some(talk) = self.talks.get_mut(id) else { continue };
+        for id in shown {
+            let working = self.is_working(&id);
+            let Some(talk) = self.talks.get_mut(&id).filter(|_| working) else { continue };
             let Some((kind, amount)) = &mut talk.coming else { continue };
             if *amount == 0 && talk.pace.iter().rev().take(FLAT).all(|p| p.1 == 0.0) {
                 continue;

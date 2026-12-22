@@ -202,7 +202,10 @@ impl Writer<'_> {
                 }
                 Inline::Swatch { text, .. } => self.text(parent, text),
                 Inline::SoftBreak => self.text(parent, " "),
-                Inline::Break => _ = self.add(parent, Tag::Br),
+                Inline::Break => {
+                    let node = self.add(parent, Tag::Span);
+                    self.doc.add_class(node, "nl");
+                }
                 Inline::Code { text, .. } => {
                     let node = self.add(parent, Tag::Code);
                     self.text(node, text);

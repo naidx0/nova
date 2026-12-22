@@ -77,7 +77,10 @@ pub fn scrolled(doc: &Document, shared: &Shared, node: NodeId) {
 
 /// Chats that showed their end show it again after they grew.
 pub fn follow(doc: &mut Document, shared: &Shared) {
-    for scroll in shared.scrolls.borrow().iter().filter(|s| s.end && doc.contains(s.node)) {
+    for scroll in shared.scrolls.borrow().iter().filter(|s| s.end) {
+        if !doc.contains(scroll.node) {
+            continue;
+        }
         let end = doc.max_scroll(scroll.node).y;
         if (doc.node(scroll.node).scroll.y - end).abs() >= 0.5 {
             doc.set_scroll(scroll.node, 0.0, end);
@@ -215,9 +218,9 @@ pub fn call(doc: &mut Document, at: NodeId, call: &Call, at_ms: Option<u64>) -> 
         call.took_ms.map(|ms| if ms > 999 { format!("{:.1} s", ms as f64 / 1000.0) } else { format!("{ms} ms") });
     ui!(retain doc, at =>
         <div class="tw" class:timed={at_ms.is_some()} class:now={call.took_ms.is_none()}>
-            if let Some(ms) = at_ms { <small>{rows::minutes(ms / 1000)}</small> }
+            if let Some(ms) = at_ms { <span class="sm">{rows::minutes(ms / 1000)}</span> }
             <i class="mk" style:color={css(call.kind).as_str()}><i:{Icon::from(call.kind)}/></i>
-            <span>{&call.target}</span><em>{if call.failed && call.result.is_empty() { "Failed" } else { &call.result }}</em><small class="end">{took}</small>
+            <span>{&call.target}</span><em>{if call.failed && call.result.is_empty() { "Failed" } else { &call.result }}</em><span class="sm end">{took}</span>
         </div>
     )
 }

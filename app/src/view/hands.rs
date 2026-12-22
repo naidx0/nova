@@ -107,18 +107,9 @@ fn area(doc: &mut Document, node: NodeId) -> Area {
 }
 
 /// Where a node rests: laid out, without the slide it may still be in.
-fn at_rest(doc: &mut Document, node: NodeId) -> Area {
-    let mut area = area(doc, node);
-    let own = doc.node(node).layout;
-    (area.x, area.y) = (own.x, own.y);
-    let mut next = doc.parent(node);
-    while let Some(parent) = next {
-        let node = doc.node(parent);
-        area.x += node.layout.x - node.scroll.x;
-        area.y += node.layout.y - node.scroll.y;
-        next = doc.parent(parent);
-    }
-    area
+fn at_rest(doc: &Document, root: NodeId, node: NodeId) -> Area {
+    let (at, size) = (doc.scrolled_offset_in(node, root), doc.box_size(node));
+    Area { x: at.x, y: at.y, w: size.w, h: size.h }
 }
 
 /// The nodes with a class, in reading order.
@@ -147,14 +138,14 @@ fn moved(doc: &mut Document, root: NodeId, shared: &Shared, now: &mut Now, ev: &
     }
     let state = shared.state.borrow();
     if ev.y < 40.0 {
-        let tabs: Vec<Area> = all(doc, root, "tab").into_iter().map(|n| at_rest(doc, n)).collect();
+        let tabs: Vec<Area> = all(doc, root, "tab").into_iter().map(|n| at_rest(doc, root, n)).collect();
         if let Some((tab, to)) = state.passes(&hand.held, ev.x, &tabs) {
             doc.emit(root, Input::Swap { tab, to });
         }
     }
     let strip = all(doc, root, "tabs").first().map(|n| area(doc, *n)).unwrap_or_default();
     let strip = Area { x: strip.x - 10.0, y: 0.0, w: doc.viewport.w - strip.x, h: 42.0 };
-    let panes: Vec<Area> = all(doc, root, "pane").into_iter().map(|n| at_rest(doc, n)).collect();
+    let panes: Vec<Area> = all(doc, root, "pane").into_iter().map(|n| at_rest(doc, root, n)).collect();
     let place = state.landing(&hand.held, (ev.x, ev.y), strip, &panes);
     hand.land = place.map(|p| p.0);
     let name = match &hand.held {
@@ -211,7 +202,8 @@ fn hint(doc: &mut Document, root: NodeId, of: Option<NodeId>) {
     let Some(of) = of else { return };
     let at = area(doc, of);
     doc.rect(node);
-    let (w, h) = (doc.node(node).layout.width, doc.node(node).layout.height);
+    let size = doc.box_size(node);
+    let (w, h) = (size.w, size.h);
     let left = (at.x + at.w / 2.0 - w / 2.0).min(doc.viewport.w - w - 6.0).max(6.0);
     let top = if at.y > doc.viewport.h / 2.0 { at.y - h - 6.0 } else { at.y + at.h + 6.0 };
     doc.set_style(node, format!("left:{left}px;top:{top}px"));

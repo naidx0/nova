@@ -70,12 +70,12 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                     } else {
                         <i class="mk done"><i:check/></i>
                     }
-                    <small>{time}</small>
+                    <span class="sm">{time}</span>
                     <span class="n" role="status">{state.doing(id)}</span>
                 </button>
                 if let Some(c) = changed {
                     <button class="k" on:click={Input::Side(Tool::Changes)}>
-                        "Review"<small>{chat::counts(c.added, c.removed)}</small>
+                        "Review"<span class="sm">{chat::counts(c.added, c.removed)}</span>
                     </button>
                     <button class="k" on:click={Input::Add { pane, text: "Open a pull request".into() }}>
                         "Open a pull request"
@@ -90,7 +90,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                                     style:background-color={(i == full && working).then_some(colour.as_str())}></i>
                             }
                         </span>
-                        <small>{format!("{done}/{of}")}</small>
+                        <span class="sm">{format!("{done}/{of}")}</span>
                     </button>
                 }
                 if !talk.agents.is_empty() && changed.is_none() {
@@ -202,7 +202,7 @@ pub fn steps(doc: &mut Document, parent: NodeId, plan: &[Phase], live: Option<Ki
                     let over = done == phase.steps.len();
                     ui!(retain doc, at => <div>
                         <div class="ph" class:d={over}>
-                            <span>{&phase.name}</span><small>{format!("{done} of {}", phase.steps.len())}</small>
+                            <span>{&phase.name}</span><span class="sm">{format!("{done} of {}", phase.steps.len())}</span>
                         </div>
                         if !over {
                             <div>

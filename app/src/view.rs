@@ -165,6 +165,8 @@ impl View {
         }
     }
 
+    /// Windows shows its own choice of layouts over this button.
+    #[cfg(windows)]
     pub fn maximize_button(&self, doc: &mut Document) -> Option<stencil_ui::gfx::Rect> {
         doc.get_element_by_id("maximize").map(|button| doc.rect(button).raw())
     }

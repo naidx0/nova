@@ -91,7 +91,7 @@ fn list(doc: &mut Document, root: NodeId, state: &State) {
                 </button>
             </div>
             <button class="r neo" on:click={Input::NewTab(None)}>
-                <i:pen/><span class="n">"New session"</span><small>"Ctrl T"</small>
+                <i:pen/><span class="n">"New session"</span><span class="sm">"Ctrl T"</span>
             </button>
             for id in [&state.space], key = id.clone() {
                 <div ref={&mut list} class="list sc" class:asks={state.ask().is_some()}>
@@ -118,7 +118,7 @@ fn list(doc: &mut Document, root: NodeId, state: &State) {
                             </button>
                             if state.old_open {
                                 <div class="rows old">
-                                    for s in old, key = s.id.clone() {
+                                    for s in old.iter().copied(), key = s.id.clone() {
                                         <div class="ro" exit={ExitTransition::class("bye")}>
                                             {|doc: &mut Document, at| row(doc, at, state, s)}
                                         </div>
@@ -161,7 +161,7 @@ fn row(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeId {
 }
 
 /// Ctrl and Enter opens a session in a tab of its own, Shift and Enter beside what is open.
-fn open_with(id: Id) -> impl Fn(&mut Document, &mut Event) {
+fn open_with(id: Id) -> impl Fn(&mut Document, &mut Event) + Clone + 'static {
     move |doc, ev| {
         let input = match ev.key {
             Some(Key::Enter) if ev.mods.primary => Input::OpenTab(id.clone()),
@@ -180,8 +180,8 @@ pub fn mark(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeI
             match s.status {
                 Status::Working => <Turning props={state.kind(&s.id)}/>,
                 Status::Asks => <i class="mk ask" title="Asks you"><i:ask/></i>,
-                Status::Queued => <small>"Waiting"</small>,
-                Status::Failed => <small>"Failed"</small>,
+                Status::Queued => <span class="sm">"Waiting"</span>,
+                Status::Failed => <span class="sm">"Failed"</span>,
                 _ => <i class="gone"></i>,
             }
         </span>
@@ -191,7 +191,7 @@ pub fn mark(doc: &mut Document, at: NodeId, state: &State, s: &Session) -> NodeI
 fn question(doc: &mut Document, root: NodeId, state: &State) {
     ui!(retain doc, root =>
         <div class="need" role="status">
-            for ask in state.ask(), key = ask.id.clone() {
+            for ask in state.ask().into_iter(), key = ask.id.clone() {
                 <div class="c" exit={ExitTransition::class("bye")}>
                     <button class="w" on:click={Input::Go(ask.session.clone())}>
                         {state.session(&ask.session).map(|s| &s.title)}
@@ -232,7 +232,7 @@ fn card(doc: &mut Document, root: NodeId, shared: &Rc<Shared>) {
     );
     if let Some(row) = row.filter(|_| shown) {
         let top = doc.rect(row).raw().y - 6.0;
-        let most = doc.viewport.h - doc.node(card).layout.height - 10.0;
+        let most = doc.viewport.h - doc.box_size(card).h - 10.0;
         doc.set_style(card, format!("top: {}px", top.min(most)));
     }
 }

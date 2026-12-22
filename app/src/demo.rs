@@ -829,10 +829,12 @@ mod tests {
         let (mut demo, mut state) = (Demo::new(false, None, 0), State::default());
         demo.due(0.0).into_iter().for_each(|e| _ = state.apply(e));
         on(&mut demo, &mut state, 0.0, Input::Go(CART.into()));
-        run(&mut demo, &mut state);
+        let end = run(&mut demo, &mut state);
         assert_eq!(state.trace(CART).len(), STEPS.iter().map(|s| s.calls.len()).sum::<usize>());
         assert!(state.trace(CART).iter().all(|(_, c)| c.took_ms.is_some()));
-        assert!(state.talk(CART).unwrap().pace.len() > 100);
+        // One value for every beat of the turn, give or take those that fell between two events.
+        let beats = state.talk(CART).unwrap().pace.len() as f64;
+        assert!((0.7..=1.0).contains(&(beats * BEAT / end)), "{beats} beats in {end} ms");
         assert_eq!(state.doing(CART), "Done, 12 files changed");
     }
 

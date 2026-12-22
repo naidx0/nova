@@ -52,7 +52,7 @@ pub fn draw(doc: &mut Document, parent: NodeId, shared: &Rc<Shared>, state: &Sta
                         <i></i>
                         <button id={format!("menu-Memory-{key}")} class="n1" title="Memory used" aria-haspopup="dialog"
                             on:click={Input::Menu { menu: Menu::Memory, pane: key }}>{format!("{:.0}%", m.share() * 100.0)}</button>
-                        <small class="n2">{tokens(m.limit)}</small>
+                        <span class="sm n2">{tokens(m.limit)}</span>
                     </div>
                 }
                 <button id={format!("menu-Add-{key}")} class="ic" title="Add" aria-label="Add" aria-haspopup="menu"

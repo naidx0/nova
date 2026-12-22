@@ -242,7 +242,10 @@ fn a_new_session_takes_the_page_it_was_asked_from() {
         matches!(&acts[..], [Act::Start { project, text, how: How::Chat, .. }] if project == "site" && text == "Tidy the readme")
     );
     assert_eq!(shows(&s), [&Show::Starting { text: "Tidy the readme".into() }]);
-    let acts = s.apply(Event::Session(session("new", "site", Status::Working)));
+    // The engine says which session the wish became; one that only happens to appear is someone else's.
+    s.apply(Event::Session(session("other", "site", Status::Working)));
+    assert!(matches!(shows(&s)[0], Show::Starting { .. }));
+    let acts = s.apply(Event::Started { session: "new".into(), how: How::Chat });
     assert_eq!(shows(&s), [&Show::Session("new".into())]);
     assert_eq!(acts, [Act::Watch { session: "new".into(), on: true }]);
 }
@@ -259,7 +262,7 @@ fn a_session_started_elsewhere_takes_nobodys_page() {
 fn a_start_that_failed_gives_the_words_back() {
     let mut s = state();
     send(&mut s, 0, "Tidy the readme");
-    s.apply(Event::Failed { why: "No such folder".into() });
+    s.apply(Event::Failed { session: None, why: "No such folder".into(), unsent: None });
     assert_eq!(shows(&s), [&Show::NEW]);
     assert_eq!(s.draft(&Show::NEW), "Tidy the readme");
     assert_eq!(s.failed.as_deref(), Some("No such folder"));
@@ -326,7 +329,7 @@ fn text_joins_the_block_it_belongs_to_and_only_that_one_is_redrawn() {
     assert_eq!(talk.blocks[1], Block::Say { text: "Tax was".into(), done: false });
     assert_eq!(talk.stamps[0], before[0]);
     assert!(talk.stamps[1] > before[1]);
-    assert_eq!(s.dirty, Dirty::PANES);
+    assert_eq!(s.dirty, Dirty { panes: true, ..Dirty::default() });
     s.apply(Event::Text { session: "cart".into(), at: 9, more: "lost".into() });
 }
 
