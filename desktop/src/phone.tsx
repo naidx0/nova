@@ -11,12 +11,13 @@ const seen = (d: PhoneStatus["devices"][number]) =>
 // Settings > Phone and computers: one code, used once. A phone's browser then opens this computer's threads, and
 // another of the person's computers opens all of Nova here, over a link encrypted between the two
 // (docs/CORE-API.md, "Phone access" and "Other computers").
-export function PhoneView({ status, now, busy, error, copied, connect, copy, turn, forget }: {
+export function PhoneView({ status, now, busy, error, copied, connect, copy, turn, forget, answer }: {
   status?: PhoneStatus;
   now: number;
   busy: boolean;
   error?: string;
   copied: boolean;
+  answer?: (key: string, yes: boolean) => void;
   connect: (role: Role) => void;
   copy: (link: string) => void;
   turn: (on: boolean) => void;
@@ -34,13 +35,24 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
   );
   return (
     <>
+      {status?.pending?.map(p => <section className="group" key={p.key}>
+        <h3>{p.name} wants to connect</h3>
+        <p>Check that it shows <b>{p.digits.slice(0,3)} {p.digits.slice(3)}</b>.</p>
+        <p>{p.role === "computer"
+          ? "Both computers can open each other’s chats, files, terminals and settings. Only allow your own computer."
+          : "It can read sessions, answer, reply, stop and start work. No files, terminals or settings."}</p>
+        <div className="phoneActs">
+          <button className="sq row solid" disabled={busy} onClick={() => answer?.(p.key,true)}>Allow</button>
+          <button className="sq row" disabled={busy} onClick={() => answer?.(p.key,false)}>Not mine</button>
+        </div>
+      </section>)}
       <div className="phonePair">
         {phone && <QrTile link={phone.link} />}
         <div>
           {phone ? <>
             <ol>
               <li>Point your phone's camera at the code.</li>
-              <li>Open the link. Your threads appear.</li>
+              <li>Open the link. Check the digits here and press Allow.</li>
             </ol>
             {acts(phone.link, phone.until_ms)}
           </> : <>
@@ -188,6 +200,7 @@ export default function PhoneSettings() {
   useEffect(() => mark(false), [until]);
   return <>
     <PhoneView status={status} now={now} busy={busy} error={error} copied={copied}
+      answer={(key, yes) => void ask(rpc("phone.answer", { key, yes }))}
       connect={(role) => void ask(rpc("phone.code", { role }))}
       copy={(link) => void navigator.clipboard.writeText(link).then(() => mark(true))}
       turn={(on) => void ask(rpc("phone.set", { on }))}

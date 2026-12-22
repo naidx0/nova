@@ -1489,7 +1489,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
   const phone = read("../src/phone.rs").split("    pub fn call(")[1].split("\n    }\n")[0].replaceAll("\n        ", "\n");
   assert.deepEqual(
     [...handlers(phone)].sort(),
-    ["phone.code", "phone.code_close", "phone.forget", "phone.set", "phone.status"],
+    ["phone.answer", "phone.code", "phone.code_close", "phone.forget", "phone.set", "phone.status"],
   );
   // And every `computers.*` call to computers.rs.
   const computers = read("../src/computers.rs").split("    pub async fn call(")[1].split("\n    }\n")[0].replaceAll("\n    ", "\n");

@@ -23,6 +23,16 @@ const draw = (status?: Partial<PhoneStatus>) => renderToStaticMarkup(<PhoneView 
   status={status && { on: true, listening: true, error: null, devices: [], code: null, ...status }} />);
 const link = "https://studio.example.github.io/a/#" + "a".repeat(64) + "." + "b".repeat(32) + ".use1-1.relay.n0.iroh.link";
 
+test("the card names the access and compares six digits before Allow", () => {
+  for (const role of ["phone", "computer"] as const) {
+    const html = draw({pending:[{ key:"k", name:"Pocket", role, digits:"007654", until_ms:NOW+1000 }]});
+    assert.match(html,/Pocket wants to connect/);
+    assert.match(html,/007 654/);
+    assert.match(html,/Not mine/);
+    assert.match(html,/>Allow</);
+    assert.match(html,role === "phone" ? /No files/ : /each other/);
+  }
+});
 test("the longest link a computer makes fits a code a camera can read", () => {
   assert.ok(encode(link).version <= 10);
 });

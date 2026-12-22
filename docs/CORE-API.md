@@ -3434,12 +3434,14 @@ computer comes in the same way with the role `computer` ("Other computers", belo
 |---|---|---|
 | `phone.status` | `{}` | `PhoneStatus` |
 | `phone.set` | `{ on: bool }` | `PhoneStatus`. Off ends every device's connection and stops listening. Paired devices are kept. |
-| `phone.code` | `{ role?: "phone" \| "computer" }` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. `role` (default `phone`) is what the device that uses the code becomes. |
+| `phone.code` | `{ role?: "phone" \| "computer" }` | `PhoneStatus` with a new `code`; turns access on. The code before it stops working. `role` selects how the desktop displays the same link. |
 | `phone.code_close` | `{}` | `PhoneStatus`. The open code stops working, as it does when the window that asked for it closes. |
+| `phone.answer` | `{ key, yes }` | `PhoneStatus`. Only the local window may decide a pending request. |
 | `phone.forget` | `{ key }` | `PhoneStatus`. The device is cut off and needs a new code. |
 
 ```text
 PhoneStatus { on, listening, error: string | null,
+  pending: [{ key, name, role, digits, until_ms }],
   devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online, unsaved? }],
   code: { link: "<page>#<host key>.<secret>.<relay host>", role, until_ms } | null }
 ```
@@ -3461,7 +3463,7 @@ the other's `v` and says which one to update. A frame is a big-endian u32 length
 deflated, then the body: at most 1 MiB from a phone, and 16 MiB from a computer or from the host.
 A code works once and for ten minutes, and a wrong secret never spends it. A known device that presents a code must also
 spend it. A reconnect uses the device's key alone. Removing a device cancels any outstanding code. Ticket relay hints
-must name a configured production relay. Both ends reject mismatched roles. The role is set by the window that made the code and saved with the device
+must name a configured production relay. Both ends reject mismatched roles. The person approves the requested role locally after checking both displays. The pending request expires after ten minutes or on disconnect. No window, calls, events or saved device precede Allow. The role is saved with the device
 (one saved before there were roles is a phone). A hello's `role` grants nothing: one that differs is refused.
 
 A phone may make only the calls in `phone::CALLS`, each with only the arguments listed there: read threads, their
@@ -3493,7 +3495,7 @@ relay (`computers.json`) and this computer's own link key (`seq-vault`). There i
 KnownComputers { computers: [{ key: "<64 hex>", name, added_ms, online: bool | null, version: string | null }], version }
 ```
 
-The link is `nova-computer#<host key>.<secret>.<relay host>`, from `phone.code { role: "computer" }`. `online` is null
+The link is `https://go.trysequence.app/#<host key>.<secret>.<relay host>`, from `phone.code { role: "computer" }`. `online` is null
 until the computer was asked. Event: `computers://changed` (null payload). Only the background host answers these
 commands, and only to a desktop window.
 

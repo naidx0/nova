@@ -629,6 +629,7 @@ export type PhoneStatus = {
   on: boolean;
   listening: boolean;
   error: string | null;
+  pending?: { key: string; role: "phone" | "computer"; digits: string; name: string; until_ms: number }[];
   devices: { unsaved?: boolean; key: string; name: string; role: "phone" | "computer"; added_ms: number; seen_ms: number; online: boolean }[];
   code: { link: string; until_ms: number; role: "phone" | "computer" } | null;
 };
@@ -1513,6 +1514,7 @@ export interface DesktopRpc {
   "phone.set": [{ on: boolean }, PhoneStatus];
   "phone.code": [{ role?: "phone" | "computer" }, PhoneStatus];
   "phone.code_close": [NoArgs, PhoneStatus];
+  "phone.answer": [{ key: string; yes: boolean }, PhoneStatus];
   "phone.forget": [{ key: string }, PhoneStatus];
   "computers.list": [{ check?: boolean }, KnownComputers];
   "computers.add": [{ link: string }, KnownComputers];

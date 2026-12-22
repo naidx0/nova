@@ -4,7 +4,7 @@
 //!
 //! A device paired with a computer link is the person's own second computer ([`Role::Computer`], its end is
 //! computers.rs). It is a window like the desktop's: the calls in [`CALLS`] and [`COMPUTER_CALLS`]. The role is fixed
-//! when this computer makes the code and is kept with the device. Nothing the device says changes it.
+//! when this computer approves the request and is kept with the device. Nothing the device says changes it.
 //!
 //! Off until the person turns it on. Then one endpoint listens under a key of its own, kept in the OS credential store.
 //! `phone.json` in the data folder holds the switch and the paired devices' public keys, nothing secret.
@@ -36,8 +36,6 @@ use tokio::{
 /// Where the phone page is served: GitHub Pages under a name of its own, so no other site shares the browser storage
 /// that holds a device's key. The code travels in the fragment, which is never sent to it.
 pub const PAGE: &str = "https://go.trysequence.app/";
-/// What a computer link starts with.
-pub const COMPUTER_LINK: &str = "nova-computer";
 pub const LABEL: &str = "phone-access";
 /// Devices one computer remembers, and phones connected at once. As many computers may be, so neither takes the other's
 /// places. The host keeps window places for the desktop.
@@ -398,6 +396,7 @@ struct State {
     saved: Saved,
     /// Whether a code is open; `link` is that code as the person sees it.
     codes: Pairing,
+    pending: Option<Pending>,
     link: Option<Shown>,
     /// Counts codes asked for and closed. One that is still being made when a later step came is never opened.
     asked: u64,
@@ -406,6 +405,15 @@ struct State {
     last_error: Option<String>,
     dirty: bool,
     removed: Vec<Device>,
+}
+
+struct Pending {
+    key: String,
+    name: String,
+    role: Role,
+    digits: String,
+    until: i64,
+    answer: tokio::sync::oneshot::Sender<bool>,
 }
 
 /// The open code as the person sees it.
@@ -419,6 +427,7 @@ impl State {
     fn close_code(&mut self) {
         self.asked += 1;
         self.codes.close();
+        self.pending = None;
         self.link = None;
     }
 
@@ -660,6 +669,16 @@ impl Phones {
                     this.set(true).await?;
                     this.open_code(turn, role).await?;
                 }
+                "phone.answer" => {
+                    let key = p["key"].as_str().ok_or("Missing key")?;
+                    let yes = p["yes"].as_bool().ok_or("Missing yes")?;
+                    this.with(|s| s.pending.take_if(|r| r.key == key && r.until > now_ms()))
+                        .ok_or("That request has ended.")?
+                        .answer
+                        .send(yes)
+                        .map_err(|_| "That request has ended.")?;
+                    (this.emit)();
+                }
                 "phone.forget" => this.forget(p["key"].as_str().ok_or("Missing key")?)?,
                 _ => return Err("Unknown command".into()),
             }
@@ -695,6 +714,9 @@ impl Phones {
                 "listening": s.listening.is_some(),
                 "error": if s.dirty {Some("Access ended. Nova is still saving the change. Keep Nova open.".to_string())} else {s.last_error.clone()},
                 "devices": devices,
+                "pending": s.pending.iter().filter(|r|r.until>now).map(|r|json!({
+                    "key":r.key,"role":r.role,"name":r.name,"digits":r.digits,"until_ms":r.until
+                })).collect::<Vec<_>>(),
                 "code": s.link.as_ref().filter(|_| s.codes.is_open(now)).map(|c| json!({
                     "link": c.link,
                     "until_ms": c.until,
@@ -704,7 +726,7 @@ impl Phones {
         })
     }
 
-    async fn set(self: &Arc<Self>, on: bool) -> R<()> {
+    pub(crate) async fn set(self: &Arc<Self>, on: bool) -> R<()> {
         let _turn = self.switch.lock().await;
         let turned = if on {
             self.listen().await?;
@@ -774,11 +796,7 @@ impl Phones {
                 return;
             }
             let until = s.codes.open(secret, now_ms());
-            // A computer link is no web address: it is pasted in Nova, and a browser has nothing to open.
-            let page = match role {
-                Role::Phone => PAGE,
-                Role::Computer => COMPUTER_LINK,
-            };
+            let page = PAGE;
             s.link = Some(Shown {
                 link: format!("{page}#{ticket}"),
                 until,
@@ -843,7 +861,13 @@ impl Phones {
 
     /// Let this connection in if its key was paired before or it holds the open code. One step under one lock: a phone
     /// removed, or access turned off, while it says hello is not among the live ones afterwards.
-    fn admit(self: &Arc<Self>, key: &str, hello: &Hello, conn: &Connection) -> R<Live> {
+    fn admit(
+        self: &Arc<Self>,
+        key: &str,
+        hello: &Hello,
+        conn: &Connection,
+        approved: Option<u64>,
+    ) -> R<Live> {
         let say = Words::to(hello);
         self.with(|s| {
             let now = now_ms();
@@ -853,21 +877,22 @@ impl Phones {
             if hello.v != VERSION {
                 return Err(say.version.into());
             }
-            // The role this computer keeps for the key, else the one it made the open code for. What the hello claims
-            // is only held against it.
             let known = s
                 .saved
                 .devices
                 .iter()
                 .find(|d| d.key == key)
                 .map(|d| d.role);
-            let role = match known {
-                Some(role) => role,
-                None if hello.pair.is_none() => return Err(say.unknown.into()),
-                None => s.link.as_ref().map_or(Role::Phone, |c| c.role),
-            };
-            if role != hello.role {
+            let role = hello.role;
+            if known.is_some_and(|r| r != role) {
                 return Err(say.code.into());
+            }
+            if hello.pair.is_some() {
+                if approved != Some(s.asked) {
+                    return Err(say.code.into());
+                }
+            } else if known.is_none() {
+                return Err(say.unknown.into());
             }
             let live = (s.live.values().flatten()).filter(|(_, session)| session.role == role);
             if live.count() >= MAX_LIVE {
@@ -883,13 +908,6 @@ impl Phones {
             }
             if known.is_none() && s.saved.devices.len() >= MAX_DEVICES {
                 return Err("The computer has 16 paired devices. Remove one there first.".into());
-            }
-            // Even an already paired device must spend a link it presents.
-            if let Some(said) = &hello.pair {
-                if s.link.as_ref().is_some_and(|c| c.role != role) || !s.codes.redeem(said, now) {
-                    return Err(say.code.into());
-                }
-                s.link = None;
             }
             if known.is_some() {
                 self.save(s, |saved| {
@@ -1025,7 +1043,7 @@ async fn accept(phones: Arc<Phones>, ep: Endpoint) {
                         keys.entry(key).or_insert_with(||Arc::new(Semaphore::new(2))).clone()
                     };
                     let Ok(_place)=slots.try_acquire() else {return};
-                    let _=timeout(HANDSHAKE,greet(phones,conn)).await;
+                    greet(phones,conn).await;
                 });
             }
             Some(()) = greeting.next(), if !greeting.is_empty() => {}
@@ -1033,13 +1051,125 @@ async fn accept(phones: Arc<Phones>, ep: Endpoint) {
     }
 }
 
+async fn request(
+    phones: &Phones,
+    conn: &Connection,
+    hello: &Hello,
+    send: &mut endpoint::SendStream,
+    recv: &mut endpoint::RecvStream,
+) -> R<u64> {
+    use seq_remote::wire::{random_half, Reveal};
+    let say = Words::to(hello);
+    if hello.v != VERSION {
+        return Err(say.version.into());
+    }
+    let key = hex(conn.remote_id().as_bytes());
+    let commitment = hello.commitment.ok_or(say.code)?;
+    let (host, turn) = phones.with(|s| -> R<_> {
+        if !s.saved.on {
+            return Err(say.off.into());
+        }
+        let ep = &s.listening.as_ref().ok_or(say.off)?.ep;
+        if s.saved
+            .devices
+            .iter()
+            .any(|d| d.key == key && d.role != hello.role)
+        {
+            return Err(say.code.into());
+        }
+        if s.live
+            .values()
+            .flatten()
+            .filter(|(_, session)| session.role == hello.role)
+            .count()
+            >= MAX_LIVE
+            && !s.live.contains_key(&key)
+        {
+            return Err(say.full.into());
+        }
+        if !s
+            .codes
+            .redeem(hello.pair.as_deref().unwrap_or_default(), now_ms())
+        {
+            return Err(say.code.into());
+        }
+        s.link = None;
+        Ok((ep.id(), s.asked))
+    })?;
+    (phones.emit)();
+    let b = random_half()?;
+    let host_name = (phones.name)();
+    let waiting = Welcome {
+        v: VERSION,
+        role: hello.role,
+        host: host_name.clone(),
+        waiting: true,
+        b: Some(b),
+        ..Default::default()
+    };
+    let proof = timeout(HANDSHAKE, async {
+        write(send, &serde_json::to_vec(&waiting).map_err(e)?).await?;
+        let bytes = read(recv, HELLO).await?.ok_or(say.code)?;
+        serde_json::from_slice::<Reveal>(&bytes).map_err(e)
+    })
+    .await
+    .map_err(|_| say.code)??;
+    let digits = proof.check(
+        &commitment,
+        host.as_bytes(),
+        conn.remote_id().as_bytes(),
+        &b,
+    )?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let life = seq_remote::pairing::LIFE_MS;
+    phones.with(|s| -> R<()> {
+        if s.asked != turn || !s.saved.on || s.pending.is_some() {
+            return Err(say.code.into());
+        }
+        let name = hello
+            .name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(40)
+            .collect();
+        s.pending = Some(Pending {
+            key: key.clone(),
+            name,
+            role: hello.role,
+            digits,
+            until: now_ms() + life,
+            answer: tx,
+        });
+        Ok(())
+    })?;
+    (phones.emit)();
+    let mut early = [0u8; 1];
+    let answer = tokio::select! {
+        biased;
+        _=recv.read(&mut early)=>Err(say.code.to_owned()),
+        _=tokio::time::sleep(Duration::from_millis(life as u64))=>Err(format!("Nobody pressed Allow on {host_name}. Make a new link there.")),
+        yes=rx=> match yes {
+            Ok(true) if conn.close_reason().is_none()=>Ok(turn),
+            _=>Err(format!("{host_name} said no.")),
+        }
+    };
+    phones.with(|s| {
+        if s.asked == turn {
+            s.pending.take_if(|p| p.key == key);
+        }
+    });
+    (phones.emit)();
+    answer
+}
+
 async fn greet(phones: Arc<Phones>, conn: Connection) {
     let key = hex(conn.remote_id().as_bytes());
-    let Ok((mut send, mut recv)) = conn.accept_bi().await else {
+    let Ok(Ok((mut send, mut recv))) = timeout(HANDSHAKE, conn.accept_bi()).await else {
         return;
     };
-    let hello = match read(&mut recv, HELLO).await {
-        Ok(Some(b)) => serde_json::from_slice::<Hello>(&b).ok(),
+    let hello = match timeout(HANDSHAKE, read(&mut recv, HELLO)).await {
+        Ok(Ok(Some(b))) => serde_json::from_slice::<Hello>(&b).ok(),
         _ => None,
     };
     let Some(hello) = hello else {
@@ -1048,7 +1178,16 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
     // A place among the windows first: a phone there is no room for does not spend the code.
     let place = phones.joined.clone().try_reserve_owned();
     let answer = match &place {
-        Ok(_) => phones.admit(&key, &hello, &conn),
+        Ok(_) => {
+            let approved = if hello.pair.is_some() {
+                request(&phones, &conn, &hello, &mut send, &mut recv)
+                    .await
+                    .map(Some)
+            } else {
+                Ok(None)
+            };
+            approved.and_then(|turn| phones.admit(&key, &hello, &conn, turn))
+        }
         Err(_) => Err(Words::to(&hello).full.into()),
     };
     let welcome = match &answer {
@@ -1140,7 +1279,7 @@ pub mod tests {
         "connector_sign_in_cancel", "devices_account_start", "devices_answer", "devices_confirm", "devices_link",
         "devices_link_again", "devices_link_over_ssh", "devices_pair", "devices_rejoin", "devices_remove",
         "devices_set_host", "env_call", "github_sign_in_cancel", "github_sign_in_start", "github_sign_in_wait",
-        "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
+        "phone.answer", "host.hello", "host.stop", "oauth_cancel", "oauth_finish", "oauth_start", "peer_sas_code", "phone.code",
         "phone.code_close", "phone.forget", "phone.set", "phone.status", "preview.answer", "preview.inspect",
         "preview.share", "preview.state", "provider_code_cancel", "provider_code_login", "provider_code_submit",
         "provider_env", "provider_env_secure", "provider_env_set", "update_download", "update_unpack",
@@ -1160,6 +1299,26 @@ pub mod tests {
             b
         };
         b.bind().await.unwrap()
+    }
+
+    pub async fn approve(phones: &Arc<Phones>, link: &mut Link) -> R<()> {
+        let request = timeout(HANDSHAKE, async {
+            loop {
+                if let Some(p) = phones.status()["pending"].get(0) {
+                    break p.clone();
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .map_err(e)?;
+        assert_eq!(request["digits"], link.digits.as_deref().unwrap());
+        assert_eq!(request["role"], json!(link.welcome.role));
+        phones
+            .call("phone.answer", &json!({"key":request["key"],"yes":true}))
+            .await?;
+        link.welcome = seq_remote::finish(&mut link.recv, link.welcome.role).await?;
+        Ok(())
     }
 
     struct Bench {
@@ -1212,7 +1371,11 @@ pub mod tests {
                 pair,
                 ..Hello::default()
             };
-            seq_remote::dial(ep, self.host.clone(), &hello).await
+            let mut link = seq_remote::dial(ep, self.host.clone(), &hello).await?;
+            if hello.pair.is_some() {
+                approve(&self.phones, &mut link).await?;
+            }
+            Ok(link)
         }
     }
 
@@ -1237,6 +1400,104 @@ pub mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn allow_is_local_and_a_redeemed_link_has_no_window_before_allow() {
+        let mut b = bench().await;
+        let phone = local(2, false).await;
+        let other = local(3, false).await;
+        let hello = Hello {
+            v: VERSION,
+            pair: Some(b.code()),
+            ..Default::default()
+        };
+        let mut link = seq_remote::dial(&phone, b.host.clone(), &hello)
+            .await
+            .unwrap();
+        assert!(b.joined.try_recv().is_err());
+        assert_eq!(b.phones.status()["devices"], json!([]));
+        assert!(seq_remote::dial(&other, b.host.clone(), &hello)
+            .await
+            .is_err());
+        let pending = &b.phones.status()["pending"][0];
+        assert_eq!(pending["key"], device_key(&phone));
+        assert_eq!(pending["digits"].as_str().unwrap().len(), 6);
+        for role in [Role::Phone, Role::Computer] {
+            assert!(!Session::new(role).may("phone.answer", &json!({})));
+        }
+        b.phones
+            .call(
+                "phone.answer",
+                &json!({"key":device_key(&phone),"yes":false}),
+            )
+            .await
+            .unwrap();
+        assert!(seq_remote::finish(&mut link.recv, Role::Phone)
+            .await
+            .unwrap_err()
+            .contains("said no"));
+        link.conn.closed().await;
+        assert!(b.joined.try_recv().is_err());
+        assert_eq!(b.phones.status()["pending"], json!([]));
+        assert_eq!(b.phones.status()["devices"], json!([]));
+        assert!(b.dial(&phone, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_or_bad_reveal_never_grants_access() {
+        use seq_remote::wire::{commit, Reveal};
+        let mut b = bench().await;
+        let ep = local(4, false).await;
+        for step in 0..5 {
+            let conn = ep.connect(b.host.clone(), seq_remote::ALPN).await.unwrap();
+            let (mut send, mut recv) = conn.open_bi().await.unwrap();
+            let hello = Hello {
+                v: VERSION,
+                pair: Some(b.code()),
+                commitment: Some(commit(&[1; 32])),
+                ..Default::default()
+            };
+            if step > 0 {
+                write(&mut send, &serde_json::to_vec(&hello).unwrap())
+                    .await
+                    .unwrap();
+            }
+            if step > 1 {
+                let waiting = read(&mut recv, HELLO).await.unwrap().unwrap();
+                assert!(serde_json::from_slice::<Welcome>(&waiting).unwrap().waiting);
+                assert_eq!(b.phones.status()["pending"], json!([]));
+            }
+            if step > 2 {
+                let reveal = Reveal {
+                    a: if step == 3 { [2; 32] } else { [1; 32] },
+                };
+                write(&mut send, &serde_json::to_vec(&reveal).unwrap())
+                    .await
+                    .unwrap();
+                if step == 3 {
+                    assert!(seq_remote::finish(&mut recv, Role::Phone).await.is_err());
+                } else {
+                    timeout(HANDSHAKE, async {
+                        while b.phones.status()["pending"][0].is_null() {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                }
+            }
+            conn.close(0u32.into(), b"done");
+            timeout(HANDSHAKE, async {
+                while !b.phones.status()["pending"][0].is_null() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(b.joined.try_recv().is_err());
+            assert_eq!(b.phones.status()["devices"], json!([]));
+        }
     }
 
     fn device_key(ep: &Endpoint) -> String {
@@ -1329,7 +1590,7 @@ pub mod tests {
         assert!(!b.phones.paired(), "with access off no phone comes back");
     }
 
-    /// What a device may do is what the person here made the code for. Nothing it says changes that, then or later.
+    /// One code accepts either role. Only the approved role works after pairing.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_phone_never_becomes_a_computer() {
         let mut b = bench().await;
@@ -1351,17 +1612,11 @@ pub mod tests {
             async move { seq_remote::dial(phone, host, &hello).await }
         };
 
-        // A phone's code used by something that says it is a computer, and the other way round: neither is let in, and
-        // the code is still there for the one it was made for.
         let made = b.phones.call("phone.code", &Value::Null).await.unwrap();
         assert_eq!(made["code"]["role"], "phone");
         let for_phone = code(made);
-        let why = dial(says(Role::Computer, Some(for_phone.clone())))
-            .await
-            .err()
-            .unwrap();
-        assert!(why.contains("not for a computer"), "{why}");
-        dial(says(Role::Phone, Some(for_phone))).await.unwrap();
+        let mut requested = dial(says(Role::Phone, Some(for_phone))).await.unwrap();
+        approve(&b.phones, &mut requested).await.unwrap();
         let window = b.joined.recv().await.unwrap();
         assert!(!window.line.session.may("terminal.open", &json!({})));
         assert!(!window.line.session.may("settings", &json!({})));
@@ -1371,27 +1626,23 @@ pub mod tests {
         let ask = json!({"role":"computer"});
         let made = b.phones.call("phone.code", &ask).await.unwrap();
         let link = made["code"]["link"].as_str().unwrap();
-        assert!(
-            link.starts_with("nova-computer#"),
-            "no address a browser opens"
-        );
-        let for_computer = code(made.clone());
+        assert!(link.starts_with(PAGE));
+        let for_computer = code(made);
         assert!(dial(says(Role::Computer, Some(for_computer.clone())))
             .await
             .is_err());
         assert_eq!(b.phones.status()["devices"][0]["role"], "phone");
         assert_eq!(b.phones.status()["devices"].as_array().unwrap().len(), 1);
 
-        // Another device: the computer's code never makes a phone, and does make a computer.
+        // Another device can request computer access even from the QR link.
         let other = local(3, false).await;
-        let hello = says(Role::Phone, Some(for_computer.clone()));
-        assert!(seq_remote::dial(&other, b.host.clone(), &hello)
-            .await
-            .is_err());
-        let hello = says(Role::Computer, Some(for_computer));
-        let link = seq_remote::dial(&other, b.host.clone(), &hello)
+        let made = b.phones.call("phone.code", &Value::Null).await.unwrap();
+        let hello = says(Role::Computer, Some(code(made)));
+        let mut link = seq_remote::dial(&other, b.host.clone(), &hello)
             .await
             .unwrap();
+        assert!(link.welcome.waiting && b.joined.try_recv().is_err());
+        approve(&b.phones, &mut link).await.unwrap();
         assert_eq!(link.welcome.role, Role::Computer);
         let window = b.joined.recv().await.unwrap();
         assert!(window.line.session.may("terminal.open", &json!({})));
@@ -1520,6 +1771,20 @@ pub mod tests {
         };
         // The local window closes. Only another local window may take over its shell.
         assert!(open("local", None).is_null());
+        let (tx, mut answers) = mpsc::channel(8);
+        terminals
+            .submit(
+                2,
+                "terminal.write".into(),
+                json!({"id":"local","data":"x"}),
+                tx,
+                Some(Session::new(Role::Computer)),
+            )
+            .unwrap();
+        assert_eq!(
+            answers.blocking_recv().unwrap()["error"]["message"],
+            "Terminal belongs to another window"
+        );
         assert!(open("remote", Some(Session::new(Role::Computer))).is_null());
         assert_eq!(open("again", None), "local");
     }
@@ -1876,7 +2141,9 @@ pub mod tests {
         let before = b
             .phones
             .with(|s| s.live.values().map(Vec::len).sum::<usize>());
-        let live = b.phones.admit(&device_key(&phone), &hello, &link.conn);
+        let live = b
+            .phones
+            .admit(&device_key(&phone), &hello, &link.conn, None);
         assert!(live.is_ok());
         drop(live);
         let after = b
