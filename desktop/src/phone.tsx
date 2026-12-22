@@ -97,6 +97,7 @@ export function PhoneView({ status, now, busy, error, copied, connect, copy, tur
           )}
         </div>
       </div>
+      {status?.untold?.map((name,i) => <p key={i}>{name} has not been told yet. If you lost the device, remove it there too.</p>)}
       {(error || status?.error) && <p role="alert">{error || status?.error}</p>}
       {(status?.on || !!devices.length) && <>
         <h3>Can open this computer</h3>

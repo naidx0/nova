@@ -462,11 +462,14 @@ struct Saved {
     devices: Vec<Device>,
     #[serde(default)]
     retired: HashMap<String, String>,
+    #[serde(default)]
+    untold: HashMap<String, String>,
 }
 
 #[derive(Default)]
 struct State {
     saved: Saved,
+    checking: Option<tokio::sync::watch::Receiver<()>>,
     generation: u64,
     /// Whether a code is open; `link` is that code as the person sees it.
     codes: Pairing,
@@ -619,6 +622,7 @@ pub struct Phones {
     state: Mutex<State>,
     // Turning on and off are whole steps: a second click waits for the first.
     switch: tokio::sync::Mutex<()>,
+    syncing: tokio::sync::Mutex<()>,
 }
 
 fn now_ms() -> i64 {
@@ -772,6 +776,7 @@ impl Phones {
                 joined,
                 state: Mutex::new(state),
                 switch: tokio::sync::Mutex::new(()),
+                syncing: tokio::sync::Mutex::new(()),
             }),
             rx,
         )
@@ -782,7 +787,7 @@ impl Phones {
         let _turn = self.switch.lock().await;
         self.flush();
         if self.with(|s| s.saved.on) && self.listen().await.is_ok() {
-            self.refresh().await;
+            self.ready().await;
         }
     }
 
@@ -840,7 +845,7 @@ impl Phones {
                     let on = p["on"].as_bool().ok_or("Missing on")?;
                     this.set(on).await?;
                     if on {
-                        this.refresh().await;
+                        this.ready().await;
                     }
                 }
                 "phone.code" => {
@@ -892,6 +897,7 @@ impl Phones {
                 })
                 .collect();
             json!({
+                "untold":s.saved.untold.values().collect::<Vec<_>>(),
                 "on": s.saved.on,
                 "listening": s.listening.is_some(),
                 "error": if s.dirty {Some("Access ended. Nova is still saving the change. Keep Nova open.".to_string())} else {s.last_error.clone()},
@@ -946,11 +952,14 @@ impl Phones {
         }
         match (self.bind)().await {
             Ok(ep) => {
-                let task = tokio::spawn(accept(Arc::clone(self), ep.clone()));
+                let (done, checking) = tokio::sync::watch::channel(());
                 self.with(|s| {
+                    let task = tokio::spawn(accept(Arc::clone(self), ep.clone()));
                     s.last_error = None;
+                    s.checking = Some(checking);
                     s.listening = Some(Listening { ep, task });
                 });
+                self.check_start(done);
                 Ok(())
             }
             Err(why) => {
@@ -1006,7 +1015,8 @@ impl Phones {
     pub fn attach(&self, outbound: &Arc<crate::computers::Computers>) {
         let _ = self.outbound.set(Arc::downgrade(outbound));
     }
-    pub(crate) fn network_changed(&self) {
+    pub(crate) fn network_changed(self: &Arc<Self>) {
+        self.background();
         if let Some(c) = self.outbound.get().and_then(std::sync::Weak::upgrade) {
             c.recheck();
         }
@@ -1071,6 +1081,7 @@ impl Phones {
             let now = now_ms();
             self.save(s, |saved| {
                 saved.retired.remove(key);
+                saved.untold.remove(key);
                 if let Some(i) = saved.devices.iter().position(|d| d.key == key) {
                     saved.devices.remove(i);
                 }
@@ -1105,6 +1116,14 @@ impl Phones {
                         && (d.binding == id || !d.via.is_empty())
                 }) {
                     return Ok(());
+                }
+            }
+            if binding.is_none() && s.saved.devices.iter().any(|d| d.key == key) {
+                for peer in s.saved.devices.iter().filter(|d| d.role == Role::Computer) {
+                    s.saved.untold.insert(
+                        peer.key.clone(),
+                        peer.local_name.clone().unwrap_or_else(|| peer.name.clone()),
+                    );
                 }
             }
             s.revoke(key);
@@ -1210,6 +1229,7 @@ impl Phones {
                     .collect();
                 self.save(s, |saved| {
                     saved.retired.remove(key);
+                    saved.untold.remove(key);
                     if let Some(i) = saved.devices.iter().position(|d| d.key == key) {
                         saved.devices.remove(i);
                     }
@@ -1373,6 +1393,7 @@ async fn accept(phones: Arc<Phones>, ep: Endpoint) {
     let mut clock = tokio::time::interval(Duration::from_secs(2));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last = now_ms();
+    let mut retry = tokio::time::Instant::now();
     let mut greeting = futures_util::stream::FuturesUnordered::new();
     let strangers = Arc::new(Semaphore::new(4));
     let keys = Arc::new(Mutex::new(HashMap::<String, Arc<Semaphore>>::new()));
@@ -1386,11 +1407,15 @@ async fn accept(phones: Arc<Phones>, ep: Endpoint) {
                 // Some platforms stop the monotonic clock during sleep.
                 let now = now_ms();
                 if now.saturating_sub(last) > 4000 {
-                    phones.network_changed();
+                    phones.wake();
                     let endpoint=ep.clone();
                     tokio::spawn(async move { endpoint.network_change().await; });
                 }
                 last=now;
+                if retry.elapsed()>=Duration::from_secs(60) && phones.with(|s|!s.saved.untold.is_empty()) {
+                    retry=tokio::time::Instant::now();
+                    phones.background();
+                }
             }
             next = ep.accept(), if greeting.len() < 16 => {
                 let Some(incoming) = next else { return };
@@ -1577,6 +1602,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
         }
         return;
     }
+    phones.ready().await;
     if hello.pair.is_none()
         && phones.with(|s| {
             s.saved
@@ -1585,7 +1611,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
                 .any(|d| d.key == key && d.role == hello.role)
         })
     {
-        phones.refresh().await;
+        phones.background();
     }
     // A place among the windows first: a phone there is no room for does not spend the code.
     let place = phones.joined.clone().try_reserve_owned();

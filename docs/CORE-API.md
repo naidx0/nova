@@ -3443,7 +3443,7 @@ computer comes in the same way with the role `computer` ("Other computers", belo
 | `phone.forget` | `{ key }` | `PhoneStatus`. The device is cut off and needs a new code. |
 
 ```text
-PhoneStatus { on, listening, error: string | null,
+PhoneStatus { on, listening, untold: string[], error: string | null,
   pending: [{ key, name, role, digits, until_ms }],
   devices: [{ key: "<64 hex>", name, role: "phone" | "computer", added_ms, seen_ms, online, unsaved?, by?, chain? }],
   code: { link: "<page>#<host key>.<secret>.<relay host>", role, until_ms } | null }
@@ -3511,7 +3511,9 @@ and names and cannot introduce devices. The phone merges thread lists from the c
 qualifies remote ids with the host key. Opening a row selects its host before reading or writing a thread. `by` names the introducing computer by key and `chain` lists the path to it.
 The desktop announces each introduction once per profile and lists descendants beside Remove.
 
-After a wake or endpoint address change the host discards cached reachability and starts a fresh look, interrupting reconnect delays.
+After starting or waking, the host gives all computers together four seconds to exchange removals before
+admitting devices. Later connections and network changes refresh in the background. `untold` lists computers
+that have yet to acknowledge a removal. Nova retries while access is on, including after restarting.
 Across windows a remote computer can hold three shells and eight terminal calls at once. Remote opens stop at twelve of the sixteen shells so the local desktop keeps room.
 A computer exchanges a removal receipt on a dedicated `sync` greeting, also on restart and when access resumes.
 It names the public pairing commitment so an old receipt cannot remove a later pairing. No RPC passes on that stream.

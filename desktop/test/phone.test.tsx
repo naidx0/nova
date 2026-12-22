@@ -90,3 +90,7 @@ test("known computers say whether they answer, and offer Open and Remove", () =>
   assert.match(list({ version: "0.4.0" }), new RegExp(`Online with ${product} 0\\.4\\.0, this one is 0\\.4\\.1`));
   for (const act of ["Open Birch", "Remove Birch"]) assert.match(list({}), new RegExp(`aria-label="${act}"`));
 });
+
+test("a removal names every computer still waiting for it", () => {
+  assert.match(draw({untold:["Laptop"]}),/Laptop has not been told yet/);
+});

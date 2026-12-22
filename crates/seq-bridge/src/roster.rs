@@ -14,14 +14,8 @@ impl Saved {
 
 impl Phones {
     pub async fn remove(self: &Arc<Self>, key: &str) -> R<()> {
-        let peers = self.computers();
         let result = self.forget(key);
-        futures_util::stream::iter(peers)
-            .for_each_concurrent(4, |peer| {
-                let leave = peer.key == key || peer.via.iter().any(|k| k == key);
-                self.exchange(peer, leave)
-            })
-            .await;
+        self.refresh().await;
         result
     }
 
@@ -137,46 +131,111 @@ impl Phones {
         Ok(())
     }
 
-    pub(super) async fn refresh(self: &Arc<Self>) {
-        futures_util::stream::iter(self.computers())
-            .for_each_concurrent(4, |peer| self.exchange(peer, false))
-            .await;
+    pub(super) fn check_start(self: &Arc<Self>, done: tokio::sync::watch::Sender<()>) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            this.refresh().await;
+            drop(done);
+        });
     }
 
-    async fn exchange(self: &Arc<Self>, peer: Device, leave: bool) {
+    pub(super) async fn ready(&self) {
+        if let Some(mut check) = self.with(|s| s.checking.clone()) {
+            let _ = check.changed().await;
+        }
+    }
+
+    pub(super) fn wake(self: &Arc<Self>) {
+        let (done, check) = tokio::sync::watch::channel(());
+        self.with(|s| s.checking = Some(check));
+        self.check_start(done);
+        if let Some(c) = self.outbound.get().and_then(std::sync::Weak::upgrade) {
+            c.recheck();
+        }
+    }
+
+    pub(super) fn background(self: &Arc<Self>) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            let Ok(_guard) = this.syncing.try_lock() else {
+                return;
+            };
+            this.refresh().await;
+        });
+    }
+
+    pub(crate) async fn refresh(self: &Arc<Self>) {
+        let (peers, generation) = self.with(|s| {
+            let mut peers = Vec::new();
+            for d in s.saved.devices.iter().filter(|d| d.role == Role::Computer) {
+                peers.push((d.key.clone(), d.binding.clone(), d.relay.clone(), false));
+            }
+            for key in s.saved.untold.keys() {
+                if let Some(binding) = s.saved.retired.get(key) {
+                    peers.push((key.clone(), binding.clone(), None, true));
+                }
+            }
+            (peers, s.generation)
+        });
+        let all = futures_util::stream::iter(peers)
+            .for_each_concurrent(None, |(key, binding, relay, leave)| {
+                self.exchange(key, binding, relay, leave, generation)
+            });
+        let _ = timeout(Duration::from_secs(4), all).await;
+    }
+
+    async fn exchange(
+        self: &Arc<Self>,
+        key: String,
+        binding: String,
+        relay: Option<String>,
+        leave: bool,
+        generation: u64,
+    ) {
         let Some(ep) = self.endpoint() else { return };
-        let Some(id) = seq_remote::ticket::unhex::<32>(&peer.key)
+        let Some(id) = seq_remote::ticket::unhex::<32>(&key)
             .and_then(|b| seq_remote::iroh::EndpointId::from_bytes(&b).ok())
         else {
             return;
         };
-        let addr =
-            crate::computers::address(id, peer.relay.as_deref().and_then(|r| r.parse().ok()));
+        let addr = crate::computers::address(id, relay.as_deref().and_then(|r| r.parse().ok()));
         let hello = Hello {
             v: VERSION,
             role: Role::Computer,
             sync: true,
-            leave: leave.then(|| peer.binding.clone()),
+            leave: leave.then(|| binding.clone()),
             ..Default::default()
         };
-        let Ok(Ok(mut link)) =
-            timeout(Duration::from_secs(4), seq_remote::dial(&ep, addr, &hello)).await
-        else {
+        let Ok(mut link) = seq_remote::dial(&ep, addr, &hello).await else {
             return;
         };
-        if !leave && link.welcome.removed.as_ref() == Some(&peer.binding) {
-            self.withdraw(&peer.key, &peer.binding);
+        let mut confirmed = false;
+        if link.welcome.removed.as_ref() == Some(&binding) {
+            if !leave {
+                self.withdraw(&key, &binding);
+            }
+            confirmed = true;
         } else if !leave {
             if let Some(roster) = link.welcome.roster.take() {
-                if self.merge(&peer.key, roster).is_ok() {
+                if self.merge(&key, roster).is_ok() {
                     let bytes = self.roster(Role::Computer).to_string();
-                    let _ = timeout(HANDSHAKE, async {
-                        write(&mut link.send, bytes.as_bytes()).await?;
-                        read(&mut link.recv, 16).await
-                    })
-                    .await;
+                    confirmed = write(&mut link.send, bytes.as_bytes()).await.is_ok()
+                        && matches!(read(&mut link.recv,16).await,Ok(Some(b)) if b==b"ok");
                 }
             }
+        }
+        if confirmed
+            && self.with(|s| {
+                s.generation == generation
+                    && s.saved.untold.contains_key(&key)
+                    && self
+                        .save(s, |saved| {
+                            saved.untold.remove(&key);
+                        })
+                        .is_ok()
+            })
+        {
+            (self.emit)();
         }
         link.conn.close(0u32.into(), b"synced");
     }
@@ -195,6 +254,7 @@ impl Phones {
         self.with(|s| {
             let removed = s.saved.retired.get(key).cloned();
             if !s.saved.on
+                || s.dirty
                 || (removed.is_none()
                     && !s
                         .saved

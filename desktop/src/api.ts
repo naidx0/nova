@@ -626,6 +626,7 @@ export type PairCode = {
 /** One turn of a coding thread, as the `runs` station reads it (docs/CORE-API.md "Command Center stations"). */
 /** Phone access on this computer: the switch, the paired devices, and the code on screen while one is open. */
 export type PhoneStatus = {
+  untold?: string[];
   on: boolean;
   listening: boolean;
   error: string | null;

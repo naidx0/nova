@@ -976,3 +976,58 @@ async fn incoming_removal_closes_a_window_even_when_saving_fails() {
     assert_eq!(keys(&b).await.len(), 1);
     win.link("refused").await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reconnect_does_not_wait_for_a_sleeping_computer() {
+    let book = MemoryLookup::new();
+    let (a, b) = tokio::join!(side(1, "A", &book), side(2, "B", &book));
+    b.add(&a).await;
+    let phone = endpoint(3, &book, false).await;
+    let link = link_for(&a.phones, "phone").await;
+    let first = raw(&a.phones, &phone, &link, Role::Phone).await.unwrap();
+    first.conn.close(0u32.into(), b"done");
+    b.phones.set(false).await.unwrap();
+    let hello = Hello {
+        v: VERSION,
+        ..Default::default()
+    };
+    let host = a.phones.endpoint().unwrap().id();
+    timeout(
+        Duration::from_secs(2),
+        seq_remote::dial(&phone, host.into(), &hello),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removal_retry_survives_restart_and_network_change() {
+    let book = MemoryLookup::new();
+    let (a, b, c) = tokio::join!(
+        side(1, "A", &book),
+        side(2, "B", &book),
+        side(3, "C", &book)
+    );
+    let ka = b.add(&a).await;
+    c.add(&a).await;
+    let kb = b.phones.address().unwrap();
+    c.phones.set(false).await.unwrap();
+    a.phones.remove(&kb).await.unwrap();
+    assert_eq!(a.phones.status()["untold"], json!(["C"]));
+    a.phones.set(false).await.unwrap();
+    let (again, _joined) = phones(a.dir.path(), 1, "A", &book).await;
+    assert_eq!(again.status()["untold"], json!(["C"]));
+    c.phones.set(true).await.unwrap();
+    assert!(keys(&c).await.contains(&kb));
+    again.set(true).await.unwrap();
+    again.network_changed();
+    timeout(SOON, async {
+        while again.status()["untold"] != json!([]) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(keys(&c).await == [ka]);
+}
