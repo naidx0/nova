@@ -111,14 +111,14 @@ async function persistent(t) {
     }
     await rm(world, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
-  const start = () => {
-    const child = spawn(resolve("target/debug/seq-bridge"), ["--persist"], { env, windowsHide: true, stdio: "ignore" });
+  const start = (args = ["--persist"]) => {
+    const child = spawn(resolve("target/debug/seq-bridge"), args, { env, windowsHide: true, stdio: "ignore" });
     const run = { child, done: once(child, "exit") };
     children.push(run);
     return run;
   };
-  const launch = async () => {
-    const run = start();
+  const launch = async (args) => {
+    const run = start(args);
     for (let i = 0; i < 300 && run.child.exitCode === null; ++i) {
       if (existsSync(path)) {
         const descriptor = JSON.parse(readFileSync(path, "utf8"));
@@ -136,6 +136,19 @@ async function persistent(t) {
   }
   return { ...await launch(), launch, start, attach, path, project: join(world, "Studio"), env };
 }
+
+test("the saved login entry starts a host that answers host.hello", async t => {
+  const h = await persistent(t);
+  const desk = await h.attach();
+  await desk.call("start_at_login_set", { on: true });
+  const command = readFileSync(join(h.env.SEQUENCE_DEBUG_PROFILE, "start-at-login"), "utf8");
+  const match = /^"([^"]+)" (\S+)$/.exec(command);
+  assert.equal(realpathSync(match[1]), realpathSync(resolve("target/debug/seq-bridge" + (process.platform === "win32" ? ".exe" : ""))));
+  await desk.call("host.stop");
+  await h.done;
+  const restarted = await h.launch([match[2]]);
+  assert.equal((await (await h.attach()).call("host.hello")).pid, restarted.child.pid);
+});
 
 test("persistent host authenticates, keeps a PTY across detach and stops cleanly", { timeout: 30000 }, async t => {
   const h = await persistent(t);

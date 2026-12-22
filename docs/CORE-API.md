@@ -3421,6 +3421,9 @@ when a code is used, locks or expires, and `restarted` for each code the app's r
 `peers://redeemed` (a pending join was answered: the `RedeemReply` view, with the code's `target` on a refusal too, 840, and the `request` its pending reply named), `peers://team` (`{ team_id }`: a newer chain
 arrived) and `peers://notice`.
 
+The bridge command `start_at_login_set { on }` registers or removes the current user's login entry.
+It launches the persistent bridge with `--persist`, which answers `host.hello` without a window.
+
 ## Phone access (`crates/seq-bridge/src/phone.rs`, `crates/seq-remote`)
 
 A phone or any browser is one more window of the background host. It opens `desktop/go` (built by

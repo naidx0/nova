@@ -1,5 +1,5 @@
 //! Always-on (543; docs/design/device-to-device.md, "What is wrong" 7). Start at login writes and removes the
-//! app's own value under the current user's Run key (macOS: a LaunchAgent, Linux: XDG autostart; 648) with `--background` (no admin, no service); Keep awake
+//! app's own value under the current user's Run key (macOS: a LaunchAgent, Linux: XDG autostart; 648) with `--persist` (no admin, no service); Keep awake
 //! holds the power request while a linked computer is connected or a run is active and lets it go otherwise.
 //! The registry and the power call sit behind [`Os`]; tests drive a fake.
 
@@ -31,7 +31,7 @@ static HOLDER: Mutex<Option<Child>> = Mutex::new(None);
 pub trait Os: Send + Sync {
     /// The command our Run value starts (`None`: no value of ours).
     fn at_login(&self) -> R<Option<String>>;
-    /// `Some(exe)` registers `exe --background` at login, `None` removes our entry; a refusal is one plain line.
+    /// `Some(exe)` registers `exe --persist` at login, `None` removes our entry; a refusal is one plain line.
     fn set_at_login(&self, exe: Option<&Path>) -> R<()>;
     /// Hold the power request or let it go: system-required only, the display may still sleep.
     fn stay_awake(&self, on: bool) -> R<()>;
@@ -256,7 +256,7 @@ pub fn names(found: &str, exe: &Path) -> bool {
 }
 
 pub fn run_value(exe: &Path) -> String {
-    format!("\"{}\" --background", exe.display())
+    format!("\"{}\" --persist", exe.display())
 }
 
 /// A LaunchAgent, not SMAppService: the app supports macOS 12, SMAppService needs 13 and a signed bundle.
@@ -281,11 +281,11 @@ impl Entry {
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t\
                      <string>{ID}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>"
                 ),
-                "</string>\n\t\t<string>--background</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n</dict>\n</plist>\n",
+                "</string>\n\t\t<string>--persist</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n</dict>\n</plist>\n",
             ),
             Entry::Autostart => (
                 format!("[Desktop Entry]\nType=Application\nName={PRODUCT}\nExec=\""),
-                "\" --background\nX-GNOME-Autostart-enabled=true\n",
+                "\" --persist\nX-GNOME-Autostart-enabled=true\n",
             ),
         }
     }
@@ -468,7 +468,7 @@ pub fn tick(os: &dyn Os, holder: &Mutex<Option<Child>>, held: &mut bool, want: b
     }
 }
 
-/// Start at login on or off over `os`: on writes `"<exe>" --background`, off removes the value.
+/// Start at login on or off over `os`: on writes `"<exe>" --persist`, off removes the value.
 pub fn set_login(os: &dyn Os, exe: &Path, on: bool) -> R<()> {
     os.set_at_login(on.then_some(exe))
 }
@@ -653,7 +653,7 @@ impl Api {
             .is_some_and(|(found, exe)| names(&found, &exe))
     }
 
-    /// On registers this exe with `--background` for the current user's login; off removes the entry. Either way the
+    /// On registers this exe with `--persist` for the current user's login; off removes the entry. Either way the
     /// person's choice wins over the host's.
     pub fn start_at_login_set(&self, on: bool) -> R<()> {
         set_login(&*system(), &std::env::current_exe().map_err(e)?, on)?;

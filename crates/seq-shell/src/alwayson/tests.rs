@@ -35,7 +35,7 @@ impl Os for Fake {
 }
 
 #[test]
-fn on_writes_the_exe_with_the_background_flag_and_off_removes_the_value() {
+fn on_writes_the_exe_with_the_persistent_host_flag_and_off_removes_the_value() {
     // The seam carries the exe (648): each platform writes its own form, the Run value is this one.
     let os = Fake::default();
     let exe = Path::new(r"C:\Program Files\Sequence\sequence.exe");
@@ -43,7 +43,7 @@ fn on_writes_the_exe_with_the_background_flag_and_off_removes_the_value() {
     assert_eq!(os.at_login.lock().unwrap().as_deref(), Some(exe));
     assert_eq!(
         run_value(exe),
-        "\"C:\\Program Files\\Sequence\\sequence.exe\" --background"
+        "\"C:\\Program Files\\Sequence\\sequence.exe\" --persist"
     );
     set_login(&os, Path::new("ignored"), false).unwrap();
     assert_eq!(*os.at_login.lock().unwrap(), None);
@@ -93,13 +93,13 @@ fn a_path_cannot_add_a_plist_key_or_a_second_argument() {
     assert_eq!(plist.matches("<key>").count(), 3, "{plist}");
     assert!(plist.contains(
         "<string>/A&lt;/string&gt;&lt;string&gt;-e&lt;/string&gt;&lt;/array&gt;&lt;key&gt;Program\
-         &lt;/key&gt;&lt;string&gt;/bin/sh</string>\n\t\t<string>--background</string>"
+         &lt;/key&gt;&lt;string&gt;/bin/sh</string>\n\t\t<string>--persist</string>"
     ));
     let desktop = Entry::Autostart.render(Path::new(ODD)).unwrap();
     assert!(
         desktop.contains(
             r#"
-Exec="/Apps/My \\"Seq\\" \\$HOME \\`x\\` <c>&d/sequence" --background
+Exec="/Apps/My \\"Seq\\" \\$HOME \\`x\\` <c>&d/sequence" --persist
 "#
         ),
         "{desktop}"
@@ -157,7 +157,7 @@ fn an_entry_changed_by_hand_is_left_as_it_is_on_and_off() {
         let file = entry.file(dir.path());
         let ours = std::fs::read_to_string(&file).unwrap();
         for edited in [
-            ours.replace("--background", "--background --verbose"),
+            ours.replace("--persist", "--persist --verbose"),
             // Unescaped in both forms: a raw quote ends Exec's argument, a raw tag adds a plist argument.
             ours.replace("/Apps/sequence", "/Apps/a\" \"--evil</string><string>x"),
             ours.replace('\n', "\r\n"),
