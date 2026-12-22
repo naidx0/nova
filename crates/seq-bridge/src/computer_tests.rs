@@ -854,7 +854,10 @@ async fn repair(reverse: bool, case: u8) {
         } else {
             b.add(&a).await;
         }
+        // Each direct link to the introducer has its own binding.
         a.phones.remove(&kc).await.unwrap();
+        assert!(keys(&a).await == [b.phones.address().unwrap()]);
+        b.phones.remove(&kc).await.unwrap();
     } else {
         b.add(&a).await;
         // Lose just the leave message, as when the peer sleeps through Remove.
