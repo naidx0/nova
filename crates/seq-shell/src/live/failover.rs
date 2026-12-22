@@ -173,6 +173,31 @@ impl Live {
             })
     }
 
+    /// How the account [`Self::try_account_for`] names is connected, from its row alone: no key is read. `None` when it
+    /// cannot be read.
+    pub(crate) fn account_kind(
+        &self,
+        thread_id: i64,
+        provider: &str,
+    ) -> Option<seq_accounts::AccountKind> {
+        let lineage = self.lineage(thread_id);
+        let scopes = self.default_scopes(&lineage);
+        let find = |db: &seq_accounts::Accounts| -> seq_accounts::Result<_> {
+            for thread in lineage {
+                let Some(pin) = db.pin(thread)? else { continue };
+                let account = db.get(&pin.account_id)?;
+                if account.provider == provider {
+                    return Ok(account.kind);
+                }
+            }
+            if let Some(id) = db.default_for(&scopes, provider)? {
+                return Ok(db.get(&id)?.kind);
+            }
+            Ok(db.first_for(provider)?.map(|a| a.kind).unwrap_or_default())
+        };
+        self.accounts.with(|db| find(db).ok()).flatten()
+    }
+
     /// The scopes a default account is looked up in for a thread's `lineage`, nearest first: the registered project of
     /// each thread along it (by folder), the workspaces those projects are linked into (by id), then `global`. The app
     /// links a project into a workspace by its folder (App.tsx `wsLink`), so a link names either the id or the folder.

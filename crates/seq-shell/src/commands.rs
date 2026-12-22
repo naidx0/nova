@@ -1050,7 +1050,7 @@ impl Api {
     /// Whose question one in `thread` is: the thread's title, and the top of its tree when that is another thread, so a
     /// window can show a side agent's question where the person looks.
     pub fn asker(&self, thread: i64) -> Option<(Option<i64>, String)> {
-        let read = move |s: &sequence_core::Store| {
+        let read = move |s: &sequence_core::Store| -> R<_> {
             let title = s.thread(thread).map_err(crate::e)?.map(|t| t.title);
             let lead = sequence_core::inbox::root_of(s, thread).filter(|lead| *lead != thread);
             Ok(title.map(|title| (lead, title)))

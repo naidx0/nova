@@ -469,6 +469,17 @@ async fn a_run_takes_the_persons_default_before_the_first_account_and_a_pin_wins
     // A default of another provider is never taken.
     let codex = accounts.add("codex", "Codex", None, false).unwrap();
     assert_eq!(live.account_for(bare, "codex").account_id, codex.id);
+
+    // Whether a chat is billed by the token is said of the account it runs on, with a plan beside it.
+    use seq_accounts::AccountKind::{Cli, Endpoint};
+    let billed = accounts
+        .add_endpoint("claude", "Mine", "http://127.0.0.1:8317", None)
+        .unwrap();
+    let kind = |t: i64| live.account_kind(t, "claude");
+    assert_eq!((kind(bare), kind(in_project)), (Some(Cli), Some(Cli)));
+    accounts.pin_thread(bare, &billed.id).unwrap();
+    assert_eq!((kind(bare), kind(child)), (Some(Endpoint), Some(Endpoint)));
+    assert_eq!(kind(in_project), Some(Cli));
     drop(accounts);
     let _ = std::fs::remove_dir_all(dir);
 }

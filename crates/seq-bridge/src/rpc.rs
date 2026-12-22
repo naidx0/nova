@@ -365,7 +365,12 @@ pub fn dispatch(
                     }
                 }
             }
-            json!({"live_status":channel.and_then(|env| env.live_status(tid)),"preview_uid":preview_uid,"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
+            let host = files::host_state(api, &p);
+            let mut detail = api.v2_thread_detail(s("thread")?)?;
+            if !host.is_null() {
+                detail.account = None;
+            }
+            json!({"live_status":channel.and_then(|env| env.live_status(tid)),"preview_uid":preview_uid,"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":detail,"messages":messages,"artifacts":artifacts,"host":host})
         }
         "artifact" => {
             let id = p["id"].as_i64().ok_or("Missing artifact")?;

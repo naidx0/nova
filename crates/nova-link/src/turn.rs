@@ -311,6 +311,8 @@ pub struct Snapshot {
     pub agents: Vec<Agent>,
     pub memory: Option<Memory>,
     pub pick: Option<Pick>,
+    /// Its account is the person's own plan, or billed by the token. `None` when the engine cannot say.
+    pub on_plan: Option<bool>,
 }
 
 impl Snapshot {
@@ -329,6 +331,7 @@ impl Snapshot {
                 .unwrap_or_default(),
             memory: memory(&about["context_used"], &about["context_max"]),
             pick: pick(&about["seat"], "agent"),
+            on_plan: about["account"].as_str().map(|kind| kind == "cli"),
             ..Snapshot::default()
         };
         snap.turn.folder = folder.into();

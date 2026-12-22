@@ -48,6 +48,7 @@ pub struct Chat {
     memory: Said<Option<Memory>>,
     pick: Said<Option<Pick>>,
     usage: Said<Option<Usage>>,
+    on_plan: Option<bool>,
 }
 
 /// What a turn used so far.
@@ -57,7 +58,8 @@ struct Usage {
     written: u64,
     /// `None` once any part of it has no known cost.
     usd: Option<f64>,
-    plan: bool,
+    /// As in [`Snapshot::on_plan`].
+    plan: Option<bool>,
 }
 
 /// A value and the one the window was last told.
@@ -99,6 +101,7 @@ impl Chat {
             memory: Said::default(),
             pick: Said::default(),
             usage: Said::default(),
+            on_plan: None,
         }
     }
 
@@ -248,6 +251,10 @@ impl Chat {
         self.plan.now = snap.plan;
         self.memory.now = snap.memory;
         self.pick.now = snap.pick;
+        self.on_plan = snap.on_plan;
+        if let Some(usage) = &mut self.usage.now {
+            usage.plan = snap.on_plan;
+        }
         let named = std::mem::replace(&mut self.agents.now, snap.agents);
         self.name_agents(&|id| Some(named.iter().find(|a| a.id == id)?.now.clone()));
         if let Sync::Live { pos, log, .. } = &mut self.sync {
@@ -289,8 +296,9 @@ impl Chat {
             session: session(),
             read: u.read,
             written: u.written,
-            usd: u.usd,
-            plan: u.plan,
+            // A bill or not is said with the amount, so an amount waits until that is known.
+            usd: u.usd.filter(|_| u.plan.is_some()),
+            plan: u.plan == Some(true),
         }));
         out.extend(self.pick.news().flatten().map(|pick| Event::Pick {
             session: session(),
@@ -316,17 +324,10 @@ impl Chat {
                 read,
                 written,
                 usd,
-                plan: false,
+                plan: self.on_plan,
             },
         };
         self.usage.now = Some(new);
-    }
-
-    /// Whether its turns run on the person's own plan.
-    pub fn on_plan(&mut self, plan: bool) {
-        if let Some(usage) = &mut self.usage.now {
-            usage.plan = plan;
-        }
     }
 
     fn draw(&mut self, session: Id) -> Option<Event> {
@@ -684,15 +685,17 @@ mod tests {
     fn a_turns_usage_adds_up_and_an_unknown_cost_stays_unknown() {
         let mut chat = Chat::new();
         let now = Instant::now();
-        chat.take(Engine::new(Vec::new()).copy(0, false), now);
+        let copy = |on_plan| Snapshot {
+            on_plan,
+            ..Engine::new(Vec::new()).copy(0, false)
+        };
+        chat.take(copy(Some(true)), now);
         chat.news(&"1".into());
         let used = |input: u64, cost: Option<u64>| {
             json!({"type":"usage","input_tokens":input,
             "cache_read_tokens":100,"output_tokens":5,"cost_micro_usd":cost})
         };
-        let said = |chat: &mut Chat, event: &Value| {
-            chat.hear(event, false, now);
-            chat.on_plan(true);
+        let news = |chat: &mut Chat| {
             chat.news(&"1".into()).into_iter().find_map(|e| match e {
                 Event::Usage {
                     read,
@@ -704,11 +707,23 @@ mod tests {
                 _ => None,
             })
         };
+        let said = |chat: &mut Chat, event: &Value| {
+            chat.hear(event, false, now);
+            news(chat)
+        };
         said(&mut chat, &text("a"));
         let first = said(&mut chat, &used(10, Some(500_000)));
         assert_eq!(first, Some((110, 5, Some(0.5), true)));
         let second = said(&mut chat, &used(10, None));
         assert_eq!(second, Some((220, 10, None, true)));
+
+        let mut chat = Chat::new();
+        chat.take(copy(None), now);
+        said(&mut chat, &text("a"));
+        let unsure = said(&mut chat, &used(10, Some(500_000)));
+        assert_eq!(unsure, Some((110, 5, None, false)), "a bill or not");
+        chat.take(copy(Some(false)), now + LATER);
+        assert_eq!(news(&mut chat), Some((110, 5, Some(0.5), false)));
     }
 
     #[test]

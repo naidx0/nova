@@ -237,6 +237,10 @@ pub struct V2ThreadDetail {
     /// The agent, model and effort the thread runs on now (`Store::thread_side`): what its composer shows until the
     /// person picks another.
     pub seat: sequence_core::context_handoff::Side,
+    /// How the account the thread runs on now is connected: `cli` is the person's own sign-in, the others are billed
+    /// by the token. `None` when it is not known, as for a thread another computer runs. Never its name.
+    #[serde(default)]
+    pub account: Option<seq_accounts::AccountKind>,
 }
 
 /// One plan limit under the chat box: how much of an account's tightest current window is used, in thousandths
@@ -864,6 +868,7 @@ fn build_thread_detail(
         step,
         limit: limits::thread_hold(s, &thread, now),
         seat,
+        account: None,
     })
 }
 
@@ -1438,6 +1443,11 @@ impl Api {
                 Some(live) => live.compact_at(tid, provider, detail.context_max),
                 None => seq_providers::compact_at(provider, detail.context_max, &|_| None),
             };
+        }
+        // "claude@ab12cd34" runs on another computer, on an account of that computer's.
+        if !detail.seat.agent.is_empty() && !detail.seat.agent.contains('@') {
+            let live = self.live.get();
+            detail.account = live.and_then(|l| l.account_kind(tid, &detail.seat.agent));
         }
         Ok(detail)
     }

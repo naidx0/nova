@@ -578,7 +578,9 @@ the view draws a bar of `used_permille / 1000`. `usage_label` and `usage_pct` (e
 older views. `seat: {agent, model?, effort?}` (`Store::thread_side`) is what the thread runs on now: the seat that ran
 its last chat turn (after failover, the agent that finished it), else its last turn's agent and model, else its own
 agent. The thread's agent in `limits` is this `seat.agent`, and so is a workbench row's `agent` (its provider mark). The composer of an open thread shows `seat` until the person
-picks another model there; a pick in a thread never changes the app's default.
+picks another model there; a pick in a thread never changes the app's default. `detail.account` is how the account the
+thread runs on now is connected: `cli` (the person's own sign-in, a plan) or `key`, `endpoint` or `custom` (billed by the
+token). It is `null` when that is not known, as for a thread another computer runs, and never an account's name.
 
 ### Continue a local coding run
 
@@ -6713,6 +6715,9 @@ use a string `thread` while shell operations take numeric `thread_id`.
   `artifacts` lists the latest outputs across threads or one thread's page. Across threads it leaves out a source
   file a turn wrote or edited (kind `code` with a path, not a picture): Files changed lists it, and the thread's
   page still has it. `artifact({id})` reopens the content.
+- `agent_command {provider}` returns what a person types in that shell to start the agent's own program, quoted for it:
+  its path and nothing else, so it runs as they set it up, on their own sign-in. An agent that is not installed is an
+  error. Nothing is started: the window writes the line to a terminal it opened.
 - `terminal.open` takes a unique id, cols, rows and a stored project or thread. A thread's worktree wins.
   With `resume:true`, it can claim a detached shell in the same thread and working folder and return its
   existing id. A fresh shell returns null and uses the supplied id. Only the attached owner can write,
