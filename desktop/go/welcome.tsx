@@ -4,6 +4,7 @@ import "../src/theme.css";
 import "./go.css";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { connectionMessage } from "./link";
 import { Orb } from "./orb";
 import { pairing, type Session } from "./boot";
 
@@ -23,7 +24,7 @@ export function PasteCode() {
       e.preventDefault();
       openCode(text).catch(() => say("That is not a link from Nova. Copy it again from the computer."));
     }}>
-      <input value={text} onChange={(e) => { type(e.target.value); say(""); }} placeholder="Paste the link from Nova"
+      <input onPaste={event => { if (!event.clipboardData.getData("text")) say(connectionMessage({kind:"paste"})); }} value={text} onChange={(e) => { type(e.target.value); say(""); }} placeholder="Paste the link from Nova"
         aria-label="Link from Nova" autoComplete="off" autoCapitalize="off" spellCheck={false} />
       <button className="sq solid" disabled={!text.trim()}>Connect</button>
       {bad && <p role="alert">{bad}</p>}

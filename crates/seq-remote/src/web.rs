@@ -77,7 +77,11 @@ impl Remote {
                 ep,
             }),
             Err(why) => {
+                let relay_down = why == UNREACHABLE && ep.addr().relay_urls().next().is_none();
                 ep.close().await;
+                if relay_down {
+                    return Err(err("relay unavailable"));
+                }
                 // The page keeps trying a computer that is away, and stops at one that said no.
                 Err(err(if why == UNREACHABLE {
                     why

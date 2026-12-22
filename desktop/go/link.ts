@@ -14,6 +14,16 @@ export type Wire = {
 };
 export type LinkState = { digits?: string; at: "connecting" | "waiting" | "online" | "away" | "refused"; why?: string; name?: string };
 
+type ConnectionIssue = { kind: "offline" | "relay" | "paste" } | { kind: "silent"; name: string; time: string };
+export function connectionMessage(issue: ConnectionIssue) {
+  switch (issue.kind) {
+    case "offline": return "This phone is offline.";
+    case "relay": return "The relay between your devices cannot be reached.";
+    case "paste": return "Paste the link from the computer instead.";
+    case "silent": return issue.name + " has not answered since " + issue.time + ". It may be asleep.";
+  }
+}
+
 const WRITES = new Set(["action", "answer", "send", "stop", "stopChild"]);
 // A relay carries about 120 KB a second, so the two large reads run at most once in this long however often they are due.
 const HEAVY = new Set(["detail", "home"]);
@@ -60,6 +70,7 @@ export class Link {
   private last = new Map<string, number>();
   private open: string[] = [];
   private tries = 0;
+  private heard?: Date;
   private wake?: () => void;
   private ended = false;
 
@@ -77,6 +88,13 @@ export class Link {
   private set(state: LinkState) {
     this.state = { name: this.state.name, ...state };
     this.watchers.forEach((fn) => fn());
+  }
+
+  private away(why?: string) {
+    if (globalThis.navigator?.onLine === false) return connectionMessage({kind:"offline"});
+    if (why === "relay unavailable") return connectionMessage({kind:"relay"});
+    if (!this.heard || !this.state.name) return why;
+    return connectionMessage({kind:"silent", name:this.state.name, time:this.heard.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})});
   }
 
   /** Connect, and connect again whenever the link drops, until the computer refuses this device. */
@@ -105,7 +123,7 @@ export class Link {
           this.set({ at: "refused", why: why.slice(9) });
           return this.fail(why.slice(9));
         }
-        this.set({ at: "away", why });
+        this.set({ at: "away", why: this.away(why) });
         await this.rest();
         continue;
       }
@@ -116,6 +134,7 @@ export class Link {
       const over = new Promise<void>((done) => (this.over = done));
       this.wire = wire;
       this.sending = Promise.resolve();
+      this.heard = new Date();
       this.set({ at: "online", name: welcome.host });
       if (this.open.length) void this.call("watch_threads", { threads: this.open }).catch(() => {});
       waited.forEach((c) => this.put(c));
@@ -136,6 +155,7 @@ export class Link {
     try {
       for (let text; (text = await wire.next()) !== undefined; ) {
         if (this.wire !== wire) return;
+        this.heard = new Date();
         const msg = JSON.parse(text);
         if (msg.id == null) {
           if (msg.method === "event") this.tell(msg.params);
@@ -162,7 +182,7 @@ export class Link {
         this.calls.delete(id);
         c.no(new Error(DROPPED));
       }
-    this.set({ at: "away" });
+    this.set({ at: "away", why: this.away() });
     this.tell({ topic: "dropped" });
   }
 

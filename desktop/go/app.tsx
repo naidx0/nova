@@ -72,7 +72,7 @@ function Away({ link }: { link: Link }) {
   if (!shown || state.at === "online") return null;
   return (
     <button className="away" onClick={() => void link.check()}>
-      <WifiSlash /><span className="truncate">{(state.name || "Your computer") + " is not answering"}</span><b>Try now</b>
+      <WifiSlash /><span className="truncate">{state.why || (state.name || "Your computer") + " is not answering"}</span><b>Try now</b>
     </button>
   );
 }

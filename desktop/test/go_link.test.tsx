@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergedHomes, AWAY, DROPPED, Link, type Wire } from "../go/link";
+import { connectionMessage, mergedHomes, AWAY, DROPPED, Link, type Wire } from "../go/link";
 import { extended, joined } from "../go/history";
 import { codeIn, deviceName, forget, remember, slot, use } from "../go/store";
 
@@ -44,6 +44,13 @@ test("merged phone rows route equal ids and pending questions to their own compu
   assert.deepEqual(result.owners.get("other:1"),{host:"other",name:"Studio",id:"1"});
   assert.equal(result.owners.has("1"),false);
   assert.equal(other.pending[0].item.thread_id,1);
+});
+
+test("a phone tells a lost network from an unreachable relay and a sleeping computer", () => {
+  assert.equal(connectionMessage({kind:"offline"}),"This phone is offline.");
+  assert.equal(connectionMessage({kind:"relay"}),"The relay between your devices cannot be reached.");
+  assert.equal(connectionMessage({kind:"silent",name:"Studio",time:"2:14 pm"}),"Studio has not answered since 2:14 pm. It may be asleep.");
+  assert.equal(connectionMessage({kind:"paste"}),"Paste the link from the computer instead.");
 });
 
 test("a waiting phone sends nothing until the final welcome", async () => {
