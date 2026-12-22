@@ -115,6 +115,31 @@ pub struct FileDiff {
     pub lines: Vec<Line>,
 }
 
+/// What work is made of. Searching, opening and fetching are `Read`; a tool nobody knows is `Run`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Think,
+    Read,
+    Edit,
+    #[default]
+    Run,
+}
+
+/// One thing an agent did with a tool.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Call {
+    pub kind: Kind,
+    /// A path below the session's folder, a command, or what was searched for. Short.
+    pub target: String,
+    /// What came of it in a few words, such as `+9 -9` or `48 passed`: never what a file holds. Empty when it is not
+    /// known. It may come a moment after the call ended.
+    pub result: String,
+    pub at_ms: i64,
+    /// `None` while it runs.
+    pub took_ms: Option<u64>,
+    pub failed: bool,
+}
+
 /// One thing in a chat, top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
@@ -126,7 +151,7 @@ pub enum Block {
     Work {
         title: String,
         text: String,
-        calls: Vec<String>,
+        calls: Vec<Call>,
         done: bool,
     },
     /// What the agent says, as Markdown.
@@ -244,10 +269,28 @@ pub enum Event {
         session: Id,
         list: Vec<Agent>,
     },
-    /// How full the model's memory is, 0 to 1.
+    /// How full the model's memory is, in tokens. `parts` names what fills it, and is empty when that is not known.
     Memory {
         session: Id,
-        used: f32,
+        used: u64,
+        limit: u64,
+        parts: Vec<(String, u64)>,
+    },
+    /// Characters of words or tool output that came back since the last one of this session and kind, at most five
+    /// times a second. None comes while nothing does.
+    Pace {
+        session: Id,
+        kind: Kind,
+        amount: u32,
+    },
+    /// Tokens of the newest turn so far, for a watched session. `usd` is `None` when the cost is not known. `plan`: the
+    /// turn runs on the person's own plan, so `usd` is what it would have cost, not a bill.
+    Usage {
+        session: Id,
+        read: u64,
+        written: u64,
+        usd: Option<f64>,
+        plan: bool,
     },
     /// What a session changed. It comes twice: names and counts at once, then the lines too.
     Diffs {
