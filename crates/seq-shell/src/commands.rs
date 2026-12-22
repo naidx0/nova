@@ -1360,7 +1360,7 @@ impl Api {
             .filter(|(_, t)| **t == thread_id)
             .map(|(r, _)| r.clone())
             .collect();
-        live.browser.driver.stop_runs(&runs).await;
+        live.browser.placed.stop_runs(&runs).await;
         Ok(())
     }
 

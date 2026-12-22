@@ -8,6 +8,7 @@ pub mod cdp;
 pub mod chrome;
 pub mod page;
 mod tree;
+pub mod window;
 pub mod ws;
 
 #[cfg(all(windows, any(test, feature = "testing")))]
@@ -20,16 +21,20 @@ use sequence_core::approval::ApprovalHub;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use window::{ChatOf, Placed};
 
-/// The app's browser: its driver (for Stop and the settings) and the policy in front of it.
+/// The app's browser: the one it starts or attaches to (for the settings), where each run's page is (for Stop and for the
+/// windows that show pages), and the policy in front of both.
 pub struct BrowserHub {
     pub driver: Arc<ChromeDriver>,
+    pub placed: Arc<Placed>,
     pub tool: Arc<BrowserTool>,
 }
 
 impl BrowserHub {
-    /// A browser whose questions go to `hub` as tool `browser` ([`asked_by`]).
-    pub fn new(data: PathBuf, hub: Arc<ApprovalHub>) -> BrowserHub {
+    /// A browser whose questions go to `hub` as tool `browser` ([`asked_by`]); `chat_of` says whose chat a run's page
+    /// belongs beside.
+    pub fn new(data: PathBuf, hub: Arc<ApprovalHub>, chat_of: ChatOf) -> BrowserHub {
         sweep_imported_cookies(&data);
         #[cfg(unix)]
         {
@@ -38,10 +43,18 @@ impl BrowserHub {
         }
         let d = data.clone();
         let driver = ChromeDriver::new(data.clone(), move || source(&d));
+        let theirs = move || matches!(source(&data), BrowserSource::Yours(_));
+        let placed = Placed::new(Arc::default(), driver.clone(), chat_of, theirs);
         BrowserHub {
-            tool: BrowserTool::new(driver.clone(), asked_by(hub)),
+            tool: BrowserTool::new(placed.clone(), asked_by(hub)),
+            placed,
             driver,
         }
+    }
+
+    /// Whether an agent has somewhere to open a page: a browser on this machine, or a window that shows pages.
+    pub fn available(&self) -> bool {
+        ChromeDriver::available() || self.placed.pages.open()
     }
 }
 

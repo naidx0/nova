@@ -898,10 +898,13 @@ impl Live {
         {
             eprintln!("could not recover Pilot task results: {e}");
         }
-        let live = Arc::new_cyclic(|me| Live {
+        let live = Arc::new_cyclic(|me: &std::sync::Weak<Live>| Live {
             me: me.clone(),
             card_waiters: Mutex::default(),
-            browser: crate::browser::BrowserHub::new(data.clone(), hub.clone()),
+            browser: crate::browser::BrowserHub::new(data.clone(), hub.clone(), {
+                let me = me.clone();
+                Arc::new(move |run| me.upgrade()?.chat_of(run))
+            }),
             store,
             hub,
             socket,

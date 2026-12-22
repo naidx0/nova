@@ -1,0 +1,14 @@
+# The kit asks WebView2 for every page in one profile, so all pages would share their sign-ins. This stands in for the
+# crate it calls (see `[patch.crates-io]` in app/Cargo.toml): the same crate, with a profile for each page.
+[package]
+name = "webview2-com"
+version = "0.39.1"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[target.'cfg(windows)'.dependencies]
+# The patch replaces 0.39.1 only, so this is the published crate.
+real = { package = "webview2-com", version = "=0.39.0" }
+windows = "0.62"
+windows-core = "0.62"

@@ -44,6 +44,16 @@ pub(super) fn mapped_run_thread(
         .ok_or_else(|| HarnessError::Failed(format!("unknown run {run_id}")))
 }
 
+impl Live {
+    /// A run's thread and the lead of its chat: the page it opens belongs beside them.
+    pub(super) fn chat_of(&self, run: &str) -> Option<(i64, i64)> {
+        let thread = mapped_run_thread(&self.runs, run).ok()?;
+        let store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let lead = sequence_core::inbox::root_of(&store, thread);
+        Some((thread, lead.unwrap_or(thread)))
+    }
+}
+
 /// The longest result of an outside action that is kept for a later turn (`sequence_core::steps`); a longer one is
 /// kept as begun, so a repeat asks the person.
 pub(super) const STEP_RESULT_MAX: usize = 256 * 1024;
@@ -487,10 +497,7 @@ pub(crate) fn host_of(
                 hub.run_tool_on(run_id, "browser"),
                 hub.run_tool_on(run_id, "computer"),
             ),
-            (
-                crate::browser::chrome::ChromeDriver::available(),
-                live.computer.get().is_some(),
-            ),
+            (live.browser.available(), live.computer.get().is_some()),
             hub.run_setup_tools(run_id).as_deref(),
         ),
     }
@@ -621,7 +628,7 @@ impl Harness for AppHarness {
                     self.0.hub.run_tool_on(&caller.run_id, "browser"),
                     self.0.hub.run_tool_on(&caller.run_id, "computer"),
                 ),
-                crate::browser::chrome::ChromeDriver::available(),
+                self.0.browser.available(),
                 self.0.computer.get().is_some(),
             )
         };
@@ -774,7 +781,7 @@ impl Harness for AppHarness {
     async fn request_tool(&self, caller: &Caller, tool: &str) -> Result<(), HarnessError> {
         let caller = &self.at(caller);
         let here = match tool {
-            "browser" => crate::browser::chrome::ChromeDriver::available(),
+            "browser" => self.0.browser.available(),
             "computer" => self.0.computer.get().is_some(),
             _ => false,
         };
