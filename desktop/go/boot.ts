@@ -25,8 +25,16 @@ export function connect(computer: Computer, secret?: string) {
     secret = undefined;
     return wire;
   }, welcome => {
-    for (const peer of welcome.roster?.computers ?? [])
-      if (/^[a-f0-9]{64}$/.test(peer.host)) remember({host:peer.host, relay:null, name:peer.name});
+    link.others = [];
+    const seen = new Set([computer.host]);
+    for (const peer of (welcome.roster?.computers ?? []).slice(0, 16)) {
+      if (!/^[a-f0-9]{64}$/.test(peer.host) || seen.has(peer.host) || typeof peer.name !== "string") continue;
+      seen.add(peer.host);
+      const other = { host: peer.host as string, relay: null, name: peer.name.slice(0, 40) as string };
+      remember(other);
+      link.others.push({ ...other, open: () => new Link(async () =>
+        Remote.connect(deviceKey(device_key), other.host, undefined, deviceName(), undefined)) });
+    }
     remember({ ...computer, name: welcome.host });
   });
   const none = () => Promise.reject(new Error("Do this on the computer."));

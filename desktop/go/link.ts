@@ -1,7 +1,7 @@
 // One computer's connection, as the `window.nova` the app's own code calls. In plain words: a phone loses its link all
 // the time (a locked screen, a lift, a change of network), so a read waits for the next connection and asks again, while
 // anything that changes a thread fails at once and says so. It is never sent twice.
-import type { Data } from "../src/api";
+import type { Data, Home } from "../src/api";
 
 /** One open connection (crates/seq-remote/src/web.rs `Remote`). */
 export type Wire = {
@@ -27,7 +27,27 @@ type Call = { id: number; method: string; params: Data; ok: (v: any) => void; no
 const said = (e: unknown) => String((e as Error)?.message ?? e);
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
+export type SharedHome = { host: string; name: string; home: Home };
+export function mergedHomes(local: Home, others: SharedHome[]) {
+  const owners = new Map<string, { host: string; name: string; id: string }>();
+  const threads = local.workbench.threads.filter(t => !t.copy);
+  const pending = [...local.pending];
+  for (const { host, name, home } of others) {
+    for (const t of home.workbench.threads) {
+      if (t.copy) continue;
+      const id = host + ":" + t.id;
+      owners.set(id, { host, name, id: t.id });
+      threads.push({ ...t, id, workspace: [name, t.workspace].filter(Boolean).join(" / ") });
+    }
+    for (const q of home.pending) {
+      pending.push({ ...q, item: { ...q.item, thread_id: host + ":" + q.item.thread_id } });
+    }
+  }
+  return { home: { ...local, pending, workbench: { ...local.workbench, threads } }, owners };
+}
+
 export class Link {
+  others: { host: string; name: string; open: () => Link }[] = [];
   state: LinkState = { at: "connecting" };
   private wire?: Wire;
   /** Ends the wait on the open connection, whether or not its own read ever returns. */

@@ -14,7 +14,7 @@ import { asTokens, asUsd, Figure, PlanBreakdown } from "../src/quota";
 import { ago, rowState, type RowState } from "../src/row_state";
 import { Approval, Transcript } from "../src/thread";
 import type { Session } from "./boot";
-import type { Link } from "./link";
+import { mergedHomes, type SharedHome, type Link } from "./link";
 import { Changes, Count, sum } from "./changes";
 import { extended, joined, type Page } from "./history";
 import { Orb } from "./orb";
@@ -95,10 +95,61 @@ function Row({ t, home, go, seen }: { t: Thread; home: Home; go: Go; seen: Recor
   );
 }
 
-function Threads({ home, error, go, link, computers }: {
+// Only the list reads other hosts. Opening a row switches the whole page before a detail or write.
+function useOtherHomes(link: Link) {
+  const [homes, set] = useState<SharedHome[]>([]);
+  const peers = link.others;
+  useEffect(() => {
+    set([]);
+    let stopped = false;
+    const links = peers.map(({ host, name, open }) => {
+      const peer = open();
+      let reading = false;
+      let dirty = false;
+      const refresh = async () => {
+        if (reading) { dirty = true; return; }
+        reading = true;
+        try {
+          const home = await peer.call<Home>("home");
+          if (!stopped && Array.isArray(home?.workbench?.threads) && Array.isArray(home.pending))
+            set(all => [...all.filter(h => h.host !== host), { host, name, home }]);
+        } catch { /* This host can be offline while the rest answer. */ }
+        reading = false;
+        if (dirty && !stopped) { dirty = false; void refresh(); }
+      };
+      peer.listen(({ topic }) => {
+        if (topic === "online" || topic?.startsWith("threads://") || topic?.startsWith("queue://")) void refresh();
+      });
+      void peer.run();
+      return peer;
+    });
+    const check = () => { if (!document.hidden) for (const peer of links) void peer.check(); };
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      stopped = true;
+      window.removeEventListener("online", check);
+      document.removeEventListener("visibilitychange", check);
+      for (const peer of links) peer.end();
+    };
+  }, [peers]);
+  return homes;
+}
+
+function Threads({ home: local, error, go: here, link, computers }: {
   home?: Home; error?: string; go: Go; link: Link; computers: () => void;
 }) {
   const state = useSyncExternalStore(link.subscribe, link.getState);
+  const others = useOtherHomes(link);
+  const merged = local && mergedHomes(local, others);
+  const home = merged?.home;
+  const go: Go = to => {
+    const owner = to.page === "thread" && merged?.owners.get(to.id);
+    if (!owner) return here(to);
+    choose(owner.host);
+    history.replaceState({ page: "thread", id: owner.id, host: owner.host }, "");
+    location.reload();
+  };
   const [settled, showSettled] = useState(false);
   const seen = seenAt();
   const all = home?.workbench.threads ?? [];
@@ -449,13 +500,13 @@ function Usage({ back }: { back: () => void }) {
 
 function App({ link }: { link: Link }) {
   const state = useSyncExternalStore(link.subscribe, link.getState);
-  const [place, set] = useState<Place>(() => history.state?.page ? history.state : { page: "threads" });
+  const [place, set] = useState<Place>(() => history.state?.page && (!history.state.host || history.state.host === saved().current) ? history.state : { page: "threads" });
   const [computers, showComputers] = useState(false);
   const home = useQuery<Home>("home");
   const theme = useSyncExternalStore(onTheme, () => document.documentElement.dataset.theme as "light" | "dark");
   // The browser's own Back, and a swipe from the edge, walk the same places the buttons do.
   useEffect(() => {
-    const moved = () => set(history.state?.page ? history.state : { page: "threads" });
+    const moved = () => set(history.state?.page && (!history.state.host || history.state.host === saved().current) ? history.state : { page: "threads" });
     window.addEventListener("popstate", moved);
     return () => window.removeEventListener("popstate", moved);
   }, []);

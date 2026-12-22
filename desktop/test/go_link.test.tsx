@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AWAY, DROPPED, Link, type Wire } from "../go/link";
+import { mergedHomes, AWAY, DROPPED, Link, type Wire } from "../go/link";
 import { extended, joined } from "../go/history";
 import { codeIn, deviceName, forget, remember, slot, use } from "../go/store";
 
@@ -30,6 +30,21 @@ function computer(...ends: string[]) {
   });
   return { link, dials };
 }
+
+test("merged phone rows route equal ids and pending questions to their own computer", () => {
+  const home = (title: string) => ({
+    workbench: {threads:[{id:"1",title},{id:"2",title:"old copy",copy:true}]},
+    pending:[{item:{thread_id:1}}],
+  }) as any;
+  const local=home("first");
+  const other=home("second");
+  const result=mergedHomes(local,[{host:"other",name:"Studio",home:other}]);
+  assert.deepEqual(result.home.workbench.threads.map(t=>t.id),["1","other:1"]);
+  assert.deepEqual(result.home.pending.map(p=>String(p.item.thread_id)),["1","other:1"]);
+  assert.deepEqual(result.owners.get("other:1"),{host:"other",name:"Studio",id:"1"});
+  assert.equal(result.owners.has("1"),false);
+  assert.equal(other.pending[0].item.thread_id,1);
+});
 
 test("a waiting phone sends nothing until the final welcome", async () => {
   const sent: string[] = [];
