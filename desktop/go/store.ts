@@ -1,7 +1,7 @@
 // What this device remembers: its own key and the computers it is paired with. It stays in this browser. The key is
 // what a computer knows the device by, so losing it only means scanning a code again.
 export type Computer = { host: string; relay: string | null; name: string };
-type Saved = { key?: string; computers: Computer[]; current?: string };
+type Saved = { key?: string; computers: Computer[]; current?: string; forgotten?: string[] };
 
 const read = (): Saved => {
   try {
@@ -27,16 +27,18 @@ export function deviceKey(make: () => string) {
   return s.key;
 }
 /** Remember a computer, newest address first, and make it the current one. */
-export function remember(c: Computer, shared = false) {
+export function remember(c: Computer) {
   const s = read();
-  if (shared) {
-    const known = s.computers.find(o => o.host === c.host);
-    if (known) return known;
-    write({ ...s, computers: [...s.computers, c] });
-    return c;
-  }
-  write({ ...s, computers: [c, ...s.computers.filter((o) => o.host !== c.host)], current: c.host });
-  return c;
+  write({ ...s, computers: [c, ...s.computers.filter((o) => o.host !== c.host)], current: c.host,
+    forgotten: s.forgotten?.filter((host) => host !== c.host) });
+}
+/** Take a computer from another one's list. It never renames one that is here, nor brings back one forgotten here. */
+export function introduce(c: Computer) {
+  const s = read();
+  if (s.forgotten?.includes(c.host)) return;
+  const known = s.computers.find((o) => o.host === c.host);
+  if (!known) write({ ...s, computers: [...s.computers, c] });
+  return known ?? c;
 }
 export function choose(host: string) {
   write({ ...read(), current: host });
@@ -44,7 +46,8 @@ export function choose(host: string) {
 export function forget(host: string) {
   const s = read();
   const computers = s.computers.filter((c) => c.host !== host);
-  write({ ...s, computers, current: s.current === host ? computers[0]?.host : s.current });
+  write({ ...s, computers, current: s.current === host ? computers[0]?.host : s.current,
+    forgotten: [...(s.forgotten ?? []).filter((h) => h !== host), host].slice(-64) });
   for (const box of [localStorage, sessionStorage])
     for (const key of Object.keys(box)) if (key.startsWith(slots(host))) box.removeItem(key);
 }

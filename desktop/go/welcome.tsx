@@ -37,7 +37,7 @@ function Welcome({ bad }: { bad?: string }) {
     <main className="hello">
       <Orb />
       <h1>Your threads, in your hand</h1>
-      <p>On your computer, open Nova, then Settings and Phone. Point this device's camera at the code.</p>
+      <p>On your computer, open Nova, then Settings, Phone and computers, and press Add a device. Point this device's camera at the code.</p>
       {bad && <p role="alert">{bad}</p>}
       <PasteCode />
       <small>Your computer runs everything. The connection is encrypted from end to end, and there is no account to make.</small>

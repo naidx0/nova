@@ -2,7 +2,7 @@
 // (link.ts), then draws the app. A scanned code is read from the address and taken out of it at once.
 import init, { device_key, read_code, Remote } from "./dist/seq_remote.js";
 import { Link, type LinkState, type Wire } from "./link";
-import { codeIn, current, deviceKey, deviceName, remember, saved, use, type Computer } from "./store";
+import { codeIn, current, deviceKey, deviceName, introduce, remember, saved, use, type Computer } from "./store";
 
 const ready = init();
 const scanned = location.hash.length > 1 ? codeIn(location.hash) : "";
@@ -32,7 +32,8 @@ export function connect(computer: Computer, secret?: string) {
     for (const peer of (welcome.roster?.computers ?? []).slice(0, 16)) {
       if (!/^[a-f0-9]{64}$/.test(peer.host) || seen.has(peer.host) || typeof peer.name !== "string") continue;
       seen.add(peer.host);
-      const other = remember({ host: peer.host as string, relay: null, name: peer.name.slice(0, 40) as string }, true);
+      const other = introduce({ host: peer.host as string, relay: null, name: peer.name.slice(0, 40) as string });
+      if (!other) continue;
       link.others.push({ ...other, open: () => new Link(async () =>
         Remote.connect(deviceKey(device_key), other.host, undefined, deviceName(), undefined)) });
     }

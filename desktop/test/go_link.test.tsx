@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connectionMessage, mergedHomes, AWAY, DROPPED, Link, type Wire } from "../go/link";
 import { extended, joined } from "../go/history";
-import { codeIn, deviceName, forget, saved, remember, slot, use } from "../go/store";
+import { codeIn, deviceName, forget, introduce, saved, remember, slot, use } from "../go/store";
 
 const tick = (ms = 0) => new Promise<void>((done) => setTimeout(done, ms));
 // A computer that answers when the test says so. Each dial takes the next of `ends`, or fails with its text.
@@ -72,6 +72,19 @@ test("a waiting phone sends nothing until the final welcome", async () => {
     await tick();
     assert.equal(link.getState().at,"online");
   } finally { link.end(); }
+});
+test("a cancelled link tells the computer before the page goes, and connects no more", async () => {
+  const did: string[] = [];
+  const link = new Link(async () => ({
+    welcome: JSON.stringify({host:"Desk", waiting:true}), digits: "002345",
+    finish: () => new Promise(() => {}), send: async () => {}, next: () => new Promise(() => {}),
+    close: async () => void did.push("close"), cancel: async () => { await tick(5); did.push("cancel"); },
+  }), undefined, true);
+  void link.run();
+  await tick();
+  assert.equal(link.state.at,"waiting");
+  await link.cancel();
+  assert.deepEqual(did,["cancel"]);
 });
 test("a phone hears an event by its own topic and payload", async () => {
   const { link, dials } = computer();
@@ -286,10 +299,15 @@ test("a draft belongs to the computer it was written for and goes when that comp
   assert.equal(sessionStorage.getItem(slot("draft-4")), null);
   sessionStorage.setItem(slot("draft-4"), "for two");
   remember({host:one, name:"Original",relay:null});
-  remember({host:one, name:"Other",relay:null},true);
+  introduce({host:one, name:"Other",relay:null});
   assert.equal(saved().computers.find(c=>c.host===one)?.name,"Original");
   forget(one);
   assert.deepEqual(Object.values({ ...sessionStorage }), ["for two"]);
+  // Another computer still lists it. Only the person brings it back.
+  assert.equal(introduce({host:one,name:"Other",relay:null}),undefined);
+  assert.equal(saved().computers.some(c=>c.host===one),false);
+  remember({host:one,name:"Original",relay:null});
+  assert.equal(introduce({host:one,name:"Other",relay:null})?.name,"Original");
 });
 
 test("a patch reads as numbered lines, each in the file it belongs to", async () => {

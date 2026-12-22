@@ -221,7 +221,7 @@ function Computers({ close }: { close: () => void }) {
         );
       })}
       {adding ? <PasteCode /> : <button className="wide" onClick={() => add(true)}><Plus />Add a computer</button>}
-      {adding && <p className="note">Or point the camera at the code in Settings and Phone on that computer.</p>}
+      {adding && <p className="note">Or point the camera at the code in Settings, Phone and computers on that computer.</p>}
     </Sheet>
   );
 }
@@ -498,15 +498,18 @@ function Usage({ back }: { back: () => void }) {
   );
 }
 
+// The browser's history outlives a change of computer, and two computers can have the same thread number.
+const here = (at: any): Place => at?.page && at.host === saved().current ? at : { page: "threads" };
+
 function App({ link }: { link: Link }) {
   const state = useSyncExternalStore(link.subscribe, link.getState);
-  const [place, set] = useState<Place>(() => history.state?.page && (!history.state.host || history.state.host === saved().current) ? history.state : { page: "threads" });
+  const [place, set] = useState<Place>(() => here(history.state));
   const [computers, showComputers] = useState(false);
   const home = useQuery<Home>("home");
   const theme = useSyncExternalStore(onTheme, () => document.documentElement.dataset.theme as "light" | "dark");
   // The browser's own Back, and a swipe from the edge, walk the same places the buttons do.
   useEffect(() => {
-    const moved = () => set(history.state?.page && (!history.state.host || history.state.host === saved().current) ? history.state : { page: "threads" });
+    const moved = () => set(here(history.state));
     window.addEventListener("popstate", moved);
     return () => window.removeEventListener("popstate", moved);
   }, []);
@@ -519,8 +522,8 @@ function App({ link }: { link: Link }) {
   }, [waiting]);
   const go: Go = (to) => {
     // A thread just started takes the place of the form that started it.
-    if (place.page === "new" && to.page === "thread") history.replaceState({ ...to, deep: history.state?.deep }, "");
-    else history.pushState({ ...to, deep: true }, "");
+    if (place.page === "new" && to.page === "thread") history.replaceState({ ...to, host: saved().current, deep: history.state?.deep }, "");
+    else history.pushState({ ...to, host: saved().current, deep: true }, "");
     set(to);
   };
   const back = () => {
@@ -533,8 +536,9 @@ function App({ link }: { link: Link }) {
     <main className="hello">
       <h1>{state.confirm ? "Connect to " + state.name + "?" : "Now press Allow on " + state.name + "."}</h1>
       <p>Check that {state.name} shows <b>{state.digits?.slice(0,3)} {state.digits?.slice(3)}</b>.</p>
+      <p>This device can then follow and answer your threads there, and on the other computers on {state.name}'s list.</p>
       {state.confirm && <button className="sq solid" onClick={() => state.confirm?.()}>Digits match</button>}
-      <button className="sq row" onClick={() => { link.end(); location.reload(); }}>Cancel</button>
+      <button className="sq row" onClick={() => void link.cancel().then(() => location.reload())}>Cancel</button>
     </main>
   );
   if (state.at === "refused") return (

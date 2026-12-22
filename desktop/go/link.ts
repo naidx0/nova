@@ -11,6 +11,8 @@ export type Wire = {
   send(text: string): Promise<void>;
   next(): Promise<string | undefined>;
   close(): Promise<void>;
+  /** End a link its person cancelled: a computer that already allowed it forgets this device. */
+  cancel?(): Promise<void>;
 };
 export type LinkState = { confirm?: () => void; digits?: string; at: "connecting" | "waiting" | "online" | "away" | "refused"; why?: string; name?: string };
 
@@ -254,5 +256,13 @@ export class Link {
     this.wake?.();
     this.over?.();
     void this.wire?.close().catch(() => {});
+  }
+
+  /** The person cancelled a new link. Done once the computer was told, so the page may go then. */
+  async cancel() {
+    const wire = this.wire;
+    this.wire = undefined;
+    this.end();
+    await Promise.race([wire?.cancel?.().catch(() => {}), wait(2000)]);
   }
 }
