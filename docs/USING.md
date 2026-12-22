@@ -310,10 +310,10 @@ computer.
 A window titled with that computer's name opens. It is Nova as it runs there, with its threads, files, changes and
 terminals live. Paste the link once: afterwards only the name is needed. There is no account.
 
-The link gives **full control of Nova on that computer**, its terminals and files included, so use it only between
-computers of your own. It works once, for 10 minutes. To take the access back, remove the device in **Settings > Phone and
-computers** on the computer it opens: the other one is cut off at once. Terminals opened over the link close whenever it
-disconnects. Removing a device also cancels any unused link. If Nova cannot save the change, try again before restarting.
+Anyone with the link can take full control of Nova on that computer, including its files and terminals. Share it only
+between computers of your own. The link works once and expires after 10 minutes. To end access, go to
+**Settings > Phone and computers** on the computer you opened and remove the device. This also cancels any unused link.
+Terminals opened over the link close whenever it disconnects. If Nova cannot save the change, try again before restarting.
 
 Both computers have to be awake and online, and neither keeps the other's threads or files. When the connection drops, the
 window says so and comes back by itself; a message that got no answer is never sent twice, so check the thread before you
