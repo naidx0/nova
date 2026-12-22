@@ -12,7 +12,7 @@ export type Wire = {
   next(): Promise<string | undefined>;
   close(): Promise<void>;
 };
-export type LinkState = { digits?: string; at: "connecting" | "waiting" | "online" | "away" | "refused"; why?: string; name?: string };
+export type LinkState = { confirm?: () => void; digits?: string; at: "connecting" | "waiting" | "online" | "away" | "refused"; why?: string; name?: string };
 
 type ConnectionIssue = { kind: "offline" | "relay" | "paste" } | { kind: "silent"; name: string; time: string };
 export function connectionMessage(issue: ConnectionIssue) {
@@ -74,7 +74,7 @@ export class Link {
   private wake?: () => void;
   private ended = false;
 
-  constructor(private dial: () => Promise<Wire>, private accepted?: (welcome: any) => void) {}
+  constructor(private dial: () => Promise<Wire>, private accepted?: (welcome: any) => void, private confirmPair = false) {}
 
   subscribe = (fn: () => void) => {
     this.watchers.add(fn);
@@ -108,7 +108,13 @@ export class Link {
         if (welcome.waiting) {
           if (!wire.digits || !wire.finish) throw Error("refused: Update Nova here.");
           this.wire = wire;
-          this.set({ at: "waiting", name: welcome.host, digits: wire.digits });
+          const waiting = { at: "waiting", name: String(welcome.host).slice(0,40), digits: wire.digits } as const;
+          if (this.confirmPair) {
+            await new Promise<void>(confirm => this.set({ ...waiting, confirm }));
+            if (this.ended) return;
+            this.confirmPair = false;
+          }
+          this.set(waiting);
           welcome = JSON.parse(await wire.finish());
           this.wire = undefined;
         }

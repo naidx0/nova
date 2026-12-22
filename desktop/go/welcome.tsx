@@ -10,9 +10,9 @@ import { pairing, type Session } from "./boot";
 
 /** Open the page on a code, as scanning it does. */
 export async function openCode(text: string) {
-  const { secret } = await pairing(text);
+  const { computer, secret } = await pairing(text);
   if (!secret) throw new Error();
-  location.hash = text.trim().split("#").at(-1)!;
+  history.replaceState({ pasted: computer.host }, "", "#" + text.trim().split("#").at(-1)!);
   location.reload();
 }
 

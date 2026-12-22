@@ -531,8 +531,9 @@ function App({ link }: { link: Link }) {
   const joined = state.at === "online" || !!home.data;
   if (state.at === "waiting") return (
     <main className="hello">
-      <h1>Now press Allow on {state.name}.</h1>
+      <h1>{state.confirm ? "Connect to " + state.name + "?" : "Now press Allow on " + state.name + "."}</h1>
       <p>Check that {state.name} shows <b>{state.digits?.slice(0,3)} {state.digits?.slice(3)}</b>.</p>
+      {state.confirm && <button className="sq solid" onClick={() => state.confirm?.()}>Digits match</button>}
       <button className="sq row" onClick={() => { link.end(); location.reload(); }}>Cancel</button>
     </main>
   );

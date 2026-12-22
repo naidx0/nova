@@ -2,10 +2,11 @@
 // (link.ts), then draws the app. A scanned code is read from the address and taken out of it at once.
 import init, { device_key, read_code, Remote } from "./dist/seq_remote.js";
 import { Link, type LinkState, type Wire } from "./link";
-import { codeIn, current, deviceKey, deviceName, remember, use, type Computer } from "./store";
+import { codeIn, current, deviceKey, deviceName, remember, saved, use, type Computer } from "./store";
 
 const ready = init();
 const scanned = location.hash.length > 1 ? codeIn(location.hash) : "";
+const pasted = history.state?.pasted;
 if (scanned) history.replaceState(null, "", location.pathname);
 
 /** The computer a code names, with the one-time secret that lets this device in. */
@@ -18,6 +19,7 @@ export async function pairing(text: string) {
 export type Session = { computer?: Computer; link?: Link; bad?: string };
 export function connect(computer: Computer, secret?: string) {
   use(computer.host);
+  const confirm = !!secret && (pasted !== computer.host || saved().computers.length > 0);
   const link = new Link(async () => {
     await ready;
     const wire = await Remote.connect(deviceKey(device_key), computer.host, computer.relay ?? undefined, deviceName(), secret) as Wire;
@@ -30,13 +32,12 @@ export function connect(computer: Computer, secret?: string) {
     for (const peer of (welcome.roster?.computers ?? []).slice(0, 16)) {
       if (!/^[a-f0-9]{64}$/.test(peer.host) || seen.has(peer.host) || typeof peer.name !== "string") continue;
       seen.add(peer.host);
-      const other = { host: peer.host as string, relay: null, name: peer.name.slice(0, 40) as string };
-      remember(other);
+      const other = remember({ host: peer.host as string, relay: null, name: peer.name.slice(0, 40) as string }, true);
       link.others.push({ ...other, open: () => new Link(async () =>
         Remote.connect(deviceKey(device_key), other.host, undefined, deviceName(), undefined)) });
     }
     remember({ ...computer, name: welcome.host });
-  });
+  }, confirm);
   const none = () => Promise.reject(new Error("Do this on the computer."));
   window.nova = {
     platform: "web",

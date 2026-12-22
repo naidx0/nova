@@ -3510,7 +3510,9 @@ on this computer need direct pairing so an older shared list cannot restore acce
 its introduction path through the sender. Removing a computer removes descendants too. Retired keys cannot
 be introduced by a stale list. Only a fresh direct pairing can readmit one. Both ends replace the old binding, relay and introduction path
 and clear the retirement for that key, even when only one side heard the last removal. The host sends a newly allowed phone to its other computers before the final Welcome. Phones receive computer addresses
-and names and cannot introduce devices. The phone merges thread lists from the current roster, drops copies and
+and names and cannot introduce devices. A scanned link or a phone with saved computers requires a local digits confirmation before saving or sending.
+Only a first link pasted in the page may proceed without this press. A shared entry never changes a saved name.
+The phone merges thread lists from the current roster, drops copies and
 qualifies remote ids with the host key. Opening a row selects its host before reading or writing a thread. `by` names the introducing computer by key and `chain` lists the path to it.
 The desktop announces each introduction once per profile and lists descendants beside Remove.
 

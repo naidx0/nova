@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connectionMessage, mergedHomes, AWAY, DROPPED, Link, type Wire } from "../go/link";
 import { extended, joined } from "../go/history";
-import { codeIn, deviceName, forget, remember, slot, use } from "../go/store";
+import { codeIn, deviceName, forget, saved, remember, slot, use } from "../go/store";
 
 const tick = (ms = 0) => new Promise<void>((done) => setTimeout(done, ms));
 // A computer that answers when the test says so. Each dial takes the next of `ends`, or fails with its text.
@@ -285,6 +285,9 @@ test("a draft belongs to the computer it was written for and goes when that comp
   use(two);
   assert.equal(sessionStorage.getItem(slot("draft-4")), null);
   sessionStorage.setItem(slot("draft-4"), "for two");
+  remember({host:one, name:"Original",relay:null});
+  remember({host:one, name:"Other",relay:null},true);
+  assert.equal(saved().computers.find(c=>c.host===one)?.name,"Original");
   forget(one);
   assert.deepEqual(Object.values({ ...sessionStorage }), ["for two"]);
 });
@@ -316,4 +319,26 @@ test("a thread keeps its place in the sky, inside it, and only a live one moves"
   assert.deepEqual(placeOf(still, 0, 130), placeOf(still, 60, 130));
   const busy = { ...still, state: "Working" as const };
   assert.notDeepEqual(placeOf(busy, 0, 130), placeOf(busy, 3, 130));
+});
+
+test("an immediate welcome waits for the phone to confirm the displayed digits", async () => {
+  let accepted = 0;
+  const sent: string[] = [];
+  const link = new Link(async () => ({
+    welcome: JSON.stringify({host:"Desk", waiting:true}), digits:"007654",
+    finish: async () => JSON.stringify({host:"Desk"}),
+    send: async text => { sent.push(text); }, next: () => new Promise(() => {}), close: async () => {},
+  }), () => accepted++, true);
+  void link.run();
+  void link.call("home");
+  await tick();
+  try {
+    assert.equal(accepted,0);
+    assert.equal(link.state.digits,"007654");
+    assert.equal(sent.length,0);
+    link.state.confirm!();
+    await tick();
+    assert.equal(accepted,1);
+    assert.equal(sent.length,1);
+  } finally { link.end(); }
 });

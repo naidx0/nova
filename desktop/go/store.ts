@@ -27,9 +27,16 @@ export function deviceKey(make: () => string) {
   return s.key;
 }
 /** Remember a computer, newest address first, and make it the current one. */
-export function remember(c: Computer) {
+export function remember(c: Computer, shared = false) {
   const s = read();
+  if (shared) {
+    const known = s.computers.find(o => o.host === c.host);
+    if (known) return known;
+    write({ ...s, computers: [...s.computers, c] });
+    return c;
+  }
   write({ ...s, computers: [c, ...s.computers.filter((o) => o.host !== c.host)], current: c.host });
+  return c;
 }
 export function choose(host: string) {
   write({ ...read(), current: host });
