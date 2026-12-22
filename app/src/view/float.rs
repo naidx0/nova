@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use stencil_ui::{Document, Event, EventKind, Key, NodeId, ui};
 
-use super::{Shared, icons::Icon};
+use super::{Shared, all, icons::Icon};
 use crate::{
     rows::tokens,
     state::{Float, Held, Input, Land, Menu, State},
@@ -149,17 +149,26 @@ fn memory(doc: &mut Document, to: NodeId, state: &State, pane: u64) -> NodeId {
     )
 }
 
-/// Beside the button that opened it, on the side with more room.
+/// Beside the button that opened it, on the side with more room. From a chat box it stands above the row there too, and
+/// above the memory number on the box's edge, so that nothing is half covered.
 fn place(doc: &mut Document, pop: NodeId, button: &str) {
     let Some(button) = doc.get_element_by_id(button) else { return };
     let at = doc.rect(button).raw();
+    let mut top = at.y;
+    if let Some(chat_box) = doc.closest(button, ".comp") {
+        for class in ["dk", "n1"] {
+            for node in all(doc, chat_box, class) {
+                top = top.min(doc.rect(node).raw().y);
+            }
+        }
+    }
     let (width, window) = (doc.box_size(pop).w, doc.viewport);
     let left = if at.x + at.w > window.w * 0.62 { at.x + at.w - width } else { at.x };
     let left = left.min(window.w - width - 8.0).max(8.0);
     doc.set_style(
         pop,
         if at.y > window.h / 2.0 {
-            format!("left: {left}px; bottom: {}px", window.h - at.y + 8.0)
+            format!("left: {left}px; bottom: {}px", window.h - top + 8.0)
         } else {
             format!("left: {left}px; top: {}px", at.y + at.h + 6.0)
         },

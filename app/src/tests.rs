@@ -172,3 +172,29 @@ fn a_session_picked_up_and_put_back_does_not_open() {
     s.click(home);
     assert_eq!(shows(&s).as_deref(), Some("home"));
 }
+
+#[test]
+fn what_opens_from_the_chat_box_stands_clear_of_the_row_above_it() {
+    let mut s = Screen::new();
+    let home = s.id("row-home");
+    s.click(home);
+    s.run(400.0);
+    let row = s.find("dk")[0];
+    let top = s.app.ui.rect(row).raw().y;
+    let pane = s.app.view.shared.state.borrow().panes()[0].key;
+    for menu in ["Memory", "Model", "Add"] {
+        let button = s.id(&format!("menu-{menu}-{pane}"));
+        s.click(button);
+        s.run(400.0);
+        let float = s.id("float");
+        let r = s.app.ui.rect(float).raw();
+        assert!((r.y + r.h - (top - 8.0)).abs() < 0.6, "{menu} ends at {}, the row begins at {top}", r.y + r.h);
+        s.app.ui.handle_input(InputEvent::KeyDown {
+            key: Key::Escape,
+            mods: Modifiers::default(),
+            repeat: false,
+            physical: Physical::default(),
+        });
+        s.run(400.0);
+    }
+}
