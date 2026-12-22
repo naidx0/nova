@@ -63,33 +63,31 @@ const COMPUTER_CALLS: &[&str] = &[
     "access", "account", "account_status", "account_url", "accounts_pin", "accounts_pinned",
     "accounts_read_plans", "accounts_refresh", "accounts_rename", "accounts_set_default",
     "accounts_unfinished", "actions.list", "actions.output", "actions.run", "actions.stop", "activity",
-    "agent_add_local", "agent_add_registry", "agent_commands", "agent_custom_command", "agent_failover_get",
-    "agent_failover_set", "agent_registry", "agent_settings_get", "agent_settings_set", "always_allow",
-    "archived_threads", "artifacts", "ask_trend", "asks", "audit", "audit_log", "auto_route",
-    "automation_repos", "automation_run_now", "automation_scheduler_status", "board_ask", "branch",
-    "branches", "browser_choice_get", "browser_choice_set", "browser_status", "browser_stop", "channel",
-    "chat_add_member", "chat_add_teammate", "chat_create", "chat_invite_answer", "chat_invite_cancel",
-    "chat_invite_person", "chat_invite_resend", "chat_invites", "chat_members", "chat_rename",
-    "chat_set_role", "chat_set_topic", "cli_auto_update", "cli_update", "cli_updates", "cli_versions",
-    "clone_repo", "code_review", "code_review.cancel", "code_review.dismiss", "code_review.fix",
-    "code_review.start", "compact_chat", "connect", "connect.auth", "connect.handoff", "connect.machines",
-    "connect.ping", "connect.status", "connector_launch", "connector_set_scope", "connector_test",
-    "connector_try", "connectors_import", "connectors_import_scan", "connectors_import_show",
-    "connectors_strict_set", "control_delete", "control_list", "control_put", "control_run_mate",
-    "control_toggle", "custom_presets", "custom_providers", "decline_pending", "default", "default_project",
-    "device_question_answer", "device_questions", "device_route", "device_run_turn",
-    "devices_account_start_seen", "devices_from_host", "devices_host", "devices_joined",
-    "devices_joined_seen", "devices_list", "devices_rename", "devices_set_folder", "devices_ssh_hosts", "dm",
-    "doc_comment", "doc_comment_resolve", "doc_comments", "doc_create", "doc_edit", "draft_get",
-    "drafts_list", "failover_default_get", "failover_default_set", "file_image", "file_locate",
-    "file_preview", "files", "first_run", "first_run_set_done", "gate_hook_helper", "gate_hook_install",
-    "gate_hook_remove", "gate_hook_status", "gate_run_now", "gates_list", "github_import_note",
-    "github_signed_in", "gmail_import_count", "gmail_import_labels", "gmail_import_run",
-    "gmail_import_source", "group_add_teammate", "handoff_messages", "handoff_preview", "handoff_send",
-    "history.batches", "history.import", "history.list", "history.undo", "history_sources",
-    "idle_compact_status", "install", "job_events", "job_review", "keep_awake", "keep_awake_set", "leave_go",
-    "leave_this", "limits_probe_wait", "machine_capabilities", "machine_models", "machines", "mcp",
-    "mcp_inspect_tools", "mcp_test_tool", "members_accept", "members_accept_relay", "members_invite",
+    "agent_add_local", "agent_add_registry", "agent_commands", "agent_custom_command",
+    "agent_failover_get", "agent_failover_set", "agent_registry", "agent_settings_get",
+    "agent_settings_set", "always_allow", "archived_threads", "artifacts", "ask_trend", "asks", "audit",
+    "audit_log", "auto_route", "automation_repos", "automation_run_now", "automation_scheduler_status",
+    "board_ask", "branch", "branches", "browser_choice_get", "browser_choice_set", "browser_status",
+    "browser_stop", "channel", "chat_create", "chat_members", "chat_rename", "chat_set_topic",
+    "cli_auto_update", "cli_update", "cli_updates", "cli_versions", "clone_repo", "code_review",
+    "code_review.cancel", "code_review.dismiss", "code_review.fix", "code_review.start", "compact_chat",
+    "connect", "connect.auth", "connect.handoff", "connect.machines", "connect.ping", "connect.status",
+    "connector_launch", "connector_set_scope", "connector_test", "connector_try", "connectors_import",
+    "connectors_import_scan", "connectors_import_show", "connectors_strict_set", "control_delete",
+    "control_list", "control_put", "control_run_mate", "control_toggle", "custom_presets",
+    "custom_providers", "decline_pending", "default", "default_project", "device_question_answer",
+    "device_questions", "device_route", "device_run_turn", "devices_account_start_seen",
+    "devices_from_host", "devices_host", "devices_joined", "devices_joined_seen", "devices_list",
+    "devices_rename", "devices_set_folder", "devices_ssh_hosts", "dm", "doc_comment",
+    "doc_comment_resolve", "doc_comments", "doc_create", "doc_edit", "draft_get", "drafts_list",
+    "failover_default_get", "failover_default_set", "file_image", "file_locate", "file_preview", "files",
+    "first_run", "first_run_set_done", "gate_hook_helper", "gate_hook_install", "gate_hook_remove",
+    "gate_hook_status", "gate_run_now", "gates_list", "github_import_note", "github_signed_in",
+    "gmail_import_count", "gmail_import_labels", "gmail_import_run", "gmail_import_source",
+    "handoff_messages", "handoff_preview", "handoff_send", "history.batches", "history.import",
+    "history.list", "history.undo", "history_sources", "idle_compact_status", "install", "job_events",
+    "job_review", "keep_awake", "keep_awake_set", "leave_go", "leave_this", "limits_probe_wait",
+    "machine_capabilities", "machine_models", "machines", "mcp", "mcp_inspect_tools", "mcp_test_tool",
     "members_list", "members_remove", "memory", "memory_forget", "memory_pin", "memory_recalled",
     "memory_recheck", "memory_restore", "memory_scan_secrets", "message", "mode", "models_refresh",
     "name_thread", "new_local_project", "output_file", "output_handler_roots", "owner_dev_actions",
@@ -101,42 +99,40 @@ const COMPUTER_CALLS: &[&str] = &[
     "project_clone", "project_create", "project_failover_get", "project_failover_order_get",
     "project_failover_order_set", "project_failover_set", "project_remove", "project_set_look",
     "project_set_style", "proof_for_doc", "proof_output", "provider_install_cancel",
-    "provider_install_remove", "provider_install_start", "provider_launch_args", "provider_launch_args_set",
-    "provider_program", "provider_program_set", "provider_status", "provider_status_check_one",
-    "provider_test_run_kind", "prs", "queue_add", "queue_edit", "queue_list", "queue_remove", "queue_send",
-    "queue_send_queued", "queue_send_unattended", "read", "recall_memory", "relay_add_contact", "relay_card",
-    "relay_poll", "relay_set_url", "remote_jobs", "remote_reads_held", "remove", "repo_branches",
-    "restore_thread", "review", "room.invite.create", "room.invite.preview", "room.invite.redeem",
-    "room.invite.revoke", "room.join.answer", "room.state", "routine", "routine.toggle",
-    "routine_approval_answer", "routine_approval_page", "routine_approvals", "routine_run_now",
-    "routine_trigger", "routines", "routines_seen", "routines_set_brake", "routines_set_hold",
-    "routines_state", "rules_files", "rules_save", "run_receipt", "runs", "sandbox_restart", "sandbox_setup",
-    "save_thread_stage", "search", "send_held", "session.answer", "session.cancel", "session.changes",
-    "session.files.list", "session.files.read", "session.member.remove", "session.member.set_access",
-    "session.presence", "session.preview.close", "session.preview.open", "session.preview.read",
-    "session.send", "session.share", "session.snapshot", "session.stop", "session.terminal.close",
-    "session.terminal.open", "session.terminal.read", "session.unshare", "session.workspace.set",
+    "provider_install_remove", "provider_install_start", "provider_launch_args",
+    "provider_launch_args_set", "provider_program", "provider_program_set", "provider_status",
+    "provider_status_check_one", "provider_test_run_kind", "prs", "queue_add", "queue_edit", "queue_list",
+    "queue_remove", "queue_send", "queue_send_queued", "queue_send_unattended", "read", "recall_memory",
+    "relay_card", "relay_poll", "remote_jobs", "remote_reads_held", "remove", "repo_branches",
+    "restore_thread", "review", "room.state", "routine", "routine.toggle", "routine_approval_answer",
+    "routine_approval_page", "routine_approvals", "routine_run_now", "routine_trigger", "routines",
+    "routines_seen", "routines_set_brake", "routines_set_hold", "routines_state", "rules_files",
+    "rules_save", "run_receipt", "runs", "sandbox_restart", "sandbox_setup", "save_thread_stage",
+    "search", "send_held", "session.answer", "session.cancel", "session.changes", "session.files.list",
+    "session.files.read", "session.member.remove", "session.presence", "session.preview.close",
+    "session.preview.open", "session.preview.read", "session.send", "session.snapshot", "session.stop",
+    "session.terminal.close", "session.terminal.open", "session.terminal.read", "session.unshare",
     "session_prompt", "session_start", "set_thread_namer", "settings", "settings.save", "sheet_create",
     "sheet_delete", "sheet_insert", "sheet_read", "sheet_set", "sidebar_layout_get", "skill_create",
     "skill_remove", "skill_save", "skill_set_enabled", "skill_text", "skills", "skills_import",
-    "skills_import_scan", "skills_list", "slash_commands", "slash_parse", "slides_comment", "slides_create",
-    "slides_read", "start_at_login", "start_at_login_set", "stop_agent", "subscription_connect",
-    "subscription_connectors", "subscription_import_status", "switch", "team_invite", "team_pack_install",
-    "team_packs", "team_remove", "team_set_role", "team_start", "teammate_ask", "teammate_memory_clear",
+    "skills_import_scan", "skills_list", "slash_commands", "slash_parse", "slides_comment",
+    "slides_create", "slides_read", "start_at_login", "start_at_login_set", "stop_agent",
+    "subscription_connect", "subscription_connectors", "subscription_import_status", "switch",
+    "team_pack_install", "team_packs", "team_remove", "teammate_ask", "teammate_memory_clear",
     "teammate_memory_list", "teammate_memory_remove", "teammate_remove", "teammates_agents_list",
-    "terminal.close", "terminal.open", "terminal.resize", "terminal.write", "thread", "thread_auto_resume",
-    "thread_computers", "thread_delete", "thread_file", "thread_fork", "thread_handoff", "thread_hotswap",
-    "thread_limit_switch", "thread_limit_targets", "thread_mark_seen", "thread_namer", "thread_namers",
-    "thread_pr_panel", "thread_pr_watch", "thread_pr_watch_state", "thread_rename", "thread_sessions",
-    "thread_set_archived", "thread_set_color", "thread_set_pinned", "thread_set_topic",
-    "thread_set_worktree_base", "thread_settle", "thread_settle_summary", "thread_stage",
-    "thread_switch_now", "ticket_follow_up", "tickets_file", "tickets_propose", "tool_switches_get",
-    "tool_switches_set", "tools", "tools_agents", "tools_remove", "tools_through", "tools_through_pick",
-    "tools_through_remove", "uninstall", "uninstall_plugin", "update_check", "usage_by_person",
-    "v2_memory_snapshot", "v2_mesh_threads", "v2_set_model_effort", "v2_set_model_speed", "witness_choose",
-    "witness_distinguish", "witness_verify", "workspace", "workspace_link_project", "workspace_link_repo",
-    "workspace_policy_get", "workspace_policy_set", "worktree_diff", "worktree_discard", "worktree_list",
-    "worktree_merge", "ws_people",
+    "terminal.close", "terminal.open", "terminal.resize", "terminal.write", "thread",
+    "thread_auto_resume", "thread_computers", "thread_delete", "thread_file", "thread_fork",
+    "thread_handoff", "thread_hotswap", "thread_limit_switch", "thread_limit_targets", "thread_mark_seen",
+    "thread_namer", "thread_namers", "thread_pr_panel", "thread_pr_watch", "thread_pr_watch_state",
+    "thread_rename", "thread_sessions", "thread_set_archived", "thread_set_color", "thread_set_pinned",
+    "thread_set_topic", "thread_set_worktree_base", "thread_settle", "thread_settle_summary",
+    "thread_stage", "thread_switch_now", "ticket_follow_up", "tickets_file", "tickets_propose",
+    "tool_switches_get", "tool_switches_set", "tools", "tools_agents", "tools_remove", "tools_through",
+    "tools_through_pick", "tools_through_remove", "uninstall", "uninstall_plugin", "update_check",
+    "usage_by_person", "v2_memory_snapshot", "v2_mesh_threads", "v2_set_model_effort",
+    "v2_set_model_speed", "witness_choose", "witness_distinguish", "witness_verify", "workspace",
+    "workspace_link_project", "workspace_link_repo", "workspace_policy_get", "workspace_policy_set",
+    "worktree_diff", "worktree_discard", "worktree_list", "worktree_merge", "ws_people",
 ];
 
 /// What a phone may ask for, each with the arguments it may give: read threads and usage, drive a thread, answer a
@@ -1073,6 +1069,12 @@ pub mod tests {
     /// Explicit decisions for the coverage test. Never consulted to grant access.
     #[rustfmt::skip]
     pub const HERE_ONLY: &[&str] = &[
+        "chat_add_member", "chat_add_teammate", "chat_invite_answer", "chat_invite_cancel",
+        "chat_invite_person", "chat_invite_resend", "chat_invites", "chat_set_role", "group_add_teammate",
+        "members_accept", "members_accept_relay", "members_invite", "relay_add_contact", "relay_set_url",
+        "room.invite.create", "room.invite.preview", "room.invite.redeem", "room.invite.revoke",
+        "room.join.answer", "session.member.set_access", "session.share", "session.workspace.set",
+        "team_invite", "team_set_role", "team_start",
         "account_admit", "account_revoke", "account_set_url", "account_signin_finish", "account_signin_start",
         "account_signout", "accounts_add", "accounts_adopt_login", "accounts_confirm_login", "accounts_connect",
         "accounts_connect_own", "accounts_login", "accounts_recover", "accounts_remove",
@@ -1380,6 +1382,40 @@ pub mod tests {
             "provider_code_login",
         ] {
             assert!(!computer.may(name, &Value::Null), "{name}");
+        }
+        let grants = engine_methods()
+            .into_iter()
+            .filter(|name| {
+                name.contains("invite")
+                    || name.starts_with("members_accept")
+                    || name.ends_with("set_role")
+                    || name.ends_with("set_access")
+                    || matches!(
+                        *name,
+                        "chat_add_member"
+                            | "chat_add_teammate"
+                            | "group_add_teammate"
+                            | "team_start"
+                            | "relay_add_contact"
+                            | "relay_set_url"
+                            | "room.join.answer"
+                            | "session.share"
+                            | "session.workspace.set"
+                            | "devices_answer"
+                            | "account_admit"
+                            | "connect.admit"
+                            | "devices_confirm"
+                            | "devices_link"
+                            | "devices_rejoin"
+                    )
+            })
+            .collect::<Vec<_>>();
+        assert!(grants.contains(&"session.share") && !grants.contains(&"home"));
+        for name in grants {
+            assert!(
+                !computer.may(name, &json!({"consent":true,"yes":true})),
+                "{name}"
+            );
         }
         computer.end();
         assert!(!computer.may("watch_threads", &json!({"threads":[]})));

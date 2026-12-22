@@ -3502,7 +3502,7 @@ methods are refused. The three lists in `phone.rs` record the decision for each 
 |---|---|
 | `CALLS` | Both roles. Phones may supply only the listed arguments and watch at most two positive thread ids. |
 | `COMPUTER_CALLS` | Computers also have these desktop calls, including files, settings, actions and terminals. |
-| `HERE_ONLY` | Local windows only. Includes host control, device pairing, sign-in, local previews, port forwarding and app installation. |
+| `HERE_ONLY` | Local windows only. Includes host control, device pairing, invitations, guest access changes, relay contacts, sign-in, local previews, port forwarding and app installation. |
 
 A computer hears the desktop's events, including terminal output. Each remote shell belongs to the connection that
 opened it. Only local windows can resume a local shell. Disconnecting, removing the device (`phone.forget`) or turning
