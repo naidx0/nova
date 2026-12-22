@@ -30,6 +30,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 |---|---|
 | `crates/core/` | sequence-core: events, runner, approvals, store, memory, context, groups; pure Rust, no Tauri |
 | `crates/daemon/` | seqd, the headless sidecar: run, mcp, mcp-approve, brief, connector-run, gate-hook, ticket, JSON subcommands |
+| `crates/nova-link/` | the native window's way to the engine: starts or joins it, keeps one connection, and turns its messages into `nova-model`'s types |
+| `crates/nova-model/` | what the native window (`app/`) shows and what it can ask for: plain types shared by the window and its engine link |
 | `crates/seq-accounts/` | accounts per provider with isolated config homes, thread pins and sign-in status |
 | `crates/seq-bridge/` | Private loopback JSON-RPC server and event stream for the desktop |
 | `crates/seq-clis/` | agent CLI detection, latest versions, updates with rollback and pin |
@@ -38,7 +40,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-http-bridge/` | Streamable HTTP MCP client for HTTP connectors; lives in the app process only |
 | `crates/seq-id/` | the optional Sequence account registry (coordination, never data): persons, email-code and provider-claims sign-in, machine-key attestations, admit/revoke by a trusted computer; holds no private key and no payload |
 | `crates/seq-idd/` | `seq-idd`: the account registry served over HTTP on loopback (TLS proxy in front): code sign-in, attestation, admit/revoke, sign-out; sendmail or log mailer; its Worker twin is deploy/nova-connect/src/idd.js, which must keep the same calls |
-| `crates/nova-model/` | what the native window (`app/`) shows and what it can ask for: plain types shared by the window and its engine link |
 | `crates/seq-mcp/` | rmcp harness MCP server (approve, delegate, await, memory, run_search, run_read, artifact, show, browser, computer) and its in-process host |
 | `crates/seq-peer/` | peer group chats: signed envelopes, roles, sealing, codes, friends, transports (WebSocket, iroh) |
 | `crates/seq-providers/` | provider sessions for agent CLIs: Claude stream-json, Codex app-server, Pi RPC and ACP drivers, failover, model discovery |
@@ -196,6 +197,18 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/daemon/src/cli.rs` | JSON subcommands over the core crates: accounts, usage, clis, mcp, demo |
 | `crates/daemon/src/connector.rs` | seqd connector-run: how an agent runs one of the person's connectors, asking the hub first |
 
+## crates/nova-link/src: modules
+
+| Path | Owns |
+|---|---|
+| `crates/nova-link/src/call.rs` | one tool call as a line a person can read, the tally of several, and a patch as lines |
+| `crates/nova-link/src/chat.rs` | one watched chat: lines up stored rows with live words so none is lost or shown twice, and says only what changed |
+| `crates/nova-link/src/desk.rs` | the one task that owns all state: reconnects, reads again what changed, and turns each act into engine calls |
+| `crates/nova-link/src/engine.rs` | finds the engine of a data folder or starts it, checks its version, and opens an authenticated socket |
+| `crates/nova-link/src/turn.rs` | a turn as blocks, from stored rows and live events alike, and the `detail` reply as a snapshot |
+| `crates/nova-link/src/view.rs` | the engine's lists as the window's types: projects, sessions, questions and their answers, models, computers, folders |
+| `crates/nova-link/src/wire.rs` | the socket as messages: always reading, long replies parsed aside, unknown ones ignored |
+
 ## crates/seq-accounts/src: modules
 
 | Path | Owns |
@@ -248,12 +261,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | Path | Owns |
 |---|---|
 | `crates/seq-id/src/store.rs` | the registry's sqlite store: persons, sessions and machines tables, one transaction per write, stored keys parsed back through `KeyId` so corrupt rows fail loud |
-
-## crates/nova-model/src: modules
-
-| Path | Owns |
-|---|---|
-| `crates/nova-model/src/lib.rs` | the window's types, the events that fill it and the acts it sends |
 
 ## crates/seq-idd/src: modules
 

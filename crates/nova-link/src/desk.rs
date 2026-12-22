@@ -1,0 +1,1260 @@
+//! What the window knows, the engine's side of every act, and what to read again when something changed.
+//!
+//! One task owns all of it, so nothing is locked and events keep their order. Nothing here waits for a reply: each call
+//! says what to do with its own (`Then`).
+use crate::chat::Chat;
+use crate::turn::{pick, plan, steps, Snapshot};
+use crate::view::{self, Doing, Home, Question, HERE};
+use crate::wire::{Fault, Heard, Wire};
+use crate::{call, engine, Options};
+use nova_model::{
+    Act, Changes, Computer, Event, FileDiff, How, Id, Link, Model, Pick, Project, Session, Space,
+    Status,
+};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::time::Duration;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::time::{sleep, sleep_until, Instant};
+
+const FIRST_WAIT: Duration = Duration::from_millis(250);
+const LONGEST_WAIT: Duration = Duration::from_secs(10);
+/// A connection that held this long was a good one: the next loss starts from the first wait again.
+const HELD: Duration = Duration::from_secs(5);
+
+const NOW: Duration = Duration::ZERO;
+/// Several changes in a row are read once.
+const SOON: Duration = Duration::from_millis(100);
+const LATER: Duration = Duration::from_secs(1);
+/// The engine ran nothing because it was full.
+const FULL: Duration = Duration::from_millis(200);
+const TRIES: u32 = 50;
+
+/// The most rows the engine gives of one chat.
+const ROWS: u32 = 20_000;
+const PATCHES: usize = 4;
+const DIFFS: usize = 300;
+/// The engine takes at most 256 KB of typing at once.
+const TYPED: usize = 64 << 10;
+
+/// Something kept up to date by reading it again. One read of each is out at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Read {
+    Home,
+    Models,
+    Settings,
+    Computers,
+    Branch(Id),
+    Chat(Id),
+    Queue(Id),
+    Agents(Id),
+}
+
+#[derive(Default)]
+struct Due {
+    at: Option<Instant>,
+    out: bool,
+}
+
+struct Call {
+    method: &'static str,
+    params: Value,
+    then: Then,
+    tries: u32,
+}
+
+/// What to do with a call's reply.
+enum Then {
+    Read(Read, Instant),
+    /// Nothing depends on it.
+    Nothing,
+    /// Only a failure is news.
+    Act(Id),
+    Send(Id, String),
+    /// A message for a session whose model is not known here: read it, then send.
+    Seat(Id, String),
+    Start(Start),
+    Checkouts(Start),
+    Theirs(Start, String),
+    Choose,
+    Answer(Id, Id),
+    Names(Id),
+    Patch(Id, u64, usize),
+    Files(Id, String),
+    Open(Id, (u16, u16)),
+    Size(Id),
+}
+
+struct Start {
+    project: String,
+    text: String,
+    pick: Pick,
+    computer: Option<Id>,
+    how: How,
+}
+
+/// The files a session changed, while their lines are being read.
+struct Diffing {
+    run: u64,
+    files: Vec<FileDiff>,
+    next: usize,
+    out: usize,
+}
+
+struct Term {
+    session: Id,
+    /// The engine's own name for it.
+    name: String,
+    open: bool,
+    size: (u16, u16),
+    /// Typed before it was open, or half a character.
+    typed: Vec<u8>,
+}
+
+struct Copy {
+    id: Id,
+    asked: Instant,
+    snap: Snapshot,
+}
+
+struct Desk {
+    out: UnboundedSender<Event>,
+    line: Option<UnboundedSender<String>>,
+    last_call: u64,
+    calls: HashMap<u64, Call>,
+    /// Refused because the engine was full, to send again.
+    later: Vec<(Instant, Call)>,
+    reads: HashMap<Read, Due>,
+    copies: (UnboundedSender<Copy>, UnboundedReceiver<Copy>),
+    /// Acts from before the first lists were here.
+    held: Vec<Act>,
+    /// The lists were read on this connection.
+    ready: bool,
+    /// Home, models and settings were each read at least once.
+    known: bool,
+
+    home: Home,
+    models: Option<Value>,
+    settings: Option<Value>,
+    /// What new work runs on when nothing was picked.
+    pick: Option<Pick>,
+    picks: HashMap<Id, Pick>,
+    branches: HashMap<Id, Option<String>>,
+    doing: HashMap<Id, Doing>,
+    /// The sessions watched, the newest last.
+    order: Vec<Id>,
+    chats: HashMap<Id, Chat>,
+    far: Vec<Id>,
+    diffs: HashMap<Id, Diffing>,
+    terms: HashMap<Id, Term>,
+    /// Keeps this link's terminals apart from another window's.
+    prefix: String,
+
+    told: HashMap<Id, Session>,
+    told_first: bool,
+    /// The first try to reach the engine is over, and it failed or ended.
+    lost_once: bool,
+    told_spaces: Vec<Space>,
+    told_projects: Vec<Project>,
+    told_asks: Vec<nova_model::Ask>,
+    told_models: Option<(Vec<Model>, Option<Pick>)>,
+    told_computers: Vec<Computer>,
+}
+
+pub async fn run(options: Options, mut acts: UnboundedReceiver<Act>, out: UnboundedSender<Event>) {
+    let mut desk = Desk::new(out);
+    let mut wait = FIRST_WAIT;
+    desk.say(Event::Link(Link::Starting));
+    loop {
+        let Some(reached) = desk.meanwhile(&mut acts, engine::reach(&options)).await else {
+            return;
+        };
+        let why = match reached {
+            Ok(socket) => {
+                let since = Instant::now();
+                if !desk.serve(Wire::new(socket), &mut acts).await {
+                    return;
+                }
+                if since.elapsed() > HELD {
+                    wait = FIRST_WAIT;
+                }
+                "Nova's engine stopped answering.".to_owned()
+            }
+            Err(why) => why,
+        };
+        desk.lost(why, wait);
+        if desk.meanwhile(&mut acts, sleep(wait)).await.is_none() {
+            return;
+        }
+        wait = (wait * 2).min(LONGEST_WAIT);
+    }
+}
+
+impl Desk {
+    fn new(out: UnboundedSender<Event>) -> Desk {
+        use std::hash::{BuildHasher, Hasher};
+        let seed = std::collections::hash_map::RandomState::new();
+        Desk {
+            out,
+            line: None,
+            last_call: 0,
+            calls: HashMap::new(),
+            later: Vec::new(),
+            reads: HashMap::new(),
+            copies: unbounded_channel(),
+            held: Vec::new(),
+            ready: false,
+            known: false,
+            home: Home::default(),
+            models: None,
+            settings: None,
+            pick: None,
+            picks: HashMap::new(),
+            branches: HashMap::new(),
+            doing: HashMap::new(),
+            order: Vec::new(),
+            chats: HashMap::new(),
+            far: Vec::new(),
+            diffs: HashMap::new(),
+            terms: HashMap::new(),
+            prefix: format!("{:016x}", seed.build_hasher().finish()),
+            told: HashMap::new(),
+            told_first: false,
+            lost_once: false,
+            told_spaces: Vec::new(),
+            told_projects: Vec::new(),
+            told_asks: Vec::new(),
+            told_models: None,
+            told_computers: Vec::new(),
+        }
+    }
+
+    fn say(&self, event: Event) {
+        let _ = self.out.send(event);
+    }
+
+    fn failed(&self, session: Option<Id>, why: impl Into<String>, unsent: Option<String>) {
+        self.say(Event::Failed {
+            session,
+            why: why.into(),
+            unsent,
+        });
+    }
+
+    /// Waits for `what` while there is no engine to ask. `None` when the window went.
+    async fn meanwhile<T>(
+        &mut self,
+        acts: &mut UnboundedReceiver<Act>,
+        what: impl Future<Output = T>,
+    ) -> Option<T> {
+        tokio::pin!(what);
+        loop {
+            tokio::select! {
+                done = &mut what => return Some(done),
+                act = acts.recv() => self.act(act?),
+                _ = self.out.closed() => return None,
+            }
+        }
+    }
+
+    /// Until the connection ends. `false` when the window went.
+    async fn serve(&mut self, mut wire: Wire, acts: &mut UnboundedReceiver<Act>) -> bool {
+        self.line = Some(wire.say.clone());
+        for read in [Read::Home, Read::Models, Read::Settings, Read::Computers] {
+            self.want(read, NOW);
+        }
+        for id in self.order.clone() {
+            self.want(Read::Queue(id.clone()), NOW);
+            self.want(Read::Chat(id), NOW);
+        }
+        // A shell lives in the engine: asking for its size again makes it this window's.
+        for id in self.terms.keys().cloned().collect::<Vec<_>>() {
+            self.size(id);
+        }
+        loop {
+            let due = self.due();
+            tokio::select! {
+                heard = wire.heard.recv() => match heard {
+                    Some(Heard::Reply { id, result }) => self.reply(id, result),
+                    Some(Heard::Event { topic, payload }) => self.event(&topic, &payload),
+                    None => return true,
+                },
+                act = acts.recv() => match act {
+                    Some(act) => self.act(act),
+                    None => return false,
+                },
+                Some(copy) = self.copies.1.recv() => self.copied(copy),
+                _ = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => self.tick(),
+                _ = self.out.closed() => return false,
+            }
+        }
+    }
+
+    fn lost(&mut self, why: String, wait: Duration) {
+        self.line = None;
+        self.lost_once = true;
+        self.ready = false;
+        self.reads.clear();
+        self.far.clear();
+        self.diffs.clear();
+        self.copies = unbounded_channel();
+        for chat in self.chats.values_mut() {
+            chat.lost_touch();
+        }
+        self.say(Event::Link(Link::Lost {
+            why,
+            retry_in_ms: wait.as_millis() as u64,
+        }));
+        let out = self.calls.drain().map(|(_, call)| call);
+        let calls: Vec<Call> = out.chain(self.later.drain(..).map(|(_, c)| c)).collect();
+        for call in calls {
+            self.dropped(call.then);
+        }
+        for act in std::mem::take(&mut self.held) {
+            self.act(act);
+        }
+        for q in &mut self.home.questions {
+            q.again();
+        }
+        self.asks();
+    }
+
+    /// The connection ended before this call's reply: it may have run.
+    fn dropped(&mut self, then: Then) {
+        const MAYBE: &str =
+            "The connection dropped before Nova's engine answered. Check the chat before you try again.";
+        match then {
+            Then::Read(..) | Then::Nothing | Then::Size(_) => {}
+            Then::Send(id, text) => self.failed(Some(id), MAYBE, Some(text)),
+            Then::Start(start) => self.failed(None, MAYBE, Some(start.text)),
+            then => self.refused(then, "The connection to Nova's engine dropped. Try again."),
+        }
+    }
+
+    // Reading again.
+
+    fn want(&mut self, read: Read, within: Duration) {
+        let at = Instant::now() + within;
+        let due = self.reads.entry(read).or_default();
+        due.at = Some(due.at.map_or(at, |old| old.min(at)));
+    }
+
+    fn waits(&self, read: &Read, due: &Due) -> Option<Instant> {
+        // Paths in a chat are shown below the session's folder, which home says.
+        let early = matches!(read, Read::Chat(_)) && !self.ready;
+        due.at.filter(|_| !due.out && !early)
+    }
+
+    fn due(&self) -> Option<Instant> {
+        let reads = (self.reads.iter()).filter_map(|(read, due)| self.waits(read, due));
+        reads.chain(self.later.iter().map(|(at, _)| *at)).min()
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let (again, later) = std::mem::take(&mut self.later)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
+        self.later = later;
+        for (_, call) in again {
+            self.put(call);
+        }
+        let due: Vec<Read> = (self.reads.iter())
+            .filter(|(read, due)| self.waits(read, due).is_some_and(|at| at <= now))
+            .map(|(read, _)| read.clone())
+            .collect();
+        for read in due {
+            self.reads.insert(
+                read.clone(),
+                Due {
+                    at: None,
+                    out: true,
+                },
+            );
+            let (method, params) = match &read {
+                Read::Home => ("home", json!({})),
+                Read::Models => ("models", json!({})),
+                Read::Settings => ("settings", json!({})),
+                Read::Computers => ("devices_list", json!({})),
+                Read::Branch(id) => ("branch", json!({"project":id})),
+                Read::Chat(id) => ("detail", json!({"thread":id,"limit":ROWS})),
+                Read::Queue(id) => ("queue_list", json!({"thread_id":number(id)})),
+                Read::Agents(id) => ("thread_sessions", json!({"thread_id":number(id)})),
+            };
+            self.call(method, params, Then::Read(read, now));
+        }
+    }
+
+    fn call(&mut self, method: &'static str, params: Value, then: Then) {
+        self.put(Call {
+            method,
+            params,
+            then,
+            tries: 0,
+        });
+    }
+
+    fn put(&mut self, call: Call) {
+        let Some(line) = &self.line else {
+            return self.dropped(call.then);
+        };
+        self.last_call += 1;
+        let request = json!({
+            "jsonrpc":"2.0","id":self.last_call,"method":call.method,"params":&call.params
+        });
+        let _ = line.send(request.to_string());
+        self.calls.insert(self.last_call, call);
+    }
+
+    fn reply(&mut self, id: u64, result: Result<Value, Fault>) {
+        let Some(mut call) = self.calls.remove(&id) else {
+            return eprintln!("nova-link: ignored a reply to no call of this window");
+        };
+        match result {
+            Ok(value) => self.answered(call.then, value),
+            Err(fault) if fault.busy && call.tries < TRIES => {
+                call.tries += 1;
+                self.later.push((Instant::now() + FULL, call));
+            }
+            Err(fault) => self.refused(call.then, &fault.why),
+        }
+    }
+
+    fn answered(&mut self, then: Then, value: Value) {
+        match then {
+            Then::Read(read, asked) => self.read(read, asked, value),
+            Then::Nothing | Then::Size(_) => {}
+            Then::Act(_) => self.want(Read::Home, NOW),
+            Then::Send(id, _) => {
+                self.want(Read::Queue(id), NOW);
+                self.want(Read::Home, NOW);
+            }
+            Then::Seat(id, text) => {
+                let seat = pick(&value["detail"]["seat"], "agent");
+                self.send(id, text, seat);
+            }
+            Then::Start(start) => {
+                self.want(Read::Home, NOW);
+                if let Some(id) = value.as_str() {
+                    self.say(Event::Started {
+                        session: id.to_owned(),
+                        how: start.how,
+                    });
+                }
+            }
+            Then::Checkouts(start) => self.find_there(start, &value),
+            Then::Theirs(mut start, remote) => {
+                let theirs = value["projects"].as_array().into_iter().flatten();
+                let mut theirs = theirs.filter(|p| p["remote"] == remote.as_str());
+                match theirs.find_map(|p| p["path"].as_str()) {
+                    Some(path) => {
+                        start.project = path.to_owned();
+                        self.start(start, Some(remote));
+                    }
+                    None => self.failed(
+                        None,
+                        "That computer does not have this project. Open the same repository there first.",
+                        Some(start.text),
+                    ),
+                }
+            }
+            Then::Choose => self.want(Read::Models, NOW),
+            Then::Answer(..) => self.want(Read::Home, NOW),
+            Then::Names(id) => self.names(id, &value),
+            Then::Patch(id, run, at) => {
+                let lines = call::lines(value["text"].as_str().unwrap_or_default());
+                self.patched(id, run, at, lines);
+            }
+            Then::Files(session, folder) => self.say(Event::Files {
+                entries: view::folder(&value, &folder),
+                session,
+                folder,
+            }),
+            Then::Open(id, size) => self.opened(id, size, value.as_str()),
+        }
+    }
+
+    fn refused(&mut self, then: Then, why: &str) {
+        match then {
+            Then::Read(read, _) => self.unread(read, why),
+            Then::Nothing => {}
+            Then::Act(id) | Then::Names(id) | Then::Files(id, _) => {
+                self.failed(Some(id), why, None)
+            }
+            Then::Send(id, text) | Then::Seat(id, text) => self.failed(Some(id), why, Some(text)),
+            Then::Start(start) | Then::Checkouts(start) | Then::Theirs(start, _) => {
+                self.failed(None, why, Some(start.text))
+            }
+            Then::Choose => self.failed(None, why, None),
+            Then::Answer(ask, session) => {
+                self.failed(Some(session), why, None);
+                if let Some(q) = self.home.questions.iter_mut().find(|q| q.id == ask) {
+                    q.again();
+                }
+                self.asks();
+                self.want(Read::Home, NOW);
+            }
+            Then::Patch(id, run, at) => self.patched(id, run, at, Vec::new()),
+            Then::Open(id, _) => {
+                let session = self.terms.get(&id).map(|t| t.session.clone());
+                self.failed(session, why, None);
+                self.end_term(&id);
+            }
+            Then::Size(id) => self.end_term(&id),
+        }
+    }
+
+    /// A read that failed. What the window shows stays, and the lists are asked for again.
+    fn unread(&mut self, read: Read, why: &str) {
+        if let Some(due) = self.reads.get_mut(&read) {
+            due.out = false;
+        }
+        match &read {
+            Read::Home | Read::Models | Read::Settings | Read::Computers => {
+                self.want(read, LATER);
+                self.get_ready();
+            }
+            Read::Chat(id) => {
+                let Some(chat) = self.chats.get_mut(id) else {
+                    return;
+                };
+                if chat.is_told() {
+                    self.want(read, LATER);
+                } else {
+                    self.failed(Some(id.clone()), why, None);
+                }
+            }
+            Read::Branch(_) | Read::Queue(_) | Read::Agents(_) => {}
+        }
+    }
+
+    fn read(&mut self, read: Read, asked: Instant, value: Value) {
+        if let Read::Chat(id) = read {
+            // A long chat takes a while to read. Its next read waits for this one.
+            let folder = self.home.folders.get(&id).cloned().unwrap_or_default();
+            let done = self.copies.0.clone();
+            tokio::task::spawn_blocking(move || {
+                let snap = Snapshot::read(&value, &folder);
+                let _ = done.send(Copy { id, asked, snap });
+            });
+            return;
+        }
+        if let Some(due) = self.reads.get_mut(&read) {
+            due.out = false;
+        }
+        match read {
+            Read::Home => self.homed(Home::read(&value)),
+            Read::Models => {
+                self.models = Some(value);
+                self.model_list();
+            }
+            Read::Settings => {
+                self.settings = Some(value);
+                self.model_list();
+            }
+            Read::Computers => {
+                let list = view::computers(&value);
+                if list != self.told_computers {
+                    self.told_computers.clone_from(&list);
+                    self.say(Event::Computers(list));
+                }
+            }
+            Read::Branch(id) => {
+                self.branches.insert(id, value.as_str().map(str::to_owned));
+                self.projects();
+            }
+            Read::Queue(id) => {
+                let rows = value.as_array().into_iter().flatten();
+                let own = rows.filter(|q| q["who"].is_null());
+                let texts = own.filter_map(|q| q["text"].as_str().map(str::to_owned));
+                if let Some(chat) = self.chats.get_mut(&id) {
+                    chat.queue(texts.collect());
+                    self.show_chat(&id);
+                }
+            }
+            Read::Agents(id) => {
+                let rows = value.as_array();
+                let latest = |agent: &str| {
+                    let agent = number(agent);
+                    let row = rows?.iter().find(|r| r["id"] == agent)?;
+                    row["latest"].as_str().map(str::to_owned)
+                };
+                if let Some(chat) = self.chats.get_mut(&id) {
+                    chat.name_agents(&latest);
+                    self.show_chat(&id);
+                }
+            }
+            Read::Chat(_) => {}
+        }
+    }
+
+    fn copied(&mut self, Copy { id, asked, snap }: Copy) {
+        if let Some(due) = self.reads.get_mut(&Read::Chat(id.clone())) {
+            due.out = false;
+        }
+        let Some(chat) = self.chats.get_mut(&id) else {
+            return;
+        };
+        let working = !snap.agents.is_empty();
+        if let Some(again) = chat.take(snap, asked.into_std()) {
+            self.want(Read::Chat(id.clone()), again);
+        }
+        if working {
+            self.want(Read::Agents(id.clone()), NOW);
+        }
+        self.show_chat(&id);
+    }
+
+    // What the window is told.
+
+    fn show_chat(&mut self, id: &Id) {
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        for event in chat.news(id) {
+            if matches!(event, Event::Pick { .. }) {
+                self.picks.remove(id);
+            }
+            self.say(event);
+        }
+        let chat = &self.chats[id];
+        if chat.is_told() {
+            self.doing.entry(id.clone()).or_default().steps = chat.steps();
+        }
+        self.show_row(id);
+    }
+
+    fn homed(&mut self, mut home: Home) {
+        for q in &mut home.questions {
+            // Half answered, or answered and still on its way: as it was.
+            let old = self.home.questions.iter().position(|o| o.id == q.id);
+            if let Some(old) = old {
+                *q = self.home.questions.swap_remove(old);
+            }
+        }
+        self.home = home;
+        if self.home.spaces != self.told_spaces {
+            self.told_spaces.clone_from(&self.home.spaces);
+            self.say(Event::Spaces(self.told_spaces.clone()));
+        }
+        self.projects();
+        self.rows();
+        self.asks();
+        self.look_far();
+        if !self.ready {
+            self.ready = true;
+            self.say(Event::Link(Link::Ready));
+        }
+        self.get_ready();
+    }
+
+    /// Acts wait for the lists they need, the first time.
+    fn get_ready(&mut self) {
+        let read = |r: &Read| self.reads.get(r).is_some_and(|due| !due.out);
+        if self.known || !self.ready || !read(&Read::Models) || !read(&Read::Settings) {
+            return;
+        }
+        self.known = true;
+        for act in std::mem::take(&mut self.held) {
+            self.act(act);
+        }
+    }
+
+    fn projects(&mut self) {
+        let mut list = self.home.projects.clone();
+        for project in &mut list {
+            match self.branches.get(&project.id) {
+                Some(branch) => project.branch.clone_from(branch),
+                None if self.line.is_some() => {
+                    self.branches.insert(project.id.clone(), None);
+                    self.want(Read::Branch(project.id.clone()), NOW);
+                }
+                None => {}
+            }
+        }
+        if list != self.told_projects {
+            self.told_projects.clone_from(&list);
+            self.say(Event::Projects(list));
+        }
+    }
+
+    fn rows(&mut self) {
+        let ids: HashSet<Id> = self.home.sessions.iter().map(|s| s.id.clone()).collect();
+        self.doing.retain(|id, _| ids.contains(id));
+        self.picks.retain(|id, _| ids.contains(id));
+        let rows: Vec<Session> = self.home.sessions.iter().map(|s| self.row(s)).collect();
+        if !std::mem::replace(&mut self.told_first, true) {
+            self.told = rows.iter().map(|r| (r.id.clone(), r.clone())).collect();
+            return self.say(Event::Sessions(rows));
+        }
+        let gone: Vec<Id> = (self.told.keys())
+            .filter(|id| !ids.contains(*id))
+            .cloned()
+            .collect();
+        for id in gone {
+            self.told.remove(&id);
+            self.say(Event::Gone(id));
+        }
+        for row in rows {
+            self.show(row);
+        }
+    }
+
+    fn show_row(&mut self, id: &str) {
+        if let Some(session) = self.home.sessions.iter().find(|s| s.id == id) {
+            let row = self.row(session);
+            self.show(row);
+        }
+    }
+
+    fn show(&mut self, row: Session) {
+        if self.told.get(&row.id) != Some(&row) {
+            self.told.insert(row.id.clone(), row.clone());
+            self.say(Event::Session(row));
+        }
+    }
+
+    /// A session as the engine lists it, with what its events and questions say.
+    fn row(&self, session: &Session) -> Session {
+        let mut row = session.clone();
+        if let Some(doing) = self.doing.get(&row.id) {
+            row.now.clone_from(&doing.now);
+            row.steps = doing.steps;
+            if let Some(files) = doing.files {
+                row.changes.get_or_insert_with(Changes::default).files = Some(files);
+            }
+        }
+        let asks = |q: &&Question| q.session == row.id && !q.sent;
+        if let Some(q) = self.home.questions.iter().find(asks) {
+            row.status = Status::Asks;
+            row.now = q.ask().text;
+        }
+        row
+    }
+
+    fn asks(&mut self) {
+        let open = self.home.questions.iter().filter(|q| !q.sent);
+        let asks: Vec<_> = open.map(Question::ask).collect();
+        if asks != self.told_asks {
+            self.told_asks.clone_from(&asks);
+            self.say(Event::Asks(asks));
+            self.rows();
+        }
+    }
+
+    fn model_list(&mut self) {
+        if let (Some(models), Some(settings)) = (&self.models, &self.settings) {
+            let (list, pick) = view::models(models, settings);
+            self.pick.clone_from(&pick);
+            let now = (list, pick);
+            if self.told_models.as_ref() != Some(&now) {
+                self.told_models = Some(now.clone());
+                let (list, pick) = now;
+                self.say(Event::Models { list, pick });
+            }
+        }
+        self.get_ready();
+    }
+
+    // What the engine says by itself.
+
+    fn event(&mut self, topic: &str, payload: &Value) {
+        let id = &payload["thread_id"];
+        let id: Id = id.as_str().map_or_else(|| id.to_string(), str::to_owned);
+        match topic {
+            "thread://event" => return self.live(&id, payload),
+            "terminal://data" => {
+                if let Some(id) = self.term_of(payload) {
+                    let bytes = payload["data"].as_str().unwrap_or_default().into();
+                    self.say(Event::Term { id, bytes });
+                }
+                return;
+            }
+            "terminal://exit" => {
+                if let Some(id) = self.term_of(payload) {
+                    self.end_term(&id);
+                }
+                return;
+            }
+            "thread://messages" => {
+                let streaming = match self.chats.get(&id) {
+                    Some(chat) if chat.is_streaming() => true,
+                    Some(_) => {
+                        self.want(Read::Chat(id.clone()), SOON / 3);
+                        false
+                    }
+                    None => self
+                        .told
+                        .get(&id)
+                        .is_some_and(|s| s.status == Status::Working),
+                };
+                return self.want(Read::Home, if streaming { LATER } else { SOON });
+            }
+            "queue://changed" if self.chats.contains_key(&id) => {
+                self.want(Read::Queue(id), NOW);
+            }
+            "threads://synced" => {
+                for id in self.order.clone() {
+                    self.want(Read::Chat(id), NOW);
+                }
+            }
+            "thread://settlement" | "thread://done" | "thread://worktree" => {
+                let session = self.home.sessions.iter().find(|s| s.id == id);
+                if let Some(project) = session.map(|s| s.project.clone()) {
+                    self.want(Read::Branch(project), SOON);
+                }
+            }
+            _ => {}
+        }
+        let parent = &payload["parent"];
+        let parent = parent.as_str().map_or(parent.to_string(), str::to_owned);
+        if self.chats.contains_key(&parent) {
+            self.want(Read::Chat(parent), SOON);
+        }
+        match topic.split_once("://").unwrap_or_default().0 {
+            "peers" | "devices" | "computer" => {
+                self.want(Read::Computers, SOON);
+                self.want(Read::Home, SOON);
+            }
+            "waiting" | "notifications" => self.want(Read::Home, NOW),
+            "thread" | "threads" | "queue" => self.want(Read::Home, SOON),
+            "settings" | "providers" | "accounts" | "account" | "clis" => {
+                self.want(Read::Models, SOON);
+                self.want(Read::Settings, SOON);
+                self.want(Read::Home, SOON);
+            }
+            // The engine says much more than a window shows.
+            _ => {}
+        }
+    }
+
+    fn live(&mut self, id: &Id, payload: &Value) {
+        let event = &payload["event"];
+        match event["type"].as_str() {
+            Some("approval" | "approval_resolved") => self.want(Read::Home, NOW),
+            Some("exit" | "done") => self.want(Read::Home, SOON),
+            _ => {}
+        }
+        if let Some(folder) = self.home.folders.get(id) {
+            let doing = self.doing.entry(id.clone()).or_default();
+            doing.hear(event, folder);
+            if event["type"] == "plan" && !self.chats.contains_key(id) {
+                doing.steps = steps(&plan(event));
+            }
+        }
+        match self.chats.get_mut(id) {
+            Some(chat) => {
+                let whole = payload["watched"] == true;
+                if let Some(within) = chat.hear(event, whole, std::time::Instant::now()) {
+                    self.want(Read::Chat(id.clone()), within);
+                }
+                self.show_chat(id);
+            }
+            None => self.show_row(id),
+        }
+        let leads: Vec<Id> = (self.chats.iter())
+            .filter(|(_, chat)| chat.has_agent(id))
+            .map(|(lead, _)| lead.clone())
+            .collect();
+        for lead in leads {
+            self.want(Read::Agents(lead), LATER);
+        }
+    }
+
+    // What the window asks for.
+
+    fn act(&mut self, act: Act) {
+        if let Act::Watch { session, on } = act {
+            return self.watch(session, on);
+        }
+        if !self.known && (self.line.is_some() || !self.lost_once) {
+            return self.held.push(act);
+        }
+        if self.line.is_none() {
+            return self.away(act);
+        }
+        match act {
+            Act::Watch { .. } => {}
+            Act::Start {
+                project,
+                text,
+                pick,
+                computer,
+                how,
+            } => {
+                if how == How::Terminal {
+                    let why = "Nova's engine cannot start an agent in a terminal yet.";
+                    return self.failed(None, why, Some(text));
+                }
+                let Some(pick) = pick.or_else(|| self.pick.clone()) else {
+                    return self.failed(None, "Add an agent first, in Settings.", Some(text));
+                };
+                let start = Start {
+                    project,
+                    text,
+                    pick,
+                    computer: computer.filter(|c| c != HERE && !c.is_empty()),
+                    how,
+                };
+                match start.computer {
+                    None => self.start(start, None),
+                    Some(_) => self.call("project_checkouts", json!({}), Then::Checkouts(start)),
+                }
+            }
+            Act::Send { session, text } => {
+                let own = || self.chats.get(&session)?.pick();
+                match self.picks.get(&session).cloned().or_else(own) {
+                    Some(pick) => self.send(session, text, Some(pick)),
+                    None => {
+                        let params = json!({"thread":session,"limit":1});
+                        self.call("detail", params, Then::Seat(session, text));
+                    }
+                }
+            }
+            Act::Stop { session } => {
+                let params = json!({"thread":session});
+                self.call("stop", params, Then::Act(session));
+            }
+            Act::Answer { ask, session, text } => self.answer(ask, session, &text),
+            Act::Settle { session, on } => {
+                let action = json!(if on { "Settle" } else { "Unsettle" });
+                self.action(session, action);
+            }
+            Act::Rename { session, title } => self.action(session, json!({"Rename":title})),
+            Act::Choose {
+                session: Some(session),
+                pick,
+            } => {
+                self.picks.insert(session.clone(), pick.clone());
+                self.say(Event::Pick { session, pick });
+            }
+            Act::Choose {
+                session: None,
+                pick,
+            } => {
+                let effort = pick.effort.unwrap_or_default();
+                let params = json!({"provider":pick.provider,"model":pick.model,"effort":effort});
+                self.call("default", params, Then::Choose);
+            }
+            Act::Diffs { session } => {
+                let params = json!({"thread":session});
+                self.call("changes", params, Then::Names(session));
+            }
+            Act::Files { session, folder } => {
+                let params = json!({"thread":session});
+                self.call("files", params, Then::Files(session, folder));
+            }
+            Act::TermOpen {
+                id,
+                session,
+                cols,
+                rows,
+            } => self.open(id, session, (cols, rows)),
+            Act::TermWrite { id, bytes } => self.write(id, bytes),
+            Act::TermSize { id, cols, rows } => {
+                if let Some(term) = self.terms.get_mut(&id) {
+                    term.size = (cols, rows);
+                    self.size(id);
+                }
+            }
+            Act::TermClose { id } => {
+                if let Some(term) = self.terms.remove(&id) {
+                    self.call("terminal.close", json!({"id":term.name}), Then::Nothing);
+                }
+            }
+        }
+    }
+
+    /// An act with no engine to do it.
+    fn away(&mut self, act: Act) {
+        let why = "Nova's engine is not connected. Try again when it is back.";
+        let (session, unsent) = match act {
+            // The window shows that the link is lost: a message for each key typed would say nothing more.
+            Act::Watch { .. } | Act::TermWrite { .. } => return,
+            Act::TermSize { id, cols, rows } => {
+                if let Some(term) = self.terms.get_mut(&id) {
+                    term.size = (cols, rows);
+                }
+                return;
+            }
+            Act::TermClose { id } => {
+                self.terms.remove(&id);
+                return;
+            }
+            Act::TermOpen { id, session, .. } => {
+                self.say(Event::TermEnded { id });
+                (Some(session), None)
+            }
+            Act::Start { text, .. } => (None, Some(text)),
+            Act::Send { session, text } => (Some(session), Some(text)),
+            Act::Choose { session, .. } => (session, None),
+            Act::Stop { session }
+            | Act::Answer { session, .. }
+            | Act::Settle { session, .. }
+            | Act::Rename { session, .. }
+            | Act::Diffs { session }
+            | Act::Files { session, .. } => (Some(session), None),
+        };
+        self.failed(session, why, unsent);
+    }
+
+    fn watch(&mut self, id: Id, on: bool) {
+        self.order.retain(|o| *o != id);
+        if !on {
+            self.chats.remove(&id);
+            self.reads.remove(&Read::Chat(id.clone()));
+            self.reads.remove(&Read::Queue(id.clone()));
+            self.reads.remove(&Read::Agents(id));
+            return self.look_far();
+        }
+        self.order.push(id.clone());
+        if !self.chats.contains_key(&id) {
+            self.chats.insert(id.clone(), Chat::new());
+            if self.line.is_some() {
+                self.want(Read::Queue(id.clone()), NOW);
+                self.want(Read::Chat(id), NOW);
+            }
+        }
+        self.look_far();
+    }
+
+    /// Live words of a session on another computer come only when asked for, two sessions at most.
+    fn look_far(&mut self) {
+        if self.line.is_none() || self.home.sessions.is_empty() {
+            return;
+        }
+        let far = |id: &&Id| {
+            let session = self.home.sessions.iter().find(|s| s.id == **id);
+            session.is_some_and(|s| s.computer.is_some())
+        };
+        let far: Vec<Id> = self
+            .order
+            .iter()
+            .rev()
+            .filter(far)
+            .take(2)
+            .cloned()
+            .collect();
+        if far != self.far {
+            self.far.clone_from(&far);
+            self.call("watch_threads", json!({"threads":far}), Then::Nothing);
+            for id in far {
+                self.want(Read::Chat(id), SOON);
+            }
+        }
+    }
+
+    fn action(&mut self, session: Id, action: Value) {
+        let params = json!({"thread":session,"action":action});
+        self.call("action", params, Then::Act(session));
+    }
+
+    fn send(&mut self, session: Id, text: String, pick: Option<Pick>) {
+        let mut params = json!({"thread_id":session,"text":text,"model":"","effort":""});
+        if let Some(pick) = pick {
+            seat(&mut params, pick);
+        }
+        self.call("send", params, Then::Send(session, text));
+    }
+
+    fn start(&mut self, start: Start, remote: Option<String>) {
+        let mut params = json!({"project":start.project,"text":start.text});
+        seat(&mut params, start.pick.clone());
+        if let Some(computer) = &start.computer {
+            params["machine"] = json!(computer);
+            params["project_remote"] = json!(remote);
+        }
+        self.call("send", params, Then::Start(start));
+    }
+
+    /// The other computer keeps the same repository in a folder of its own.
+    fn find_there(&mut self, start: Start, here: &Value) {
+        let mut own = here["projects"].as_array().into_iter().flatten();
+        let own = own.find(|p| p["path"] == start.project.as_str());
+        let remote = own.and_then(|p| p["remote"].as_str());
+        let (Some(remote), Some(key)) = (remote, &start.computer) else {
+            let why = "This project has no shared repository, so another computer cannot find it.";
+            return self.failed(None, why, Some(start.text));
+        };
+        let params = json!({"key":key,"command":"projects_list","args":{}});
+        self.call("env_call", params, Then::Theirs(start, remote.to_owned()));
+    }
+
+    fn answer(&mut self, ask: Id, session: Id, text: &str) {
+        let asked = |q: &&mut Question| !q.sent && q.ask().id == ask;
+        let Some(q) = self.home.questions.iter_mut().find(asked) else {
+            return self.failed(Some(session), "That question is no longer waiting.", None);
+        };
+        if let Some(params) = q.answer(text) {
+            q.sent = true;
+            let id = q.id.clone();
+            self.call("answer", params, Then::Answer(id, session));
+        }
+        self.asks();
+    }
+
+    fn names(&mut self, id: Id, changes: &Value) {
+        let files = changes.as_array().into_iter().flatten().map(|f| FileDiff {
+            path: f["name"].as_str().unwrap_or_default().to_owned(),
+            added: call::count(&f["add"]),
+            removed: call::count(&f["del"]),
+            lines: Vec::new(),
+        });
+        let files: Vec<FileDiff> = files.collect();
+        self.say(Event::Diffs {
+            session: id.clone(),
+            files: files.clone(),
+        });
+        if self.home.folders.contains_key(&id) {
+            self.doing.entry(id.clone()).or_default().files = Some(files.len() as u32);
+            self.show_row(&id);
+        }
+        if files.is_empty() {
+            self.diffs.remove(&id);
+            return;
+        }
+        let diffing = Diffing {
+            run: self.last_call,
+            files,
+            next: 0,
+            out: 0,
+        };
+        self.diffs.insert(id.clone(), diffing);
+        self.patch(&id);
+    }
+
+    /// Reads the next files' lines, a few at a time, and says them all once the last is here.
+    fn patch(&mut self, id: &Id) {
+        while let Some(d) = self.diffs.get_mut(id) {
+            let most = d.files.len().min(DIFFS);
+            if d.next == most && d.out == 0 {
+                let files = std::mem::take(&mut d.files);
+                self.diffs.remove(id);
+                return self.say(Event::Diffs {
+                    session: id.clone(),
+                    files,
+                });
+            }
+            if d.next == most || d.out == PATCHES {
+                return;
+            }
+            let (run, at) = (d.run, d.next);
+            d.next += 1;
+            d.out += 1;
+            let params = json!({"thread":id,"name":d.files[at].path});
+            self.call("patch", params, Then::Patch(id.clone(), run, at));
+        }
+    }
+
+    fn patched(&mut self, id: Id, run: u64, at: usize, lines: Vec<nova_model::Line>) {
+        // Asked again since: these are the older ones.
+        if let Some(d) = self.diffs.get_mut(&id).filter(|d| d.run == run) {
+            d.files[at].lines = lines;
+            d.out -= 1;
+            self.patch(&id);
+        }
+    }
+
+    // Terminals.
+
+    fn open(&mut self, id: Id, session: Id, size: (u16, u16)) {
+        if self.terms.contains_key(&id) {
+            return self.failed(Some(session), "That terminal is already open.", None);
+        }
+        let name = format!("{}-{id}", self.prefix);
+        let params = json!({
+            "id":name,"thread":session,"cols":size.0,"rows":size.1,"resume":true
+        });
+        let term = Term {
+            session,
+            name,
+            open: false,
+            size,
+            typed: Vec::new(),
+        };
+        self.terms.insert(id.clone(), term);
+        self.call("terminal.open", params, Then::Open(id, size));
+    }
+
+    /// `kept`: the engine gave a shell this session had before, from a window that is gone.
+    fn opened(&mut self, id: Id, asked: (u16, u16), kept: Option<&str>) {
+        let Some(term) = self.terms.get_mut(&id) else {
+            // Closed before it was open.
+            if let Some(kept) = kept {
+                self.call("terminal.close", json!({"id":kept}), Then::Nothing);
+            }
+            return;
+        };
+        term.open = true;
+        let resize = kept.is_some() || term.size != asked;
+        if let Some(kept) = kept {
+            term.name = kept.to_owned();
+        }
+        if resize {
+            self.size(id.clone());
+        }
+        self.write(id, Vec::new());
+    }
+
+    fn write(&mut self, id: Id, bytes: Vec<u8>) {
+        let Some(term) = self.terms.get_mut(&id) else {
+            return;
+        };
+        term.typed.extend(bytes);
+        if !term.open {
+            return;
+        }
+        // A character may come in two halves.
+        let whole = match std::str::from_utf8(&term.typed) {
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            _ => term.typed.len(),
+        };
+        let typed: Vec<u8> = term.typed.drain(..whole).collect();
+        let name = term.name.clone();
+        let typed = String::from_utf8_lossy(&typed);
+        let mut rest = &*typed;
+        while !rest.is_empty() {
+            let mut end = rest.len().min(TYPED);
+            while !rest.is_char_boundary(end) {
+                end -= 1;
+            }
+            let (part, next) = rest.split_at(end);
+            let params = json!({"id":name,"data":part});
+            self.call("terminal.write", params, Then::Nothing);
+            rest = next;
+        }
+    }
+
+    fn size(&mut self, id: Id) {
+        if let Some(term) = self.terms.get(&id).filter(|t| t.open) {
+            let (cols, rows) = term.size;
+            let params = json!({"id":term.name,"cols":cols,"rows":rows});
+            self.call("terminal.resize", params, Then::Size(id));
+        }
+    }
+
+    fn term_of(&self, payload: &Value) -> Option<Id> {
+        let name = payload["id"].as_str()?;
+        let mut terms = self.terms.iter();
+        terms
+            .find(|(_, t)| t.name == name)
+            .map(|(id, _)| id.clone())
+    }
+
+    fn end_term(&mut self, id: &Id) {
+        if self.terms.remove(id).is_some() {
+            self.say(Event::TermEnded { id: id.clone() });
+        }
+    }
+}
+
+fn number(id: &str) -> Value {
+    id.parse::<i64>().map_or(Value::Null, Value::from)
+}
+
+fn seat(params: &mut Value, pick: Pick) {
+    params["provider"] = json!(pick.provider);
+    params["model"] = json!(pick.model);
+    params["effort"] = json!(pick.effort.unwrap_or_default());
+}

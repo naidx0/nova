@@ -25,6 +25,7 @@ crates/seq-corpus-net the sealed corpus channel between computers: access grants
 crates/seq-id         the optional account registry (coordination, never data); `seq-idd` serves it over HTTP
 crates/seq-idd        `seq-idd`: the account registry served over HTTP on loopback
 crates/nova-model     what the native window shows and can ask for; plain types, no window, no network
+crates/nova-link      starts or joins the engine for the native window and speaks nova-model's types
 app/                  the native window (StencilKit, its own workspace on a pinned nightly); rules in app/DESIGN.md
 crates/seq-peer       peer group chats: signed envelopes, sessions, files, end-to-end sealing, transports
 crates/seq-relay      `seq-relay`: a small self-hostable relay for peer chats (stores nothing)

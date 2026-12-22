@@ -141,6 +141,7 @@ test("persistent host authenticates, keeps a PTY across detach and stops cleanly
   const h = await persistent(t);
   const { port, host_generation, pid } = h.descriptor;
   assert.match(host_generation, /^[a-f0-9]{32}$/);
+  assert.match(h.descriptor.version, /^\d+\.\d+\.\d+$/, "a window can tell an engine of another version");
   if (process.platform === "win32") {
     const ps = join(h.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const acl = execFileSync(ps, ["-NoProfile", "-Command",
