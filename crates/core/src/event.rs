@@ -301,6 +301,14 @@ pub enum AgentEvent {
         )]
         tool: Option<StepTool>,
     },
+    /// A command that runs, or just ended, printed `size` more bytes: how much, never what. For the window alone: it is
+    /// not stored, and another computer is not sent it.
+    Output {
+        /// The command's step, when the agent names it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        size: u64,
+    },
     /// The agent's own to-do list (Claude Code `TodoWrite`), replaced whole on every update.
     Plan {
         items: Vec<PlanItem>,

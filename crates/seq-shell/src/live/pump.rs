@@ -599,6 +599,7 @@ pub(super) async fn pump_events_hiding_inner(
     // Whether the last event was words: a mark of what they were (a text event with a phase and no words) marks
     // nothing after any other event.
     let mut said = false;
+    let mut printed = Printed::default();
     loop {
         let next = match (pending.take(), held.due()) {
             (Some(ev), _) => Some(ev),
@@ -614,6 +615,12 @@ pub(super) async fn pump_events_hiding_inner(
         let Some(mut ev) = next else {
             break;
         };
+        if let Some(more) = printed.more(&ev) {
+            viewer = viewer && emit(more);
+        }
+        if matches!(ev, AgentEvent::Output { .. }) {
+            continue;
+        }
         match &mut ev {
             AgentEvent::Compaction {
                 running,
@@ -753,6 +760,43 @@ pub(super) async fn pump_events_hiding_inner(
         }
     }
     Ok(())
+}
+
+/// How much of each running command's output was told of.
+#[derive(Default)]
+struct Printed(std::collections::HashMap<String, u64>);
+
+impl Printed {
+    /// What `ev` says of a command's output that was not said yet: how much more it is, while the command runs or as it
+    /// ends. An agent that says nothing while it runs still says it all at the end.
+    fn more(&mut self, ev: &AgentEvent) -> Option<AgentEvent> {
+        let (id, size) = match ev {
+            AgentEvent::Output { id, size } => {
+                if let Some(id) = id {
+                    *self.0.entry(id.clone()).or_default() += size;
+                }
+                (id, *size)
+            }
+            AgentEvent::Step {
+                kind: StepKind::Term,
+                id,
+                status,
+                output_bytes: Some(all),
+                ..
+            } => {
+                let known = id.as_ref().and_then(|id| self.0.remove(id)).unwrap_or(0);
+                if let (Some(id), StepStatus::Running) = (id, status) {
+                    self.0.insert(id.clone(), known.max(*all));
+                }
+                (id, all.saturating_sub(known))
+            }
+            _ => return None,
+        };
+        (size > 0).then(|| AgentEvent::Output {
+            id: id.clone(),
+            size,
+        })
+    }
 }
 
 /// How long after a write of a streamed reply's words the pieces behind them wait, to be stored together. Each is shown

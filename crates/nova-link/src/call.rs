@@ -167,10 +167,6 @@ impl Call {
         }
     }
 
-    pub fn ended_ms(&self) -> i64 {
-        self.at_ms + self.took_ms.map_or(0, |ms| ms as i64)
-    }
-
     /// `over_ms`: when its turn ended, for a call whose own end was never heard.
     pub fn shown(&self, results: &Results, over_ms: Option<i64>) -> nova_model::Call {
         let target = match self.target() {

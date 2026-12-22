@@ -2783,6 +2783,11 @@ ACP session updates (`seq_providers::acp::Mapper::events`) beyond text, thoughts
   output: `output_hash` and the proof store's copy, as for Codex's commands, and a failed call's `detail` is that output's
   first line that says why. A `terminal` block names a terminal the client made with `terminal/create`; Nova does not
   offer terminals, so such a step has no output of its own.
+- `{ "type": "output", "id"?: string, "size": number }` says a command printed `size` more bytes: how much, never what.
+  It comes on `thread://event` alone, is not stored, and is not sent to another computer. While a command runs it comes
+  only from an agent that reports it: Codex (`item/commandExecution/outputDelta`, at most five a second), and an ACP
+  agent that updates a running call's content. What was not said by then comes right before the command's own end, so the
+  sizes of one command always add up to its whole output.
 - `available_commands_update` is `{ "type": "commands", "commands": [{ "name": string, "description": string, "hint"?:
   string }] }`, the agent's own slash commands, replaced whole on every update. Not stored in the thread; the app keeps
   the last list (see "The agent's own commands in the composer").

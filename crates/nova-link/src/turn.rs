@@ -271,12 +271,12 @@ impl Turn {
         })
     }
 
-    /// The newest commands whose output is kept and not read yet: their rows, and when they ended.
-    pub fn unread(&mut self, most: usize) -> Vec<(i64, i64)> {
+    /// The newest commands whose output is kept and not read yet, by row.
+    pub fn unread(&mut self, most: usize) -> Vec<i64> {
         let results = std::mem::take(&mut self.results);
         let kept = self.calls().rev().filter(|c| c.output);
-        let rows = kept.filter_map(|c| Some((c.row?, c.ended_ms())));
-        let rows = rows.filter(|(row, _)| !results.contains_key(row));
+        let rows = kept.filter_map(|c| c.row);
+        let rows = rows.filter(|row| !results.contains_key(row));
         let rows = rows.take(most).collect();
         self.results = results;
         rows
@@ -642,7 +642,7 @@ mod tests {
         rows.push(row("agent", end.clone(), 2));
         rows[1]["id"] = json!(12);
         let mut turn = read(rows, true).turn;
-        assert_eq!(turn.unread(9), [(12, 2)]);
+        assert_eq!(turn.unread(9), [12]);
         turn.results.insert(12, "48 passed".into());
         assert!(turn.unread(9).is_empty());
         let said = |turn: &Turn| match &turn.blocks(true)[0] {
@@ -658,7 +658,7 @@ mod tests {
         half.push(&end, 2, None);
         assert!(half.unread(9).is_empty(), "its start's row has no output");
         live.stored("a", 12);
-        assert_eq!(live.unread(9), [(12, 2)]);
+        assert_eq!(live.unread(9), [12]);
     }
 
     #[test]

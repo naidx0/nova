@@ -180,6 +180,8 @@ fn split_text(s: &str) -> Vec<String> {
 /// Make an event fit a batch: long text is split, other oversized events become a note.
 pub fn fit(e: AgentEvent) -> Vec<AgentEvent> {
     match e {
+        // A computer of an older version could not read it, nor the batch it is in.
+        AgentEvent::Output { .. } => Vec::new(),
         AgentEvent::Text { delta, phase } if delta.len() > MAX_TEXT_PIECE => split_text(&delta)
             .into_iter()
             .map(|delta| AgentEvent::Text { delta, phase })
@@ -1157,6 +1159,8 @@ mod tests {
             content: "<p>".repeat(MAX_EVENT_BYTES),
         };
         assert!(matches!(&fit(art)[..], [AgentEvent::Raw { .. }]));
+        let printed = AgentEvent::Output { id: None, size: 9 };
+        assert!(fit(printed).is_empty(), "an older computer cannot read it");
     }
 
     #[test]

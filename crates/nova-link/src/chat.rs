@@ -17,8 +17,6 @@ const SOON: Duration = Duration::from_millis(100);
 const SAME_MS: u64 = 2000;
 /// Outputs read of one turn, the newest first.
 const OUTPUTS: usize = 40;
-/// An output of a command that ended this short a time ago counts to its session's pace.
-const JUST_MS: i64 = 5000;
 
 enum Sync {
     /// No turn is being heard. `known`: a copy read since this chat was last out of touch says so too.
@@ -340,13 +338,11 @@ impl Chat {
         }
     }
 
-    /// The rows of outputs to read now, and whether each just came. Each is given once.
-    pub fn outputs(&mut self) -> Vec<(i64, bool)> {
+    /// The rows of outputs to read now. Each is given once.
+    pub fn outputs(&mut self) -> Vec<i64> {
         let mut rows = self.turn.unread(OUTPUTS);
-        rows.retain(|(row, _)| self.asked.insert(*row));
-        let now = now_ms();
-        let just = |(row, ended)| (row, now - ended < JUST_MS);
-        rows.into_iter().map(just).collect()
+        rows.retain(|row| self.asked.insert(*row));
+        rows
     }
 
     pub fn stored(&mut self, id: &str, row: i64) {

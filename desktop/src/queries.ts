@@ -410,6 +410,8 @@ export class QueryStore {
   dispatch(topic: string, payload: Data = {}, schedule?: (flush: () => void) => void) {
     const id = payload?.thread_id == null ? undefined : String(payload.thread_id);
     const event = payload?.event;
+    // How much a running command printed changes nothing shown here.
+    if (event?.type === "output") return;
     // Only an open swarm holds a sessions query. Coalesce sibling updates without subscribing to their transcripts.
     if (id && topic.startsWith("thread://") && event?.type !== "text" && event?.type !== "thinking") {
       for (const entry of this.entries.values()) {

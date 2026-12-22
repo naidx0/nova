@@ -585,6 +585,16 @@ for line in sys.stdin:
                    "status": "inProgress", "commandActions": [], "aggregatedOutput": None, "exitCode": None, "durationMs": None}
             note("item/started", dict(ids, item=cmd))
             note("item/completed", dict(ids, item=dict(cmd, status="completed", aggregatedOutput="row\n" * 400, exitCode=0, durationMs=40)))
+        if "print slowly" in text:  # a command whose output comes in 50 pieces, then a pause before its end
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            cmd = {"type": "commandExecution", "id": "cmd_p", "command": "make", "cwd": start.get("cwd") or ".", "processId": None,
+                   "status": "inProgress", "commandActions": [], "aggregatedOutput": None, "exitCode": None, "durationMs": None}
+            note("item/started", dict(ids, item=cmd))
+            import time
+            for _k in range(50):
+                note("item/commandExecution/outputDelta", dict(ids, itemId="cmd_p", delta="123456789\n")); time.sleep(0.01)
+            time.sleep(0.5)
+            note("item/completed", dict(ids, item=dict(cmd, status="completed", aggregatedOutput="123456789\n" * 50, exitCode=0, durationMs=1000)))
         if "run tests" in text:  # a command and a tool call that start, then end, under the ids their ends carry
             ids = {"threadId": p["threadId"], "turnId": turn}
             cmd = {"type": "commandExecution", "id": "cmd_1", "command": "cargo test", "cwd": start.get("cwd") or ".", "processId": None,

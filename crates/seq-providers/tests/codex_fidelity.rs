@@ -563,6 +563,33 @@ async fn codex_steps_run_from_their_start_and_end_under_the_same_id() {
     s.close().await;
 }
 
+/// A command that prints and then goes quiet: how much came is said while it runs, a few times a second at most, and
+/// never what it was.
+#[tokio::test]
+async fn codex_says_how_much_a_running_command_printed() {
+    let (spec, _h) = spec("printing", &[]);
+    let mut s = codex::CodexSession::start(spec).await.unwrap();
+    s.prompt("print slowly").await.unwrap();
+    let evs = until(&mut s, is_done).await;
+    let ended = (evs.iter())
+        .position(|e| matches!(e, AgentEvent::Step { status, .. } if *status == sequence_core::event::StepStatus::Done))
+        .unwrap();
+    let sizes: Vec<u64> = (evs[..ended].iter())
+        .filter_map(|e| match e {
+            AgentEvent::Output { id, size } if id.as_deref() == Some("cmd_p") => Some(*size),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sizes.iter().sum::<u64>(),
+        500,
+        "all of it before its end: {sizes:?}"
+    );
+    assert!((2..=8).contains(&sizes.len()), "50 pieces: {sizes:?}");
+    assert!(!format!("{evs:?}").contains("Raw"), "{evs:?}");
+    s.close().await;
+}
+
 /// A v2 `item/fileChange/requestApproval` names only its item: the card says what the patch that item started with
 /// deletes.
 #[tokio::test]

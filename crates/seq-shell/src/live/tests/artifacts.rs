@@ -825,6 +825,77 @@ async fn an_agent_mentioned_in_a_chat_answers_on_the_same_thread_with_the_other_
     assert!(said.contains(ask), "{said}");
 }
 
+/// The window hears how much a command printed, once each, and the thread keeps none of it.
+#[tokio::test]
+async fn a_commands_output_is_counted_once_and_not_stored() {
+    use sequence_core::event::StepStatus::{Done, Running};
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("t", "codex", None)
+        .unwrap();
+    let step = |id: &str, status, bytes| {
+        let line = json!({"type":"step","kind":"term","label":"Ran","target":"make","id":id,"status":status});
+        let mut ev: AgentEvent = serde_json::from_value(line).unwrap();
+        if let AgentEvent::Step { output_bytes, .. } = &mut ev {
+            *output_bytes = bytes;
+        }
+        ev
+    };
+    let printed = |id: &str, size| AgentEvent::Output {
+        id: Some(id.into()),
+        size,
+    };
+    let (tx, rx) = mpsc::channel(64);
+    for ev in [
+        step("a", Running, None),
+        printed("a", 30),
+        printed("a", 20),
+        step("a", Done, Some(75)),
+        // One that says it all at its end, and one that sends its output so far with each update.
+        step("b", Done, Some(9)),
+        step("c", Running, Some(5)),
+        step("c", Running, Some(8)),
+        step("c", Done, Some(8)),
+    ] {
+        tx.send(ev).await.unwrap();
+    }
+    drop(tx);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let keep = heard.clone();
+    let emit = move |ev| {
+        if let AgentEvent::Output { id, size } = ev {
+            keep.lock().unwrap().push((id.unwrap(), size));
+        }
+        true
+    };
+    let agent = || "codex".to_owned();
+    pump_events(
+        store.clone(),
+        None,
+        thread,
+        agent(),
+        "a".into(),
+        |_| "a".into(),
+        rx,
+        emit,
+    )
+    .await;
+    let want = [
+        ("a", 30),
+        ("a", 20),
+        ("a", 25),
+        ("b", 9),
+        ("c", 5),
+        ("c", 3),
+    ];
+    let want = want.map(|(id, size)| (id.to_owned(), size));
+    assert_eq!(*heard.lock().unwrap(), want);
+    let rows = store.lock().unwrap().messages(thread, 0, 50).unwrap();
+    assert!(rows.iter().all(|m| m.kind == "step"), "{rows:?}");
+}
+
 #[tokio::test]
 async fn live_open_passes_seqd_mcp_to_acp_sessions() {
     let seqd = PathBuf::from("C:/sequence/seqd.exe");

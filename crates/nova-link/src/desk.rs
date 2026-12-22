@@ -87,8 +87,8 @@ enum Then {
     Names(Id),
     Patch(Id, u64, usize),
     Files(Id, String),
-    /// A command's output by its row, and whether it just came.
-    Output(Id, i64, bool),
+    /// A command's output by its row.
+    Output(Id, i64),
     Open(Id, (u16, u16)),
     Size(Id),
 }
@@ -510,14 +510,10 @@ impl Desk {
                 session,
                 folder,
             }),
-            Then::Output(id, row, new) => {
+            Then::Output(id, row) => {
                 let text = value["text"].as_str().unwrap_or_default();
                 if value.is_null() {
                     return;
-                }
-                if new {
-                    let size = value["output_bytes"].as_u64().unwrap_or(text.len() as u64);
-                    self.came(&id, Kind::Run, size);
                 }
                 if let Some(chat) = self.chats.get_mut(&id) {
                     chat.came(row, call::came_of(text, value["cut"] == true));
@@ -662,9 +658,9 @@ impl Desk {
     /// Reads what came of the commands that ended.
     fn outputs(&mut self, id: &Id) {
         let rows = self.chats.get_mut(id).map(Chat::outputs);
-        for (row, new) in rows.unwrap_or_default() {
+        for row in rows.unwrap_or_default() {
             let params = json!({"thread_id":number(id),"step":format!("m{row}")});
-            self.call("proof_output", params, Then::Output(id.clone(), row, new));
+            self.call("proof_output", params, Then::Output(id.clone(), row));
         }
     }
 
@@ -948,6 +944,7 @@ impl Desk {
         match event["type"].as_str() {
             Some("text") => self.came(id, Kind::Think, size("delta")),
             Some("thinking") => self.came(id, Kind::Think, size("text")),
+            Some("output") => self.came(id, Kind::Run, event["size"].as_u64().unwrap_or(0)),
             Some("step") if event["status"] != "running" => {
                 self.came(id, Kind::Edit, size("patch"));
                 if event["output_hash"].is_string() && self.chats.contains_key(id) {

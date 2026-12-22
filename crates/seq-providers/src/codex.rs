@@ -462,6 +462,53 @@ impl Streamed {
     }
 }
 
+/// How often a running command's output is told of. A build prints thousands of lines a second, each its own
+/// notification.
+const OUTPUT_EVERY: Duration = Duration::from_millis(200);
+
+/// What running commands printed since it was last said, by item id.
+#[derive(Default)]
+struct Printed {
+    more: Vec<(String, u64)>,
+    told: Option<tokio::time::Instant>,
+}
+
+impl Printed {
+    fn hear(&mut self, params: &Value) {
+        let id = params["itemId"].as_str().unwrap_or_default();
+        let size = params["delta"].as_str().map_or(0, |d| d.len() as u64);
+        match self.more.iter_mut().find(|(i, _)| i == id) {
+            Some((_, more)) => *more += size,
+            None if size > 0 => self.more.push((id.into(), size)),
+            None => {}
+        }
+    }
+
+    fn is_due(&self) -> bool {
+        let last = self.told.is_none_or(|at| at.elapsed() >= OUTPUT_EVERY);
+        last && !self.more.is_empty()
+    }
+
+    /// Ends when there is something to say and time to say it.
+    async fn due(&self) {
+        match self.told {
+            _ if self.more.is_empty() => std::future::pending().await,
+            Some(at) => tokio::time::sleep_until(at + OUTPUT_EVERY).await,
+            None => {}
+        }
+    }
+
+    fn say(&mut self) -> Vec<AgentEvent> {
+        self.told = Some(tokio::time::Instant::now());
+        let more = self.more.drain(..);
+        more.map(|(id, size)| AgentEvent::Output {
+            id: Some(id).filter(|i| !i.is_empty()),
+            size,
+        })
+        .collect()
+    }
+}
+
 /// How Codex asks to run an MCP tool.
 const ELICITATION: &str = "mcpServer/elicitation/request";
 
@@ -793,6 +840,7 @@ impl CodexSession {
                 spec.mcp_servers.iter().map(|m| m.name.clone()).collect();
             tokio::spawn(async move {
                 let mut streamed = Streamed::default();
+                let mut printed = Printed::default();
                 // The thread and its running total at the last usage shown: Codex sends the same usage again when only
                 // its rate limits changed, and a repeat would count the call twice.
                 let mut compacted = false;
@@ -813,6 +861,14 @@ impl CodexSession {
                             next = lines.next_line() => next,
                             () = &mut gone => {
                                 dead = true;
+                                continue;
+                            }
+                            () = printed.due() => {
+                                for ev in printed.say() {
+                                    if tx.send(ev).await.is_err() {
+                                        return;
+                                    }
+                                }
                                 continue;
                             }
                         }
@@ -974,6 +1030,22 @@ impl CodexSession {
                                 limits_updated.store(true, Ordering::Relaxed);
                                 forward_limits(&sink, &v["params"]);
                                 continue;
+                            }
+                            if method == Some("item/commandExecution/outputDelta") {
+                                printed.hear(&v["params"]);
+                                if printed.is_due() {
+                                    for ev in printed.say() {
+                                        if tx.send(ev).await.is_err() {
+                                            return;
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            if method == Some("item/completed") {
+                                // Its whole output comes with it.
+                                let id = v.pointer("/params/item/id").and_then(Value::as_str);
+                                printed.more.retain(|(i, _)| Some(i.as_str()) != id);
                             }
                             if method == Some("thread/tokenUsage/updated") {
                                 let p = &v["params"];
