@@ -86,7 +86,7 @@ try {
   await desk("project", { name: "Studio", path: project }).catch(() => {});
   assert.equal((await desk("phone.status")).on, false, "phone access starts off");
 
-  // The desktop window on the same host: Settings > Phone, whose own link the phone opens.
+  // The desktop window on the same host: Settings > Phone and computers, whose own link the phone opens.
   const app = spawn(electron, ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", ".", "--persist"],
     { cwd: join(root, "desktop"), env, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
   desktop = app;
@@ -101,7 +101,7 @@ try {
   const win = context.pages()[0] ?? await context.waitForEvent("page");
   await win.waitForSelector("textarea");
   await win.getByTitle("Settings", { exact: true }).click();
-  await win.locator(".sheet nav").getByRole("button", { name: "Phone", exact: true }).click();
+  await win.locator(".sheet nav").getByRole("button", { name: "Phone and computers", exact: true }).click();
   const shootWin = async (name) => {
     for (const theme of ["light", "dark"]) {
       await win.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
