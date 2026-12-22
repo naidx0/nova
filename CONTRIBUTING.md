@@ -47,7 +47,7 @@ is, and each runs the command beside it:
 
 | Job | Runs on | Command |
 |---|---|---|
-| changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the Electron desktop, the root workspace's macOS-only or Windows-only code, the site or the formal specs |
+| changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the Electron desktop, the native window, the root workspace's macOS-only or Windows-only code, the site or the formal specs |
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow), then `node --test 'deploy/nova-connect/test/*.test.mjs'` (the Nova Connect Worker) |
 | site | Linux | `npm ci --prefix site`, `npm run build --prefix site`, then `node --test` on `site/tests` (but `browser.test.mjs`) and `site-nova/tests` |
@@ -57,6 +57,7 @@ is, and each runs the command beside it:
 | rust-windows | Windows | the root workspace on Windows: `cargo nextest run --workspace --locked --no-run` (its tests built), then the lint job's `cargo clippy` |
 | electron-macos | macOS | `cargo nextest run --locked -p seq-bridge --no-run` (the bridge and its tests built), `cargo nextest run --locked -p seq-bridge`, then `node scripts/desktop-check.mjs` (install, typecheck and build, component tests, seq-bridge and seqd, the bridge end to end, the isolated capture) |
 | electron-windows | Windows | `cargo nextest run --locked -p seq-bridge --no-run` (runs none), then `npm ci --prefix desktop`, `npx tsc --noEmit`, `npm test --prefix desktop` and `npm run build --prefix desktop` |
+| app | Windows and macOS | the native window, in `app/` on the nightly its `rust-toolchain.toml` pins: `cargo test --locked`, `cargo build --locked`, `cargo fmt -- --check`, then `cargo clippy --locked --all-targets -- -D warnings` without and with `--features harness` |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |
 
 `fast gate` gives the same verdict over the jobs that run on Linux (changes, lint, scripts, site, formal, rust,
@@ -67,6 +68,9 @@ as an artifact for 30 days.
 
 `npm run build --prefix desktop` is the desktop's size cap: it runs `tsc --noEmit`, and `desktop/vite.config.ts` fails
 the build when the launch chunk passes its 380 KB budget.
+
+`app` runs for a change to `app/`, the crates it links (`nova-link`, `nova-model`) or the workflows. Its toolkit comes from
+one pinned revision; the first build of it compiles several hundred crates, and main keeps them in the cache.
 
 The Electron jobs are the long ones. A pull request that changes nothing the desktop builds or reads skips them: that is
 `desktop/`, the crates the bridge and seqd link, the files their sources name (icons, fixtures, the brand book) and the

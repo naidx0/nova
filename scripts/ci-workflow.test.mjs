@@ -14,18 +14,10 @@ import { fileURLToPath } from "node:url";
 import { cvss3Score, severityOf, gate } from "./audit-gate.mjs";
 import { failedSteps, summary } from "./ci-summary.mjs";
 import { TARGETS } from "./ci-changes.mjs";
+import { load } from "./yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WF = path.join(ROOT, ".github", "workflows");
-const PY = "import sys, json, yaml\nprint(json.dumps(yaml.safe_load(open(sys.argv[1], encoding='utf-8')), default=str))";
-function load(file, python = process.platform === "win32" ? "python" : "python3") {
-  const r = spawnSync(python, ["-I", "-c", PY, file], { encoding: "utf8", windowsHide: true });
-  const fix = process.platform === "win32" ? "python -m pip install pyyaml" : "run sh scripts/setup-dev.sh, then . .venv-dev/bin/activate in this shell";
-  assert.equal(r.status, 0, `${file} must parse as YAML, which needs PyYAML (${fix}): ${r.stderr}`);
-  const doc = JSON.parse(r.stdout);
-  if ("true" in doc && !("on" in doc)) { doc.on = doc.true; delete doc.true; } // YAML 1.1 reads the key `on` as true
-  return doc;
-}
 test("a workflow test run without PyYAML names the commands that give it", () => {
   assert.throws(() => load(path.join(WF, "ci.yml"), process.execPath), (e) => {
     assert.match(e.message, process.platform === "win32" ? /python -m pip install pyyaml/ : /run sh scripts\/setup-dev\.sh, then \. \.venv-dev\/bin\/activate/);
@@ -324,6 +316,20 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // A required job runs the bridge's tests, on the electron answer, and may not continue on error.
   const blockingTests = [doc.jobs.checks.needs].flat().filter((j) => job(j).if === "needs.changes.outputs.electron == 'true'" && job(j).steps.some((st) => /cargo nextest run --locked -p seq-bridge/.test(st.run ?? "") && !/--no-run/.test(st.run)));
   assert.deepEqual(blockingTests, ["electron-macos"], "a required job runs the bridge's tests on every pull request that reaches the desktop");
+  // The native window, a workspace of its own on a nightly only its folder names: every step runs there, on both systems it
+  // ships on. Its tests, the program without them (a build has failed that the tests hid), fmt, and clippy with and
+  // without the harness.
+  const app = job("app");
+  assert.deepEqual([...app.strategy.matrix.os].sort(), ["macos-15", "windows-latest"]);
+  assert.equal(runner("app"), "${{ matrix.os }}");
+  assert.equal(app.strategy["fail-fast"], false, "a red on one system still lets the other answer");
+  assert.equal(app.defaults.run["working-directory"], path.posix.dirname(TARGETS.app.manifest));
+  assert.ok(!app.steps.some((s) => s["working-directory"] || /--manifest-path/.test(s.run ?? "")), "app: no step leaves the folder that names the toolchain");
+  assert.match(fs.readFileSync(path.join(ROOT, "app/rust-toolchain.toml"), "utf8"), /^channel = "nightly-\d{4}-\d{2}-\d{2}"$/m, "one nightly, by date");
+  assert.deepEqual(app.steps.filter((s) => s.run).map((s) => s.run.trim()), [
+    "rustup toolchain install", "cargo test --locked --no-run", "cargo test --locked", "cargo build --locked", "cargo fmt -- --check",
+    "cargo clippy --locked --all-targets -- -D warnings", "cargo clippy --locked --all-targets --features harness -- -D warnings",
+  ]);
   // An oversized restored target goes cold before dep-info can backdate its sources.
   const steps2 = job("electron-windows").steps;
   const cap = steps2.findIndex((st) => /node scripts\/ci-mtimes\.mjs cap target 20(?:\s|$)/.test(st.run ?? ""));
@@ -335,8 +341,8 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
   assert.equal(doc.env.CARGO_PROFILE_TEST_DEBUG, "0");
   // Every job stops at 15 minutes, but those that build the bridge or the whole root workspace on macOS or Windows from a
-  // cold target: 35 (30 for rust-macos).
-  const slow = { "electron-macos": 35, "electron-windows": 35, "rust-macos": 30, "rust-windows": 35 };
+  // cold target: 35 (30 for rust-macos), and the native window, whose toolkit is several hundred crates: 45.
+  const slow = { app: 45, "electron-macos": 35, "electron-windows": 35, "rust-macos": 30, "rust-windows": 35 };
   const built = Object.entries(doc.jobs);
   for (const [j, d] of built) {
     assert.ok(Number(d["timeout-minutes"]) <= (slow[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${slow[j] ?? 15}`);
@@ -370,7 +376,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   // gitleaks-action runs 8.24.3 by default, which ignores [[allowlists]] (a run of it found all 22 fixtures); 8.26 and later read them.
   const [maj, min] = String(scan.env?.GITLEAKS_VERSION ?? "").split(".").map(Number);
   assert.ok(maj > 8 || (maj === 8 && min >= 26), `GITLEAKS_VERSION 8.26 or later: ${scan.env?.GITLEAKS_VERSION}`);
-  for (const j of ["lint", "rust", "electron-macos", "electron-windows"]) assert.ok(job(j).steps.some((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")), `${j} caches with rust-cache`);
+  for (const j of ["lint", "rust", "electron-macos", "electron-windows", "app"]) assert.ok(job(j).steps.some((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")), `${j} caches with rust-cache`);
   // The fast gate is the first answer: the same verdict over every job that runs on Linux, so it ends minutes before the
   // macOS and Windows jobs do. It is not one of the jobs `checks` waits on; it is a verdict over some of them.
   const fast = doc.jobs["fast-gate"];
@@ -388,7 +394,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
   // A pull request skips a long job when it reaches nothing that job builds or reads, and only these jobs: the ones that
   // build the bridge and the Electron renderer (answer `electron`), the one that tests the root workspace on macOS (answer
-  // `desktop`), the one on Windows (`windows-root`), and the jobs named after an answer that is a set of folders (site,
+  // `desktop`), the one on Windows (`windows-root`), the native window's (`app`), and the jobs named after an answer that is a set of folders (site,
   // formal). The changes job decides (scripts/ci-changes.mjs), a push to main runs everything, and `checks` takes a skip
   // as a pass only on that job's word (scripts/ci-changes.test.mjs).
   const answer = Object.fromEntries(others.flatMap((j) => {
@@ -397,10 +403,10 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
       if (/macos/.test(runner(j))) return [[j, "desktop"]];
       if (/windows/.test(runner(j))) return [[j, "windows-root"]];
     }
-    if (TARGETS[j]?.dirs) return [[j, j]];
+    if (TARGETS[j]) return [[j, j]];
     return [];
   }));
-  assert.deepEqual(answer, { "rust-macos": "desktop", "rust-windows": "windows-root", "electron-macos": "electron", "electron-windows": "electron", site: "site", formal: "formal" });
+  assert.deepEqual(answer, { "rust-macos": "desktop", "rust-windows": "windows-root", "electron-macos": "electron", "electron-windows": "electron", app: "app", site: "site", formal: "formal" });
   for (const t of ["site", "formal"]) for (const d of TARGETS[t].dirs) assert.ok(run(t).includes(d), `the ${t} job runs what ${d} holds`);
   // Each runs the command the local gate ran (verify.mjs), and every download is checked against its sha256 before use.
   assert.match(run("site"), /npm ci --prefix site[\s\S]*npm run build --prefix site[\s\S]*files="\$\(ls site\/tests\/\*\.test\.mjs \| grep -v '\/browser\\\.test\\\.mjs\$'\)"[\s\S]*node --test --test-reporter=tap \$files site-nova\/tests\/\*\.test\.mjs/);

@@ -12,6 +12,8 @@
 #   rust-windows the root workspace on Windows: its tests built, and clippy
 #   electron-macos   the Electron desktop: the bridge's tests, the renderer's build and tests, and the capture (macOS)
 #   electron-windows the Electron desktop: the bridge built, the renderer's typecheck, tests and build (Windows)
+#   app        the native window, a workspace of its own on a pinned nightly: tests, a build, fmt and clippy, on Windows and
+#              macOS (when the change reaches app/ or the crates it links)
 #   secrets    the secret scan (gitleaks)
 # Nova ships on macOS and Windows.
 # Only main saves a cache; a pull request restores main's. caches.yml keeps main to one entry per target dir or registry family.
@@ -58,6 +60,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       electron: ${{ steps.reach.outputs.electron }}
+      app: ${{ steps.reach.outputs.app }}
       desktop: ${{ steps.reach.outputs.desktop }}
       desktop-tests: ${{ steps.reach.outputs.desktop-tests }}
       windows-root: ${{ steps.reach.outputs.windows-root }}
@@ -68,7 +71,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the Electron desktop, the root workspace's macOS-only or Windows-only code, the site or the formal specs
+      - name: does it reach the Electron desktop, the native window, the root workspace's macOS-only or Windows-only code, the site or the formal specs
         id: reach
         env:
           EVENT: ${{ github.event_name }}
@@ -510,6 +513,51 @@ jobs:
           path: ${{ env.DEV_DRIVE_WORKSPACE }}/target
           key: ${{ steps.target.outputs.cache-primary-key }}
 
+  # The native window (app/). app/rust-toolchain.toml names its nightly, and rustup and cargo read that file in app/ only, so
+  # every step runs there. Its tests draw without a window or a graphics card. What it links comes from one pinned revision
+  # of the toolkit's repository, so rust-cache keeps those crates built and a run compiles this repository's own.
+  app:
+    name: native window (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: the pinned nightly
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: app -> target
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: build the tests
+        id: build
+        run: cargo test --locked --no-run
+      - name: tests
+        run: cargo test --locked
+      # The program itself: the tests build it with parts of its own.
+      - name: build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo build --locked
+      - name: fmt
+        if: ${{ !cancelled() }}
+        run: cargo fmt -- --check
+      - name: clippy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # The harness takes the pictures and drives the window in a proof; no released build has it.
+      - name: clippy with the harness
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo clippy --locked --all-targets --features harness -- -D warnings
+
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
@@ -550,7 +598,7 @@ jobs:
   checks:
     name: checks
     if: always()
-    needs: [changes, lint, scripts, site, formal, rust, rust-macos, rust-windows, electron-macos, electron-windows, secrets]
+    needs: [changes, lint, scripts, site, formal, rust, rust-macos, rust-windows, electron-macos, electron-windows, app, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -562,5 +610,5 @@ jobs:
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIPPABLE: electron-macos:electron electron-windows:electron rust-macos:desktop rust-windows:windows-root site:site formal:formal
+          SKIPPABLE: electron-macos:electron electron-windows:electron app:app rust-macos:desktop rust-windows:windows-root site:site formal:formal
         run: node scripts/ci-changes.mjs verdict

@@ -7,6 +7,7 @@
 //   node scripts/ci-changes.mjs verdict                 exit 0 when every job in $NEEDS passed (see `verdict`)
 //
 //   electron  the Electron desktop's jobs on macOS and Windows: desktop/, the bridge and seqd it launches, and what they read
+//   app       the native window's jobs on Windows and macOS: app/, the workspace of its own, and the crates it links
 //   desktop   the root workspace's tests and clippy on macOS: the whole root workspace, its macOS-only part
 //   desktop-tests  the nextest filter the macOS test step runs (osTests on a pull request; all() otherwise)
 //   windows-root  the root workspace's tests and clippy on Windows: the whole root workspace, its Windows-only part
@@ -34,6 +35,7 @@ import { fileURLToPath } from "node:url";
  *  lints the root workspace). `extra`: what the Electron jobs read beside those crates. */
 export const TARGETS = {
   electron: { manifest: "Cargo.toml", packages: ["seq-bridge", "sequence-daemon"], extra: ["desktop", "Nova-Electron.cmd", "docs/brand", "docs/design/v2", "assets", "tests/fixtures", ".claude/skills/verify-nova", "scripts/desktop-check.mjs"] },
+  app: { manifest: "app/Cargo.toml" },
   desktop: { manifest: "Cargo.toml", mac: true },
   "windows-root": { manifest: "Cargo.toml", win: true },
   site: { dirs: ["site", "site-nova"] },

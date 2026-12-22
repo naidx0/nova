@@ -20,6 +20,25 @@ const ctx = (over = {}) => ({
   ...over,
 });
 
+test("the native window's checks run for its own folder and the crates it links, and for nothing else", () => {
+  const c = ctx({ appCrates: ["crates/core"] });
+  for (const f of ["app/src/state.rs", "app/Cargo.lock", "app/shaders/pack.mjs"]) {
+    const p = plan([f], c);
+    assert.equal(p.rules[0].rule, "app", f);
+    assert.deepEqual([p.run.app, p.everything, p.run.fmt], [true, false, []], `${f}: checked in its own workspace, not by the root's rustfmt`);
+    assert.ok(p.selected["app tests"], f);
+  }
+  assert.ok(plan(["crates/core/src/x.rs"], c).run.app, "a crate it links");
+  assert.ok(plan(["unknown.xyz"], c).run.app, "a path no rule knows");
+  for (const f of ["app/ui/package.json", "crates/daemon/src/main.rs", "docs/USING.md"]) assert.ok(!plan([f], c).run.app, f);
+  assert.deepEqual(gateCacheInputs({ ...plan(["app/src/state.rs"], c), inputs: { app: ["app"] } }), ["app"]);
+});
+
+test("the crates the native window links are read from its manifest", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  assert.deepEqual(buildContext(root).appCrates, ["crates/nova-link", "crates/nova-model"]);
+});
+
 test("no app paths survive in the planner's tables", () => {
   for (const g of GUARD_ROOTS) assert.ok(!g.startsWith("app/"), g);
   for (const w of WIDE) assert.ok(!String(w.re).includes("app"), String(w.re));

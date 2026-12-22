@@ -72,8 +72,8 @@ test("a child's verify report gives its verdict, head and each big check's resul
   const p = parseVerifyReport(verifyReport({ verdict: "FAIL", checks: { "script tests": "not run (see notes)" } }));
   assert.deepEqual(p.failed, ["script tests"]);
   assert.equal(parseVerifyReport("# Something else\n"), null);
-  // The workspace Rust test and the desktop app's are deferred to the batch, not run in the lane.
-  assert.deepEqual(BIG_CHECKS, ["rust tests", "desktop tests"]);
+  // The workspace Rust test and both apps' (Electron and the native window) are deferred to the batch, not run in the lane.
+  assert.deepEqual(BIG_CHECKS, ["rust tests", "desktop tests", "app tests"]);
 });
 
 test("a result lands on its own ticket: a failure in checking, gates or review is sent back; a pass in checking moves to gates; nothing else moves", () => {

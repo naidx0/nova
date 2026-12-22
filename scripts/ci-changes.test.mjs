@@ -138,10 +138,10 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
       const p = cli(r.dir, args, { GITHUB_OUTPUT: out });
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
-      // One line per answer, in TARGETS' order; the planted repository has no site or formal folder. Contract change: the
+      // One line per answer, in TARGETS' order; the planted repository has no app, site or formal folder. Contract change: the
       // electron answer (here the planted second workspace) has no test filter of its own; the desktop answer is followed
       // by the filter its macOS test step runs.
-      const m = /^electron=(true|false)\ndesktop=(true|false)\ndesktop-tests=([^\n]+)\nwindows-root=(true|false)\nsite=(true|false)\nformal=(true|false)\n$/.exec(text);
+      const m = /^electron=(true|false)\napp=true\ndesktop=(true|false)\ndesktop-tests=([^\n]+)\nwindows-root=(true|false)\nsite=(true|false)\nformal=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
       return { native: m[1] === "true", desktop: m[2] === "true", tests: m[3], log: p.stdout };
@@ -159,8 +159,8 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
     assert.match(hit.log, /electron=true \(1 of 1 changed files reach it: crates\/b\/Cargo\.toml\)/);
     assert.deepEqual(answers(["reach", linked, linked]), [false, false], "nothing changed");
     // Doubt: no pull request to compare, a base git does not have, a manifest cargo cannot read.
-    assert.match(say(["reach"]).log, /^electron=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
-    assert.match(say(["reach", "0".repeat(40), linked]).log, /^electron=true \(could not tell .*\ndesktop=true \(could not tell/);
+    assert.match(say(["reach"]).log, /^electron=true \(not a pull request: the job runs\)\napp=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
+    assert.match(say(["reach", "0".repeat(40), linked]).log, /^electron=true \(could not tell .*\napp=true \(could not tell .*\ndesktop=true \(could not tell/);
     assert.equal(say(["reach"]).tests, "all()", "not a pull request (a push to main): every macOS test");
     assert.equal(say(["reach", "0".repeat(40), linked]).tests, "all()", "doubt: every macOS test");
     assert.equal(hit.tests, "package(=b) | rdeps(=b)", "a pull request: the changed crate and every crate above it");
@@ -350,6 +350,17 @@ test("this repository: the Electron desktop links the core and the shell crates 
   const usedFiles = tracked.filter((f) => [...used].some((n) => f === `${pkg}/src/${n}.rs` || f.startsWith(`${pkg}/src/${n}/`)));
   const checked = [...new Set([...usedFiles, ...macTests])];
   assert.deepEqual(mac(TARGETS.desktop, checked), checked, "a module the macOS-only tests name runs them");
+});
+
+test("the native window's answer: its own folder and the crates it links; the engine behind the link does not reach it", () => {
+  const app = inputs(ROOT, TARGETS.app);
+  assert.equal(app.folder, "app");
+  const linked = [...fs.readFileSync(path.join(ROOT, "app/Cargo.toml"), "utf8").matchAll(/path = "\.\.\/(crates\/[\w-]+)"/g)].map((m) => m[1]);
+  assert.ok(linked.length >= 2, "control: its manifest names the crates it links");
+  for (const crate of linked) assert.ok(app.crates.includes(crate), crate);
+  const reach = (f) => touching(app, [f]).length > 0;
+  for (const f of ["app/src/main.rs", "app/Cargo.lock", "app/rust-toolchain.toml", "app/src/nova.css", "Cargo.toml", ".github/workflows/ci.yml", ...linked.map((c) => `${c}/src/lib.rs`)]) assert.ok(reach(f), `${f} reaches the native window`);
+  for (const f of ["crates/seq-bridge/src/main.rs", "crates/core/src/store.rs", "desktop/src/main.tsx", "crates/nova-link/tests/link.rs", "README.md", "Cargo.lock"]) assert.ok(!reach(f), `${f} does not reach the native window`);
 });
 
 test("the site and formal answers: their folders and the paths their sources name; nothing else reaches them", () => {

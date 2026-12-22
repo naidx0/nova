@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { plan, buildContext } from "./touched.mjs";
+import { load } from "./yaml.mjs";
 import fs from "node:fs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,7 +39,8 @@ test("control: a planner that selects nothing for a code file is caught, and the
 test("every Rust source file selects the tests that run it", () => {
   const miss = [];
   for (const f of files.filter((x) => x.endsWith(".rs") && !OUTSIDE.test(x))) {
-    if (!plan([f], ctx).selected["rust tests"]) miss.push(f);
+    const { selected } = plan([f], ctx);
+    if (!selected[f.startsWith("app/") ? "app tests" : "rust tests"]) miss.push(f);
   }
   assert.deepEqual(miss, []);
 });
@@ -57,11 +59,36 @@ test("hiding a change from the planner is visible: no changed paths select no ch
   for (const f of sample) assert.notDeepEqual(chosen(plan([f], ctx)), [], `${f} must not be hideable`);
 });
 
-test("every production Cargo package belongs to the tested workspace", () => {
+/** The manifests a workflow's required jobs run `cargo test` or `cargo nextest run` on: the one the command names, else the
+ *  one of the folder it runs in. A build without a run (`--no-run`) tests nothing. */
+function testedManifests(doc) {
+  const required = Object.entries(doc.jobs).filter(([name]) => [doc.jobs.checks.needs].flat().includes(name));
+  return new Set(required.flatMap(([, job]) => job.steps.flatMap((step) => {
+    const at = step["working-directory"] ?? job.defaults?.run?.["working-directory"] ?? ".";
+    const runs = (step.run ?? "").split("\n").filter((line) => /^\s*cargo (test|nextest run)\b/.test(line) && !/--no-run\b/.test(line));
+    return runs.map((line) => path.posix.normalize(/--manifest-path[ =](\S+)/.exec(line)?.[1] ?? `${at}/Cargo.toml`));
+  })));
+}
+// Changed expectation: the rule was "every package is a member of the root workspace". The native window needs a nightly and
+// patched crates, so it is a workspace of its own, and what matters is that a required CI job tests it there.
+test("every production Cargo package is tested in CI: with the root workspace, or by a job through its own manifest", () => {
+  const ci = load(path.join(ROOT, ".github/workflows/ci.yml"));
   const members = new Set(meta.packages.map(p => path.relative(ROOT, p.manifest_path).split(path.sep).join("/")));
-  const outside = paths => paths.filter(f => f.endsWith("/Cargo.toml") && !members.has(f));
-  assert.deepEqual(outside(files), []);
-  assert.deepEqual(outside(["tools/other/Cargo.toml", "crates/core/Cargo.toml"]), ["tools/other/Cargo.toml"]);
+  const untested = (paths, doc) => {
+    const own = testedManifests(doc);
+    assert.ok(own.has("Cargo.toml"), "control: a required job tests the root workspace");
+    return paths.filter(f => f.endsWith("/Cargo.toml") && !members.has(f) && !own.has(f));
+  };
+  assert.deepEqual(untested(files, ci), []);
+  // Controls: a planted package neither covers; and the window's own package once nothing runs its tests, or only builds
+  // them, or runs them where no verdict waits for them.
+  assert.ok(files.includes("app/Cargo.toml") && !members.has("app/Cargo.toml"), "the native window is outside the root workspace");
+  assert.deepEqual(untested(["tools/other/Cargo.toml", "crates/core/Cargo.toml", "app/Cargo.toml"], ci), ["tools/other/Cargo.toml"]);
+  const changed = (change) => { const doc = structuredClone(ci); change(doc.jobs); return untested(["app/Cargo.toml"], doc); };
+  const ran = (job) => job.steps.filter((s) => /cargo test/.test(s.run ?? ""));
+  assert.deepEqual(changed((jobs) => delete jobs.app), ["app/Cargo.toml"]);
+  assert.deepEqual(changed((jobs) => ran(jobs.app).forEach((s) => { s.run = "cargo test --locked --no-run"; })), ["app/Cargo.toml"]);
+  assert.deepEqual(changed((jobs) => { jobs.checks.needs = jobs.checks.needs.filter((n) => n !== "app"); }), ["app/Cargo.toml"]);
 });
 
 // Every file imported by the renderer or preload takes the build and isolated launch.

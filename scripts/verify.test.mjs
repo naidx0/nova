@@ -55,10 +55,10 @@ test("NOT_PROVED covers every mode main runs", () => {
   for (const m of ["touched", "fast", "rust", "all"]) assert.ok(NOT_PROVED[m]?.length, m);
 });
 
-test("BIG_CHECKS is the Rust workspace tests and the desktop check", () => {
-  // The workspace Rust test and the desktop app's are the slowest steps a touched run selects; lanes defer them to a
+test("BIG_CHECKS is the Rust workspace tests, the desktop check and the native window's", () => {
+  // The workspace Rust test and both apps' (Electron and the native window) are the slowest steps a touched run selects; lanes defer them to a
   // batch so a gate is the fast checks only.
-  assert.deepEqual(BIG_CHECKS, ["rust tests", "desktop tests"]);
+  assert.deepEqual(BIG_CHECKS, ["rust tests", "desktop tests", "app tests"]);
 });
 
 test("wantCheck selects small and big correctly", () => {
@@ -1717,6 +1717,7 @@ test("needsHeavySlot skips the queue only when no cargo step is selected (clippy
   assert.equal(needsHeavySlot({ run: { ...base.run, guards: true }, selected: { guards: "docs" } }), true, "guards still queues");
   // Platform pinned: on the Mac clippy is not run, so it is no queue reason there (the darwin test above).
   assert.equal(needsHeavySlot({ run: base.run, selected: { clippy: "crates" } }, {}, "linux"), true, "clippy still queues");
+  assert.equal(needsHeavySlot({ run: { ...base.run, app: true }, selected: { "app tests": "app" } }), true, "the native window's too");
   assert.equal(needsHeavySlot({ run: { ...base.run, desktop: true }, selected: { "desktop tests": "desktop" } }), true, "the desktop tests still queue");
   assert.equal(needsHeavySlot({ run: base.run, selected: { "rust tests": "crates" } }, { "defer-big": true }), false, "deferred rust tests alone skip slot");
   assert.equal(needsHeavySlot(null), true, "missing plan fails closed to heavy slot");

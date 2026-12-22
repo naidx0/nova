@@ -522,6 +522,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/lint-traps.mjs` | the advisory pre-push step: reads the Rust lines a diff adds for what CI's clippy and -D warnings fail (8 parameters, `&[x.clone()]`, a forwarding closure, a lock guard across .await, ScrollWheelEvent, an item after the tests module, `x % 3 == 0` on an unsigned, a type over clippy's complexity score, a #[cfg(test)] above a source scan's cut); no cargo; `--strict` exits 1 |
 | `scripts/measure-footprint.ps1` | measures the Windows release: binary sizes and idle and in-chat working sets |
 | `scripts/measure-relay.ps1` | measures seq-relay memory: idle, two clients, after forwarding frames |
+| `scripts/native-build.mjs` | builds the native window and its engine in release into one folder that starts with a double click, with a data folder of its own (`nova-data`), this computer's agents turned on and the named projects added |
 | `scripts/net-proof.sh` | proves the peer loop between two IP networks over iroh with relays off (Linux, root) |
 | `scripts/perf-report.mjs` | one before-and-after perf report of the shipped desktop app: sizes, lines per area, seqd delegation, bridge calls, launch, memory and thread opening, N runs with median and spread (docs/bench/PERF-REPORT.md) |
 | `scripts/poison-free-locks.mjs` | moves every crate on core from std's `Mutex`, `RwLock` and `Condvar` to `sequence_core::sync` (imports and paths only) |
@@ -555,3 +556,4 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/v2-checks.mjs` | fast Nova v2 architectural guardrails (run --strict by its script test in ci.yml), including contract token parity against desktop/src/theme.css |
 | `scripts/verify-cache.mjs` | result cache for verify touched: skips a check whose inputs are unchanged since a green run |
 | `scripts/verify.mjs` | the one runner for the verification layers: fast, ui, rust, real, touched, batch, all |
+| `scripts/yaml.mjs` | reads a YAML file as data through PyYAML, for the tests that check the workflows |

@@ -7,7 +7,8 @@
 //   tools          tools/** (the rest)                        tools tests
 //   site            site/**, site-nova/**                      the site checks (deploy config and the site page tests)
 //   nova-connect    deploy/nova-connect/**                     the Worker's own tests (deploy/nova-connect/test), as script tests
-//   pages-compat    app/**, root package*.json, .nvmrc         the hosted-Pages compat stubs (site script tests)
+//   app             app/** (but ui/)                           the native window's own workspace: fmt, clippy and tests there
+//   pages-compat    app/ui/**, root package*.json, .nvmrc      the hosted-Pages compat stubs (site script tests)
 //   agent-skills    .claude/skills/**, .agents/skills/**,      guards and the skill eval tests
 //                   skills-lock.json
 //   agent-docs      .claude/**, .agents/** (the rest)          no checks
@@ -19,6 +20,7 @@
 //   shared inputs   Cargo.toml, Cargo.lock, toolchain files    the whole workspace
 //   unmapped        anything else                              everything (a path no rule knows cannot be assumed safe)
 // Any changed path under a guard scan root also selects the guards; a script test, site test or crate whose source names the path joins in.
+// A crate the native window links (app/Cargo.toml names them) also selects the window's checks.
 // A path that reaches the Electron desktop (reachesDesktop, and the crates it links) also selects the desktop tests.
 
 import { spawnSync } from "node:child_process";
@@ -54,7 +56,7 @@ export const WIDE = [
 ];
 
 /** Every check `touched` can select, in report order. */
-export const CHECKS = ["fmt", "clippy", "dependency check", "guards", "script tests", "formal checks", "site tests", "tools tests", "rust tests", "desktop tests"];
+export const CHECKS = ["fmt", "clippy", "dependency check", "guards", "script tests", "formal checks", "site tests", "tools tests", "rust tests", "desktop tests", "app tests"];
 
 // The formal checks' inputs and modelled state machines: one list, which ci.yml's formal job reaches by too.
 import { FORMAL_PATHS } from "./ci-changes.mjs";
@@ -139,7 +141,7 @@ export function crateInfo(meta) {
 export const reachesDesktop = (f) => /^(desktop\/|Nova-Electron\.cmd$|scripts\/desktop-check\.mjs$|\.claude\/skills\/verify-nova\/verify-nova\.mjs$|docs\/design\/v2\/|docs\/brand\/|assets\/|tests\/fixtures\/fake-bins\/)/.test(f);
 export function plan(changed, ctx) {
   const why = {}, rules = [], widened = [];
-  const run = { fmt: [], fmtAll: false, clippy: new Set(), test: new Set(), workspace: false, depCheck: false, guards: false, scriptTests: false, formal: false, siteTests: false, scripts: new Set(), tools: false, desktop: false };
+  const run = { fmt: [], fmtAll: false, clippy: new Set(), test: new Set(), workspace: false, depCheck: false, guards: false, scriptTests: false, formal: false, siteTests: false, scripts: new Set(), tools: false, desktop: false, app: false };
   const add = (check, w) => { (why[check] ??= []).push(w); };
   let everything = null;
 
@@ -162,6 +164,7 @@ export function plan(changed, ctx) {
       run.desktop = true;
       add("desktop tests", f + " reaches the Electron desktop");
     }
+    if (ctx.appCrates?.includes(crateDir)) { run.app = true; add("app tests", `${f} is in a crate the native window links`); }
     if (f.startsWith("desktop/") || f === "Nova-Electron.cmd") {
       rule = "desktop";
     } else if (crateDir) {
@@ -193,6 +196,7 @@ export function plan(changed, ctx) {
     else if (/^\.github\//.test(f)) { rule = "ci"; run.scriptTests = true; add("script tests", `${f} (.github: the workflow tests walk it)`); }
     else if (/^tests\//.test(f)) { rule = "fixtures"; run.scriptTests = true; add("script tests", `${f} (fixtures)`); }
     else if (/^install\.(sh|ps1)$/.test(f)) rule = "installer";
+    else if (/^app\/(?!ui\/)/.test(f)) { rule = "app"; run.app = true; add("app tests", `${f} is the native window's, a workspace of its own`); }
     // #387: the hosted-Pages compat stubs (a retired-shell npm manifest, the root
     // delegation manifest) are guarded by the site script tests, not the Rust suite.
     else if (/^app\//.test(f) || /^(package(-lock)?\.json|\.nvmrc)$/.test(f)) { rule = "pages-compat"; run.scriptTests = true; add("script tests", `${f} (Pages compat surface: the site script tests guard it)`); }
@@ -218,13 +222,13 @@ export function plan(changed, ctx) {
   }
 
   if (everything) {
-    run.fmt = []; run.fmtAll = true; run.workspace = true; run.depCheck = true; run.guards = true; run.scriptTests = true; run.formal = true; run.siteTests = true; run.tools = true; run.desktop = true;
+    run.fmt = []; run.fmtAll = true; run.workspace = true; run.depCheck = true; run.guards = true; run.scriptTests = true; run.formal = true; run.siteTests = true; run.tools = true; run.desktop = true; run.app = true;
     for (const c of CHECKS) add(c, `everything: ${everything}`);
   }
   if (run.fmt.length) add("fmt", `changed .rs files: ${trim(run.fmt, 4)}`);
 
   const selected = {}, skipped = {};
-  const on = { fmt: run.fmt.length > 0 || run.fmtAll, clippy: run.clippy.size > 0 || run.workspace, "rust tests": run.test.size > 0 || run.workspace, "dependency check": run.depCheck, guards: run.guards, "script tests": run.scriptTests || run.scripts.size > 0, "formal checks": run.formal, "site tests": run.siteTests, "tools tests": run.tools, "desktop tests": run.desktop };
+  const on = { fmt: run.fmt.length > 0 || run.fmtAll, clippy: run.clippy.size > 0 || run.workspace, "rust tests": run.test.size > 0 || run.workspace, "dependency check": run.depCheck, guards: run.guards, "script tests": run.scriptTests || run.scripts.size > 0, "formal checks": run.formal, "site tests": run.siteTests, "tools tests": run.tools, "desktop tests": run.desktop, "app tests": run.app };
   const paths = changed.map((p) => `${p} [${rules.find((r) => r.path === p).rule}]`);
   for (const c of CHECKS) {
     if (on[c]) selected[c] = trim([...new Set(why[c] ?? ["selected"])], 4);
@@ -251,6 +255,7 @@ export function gateCacheInputs(p) {
   if (sel["site tests"]) add(site);
   if (sel["tools tests"]) add(["tools"]);
   if (sel["desktop tests"]) add(inputs.desktop ?? whole);
+  if (sel["app tests"]) add(inputs.app ?? whole);
   return [...out].sort();
 }
 
@@ -264,6 +269,7 @@ function skipReason(check) {
     "formal checks": "no formal spec or modelled state machine changed",
     "site tests": "no changed path under site/ or site-nova/",
     "tools tests": "no changed path under tools/",
+    "app tests": "no changed path under app/ (but app/ui/) or in a crate the native window links",
     "desktop tests": "no changed path reaches the Electron desktop (desktop/, the crates it links, its assets and fake agents)",
   };
   return need[check] ?? "no rule selected it";
@@ -274,6 +280,7 @@ export function buildContext(root, { meta, diffLines = () => "", baseText = () =
   const { crates, deps, uses } = crateInfo(meta ?? {});
   const files = new Set(walkFiles(root, root));
   const read = (f) => { try { return fs.readFileSync(path.join(root, f), "utf8"); } catch { return ""; } };
+  const appCrates = [...read("app/Cargo.toml").matchAll(/\bpath = "\.\.\/(crates\/[\w-]+)"/g)].map((m) => m[1]);
   const scriptTests = [...files].filter((f) => /^scripts\/.*\.test\.mjs$/.test(f));
   const siteTests = [...files].filter((f) => /^(site|site-nova)\/tests\/.*\.test\.mjs$/.test(f));
   const inSite = (p) => /^(site|site-nova)\//.test(p);
@@ -377,12 +384,13 @@ export function buildContext(root, { meta, diffLines = () => "", baseText = () =
       scripts: [...SCRIPT_INPUTS, ...outside(SCRIPT_INPUTS, scriptRefsAll)],
       site: [...SITE_INPUTS],
       guards,
+      app: ["app", "Cargo.toml", ...appCrates],
       // The desktop check builds seq-bridge and seqd: those crates, what they link, and the paths their sources name.
       desktop: [...DESKTOP_INPUTS, ...(rustFor(["seq-bridge", "sequence-daemon"]) ?? ["."])],
     };
   };
   const siteRefs = () => [...new Set(siteTests.flatMap((t) => [...refsOfScript(t).files, ...refsOfScript(t).dirs]))].filter((p) => !inSite(p)).sort();
-  return { crates, deps, files, scriptUsers, references, diffLines, baseText, inputs: () => { const i = inputs(); return { ...i, site: [...(i.site ?? []), ...siteRefs()] }; } };
+  return { crates, deps, files, appCrates, scriptUsers, references, diffLines, baseText, inputs: () => { const i = inputs(); return { ...i, site: [...(i.site ?? []), ...siteRefs()] }; } };
 }
 
 // ---------------------------------------------------------------- from a git checkout

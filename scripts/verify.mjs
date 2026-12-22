@@ -11,8 +11,8 @@
 //   touched  only what the changed paths need (git diff against --base plus uncommitted): the rules are in scripts/touched.mjs and
 //         every skipped check names the rule that skipped it. Lanes run this; `all` runs once per integration and before a release.
 //         On macOS clippy is left out (CI runs it); --clippy puts it back.
-//         --checks small|big runs only the small checks or only the big ones (BIG_CHECKS in batch.mjs, currently Rust and
-//         desktop tests); --defer-big [--ticket N] runs the small ones and queues the big ones for the next batch
+//         --checks small|big runs only the small checks or only the big ones (BIG_CHECKS in batch.mjs, currently Rust,
+//         desktop and native window tests); --defer-big [--ticket N] runs the small ones and queues the big ones for the next batch
 //         (docs/WORKFLOW.md "Batched big checks")
 //         Two tiers: tier 1 (guards, script tests, rustfmt, clippy) runs first; any red there skips tier 2 (cargo test)
 //         and the report says so. --no-tiers runs everything whatever tier 1 says.
@@ -243,7 +243,7 @@ export async function runTiers(r, tier1, tier2, { tiers = true, classify = null 
 /** Free RAM a gate with a compile or a browser in it needs at its start: 12 of 158 gates began under 2 GB and some were killed. */
 export const MIN_FREE_MB = 2048;
 /** The expensive checks of a touched run: they run only when tier 1 is green. Every other check is tier 1. */
-export const TIER2_CHECKS = ["rust tests", "desktop tests"];
+export const TIER2_CHECKS = ["rust tests", "desktop tests", "app tests"];
 const HEAVY_CHECKS = ["clippy", ...TIER2_CHECKS];
 
 const NEXT_CHECKOUT = "C:/dev/next";
@@ -1646,6 +1646,16 @@ function changedFiles(base) {
   return [...diff, ...untracked].filter(Boolean);
 }
 
+/** The native window, as ci.yml's app job checks it. It runs in app/, whose rust-toolchain.toml names the nightly it needs. */
+async function appCheck(r, jobs, inputs) {
+  const steps = [];
+  const cargo = async (name, args, opts = {}) => steps.push(await r.cachedStep("app tests", `native window ${name}`, "cargo", args, { cwd: path.join(ROOT, "app"), timeout: 90 * MIN, ...opts }, inputs));
+  await cargo("fmt", ["fmt", "--", "--check"]);
+  await cargo("clippy", ["clippy", "--locked", "--all-targets", "-j", jobs, "--", "-D", "warnings"]);
+  await cargo("tests", ["test", "--locked", "--no-fail-fast", "-j", jobs], { facts: (log) => log.match(/^test result: .*$/gm) ?? [] });
+  return steps;
+}
+
 async function targeted(r) {
   const files = changedFiles(r.baseSha);
   const pk = packagesFor(files, packageNames());
@@ -1714,6 +1724,7 @@ async function touched(r) {
   const tier2 = [
     p.selected["rust tests"] && want("rust tests") && { check: "rust tests", run: async () => void mark("rust tests", await r.cachedStep("rust tests", `cargo test ${run.workspace ? "workspace" : [...run.test].join(" ")}`, "cargo", ["nextest", "run", "-j", jobs, "--no-fail-fast", ...(run.workspace ? ["--workspace"] : pk(run.test))], { timeout: 120 * MIN, facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo", rerun: { kind: "cargo" } }, inp("rust"))) },
     run.desktop && want("desktop tests") && { check: "desktop tests", run: async () => { void mark("desktop tests", await desktopCheck(r, "desktop tests")); } },
+    run.app && want("app tests") && { check: "app tests", run: async () => { for (const s of await appCheck(r, jobs, inp("app"))) mark("app tests", s); } },
   ].filter(Boolean);
   await runTiers(r, tier1, tier2, { tiers: !r.flags["no-tiers"], classify: classifyReds });
   await r.inline("comment warnings (non-blocking)", async () => { const c = diffComments(r.baseSha, ROOT); return { ok: true, facts: c.note ? [c.note] : c.warnings.length ? c.warnings : ["no warnings"] }; });
@@ -2737,7 +2748,8 @@ export function needsHeavySlot(plan, flags = {}, platform = process.platform) {
     (plan.selected?.clippy && want("clippy")) ||
     (run.guards && want("guards")) ||
     (plan.selected?.["rust tests"] && want("rust tests")) ||
-    (run.desktop && want("desktop tests")),
+    (run.desktop && want("desktop tests")) ||
+    (run.app && want("app tests")),
   );
 }
 

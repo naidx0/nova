@@ -44,24 +44,26 @@ docs/CODEMAP.md       one line per crate, module and script
 
 Before pushing, commit and run `node scripts/lint-traps.mjs --strict` and
 `node scripts/verify.mjs touched --checks small --base <verified-main-sha>` (verify with `git ls-remote origin refs/heads/main`).
-This includes affected guards. Omit `--checks small` to include affected Rust and desktop suites. On macOS add
+This includes affected guards. Omit `--checks small` to include affected Rust, desktop and app suites. On macOS add
 `--clippy` for local clippy. PRs must pass `checks` in `.github/workflows/ci.yml` for affected jobs. Main runs all jobs.
 
 ```
 sh scripts/setup-dev.sh                                               # once per checkout
 cargo fmt --all -- --check                                            # ci: lint
-cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint; and rust-macos, rust-windows
-node --test 'scripts/*.test.mjs'                                      # ci: scripts (Python with pyyaml and pillow)
+cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint, rust-macos, rust-windows
+node --test 'scripts/*.test.mjs'                                      # ci: scripts (pyyaml, pillow)
 node --test 'deploy/nova-connect/test/*.test.mjs'                     # ci: scripts (the Nova Connect Worker)
 npm ci --prefix site && npm run build --prefix site                   # ci: site, then node --test site/tests site-nova/tests
 TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs               # ci: formal
 node scripts/deps-check.mjs                                           # deps.yml (not required)
-cargo nextest run --workspace --locked                                # ci: rust; and rust-macos (cargo test --workspace also works)
-cargo build --locked -p seq-bridge -p sequence-daemon                  # the engine pair the desktop app starts
+cargo nextest run --workspace --locked                                # ci: rust; and rust-macos
+cargo build --locked -p seq-bridge -p sequence-daemon                  # the engine pair
+cd app && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings  # ci: app
+node scripts/native-build.mjs <folder> [<project>]                    # the native window to try
 npm ci --prefix desktop && npm run build --prefix desktop && npm test --prefix desktop  # ci: electron-windows
-node scripts/desktop-check.mjs                                        # ci: electron-macos (install, build, tests, bridge, capture)
+node scripts/desktop-check.mjs                                        # ci: electron-macos
 npm run capture --prefix desktop                                      # isolated light and dark launch
-npm start --prefix desktop                                            # Windows also has Nova-Electron.cmd
+npm start --prefix desktop
 ```
 
 - CI also runs a secret scan (gitleaks, `.gitleaks.toml`). Never add a real key to get past it.
