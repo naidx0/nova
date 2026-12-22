@@ -1,8 +1,6 @@
 //! Authenticated desktop connections. Only --persist owns a runtime beyond the launcher.
 mod actions;
 mod boot;
-#[cfg(test)]
-mod computer_tests;
 mod computers;
 mod connect;
 #[cfg(test)]
@@ -25,6 +23,10 @@ mod teach_fs;
 mod terminal;
 pub mod usage_watch;
 mod views;
+
+#[cfg(test)]
+mod computer_tests;
+
 use futures_util::{SinkExt, StreamExt};
 use seq_shell::{e, R};
 use serde_json::{json, Value};
@@ -319,10 +321,15 @@ impl Window {
     }
 }
 
-async fn run() -> R<()> {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+/// The one TCP listener: this computer only, on a free port.
+async fn listen() -> R<TcpListener> {
+    TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
-        .map_err(e)?;
+        .map_err(e)
+}
+
+async fn run() -> R<()> {
+    let listener = listen().await?;
     if std::env::args().nth(1).as_deref() == Some("--persist") {
         return host::run(listener).await;
     }

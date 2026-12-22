@@ -22,11 +22,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{
-    net::{TcpListener, TcpStream},
-    sync::mpsc,
-    time::timeout,
-};
+use tokio::{net::TcpStream, sync::mpsc, time::timeout};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 use tokio_tungstenite::WebSocketStream;
 
@@ -111,7 +107,7 @@ async fn side(seed: u8, name: &'static str, book: &MemoryLookup) -> Side {
         tokio::task::spawn_blocking(move || start(&at, &MemNetwork::new(), Arc::default(), name))
             .await
             .unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = crate::listen().await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (phones, joined) = phones(dir.path(), seed, name, book).await;
     let computers = computers(dir.path(), seed + 100, book).await;
