@@ -1363,7 +1363,8 @@ const HISTORY_COLS: &str =
 ///    the version of what it does (`routine_runs.rev`, `teammates::routine_rev`).
 /// 59: a queued prompt's id cannot be reused while a window still holds it or a steer is retrying.
 /// 60: an index of each thread's edits, so a list of threads says what each changed without reading its messages.
-pub(crate) const SCHEMA_VERSION: i64 = 60;
+/// 61: an index of the cards, so the ones nobody answered are found without reading every message.
+pub(crate) const SCHEMA_VERSION: i64 = 61;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -2603,6 +2604,9 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         }
         if v < 60 {
             conn.execute_batch(crate::sessions::EDITS_V60)?;
+        }
+        if v < 61 {
+            conn.execute_batch(crate::asks::CARDS_V61)?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())

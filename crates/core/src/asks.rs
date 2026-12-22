@@ -80,20 +80,31 @@ pub fn vendor_fields(tool: &str, input: &Value) -> Option<Value> {
 /// A vendor ask's input as the CLI takes it back: its own questions, and `answers` by question text (the picked
 /// label, several picks joined with ", ", or the typed words). `None` unless every question has an answer. A form
 /// (`elicitation`) also keeps them by field as given, `by_field` (`q0`: words, or the picks' labels): two questions
-/// may share their words, and a label may hold ", " ([`elicited_content`]).
+/// may share their words, and a label may hold ", " ([`elicited_content`]). Picks come as a list and each must be a
+/// choice of its own question, only one where only one may be picked. Words alone are the person's own, in place of a
+/// choice; a form's choices take none.
 pub fn vendor_answer(tool: &str, input: &Value, answers: &Value) -> Option<Value> {
-    vendor_fields(tool, input)?;
+    let fields = vendor_fields(tool, input)?;
     let (mut said, mut by_field) = (Map::new(), Map::new());
     for (n, q) in input["questions"].as_array()?.iter().enumerate() {
         let id = format!("q{n}");
-        let given = &answers[id.as_str()];
+        let mut given = &answers[id.as_str()];
+        let (choices, many) = (options(&fields[n]), fields[n]["type"] == "picks");
+        let own = choices.is_empty() || tool != "elicitation";
+        let choice = |v: &Value| v.as_str().is_some_and(|s| choices.contains(&s));
+        if let (false, Some([one])) = (many, given.as_array().map(Vec::as_slice)) {
+            given = one;
+            if !choice(one) {
+                return None;
+            }
+        }
         let answer = match given {
-            Value::Array(picks) if !picks.is_empty() => picks
+            Value::Array(picks) if many && !picks.is_empty() && picks.iter().all(choice) => picks
                 .iter()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(", "),
-            Value::String(s) if !s.trim().is_empty() => s.clone(),
+            Value::String(s) if !s.trim().is_empty() && (own || choice(given)) => s.clone(),
             _ => return None,
         };
         said.insert(q["question"].as_str()?.to_string(), json!(answer));
@@ -156,7 +167,8 @@ pub fn waiting(
     Ok(out)
 }
 
-/// Answers ask `id` for `who`: a card's pick (`{"pick": ..}`) or a form's answers (`{"answers": {..}}`), or a hub
+/// Answers ask `id` for `who`: a card's pick (`{"pick": ..}`, one of its options, also as the one field `pick` of
+/// `answers`: [`crate::Store::card_asks`]) or a form's answers (`{"answers": {..}}`), or a hub
 /// approval's `{"decision": "allow"|"deny"}`. A vendor CLI's own question is answered through its run, not here.
 pub fn ask_answer(
     store: &crate::Store,
@@ -181,9 +193,16 @@ pub fn ask_answer(
                 t.parse().map_err(|_| "No such card.")?,
                 m.parse().map_err(|_| "No such card.")?,
             );
-            match (&answer["answers"], answer["pick"].as_str()) {
-                (a, _) if a.is_object() => store.form_answer(t, m, a, by).map(|_| ()),
-                (_, Some(pick)) => store
+            let given = &answer["answers"];
+            let pick = answer["pick"].as_str().or(given["pick"].as_str());
+            match (ask.kind == "form", pick) {
+                (true, _) if given.is_object() => store.form_answer(t, m, given, by).map(|_| ()),
+                (false, Some(pick))
+                    if !store.card_offers(m, pick).map_err(|e| e.to_string())? =>
+                {
+                    Err("That is not one of its answers.".into())
+                }
+                (false, Some(pick)) => store
                     .card_answer(t, m, pick, by)
                     .map(|_| ())
                     .map_err(|e| e.to_string()),
@@ -204,14 +223,57 @@ pub fn ask_answer(
     }
 }
 
+/// Schema 61: the cards, for [`crate::Store::open_cards`].
+pub(crate) const CARDS_V61: &str =
+    "CREATE INDEX IF NOT EXISTS messages_cards ON messages(id) WHERE kind='card'";
+
+const OPEN_CARDS: &str = "SELECT c.id, c.thread_id, c.body, c.created_at FROM messages c WHERE c.kind='card' AND NOT EXISTS \
+     (SELECT 1 FROM messages a WHERE a.thread_id=c.thread_id AND a.id>c.id AND a.kind='card_answer' \
+      AND json_extract(a.body,'$.ask')=c.id) ORDER BY c.id";
+
+/// The choices of a question or approval card. An approval may name none of its own.
+fn card_options(card: &Value) -> Vec<String> {
+    let own = card["options"].as_array().into_iter().flatten();
+    let own: Vec<String> = own.filter_map(|o| Some(o.as_str()?.to_owned())).collect();
+    match own.is_empty() {
+        true => crate::threadtools::APPROVAL_OPTIONS
+            .map(String::from)
+            .into(),
+        false => own,
+    }
+}
+
 impl crate::Store {
     /// The question, form and approval cards no one has answered yet, oldest first.
     pub fn open_cards(&self) -> rusqlite::Result<Vec<Waiting>> {
-        let mut s = self.conn.prepare_cached(
-            "SELECT c.id, c.thread_id, c.body, c.created_at FROM messages c WHERE c.kind='card' AND NOT EXISTS \
-             (SELECT 1 FROM messages a WHERE a.thread_id=c.thread_id AND a.id>c.id AND a.kind='card_answer' \
-              AND json_extract(a.body,'$.ask')=c.id) ORDER BY c.id",
-        )?;
+        let cards = self.open_card_rows()?;
+        Ok(cards.into_iter().map(|(ask, _)| ask).collect())
+    }
+
+    /// The open cards as `home` lists them beside the runs' questions: what each asks as form fields. A question's or an
+    /// approval's is one pick called `pick`.
+    pub fn card_asks(&self) -> rusqlite::Result<Vec<Value>> {
+        let cards = self.open_card_rows()?.into_iter().map(|(ask, card)| {
+            let fields = match ask.kind {
+                "form" => card["fields"].clone(),
+                _ => json!([{"id": "pick", "label": ask.title, "type": "pick", "options": card_options(&card)}]),
+            };
+            json!({"item": {"id": ask.id, "thread_id": ask.thread, "label": ask.title, "tool": "card", "input": null},
+                "fields": fields, "vendor": false, "once": null, "card": ask.kind, "body": card["body"]})
+        });
+        Ok(cards.collect())
+    }
+
+    /// Whether `pick` is one of the choices of card `ask`.
+    fn card_offers(&self, ask: i64, pick: &str) -> rusqlite::Result<bool> {
+        let sql = "SELECT body FROM messages WHERE id=?1 AND kind='card'";
+        let body: String = self.conn.query_row(sql, [ask], |r| r.get(0))?;
+        let card: Value = crate::json_from_str(&body).unwrap_or_default();
+        Ok(card_options(&card).iter().any(|o| o == pick))
+    }
+
+    fn open_card_rows(&self) -> rusqlite::Result<Vec<(Waiting, Value)>> {
+        let mut s = self.conn.prepare_cached(OPEN_CARDS)?;
         let rows = s.query_map([], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -232,13 +294,14 @@ impl crate::Store {
                 }
                 _ => continue,
             };
-            out.push(Waiting {
+            let ask = Waiting {
                 id: format!("card:{thread}:{id}"),
                 kind,
                 thread: Some(thread),
                 title: v["title"].as_str().unwrap_or_default().to_string(),
                 asked_at: at,
-            });
+            };
+            out.push((ask, v));
         }
         Ok(out)
     }
@@ -1143,6 +1206,33 @@ mod tests {
         assert_eq!(vendor_answer("Bash", &input, &answers), None);
     }
 
+    /// A pick is one of its own question's choices, or nothing runs on it.
+    #[test]
+    fn a_pick_that_is_no_choice_of_its_question_answers_nothing() {
+        let input = json!({"questions": [
+            {"question": "Which plan?", "options": [{"label": "Pro"}, {"label": "Team"}]},
+            {"question": "Which pages?", "multiSelect": true, "options": [{"label": "Home"}, {"label": "Docs"}]},
+        ]});
+        let said = |tool: &str, q0: Value, q1: Value| {
+            let answers = json!({"q0": q0, "q1": q1});
+            vendor_answer(tool, &input, &answers).map(|v| v["answers"].clone())
+        };
+        let both = json!({"Which plan?": "Pro", "Which pages?": "Home"});
+        for tool in ["AskUserQuestion", "elicitation"] {
+            let of = |q0, q1| said(tool, q0, q1);
+            assert_eq!(of(json!(["Pro"]), json!(["Home"])), Some(both.clone()));
+            assert_eq!(of(json!("Pro"), json!(["Home"])), Some(both.clone()));
+            assert_eq!(of(json!("Pro"), json!(["Home", "Blog"])), None);
+            assert_eq!(of(json!("Pro"), json!(["Pro"])), None, "another question's");
+            assert_eq!(of(json!(["Pro", "Team"]), json!(["Home"])), None);
+            assert_eq!(of(json!(["Enterprise"]), json!(["Home"])), None);
+        }
+        // The person's own words are said as words. A form's choice takes none.
+        let own = |tool| said(tool, json!("Neither"), json!(["Home"]));
+        assert_eq!(own("AskUserQuestion").unwrap()["Which plan?"], "Neither");
+        assert_eq!(own("elicitation"), None);
+    }
+
     #[test]
     fn a_codex_question_reads_as_our_fields_and_a_secret_one_does_not() {
         let input = json!({"questions": [
@@ -1270,7 +1360,30 @@ mod tests {
             3,
             "a refusal answers nothing"
         );
-        ask_answer(&s, &hub, &qid, &json!({"pick": "Team"}), Who::Trusted).unwrap();
+        // What a window is told of the two cards, and a pick that is not on one.
+        let cards = s.card_asks().unwrap();
+        let of = |n: usize| {
+            (
+                cards[n]["item"]["id"].clone(),
+                cards[n]["fields"][0].clone(),
+            )
+        };
+        let pick = json!({"id": "pick", "label": "A question", "type": "pick", "options": ["Pro", "Team"]});
+        let toggle = json!({"id": "now", "label": "Ship today?", "type": "toggle"});
+        assert_eq!([of(0), of(1)], [(json!(qid), pick), (json!(fid), toggle)]);
+        for wrong in [json!({"pick": "Enterprise"}), json!({"answers": {"pick": "Enterprise"}})] {
+            assert!(ask_answer(&s, &hub, &qid, &wrong, Who::Owner).is_err());
+        }
+        assert!(ask_answer(&s, &hub, &fid, &json!({"pick": "x"}), Who::Owner).is_err());
+        assert_eq!(waiting(&s, &hub).unwrap().len(), 3);
+        ask_answer(
+            &s,
+            &hub,
+            &qid,
+            &json!({"answers": {"pick": "Team"}}),
+            Who::Trusted,
+        )
+        .unwrap();
         ask_answer(
             &s,
             &hub,
@@ -1286,6 +1399,21 @@ mod tests {
         assert!(
             ask_answer(&s, &hub, &qid, &json!({"pick": "Pro"}), Who::Owner).is_err(),
             "answered once"
+        );
+    }
+
+    /// `home` reads them each time: no message that is not a card is looked at.
+    #[test]
+    fn open_cards_are_found_by_their_index() {
+        let s = crate::Store::memory_db().unwrap();
+        let mut plan = (s.conn.prepare(&format!("EXPLAIN QUERY PLAN {OPEN_CARDS}"))).unwrap();
+        let plan = plan.query_map([], |r| r.get::<_, String>(3)).unwrap();
+        let plan: Vec<String> = plan.map(Result::unwrap).collect();
+        assert!(plan[0].contains("messages_cards"), "{plan:?}");
+        assert!(
+            plan.iter()
+                .any(|p| p.contains("messages_thread_card_answer")),
+            "{plan:?}"
         );
     }
 

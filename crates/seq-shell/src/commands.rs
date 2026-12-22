@@ -1046,6 +1046,22 @@ impl Api {
         all
     }
 
+    /// Whose question one in `thread` is: the thread's title, and the top of its tree when that is another thread, so a
+    /// window can show a side agent's question where the person looks.
+    pub fn asker(&self, thread: i64) -> Option<(Option<i64>, String)> {
+        let read = move |s: &sequence_core::Store| {
+            let title = s.thread(thread).map_err(crate::e)?.map(|t| t.title);
+            let lead = sequence_core::inbox::root_of(s, thread).filter(|lead| *lead != thread);
+            Ok(title.map(|title| (lead, title)))
+        };
+        self.reads(read).ok().flatten()
+    }
+
+    /// The question, form and approval cards nobody has answered, for `home`.
+    pub fn card_asks(&self) -> R<Vec<serde_json::Value>> {
+        self.reads(|s| s.card_asks().map_err(crate::e))
+    }
+
     /// The trend a Pilot last showed in `thread`, drawable as is (`sequence_core::asks` `Store::shown_trend`): a waiting
     /// ask's card shows it beside the question.
     pub fn ask_trend(&self, thread: i64) -> Option<serde_json::Value> {

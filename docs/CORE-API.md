@@ -6673,6 +6673,16 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `accounts://connect` and `connectors://sign_in` carry an id and progress step. A code login takes a matching
   provider on submit or cancel. `answer` binds each decision to the pending id and thread. Vendor replies require
   validated fields. A once-only card cannot grant an ongoing permission.
+- Every entry of `home.pending` and `home.cards` says whose it is: `title`, its thread's title, and `lead`, the thread at
+  the top of the asker's tree when that is another one (a side agent's question belongs under its lead), else null.
+- `home.cards` lists the question, form and approval cards nobody has answered, oldest first (`Store::card_asks`), in the
+  shape of a pending entry: `{item: {id: "card:<thread>:<message>", thread_id, label, tool: "card", input: null}, fields,
+  vendor: false, once: null, card: "question" | "form" | "approval", body}`. The `fields` of a question or an approval
+  are one `pick` field called `pick`. `answer {thread, id, decision: "reply", answers}` answers one, once
+  (`Api::ask_answer`): a pick that is not one of its options is refused, and so is any other decision.
+- A vendor reply's picks are a list, and each must be a choice of its own question, one where only one may be picked.
+  Words alone are the person's own answer in place of a choice; an `elicitation` takes none for a question with choices.
+  A reply that does not fit answers nothing and the question stays open.
 - `home.pending` also lists each question a linked computer's run asks here (`device_questions`, oldest first, after
   this computer's own): `{item: {id: "device:<chat>:<run>:<id>", thread_id, label, tool: "device", input: null},
   fields: null, vendor: false, once: "Asked on <name>. Your answer covers this request only.", device: {key, name}}`.

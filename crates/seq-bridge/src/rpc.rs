@@ -198,6 +198,17 @@ pub fn dispatch(
                     })
                 }))
                 .collect::<Vec<_>>();
+            let placed = |list: Vec<Value>| {
+                let place = |mut ask: Value| {
+                    let asker = ask["item"]["thread_id"].as_i64().and_then(|t| api.asker(t));
+                    if let Some((lead, title)) = asker {
+                        ask["title"] = json!(title);
+                        ask["lead"] = json!(lead.map(|t| t.to_string()));
+                    }
+                    ask
+                };
+                list.into_iter().map(place).collect::<Vec<_>>()
+            };
             let snap = api.sidebar_summary_snapshot();
             let mut workbench = json!(&*api.v2_workbench_snapshot()?);
             let mut sessions = json!({});
@@ -219,7 +230,8 @@ pub fn dispatch(
                 "pilots":with_last(api.teammates_list(None)?, |p| snap.pilot_dm_ids.get(&p.id).copied(), &snap),
                 "channels":with_last(api.chats_list()?, |c| c.id.strip_prefix('n')?.parse().ok(), &snap),
                 "spaces":api.workspaces_list(Some("me".into()))?,
-                "pending":pending
+                "pending":placed(pending),
+                "cards":placed(api.card_asks()?)
             })
         }
         "models" => views::models(api)?,
@@ -481,6 +493,11 @@ pub fn dispatch(
         "answer" => {
             let tid = id()?;
             let key = s("id")?;
+            if key.starts_with(&format!("card:{tid}:")) && s("decision")? == "reply" {
+                let answer = json!({"answers":p["answers"]});
+                api.ask_answer(&key, &answer, sequence_core::asks::Who::Owner)?;
+                return Ok(json!(true));
+            }
             if key.starts_with("device:") {
                 api.device_question_answer_in(tid, &key, &s("decision")?)?;
                 return Ok(json!(true));
