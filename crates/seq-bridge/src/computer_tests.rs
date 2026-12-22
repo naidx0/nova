@@ -260,8 +260,8 @@ async fn removing_one_computer_revokes_both_directions_even_after_being_offline(
     let (a, b) = tokio::join!(side(1, "Aster", &book), side(2, "Birch", &book));
     let ka = b.add(&a).await;
     let kb = b.phones.address().unwrap();
-    assert_eq!(keys(&a).await, [kb.clone()]);
-    assert_eq!(keys(&b).await, [ka.clone()]);
+    assert_eq!(keys(&a).await, std::slice::from_ref(&kb));
+    assert_eq!(keys(&b).await, std::slice::from_ref(&ka));
     b.phones
         .call("phone.set", &json!({"on":false}))
         .await
