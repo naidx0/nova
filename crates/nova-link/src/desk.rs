@@ -4,12 +4,12 @@
 //! says what to do with its own (`Then`).
 use crate::chat::Chat;
 use crate::turn::{pick, plan, steps, Snapshot};
-use crate::view::{self, Doing, Home, Question, HERE};
+use crate::view::{self, Doing, Home, Question, State, GONE, HERE};
 use crate::wire::{Fault, Heard, Wire};
 use crate::{call, engine, Options};
 use nova_model::{
-    Act, Computer, Event, FileDiff, How, Id, Kind, Link, Model, Pick, Project, Session, Space,
-    Status,
+    Act, AskId, Computer, Event, FileDiff, How, Id, Kind, Link, Model, Pick, Project, Reply,
+    Session, Space, Start, Status,
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -83,7 +83,7 @@ enum Then {
     Checkouts(Start),
     Theirs(Start, String),
     Choose,
-    Answer(Id, Id),
+    Answer(AskId, Reply),
     Names(Id),
     Patch(Id, u64, usize),
     Files(Id, String),
@@ -91,14 +91,6 @@ enum Then {
     Output(Id, i64, bool),
     Open(Id, (u16, u16)),
     Size(Id),
-}
-
-struct Start {
-    project: String,
-    text: String,
-    pick: Pick,
-    computer: Option<Id>,
-    how: How,
 }
 
 /// The files a session changed, while their lines are being read.
@@ -147,7 +139,12 @@ struct Desk {
     /// Home, models and settings were each read at least once.
     known: bool,
 
+    /// Which start of the engine this connection is to.
+    engine: String,
     home: Home,
+    /// The questions of a connection that dropped, for the parts of them that were answered. Only the same start of the
+    /// engine has them again.
+    before: Vec<Question>,
     models: Option<Value>,
     settings: Option<Value>,
     /// What new work runs on when nothing was picked.
@@ -185,8 +182,12 @@ pub async fn run(options: Options, mut acts: UnboundedReceiver<Act>, out: Unboun
             return;
         };
         let why = match reached {
-            Ok(socket) => {
+            Ok((socket, engine)) => {
                 let since = Instant::now();
+                if engine != desk.engine {
+                    desk.before.clear();
+                    desk.engine = engine;
+                }
                 if !desk.serve(Wire::new(socket), &mut acts).await {
                     return;
                 }
@@ -220,7 +221,9 @@ impl Desk {
             held: Vec::new(),
             ready: false,
             known: false,
+            engine: String::new(),
             home: Home::default(),
+            before: Vec::new(),
             models: None,
             settings: None,
             pick: None,
@@ -334,9 +337,9 @@ impl Desk {
         for act in std::mem::take(&mut self.held) {
             self.act(act);
         }
-        for q in &mut self.home.questions {
-            q.again();
-        }
+        // What waits now is for the next list to say. Until then there is nothing here to answer.
+        self.before = std::mem::take(&mut self.home.questions);
+        self.before.iter_mut().for_each(Question::unsure);
         self.asks();
     }
 
@@ -347,7 +350,11 @@ impl Desk {
         match then {
             Then::Read(..) | Then::Nothing | Then::Size(_) | Then::Output(..) => {}
             Then::Send(id, text) => self.failed(Some(id), MAYBE, Some(text)),
-            Then::Start(start) => self.failed(None, MAYBE, Some(start.text)),
+            Then::Start(start) => self.unstarted(start, MAYBE, true),
+            Then::Answer(ask, reply) => {
+                let why = "The connection dropped before Nova's engine took the answer. If the question is still here, answer it again.";
+                self.unanswered(ask, reply, why);
+            }
             then => self.refused(then, "The connection to Nova's engine dropped. Try again."),
         }
     }
@@ -468,28 +475,31 @@ impl Desk {
                 if let Some(id) = value.as_str() {
                     self.say(Event::Started {
                         session: id.to_owned(),
-                        how: start.how,
+                        start,
                     });
                 }
             }
             Then::Checkouts(start) => self.find_there(start, &value),
-            Then::Theirs(mut start, remote) => {
+            Then::Theirs(start, remote) => {
                 let theirs = value["projects"].as_array().into_iter().flatten();
                 let mut theirs = theirs.filter(|p| p["remote"] == remote.as_str());
                 match theirs.find_map(|p| p["path"].as_str()) {
-                    Some(path) => {
-                        start.project = path.to_owned();
-                        self.start(start, Some(remote));
-                    }
-                    None => self.failed(
-                        None,
+                    Some(path) => self.start(start, Some((path, &remote))),
+                    None => self.unstarted(
+                        start,
                         "That computer does not have this project. Open the same repository there first.",
-                        Some(start.text),
+                        false,
                     ),
                 }
             }
             Then::Choose => self.want(Read::Models, NOW),
-            Then::Answer(..) => self.want(Read::Home, NOW),
+            Then::Answer(ask, _) => {
+                if let Some(q) = self.question(&ask) {
+                    q.state = State::Taken;
+                }
+                self.asks();
+                self.want(Read::Home, NOW);
+            }
             Then::Names(id) => self.names(id, &value),
             Then::Patch(id, run, at) => {
                 let lines = call::lines(value["text"].as_str().unwrap_or_default());
@@ -527,14 +537,14 @@ impl Desk {
             }
             Then::Send(id, text) | Then::Seat(id, text) => self.failed(Some(id), why, Some(text)),
             Then::Start(start) | Then::Checkouts(start) | Then::Theirs(start, _) => {
-                self.failed(None, why, Some(start.text))
+                self.unstarted(start, why, false)
             }
             Then::Choose => self.failed(None, why, None),
-            Then::Answer(ask, session) => {
-                self.failed(Some(session), why, None);
-                if let Some(q) = self.home.questions.iter_mut().find(|q| q.id == ask) {
+            Then::Answer(ask, reply) => {
+                if let Some(q) = self.question(&ask) {
                     q.again();
                 }
+                self.unanswered(ask, reply, why);
                 self.asks();
                 self.want(Read::Home, NOW);
             }
@@ -720,11 +730,13 @@ impl Desk {
     }
 
     fn homed(&mut self, mut home: Home) {
+        let mut before = std::mem::take(&mut self.before);
+        before.append(&mut self.home.questions);
         for q in &mut home.questions {
             // Half answered, or answered and still on its way: as it was.
-            let old = self.home.questions.iter().position(|o| o.id == q.id);
-            if let Some(old) = old {
-                *q = self.home.questions.swap_remove(old);
+            let same = |o: &Question| (&o.asker, &o.id) == (&q.asker, &q.id);
+            if let Some(old) = before.iter().position(same) {
+                *q = before.swap_remove(old);
             }
         }
         self.home = home;
@@ -819,18 +831,19 @@ impl Desk {
             }
             row.steps = doing.steps;
         }
-        let asks = |q: &&Question| q.session == row.id && !q.sent;
+        let asks = |q: &&Question| q.session == row.id && q.state != State::Taken;
         if let Some(q) = self.home.questions.iter().find(asks) {
             row.status = Status::Asks;
-            row.now = q.ask().text;
+            row.now = q.ask(&self.engine).text;
             row.kind = None;
         }
         row
     }
 
     fn asks(&mut self) {
-        let open = self.home.questions.iter().filter(|q| !q.sent);
-        let asks: Vec<_> = open.map(Question::ask).collect();
+        let waits = |q: &&Question| q.state != State::Taken;
+        let waiting = self.home.questions.iter().filter(waits);
+        let asks: Vec<_> = waiting.map(|q| q.ask(&self.engine)).collect();
         if asks != self.told_asks {
             self.told_asks.clone_from(&asks);
             self.say(Event::Asks(asks));
@@ -986,28 +999,12 @@ impl Desk {
         }
         match act {
             Act::Watch { .. } => {}
-            Act::Start {
-                project,
-                text,
-                pick,
-                computer,
-                how,
-            } => {
-                if how == How::Terminal {
+            Act::Start(start) => {
+                if start.how == How::Terminal {
                     let why = "Nova's engine cannot start an agent in a terminal yet.";
-                    return self.failed(None, why, Some(text));
+                    return self.unstarted(start, why, false);
                 }
-                let Some(pick) = pick.or_else(|| self.pick.clone()) else {
-                    return self.failed(None, "Add an agent first, in Settings.", Some(text));
-                };
-                let start = Start {
-                    project,
-                    text,
-                    pick,
-                    computer: computer.filter(|c| c != HERE && !c.is_empty()),
-                    how,
-                };
-                match start.computer {
+                match there(&start) {
                     None => self.start(start, None),
                     Some(_) => self.call("project_checkouts", json!({}), Then::Checkouts(start)),
                 }
@@ -1026,7 +1023,7 @@ impl Desk {
                 let params = json!({"thread":session});
                 self.call("stop", params, Then::Act(session));
             }
-            Act::Answer { ask, session, text } => self.answer(ask, session, &text),
+            Act::Answer { ask, reply } => self.answer(ask, reply),
             Act::Settle { session, on } => {
                 let action = json!(if on { "Settle" } else { "Unsettle" });
                 self.action(session, action);
@@ -1096,11 +1093,11 @@ impl Desk {
                 self.say(Event::TermEnded { id });
                 (Some(session), None)
             }
-            Act::Start { text, .. } => (None, Some(text)),
+            Act::Start(start) => return self.unstarted(start, why, false),
+            Act::Answer { ask, reply } => return self.unanswered(ask, reply, why),
             Act::Send { session, text } => (Some(session), Some(text)),
             Act::Choose { session, .. } => (session, None),
             Act::Stop { session }
-            | Act::Answer { session, .. }
             | Act::Settle { session, .. }
             | Act::Rename { session, .. }
             | Act::Diffs { session }
@@ -1169,11 +1166,16 @@ impl Desk {
         self.call("send", params, Then::Send(session, text));
     }
 
-    fn start(&mut self, start: Start, remote: Option<String>) {
+    /// `far`: the project's folder on the computer it goes to, and the repository that is the same on both.
+    fn start(&mut self, start: Start, far: Option<(&str, &str)>) {
+        let Some(pick) = start.pick.clone().or_else(|| self.pick.clone()) else {
+            return self.unstarted(start, "Add an agent first, in Settings.", false);
+        };
         let mut params = json!({"project":start.project,"text":start.text});
-        seat(&mut params, start.pick.clone());
-        if let Some(computer) = &start.computer {
-            params["machine"] = json!(computer);
+        seat(&mut params, pick);
+        if let Some((folder, remote)) = far {
+            params["project"] = json!(folder);
+            params["machine"] = json!(there(&start));
             params["project_remote"] = json!(remote);
         }
         self.call("send", params, Then::Start(start));
@@ -1184,25 +1186,50 @@ impl Desk {
         let mut own = here["projects"].as_array().into_iter().flatten();
         let own = own.find(|p| p["path"] == start.project.as_str());
         let remote = own.and_then(|p| p["remote"].as_str());
-        let (Some(remote), Some(key)) = (remote, &start.computer) else {
+        let (Some(remote), Some(key)) = (remote, there(&start)) else {
             let why = "This project has no shared repository, so another computer cannot find it.";
-            return self.failed(None, why, Some(start.text));
+            return self.unstarted(start, why, false);
         };
         let params = json!({"key":key,"command":"projects_list","args":{}});
         self.call("env_call", params, Then::Theirs(start, remote.to_owned()));
     }
 
-    fn answer(&mut self, ask: Id, session: Id, text: &str) {
-        let asked = |q: &&mut Question| !q.sent && q.ask().id == ask;
-        let Some(q) = self.home.questions.iter_mut().find(asked) else {
-            return self.failed(Some(session), "That question is no longer waiting.", None);
+    /// The question of `ask`, whatever part of it is asked now. One of another start of the engine is never found.
+    fn question(&mut self, ask: &AskId) -> Option<&mut Question> {
+        if ask.engine != self.engine {
+            return None;
+        }
+        let same = |q: &&mut Question| (&q.asker, &q.id) == (&ask.session, &ask.request);
+        self.home.questions.iter_mut().find(same)
+    }
+
+    fn answer(&mut self, ask: AskId, reply: Reply) {
+        let taken = match self.question(&ask) {
+            Some(q) => q.answer(ask.part, &reply),
+            None => Err(GONE),
         };
-        if let Some(params) = q.answer(text) {
-            q.sent = true;
-            let id = q.id.clone();
-            self.call("answer", params, Then::Answer(id, session));
+        match taken {
+            Err(why) => return self.unanswered(ask, reply, why),
+            Ok(Some(params)) => self.call("answer", params, Then::Answer(ask, reply)),
+            Ok(None) => {}
         }
         self.asks();
+    }
+
+    fn unanswered(&self, ask: AskId, reply: Reply, why: &str) {
+        self.say(Event::Unanswered {
+            ask,
+            reply,
+            why: why.into(),
+        });
+    }
+
+    fn unstarted(&self, start: Start, why: &str, maybe: bool) {
+        self.say(Event::NotStarted {
+            start,
+            why: why.into(),
+            maybe,
+        });
     }
 
     fn names(&mut self, id: Id, changes: &Value) {
@@ -1354,6 +1381,11 @@ impl Desk {
             self.say(Event::TermEnded { id: id.clone() });
         }
     }
+}
+
+/// The other computer a start is for.
+fn there(start: &Start) -> Option<&Id> {
+    (start.computer.as_ref()).filter(|c| *c != HERE && !c.is_empty())
 }
 
 fn number(id: &str) -> Value {

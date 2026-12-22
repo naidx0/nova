@@ -1,7 +1,9 @@
 //! The link against the real engine, with fake agents and no account, token or network.
 mod world;
 
-use nova_link::model::{Act, Block, Call, Changes, Event, Kind, Link, Status};
+use nova_link::model::{
+    Act, Ask, Block, Call, Changes, Event, How, Kind, Link, Reply, Status, Want,
+};
 use sequence_core::history_import::{Line, Session};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -119,13 +121,18 @@ async fn a_question_waits_for_its_answer_and_a_no_carries_its_reason() {
     window.until("the question", |w| !w.asks.is_empty()).await;
     let ask = window.asks[0].clone();
     assert_eq!(ask.text, "Which runtime should the brief assume?");
-    assert_eq!(ask.options, ["Native", "Python"]);
+    let want = Want::Choice {
+        options: ["Native", "Python"].map(String::from).into(),
+        many: false,
+        own: true,
+    };
+    assert_eq!((&ask.want, &ask.session), (&want, &id));
     assert_eq!(window.sessions[&id].status, Status::Asks);
-    window.act(Act::Answer {
-        ask: ask.id,
-        session: id.clone(),
-        text: "Native".into(),
-    });
+    window.answer(&ask, picks(&["Rust"]));
+    window
+        .until("no such choice", |w| !w.failures().is_empty())
+        .await;
+    window.answer(&ask, picks(&["Native"]));
     window.ended(&id, 1).await;
     assert!(window.asks.is_empty());
     let chat = &window.chats[&id];
@@ -176,17 +183,18 @@ async fn a_question_waits_for_its_answer_and_a_no_carries_its_reason() {
     window.until("the approval", |w| !w.asks.is_empty()).await;
     let ask = window.asks[0].clone();
     assert!(ask.text.contains("git push"), "{}", ask.text);
-    assert_eq!(ask.options.first().map(String::as_str), Some("Allow"));
-    window.act(Act::Answer {
-        ask: ask.id,
-        session: id.clone(),
-        text: "Use a branch".into(),
-    });
+    assert!(matches!(ask.want, Want::Permission { .. }));
+    assert_eq!(ask.full, "git push");
+    window.answer(&ask, Reply::Refuse("Use a branch".into()));
     window.ended(&id, 2).await;
     let says = window.says(&id);
     assert!(says.contains("ask 0 Bash: deny"), "{says}");
     assert!(says.contains("Use a branch"), "{says}");
-    assert!(window.failures().is_empty(), "{:?}", window.failures());
+    assert_eq!(window.failures().len(), 1, "{:?}", window.failures());
+}
+
+fn picks(list: &[&str]) -> Reply {
+    Reply::Picks(list.iter().map(|p| p.to_string()).collect())
 }
 
 /// Nothing runs while a question waits, however long nobody looks. Only an engine that ends takes the question with it.
@@ -220,11 +228,7 @@ async fn a_question_waits_with_no_window_open_and_ends_only_with_its_engine() {
     window
         .until("the row to ask", |w| w.sessions[&id].status == Status::Asks)
         .await;
-    window.act(Act::Answer {
-        ask: window.asks[0].id.clone(),
-        session: id.clone(),
-        text: "Allow".into(),
-    });
+    window.answer(&window.asks[0], Reply::Allow);
     let second = |w: &Window| w.asks.iter().any(|a| a.text.contains("git tag"));
     window.until("the second question", second).await;
     assert!(window.says(&id).contains("ask 0 Bash: allow"));
@@ -235,6 +239,125 @@ async fn a_question_waits_with_no_window_open_and_ends_only_with_its_engine() {
     window.ended(&id, 1).await;
     assert!(window.asks.is_empty(), "{:?}", window.asks);
     assert!(!window.says(&id).contains("ask 1 Bash: allow"));
+}
+
+/// The engine counts its questions from one again each time it starts: the name alone would let a yes to the old one
+/// allow the new one.
+#[tokio::test]
+async fn a_yes_reaches_only_the_question_it_was_given_to() {
+    let world = World::new();
+    let mut window = world.ready().await;
+    let id = window.start("Hello").await;
+    window.ended(&id, 1).await;
+    let mode = json!({"thread":id,"model":"default","mode":"default","provider":"claude"});
+    world.call("mode", mode).await;
+    let ask = |command: &str| Act::Send {
+        session: id.clone(),
+        text: format!("ASK Bash {command}"),
+    };
+    window.act(ask("git tag"));
+    window.until("a question", |w| !w.asks.is_empty()).await;
+    let old = window.asks[0].clone();
+    // Words are never permission, whatever they say.
+    window.answer(&old, Reply::Words("Allow".into()));
+    window.until("it back", |w| w.failures().len() == 1).await;
+    assert!(!window.asks[0].sending);
+
+    world.kill();
+    window.until("the loss", |w| w.why_lost().is_some()).await;
+    window.until("it to go", |w| w.asks.is_empty()).await;
+    window.until("the next engine", Window::is_ready).await;
+    window.act(ask("git push"));
+    window.until("a new question", |w| !w.asks.is_empty()).await;
+    let new = window.asks[0].clone();
+    let name = |a: &Ask| (a.id.session.clone(), a.id.request.clone());
+    assert_eq!(name(&old), name(&new), "the engine's own name is the same");
+    assert_ne!(old.id, new.id);
+    let before = window.failures().len();
+    window.answer(&old, Reply::Allow);
+    window
+        .until("the old yes back", |w| w.failures().len() > before)
+        .await;
+    let back = Event::Unanswered {
+        ask: old.id,
+        reply: Reply::Allow,
+        why: "That question is no longer waiting.".into(),
+    };
+    assert_eq!(window.log.last(), Some(&back));
+    assert_eq!(window.asks, [new.clone()], "it still waits");
+    window.answer(&new, Reply::Refuse(String::new()));
+    let denied = |w: &Window| w.says(&id).contains("ask 0 Bash: deny");
+    window.until("the no", denied).await;
+    assert!(!window.says(&id).contains("ask 0 Bash: allow"));
+}
+
+/// Both are asked in a chat the list does not show, or not as a run's question.
+#[tokio::test]
+async fn questions_of_side_agents_and_on_cards_reach_the_window() {
+    let world = World::new();
+    let mut window = world.ready().await;
+    let task = json!({"agent":"claude","title":"Notes","prompt":"ASK Bash git push"});
+    let card = json!({"question":"Ship it?","options":["Ship","Hold"]});
+    let lead = window.start("Hello").await;
+    window.ended(&lead, 1).await;
+    let mode = json!({"thread":lead,"model":"default","mode":"default","provider":"claude"});
+    world.call("mode", mode).await;
+    window.act(Act::Send {
+        session: lead.clone(),
+        text: format!("MCP delegate {task}\nMCP approval_ask {card}"),
+    });
+    let from = |w: &Window| w.asks.iter().find(|a| a.from.is_some()).cloned();
+    let ship = |w: &Window| w.asks.iter().find(|a| a.text == "Ship it?").cloned();
+    window
+        .until("both questions", |w| from(w).is_some() && ship(w).is_some())
+        .await;
+    let (side, ship) = (from(&window).unwrap(), ship(&window).unwrap());
+    assert_eq!(
+        (&side.session, side.from.as_deref()),
+        (&lead, Some("Notes"))
+    );
+    assert_ne!(side.id.session, lead);
+    assert_eq!((&ship.session, ship.refuse), (&lead, false));
+    window.answer(&ship, Reply::Words("Ship".into()));
+    window
+        .until("the words back", |w| !w.failures().is_empty())
+        .await;
+    window.answer(&ship, picks(&["Ship"]));
+    let shipped = |w: &Window| w.says(&lead).contains("\"answer\": \"Ship\"");
+    window.until("the pick to reach the agent", shipped).await;
+    window.answer(&side, Reply::Allow);
+    window
+        .until("no more questions", |w| w.asks.is_empty())
+        .await;
+}
+
+#[tokio::test]
+async fn a_start_carries_its_name_to_what_came_of_it() {
+    let world = World::new();
+    let mut window = world.ready().await;
+    let good = [window.new_start("STREAM 200 20"), window.new_start("Hello")];
+    let mut bad = window.new_start("Tidy up");
+    (bad.how, bad.computer) = (How::Background, Some("nobody".into()));
+    for start in good.iter().chain([&bad]) {
+        window.act(Act::Start(start.clone()));
+    }
+    let came = |e: &&Event| matches!(e, Event::Started { .. } | Event::NotStarted { .. });
+    let all = |w: &Window| w.log.iter().filter(came).count() == 3;
+    window.until("all three", all).await;
+    let sessions = good.each_ref().map(|s| window.started(&s.id).unwrap());
+    for (start, session) in good.iter().zip(&sessions) {
+        window.watch(session);
+        window.ended(session, 1).await;
+        let first = window.chats[session].first();
+        assert!(matches!(first, Some(Block::You { text, .. }) if *text == start.text));
+    }
+    let not = |w: &Window| {
+        w.log.iter().find_map(|e| match e {
+            Event::NotStarted { start, maybe, .. } => Some((start.clone(), *maybe)),
+            _ => None,
+        })
+    };
+    assert_eq!(not(&window), Some((bad, false)), "with all it was given");
 }
 
 /// What a list shows of a session nobody opened, and that a new window reads the same at once.

@@ -1,6 +1,8 @@
 //! A real engine in a folder of its own, with fake agents, and a window that keeps only what it is told.
 use futures_util::{SinkExt, StreamExt};
-use nova_link::model::{Act, Ask, Block, Event, How, Id, Link, Model, Pick, Project, Session};
+use nova_link::model::{
+    Act, Ask, Block, Event, Id, Link, Model, Pick, Project, Reply, Session, Start,
+};
 use nova_link::Options;
 use sequence_core::process::hide_console;
 use serde_json::{json, Value};
@@ -238,6 +240,7 @@ pub struct Window {
     pub picks: HashMap<Id, Pick>,
     pub terms: HashMap<Id, String>,
     pub ended: Vec<Id>,
+    starts: u32,
     /// Every event in order, for what the lists above do not keep.
     pub log: Vec<Event>,
 }
@@ -257,6 +260,7 @@ impl Window {
             picks: HashMap::new(),
             terms: HashMap::new(),
             ended: Vec::new(),
+            starts: 0,
             log: Vec::new(),
         }
     }
@@ -336,25 +340,39 @@ impl Window {
         }
     }
 
-    /// Starts a session, watches it and returns its id.
-    pub async fn start(&mut self, text: &str) -> Id {
-        self.act(Act::Start {
+    /// Work in the first project, under a name of its own.
+    pub fn new_start(&mut self, text: &str) -> Start {
+        self.starts += 1;
+        Start {
+            id: format!("start{}", self.starts),
             project: self.projects[0].id.clone(),
             text: text.into(),
-            pick: None,
-            computer: None,
-            how: How::Chat,
+            ..Start::default()
+        }
+    }
+
+    /// What came of a start, when it worked.
+    pub fn started(&self, id: &str) -> Option<Id> {
+        self.log.iter().find_map(|e| match e {
+            Event::Started { start, session } if start.id == id => Some(session.clone()),
+            _ => None,
+        })
+    }
+
+    pub fn answer(&self, ask: &Ask, reply: Reply) {
+        self.act(Act::Answer {
+            ask: ask.id.clone(),
+            reply,
         });
-        let started = |w: &Window| {
-            w.log.iter().rev().find_map(|e| match e {
-                Event::Started { session, .. } => Some(session.clone()),
-                _ => None,
-            })
-        };
-        let before = started(self);
-        self.until("the session to start", |w| started(w) != before)
+    }
+
+    /// Starts a session, watches it and returns its id.
+    pub async fn start(&mut self, text: &str) -> Id {
+        let start = self.new_start(text);
+        self.act(Act::Start(start.clone()));
+        self.until("the session to start", |w| w.started(&start.id).is_some())
             .await;
-        let session = started(self).unwrap();
+        let session = self.started(&start.id).unwrap();
         self.watch(&session);
         session
     }
@@ -387,7 +405,12 @@ impl Window {
     }
 
     pub fn failures(&self) -> Vec<&Event> {
-        let failed = |e: &&Event| matches!(e, Event::Failed { .. });
+        let failed = |e: &&Event| {
+            matches!(
+                e,
+                Event::Failed { .. } | Event::NotStarted { .. } | Event::Unanswered { .. }
+            )
+        };
         self.log.iter().filter(failed).collect()
     }
 }

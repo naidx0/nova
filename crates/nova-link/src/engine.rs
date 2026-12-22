@@ -44,7 +44,8 @@ impl<E: std::error::Error> From<E> for Miss {
     }
 }
 
-pub async fn reach(options: &Options) -> Result<Socket, String> {
+/// A connection to the engine, and which start of it that is.
+pub async fn reach(options: &Options) -> Result<(Socket, String), String> {
     match attach(options).await {
         Ok(socket) => return Ok(socket),
         Err(Miss::Refused(why)) => return Err(why),
@@ -99,11 +100,11 @@ fn start(options: &Options) -> io::Result<Child> {
     command.spawn()
 }
 
-async fn attach(options: &Options) -> Result<Socket, Miss> {
+async fn attach(options: &Options) -> Result<(Socket, String), Miss> {
     timeout(ANSWER, attached(options)).await?
 }
 
-async fn attached(options: &Options) -> Result<Socket, Miss> {
+async fn attached(options: &Options) -> Result<(Socket, String), Miss> {
     let data = std::path::absolute(&options.data)?;
     let profile = options
         .profile
@@ -173,15 +174,16 @@ async fn attached(options: &Options) -> Result<Socket, Miss> {
     if hello["host_generation"] != host["host_generation"] || hello["pid"] != host["pid"] {
         return Err(Miss::Absent);
     }
-    Ok(socket)
+    Ok((socket, generation.to_owned()))
 }
 
 /// An engine that runs already.
 pub async fn join(options: &Options) -> Result<Socket, String> {
-    attach(options).await.map_err(|miss| match miss {
-        Miss::Absent => "Nova's engine is not running.".into(),
-        Miss::Refused(why) => why,
-    })
+    match attach(options).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(Miss::Absent) => Err("Nova's engine is not running.".into()),
+        Err(Miss::Refused(why)) => Err(why),
+    }
 }
 
 /// One call on a connection of its own.

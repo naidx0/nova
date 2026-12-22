@@ -85,16 +85,93 @@ pub struct Agent {
     pub started_at_ms: Option<i64>,
 }
 
+/// Which question it is. No two are equal, not even across a restart of the engine, so an answer can only reach the
+/// question it was given to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct AskId {
+    /// The start of the engine it was asked in.
+    pub engine: Id,
+    /// The session whose agent asks.
+    pub session: Id,
+    pub request: Id,
+    /// Which question of the request it is, from 0.
+    pub part: u32,
+}
+
 /// A question only the person can answer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ask {
-    pub id: Id,
+    pub id: AskId,
+    /// Where it belongs in the list: the session that asks, or the one that sent the asking agent out.
     pub session: Id,
+    /// Who asks, when that is not `session` itself or `session` is not in the list.
+    pub from: Option<String>,
+    /// The question in one line.
     pub text: String,
-    pub options: Vec<String>,
-    /// More than one option may be picked: the answer names each on a line of its own.
-    pub many: bool,
-    pub free_text: bool,
+    /// All of what a yes would run, or more about the question. Empty when `text` says it all.
+    pub full: String,
+    pub want: Want,
+    /// How many questions the request has. They are asked one after another.
+    pub parts: u32,
+    /// `Reply::Refuse` answers it too.
+    pub refuse: bool,
+    /// A refusal may say why.
+    pub reason: bool,
+    /// Its answer is on its way. It takes no other until the engine has said what became of it.
+    pub sending: bool,
+}
+
+/// What answers a question.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Want {
+    /// Leave to do one thing. Only `Reply::Allow` gives it, or `Reply::AllowAlways` where `always` is set. `once`: why a
+    /// yes covers this one time.
+    Permission { always: bool, once: Option<String> },
+    /// One of `options`, or several when `many`. `own`: or words of the person's own. Without options, only words.
+    Choice {
+        options: Vec<String>,
+        many: bool,
+        own: bool,
+    },
+    /// Nova cannot show it. It can only be refused.
+    Hidden,
+}
+
+impl Default for Want {
+    fn default() -> Want {
+        Want::Choice {
+            options: Vec::new(),
+            many: false,
+            own: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// This one time.
+    Allow,
+    AllowAlways,
+    /// The reason goes to the agent. It may be empty.
+    Refuse(String),
+    /// Options of the question, as they were given.
+    Picks(Vec<String>),
+    /// The person's own words. Never permission.
+    Words(String),
+}
+
+/// Work to begin.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Start {
+    /// The window's own name for this start, and a new one each time. What comes of it carries it.
+    pub id: Id,
+    pub project: Id,
+    pub text: String,
+    /// `None`: what new work runs on.
+    pub pick: Option<Pick>,
+    /// `None`: this computer.
+    pub computer: Option<Id>,
+    pub how: How,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,8 +329,20 @@ pub enum Event {
     },
     /// `Act::Start` worked: this is the new session. Its row may come a moment later.
     Started {
+        start: Start,
         session: Id,
-        how: How,
+    },
+    /// `Act::Start` did not work, with all it was given. `maybe`: the engine may have begun it all the same.
+    NotStarted {
+        start: Start,
+        why: String,
+        maybe: bool,
+    },
+    /// An answer that did not reach its question, given back. It went to no other question.
+    Unanswered {
+        ask: AskId,
+        reply: Reply,
+        why: String,
     },
     /// The chat from its start or from `at`, replacing what was there from that index on.
     Chat {
@@ -335,13 +424,7 @@ pub enum Act {
         session: Id,
         on: bool,
     },
-    Start {
-        project: Id,
-        text: String,
-        pick: Option<Pick>,
-        computer: Option<Id>,
-        how: How,
-    },
+    Start(Start),
     Send {
         session: Id,
         text: String,
@@ -349,11 +432,11 @@ pub enum Act {
     Stop {
         session: Id,
     },
-    /// One of the options, or the person's own words. An empty `text` declines the question.
+    /// The answer to one question of the last `Event::Asks`. One that does not fit it, or whose question is gone, comes
+    /// back as `Event::Unanswered`.
     Answer {
-        ask: Id,
-        session: Id,
-        text: String,
+        ask: AskId,
+        reply: Reply,
     },
     Settle {
         session: Id,

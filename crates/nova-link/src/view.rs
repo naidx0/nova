@@ -2,7 +2,8 @@
 use crate::call::{count, title, Call};
 use crate::turn::pick;
 use nova_model::{
-    Ask, Changes, Computer, Id, Kind as Work, Model, Pick, Project, Session, Space, Status,
+    Ask, AskId, Changes, Computer, Id, Kind as Work, Model, Pick, Project, Reply, Session, Space,
+    Status, Want,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -67,7 +68,9 @@ impl Home {
                     branch: None,
                 })
                 .collect(),
-            questions: list(&home["pending"]).map(Question::read).collect(),
+            questions: (list(&home["pending"]).chain(list(&home["cards"])))
+                .map(Question::read)
+                .collect(),
             ..Home::default()
         };
         let threads = || list(&home["workbench"]["threads"]);
@@ -122,6 +125,12 @@ impl Home {
                 last_at_ms: t["last_at_ms"].as_i64().unwrap_or(0),
             });
             out.folders.insert(id, folder);
+        }
+        let listed = |id: &Id| out.sessions.iter().any(|s| s.id == *id);
+        for q in &mut out.questions {
+            if !listed(&q.session) {
+                q.from.clone_from(&q.title);
+            }
         }
         out
     }
@@ -191,28 +200,53 @@ impl Doing {
     }
 }
 
-const ALLOW: &str = "Allow";
-const ALWAYS: &str = "Always allow";
-const DECLINE: &str = "Decline";
+pub const GONE: &str = "That question is no longer waiting.";
+const PERMISSION: &str = "This asks for permission. Allow it or refuse it.";
+const PICK: &str = "Pick one of its answers.";
 
 /// One waiting question of the engine's. It may have several parts, asked one after another and sent together.
 #[derive(Debug, PartialEq)]
 pub struct Question {
+    /// The engine's own name for it, new for each question of one start of the engine.
     pub id: Id,
+    /// The session whose agent asks, and where that is in the list.
+    pub asker: Id,
     pub session: Id,
+    from: Option<String>,
+    /// What the asker is called.
+    title: Option<String>,
     kind: Kind,
-    answers: serde_json::Map<String, Value>,
-    /// Answered, and the engine has not said so yet.
-    pub sent: bool,
+    /// By part, in order.
+    answers: Vec<Value>,
+    pub state: State,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub enum State {
+    #[default]
+    Open,
+    /// Every part is answered, and the engine has not said so yet.
+    Sending,
+    /// The engine took the answer. Its next list leaves the question out.
+    Taken,
 }
 
 #[derive(Debug, PartialEq)]
 enum Kind {
     Approval {
         text: String,
+        full: String,
         always: bool,
+        once: Option<String>,
+        /// On another computer, which hears yes or no alone.
+        far: bool,
     },
-    Form(Vec<Part>),
+    Form {
+        parts: Vec<Part>,
+        /// A card in the chat: it has no no of its own.
+        card: bool,
+        body: String,
+    },
     /// The engine could not show this one safely.
     Unreadable,
 }
@@ -223,118 +257,231 @@ struct Part {
     text: String,
     options: Vec<String>,
     many: bool,
+    own: bool,
+    /// Its answer is true or false.
+    toggle: bool,
+    card: bool,
 }
+
+const YES: &str = "Yes";
+const NO: &str = "No";
 
 impl Question {
     fn read(q: &Value) -> Question {
         let item = &q["item"];
+        let card = item["tool"] == "card";
         let kind = match q["fields"].as_array().filter(|f| !f.is_empty()) {
-            Some(parts) => Kind::Form(parts.iter().map(part).collect()),
-            None if q["vendor"] == true => Kind::Unreadable,
+            Some(parts) => Kind::Form {
+                parts: parts.iter().map(|f| part(f, item, &q["card"])).collect(),
+                card,
+                body: text(&q["body"]),
+            },
+            None if q["vendor"] == true || card => Kind::Unreadable,
             None => Kind::Approval {
                 text: approval(item, &q["device"]),
+                full: whole(&item["input"]),
                 always: q["once"].is_null(),
+                once: filled(&q["once"]),
+                far: item["tool"] == "device",
             },
         };
+        let asker: Id = item["thread_id"].to_string().trim_matches('"').into();
+        let lead = filled(&q["lead"]);
         Question {
             id: text(&item["id"]),
-            session: item["thread_id"].to_string().trim_matches('"').into(),
+            from: filled(&q["title"]).filter(|_| lead.is_some()),
+            title: filled(&q["title"]),
+            session: lead.unwrap_or_else(|| asker.clone()),
+            asker,
             kind,
-            answers: serde_json::Map::new(),
-            sent: false,
+            answers: Vec::new(),
+            state: State::Open,
         }
     }
 
-    /// The part to ask now.
-    pub fn ask(&self) -> Ask {
+    /// The part to ask now. `engine`: the start of the engine that asks.
+    pub fn ask(&self, engine: &str) -> Ask {
+        let sending = self.state != State::Open;
+        let parts = match &self.kind {
+            Kind::Form { parts, .. } => parts.len(),
+            _ => 1,
+        };
+        // While all of it is on its way the last part stays shown.
+        let at = self.answers.len().min(parts - 1);
         let ask = Ask {
-            id: self.id.clone(),
+            id: AskId {
+                engine: engine.into(),
+                session: self.asker.clone(),
+                request: self.id.clone(),
+                part: at as u32,
+            },
             session: self.session.clone(),
+            from: self.from.clone(),
+            parts: parts as u32,
+            refuse: true,
+            reason: true,
+            sending,
             ..Ask::default()
         };
         match &self.kind {
-            Kind::Approval { text, always } => {
-                let options = [Some(ALLOW), always.then_some(ALWAYS), Some(DECLINE)];
-                Ask {
-                    text: text.clone(),
-                    options: options.into_iter().flatten().map(str::to_owned).collect(),
-                    free_text: !self.id.starts_with("device:"),
-                    ..ask
-                }
-            }
-            Kind::Unreadable => Ask {
-                text:
-                    "The agent asked something Nova cannot show. Decline it, or stop the session."
-                        .into(),
-                options: vec![DECLINE.into()],
+            Kind::Approval {
+                text,
+                full,
+                always,
+                once,
+                far,
+            } => Ask {
+                text: text.clone(),
+                full: full.clone(),
+                want: Want::Permission {
+                    always: *always,
+                    once: once.clone(),
+                },
+                reason: !far,
                 ..ask
             },
-            Kind::Form(parts) => {
-                let at = self.answers.len();
-                let part = &parts[at.min(parts.len() - 1)];
+            Kind::Unreadable => Ask {
+                text: "The agent asked something Nova cannot show. Refuse it, or stop the session."
+                    .into(),
+                want: Want::Hidden,
+                ..ask
+            },
+            Kind::Form { parts, card, body } => {
+                let part = &parts[at];
                 Ask {
-                    // Each part is a question of its own to the window.
-                    id: format!("{}/{at}", self.id),
                     text: part.text.clone(),
-                    options: part.options.clone(),
-                    many: part.many,
-                    free_text: true,
+                    full: body.clone(),
+                    want: Want::Choice {
+                        options: part.options.clone(),
+                        many: part.many,
+                        own: part.own,
+                    },
+                    refuse: !card,
+                    reason: !card,
                     ..ask
                 }
             }
         }
     }
 
-    /// The engine's `answer` call, once every part has its answer.
-    pub fn answer(&mut self, said: &str) -> Option<Value> {
-        let said = said.trim();
-        let call = |decision: &str| json!({"thread":self.session,"id":self.id,"decision":decision});
-        let mut answer = match &self.kind {
-            _ if said.is_empty() => call("deny"),
-            Kind::Unreadable => call("deny"),
-            Kind::Approval { always, .. } => match said {
-                ALLOW => call("allow"),
-                ALWAYS if *always => call("always"),
-                DECLINE => call("deny"),
-                _ if self.id.starts_with("device:") => call("deny"),
-                reason => {
-                    let mut call = call("decline");
-                    call["reason"] = json!(reason);
-                    call
-                }
-            },
-            Kind::Form(parts) => {
-                let part = &parts[self.answers.len()];
-                let value = match part.many {
-                    true => json!(said.lines().map(str::trim).collect::<Vec<_>>()),
-                    false => json!(said),
-                };
-                self.answers.insert(part.id.clone(), value);
-                if self.answers.len() < parts.len() {
-                    return None;
-                }
-                call("reply")
+    /// The engine's `answer` call, once every part has its answer. An answer that does not fit changes nothing.
+    pub fn answer(&mut self, part: u32, reply: &Reply) -> Result<Option<Value>, &'static str> {
+        if self.state != State::Open || part as usize != self.answers.len() {
+            return Err(GONE);
+        }
+        let call = |decision: &str| json!({"thread":self.asker,"id":self.id,"decision":decision});
+        let refuse = |why: &str| match why.trim() {
+            "" => call("deny"),
+            why => {
+                let mut call = call("decline");
+                call["reason"] = json!(why);
+                call
             }
         };
-        if answer["decision"] == "reply" {
-            answer["answers"] = Value::Object(self.answers.clone());
-        }
-        Some(answer)
+        let answer = match (&self.kind, reply) {
+            (Kind::Form { card: true, .. }, Reply::Refuse(_)) => return Err(PICK),
+            (Kind::Approval { far: true, .. }, Reply::Refuse(why)) if !why.trim().is_empty() => {
+                return Err("That computer takes a yes or a no, and no reason with it.")
+            }
+            (_, Reply::Refuse(why)) => refuse(why),
+            (Kind::Approval { .. }, Reply::Allow) => call("allow"),
+            (Kind::Approval { always: true, .. }, Reply::AllowAlways) => call("always"),
+            (Kind::Approval { .. }, Reply::AllowAlways) => {
+                return Err("This can only be allowed one time.")
+            }
+            (Kind::Approval { .. }, _) => return Err(PERMISSION),
+            (Kind::Unreadable, _) => return Err("Nova cannot show this question. Refuse it."),
+            (Kind::Form { parts, .. }, reply) => {
+                let value = parts[part as usize].value(reply)?;
+                self.answers.push(value);
+                if self.answers.len() < parts.len() {
+                    return Ok(None);
+                }
+                let ids = parts.iter().map(|p| p.id.clone());
+                let answers: serde_json::Map<_, _> = ids.zip(self.answers.clone()).collect();
+                let mut call = json!({"thread":self.asker,"id":self.id,"decision":"reply"});
+                call["answers"] = Value::Object(answers);
+                call
+            }
+        };
+        self.state = State::Sending;
+        Ok(Some(answer))
     }
 
     /// It was not taken: ask it again from the start.
     pub fn again(&mut self) {
-        self.sent = false;
+        self.state = State::Open;
         self.answers.clear();
+    }
+
+    /// Nobody knows whether it was taken: ask its last part again.
+    pub fn unsure(&mut self) {
+        if std::mem::take(&mut self.state) == State::Sending {
+            self.answers.pop();
+        }
     }
 }
 
-fn part(field: &Value) -> Part {
+impl Part {
+    /// What the engine is told of `reply`, checked against the choices.
+    fn value(&self, reply: &Reply) -> Result<Value, &'static str> {
+        match reply {
+            Reply::Picks(picks) => {
+                let known = |p: &String| self.options.contains(p);
+                let fits = !picks.is_empty() && picks.iter().all(known);
+                if !fits || (picks.len() > 1 && !self.many) {
+                    return Err(PICK);
+                }
+                Ok(match (self.toggle, self.card && !self.many) {
+                    (true, _) => json!(picks[0] == YES),
+                    (_, true) => json!(picks[0]),
+                    // As a list, the engine knows it for a choice and checks it too.
+                    _ => json!(picks),
+                })
+            }
+            Reply::Words(words) if self.own => match words.trim() {
+                "" => Err("Say something first."),
+                words => Ok(json!(words)),
+            },
+            Reply::Words(_) => Err(PICK),
+            _ => Err("This is a question, not a request for permission. Answer it."),
+        }
+    }
+}
+
+/// `card`: what kind of card it is on, when it is on one.
+fn part(field: &Value, item: &Value, card: &Value) -> Part {
+    let toggle = field["type"] == "toggle";
+    let many = field["type"] == "picks";
+    let mut options: Vec<String> = list(&field["options"]).map(text).collect();
+    if toggle {
+        options = vec![YES.into(), NO.into()];
+    }
+    // A form an agent's tool sent takes only its own choices, and so does a card with one question.
+    let own = match (card.as_str(), item["tool"].as_str()) {
+        (Some("form"), _) => !many && !toggle,
+        (Some(_), _) | (_, Some("elicitation")) => options.is_empty(),
+        _ => true,
+    };
     Part {
         id: text(&field["id"]),
         text: text(&field["label"]),
-        options: list(&field["options"]).map(text).collect(),
-        many: field["type"] == "picks",
+        options,
+        many,
+        own,
+        toggle,
+        card: card.is_string(),
+    }
+}
+
+/// All a permission is about, past what its line shows.
+fn whole(input: &Value) -> String {
+    match filled(&input["command"]) {
+        Some(command) => command,
+        None if input.as_object().is_some_and(|o| !o.is_empty()) => {
+            serde_json::to_string_pretty(input).unwrap_or_default()
+        }
+        None => String::new(),
     }
 }
 
@@ -538,48 +685,109 @@ mod tests {
             "fields":fields,"vendor":vendor,"once":once}))
     }
 
-    #[test]
-    fn an_approval_offers_only_what_the_engine_takes() {
-        let mut once = question(Value::Null, false, json!("This call only."));
-        assert_eq!(once.ask().text, "Bash: git push");
-        assert_eq!(once.ask().session, "4");
-        assert_eq!(once.ask().options, ["Allow", "Decline"]);
-        let decision = |q: &mut Question, said: &str| q.answer(said).unwrap()["decision"].clone();
-        assert_eq!(decision(&mut once, "Allow"), "allow");
-        // Not offered, so it is a reason to decline: never a yes.
-        assert_eq!(decision(&mut once, "Always allow"), "decline");
-        assert_eq!(decision(&mut once, "  "), "deny");
-        let mut any = question(Value::Null, false, Value::Null);
-        assert_eq!(any.ask().options, ["Allow", "Always allow", "Decline"]);
-        assert_eq!(decision(&mut any, "Always allow"), "always");
-        assert_eq!(
-            any.answer("Use a branch").unwrap()["reason"],
-            "Use a branch"
-        );
-        let mut hidden = question(Value::Null, true, Value::Null);
-        assert_eq!(hidden.ask().options, ["Decline"]);
-        assert_eq!(decision(&mut hidden, "Allow"), "deny");
+    fn picks(list: &[&str]) -> Reply {
+        Reply::Picks(list.iter().map(|p| p.to_string()).collect())
     }
 
     #[test]
-    fn a_question_in_parts_is_asked_part_by_part_and_answered_once() {
-        let mut q = question(
-            json!([
-                {"id":"q0","label":"Which?","type":"pick","options":["A","B"]},
-                {"id":"q1","label":"What else?","type":"picks","options":["X","Y"]}]),
-            true,
-            Value::Null,
-        );
-        let first = q.ask();
-        assert_eq!((first.text.as_str(), first.many), ("Which?", false));
-        assert_eq!(q.answer("B"), None);
-        let second = q.ask();
-        assert_ne!(first.id, second.id);
-        assert_eq!((second.text.as_str(), second.many), ("What else?", true));
+    fn only_a_yes_is_permission() {
+        let ask = |once| question(Value::Null, false, once);
+        let once = || ask(json!("This call only."));
+        let any = || ask(Value::Null);
+        let shown = once().ask("e1");
         assert_eq!(
-            q.answer("X\nY").unwrap(),
-            json!({"thread":"4","id":"ap1","decision":"reply","answers":{"q0":"B","q1":["X","Y"]}})
+            (shown.text.as_str(), shown.full.as_str()),
+            ("Bash: git push", "git push")
         );
+        assert_eq!(
+            (shown.id.engine.as_str(), shown.id.request.as_str()),
+            ("e1", "ap1")
+        );
+        let want = Want::Permission {
+            always: false,
+            once: Some("This call only.".into()),
+        };
+        assert_eq!((shown.session.as_str(), shown.want), ("4", want));
+        let says = |mut q: Question, reply: Reply| {
+            let call = q.answer(0, &reply);
+            call.map(|c| c.unwrap()["decision"].as_str().unwrap().to_owned())
+        };
+        let ok = |s: &str| Ok(s.to_owned());
+        assert_eq!(says(once(), Reply::Allow), ok("allow"));
+        assert_eq!(says(any(), Reply::AllowAlways), ok("always"));
+        assert!(says(once(), Reply::AllowAlways).is_err());
+        assert_eq!(says(any(), Reply::Refuse(" ".into())), ok("deny"));
+        assert_eq!(
+            says(any(), Reply::Refuse("Use a branch".into())),
+            ok("decline")
+        );
+        // Words are never permission, whatever they say.
+        for reply in [Reply::Words("Allow".into()), picks(&["Always allow"])] {
+            let mut q = any();
+            assert_eq!(q.answer(0, &reply), Err(PERMISSION));
+            assert_eq!(q.state, State::Open, "it still waits");
+        }
+        let hidden = || question(Value::Null, true, Value::Null);
+        assert_eq!(hidden().ask("e1").want, Want::Hidden);
+        assert!(says(hidden(), Reply::Allow).is_err());
+        assert_eq!(says(hidden(), Reply::Refuse(String::new())), ok("deny"));
+    }
+
+    #[test]
+    fn a_question_in_parts_takes_an_answer_to_the_part_it_shows() {
+        let fields = json!([
+            {"id":"q0","label":"Which?","type":"pick","options":["A","B"]},
+            {"id":"q1","label":"What else?","type":"picks","options":["X","Y"]}]);
+        let mut q = question(fields, true, Value::Null);
+        let first = q.ask("e1");
+        assert_eq!(
+            (first.text.as_str(), first.parts, first.id.part),
+            ("Which?", 2, 0)
+        );
+        for wrong in [picks(&["X"]), picks(&["A", "B"]), picks(&[]), Reply::Allow] {
+            assert!(q.answer(0, &wrong).is_err(), "{wrong:?}");
+        }
+        assert_eq!(q.answer(0, &picks(&["B"])), Ok(None));
+        assert_eq!(q.answer(0, &picks(&["A"])), Err(GONE), "answered already");
+        let second = q.ask("e1");
+        assert_eq!((second.text.as_str(), second.id.part), ("What else?", 1));
+        let answers = json!({"q0":["B"],"q1":["X","Y"]});
+        let call = json!({"thread":"4","id":"ap1","decision":"reply","answers":answers});
+        assert_eq!(q.answer(1, &picks(&["X", "Y"])), Ok(Some(call)));
+        assert!(q.ask("e1").sending);
+        assert_eq!(q.answer(1, &picks(&["X"])), Err(GONE), "it is on its way");
+        // The connection dropped: what was said before the last part is kept.
+        q.unsure();
+        assert_eq!((q.ask("e1").id.part, q.ask("e1").sending), (1, false));
+        let own = q.answer(1, &Reply::Words("Neither".into())).unwrap();
+        assert_eq!(own.unwrap()["answers"]["q1"], "Neither");
+    }
+
+    #[test]
+    fn a_card_takes_its_own_choices_and_a_side_agents_question_names_it() {
+        let card = |kind: &str, fields: Value| {
+            Question::read(&json!({
+                "item":{"id":"card:9:7","thread_id":9,"label":"Ship?","tool":"card","input":null},
+                "fields":fields,"vendor":false,"once":null,"card":kind,"body":"All green.",
+                "title":"Release notes","lead":"4"}))
+        };
+        let pick = json!([{"id":"pick","label":"Ship?","type":"pick","options":["Ship","Hold"]}]);
+        let mut q = card("question", pick);
+        let ask = q.ask("e1");
+        assert_eq!((ask.session.as_str(), ask.id.session.as_str()), ("4", "9"));
+        assert_eq!(ask.from.as_deref(), Some("Release notes"));
+        assert_eq!((ask.full.as_str(), ask.refuse), ("All green.", false));
+        for wrong in [Reply::Words("Ship".into()), Reply::Refuse(String::new())] {
+            assert_eq!(q.answer(0, &wrong), Err(PICK));
+        }
+        let call = q.answer(0, &picks(&["Ship"])).unwrap().unwrap();
+        assert_eq!(
+            (&call["thread"], &call["answers"]),
+            (&json!("9"), &json!({"pick":"Ship"}))
+        );
+        let toggle = json!([{"id":"now","label":"Today?","type":"toggle"}]);
+        let call = card("form", toggle).answer(0, &picks(&["No"])).unwrap();
+        assert_eq!(call.unwrap()["answers"], json!({"now":false}));
     }
 
     #[test]

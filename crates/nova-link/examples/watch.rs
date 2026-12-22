@@ -5,11 +5,13 @@
 //! start <number> <words>          start a session in that project, counted from 1, and watch it
 //! watch <session id>              hear one session
 //! send <session id> <words>       say something to it
-//! answer <question id> <words>    answer a question
+//! answer <number> <words>         answer that open question, counted from 1: one of its options, or your own words
+//! allow <number> now              give the permission it asks for, this one time
+//! refuse <number> <why>
 //! stop <session id>
 //! ```
 //! `SEQUENCE_DATA` and `SEQUENCE_DEBUG_PROFILE` choose whose engine, as they do for the app.
-use nova_link::model::{Act, Ask, Event, How, Project};
+use nova_link::model::{Act, Ask, Event, Project, Reply, Start, Want};
 use nova_link::{open, Options};
 use std::sync::{Arc, Mutex};
 
@@ -36,7 +38,7 @@ fn main() {
                 Some(act) => {
                     let _ = typed.send(act);
                 }
-                None => eprintln!("start, watch, send, answer or stop, then an id"),
+                None => eprintln!("start, watch, send, answer, allow, refuse or stop, then an id"),
             }
         }
     });
@@ -64,28 +66,34 @@ fn act(line: &str, seen: &Seen) -> Option<Act> {
     let (word, rest) = line.trim().split_once(' ')?;
     let (id, text) = rest.split_once(' ').unwrap_or((rest, ""));
     let (id, text) = (id.to_owned(), text.to_owned());
+    fn at<T>(list: &[T], number: &str) -> Option<usize> {
+        let at = number.parse::<usize>().ok()?.checked_sub(1)?;
+        (at < list.len()).then_some(at)
+    }
     Some(match word {
-        "start" => Act::Start {
-            project: (seen
-                .projects
-                .get(id.parse::<usize>().ok()?.checked_sub(1)?)?
-                .id)
-                .clone(),
+        "start" => Act::Start(Start {
+            id: "typed".into(),
+            project: seen.projects[at(&seen.projects, &id)?].id.clone(),
             text,
-            pick: None,
-            computer: None,
-            how: How::Chat,
-        },
+            ..Start::default()
+        }),
         "watch" => Act::Watch {
             session: id,
             on: true,
         },
         "send" => Act::Send { session: id, text },
-        "answer" => Act::Answer {
-            session: seen.asks.iter().find(|a| a.id == id)?.session.clone(),
-            ask: id,
-            text,
-        },
+        "answer" | "allow" | "refuse" => {
+            let ask = &seen.asks[at(&seen.asks, &id)?];
+            let offers = |o: &[String]| o.contains(&text);
+            let reply = match &ask.want {
+                _ if word == "allow" => Reply::Allow,
+                _ if word == "refuse" => Reply::Refuse(text),
+                Want::Choice { options, .. } if offers(options) => Reply::Picks(vec![text]),
+                _ => Reply::Words(text),
+            };
+            let ask = ask.id.clone();
+            Act::Answer { ask, reply }
+        }
         "stop" => Act::Stop { session: id },
         _ => return None,
     })
