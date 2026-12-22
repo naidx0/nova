@@ -58,7 +58,7 @@ async function computer(name) {
   const start = (text) => desk("send", { project, machine: "local", worktree: false, provider: "claude", model: claude.models[0].id, effort: "medium", text });
   return { name, world, env, socket, desk, project, start };
 }
-const [here, there] = [await computer("Aster"), await computer("Birch")];
+const [here, there, third] = [await computer("Aster"), await computer("Birch"), await computer("Cedar")];
 const times = {};
 const errors = [];
 let app;
@@ -123,6 +123,18 @@ try {
   await shoot(win, "4-known");
   const row = (await there.desk("phone.status")).devices[0];
   assert.deepEqual([row.name, row.role], ["Aster", "computer"]);
+
+  // A third computer uses the link still on screen: the card names what else Allow opens. Not mine leaves both lists as they were.
+  await third.desk("computers.add", { link: (await here.desk("phone.status")).code.link });
+  await win.getByRole("button", { name: "Allow" }).waitFor({ timeout: 15_000 });
+  await win.getByText("Allow also links it with your other computers").waitFor();
+  await shoot(win, "4-allow");
+  await win.getByRole("button", { name: "Not mine" }).click();
+  await win.getByRole("button", { name: "Allow" }).waitFor({ state: "detached" });
+  assert.equal((await here.desk("phone.status")).devices.length, 1);
+  for (let i = 0; i < 50 && (await third.desk("phone.status")).listening; i++) await wait(100);
+  const kept = await third.desk("phone.status");
+  assert.deepEqual([kept.on, kept.listening, kept.devices.length], [false, false, 0]);
 
   const opened = context.waitForEvent("page");
   from = Date.now();
@@ -244,13 +256,13 @@ try {
   throw e;
 } finally {
   app?.kill();
-  for (const c of [here, there]) {
+  for (const c of [here, there, third]) {
     c.socket.terminate();
     await stop(c.env).catch(() => {});
   }
   await wait(500);
   rmSync(book, { recursive: true, force: true });
-  for (const c of [here, there])
+  for (const c of [here, there, third])
     try {
       rmSync(c.world, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     } catch (e) {

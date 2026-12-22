@@ -135,11 +135,36 @@ try {
   await page.getByRole("heading", { name: "Your threads, in your hand" }).waitFor();
   await shoot("1-welcome");
 
+  const scan = async (link) => {
+    await page.goto("about:blank");
+    await page.goto(at + "#" + link.split("#")[1]);
+    await page.getByRole("button", { name: "Digits match" }).waitFor({ timeout: 25_000 });
+    let asked;
+    for (let i = 0; i < 100 && !asked; i++) (([asked] = (await desk("phone.status")).pending), await wait(50));
+    assert.equal((await page.locator(".hello b").innerText()).replace(" ", ""), asked.digits);
+  };
+  const paired = async (many) => {
+    for (let i = 0; i < 100 && (await desk("phone.status")).devices.length !== many; i++) await wait(100);
+    assert.equal((await desk("phone.status")).devices.length, many);
+  };
+  // Allowed there, then cancelled here: the computer keeps nothing.
+  await scan(url);
+  await shoot("1-digits");
+  await shootWin("0-settings-allow");
+  await win.getByRole("button", { name: "Allow" }).click();
+  await paired(1);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await paired(0);
+  await page.getByRole("heading", { name: "Your threads, in your hand" }).waitFor();
+
+  await win.getByRole("button", { name: "Add a device" }).click();
+  await win.locator(".qrTile").waitFor({ timeout: 15_000 });
+  await scan((await desk("phone.status")).code.link);
+  await win.getByRole("button", { name: "Allow" }).click();
   let from = Date.now();
-  await page.goto("about:blank");
-  await page.goto(at + "#" + url.split("#")[1]);
+  await page.getByRole("button", { name: "Digits match" }).click();
   await page.getByText("Keep header place").first().waitFor({ timeout: 25_000 });
-  times.scanToThreads = Date.now() - from;
+  times.matchToThreads = Date.now() - from;
   assert.equal(new URL(page.url()).hash, "", "the code leaves the address");
   assert.equal((await desk("phone.status")).devices[0].name, "iPhone");
   await win.getByText("Connected now").waitFor();
