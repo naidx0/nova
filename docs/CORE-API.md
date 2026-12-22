@@ -3451,7 +3451,12 @@ Event: `phone://changed` (null payload; read `phone.status` again). Only the bac
 and only to a desktop window. An engine that ends with its window refuses them.
 
 The link (`nova-remote/1`): QUIC with TLS 1.3 between the two keys, over n0's public relays, which pass ciphertext. The
-first frame is `Hello { v, name, role, pair? }`, the answer `Welcome { v, host, version, role, refused? }`. Each side checks
+first frame is `Hello { v: 2, name, role, pair?, commitment?, back? }`. The answer is
+`Welcome { v, host, version, role, waiting, b?, client?, refused? }`. For a new pairing the client commits to
+32 random bytes with SHA-256. The host replies with waiting and its fresh 32 bytes. Only then does the client
+reveal its bytes. After checking the commitment, both display six zero-padded digits from the first big-endian
+u32 of SHA-256 over `nova-digits-2`, both TLS keys (host first), the reveal and the host bytes, modulo 1000000.
+No digits travel over the link. A final Welcome ends the wait. Each side checks
 the other's `v` and says which one to update. A frame is a big-endian u32 length, its top bit set when the body is
 deflated, then the body: at most 1 MiB from a phone, and 16 MiB from a computer or from the host.
 A code works once and for ten minutes, and a wrong secret never spends it. A known device that presents a code must also

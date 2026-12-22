@@ -5164,6 +5164,7 @@ dependencies = [
  "n0-future",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",

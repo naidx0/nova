@@ -309,6 +309,7 @@ impl Computers {
             role: Role::Computer,
             name: (self.name)(),
             pair,
+            ..Default::default()
         };
         dial(ep, to, &hello).await.map_err(|why| {
             if why == UNREACHABLE {

@@ -1058,6 +1058,7 @@ async fn greet(phones: Arc<Phones>, conn: Connection) {
             version: env!("CARGO_PKG_VERSION").into(),
             role: hello.role,
             refused: None,
+            ..Default::default()
         },
         Err(why) => Welcome::refuse(why),
     };
@@ -1337,6 +1338,7 @@ pub mod tests {
             role,
             name: "Pocket".into(),
             pair,
+            ..Default::default()
         };
         let phone = local(2, false).await;
         let code = |status: Value| {

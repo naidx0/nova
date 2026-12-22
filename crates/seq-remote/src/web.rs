@@ -40,6 +40,7 @@ pub struct Remote {
     conn: Connection,
     ep: Endpoint,
     welcome: String,
+    digits: Option<String>,
 }
 
 #[wasm_bindgen]
@@ -68,6 +69,7 @@ impl Remote {
         };
         match dial(&ep, address(host, relay), &hello).await {
             Ok(link) => Ok(Remote {
+                digits: link.digits,
                 welcome: serde_json::to_string(&link.welcome).map_err(err)?,
                 send: Rc::new(RefCell::new(Some(link.send))),
                 recv: Rc::new(RefCell::new(Some(link.recv))),
@@ -89,6 +91,30 @@ impl Remote {
     #[wasm_bindgen(getter)]
     pub fn welcome(&self) -> String {
         self.welcome.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn digits(&self) -> Option<String> {
+        self.digits.clone()
+    }
+
+    pub async fn finish(&self) -> Result<String, JsError> {
+        let mut r = self
+            .recv
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| err("A read is under way."))?;
+        let welcome = crate::finish(&mut r, crate::wire::Role::Phone)
+            .await
+            .map_err(|why| {
+                if why == UNREACHABLE {
+                    err(why)
+                } else {
+                    err(format!("refused: {why}"))
+                }
+            })?;
+        *self.recv.borrow_mut() = Some(r);
+        serde_json::to_string(&welcome).map_err(err)
     }
 
     /// Send one frame. The page sends one at a time.

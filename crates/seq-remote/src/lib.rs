@@ -66,22 +66,31 @@ pub struct Link {
     pub send: SendStream,
     pub recv: RecvStream,
     pub welcome: Welcome,
+    pub digits: Option<String>,
 }
 
 /// Dial the host and say hello. The host's refusal is the error, as a sentence a person can act on.
 pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Link, String> {
+    let host_key = host.id;
+    let a = hello
+        .pair
+        .as_ref()
+        .map(|_| wire::random_half())
+        .transpose()?;
+    let mut request = hello.clone();
+    request.commitment = a.as_ref().map(wire::commit);
     let conn = timeout(DIAL, ep.connect(host, ALPN))
         .await
         .map_err(|_| UNREACHABLE.to_owned())?
         .map_err(|_| UNREACHABLE.to_owned())?;
     let greet = async {
         let (mut send, mut recv) = conn.open_bi().await.ok()?;
-        let hello = serde_json::to_vec(hello).ok()?;
+        let hello = serde_json::to_vec(&request).ok()?;
         write(&mut send, &hello).await.ok()?;
         let reply = read(&mut recv, HELLO).await.ok()??;
         Some((send, recv, serde_json::from_slice::<Welcome>(&reply).ok()?))
     };
-    let (send, recv, welcome) = timeout(DIAL, greet)
+    let (mut send, recv, welcome) = timeout(DIAL, greet)
         .await
         .ok()
         .flatten()
@@ -93,12 +102,50 @@ pub async fn dial(ep: &Endpoint, host: EndpointAddr, hello: &Hello) -> Result<Li
         conn.close(400u32.into(), b"version");
         return Err(why.to_owned());
     }
+    if welcome.waiting != a.is_some() {
+        return Err("This computer did not confirm the link.".into());
+    }
+    let digits = if let Some(a) = a {
+        let b = welcome
+            .b
+            .ok_or("The computer did not send its digits challenge.")?;
+        let proof = serde_json::to_vec(&wire::Reveal { a }).map_err(|e| e.to_string())?;
+        timeout(DIAL, write(&mut send, &proof))
+            .await
+            .map_err(|_| UNREACHABLE)??;
+        Some(wire::digits(
+            host_key.as_bytes(),
+            ep.id().as_bytes(),
+            &a,
+            &b,
+        ))
+    } else {
+        None
+    };
     Ok(Link {
+        digits,
         conn,
         send,
         recv,
         welcome,
     })
+}
+
+pub async fn finish(recv: &mut RecvStream, role: Role) -> Result<Welcome, String> {
+    let bytes = timeout(Duration::from_secs(610), read(recv, HELLO))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .ok_or(UNREACHABLE)?;
+    let reply: Welcome = serde_json::from_slice(&bytes).map_err(|_| UNREACHABLE)?;
+    if let Some(why) = reply.refused {
+        return Err(why);
+    }
+    if reply.waiting || reply.role != role || reply.v != VERSION {
+        return Err("The computer did not confirm the link.".into());
+    }
+    Ok(reply)
 }
 
 /// Why this end will not go on with a host that let it in.

@@ -259,6 +259,7 @@ async fn raw(ep: &Endpoint, link: &str, role: Role) -> Result<Link, String> {
         role,
         name: "Raw".into(),
         pair: Some(seq_remote::ticket::hex(&ticket.secret)),
+        ..Default::default()
     };
     seq_remote::dial(ep, ticket.host.into(), &hello).await
 }
