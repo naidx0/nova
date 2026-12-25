@@ -20,7 +20,7 @@
 (* Bounds are in RemotePilot.cfg: 2 envelopes, queue length 2, ranks 0..2,    *)
 (* one pilot uid. Not in this model: signatures, name, instructions, model    *)
 (* id, memory, work folder, or a refinement to the Rust runner.               *)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS Envelopes, ModeRanks, MaxQueue, None, PilotIds
 
@@ -60,6 +60,11 @@ vars == <<
     pilotId, toolRan, toolBy, guestApproveDenied, guestSteerDenied,
     ownerApproved, raceSeen, strippedRefused
 >>
+
+(* The two envelopes are interchangeable: every action and invariant ranges over *)
+(* both alike, and nothing here is a temporal property, so TLC checks one of    *)
+(* each mirrored pair of states.                                               *)
+SymEnvelopes == Permutations(Envelopes)
 
 Phases == {"none", "running", "awaiting_perm", "done", "cancelled"}
 ToolSeats == {"none", "owner"}
