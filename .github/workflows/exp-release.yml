@@ -1,0 +1,35 @@
+name: exp release
+on:
+  push:
+    branches: ["exp/release"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: "1.100.1"
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+        lto: ["fat", "thin"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: { toolchain: "1.100.1" }
+      - shell: bash
+        run: |
+          flags="--remap-path-prefix=$GITHUB_WORKSPACE=nova"
+          if [ "$RUNNER_OS" = Windows ]; then flags="-Clinker-flavor=lld-link $flags"; else flags="-Cllvm-args=--homogeneous-prolog-epilog -Cllvm-args=--enable-machine-outliner=always -Cllvm-args=--machine-outliner-reruns=1 $flags"; fi
+          echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
+      - run: cargo fetch --locked
+      - name: both at once
+        shell: bash
+        run: |
+          s=$SECONDS
+          (cargo build --locked --release --target-dir target/seqd -p sequence-daemon > seqd.log 2>&1; echo "seqd exit $? after $((SECONDS-s))s") & a=$!
+          CARGO_PROFILE_RELEASE_LTO=${{ matrix.lto }} cargo build --locked --release -p seq-bridge --timings; echo "bridge exit $? after $((SECONDS-s))s"
+          wait $a; tail -2 seqd.log
+          ls -l target/seqd/release/seqd* target/release/seq-bridge*
