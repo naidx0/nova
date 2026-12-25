@@ -209,7 +209,8 @@ idempotent sequence deduplication across reconnect cycles.
 
 `docs/formal/RemotePilot.tla` (`RemotePilot.cfg`) and `docs/formal/lean/RemotePilot.lean` model an inline envelope,
 durable queues, and the owner cancel-vs-permission race. Bounds: 2 envelopes, queue length 2, mode ranks
-`{0,1,2}` (Ask, Auto, Skip), one abstract pilot uid `{p1}`. TLC 2.19 checked 23,806,520 distinct states at depth 26.
+`{0,1,2}` (Ask, Auto, Skip), one abstract pilot uid `{p1}`. The two envelopes are
+interchangeable (`SymEnvelopes`), so TLC 2.19 checks 11,904,938 distinct states in place of all 23,806,520.
 The ranks-and-queues model, before identity and guest actions, was 13,326 states.
 
 TLC checks: (1) `DurableQueuePreserved`, unacknowledged envelopes and completed results survive link flaps;

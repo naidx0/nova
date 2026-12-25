@@ -40,7 +40,7 @@ function main() {
   for (const spec of specs.sort()) {
     const name = spec.replace(/\.tla$/, "");
     const meta = fs.mkdtempSync(path.join(os.tmpdir(), "tlc-"));
-    const r = spawnSync("java", ["-cp", jar, "tlc2.TLC", "-workers", "auto", "-metadir", meta, "-config", `${name}.cfg`, spec], { cwd: FORMAL, env, encoding: "utf8", windowsHide: true, maxBuffer: 64 << 20 });
+    const r = spawnSync("java", ["-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "auto", "-metadir", meta, "-config", `${name}.cfg`, spec], { cwd: FORMAL, env, encoding: "utf8", windowsHide: true, maxBuffer: 64 << 20 });
     fs.rmSync(meta, { recursive: true, force: true });
     const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
     if (r.status === 0 && out.includes("Model checking completed. No error has been found.")) {
