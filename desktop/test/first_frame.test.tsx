@@ -297,17 +297,24 @@ before(async () => {
 });
 after(() => rmSync(world, { recursive: true, force: true }));
 
+const spent: Record<string, number> = {};
+const add = (k: string, from: number) => { spent[k] = (spent[k] || 0) + Date.now() - from; };
+after(() => console.log("SPENT " + JSON.stringify(spent)));
 async function open(t: TestContext, theme: string) {
-  const app = await _electron.launch({ executablePath, args: ["--disable-background-networking", join(world, "main.cjs"),
+  let at = Date.now();
+  const app = await _electron.launch({ executablePath, args: [...(process.env.FLAGS || "").split(" ").filter(Boolean), "--disable-background-networking", join(world, "main.cjs"),
     mkdtempSync(join(world, "profile-")), theme] });
-  t.after(() => app.close());
+  add("launch", at); at = Date.now();
+  t.after(async () => { add("body", at); const c = Date.now(); await app.close(); add("close", c); });
   const page = await app.firstWindow();
+  add("window", at); at = Date.now();
   page.on("pageerror", e => t.diagnostic(e.stack || e.message));
   page.setDefaultTimeout(10000);
   await page.waitForFunction(() => typeof (window as any).release === "function");
   const box = page.locator(".composer textarea");
   assert.ok(await box.isVisible(), "New thread is usable while React and the engine are blocked");
   await page.waitForFunction(() => !!document.documentElement.dataset.first);
+  add("shell", at); at = Date.now();
   const expected = theme === "broken" ? await page.evaluate(() =>
     matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
   assert.equal(await page.evaluate(() => document.documentElement.dataset.first), expected);

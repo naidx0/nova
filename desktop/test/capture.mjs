@@ -260,7 +260,9 @@ try {
     }
     throw Error("the layout never settled: " + last);
   };
+  const t0 = Date.now();
   const snap = async (name) => {
+    console.log("SNAP", name, Date.now() - t0);
     for (const theme of ["light", "dark"]) {
       // The modal blocks the account menu. Use its theme attribute for this scene.
       if (name === "import-projects")
@@ -309,12 +311,14 @@ try {
       }
       if (name.startsWith("overview")) await checkBars(".overview");
       if (name === "usage") await checkBars(".limitCard");
+      console.log("  ready", theme, Date.now() - t0);
       await page.screenshot({
         path: join(evidence, "shots", name + "-" + theme + ".png"),
       });
     }
   };
   const shootMenu = async (card, scene) => {
+    console.log("MENU", scene, Date.now() - t0);
     const trigger = card.getByRole("button", { name: /^File actions for / }).first();
     const menu = page.getByRole("menu", { name: /^File actions for / });
     for (const theme of ["light", "dark"]) {
