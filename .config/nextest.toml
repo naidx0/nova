@@ -23,24 +23,24 @@ filter = 'binary_id(=seq-shell::two_computers)'
 test-group = 'device-relay'
 
 # Timing-ratio tests measure wall time against a baseline, so they run alone: a parallel neighbour is noise to them,
-# not a reason to loosen the budget. `threads-required = "num-cpus"` takes the whole runner for the test.
+# not a reason to loosen the budget. `threads-required = "num-test-threads"` takes the whole runner for the test.
 [[profile.default.overrides]]
 filter = 'test(recall_at_5000_notes_holds_its_budget_and_its_time)'
-threads-required = "num-cpus"
+threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
 filter = 'test(recall_at_500_notes_holds_its_budget_and_its_time) | test(search_answers_in_under_50_ms_over_50k_messages) | test(a_token_line_is_checked_within_a_time_and_a_size)'
-threads-required = "num-cpus"
+threads-required = "num-test-threads"
 
 # Even the fastest of 20 process launches exceeded 5 ms twice with other tests running on macOS.
 [[profile.default.overrides]]
 filter = 'test(=process::a_command_that_exits_at_once_returns_in_well_under_ten_ms)'
-threads-required = "num-cpus"
+threads-required = "num-test-threads"
 
 # The store reads bench holds the sidebar rebuild to the 100 ms summary budget in wall time: alone, for the same reason.
 [[profile.default.overrides]]
 filter = 'test(=store_reads_bench::store_reads_bench)'
-threads-required = "num-cpus"
+threads-required = "num-test-threads"
 
 # CI runs this profile: the default one (filter, overrides) and a JUnit report, target/nextest/ci/junit.xml, that
 # scripts/ci-test-report.mjs turns into annotations naming each failed test and CI keeps as an artifact.

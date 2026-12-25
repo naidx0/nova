@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, suite, test as nodeTest, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { build } from "vite";
@@ -17,6 +17,10 @@ const marks = { script: "nova:script", interactive: "nova:interactive", commit: 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const world = realpathSync(mkdtempSync(join(tmpdir(), "first-frame-")));
 const executablePath = createRequire(import.meta.url)("electron") as string;
+// Every test opens a window of its own, so the windows run beside each other: one after another they were nearly all
+// of the component tests' time.
+const tests: (() => void)[] = [];
+const test = (name: string, run: (t: TestContext) => unknown) => { tests.push(() => nodeTest(name, run)); };
 test("Pilot artwork ships outside the launch module", () => {
   const assets = join(world, "assets");
   const scripts = readdirSync(assets).filter(f => f.endsWith(".js")).map(f => readFileSync(join(assets, f), "utf8"));
@@ -49,7 +53,7 @@ before(async () => {
     const { app, BrowserWindow, ipcMain } = require("electron");
     const { join } = require("node:path");
     const theme = process.argv.at(-1);
-    app.setPath("userData", join(__dirname, theme));
+    app.setPath("userData", process.argv.at(-2));
     const engine = new Promise(resolve => global.startEngine = resolve);
     const sends = global.sends = [];
     ipcMain.handle("rpc", async (_, op, args) => {
@@ -294,7 +298,8 @@ before(async () => {
 after(() => rmSync(world, { recursive: true, force: true }));
 
 async function open(t: TestContext, theme: string) {
-  const app = await _electron.launch({ executablePath, args: ["--disable-background-networking", join(world, "main.cjs"), theme] });
+  const app = await _electron.launch({ executablePath, args: ["--disable-background-networking", join(world, "main.cjs"),
+    mkdtempSync(join(world, "profile-")), theme] });
   t.after(() => app.close());
   const page = await app.firstWindow();
   page.on("pageerror", e => t.diagnostic(e.stack || e.message));
@@ -3192,3 +3197,5 @@ for (const view of ["Pilot", "remote", "drawer", "Swarm"]) test("inline guide op
     { thread: view === "Pilot" ? "9" : view === "remote" ? "1" : "2",
       project: view === "Pilot" ? "/pilot" : undefined, path: "docs/when-to-use-which.md" });
 });
+
+suite("the window", { concurrency: Number(process.env.AT_ONCE) || availableParallelism() }, () => { for (const add of tests) add(); });
