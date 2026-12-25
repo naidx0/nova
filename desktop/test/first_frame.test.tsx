@@ -20,7 +20,7 @@ const executablePath = createRequire(import.meta.url)("electron") as string;
 // Every test opens a window of its own, so the windows run beside each other: one after another they were nearly all
 // of the component tests' time.
 const tests: (() => void)[] = [];
-const test = (name: string, run: (t: TestContext) => unknown) => { tests.push(() => nodeTest(name, run)); };
+const test = (name: string, run: (t: TestContext) => unknown) => { tests.push(() => nodeTest(name, run as any)); };
 test("Pilot artwork ships outside the launch module", () => {
   const assets = join(world, "assets");
   const scripts = readdirSync(assets).filter(f => f.endsWith(".js")).map(f => readFileSync(join(assets, f), "utf8"));
@@ -289,8 +289,9 @@ before(async () => {
     app.whenReady().then(() => {
       const win = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: {
         // On Windows, a hidden window can paint at 1 Hz. Playwright waits for two frames before a click.
-        offscreen: process.platform === "win32", backgroundThrottling: false,
+        offscreen: ${process.env.OFFSCREEN === "1" || process.platform === "win32"}, backgroundThrottling: false,
         preload: join(__dirname, "preload.cjs"), additionalArguments: [theme] } });
+      if (${Number(process.env.FPS) || 0}) win.webContents.setFrameRate(${Number(process.env.FPS) || 60});
       win.loadFile(join(__dirname, "index.html"));
     });
   `);
@@ -315,6 +316,7 @@ async function open(t: TestContext, theme: string) {
   assert.ok(await box.isVisible(), "New thread is usable while React and the engine are blocked");
   await page.waitForFunction(() => !!document.documentElement.dataset.first);
   add("shell", at); at = Date.now();
+  if (!spent.frames) spent.frames = await page.evaluate(() => new Promise<number>(r => { const s = performance.now(); let n = 0; const f = () => ++n === 60 ? r(performance.now() - s) : requestAnimationFrame(f); requestAnimationFrame(f); }));
   const expected = theme === "broken" ? await page.evaluate(() =>
     matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
   assert.equal(await page.evaluate(() => document.documentElement.dataset.first), expected);

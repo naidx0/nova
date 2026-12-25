@@ -17,10 +17,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
-        flags: ["", "--disable-gpu", "--in-process-gpu --disable-features=CalculateNativeWinOcclusion,MediaRouter --no-sandbox"]
-        exclude: [{ os: windows-latest, flags: "--disable-gpu" }]
-    env: { AT_ONCE: "1", FLAGS: "${{ matrix.flags }}" }
+        include:
+          - { os: macos-15, off: "1", fps: "" }
+          - { os: macos-15, off: "1", fps: "240" }
+          - { os: macos-15, off: "0", fps: "" }
+          - { os: windows-latest, off: "1", fps: "240" }
+    env: { AT_ONCE: "1", OFFSCREEN: "${{ matrix.off }}", FPS: "${{ matrix.fps }}" }
     steps:
       - &co { uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 }
       - &node { uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020, with: { node-version: 22 } }
@@ -28,9 +30,6 @@ jobs:
       - run: node install-electron.mjs
         working-directory: desktop
       - run: npx tsx --test test/first_frame.test.tsx
-        working-directory: desktop
-      - run: npx tsx --test $(ls test/*.test.tsx | grep -v first_frame)
-        shell: bash
         working-directory: desktop
   capture:
     runs-on: macos-15
