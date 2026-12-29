@@ -54,6 +54,17 @@ final class FrameGapTests: XCTestCase {
         XCTAssertEqual(stream.longestGapUnattributedMS, 10, accuracy: 0.001)
     }
 
+    func testNestedWorkKeepsTheOuterPrefixAndCountsEachMillisecondOnce() {
+        var stream = FrameGaps()
+        stream.tick(at: 0, next: 0.01)
+        stream.record(.readBlocks, from: 0.02, to: 0.04)
+        stream.record(.followTail, from: 0.01, to: 0.05)
+        stream.tick(at: 0.06, next: 0.07)
+        XCTAssertEqual(stream.longestGapWorkMS["readBlocks"] ?? -1, 20, accuracy: 0.001)
+        XCTAssertEqual(stream.longestGapWorkMS["followTail"] ?? -1, 20, accuracy: 0.001)
+        XCTAssertEqual(stream.longestGapUnattributedMS, 20, accuracy: 0.001)
+    }
+
     func testControlDoesNotChangeStreamTotals() throws {
         var stream = FrameGaps()
         stream.tick(at: 10, next: 10.01)

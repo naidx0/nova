@@ -52,15 +52,20 @@ struct FrameGaps: Encodable {
                 longestGapWorkMS.removeAll(keepingCapacity: true)
                 longestGapUnattributedMS = longestGapMS
                 // Count nested calls once. Inner spans finish first.
-                var coveredUntil = previous
+                var covered = [Range<Double>]()
                 for span in spans {
-                    let start = max(coveredUntil, span.start)
+                    let start = max(previous, span.start)
                     let end = min(time, span.end)
                     guard end > start else { continue }
-                    let overlap = (end - start) * 1000
+                    var duration = end - start
+                    while let inner = covered.last, inner.lowerBound >= start {
+                        duration -= inner.upperBound - inner.lowerBound
+                        covered.removeLast()
+                    }
+                    covered.append(start..<end)
+                    let overlap = max(0, duration * 1000)
                     longestGapWorkMS[span.work.rawValue, default: 0] += overlap
                     longestGapUnattributedMS = max(0, longestGapUnattributedMS - overlap)
-                    coveredUntil = end
                 }
             }
             elapsedMS += gap * 1000
