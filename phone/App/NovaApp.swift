@@ -1,6 +1,9 @@
 import SwiftUI
 import LocalAuthentication
 import os
+#if NOVA_WALK && targetEnvironment(simulator)
+import QuartzCore
+#endif
 
 @MainActor
 enum Startup {
@@ -14,11 +17,28 @@ enum Startup {
     }
 }
 
+#if NOVA_WALK && targetEnvironment(simulator)
+/// Timestamp entry before SwiftUI creates the app. The original probe still
+/// starts in NovaApp.init, for both the empty control and a real desk.
+@MainActor
 @main
+private enum WalkMain {
+    private(set) static var entry = 0.0
+
+    static func main() {
+        entry = CACurrentMediaTime()
+        NovaApp.main()
+    }
+}
+#endif
+
+#if !NOVA_WALK || !targetEnvironment(simulator)
+@main
+#endif
 struct NovaApp: App {
     init() {
         #if NOVA_WALK && targetEnvironment(simulator)
-        FrameProbe.start()
+        FrameProbe.start(entry: WalkMain.entry)
         #endif
         Startup.mark("AppInit")
     }

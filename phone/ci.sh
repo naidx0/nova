@@ -27,7 +27,15 @@ work=$(mktemp -d)
 walk() (
     set -euo pipefail
     export NOVA_CASE=$1 NOVA_ULTRA=$3 NOVA_LARGE_TEXT=$4
-    lane=$work/$5
+    # Only the hosted unit tests import Nova with @testable. Keep their
+    # products separate even when one Mac runs the entire matrix.
+    scheme=NovaWalk
+    testable=NO
+    if [[ $1 == pictures ]]; then
+        scheme=Nova
+        testable=YES
+    fi
+    lane=$work/$5-$scheme
     tmp=$work/$1
     started_walk=$SECONDS
     unit_status=0
@@ -64,9 +72,8 @@ walk() (
         if [[ -n "${udid:-}" ]]; then
             if [[ $NOVA_CASE == phone ]]; then
                 container=$(xcrun simctl get_app_container "$udid" app.nova.phone data) || container=""
-                if [[ -n $container && -s "$container/Documents/frame-probe.json" ]]; then
-                    cp "$container/Documents/frame-probe.json" "$OUT/frame-probe.json"
-                    for sample in {empty,paired}-{1,2,3}.json; do
+                if [[ -n $container ]]; then
+                    for sample in frame-probe.json empty-0.json {empty,paired}-{1,2,3}.json; do
                         if [[ -s "$container/Documents/$sample" ]]; then
                             cp "$container/Documents/$sample" "$OUT/$sample"
                         fi
@@ -112,7 +119,7 @@ walk() (
     cd "$lane"
     step="project generation"
     xcodegen generate --spec project.yml
-    grep -Fq "$NOVA_FIXTURE" Nova.xcodeproj/xcshareddata/xcschemes/Nova.xcscheme
+    grep -Fq "$NOVA_FIXTURE" "Nova.xcodeproj/xcshareddata/xcschemes/$scheme.xcscheme"
     # Each scenario gets a new device, including consecutive runs of the same size.
     step="simulator lookup"
     read -r model runtime < <(xcrun simctl list devices available -j | python3 -c '
@@ -126,12 +133,22 @@ print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=T
     xcrun simctl bootstatus "$udid" -b
     # Use the product optimizer in every walk. Only this temporary simulator
     # build has the fixture. A normal Release (or Debug) has no test entry point.
-    build=(xcodebuild -project Nova.xcodeproj -scheme Nova -configuration Release
+    build=(xcodebuild -project Nova.xcodeproj -scheme "$scheme" -configuration Release
            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$lane/Derived"
-           -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES ENABLE_TESTABILITY=YES 'OTHER_SWIFT_FLAGS=$(inherited) -D NOVA_WALK')
+           -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES "ENABLE_TESTABILITY=$testable" 'OTHER_SWIFT_FLAGS=$(inherited) -D NOVA_WALK')
     step="build for testing"
     "${build[@]}" build-for-testing
     app="$lane/Derived/Build/Products/Release-iphonesimulator/Nova.app"
+    if [[ $1 == pictures || $1 == phone ]]; then
+        step="link diagnostics"
+        bytes=$(wc -c < "$app/Nova")
+        symbols=$(xcrun nm -gU "$app/Nova" | wc -l)
+        printf '%s Release executable with testability %s, %d bytes, %d defined external symbols.\n' \
+            "$scheme" "$testable" "$bytes" "$symbols" | tee -a "$OUT/summary.md" > "$evidence/linkage.txt"
+        # Keep dependency names and section sizes, never a raw symbol dump.
+        xcrun size -m "$app/Nova" | awk '/^Segment |__mod_init_func|__init_offsets/' >> "$evidence/linkage.txt"
+        xcrun otool -L "$app/Nova" | awk 'NR > 1 {print $1}' >> "$evidence/linkage.txt"
+    fi
     step="version check"
     for key in CFBundleVersion CFBundleShortVersionString; do
         main=$(plutil -extract "$key" raw "$app/Info.plist")
@@ -158,8 +175,8 @@ print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=T
         step="frame probe retrieval"
         container=$(xcrun simctl get_app_container "$udid" app.nova.phone data)
         cp "$container/Documents/frame-probe.json" "$OUT/frame-probe.json"
-        step="paired launch retrieval"
-        for sample in {empty,paired}-{1,2,3}.json; do
+        step="launch sample retrieval"
+        for sample in empty-0.json {empty,paired}-{1,2,3}.json; do
             cp "$container/Documents/$sample" "$OUT/$sample"
         done
         step="frame probe validation"

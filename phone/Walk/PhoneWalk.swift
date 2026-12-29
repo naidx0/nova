@@ -122,7 +122,9 @@ final class PhoneWalk: XCTestCase {
         try require(editor.waitForExistence(timeout: 10))
     }
 
-    private func emptyLaunch() throws -> Double {
+    private func emptyLaunch(_ index: Int) throws -> Double {
+        app.launchEnvironment["NOVA_START_SAMPLE"] = "empty-\(index)"
+        app.launchEnvironment.removeValue(forKey: "NOVA_EMPTY_FRAME_MS")
         app.launchEnvironment["NOVA_EMPTY"] = "1"
         app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
         app.launch()
@@ -132,6 +134,7 @@ final class PhoneWalk: XCTestCase {
         try require(duration.isFinite && duration > 0)
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "NOVA_EMPTY")
+        app.launchEnvironment.removeValue(forKey: "NOVA_START_SAMPLE")
         return duration
     }
 
@@ -142,9 +145,7 @@ final class PhoneWalk: XCTestCase {
         app.terminate()
         for index in 1...3 {
             print("Cold start pair \(index)")
-            app.launchEnvironment["NOVA_START_SAMPLE"] = "empty-\(index)"
-            app.launchEnvironment.removeValue(forKey: "NOVA_EMPTY_FRAME_MS")
-            let empty = try emptyLaunch()
+            let empty = try emptyLaunch(index)
             app.launchEnvironment["NOVA_START_SAMPLE"] = "paired-\(index)"
             app.launchEnvironment["NOVA_EMPTY_FRAME_MS"] = String(empty)
             app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
@@ -354,7 +355,7 @@ final class PhoneWalk: XCTestCase {
         if measure {
             app.launchEnvironment["NOVA_WALK_PROFILE"] = UUID().uuidString
             app.launchEnvironment["NOVA_METRICS"] = "1"
-            let empty = try emptyLaunch()
+            let empty = try emptyLaunch(0)
             app.launchEnvironment["NOVA_EMPTY_FRAME_MS"] = String(empty)
             app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
         }

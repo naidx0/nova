@@ -1,5 +1,6 @@
 """Acceptance checks for display callbacks after all visual evidence is collected."""
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -62,24 +63,65 @@ def sample_failures(sample):
     return []
 
 
+def read_launch(out, name, problems):
+    path = out / f"{name}.json"
+    if not path.is_file():
+        problems.append(f"Missing {path.name}.")
+        return None
+    try:
+        run = json.loads(path.read_text())
+        total, inside, entry = run["launchToFrameMS"], run["firstFrameMS"], run["swiftEntryToProbeMS"]
+        if not all(map(math.isfinite, (total, inside, entry))) or not (inside > 0 and 0 <= entry <= total - inside):
+            raise ValueError
+    except (ValueError, TypeError, KeyError):
+        problems.append(f"Incomplete or inconsistent launch timing in {path.name}.")
+        return None
+    if run.get("build") != "Release":
+        problems.append(f"{path.name} did not come from a Release build.")
+    return run
+
+
+def compare(summary, index, empty, run):
+    title = "paired" if index else "unpaired"
+    print(f"Start {index}, empty and {title} in ms", file=summary)
+    for key in ("launchToFrameMS", "firstFrameMS"):
+        print(key, round(empty[key]), round(run[key]), file=summary)
+    # The request also includes XCTest and process launch. Keep it all in the total.
+    before = [r["launchToFrameMS"] - r["firstFrameMS"] for r in (empty, run)]
+    entries = [r["swiftEntryToProbeMS"] for r in (empty, run)]
+    print("Launch request to Swift entry", *(round(b - e) for b, e in zip(before, entries)), file=summary)
+    print("Swift entry to probe", *map(round, entries), file=summary)
+    print("Before app probe", *map(round, before), file=summary)
+    if index:
+        print("Paired probe to gate, gate to preview, preview to display", *launch_stages(run)[1:], file=summary)
+    print(title.capitalize(), "stages in ms", {k: round(v) for k, v in run.get("stagesMS", {}).items()}, file=summary)
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1])
-    report = json.loads((out / "frame-probe.json").read_text())
-    problems = failures(report)
+    problems = []
     with (out / "summary.md").open("a") as summary:
-        for name in ("stream", "idle"):
-            sample = report[name]
-            problems.extend(f"{name} {error}" for error in sample_failures(sample))
-            print(name, "missed callbacks by second", sample["missedPerSecond"], file=summary)
+        empty = read_launch(out, "empty-0", problems)
+        report = read_launch(out, "frame-probe", problems)
+        if empty and report:
+            compare(summary, 0, empty, report)
+            if report.get("emptyFrameMS") != empty["firstFrameMS"]:
+                problems.append("The unpaired control differs from empty-0.json.")
+        if report:
+            try:
+                problems.extend(failures(report))
+                for name in ("stream", "idle"):
+                    sample = report[name]
+                    problems.extend(f"{name} {error}" for error in sample_failures(sample))
+                    print(name, "missed callbacks by second", sample["missedPerSecond"], file=summary)
+            except (TypeError, KeyError):
+                problems.append("Incomplete display callback measurements in frame-probe.json.")
         for index in range(1, 4):
-            empty, paired = [json.loads((out / f"{name}-{index}.json").read_text())
-                             for name in ("empty", "paired")]
-            print(f"Start {index}, empty and paired in ms", file=summary)
-            for key in ("launchToFrameMS", "firstFrameMS"):
-                print(key, round(empty[key]), round(paired[key]), file=summary)
-            print("Before app init, empty and paired", launch_stages(empty)[0], launch_stages(paired)[0], file=summary)
-            print("Paired app init to gate, gate to preview, preview to display", *launch_stages(paired)[1:], file=summary)
-            print("Paired stages in ms", {k: round(v) for k,v in paired.get("stagesMS", {}).items()}, file=summary)
+            empty = read_launch(out, f"empty-{index}", problems)
+            paired = read_launch(out, f"paired-{index}", problems)
+            if not empty or not paired:
+                continue
+            compare(summary, index, empty, paired)
             problems.extend(f"Start {index} {error}" for error in launch_failures(empty, paired))
         if problems:
             print(*problems, sep="\n", file=summary)
