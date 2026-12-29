@@ -1,0 +1,222 @@
+//! A page nobody looks at sleeps, one that sleeps long is put away, and one that dies comes back.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use block2::RcBlock;
+use objc2::runtime::Bool;
+use objc2::{msg_send, sel};
+use objc2_foundation::NSObjectProtocol;
+use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKMediaPlaybackState};
+
+use super::both::Page;
+use super::view::Sheet;
+use crate::End;
+use crate::times::{FIRST_SEEN, Worked};
+
+/// So often a page that still loads is let go on. Some sites never end.
+const LOADS: u8 = 2;
+/// So often one whose site has not said a word yet: five minutes.
+const AWAITS: u8 = 20;
+/// And one that waits for an answer: its sleep would throw that away, and the page hears that the net broke. Some always wait
+/// for one.
+const WAITS: u8 = 8;
+
+/// Whether a quarter of the memory is free and the system asks nobody for some.
+pub fn has_room() -> bool {
+    let says = |what: &std::ffi::CStr| {
+        let (mut is, mut size) = (0i32, size_of::<i32>());
+        // SAFETY: a name that ends, and room for the one number that both of these are.
+        let told =
+            unsafe { libc::sysctlbyname(what.as_ptr(), (&raw mut is).cast(), &mut size, std::ptr::null_mut(), 0) };
+        (told == 0).then_some(is)
+    };
+    says(c"kern.memorystatus_vm_pressure_level") == Some(1)
+        && says(c"kern.memorystatus_level").is_some_and(|free| free >= 25)
+}
+
+impl Page {
+    /// Someone sees it, or an agent works with it, also while that thinks.
+    pub fn needed(&self) -> bool {
+        self.in_sight() || self.brings() || self.at_hand()
+    }
+
+    /// The program that draws it. Pages that can talk to each other may have one together.
+    pub fn program(&self) -> Option<i32> {
+        let view = self.view().filter(|view| view.respondsToSelector(sel!(_webProcessIdentifier)))?;
+        // SAFETY: the view knows it.
+        let id: libc::pid_t = unsafe { msg_send![&*view, _webProcessIdentifier] };
+        (id > 0).then_some(id)
+    }
+
+    /// What the system says that its program takes.
+    fn takes(&self) -> Option<libc::rusage_info_v2> {
+        let id = self.program()?;
+        // SAFETY: the numbers live until the call returns.
+        unsafe {
+            let mut takes: libc::rusage_info_v2 = std::mem::zeroed();
+            (libc::proc_pid_rusage(id, libc::RUSAGE_INFO_V2, (&raw mut takes).cast()) == 0).then_some(takes)
+        }
+    }
+
+    /// What its program has in memory, as the Activity Monitor counts it.
+    pub fn weighs(&self) -> u64 {
+        self.takes().map_or(0, |it| it.ri_phys_footprint)
+    }
+
+    #[allow(deprecated, reason = "the other way is one more crate")]
+    pub fn worked(&self) -> Option<Duration> {
+        let mut step = libc::mach_timebase_info { numer: 0, denom: 0 };
+        // SAFETY: it fills in two numbers.
+        unsafe { libc::mach_timebase_info(&raw mut step) };
+        let step = f64::from(step.numer.max(1)) / f64::from(step.denom.max(1));
+        self.takes().map(|it| Duration::from_nanos(((it.ri_user_time + it.ri_system_time) as f64 * step) as u64))
+    }
+
+    pub fn has_program(&self) -> bool {
+        self.program().is_some()
+    }
+
+    /// What its program has worked in all its life.
+    pub fn work_so_far(self: &Rc<Self>, done: impl Fn(&Rc<Self>, Worked) + 'static) {
+        let program = self.program().map_or(0, i32::cast_unsigned);
+        done(self, Worked { program, time: self.worked().unwrap_or_default() });
+    }
+
+    /// When there was something to see, from the beginning of its document on.
+    pub fn first_seen(self: &Rc<Self>, done: impl Fn(&Rc<Self>, Option<Duration>) + 'static) {
+        let page = self.clone();
+        self.evaluate(FIRST_SEEN, move |at| done(&page, at.as_f64().map(|at| Duration::from_secs_f64(at / 1000.0))));
+    }
+
+    /// Somebody may hear it. The engine says that a film plays also when that has no sound.
+    fn is_heard(&self, view: &Sheet) -> bool {
+        // SAFETY: the view knows it.
+        !view.respondsToSelector(sel!(_isPlayingAudio)) || unsafe { msg_send![view, _isPlayingAudio] }
+    }
+
+    pub fn wakes(&self, slept: bool) {
+        self.waited.set(0);
+        if slept {
+            self.halt(false, || {});
+        }
+    }
+
+    /// Ends the engine's own sleep, which it wants before anything else.
+    pub fn go_on(&self) {
+        if self.asleep.get().is_some() {
+            self.halt(false, || {});
+        }
+    }
+
+    /// The engine lets a page out of sight run on slowly. This stops it, or lets it go on.
+    fn halt(&self, on: bool, done: impl Fn() + 'static) {
+        let Some(view) = self.view() else { return };
+        let which = if on { sel!(_suspendPage:) } else { sel!(_resumePage:) };
+        if !view.respondsToSelector(which) {
+            return done();
+        }
+        let done = RcBlock::new(move |_: Bool| _ = super::safely(&done));
+        // SAFETY: the view knows it, and it wants one block.
+        unsafe {
+            if on {
+                let _: () = msg_send![&*view, _suspendPage: &*done];
+            } else {
+                let _: () = msg_send![&*view, _resumePage: &*done];
+            }
+        }
+    }
+
+    pub fn sleep(self: &Rc<Self>) {
+        let Some(view) = self.view() else { return };
+        if self.awake() || self.asleep.get().is_some() {
+            return;
+        }
+        // SAFETY: a live view on its own thread, here and below.
+        let used = unsafe { [view.cameraCaptureState(), view.microphoneCaptureState()] };
+        // A call goes on also while one has silenced oneself.
+        let used = used.iter().any(|it| *it != WKMediaCaptureState::None);
+        // Its sleep would end what is on its way. Until its first word came there is nothing yet that could sleep.
+        let times = self.waited.get();
+        let loads = unsafe { view.isLoading() } && (self.is_awaited() && times < AWAITS || times < LOADS);
+        let loads = loads || times < WAITS && self.shared.board().log.waits();
+        if loads {
+            self.waited.set(times.saturating_add(1));
+        }
+        // Over the whole screen, or in the small picture over other windows. Nobody tells when that ends, so it is asked
+        // again after each rest.
+        let seen = unsafe { view.fullscreenState() } != WKFullscreenState::NotInFullscreen
+            || view.respondsToSelector(sel!(_isPictureInPictureActive))
+                && unsafe { msg_send![&*view, _isPictureInPictureActive] };
+        if used || seen || loads {
+            return self.rest();
+        }
+        let page = self.same_profile();
+        let plays = RcBlock::new(move |how: WKMediaPlaybackState| {
+            let Some(page) = page().filter(|page| !page.awake()) else { return };
+            if how == WKMediaPlaybackState::Playing && page.view().is_some_and(|view| page.is_heard(&view)) {
+                return page.rest();
+            }
+            super::safely(|| page.keep());
+        });
+        unsafe { view.requestMediaPlaybackStateWithCompletionHandler(&plays) };
+    }
+
+    /// Remembers what a page would lose when it is put away, then lets it sleep.
+    fn keep(self: &Rc<Self>) {
+        let page = self.same_profile();
+        let ask = "({ origin: location.origin, all: { ...sessionStorage }, unsaved: globalThis.nova?.unsaved() })";
+        self.evaluate(ask, move |found| {
+            let Some(page) = page().filter(|page| !page.awake()) else { return };
+            // What stands in a frame of another site is not seen from here.
+            if found["unsaved"] == false && !page.typed_inside.get() {
+                page.typed.set((false, page.typed.get().1));
+            }
+            // The agent is in the middle of something there.
+            if page.lent() && page.typed.get().0 {
+                return page.rest();
+            }
+            page.keeps(found);
+            let weak = page.same_profile();
+            // From here on the engine takes nothing but the end of it.
+            page.asleep.set(Some(Instant::now()));
+            page.halt(true, move || {
+                // Somebody may have come meanwhile.
+                let Some(page) = weak().filter(|page| page.asleep.get().is_some()) else { return };
+                page.sleeps();
+            });
+        });
+    }
+
+    /// Ends the program that draws it. It stays where it is and loads again when someone wants it.
+    pub fn put_away(&self) {
+        if self.may_be_put_away()
+            && let Some(view) = self.view()
+        {
+            // SAFETY: as above.
+            *self.state.borrow_mut() = unsafe { view.interactionState() };
+            self.away.set(true);
+            self.shut();
+        }
+    }
+
+    pub fn died(self: &Rc<Self>) {
+        self.answer(false, None);
+        self.no_places();
+        self.shared.note(|board| board.document += 1);
+        if let Some(inner) = self.up.upgrade() {
+            if inner.spare.get() == Some(self.id) {
+                // It was not anybody's yet.
+                inner.spare.set(None);
+                return inner.close(self.id);
+            }
+            inner.finish(self, End::Gone);
+        }
+        if !self.awake() && self.asleep.get().is_some() && self.loads_again() {
+            // The system took back the memory of a page that slept.
+            self.typed.set((false, false));
+            return self.put_away();
+        }
+        self.comes_back("This page stopped.");
+    }
+}

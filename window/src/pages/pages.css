@@ -1,0 +1,143 @@
+/* A page in its pane, what lies over it, and a new page. */
+.web-head { height: 48px; padding: 0 8px; }
+.page-line-top { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; }
+/* The quiet line and the field it becomes stand on the same edges, so nothing moves when it is pressed. */
+.page-address, .page-line-top .page-types { flex: 1; min-width: 0; height: 32px; margin: 0 6px; padding: 0 12px; border-radius: var(--r-row); font: var(--interface); }
+.page-address { display: flex; align-items: center; gap: 8px; color: var(--words3); text-align: left; }
+.page-address:hover { background: var(--raised); }
+.page-address .fades { flex: 1; }
+/* Of a long name the beginning goes: whose site it is stands at its end. */
+.page-address b { flex: none; display: flex; justify-content: flex-end; max-width: 60%; margin-left: -14px; padding-left: 14px; overflow: hidden; white-space: nowrap; font: var(--name); color: var(--words2); mask-image: linear-gradient(to left, #000 calc(100% - 14px), transparent); }
+.page-address b.shone { color: transparent; }
+.page-plain { flex: none; margin-right: -8px; }
+.page-mine { flex: none; }
+.page-mine:empty { display: none; }
+.page-mine-is { padding: 0 8px; color: var(--words3); font: var(--second); }
+
+.web, .page-room, .page-lies { position: absolute; inset: 0; }
+.page-top { display: none; }
+.web-tool .page-top { display: block; }
+.page-top-in { height: 48px; display: flex; align-items: center; padding: 0 8px; }
+/* The page is a sheet of its own in the pane. */
+.page-room { inset: 0 8px 8px; overflow: hidden; border-radius: 12px; }
+.web-tool .page-room { top: 48px; }
+.web-barred .page-room { top: 34px; }
+.web-tool.web-barred .page-room { top: 82px; }
+/* The bookmarks under the address, for those who want them there. */
+.page-bar { display: flex; align-items: center; height: 34px; padding: 0 8px 6px; }
+.page-bar-in { flex: 1; min-width: 0; display: flex; gap: 2px; overflow: hidden; mask-image: linear-gradient(to left, transparent, #000 24px); }
+.page-mark { max-width: 170px; }
+.page-mark .ico { flex: none; color: var(--words3); }
+.page-mark .site-icon { flex: none; }
+.plug-signs { flex: none; display: flex; align-items: center; gap: 2px; }
+/* One that is off on this site is there, and quiet. */
+.plug-off .icon { opacity: 0.4; }
+@container pane (max-width: 640px) { .plug-sign { display: none; } }
+.page-star:empty { display: none; }
+.page-star .starred { color: var(--words); }
+.bookmarks-in { padding-left: 30px; }
+.bookmarks-all { margin: 4px 0 0 4px; }
+.page-lies { border-radius: 12px; }
+.page-lies.page-gone { visibility: hidden; }
+.page-over-place { --pop-fill: var(--pop-over-web); position: absolute; inset: 0; pointer-events: none; }
+.page-overs { position: absolute; inset: 0; }
+/* It begins where the address does. */
+.page-offers { position: absolute; left: 108px; right: 42px; top: 4px; max-width: 760px; padding: 6px; border-radius: var(--r-sheet); pointer-events: auto; }
+.page-trouble { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; background: var(--page); color: var(--words2); font: var(--interface); text-align: center; pointer-events: auto; }
+.page-trouble p { max-width: 420px; }
+.page-ways, .page-ends { display: flex; gap: 8px; }
+.page-ends { justify-content: flex-end; }
+
+/* Who has the page: its pointer, and one pill that floats over the lower end. */
+.page-agent { position: absolute; left: -2px; top: -2px; color: var(--hand); transition: transform var(--comes) var(--lands); animation: appears var(--comes) var(--lands); }
+.page-agent-tip { display: block; filter: drop-shadow(0 2px 5px rgb(0 0 0 / 30%)); transform-origin: 2px 2px; }
+.page-agent-tip.presses { animation: agent-presses var(--comes) var(--lands); }
+.page-agent-tip .ico { width: 24px; height: 24px; }
+.page-agent span { position: absolute; left: 18px; top: 20px; padding: 3px 9px; border-radius: 9px; background: var(--hand); color: var(--send); font: var(--end); font-weight: 500; white-space: nowrap; }
+@keyframes agent-presses { 40% { transform: scale(0.84); } }
+.page-foot { position: absolute; left: 12px; right: 12px; bottom: 16px; display: flex; justify-content: center; }
+.page-yours .needs { display: grid; color: var(--ask); }
+
+.page-over { position: absolute; top: 12px; right: 14px; pointer-events: auto; }
+.page-waits { inset: 0; display: grid; justify-items: center; align-items: start; padding-top: 12px; background: var(--modal-dim); }
+.page-asks { display: flex; flex-direction: column; gap: 12px; width: min(524px, calc(100% - 28px)); padding: 16px; border-radius: var(--r-sheet); color: var(--words); font: var(--interface); }
+.page-asks p { max-height: 240px; overflow-y: auto; white-space: pre-wrap; user-select: text; }
+.page-hangs { width: 320px; }
+.page-who { color: var(--words3); font: var(--second); }
+.page-finds { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 6px 0 16px; border-radius: 22px; }
+.page-finds input { width: 190px; border: 0; background: none; color: var(--words); font: var(--tab); outline: none; }
+.page-finds input::placeholder { color: var(--words3); }
+.page-count { min-width: 44px; padding-right: 6px; color: var(--words3); font: var(--second); text-align: right; }
+
+/* What a page does, in the same corner. */
+.page-does-now { display: flex; flex-direction: column; width: 340px; max-width: 100%; max-height: 420px; padding: 6px 0 0; border-radius: var(--r-sheet); color: var(--words2); font: var(--interface); }
+.page-does-top { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; }
+.page-does-in { min-height: 0; padding: 0 16px 14px; }
+.page-does-top b { flex: 1; min-width: 0; font: var(--name); color: var(--words); }
+.page-does-takes { color: var(--words3); font: var(--second); }
+.page-does-head { display: flex; justify-content: space-between; margin-top: 12px; color: var(--words3); font: var(--second); }
+.page-does-row { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+.page-does-row .fades { flex: 1; min-width: 0; }
+.page-does-times { flex: none; color: var(--words3); font: var(--second); }
+.page-does-more { justify-content: flex-start; margin-left: -10px; }
+
+/* The picture of a page that is large over the menu of the box. It takes no press. */
+.glance { position: absolute; inset: 0; }
+
+/* A sign-in that is kept or filled in: the same quiet pill, above the one that says who has the page. */
+/* The pill in it is a glass and fades by itself. */
+.page-sign { position: absolute; left: 12px; right: 12px; bottom: 16px; display: flex; justify-content: center; }
+.page-sign.over-hand { bottom: 72px; }
+.page-sign .page-yours { flex-wrap: wrap; }
+.page-sign p { min-width: 0; overflow-wrap: anywhere; }
+.page-sign-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.page-sign .act { max-width: 240px; }
+.page-always { display: flex; align-items: center; gap: 10px; color: var(--words2); font: var(--second); }
+.page-makes { flex-direction: column; align-items: stretch; gap: 12px; width: min(440px, 100%); padding: 16px; }
+.page-makes-steps { display: flex; flex-direction: column; gap: 6px; color: var(--words3); font: var(--second); }
+.page-makes-steps .now { color: var(--words); }
+.page-makes .page-sign-acts { justify-content: flex-end; }
+.plug-site-icon { display: block; width: 16px; height: 16px; margin: 1px; border-radius: 3px; }
+
+.bring-first { display: flex; align-items: center; justify-content: center; gap: 4px; padding-top: 12px; }
+.goes { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 12px; border-radius: var(--r-row); color: var(--words); font: var(--interface); text-align: left; }
+.goes:hover { background: var(--raised); }
+.goes.at { background: var(--chosen); }
+.goes-first { flex: 0 1 auto; margin-right: -4px; }
+/* Each has what it needs, and where both are long both give way. */
+.goes-second { flex: 1 1 auto; color: var(--words3); font: var(--second); }
+/* The words before it end or fade 12 away from it. A key is as quiet as on a button. */
+.goes-when { flex: none; margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
+.goes-when.goes-key { opacity: 0.6; }
+.goes-picture { flex: none; margin-left: var(--sign-out, 0px); display: grid; align-items: center; width: 18px; height: 18px; color: var(--words3); }
+.site-icon { display: block; width: 16px; height: 16px; border-radius: 3px; }
+
+/* A video that has the whole screen. The rest of it is in panes.css. */
+.only-page .page-top, .only-page .page-overs > :not(.page-whose) { display: none; }
+/* Whose it is, and how one gets out. A page could draw anything else there. */
+.page-whose { position: absolute; left: 12px; right: 12px; top: 16px; display: flex; justify-content: center; pointer-events: none; transition: opacity var(--goes) var(--lands); }
+.page-whose.goes { opacity: 0; }
+.page-whose .floats { padding-right: 16px; pointer-events: none; }
+.page-whose p { min-width: 0; overflow-wrap: anywhere; }
+.page-leaves { flex: none; color: var(--words3); }
+.only-page .page-room { inset: 0; border-radius: 0; }
+.only-page .page-lies { border-radius: 0; }
+
+/* The blur of what lies over the window cannot see a page: that is no part of its picture. */
+.over-web { --pop-fill: var(--pop-over-web); --call-fill: var(--call-over-web); }
+/* On Windows, as soon as the kit has something of the page to blur. A white page is as dark in it as on a Mac. */
+.web-blurs { --pop-over-web: rgb(38 38 38 / 78%); --pop-filter: blur(24px) brightness(0.66); }
+
+/* A small page within an answer. It has no ground and no edge of its own, and only its height changes. */
+.inlay { position: relative; height: calc(var(--high, 220) * 1px); }
+.inlay-use { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.inlay-hole { position: absolute; inset: 0; }
+.inlay-lives .inlay-use { visibility: hidden; }
+.inlay-none { height: auto; }
+.inlay-none .inlay-use { display: none; }
+.inlay-none::after { content: 'This small page needs the browser of Nova, which is not here.'; color: var(--words3); font: var(--second); }
+
+/* Whose page it is where a service asks for the person's Allow. It is read there and not typed over. */
+p.allow-site { user-select: none; }
+p.allow-site:hover { background: none; }
+#allow-other { flex: none; }

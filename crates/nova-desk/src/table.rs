@@ -1,0 +1,354 @@
+//! The Inbox as a table: one line for each thing, whatever it came from. Here is what stands in its columns, how it is
+//! sorted and what goes together. What needs the person says it with the words of its `Notice`.
+
+use crate::{
+    Desk, Need, Sign,
+    notice::{About, Notice, Tells},
+    words,
+};
+use nova_model::{
+    ASKS_REVIEW, Ms,
+    brain::{Kind, Stand, Talk},
+};
+use serde::{Deserialize, Serialize};
+use std::{borrow::Cow, cmp::Ordering};
+
+const DAY: Ms = 24 * 3_600_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Column {
+    From,
+    About,
+    Source,
+    State,
+    #[default]
+    When,
+}
+
+pub const COLUMNS: [(Column, &str); 5] = [
+    (Column::From, "From"),
+    (Column::About, "About"),
+    (Column::Source, "Source"),
+    (Column::State, "State"),
+    (Column::When, "When"),
+];
+
+/// A press on a head sorts by it, and a second one turns it round. Without `turned` a name begins with A, and a time with now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Sorts {
+    pub by: Column,
+    #[serde(default)]
+    pub turned: bool,
+}
+
+impl Sorts {
+    pub fn press(&mut self, by: Column) {
+        *self = Self { by, turned: self.by == by && !self.turned };
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Together {
+    #[default]
+    Day,
+    Source,
+    Person,
+    State,
+}
+
+pub const TOGETHER: [(Together, &str); 4] =
+    [(Together::Day, "day"), (Together::Source, "source"), (Together::Person, "person"), (Together::State, "state")];
+
+/// How the person made it. Nothing is as wide as it comes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Table {
+    pub sorts: Sorts,
+    pub together: Together,
+    pub from: Option<u16>,
+    pub source: Option<u16>,
+    pub state: Option<u16>,
+    /// What one reads beside it.
+    pub reads: Option<u16>,
+}
+
+impl Table {
+    /// The newest first, by their days: the only order in which those that one sees are enough.
+    pub fn is_by_time(&self) -> bool {
+        self.sorts == Sorts::default() && self.together == Together::Day
+    }
+}
+
+/// What is wanted, or how it stands. In the order in which they are sorted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum State {
+    Asks,
+    Question,
+    Review,
+    Failed,
+    Limit,
+    /// It needs the person, and nothing says surely what for.
+    Waits,
+    Works,
+    New,
+    Read,
+    Later,
+    Done,
+}
+
+impl State {
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::Asks => "Asks to run",
+            Self::Question => "Question",
+            Self::Review => "Review",
+            Self::Failed => "Failed",
+            Self::Limit => "At its limit",
+            Self::Waits => "Waits",
+            Self::Works => "Works",
+            Self::New => "New",
+            Self::Read => "Read",
+            Self::Later => "Later",
+            Self::Done => words::DONE,
+        }
+    }
+}
+
+/// What stands in one line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line<'a, T> {
+    pub is: T,
+    pub who: Cow<'a, str>,
+    pub title: Cow<'a, str>,
+    pub about: Cow<'a, str>,
+    pub source: Cow<'a, str>,
+    pub state: State,
+    pub at: Ms,
+    /// It stands over all others.
+    pub needs: bool,
+    pub unseen: bool,
+}
+
+/// The heads of what goes together, in their order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part<'a, T> {
+    pub name: Cow<'a, str>,
+    pub lines: Vec<Line<'a, T>>,
+}
+
+pub const NEEDS: &str = "Needs you";
+
+/// Letters and digits as one reads them. Two names that differ only in how large they are written stand together.
+fn reads(a: &str, b: &str) -> Ordering {
+    let low = |it: &'_ str| it.chars().flat_map(char::to_lowercase).collect::<String>();
+    // Most differ in their first letter, and nothing has to be made for that.
+    match (a.bytes().next(), b.bytes().next()) {
+        (Some(x), Some(y)) if x.is_ascii() && y.is_ascii() && !x.eq_ignore_ascii_case(&y) => {
+            x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase())
+        }
+        _ => low(a).cmp(&low(b)),
+    }
+}
+
+/// The number of the day that it is at the wall.
+pub fn day_of(at: Ms, ahead: Ms) -> Ms {
+    (at + ahead).div_euclid(DAY)
+}
+
+fn day(at: Ms, now: Ms, ahead: Ms) -> &'static str {
+    match day_of(now, ahead) - day_of(at, ahead) {
+        ..=0 => "Today",
+        1 => "Yesterday",
+        2..=6 => "This week",
+        _ => "Earlier",
+    }
+}
+
+/// Sorted, and in its parts. What needs the person is always the first. `ahead`: how far the clock at the wall is.
+pub fn parts<'a, T>(mut all: Vec<Line<'a, T>>, sorts: Sorts, by: Together, now: Ms, ahead: Ms) -> Vec<Part<'a, T>> {
+    let order = |a: &Line<T>, b: &Line<T>| {
+        let is = match sorts.by {
+            Column::From => reads(&a.who, &b.who),
+            Column::About => reads(&a.title, &b.title),
+            Column::Source => reads(&a.source, &b.source),
+            Column::State => a.state.cmp(&b.state),
+            Column::When => b.at.cmp(&a.at),
+        };
+        let is = if sorts.turned { is.reverse() } else { is };
+        // Among the same the newest is first, whichever way they are turned.
+        is.then_with(|| b.at.cmp(&a.at))
+    };
+    let mut parts: Vec<Part<T>> = vec![];
+    let mut places = std::collections::HashMap::<String, usize>::new();
+    all.sort_by(|a, b| b.needs.cmp(&a.needs).then_with(|| order(a, b)));
+    for line in all {
+        let name: Cow<str> = match by {
+            _ if line.needs => NEEDS.into(),
+            Together::Day => day(line.at, now, ahead).into(),
+            Together::Source => line.source.clone(),
+            Together::Person => line.who.clone(),
+            Together::State => line.state.says().into(),
+        };
+        let at = *places.entry(name.to_lowercase()).or_insert_with(|| {
+            parts.push(Part { name, lines: vec![] });
+            parts.len() - 1
+        });
+        parts[at].lines.push(line);
+    }
+    // Days follow each other whatever the lines are sorted by. Of the others the one with the first line is first, or by
+    // name when that says nothing of them.
+    let rank = |part: &Part<T>| match by {
+        _ if part.lines[0].needs => 0,
+        Together::Day => ["Today", "Yesterday", "This week"].iter().position(|it| *it == part.name).unwrap_or(3) + 1,
+        Together::State => part.lines[0].state as usize + 1,
+        _ => 1,
+    };
+    parts.sort_by_key(rank);
+    if by == Together::Day && sorts.by == Column::When && sorts.turned {
+        let first = parts.iter().take_while(|it| it.lines[0].needs).count();
+        parts[first..].reverse();
+    }
+    parts
+}
+
+impl Desk {
+    /// What needs the person, in the words that it has everywhere.
+    pub fn line_of<T>(&self, is: T, it: &Notice) -> Line<'static, T> {
+        Line {
+            is,
+            who: it.who.clone().into(),
+            title: it.what.clone().into(),
+            about: it.more.clone().into(),
+            source: it.place.clone().into(),
+            state: self.wanted(it),
+            at: it.at,
+            needs: true,
+            unseen: true,
+        }
+    }
+
+    fn wanted(&self, it: &Notice) -> State {
+        let decision = if let About::Need(Need::Decision(id)) = it.of { self.decision(id) } else { None };
+        match it.tells {
+            Tells::Asks => State::Asks,
+            Tells::Failed => State::Failed,
+            Tells::Limit => State::Limit,
+            Tells::Done => State::Done,
+            Tells::Question if matches!(it.of, About::Need(Need::Asks(_) | Need::Errand(_))) => State::Question,
+            _ if decision.is_some_and(|it| it.source == "github" && it.why.contains(ASKS_REVIEW)) => State::Review,
+            // They ask, and one reads it.
+            _ if it.what.contains('?') || it.more.contains('?') => State::Question,
+            _ => State::Waits,
+        }
+    }
+
+    /// Something that came in. `feed`: what its place is called.
+    pub fn line_of_talk<'a, T>(&self, is: T, it: &'a Talk, feed: &'a str) -> Line<'a, T> {
+        let (title, about) = if it.title.trim().is_empty() { (&*it.line, "") } else { (&*it.title, &*it.line) };
+        let session = it.thing.filter(|_| it.kind == Kind::Agent).and_then(|id| self.entry(id));
+        let works = session.as_ref().is_some_and(|it| matches!(it.sign, Sign::Works(_)));
+        Line {
+            is,
+            who: if it.who.is_empty() { feed } else { &it.who }.into(),
+            title: title.into(),
+            about: about.into(),
+            source: feed.into(),
+            state: match it.stand {
+                Stand::Done => State::Done,
+                Stand::Later => State::Later,
+                _ if works => State::Works,
+                Stand::New => State::New,
+                Stand::Seen => State::Read,
+            },
+            at: it.at,
+            needs: false,
+            unseen: it.stand == Stand::New,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(who: &'static str, source: &'static str, state: State, at: Ms) -> Line<'static, u32> {
+        let needs = state < State::Works;
+        Line {
+            is: 0,
+            who: who.into(),
+            title: who.into(),
+            about: "".into(),
+            source: source.into(),
+            state,
+            at,
+            needs,
+            unseen: false,
+        }
+    }
+
+    fn reads_as(all: &[Part<u32>]) -> Vec<String> {
+        all.iter()
+            .map(|it| format!("{}: {}", it.name, it.lines.iter().map(|it| &*it.who).collect::<Vec<_>>().join(" ")))
+            .collect()
+    }
+
+    const NOW: Ms = 100 * DAY + 12 * 3_600_000;
+
+    fn some() -> Vec<Line<'static, u32>> {
+        vec![
+            line("cleo", "Linear", State::New, NOW - 60_000),
+            line("Bo", "Messages", State::Question, NOW - 2 * DAY),
+            line("Ada", "Linear", State::Read, NOW - DAY),
+            line("bank", "Mail", State::Read, NOW - 40 * DAY),
+            line("Iris", "Mail", State::New, NOW - 30_000),
+        ]
+    }
+
+    #[test]
+    fn what_needs_one_is_first_however_it_is_sorted_and_a_second_press_turns_it_round() {
+        let mut sorts = Sorts::default();
+        let is = |sorts, by| reads_as(&parts(some(), sorts, by, NOW, 0));
+        assert_eq!(is(sorts, Together::Day), ["Needs you: Bo", "Today: Iris cleo", "Yesterday: Ada", "Earlier: bank"]);
+        sorts.press(Column::When);
+        assert_eq!(is(sorts, Together::Day), ["Needs you: Bo", "Earlier: bank", "Yesterday: Ada", "Today: cleo Iris"]);
+        sorts.press(Column::From);
+        assert!(!sorts.turned, "another column begins as it is read");
+        assert_eq!(is(sorts, Together::Day), ["Needs you: Bo", "Today: cleo Iris", "Yesterday: Ada", "Earlier: bank"]);
+        assert_eq!(is(sorts, Together::Source), ["Needs you: Bo", "Linear: Ada cleo", "Mail: bank Iris"]);
+        sorts.press(Column::From);
+        assert_eq!(is(sorts, Together::Source), ["Needs you: Bo", "Mail: Iris bank", "Linear: cleo Ada"]);
+        assert_eq!(is(Sorts::default(), Together::State), ["Needs you: Bo", "New: Iris cleo", "Read: Ada bank"]);
+    }
+
+    /// The day is that of the wall where the person is.
+    #[test]
+    fn a_day_begins_at_midnight_where_one_is() {
+        let hour = 3_600_000;
+        let late = 100 * DAY + hour;
+        assert_eq!((day(late - 2 * hour, late, 0), day(late - 2 * hour, late, 5 * hour)), ("Yesterday", "Today"));
+    }
+
+    #[test]
+    fn ten_thousand_are_sorted_within_a_picture() {
+        let names: Vec<String> =
+            (0..10_000).map(|n| format!("{} {n}", ["Ada", "bo", "Cleo", "iris"][n * 7 % 4])).collect();
+        let all = |by| {
+            let lines = names.iter().enumerate().map(|(n, who)| Line {
+                who: (&**who).into(),
+                title: (&**who).into(),
+                ..line("", "Mail", State::Read, NOW - n as Ms * 60_000)
+            });
+            let lines: Vec<_> = lines.collect();
+            let since = std::time::Instant::now();
+            let parts = parts(lines, Sorts { by, turned: false }, Together::Day, NOW, 0);
+            (parts.iter().map(|it| it.lines.len()).sum::<usize>(), since.elapsed())
+        };
+        for by in COLUMNS.map(|it| it.0) {
+            let (many, took) = all(by);
+            println!("{by:?}: {took:?}");
+            assert_eq!(many, 10_000);
+        }
+    }
+}

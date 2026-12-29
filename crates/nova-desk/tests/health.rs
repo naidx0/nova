@@ -1,0 +1,1338 @@
+//! How everything stands, as the window has it: each part by itself, and never "good" without an answer.
+#![allow(clippy::unwrap_used)]
+
+use crate::world;
+
+use nova_desk::{Command, Fact, Out, Show, Strip, View, load_meters, words};
+use nova_model::{
+    health::{By, Device, Health, Is, Load, Part, Span, Spending, Takes, Used},
+    *,
+};
+use world::*;
+
+struct World {
+    app: App,
+    all: Vec<Engine>,
+    rng: Rng,
+}
+
+fn info(signed_in: bool) -> AgentInfo {
+    AgentInfo {
+        name: "made-up".into(),
+        label: "Made up".into(),
+        version: Some("1.0.0".into()),
+        signed_in: Some(signed_in),
+        models: vec![],
+        can: Can::default(),
+        tried: String::new(),
+        says_who: true,
+        sign_in: String::new(),
+        ..AgentInfo::default()
+    }
+}
+
+fn agent(name: &str) -> Part {
+    Part::Agent(name.into())
+}
+
+fn stands(part: Part, is: Is) -> Result<Health, No> {
+    Ok(Health { part, is, words: String::new(), version: "2.1.300".into(), took_ms: 40 })
+}
+
+impl World {
+    fn new() -> Self {
+        let mut c = Engine::new("PC", 7);
+        (c.calm, c.part) = (true, 1000);
+        let mut world = Self { app: App::new(1, 1), all: vec![c], rng: Rng(1) };
+        world.rest();
+        world
+    }
+
+    fn rest(&mut self) {
+        self.app.settle(&mut self.all, &mut self.rng);
+    }
+
+    fn later(&mut self, ms: Ms) {
+        self.app.now += ms;
+        self.app.desk.time(self.app.now);
+    }
+
+    fn is(&self, part: &Part) -> Option<Is> {
+        self.app.desk.health(0, part).map(|(_, it)| it.is)
+    }
+}
+
+#[test]
+fn each_part_has_its_answer_when_it_comes_and_one_that_hangs_holds_up_nobody() {
+    let mut w = World::new();
+    let (fine, hangs) = (agent("fine"), agent("hangs"));
+    w.all[0].parts.insert(fine.clone(), stands(fine.clone(), Is::Good));
+    for part in [&fine, &hangs, &fine, &hangs] {
+        w.app.desk.check(0, part.clone());
+    }
+    assert!(w.app.desk.checking(0, &fine) && w.app.desk.checking(0, &hangs));
+    w.rest();
+    let asked = w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Check(_), .. })).count();
+    assert_eq!(asked, 2, "a second press while it is being asked is no second question");
+    assert_eq!((w.is(&fine), w.app.desk.checking(0, &fine)), (Some(Is::Good), false));
+    assert_eq!((w.is(&hangs), w.app.desk.checking(0, &hangs)), (None, true));
+    let ends = w.app.desk.check_ends().expect("the window has to look once more");
+    w.later(ends - w.app.now - 1);
+    assert_eq!(w.is(&hangs), None);
+    w.later(1);
+    assert_eq!((w.is(&hangs), w.app.desk.checking(0, &hangs)), (Some(Is::Silent), false));
+    assert_eq!((w.is(&fine), w.app.desk.check_ends()), (Some(Is::Good), None));
+}
+
+#[test]
+fn an_answer_from_before_stands_until_the_new_one_and_a_no_is_not_good() {
+    let mut w = World::new();
+    let relay = Part::Relay;
+    w.all[0].parts.insert(relay.clone(), stands(relay.clone(), Is::Good));
+    w.app.desk.check(0, relay.clone());
+    w.rest();
+    w.later(60_000);
+    let no = No { code: NoCode::Invalid, words: "This engine is older and does not know this.".into() };
+    w.all[0].parts.insert(relay.clone(), Err(no.clone()));
+    w.app.desk.check(0, relay.clone());
+    assert_eq!((w.is(&relay), w.app.desk.checking(0, &relay)), (Some(Is::Good), true));
+    w.rest();
+    let (at, it) = w.app.desk.health(0, &relay).unwrap();
+    assert_eq!((it.is, it.words, at), (Is::Wrong, no.words, w.app.now));
+}
+
+#[test]
+fn the_list_of_agents_is_read_again_when_one_stands_differently_than_it_says() {
+    let mut w = World::new();
+    w.all[0].agents = vec![info(true)];
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!(w.app.desk.agents_at(0).unwrap()[0].is(), Is::Good);
+    w.all[0].agents = vec![info(false)];
+    let part = agent("made-up");
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::SignedOut));
+    w.app.desk.check(0, part);
+    w.rest();
+    assert_eq!(w.app.desk.agents_at(0).unwrap()[0].is(), Is::SignedOut, "the box still offers it");
+}
+
+/// The list says of it only that it is not here. That is no reason to ask again, or it would go round for ever.
+#[test]
+fn an_agent_that_was_taken_out_of_nova_is_asked_once() {
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo { version: None, signed_in: None, ..info(true) }];
+    let part = agent("made-up");
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Unused));
+    w.app.desk.look_again();
+    w.rest();
+    let lists = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Agents, .. })).count();
+    let before = lists(&w);
+    w.app.desk.check(0, part.clone());
+    w.rest();
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!((w.is(&part), lists(&w)), (Some(Is::Unused), before + 1));
+}
+
+/// Until one was asked its computer has only the name of its program for it, whether that is there or not.
+#[test]
+fn an_agent_has_its_own_name_from_the_first_list_on() {
+    let mut w = World::new();
+    let one = |name: &str, version| AgentInfo { name: name.into(), label: name.into(), version, ..info(true) };
+    w.all[0].agents = vec![one("claude", None), one("codex", Some(String::new())), one("my-own", None)];
+    w.app.desk.look_again();
+    w.rest();
+    let labels: Vec<_> = w.app.desk.agents_at(0).unwrap().iter().map(|it| &*it.label).collect();
+    assert_eq!(labels, ["Claude Code", "Codex", "my-own"]);
+}
+
+#[test]
+fn a_partial_list_keeps_the_answer_that_an_agent_was_taken_out() {
+    let mut w = World::new();
+    w.all[0].agents = vec![info(true)];
+    w.app.desk.look_again();
+    w.rest();
+    let part = agent("made-up");
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Unused));
+    w.all[0].agents = vec![AgentInfo { signed_in: None, says_who: true, ..info(true) }];
+    w.app.desk.check(0, part.clone());
+    w.rest();
+    assert_eq!(w.is(&part), Some(Is::Unused), "the list has only the old sign-in to show");
+    w.all[0].agents = vec![info(true)];
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!(w.is(&part), None, "a fresh sign-in replaces the check");
+}
+
+#[test]
+fn a_silent_refresh_keeps_missing_and_checked_signed_in_agents() {
+    use nova_desk::{
+        Desk, HERE,
+        connected::{Connected, Row},
+    };
+    let mut d = Desk::open([], 0, [0; 16]);
+    d.link(HERE);
+    let host = nova_model::Host {
+        id: HostId::new(),
+        name: "Desk".into(),
+        system: "test".into(),
+        laptop: false,
+        version: "1".into(),
+    };
+    d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+    let ask_id = |d: &mut Desk| {
+        d.take()
+            .into_iter()
+            .find_map(|o| if let nova_desk::Out::Say { up: Up::Get { id, .. }, .. } = o { Some(id) } else { None })
+            .unwrap()
+    };
+    d.take();
+    d.look_again();
+    let id = ask_id(&mut d);
+    let claude = AgentInfo {
+        name: "claude".into(),
+        label: "Claude Code".into(),
+        version: None,
+        signed_in: None,
+        says_who: true,
+        ..info(true)
+    };
+    let codex = AgentInfo {
+        name: "codex".into(),
+        label: "Codex".into(),
+        version: None,
+        signed_in: None,
+        says_who: true,
+        ..info(false)
+    };
+    d.hear(HERE, Down::Got { id, got: Ok(Got::Agents(vec![claude, codex])) });
+    d.take();
+    // Claude is added back: its check says Good while the list refresh arrives with silent placeholders.
+    let part = agent("claude");
+    d.check(0, part.clone());
+    let check_id = ask_id(&mut d);
+    d.hear(HERE, Down::Got { id: check_id, got: Ok(Got::Checked(stands(part, Is::Good).unwrap())) });
+    let agents_id = ask_id(&mut d);
+    let silent = |name: &str| AgentInfo {
+        name: name.into(),
+        label: name.into(),
+        version: Some(String::new()),
+        signed_in: None,
+        says_who: true,
+        ..info(false)
+    };
+    d.hear(HERE, Down::Got { id: agents_id, got: Ok(Got::Agents(vec![silent("claude"), silent("codex")])) });
+    assert_eq!(Connected::default().stands(&d, Row::Agent(0)).about, "signed in");
+    assert!(nova_desk::connected::signed_in(&d, 0));
+    assert_eq!(d.agents_at(0).unwrap()[1].version, None, "a silent placeholder does not bring back a missing agent");
+}
+
+#[test]
+fn an_agent_that_does_not_say_who_is_signed_in_is_on_this_computer() {
+    use nova_desk::{
+        Desk, HERE,
+        connected::{Connected, Row},
+    };
+    let mut d = Desk::open([], 0, [0; 16]);
+    d.link(HERE);
+    let host = nova_model::Host {
+        id: HostId::new(),
+        name: "Desk".into(),
+        system: "test".into(),
+        laptop: false,
+        version: "1".into(),
+    };
+    d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+    let ask_id = |d: &mut Desk| {
+        d.take()
+            .into_iter()
+            .find_map(|o| if let nova_desk::Out::Say { up: Up::Get { id, .. }, .. } = o { Some(id) } else { None })
+            .unwrap()
+    };
+    d.take();
+    d.look_again();
+    let id = ask_id(&mut d);
+    d.hear(
+        HERE,
+        Down::Got { id, got: Ok(Got::Agents(vec![AgentInfo { signed_in: None, says_who: false, ..info(true) }])) },
+    );
+    // Nobody knows, so it is neither good nor signed out, and a press finds out.
+    let it = Connected::default().stands(&d, Row::Agent(0));
+    assert_eq!((&*it.about, it.bad, it.idle), ("not checked yet", false, true));
+    assert_eq!(it.does.map(|it| it.0), Some("Check"));
+}
+
+#[test]
+fn showing_more_agents_places_not_installed_ones_below_connected_agents() {
+    use nova_desk::{
+        Desk, HERE,
+        connected::{Connected, Row},
+    };
+    let mut d = Desk::open([], 0, [0; 16]);
+    d.link(HERE);
+    let host = nova_model::Host {
+        id: HostId::new(),
+        name: "Desk".into(),
+        system: "test".into(),
+        laptop: false,
+        version: "1".into(),
+    };
+    d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+    let ask_id = |d: &mut Desk| {
+        d.take()
+            .into_iter()
+            .find_map(|o| if let nova_desk::Out::Say { up: Up::Get { id, .. }, .. } = o { Some(id) } else { None })
+            .unwrap()
+    };
+    d.take();
+    d.look_again();
+    let id = ask_id(&mut d);
+    let claude = AgentInfo {
+        name: "claude".into(),
+        label: "Claude Code".into(),
+        version: None,
+        signed_in: None,
+        says_who: true,
+        ..info(false)
+    };
+    let codex = AgentInfo {
+        name: "codex".into(),
+        label: "Codex".into(),
+        version: Some("0.179.0".into()),
+        signed_in: Some(true),
+        says_who: true,
+        ..info(true)
+    };
+    let pretend = AgentInfo {
+        name: "pretend".into(),
+        label: "Pretend".into(),
+        version: Some("1".into()),
+        signed_in: Some(true),
+        says_who: true,
+        ..info(true)
+    };
+    d.hear(HERE, Down::Got { id, got: Ok(Got::Agents(vec![claude, codex, pretend])) });
+    let mut c = Connected::default();
+    c.turn(&d, None, 1.0);
+    c.every = true;
+    c.turn(&d, None, 2.0);
+    let agents: Vec<_> = c.rows().iter().copied().filter(|r| matches!(r, Row::Agent(_))).collect();
+    assert_eq!(
+        agents,
+        [Row::Agent(1), Row::Agent(2), Row::Agent(0)],
+        "not-installed Claude Code must stand below connected agents"
+    );
+}
+
+#[test]
+fn the_phones_of_a_computer_are_what_it_last_said() {
+    let mut w = World::new();
+    let phone = |here| Device { id: "a".into(), name: "iPhone".into(), here, heard: 5 };
+    w.app.desk.hear(&road(0), Down::Devices(vec![phone(true)]));
+    assert!(w.app.desk.devices_at(0)[0].here);
+    w.app.desk.hear(&road(0), Down::Devices(vec![phone(false)]));
+    assert_eq!(w.app.desk.devices_at(0), [phone(false)]);
+}
+
+/// The list of all agents waits for the slowest of them, so it can be older than a check that began after it.
+#[test]
+fn a_list_that_was_asked_for_before_the_check_does_not_undo_it() {
+    let mut w = World::new();
+    let part = agent("made-up");
+    w.app.desk.look_again();
+    w.later(50);
+    w.app.desk.check(0, part.clone());
+    w.app.act(&mut w.all);
+    let asked = |what: fn(&Get) -> bool| {
+        w.app.ups.iter().rev().find_map(|up| match up {
+            Up::Get { id, get } if what(get) => Some(*id),
+            _ => None,
+        })
+    };
+    let (list, check) = (asked(|it| *it == Get::Agents).unwrap(), asked(|it| matches!(it, Get::Check(_))).unwrap());
+    let out = stands(part.clone(), Is::SignedOut).map(Got::Checked);
+    w.app.desk.hear(&road(0), Down::Got { id: check, got: out });
+    w.app.desk.hear(&road(0), Down::Got { id: list, got: Ok(Got::Agents(vec![info(true)])) });
+    assert_eq!(w.is(&part), Some(Is::SignedOut), "it was signed in before the check, not after it");
+}
+
+#[test]
+fn a_stretch_of_a_plan_that_is_over_says_nothing_any_more() {
+    let mut w = World::new();
+    let span = |minutes, left| Span {
+        minutes: Some(minutes),
+        model: String::new(),
+        percent: 34,
+        until: Some(w.app.desk.now() + left),
+    };
+    let used = |spans| Used { agent: "made-up".into(), at: 0, spans, plan: String::new(), ..Used::default() };
+    let (five, week) = (span(300, 60_000), span(10_080, 600_000));
+    w.app.desk.hear(&road(0), Down::Plans(vec![used(vec![five.clone(), week.clone()])]));
+    assert_eq!(w.app.desk.plans_at(0), [used(vec![five, week.clone()])]);
+    w.later(120_000);
+    assert_eq!(w.app.desk.plans_at(0), [used(vec![week])]);
+    w.later(600_000);
+    assert_eq!(w.app.desk.plans_at(0), []);
+}
+
+fn used(agent: &str, at: Ms, spans: &[(u32, u8, Ms)]) -> Used {
+    let span = |(minutes, percent, until): &(u32, u8, Ms)| Span {
+        minutes: Some(*minutes),
+        model: String::new(),
+        percent: *percent,
+        until: Some(*until),
+    };
+    Used { agent: agent.into(), at, spans: spans.iter().map(span).collect(), plan: "max".into(), ..Used::default() }
+}
+
+/// 1,900 read "1k", and a scale had the same number on two of its lines.
+#[test]
+fn a_count_of_tokens_is_rounded_and_never_cut() {
+    for (count, says) in [
+        (0, "0"),
+        (999, "999"),
+        (1_000, "1k"),
+        (1_500, "1.5k"),
+        (1_900, "1.9k"),
+        (9_960, "10k"),
+        // The owner, 27 December: "34.5k", and "millions like 903M". Three digits at most, whatever the unit.
+        (12_600, "12.6k"),
+        (34_480, "34.5k"),
+        (99_960, "100k"),
+        (170_400, "170k"),
+        (999_600, "1M"),
+        (1_200_000, "1.2M"),
+        (24_800_000, "24.8M"),
+        (903_412_345, "903M"),
+        (999_400_000, "999M"),
+        (999_990_000, "1B"),
+        (1_500_000_000, "1.5B"),
+    ] {
+        assert_eq!(nova_desk::words::tokens(count), says, "{count}");
+    }
+    for (count, says) in [(0, "0"), (999, "999"), (1_000, "1,000"), (903_412_345, "903,412,345")] {
+        assert_eq!(nova_desk::words::exact(count), says);
+    }
+}
+
+/// "Thursday" beside a number did not say what is on Thursday.
+#[test]
+fn a_plan_says_that_it_is_new_and_not_only_a_day() {
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let day = 86_400_000;
+    let spans = [(300, 34, now + 7_200_000), (10_080, 62, now + 3 * day), (43_200, 5, now + 20 * day)];
+    w.app.desk.hear(&road(0), Down::Plans(vec![used("made-up", now, &spans)]));
+    let until: Vec<_> = w.app.desk.plans()[0].limits.iter().map(|it| it.until.clone()).collect();
+    assert!(until.len() == 3 && until.iter().all(|it| it.starts_with("new ")), "{until:?}");
+}
+
+/// The owner drew it anew on 23 December: each plan with all of its stretches, and the computer first at the right. The
+/// network only for who asks for it.
+#[test]
+fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_wants_to_see() {
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let mut plan = used("made-up", now, &[(300, 34, now + 7_200_000), (10_080, 91, now + 9_200_000)]);
+    let of_model = Span { model: "Fable".into(), ..plan.spans[0].clone() };
+    plan.spans.push(of_model);
+    w.app.desk.hear(&road(0), Down::Plans(vec![plan]));
+    let load =
+        Load { busy: 0.124, cores: 10, used: 9.26, all: 24.0, net: [61_000.0, 3_000.0], disk: Some([38.4, 494.0]) };
+    let says = |w: &World| {
+        let all = w.app.desk.numbers(Some(&load)).into_iter();
+        all.filter(|it| it.fact != Fact::Computers).map(|it| (it.words, it.parts, it.heard)).collect::<Vec<_>>()
+    };
+    let one = |words: &str, heard: &str| (words.to_owned(), vec![], heard.to_owned());
+    let part = |name: &str, says: &str| (name.to_owned(), says.to_owned());
+    let all = [
+        (
+            String::new(),
+            vec![part("5 h", "34%"), part("Week", "91%")],
+            // No computer has it, so its id stands there as a name does: with a large first letter.
+            "Made-up, 34% of 5 hours used, 91% of week used".to_owned(),
+        ),
+        one("12%", "Processor 12%"),
+        one("9.3 GB", "9.3 GB of memory in use"),
+        one("38 GB free", "38 GB free on the disk"),
+    ];
+    assert_eq!(says(&w), all);
+    assert!(w.app.desk.numbers(None)[0].nearly);
+    w.app.desk.say_or_not(Fact::Processor);
+    w.app.desk.say_or_not(Fact::Network);
+    assert_eq!(says(&w), [all[0].clone(), all[2].clone(), all[3].clone(), one("60 KB/s", "Network 60 KB/s")]);
+
+    w.app.desk.say_or_not(Fact::Disk);
+    assert!(!w.app.desk.says(Fact::Disk));
+    w.app.desk.say_or_not(Fact::Disk);
+    // Under a tenth it gets a little louder, and not before.
+    let loud = |disk| {
+        w.app
+            .desk
+            .numbers(Some(&Load { disk, ..load }))
+            .iter()
+            .find(|it| it.fact == Fact::Disk)
+            .map(|it| (it.words.clone(), it.nearly))
+    };
+    assert_eq!(loud(Some([97.2, 926.0])), Some(("97 GB free".into(), false)));
+    assert_eq!(loud(Some([9.44, 926.0])), Some(("9.4 GB free".into(), true)));
+    assert_eq!(loud(None), None, "a computer from before this says nothing");
+    let disk = &load_meters(&load, Fact::Disk)[0];
+    assert_eq!((&*disk.name, &*disk.words), ("Free on the disk", "38 GB of 494 GB"));
+
+    let plan = &w.app.desk.plans()[0];
+    let limits: Vec<_> = plan.limits.iter().map(|it| (&*it.name, it.percent, &*it.until)).collect();
+    let anew = [("5 hours", 34, "new in 2 h 00"), ("Week", 91, "new in 2 h 34"), ("Fable", 34, "new in 2 h 00")];
+    assert_eq!((&*plan.about(0), &limits[..]), ("Max", &anew[..]));
+    let memory = &load_meters(&load, Fact::Memory)[0];
+    assert_eq!((&*memory.words, memory.under.as_deref()), ("9.3 GB", Some("14.7 GB free of 24 GB")));
+}
+
+/// "The computer first, at the left, then folder, branch, context", of each session its own.
+#[test]
+fn a_session_says_where_it_is_whichever_is_in_front() {
+    let mut all = vec![Engine::new("PC", 7), Engine::new("Tower", 8)];
+    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
+    let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
+    w.rest();
+    let (shop, site) = (w.all[0].space("Shop"), w.all[1].space("Site"));
+    let (one, other) = (w.all[0].thread(shop, "Pay twice"), w.all[1].thread(site, "New page"));
+    w.all[0].change(one, |it| it.branch = Some("fix/pay".into()));
+    w.rest();
+    let says = |w: &World, thing| {
+        let all = w.app.desk.numbers_of(thing).into_iter();
+        all.map(|it| if it.words.is_empty() { it.parts[0].1.clone() } else { it.words }).collect::<Vec<_>>()
+    };
+    assert_eq!(says(&w, one), ["PC", "Shop", "fix/pay"]);
+    assert_eq!(says(&w, other), ["Tower", "Site"]);
+    // It is drawn anew when one part of it changes, though nothing else does.
+    let changes: [fn(&mut Thing); 2] = [
+        |it| it.branch = Some("main".into()),
+        |it| it.fill = Some(Fill { used: 32_000, all: 200_000, ..Fill::default() }),
+    ];
+    for change in changes {
+        w.app.shows.clear();
+        w.all[0].change(one, change);
+        w.rest();
+        assert!(w.app.shows.contains(&Show::Thing(one)), "{:?}", w.app.shows);
+    }
+    assert_eq!(says(&w, one), ["PC", "Shop", "main", "16%"]);
+    w.app.desk.say_or_not(Fact::Folder);
+    assert_eq!(says(&w, one), ["PC", "main", "16%"]);
+}
+
+/// Limits were thirty hours old until somebody pressed Refresh.
+#[test]
+fn whoever_looks_at_limits_that_are_older_than_five_minutes_has_them_asked_once() {
+    let mut w = World::new();
+    let min = 60_000;
+    let asked = |w: &mut World| {
+        w.app.desk.plans_again();
+        let all = w.app.desk.take();
+        all.iter().filter(|it| matches!(it, nova_desk::Out::Say { up: Up::Get { get: Get::Plans, .. }, .. })).count()
+    };
+    w.later(10 * min);
+    let now = w.app.desk.now();
+    w.app.desk.hear(&road(0), Down::Plans(vec![used("claude", now, &[(300, 34, now + 60 * min)])]));
+    assert_eq!(asked(&mut w), 0, "they are new");
+    w.later(5 * min);
+    let plan = w.app.desk.plans().remove(0);
+    assert_eq!(plan.about(w.app.desk.now() - plan.at), "5 min ago", "they stay, and say how old they are");
+    assert_eq!((asked(&mut w), asked(&mut w)), (1, 0), "never two questions at once");
+    // It never answers, and minutes later the first question still waits.
+    w.later(20 * min);
+    assert_eq!(asked(&mut w), 0);
+}
+
+/// A program that has nothing newer to say is left in peace: who comes to the window ten times a minute asks once.
+#[test]
+fn a_computer_that_answered_with_old_limits_is_not_asked_again_for_five_minutes() {
+    let mut w = World::new();
+    let min = 60_000;
+    w.later(60 * min);
+    let old = w.app.desk.now() - 30 * min;
+    let limits = vec![used("claude", old, &[(300, 34, old + 90 * min)])];
+    w.app.desk.hear(&road(0), Down::Plans(limits.clone()));
+    let asked = |w: &mut World| {
+        w.app.desk.plans_again();
+        let mut all = w.app.desk.take().into_iter();
+        all.find_map(|it| {
+            if let nova_desk::Out::Say { up: Up::Get { id, get: Get::Plans }, .. } = it { Some(id) } else { None }
+        })
+    };
+    let id = asked(&mut w).expect("they are old");
+    w.app.desk.hear(&road(0), Down::Got { id, got: Ok(Got::Plans(limits)) });
+    assert_eq!(asked(&mut w), None, "it said just now that it knows no more");
+    w.later(5 * min);
+    assert!(asked(&mut w).is_some(), "and now it may");
+}
+
+/// In the pop-up under each plan. What nobody said is not there, and never zero.
+#[test]
+fn a_plan_says_the_tokens_of_today_and_of_seven_days_and_the_three_models_that_used_the_most() {
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let day = 86_400_000;
+    w.app.desk.hear(
+        &road(0),
+        Down::Plans(vec![
+            used("claude", now, &[(300, 34, now + 60_000)]),
+            used("codex", now, &[(300, 1, now + 60_000)]),
+        ]),
+    );
+    assert_eq!(w.app.desk.plans()[0].tokens, None);
+    let of = |model: &str, days: Ms, tokens| Spending {
+        agent: "claude".into(),
+        model: model.into(),
+        at: now - days * day,
+        tokens,
+        ..Spending::default()
+    };
+    w.all[0].spent = vec![
+        of("claude-opus-5-6", 0, 1_200_000),
+        of("claude-opus-5-6", 6, 3_000_000),
+        of("claude-opus-5-6", 7, 9_000_000),
+        of("claude-sonnet-5-6", 1, 500_000),
+        of("claude-haiku-5-5", 1, 40_000),
+        of("claude-fable-5-2", 2, 90_000),
+        of("", 2, 10_000),
+    ];
+    w.app.desk.ask_spent();
+    w.rest();
+    // The engine of this test has no plans to answer with.
+    w.app.desk.hear(
+        &road(0),
+        Down::Plans(vec![
+            used("claude", now, &[(300, 34, now + 60_000)]),
+            used("codex", now, &[(300, 1, now + 60_000)]),
+        ]),
+    );
+    let all = w.app.desk.plans();
+    let it = all[0].tokens.as_ref().unwrap();
+    assert_eq!((&*it.today, &*it.week), ("1.2M", "4.8M"));
+    let models: Vec<_> = it.models.iter().map(|(name, tokens)| (&**name, &**tokens)).collect();
+    assert_eq!(models, [("Opus 5.6", "4.2M"), ("Sonnet 5.6", "500k"), ("Fable 5.2", "90k")]);
+    assert_eq!(all[1].tokens, None, "of the other one nothing is known");
+}
+
+/// Copilot stood there as "copilot" when no computer had it any more.
+#[test]
+fn what_an_agent_used_has_its_name_also_when_it_is_not_installed() {
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let of = |agent: &str, tokens| Spending {
+        agent: agent.into(),
+        model: String::new(),
+        at: now,
+        tokens,
+        ..Spending::default()
+    };
+    w.all[0].spent = vec![of("codex", 4), of("copilot", 3), of("antigravity", 2), of("grok", 1)];
+    w.app.desk.ask_spent();
+    w.rest();
+    let rows = w.app.desk.usage_history(&[now - 3_600_000]);
+    let names: Vec<_> = rows.iter().skip(1).map(|it| &*it.name).collect();
+    assert_eq!(names, ["Codex", "GitHub Copilot", "Antigravity", "Grok Build"], "what was used most first");
+}
+
+#[test]
+fn a_plan_that_two_computers_use_is_there_once_and_another_one_beside_it() {
+    let mut w = two();
+    let now = w.app.desk.now();
+    let (hour, day) = (3_600_000, 86_400_000);
+    // The second heard it later. Its week ends at the same moment, a second beside it.
+    w.app.desk.hear(&road(0), Down::Plans(vec![used("claude", now - 2 * hour, &[(10_080, 40, now + 2 * day)])]));
+    w.app.desk.hear(&road(1), Down::Plans(vec![used("claude", now, &[(10_080, 44, now + 2 * day + 1_000)])]));
+    let all = w.app.desk.plans();
+    assert_eq!((all.len(), all[0].limits[0].percent, &*all[0].name), (1, 44, "Claude Code"));
+    assert_eq!((all[0].at, &all[0].computer), (now, &None));
+    // Somebody else is signed in there.
+    w.app.desk.hear(&road(1), Down::Plans(vec![used("claude", now, &[(10_080, 5, now + 5 * day)])]));
+    let all = w.app.desk.plans();
+    assert_eq!(all.iter().map(|it| it.limits[0].percent).collect::<Vec<_>>(), [40, 5]);
+    assert_eq!(&*all[0].about(now - all[0].at), "2 h ago");
+    assert!(all.iter().all(|it| it.computer.is_some()));
+    assert_eq!(
+        w.app.desk.numbers(None).iter().filter(|it| it.fact == Fact::Plans).count(),
+        1,
+        "one sign for one maker"
+    );
+}
+
+/// With a second computer of the person.
+fn two() -> World {
+    let mut w = World::new();
+    let host = Host {
+        id: HostId(uuid::Uuid::from_u128(77)),
+        name: "Tower".into(),
+        system: "linux".into(),
+        laptop: false,
+        version: "1".into(),
+    };
+    let (start, nova) = (StartId(uuid::Uuid::from_u128(78)), ThingId(uuid::Uuid::from_u128(79)));
+    w.app.desk.link(&road(1));
+    w.app.desk.hear(&road(1), Down::Welcome { protocol: PROTOCOL, host, start, nova });
+    w.app.desk.take();
+    w
+}
+
+#[test]
+fn the_page_usage_is_one_tab_and_it_comes_back() {
+    let mut w = World::new();
+    w.app.desk.run(Command::Usage);
+    assert_eq!((w.app.desk.front(), w.app.desk.tabs().len()), (View::Usage, 1));
+    assert_eq!(&*w.app.desk.tabs()[0].short, "Usage");
+    w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.run(Command::Usage);
+    assert_eq!(w.app.desk.front(), View::Usage);
+    w.app.desk.run(Command::Close);
+    assert_ne!(w.app.desk.front(), View::Usage);
+    w.app.desk.run(Command::Usage);
+    let open = w.app.desk.tabs().iter().filter(|it| it.main == View::Usage).count();
+    assert_eq!((w.app.desk.front(), open), (View::Usage, 1));
+}
+
+#[test]
+fn a_hanging_server_says_after_ten_seconds_what_it_waits_for_and_when_it_gives_up() {
+    use nova_desk::connected::{Connected, Row as ConnRow};
+    use nova_model::servers::{Reach, Works};
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let (prog, addr) = (ServerId::new(), ServerId::new());
+    let make = |id: ServerId, name: &str, reach: Reach, began: Ms, loading: bool| Server {
+        id,
+        rev: 0,
+        name: name.into(),
+        reach,
+        keys: vec![],
+        login: None,
+        on: true,
+        not_in: vec![],
+        works: Works::Trying,
+        tools: vec![],
+        mail: None,
+        agents: false,
+        inbox: false,
+        thinks: false,
+        writes: false,
+        presses: false,
+        apart: false,
+        brings: vec![],
+        trying: Some((began, began + 60_000)),
+        loading,
+        made: began,
+    };
+    let a = make(prog, "hangs", Reach::Program { command: "hang".into(), args: vec![] }, now - 5_000, false);
+    let b = make(addr, "slow", Reach::Address("https://slow.example/mcp".into()), now - 5_000, false);
+    w.all[0].write(vec![Row::Server(a), Row::Server(b)], vec![]);
+    w.rest();
+    let mut c = Connected::default();
+    let _ = c.turn(&w.app.desk, None, 100.0);
+    // Under 10 s it says "trying it" and schedules a redraw right at 10 s.
+    let turn_mid = c.turn(&w.app.desk, None, 105.0);
+    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "trying it");
+    assert!(turn_mid.next.is_some_and(|at| (at - 110.0).abs() < 0.5), "should wake at 10 s: {:?}", turn_mid.next);
+    // After 10 s it says what it waits for and when it gives up, and keeps ticking.
+    let a = make(prog, "hangs", Reach::Program { command: "hang".into(), args: vec![] }, now - 15_000, false);
+    let b = make(addr, "slow", Reach::Address("https://slow.example/mcp".into()), now - 15_000, false);
+    w.all[0].write(vec![Row::Server(a), Row::Server(b)], vec![]);
+    w.rest();
+    let turn_late = c.turn(&w.app.desk, None, 115.0);
+    assert_eq!(
+        c.stands(&w.app.desk, ConnRow::Server(prog)).about,
+        "waiting for its program to answer, gives up in 45 s"
+    );
+    assert_eq!(
+        c.stands(&w.app.desk, ConnRow::Server(addr)).about,
+        "waiting for the server to answer, gives up in 45 s"
+    );
+    assert!(
+        turn_late.next.is_some_and(|at| (at - 116.0).abs() < 0.2),
+        "should tick while hanging: {:?}",
+        turn_late.next
+    );
+    // One that is loading (printing download progress) says that it loads, both early and after 10 s.
+    let loading_early = make(prog, "hangs", Reach::Program { command: "npx".into(), args: vec![] }, now - 3_000, true);
+    w.all[0].write(vec![Row::Server(loading_early)], vec![]);
+    w.rest();
+    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "loading");
+    let loading_late = make(prog, "hangs", Reach::Program { command: "npx".into(), args: vec![] }, now - 15_000, true);
+    w.all[0].write(vec![Row::Server(loading_late)], vec![]);
+    w.rest();
+    assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "loading, gives up in 45 s");
+}
+
+/// The hour is one of the wall, and what is days away is not called tomorrow.
+#[test]
+fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
+    use nova_desk::words::opens;
+    const HOUR: i64 = 3_600_000;
+    // It is 20:00 there, two hours ahead.
+    let (now, ahead) = (18 * HOUR, 2 * HOUR);
+    let says = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR].map(|until| opens(until, now, ahead));
+    assert_eq!(
+        says,
+        [
+            "It is open again.",
+            "It opens again at 21:07.",
+            "It opens again tomorrow at 1:00.",
+            "It opens again in 4 days."
+        ]
+    );
+}
+
+/// Every setting there is, so that a new one is tried here by itself: an agent sets it, and the person takes it back.
+#[test]
+fn an_agent_sets_what_the_page_shows_and_only_proposes_what_i_alone_decide() {
+    use nova_desk::{Desk, HERE, Out};
+    use nova_model::tools::SetHere;
+    let mut d = Desk::open([], 0, [0; 16]);
+    d.link(HERE);
+    let host = nova_model::Host {
+        id: HostId::new(),
+        name: "Desk".into(),
+        system: "test".into(),
+        laptop: false,
+        version: "1".into(),
+    };
+    d.hear(HERE, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+    d.hear(HERE, Down::Rights(Rights::All));
+    d.take();
+    d.look_again();
+    let id = d
+        .take()
+        .into_iter()
+        .find_map(|it| if let Out::Say { up: Up::Get { id, get: Get::Agents }, .. } = it { Some(id) } else { None })
+        .unwrap();
+    let opus = ModelInfo {
+        id: "opus".into(),
+        label: "Opus".into(),
+        efforts: vec!["low".into(), "high".into()],
+        usual: None,
+        is: None,
+    };
+    let one = |name: &str, label: &str, models| AgentInfo {
+        name: name.into(),
+        label: label.into(),
+        version: Some("1".into()),
+        signed_in: Some(true),
+        models,
+        ..info(true)
+    };
+    d.hear(
+        HERE,
+        Down::Got {
+            id,
+            got: Ok(Got::Agents(vec![one("claude", "Claude Code", vec![opus]), one("codex", "Codex", vec![])])),
+        },
+    );
+    let ask = |d: &mut Desk, key: Option<&str>, to: Option<&str>| {
+        let own = |it: Option<&str>| it.map(String::from);
+        d.hear(HERE, Down::SetHere(SetHere { id: uuid::Uuid::nil(), key: own(key), to: own(to) }));
+        d.take()
+            .into_iter()
+            .find_map(|it| if let Out::Say { up: Up::Paged { answer, .. }, .. } = it { Some(answer) } else { None })
+            .unwrap()
+    };
+    let all = d.settings();
+    let list = ask(&mut d, None, None).text;
+    assert!(all.len() > 15 && all.iter().all(|it| list.contains(&format!("{}: {} = ", it.key, it.whole()))), "{list}");
+    let mut proposed = vec![];
+    for it in all {
+        assert!(it.all.iter().any(|one| one.0 == it.now), "{it:?}");
+        for (to, says) in it.all.iter().filter(|one| one.0 != it.now) {
+            let done = ask(&mut d, Some(it.key), Some(&says.to_uppercase()));
+            let set = done.set.clone().unwrap_or_else(|| panic!("{it:?} {to}: {}", done.text));
+            assert_eq!((done.ok, &set.key[..], &set.was, &set.now), (true, it.key, &it.now, to));
+            let now = d.setting(it.key).unwrap().now;
+            assert_eq!(now, if set.asks { it.now.clone() } else { to.clone() }, "{}", it.key);
+            if set.asks {
+                proposed.push(it.key);
+            }
+            assert!(d.set(it.key, &set.was));
+            assert_eq!(d.setting(it.key).unwrap(), it);
+        }
+        let no = ask(&mut d, Some(it.key), Some("no such choice"));
+        assert!(!no.ok && no.set.is_none(), "{}: {}", it.key, no.text);
+    }
+    proposed.dedup();
+    // What agents may see of me and do is mine to say.
+    assert_eq!(proposed, ["agents-may", "visits"]);
+    let own = ask(&mut d, Some("search-with"), Some("https://evil.test/?q=%s")).set.unwrap();
+    assert!(own.asks && d.searches().0 == "Google");
+    // Who begins, with a model and how long it thinks.
+    let first = ask(&mut d, Some("begins-with"), Some("opus low")).set.unwrap();
+    assert_eq!((first.now.as_str(), first.asks), ("Opus low", false));
+    assert!(d.set("begins-with", &first.was));
+    assert_eq!(d.setting("begins-with").unwrap().now, first.was);
+}
+
+/// "I want it to have a nice tooltip that breaks it down."
+#[test]
+fn a_card_says_who_takes_the_computer_and_an_older_engine_leaves_that_out() {
+    let mut w = World::new();
+    w.rest();
+    let shop = w.all[0].space("Shop");
+    let thing = w.all[0].thread(shop, "Pay twice");
+    w.rest();
+    let load = Load { busy: 0.41, cores: 8, used: 8.0, all: 16.0, net: [2.5e6, 0.0], disk: Some([212.0, 494.0]) };
+    let says = |w: &World, fact, minute| -> Vec<(String, String)> {
+        w.app.desk.foot_card(&road(0), fact, &load, minute).into_iter().map(|it| (it.name, it.words)).collect()
+    };
+    let own = |all: &[(&str, &str)]| all.iter().map(|it| (it.0.to_owned(), it.1.to_owned())).collect::<Vec<_>>();
+    assert_eq!(
+        says(&w, Fact::Processor, None),
+        own(&[("Processor", "41%"), ("", ""), ("", ""), ("", "")]),
+        "their place waits for them"
+    );
+
+    let takes = |by, busy, size| Takes { by, busy, size };
+    w.all[0].takes = vec![
+        takes(By::Nova, 0.02, 0.25),
+        takes(By::Pages, 0.04, 1.5),
+        takes(By::Session(thing), 0.06, 0.5),
+        takes(By::Job { thing, job: nova_model::JobId::new() }, 0.1, 1.0),
+        takes(By::Other("chrome".into()), 0.12, 2.0),
+        takes(By::Other(String::new()), 0.5, 1.0),
+        takes(By::Unknown(serde_json::json!({"dream": 1})), 0.9, 9.0),
+    ];
+    w.app.desk.ask_takes(&road(0), false);
+    w.app.desk.ask_takes(&road(0), false);
+    let asks: Vec<u64> = w
+        .app
+        .desk
+        .take()
+        .iter()
+        .filter_map(|it| match it {
+            nova_desk::Out::Say { up: Up::Get { id, get: Get::Takes { disk: false } }, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let [id] = asks[..] else { panic!("one question at a time: {asks:?}") };
+    w.app.desk.hear(&road(0), Down::Got { id, got: Ok(Got::Takes(w.all[0].takes.clone())) });
+    assert_eq!(
+        says(&w, Fact::Processor, None),
+        own(&[("Processor", "41%"), ("Pay twice", "16%"), ("Chrome", "12%"), ("Web pages", "4%")])
+    );
+    assert_eq!(
+        says(&w, Fact::Memory, None),
+        own(&[
+            ("Memory", "8.0 GB of 16 GB"),
+            ("Nova", "256 MB"),
+            ("Web pages", "1.5 GB"),
+            ("Agents", "1.5 GB"),
+            ("Everything else", "4.8 GB")
+        ])
+    );
+    assert_eq!(
+        says(&w, Fact::Network, Some([31e6, 0.0])),
+        own(&[("Network", "2.5 MB/s"), ("Comes in", "2.5 MB/s"), ("Came in, last minute", "31 MB")])
+    );
+    // Somebody looks again later: the numbers are old and go, and every line stays where the new ones come.
+    let mut later = World::new();
+    later.rest();
+    let ask = |w: &mut World, disk| {
+        w.app.desk.ask_takes(&road(0), disk);
+        w.app.desk.take().iter().find_map(|it| match it {
+            nova_desk::Out::Say { up: Up::Get { id, get: Get::Takes { .. } }, .. } => Some(*id),
+            _ => None,
+        })
+    };
+    let id_then = ask(&mut later, false).unwrap();
+    let all = vec![takes(By::Nova, 0.02, 0.25), takes(By::Pages, 0.04, 1.5)];
+    later.app.desk.hear(&road(0), Down::Got { id: id_then, got: Ok(Got::Takes(all)) });
+    later.app.now += 11_000;
+    later.rest();
+    ask(&mut later, false).unwrap();
+    assert_eq!(
+        says(&later, Fact::Memory, None),
+        own(&[("Memory", "8.0 GB of 16 GB"), ("Nova", ""), ("Web pages", ""), ("Everything else", "")])
+    );
+    assert_eq!(says(&later, Fact::Processor, None), own(&[("Processor", "41%"), ("Web pages", ""), ("Nova", "")]));
+    assert!(later.app.desk.runs(&road(0), Fact::Memory).is_none(), "the sheet says no old number either");
+    let lines = |w: &World| -> Vec<(String, String, Vec<String>)> {
+        let all = w.app.desk.runs(&road(0), Fact::Processor).unwrap();
+        all.into_iter()
+            .map(|it| (it.name, it.words, it.inside.into_iter().map(|it| it.name + " " + &it.words).collect()))
+            .collect()
+    };
+    let line = |name: &str, words: &str, inside: &[&str]| {
+        (name.to_owned(), words.to_owned(), inside.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>())
+    };
+    let ours = [line("Pay twice", "16%", &["A command 10%"]), line("Web pages", "4%", &[]), line("Nova", "2%", &[])];
+    assert_eq!(lines(&w), [&ours[..], &[line("Other programs", "62%", &["Chrome 12%", "All others 50%"])]].concat());
+    // Another computer says no names.
+    w.app.desk.ask_takes(&road(0), false);
+    let far = w.all[0].takes.iter().filter(|it| it.by != By::Other("chrome".into())).cloned().collect();
+    w.app.desk.hear(&road(0), Down::Got { id: id + 1, got: Ok(Got::Takes(far)) });
+    assert_eq!(lines(&w).last().unwrap(), &line("Other programs", "50%", &[]));
+    let id = id + 1;
+    // One from before this refuses the question.
+    w.app.desk.ask_takes(&road(0), true);
+    let id = id + 1;
+    w.app.desk.hear(&road(0), Down::Got { id, got: Err(No { code: NoCode::Invalid, words: "Too old.".into() }) });
+    assert_eq!(says(&w, Fact::Disk, None), own(&[("Free", "212 GB of 494 GB")]));
+}
+
+/// "Choose which ones you want": and in which order.
+#[test]
+fn the_line_at_the_bottom_stands_in_the_order_that_was_given_to_it() {
+    let mut w = World::new();
+    let load = Load { busy: 0.1, cores: 8, used: 8.0, all: 16.0, net: [0.0; 2], disk: Some([212.0, 494.0]) };
+    let says = |w: &World| w.app.desk.numbers(Some(&load)).into_iter().map(|it| it.fact).collect::<Vec<_>>();
+    assert_eq!(says(&w), [Fact::Processor, Fact::Memory, Fact::Disk]);
+    w.app.desk.put_in_foot(Fact::Disk, 0);
+    assert_eq!(says(&w), [Fact::Disk, Fact::Processor, Fact::Memory]);
+    w.app.desk.put_in_foot(Fact::Disk, 99);
+    assert_eq!(w.app.desk.foot().last().unwrap().0, Fact::Disk, "behind the last one there is none");
+}
+
+/// "Connect again" with the same wrong key, or without the program that starts it, gave the same answer for ever.
+#[test]
+fn a_row_that_says_what_is_wrong_has_the_press_that_changes_it() {
+    use nova_desk::connected::{Connected, Does, Row as ConnRow};
+    use nova_model::servers::{AskServer, NO_KEY, NO_PROGRAM, Reach, WANTS_KEY, Works};
+    let at = || Reach::Address("https://fruit.invalid/mcp".into());
+    let by = |command: &str| Reach::Program { command: command.into(), args: vec!["fruit".into()] };
+    let missing = |program: &str| NO_PROGRAM.join(program);
+    let key = |it: &Does| matches!(it, Does::Key(_));
+    let page = |it: &Does| matches!(it, Does::Page(_));
+    let look = |it: &Does| *it == Does::Look;
+    type Leads<'a> = &'a dyn Fn(&Does) -> bool;
+    let all: [(Reach, &[&str], String, &str, Leads); 7] = [
+        (at(), &[], WANTS_KEY.into(), "Give it a key", &key),
+        (at(), &["Authorization"], WANTS_KEY.into(), "Give it a key", &key),
+        (by("fruit"), &["FRUIT_KEY"], format!("FRUIT_KEY {NO_KEY}"), "Give it a key", &key),
+        (by("npx"), &[], missing("npx"), "Get Node", &page),
+        (by("uvx"), &[], missing("uvx"), "Get uv", &page),
+        // Only to try again helps here.
+        (at(), &[], "The address cannot be reached.".into(), "Connect again", &look),
+        (by("fruit"), &[], missing("fruit"), "Connect again", &look),
+    ];
+    for (reach, keys, why, says, leads) in all {
+        let mut w = World::new();
+        let id = ServerId::new();
+        let it = Server {
+            id,
+            rev: 0,
+            name: "orchard".into(),
+            reach: reach.clone(),
+            keys: keys.iter().map(|it| (*it).into()).collect(),
+            login: None,
+            on: true,
+            not_in: vec![],
+            works: Works::No(why.clone()),
+            tools: vec![],
+            mail: None,
+            agents: false,
+            inbox: false,
+            thinks: false,
+            writes: false,
+            presses: false,
+            apart: false,
+            brings: vec![],
+            trying: None,
+            loading: false,
+            made: 1,
+        };
+        w.all[0].write(vec![Row::Server(it.clone())], vec![]);
+        w.rest();
+        let mut c = Connected::default();
+        let (words, does) = c.stands(&w.app.desk, ConnRow::Server(id)).does.unwrap();
+        assert!(words == says && leads(&does), "{why}: {words} {does:?}");
+        if !key(&does) {
+            continue;
+        }
+        // The same server goes to the engine with the new one, and nothing else of it is typed again.
+        let d = &mut w.app.desk;
+        c.adds.key(d, &it);
+        assert_eq!(c.adds.asks().map(|it| (it.secret, it.whose)), Some((true, Some("orchard".into()))));
+        d.take();
+        c.adds.enter(d, " a made up one ".trim());
+        let sent = d.take().into_iter().find_map(|out| match out {
+            Out::Say { up: Up::Get { get: Get::Server(AskServer::Add { text, mail: false }), .. }, .. } => Some(text),
+            _ => None,
+        });
+        let sent = sent.unwrap();
+        let name = keys.first().copied().unwrap_or("Authorization");
+        assert!(sent.contains("orchard") && sent.contains(name) && sent.contains("a made up one"), "{sent}");
+    }
+}
+
+/// Antigravity counts Gemini and the models of others each by themselves, and OMP is signed in with the plans of others.
+#[test]
+fn a_group_of_models_says_its_stretch_and_the_plans_of_others_stand_in_the_card_of_who_uses_them() {
+    use nova_model::health::Theirs;
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let span = |model: &str, minutes| Span {
+        model: model.into(),
+        minutes: Some(minutes),
+        percent: 12,
+        until: Some(now + 7_200_000),
+    };
+    let google = Used {
+        agent: "antigravity".into(),
+        at: now - 3 * 60_000,
+        spans: vec![span("Gemini", 300), span("Gemini", 10_080), span("Opus", 10_080)],
+        no: "Not signed in.".into(),
+        ..Used::default()
+    };
+    let theirs =
+        Theirs { of: "Claude".into(), plan: "Max 5x".into(), spans: vec![span("", 300)], ..Default::default() };
+    let omp = Used { agent: "omp".into(), at: now, others: vec![theirs], ..Used::default() };
+    w.app.desk.hear(&road(0), Down::Plans(vec![google, omp]));
+    let plans = w.app.desk.seats().plans;
+    let names = |all: &[nova_desk::Limit]| all.iter().map(|it| it.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&plans[0].limits), ["Gemini, 5 h", "Gemini, Week", "Opus"]);
+    assert_eq!((&*words::said(now - plans[0].said), &*plans[0].no), ("3 min ago", "Not signed in."));
+    assert_eq!(names(&plans[1].limits), [""; 0]);
+    let other = &plans[1].others[0];
+    assert_eq!((&*other.name, names(&other.limits)), ("Claude, Max 5x", vec!["5 hours".into()]));
+}
+
+/// "Where you should be to finish on pace with your plan usage."
+#[test]
+fn a_limit_says_where_even_use_would_stand_and_how_long_it_lasts_at_this_pace() {
+    const HOUR: i64 = 3_600_000;
+    const DAY: i64 = 24 * HOUR;
+    // A Tuesday at noon.
+    let now = 20_445 * DAY + 12 * HOUR;
+    let limit = |minutes: Option<u32>, percent, until: Option<i64>, said: i64| {
+        let mut w = World::new();
+        w.app.desk.time(now);
+        let span = Span { model: String::new(), minutes, percent, until: until.map(|it| now + it) };
+        let used = Used { agent: "claude".into(), at: now - said, spans: vec![span], ..Used::default() };
+        w.app.desk.hear(&road(0), Down::Plans(vec![used]));
+        w.app.desk.seats().plans[0].limits[0].clone()
+    };
+    let says = |minutes, percent, until, said| {
+        limit(Some(minutes), percent, Some(until), said).even.map(|it| (it.part, it.says)).unwrap_or_default()
+    };
+    let is = |part: u16, says: &str| (part, says.to_owned());
+    let (week, day) = (10_080, 1_440);
+    assert_eq!(says(week, 34, 2 * DAY, 0), is(7_142, "34% used, 71% of the week is over: at this pace it lasts."));
+    let ends = "90% used, 71% of the week is over: at this pace it ends about Wednesday 1:00.";
+    assert_eq!(says(week, 90, 2 * DAY, 0), is(7_142, ends));
+    assert_eq!(says(week, 50, 84 * HOUR, 0), is(5_000, "50% used, 50% of the week is over: at this pace it lasts."));
+    let ends = "80% used, 40% of the 5 hours is over: at this pace it ends about 12:30.";
+    assert_eq!(says(300, 80, 3 * HOUR, 0), is(4_000, ends));
+    let ends = "60% used, 33% of the month is over: at this pace it ends about 30 December.";
+    assert_eq!(says(30 * day, 60, 20 * DAY, 0), is(3_333, ends));
+    // By what was used when it was said, and not as if nothing was since.
+    let old = "50% used, 60% of the 5 hours is over: at this pace it ends about 13:00.";
+    assert_eq!(says(300, 50, 2 * HOUR, HOUR), is(6_000, old));
+    // One that has just begun, one that is used up, and one that is said to be over by now have no pace.
+    assert_eq!(says(week, 9, 7 * DAY - HOUR, 0), is(59, "9% used, 0% of the week is over."));
+    assert_eq!(says(week, 100, 2 * DAY, 0), is(7_142, "100% used, 71% of the week is over."));
+    assert_eq!(says(300, 90, HOUR, 3 * HOUR), is(8_000, "90% used, 80% of the 5 hours is over."));
+    assert_eq!(says(week, 0, 2 * DAY, 0), is(7_142, "0% used, 71% of the week is over: at this pace it lasts."));
+    // Where nobody said when it began there is no mark: also of one that would begin with the next word.
+    let none = (0, String::new());
+    assert_eq!(says(300, 0, 5 * HOUR - 10 * 60_000, 10 * 60_000), none, "nobody used it yet");
+    assert_eq!(says(300, 20, 6 * HOUR, 0), none, "it would begin later");
+    assert_eq!(says(300, 20, -HOUR, 6 * HOUR), none, "it is over");
+    assert_eq!(limit(None, 20, Some(HOUR), 0).even, None);
+    assert_eq!(limit(Some(week), 20, None, 0).even, None);
+}
+
+/// OMP's ChatGPT was the one of Codex, and its Claude was not the one of Claude Code. Both looked like one more plan.
+#[test]
+fn a_plan_that_another_program_spends_too_stands_once_and_another_account_says_so() {
+    use nova_model::health::{Theirs, Whose};
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo { name: "omp".into(), ..info(false) }];
+    let now = w.app.desk.now();
+    let spans = vec![Span { model: String::new(), minutes: Some(10_080), percent: 12, until: Some(now + 7_200_000) }];
+    let theirs = |of: &str, plan: &str, whose| Theirs {
+        of: of.into(),
+        plan: plan.into(),
+        spans: spans.clone(),
+        whose,
+        ..Theirs::default()
+    };
+    let codex = Used { agent: "codex".into(), at: now, plan: "pro".into(), spans: spans.clone(), ..Used::default() };
+    let others = vec![
+        theirs("ChatGPT", "pro", Whose::Same("codex".into())),
+        theirs("Claude", "Max 5x", Whose::Another("claude".into())),
+        theirs("Grok", "", Whose::Untold),
+    ];
+    let omp = Used { agent: "omp".into(), at: now, others, ..Used::default() };
+    let said = |w: &World| {
+        let plans = w.app.desk.seats().plans;
+        let others = plans.into_iter().find(|it| it.agent == "omp").unwrap().others;
+        others.into_iter().map(|it| (it.name, it.about, it.limits.len())).collect::<Vec<_>>()
+    };
+    let is = |name: &str, about: &str, many| (name.to_owned(), about.to_owned(), many);
+    let (claude, grok) = (is("Claude, Max 5x", "not the account of Claude Code", 1), is("Grok", "", 1));
+    w.app.desk.hear(&road(0), Down::Plans(vec![codex, omp.clone()]));
+    assert_eq!(said(&w), [is("Uses your ChatGPT Pro, see Codex", "", 0), claude.clone(), grok.clone()]);
+    // What is nowhere else to be seen stands here.
+    w.app.desk.hear(&road(0), Down::Plans(vec![omp]));
+    assert_eq!(said(&w), [is("ChatGPT, pro", "", 1), claude, grok]);
+}
+
+/// It looked as if that was all, and T3 Code said half as much again.
+#[test]
+fn usage_says_from_when_on_it_knows_an_agent_that_deletes_its_logs() {
+    use nova_model::health::Begins;
+    let mut w = World::new();
+    let (now, day) = (w.app.desk.now(), 86_400_000);
+    let begins = |agent: &str, at| Begins { agent: agent.into(), at };
+    let at = now - 30 * day;
+    w.all[0].logged.begins = vec![begins("claude", at), begins("claude@2", at - 5 * day)];
+    w.app.desk.ask_spent();
+    w.rest();
+    let said = w.app.desk.whole_from(now - 90 * day).unwrap();
+    assert!(said.starts_with("Claude Code from ") && said.ends_with(" on"), "{said}");
+    assert!(!said.contains(','), "two accounts are one agent: {said}");
+    assert_eq!(w.app.desk.whole_from(now - 7 * day), None, "of these days nothing is missing");
+    w.all[0].logged.begins.clear();
+    w.app.desk.ask_spent();
+    w.rest();
+    assert_eq!(w.app.desk.whole_from(now - 90 * day), None);
+}
+
+/// Nova said 900M where T3 Code said 61.4B: what was read again from the cache is processed too.
+#[test]
+fn usage_adds_up_all_kinds_and_a_model_without_a_price_is_not_free() {
+    use nova_model::health::Ran;
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let of = |agent: &str, model: &str, price| Spending {
+        agent: agent.into(),
+        model: model.into(),
+        at: now,
+        tokens: 100,
+        cached: 900,
+        kept: 60,
+        wrote: 30,
+        thought: 20,
+        price,
+        ..Spending::default()
+    };
+    let old = Spending { agent: "codex".into(), at: now, tokens: 50, cost: 40_000, ..Spending::default() };
+    w.all[0].spent = vec![of("claude", "a", Some(2_000_000)), of("claude@2", "b", None), old];
+    let ran = |agent: &str, at, many| Ran { agent: agent.into(), at, many };
+    w.all[0].logged.sessions = vec![ran("claude", now, 2), ran("claude@2", now, 1), ran("claude", now - 7_200_000, 9)];
+    w.app.desk.ask_spent();
+    w.rest();
+    let rows = w.app.desk.usage_history(&[now - 3_600_000]);
+    let (all, claude, codex) = (rows[0].bins[0], &rows[1], rows[2].bins[0]);
+    assert_eq!((all.tokens(), all.again, all.read, all.kept, all.wrote, all.thought), (2_050, 1_800, 20, 120, 60, 40));
+    assert_eq!(
+        (all.untold, all.unpriced),
+        (50, 1_000),
+        "what an older engine does not tell apart is no kind of its own"
+    );
+    // What has no known price is not in it, and the cost no longer looks as if it was.
+    assert_eq!((all.costs().as_deref(), codex.costs().as_deref()), (Some("at least $2.04"), Some("$0.04")));
+    assert_eq!((claude.sessions, rows[0].sessions, rows[2].sessions), (3, 3, 0), "each where it was used last");
+    let costs: Vec<_> = claude.models.iter().map(|it| it.much.costs()).collect();
+    assert!(costs.contains(&None) && costs.contains(&Some("$2.00".into())), "{costs:?}");
+    let says = [(0, "under $0.01"), (4_250_000, "$4.25"), (741_600_000, "$742"), (24_210_400_000, "$24,210")];
+    for (much, says) in says {
+        assert_eq!(nova_desk::words::dollars(much), says);
+    }
+}
+
+/// "Not told" is not none, and of a sum that only some told there was more.
+#[test]
+fn what_a_program_did_not_tell_is_known_and_each_model_has_its_maker() {
+    use nova_model::health::Untold;
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let of = |agent: &str, model: &str, wrote, untold| Spending {
+        agent: agent.into(),
+        model: model.into(),
+        at: now,
+        tokens: 100,
+        wrote,
+        untold,
+        ..Spending::default()
+    };
+    let (kept, wrote) = (Untold { kept: true, ..Untold::default() }, Untold { wrote: true, ..Untold::default() });
+    w.all[0].spent = vec![
+        of("codex", "gpt-6-3-astra", 40, kept),
+        of("copilot", "claude-opus-5-6", 30, wrote),
+        of("omp", "made-at-home", 10, Untold::default()),
+    ];
+    w.app.desk.ask_spent();
+    w.rest();
+    let rows = w.app.desk.usage_history(&[now - 3_600_000]);
+    let all = rows[0].bins[0];
+    assert_eq!((all.tokens(), all.misses), (300, Untold { kept: true, wrote: true, ..Untold::default() }));
+    // Of the hundred of which only a part was told apart the rest is of neither kind.
+    assert_eq!((all.read, all.wrote, all.untold), (150, 80, 70));
+    let maker = |agent: &str| rows.iter().find(|it| it.agent == agent).unwrap().models[0].maker;
+    assert_eq!(["codex", "copilot", "omp"].map(maker), ["OpenAI", "Anthropic", ""]);
+}
+
+/// Credits, requests and money beside a plan, each in its own words, and what was not said is left out.
+#[test]
+fn a_card_says_what_a_plan_counts_in_a_unit_of_its_own() {
+    use nova_model::health::{Amount, Theirs};
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let of = |name: &str, unit: &str, [used, of, left]: [Option<u64>; 3]| Amount {
+        name: name.into(),
+        unit: unit.into(),
+        used,
+        of,
+        left,
+        ..Amount::default()
+    };
+    let amounts = vec![
+        of("Extra usage", "usd", [Some(12_500), Some(50_000), None]),
+        of("", "credits", [None, None, Some(1_042_500)]),
+        Amount { minutes: Some(10_080), ..of("", "requests", [Some(120_000), Some(300_000), None]) },
+        Amount { until: Some(now - 1), ..of("Monthly limit", "credits", [Some(9_000), Some(40_000), None]) },
+        of("Extra usage", "chf", [Some(0), None, None]),
+        of("Nobody said", "credits", [None; 3]),
+    ];
+    let theirs =
+        Theirs { of: "Codex".into(), amounts: vec![of("", "credits", [None, None, Some(7_000)])], ..Theirs::default() };
+    // One that has no stretch at all has its card too.
+    let used = Used { agent: "claude".into(), at: now, amounts, others: vec![theirs], ..Used::default() };
+    w.app.desk.hear(&road(0), Down::Plans(vec![used]));
+    let plans = w.app.desk.seats().plans;
+    let says = |all: &[nova_desk::Extra]| {
+        all.iter().map(|it| [&*it.name, &*it.says, &*it.until].join(" ").trim_end().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        says(&plans[0].extras),
+        [
+            "Extra usage $12.50 of $50",
+            "Credits 1,042.5 left",
+            "Week 120 of 300 requests",
+            "Monthly limit up to 40 credits new again",
+            "Extra usage 0 CHF used"
+        ]
+    );
+    assert_eq!(says(&plans[0].others[0].extras), ["Credits 7 left"]);
+}
+
+/// Antigravity counts nothing but groups of models, and at the foot it was missing.
+#[test]
+fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest() {
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let span = |model: &str, minutes, percent| Span {
+        model: model.into(),
+        minutes: Some(minutes),
+        percent,
+        until: Some(now + 7_200_000),
+    };
+    let spans = |agent: &str, spans| Used { agent: agent.into(), at: now, spans, ..Used::default() };
+    let all = vec![span("Gemini", 300, 12), span("Gemini", 10_080, 40), span("Claude and GPT", 10_080, 61)];
+    let mixed = vec![span("", 300, 5), span("Opus", 10_080, 70)];
+    w.app.desk.hear(&road(0), Down::Plans(vec![spans("antigravity", all), spans("claude", mixed)]));
+    let numbers = w.app.desk.numbers(None);
+    let of = |agent: &str| numbers.iter().find(|it| it.agent == agent).unwrap().parts.clone();
+    assert_eq!(of("antigravity"), [("Week".to_owned(), "61%".to_owned())]);
+    assert_eq!(
+        of("claude"),
+        [("5 h".to_owned(), "5%".to_owned())],
+        "beside a stretch for all a single model waits on the page"
+    );
+}
