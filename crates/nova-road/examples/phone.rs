@@ -185,6 +185,23 @@ async fn request(socket: &mut TcpStream) -> Trial<String> {
     Ok(action.into())
 }
 
+// One prompt and 1,999 distinct messages in the same open conversation.
+// Each "say" starts a new item, unlike the increments of the logbook.
+fn archive() -> String {
+    let entries = [
+        "The last ferry left on time.",
+        "The backup light came on when we switched off the main supply.",
+        "Both ramps passed inspection.",
+        "The morning crew checked the west pier and replaced a damaged marker.",
+    ];
+    let mut script = String::new();
+    for (n, entry) in (1..=1_998).zip(entries.iter().cycle()) {
+        script.push_str(&format!("say Entry {n}. {entry}\n"));
+    }
+    script.push_str("say End of archive.");
+    script
+}
+
 // One answer in 200 increments. The last line is visible only when the entire log arrives.
 fn logbook() -> String {
     let page = [
@@ -244,6 +261,7 @@ async fn serve(listener: TcpListener) -> Trial<()> {
         "Check the beacon": "say The beacon\nhold\nmore \\sis offline.\nask cargo test --test beacon\nwait",
         "Check again": "say The light is back.",
         "Read the logbook": logbook(),
+        "Read the archive": archive(),
         "Check the tide": "say High tide at noon.",
         "Verify the chart": "ask cargo test --test chart\nfail The tide table is missing."
     });

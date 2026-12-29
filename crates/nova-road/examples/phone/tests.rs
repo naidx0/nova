@@ -62,6 +62,62 @@ async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_open_archive_receives_two_thousand_distinct_messages_over_the_relay() {
+    use nova_desk::Is;
+    use nova_model::Mark;
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
+    let addr = listener.local_addr().expect("port").to_string();
+    let walk = async {
+        let invite = call(&addr, "GET /invite").await;
+        let client = online(invite["relay"].as_str().expect("relay")).await.expect("phone");
+        let road = client.pair(invite["link"].as_str().expect("link"), invite["digits"].as_str().expect("digits"))
+            .await.expect("pair");
+        let mut phone = Window::new(road, Saved::new(), 65);
+        phone.until(|w| w.here() && w.agents && w.listed).await.expect("list");
+        let thread = phone.desk.threads()[0];
+        assert_eq!(phone.desk.thing(thread).expect("session").name, "Harbour lights");
+        phone.open(thread).await.expect("open before the first item");
+        let start = std::time::Instant::now();
+        phone.say(thread, "Read the archive").expect("send");
+        // The list may already say the turn ended while the final item is still on its way.
+        phone.until(|w| {
+            w.desk.rows(thread) >= 2_000
+                && w.desk.thing(thread).is_some_and(|t| matches!(t.mark, Mark::Seen | Mark::Fresh))
+                && w.has(thread, "End of archive.")
+        }).await.expect("archive complete");
+        let mut ids = std::collections::HashSet::new();
+        let mut messages = phone.desk.talk(thread).filter_map(|row| {
+            let text = match row.is {
+                Is::Said(m) => m.text,
+                Is::Words { text, live: false } => text,
+                _ => return None,
+            };
+            assert!(ids.insert(row.id.item), "each message has its own item");
+            Some(text)
+        });
+        assert_eq!(messages.next(), Some("Read the archive"));
+        for n in 1..=1_998 {
+            assert!(messages.next().is_some_and(|text| text.starts_with(&format!("Entry {n}. "))));
+        }
+        assert_eq!(messages.next(), Some("End of archive."));
+        assert_eq!(messages.next(), None);
+        assert_eq!(ids.len(), 2_000);
+        assert!(!phone.desk.around(thread).older);
+        println!("2,000 messages in one window over the relay in {:?}", start.elapsed());
+        let proof = call(&addr, "GET /proof").await;
+        assert_eq!(proof["relay"], true);
+        assert_eq!(proof["sent"], 1);
+        call(&addr, "POST /quit").await;
+        client.close().await;
+    };
+    timeout(Duration::from_secs(120), async {
+        let (result, _) = tokio::join!(serve(listener), walk);
+        result.expect("host");
+    }).await.expect("archive walk completed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_turn_uses_the_restarted_relay_once_while_the_home_route_recovers() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
     let addr = listener.local_addr().expect("port").to_string();
