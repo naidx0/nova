@@ -1,0 +1,720 @@
+//! The first minute: what stands in the way of the first answer, and the one press that takes it out of the way. What that
+//! is, `nova_desk` knows (`first.rs`).
+
+use nova_desk::Shape;
+use nova_desk::connected::{Gets, Row, asked};
+use nova_desk::first::{Could, Wrong, did_not_install, did_not_sign_in, is_offline, signs};
+use nova_desk::known;
+use nova_model::health::{Is, Part};
+use nova_model::{AgentInfo, Ms, ThingId};
+use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
+
+use crate::news::News;
+use crate::nova::Nova;
+use crate::press::press;
+use crate::start::Icon;
+use crate::{clock, control, marks, pages, signs, talk, terminal};
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod walk_tests;
+
+pub const SHEET: Sheet = sheet!("first.css");
+
+/// So often, in seconds, it is looked whether the command that runs beside has done its work, and so long.
+const AGAIN: f64 = 4.0;
+const LONG: f64 = 15.0 * 60.0;
+
+/// So long a question stands in the terminal before that is shown.
+const ASKS: f64 = 3.0;
+
+/// When it is looked again, and when no more.
+#[derive(Default)]
+struct Looks(Option<(f64, f64)>);
+
+/// What one pressed, until somebody can answer.
+#[derive(Default)]
+struct Minute {
+    brings: Option<Brings>,
+    /// Not the one that is here: they have another plan.
+    other: bool,
+    /// What stands in the box of this page goes as soon as somebody can answer.
+    sends: Option<ThingId>,
+    signs: Vec<Runs>,
+    github: Option<GitHub>,
+    /// What the note says that stands in the list of Connections as well.
+    told: Option<String>,
+}
+
+/// The program of GitHub comes and signs in, behind the list of Connections until it needs the person.
+struct GitHub {
+    terminal: ThingId,
+    shown: bool,
+    /// Since when its command is over, and since when it asks something.
+    over: Option<f64>,
+    asks: Option<f64>,
+}
+
+/// A terminal in which somebody signs in, or brings an agent here from Connections.
+struct Runs {
+    terminal: ThingId,
+    command: String,
+    /// This one comes, and its sign-in is next.
+    brings: Option<String>,
+    /// Since when that is over and it is not here.
+    over: Option<f64>,
+    /// This session goes on once somebody is signed in there.
+    then: Option<ThingId>,
+}
+
+struct Brings {
+    agent: String,
+    /// Where it was pressed, and where the command runs.
+    page: ThingId,
+    terminal: ThingId,
+    since: Ms,
+    /// It is on this computer, and its sign-in runs.
+    signs: bool,
+    /// When its command was over.
+    over: Option<f64>,
+    /// It was, and nothing came of it: why. That stays until the next press, also when the shell writes its prompt anew.
+    failed: Option<String>,
+    /// Since when it waits for an answer in its terminal.
+    asks: Option<f64>,
+    details: bool,
+}
+
+pub fn changed(news: &News) -> bool {
+    news.own::<Minute>()
+}
+
+/// From now on it is looked again and again whether what was begun has come about.
+pub fn looks(nova: &mut Nova) {
+    nova.my::<Looks>().0 = Some((nova.clock + AGAIN, nova.clock + LONG));
+}
+
+/// The vendor's own command, in a terminal beside this talk, or in a tab of its own. From then on it is looked at again
+/// until somebody can answer.
+pub fn go(nova: &mut Nova, command: &str) {
+    goes(nova, command, None);
+}
+
+/// The same for the installer of this agent.
+pub fn goes(nova: &mut Nova, command: &str, brings: Option<String>) {
+    looks(nova);
+    if let Some(name) = &brings {
+        control::set_failed(nova, name, None);
+    }
+    let it = terminal::beside(nova, command.to_owned(), None);
+    nova.my::<Minute>().signs.push(Runs { terminal: it, command: command.into(), brings, over: None, then: None });
+}
+
+/// A sign-in for the sake of this session, whose account has no plan. With what it brings the session goes on.
+pub fn goes_for(nova: &mut Nova, command: &str, thing: ThingId) {
+    go(nova, command);
+    if let Some(it) = nova.my::<Minute>().signs.last_mut() {
+        it.then = Some(thing);
+    }
+}
+
+/// Its program and its sign-in in one go. One stays in Connections as long as there is nothing to do in the terminal.
+pub fn github(nova: &mut Nova, command: &str) {
+    const NAME: &str = "GitHub";
+    looks(nova);
+    let before = nova.my::<Minute>().github.take().map(|it| it.terminal);
+    if let Some(id) = before.filter(|id| terminal::rests(nova, *id) && !terminal::is_theirs(nova, *id)) {
+        nova.my::<Minute>().signs.retain(|it| it.terminal != id);
+        nova.act(|d| d.under_all(|d| d.settle(id, true)));
+    }
+    let shown = command == known::GITHUB_SIGNS_IN || nova.desk.over() != nova_desk::Over::Settings;
+    let terminal = if shown {
+        terminal::beside(nova, command.into(), Some(NAME))
+    } else {
+        terminal::under(nova, command.into(), NAME)
+    };
+    let mine = nova.my::<Minute>();
+    mine.signs.push(Runs { terminal, command: command.into(), brings: None, over: None, then: None });
+    mine.github = Some(GitHub { terminal, shown, over: None, asks: None });
+    gets(nova, Gets::Runs);
+}
+
+fn gets(nova: &mut Nova, it: Gets) {
+    if control::gets(nova) != it {
+        control::set_gets(nova, it);
+    }
+}
+
+pub fn shows_github(nova: &mut Nova) {
+    let Some(it) = &mut nova.my::<Minute>().github else { return };
+    it.shown = true;
+    let view = nova_desk::View::Thing(it.terminal);
+    nova.act(|d| d.go(view));
+    nova.focus_box();
+}
+
+/// Before each picture, while that runs.
+fn github_goes_on(nova: &mut Nova) {
+    let Some(it) = &nova.see::<Minute>().github else { return };
+    let (id, clock) = (it.terminal, nova.clock);
+    let is = asked(&nova.desk, Row::GitHub).map(|(_, it)| it.is);
+    let over = terminal::rests(nova, id).then(|| it.over.unwrap_or(clock));
+    let asks = terminal::asks(nova, id).then(|| it.asks.unwrap_or(clock));
+    let needs = is == Some(Is::SignedOut) || asks.is_some_and(|at| clock >= at + ASKS);
+    let shows = needs && !it.shown && over.is_none();
+    let closed = nova.desk.thing(id).is_some_and(|it| it.settled);
+    let said = terminal::said(nova, id);
+    // It was looked at again since, and it is as it was.
+    let ended = over.is_some_and(|at| clock >= at + 2.0 * AGAIN || is_offline(&said));
+    if closed || ended || is == Some(Is::Good) {
+        nova.my::<Minute>().github = None;
+        let failed = ended && is == Some(Is::Missing);
+        let why = did_not_install("GitHub", &said);
+        if failed && nova.desk.over() != nova_desk::Over::Settings {
+            tells(nova, id, None, format!("GitHub did not install. {why}"));
+        }
+        return gets(nova, if failed { Gets::Failed(why) } else { Gets::No });
+    }
+    if (it.over, it.asks) != (over, asks)
+        && let Some(it) = nova.my::<Minute>().github.as_mut()
+    {
+        (it.over, it.asks) = (over, asks);
+    }
+    if shows {
+        shows_github(nova);
+    }
+}
+
+/// The person typed in this terminal, so what was to run there runs in another one.
+pub fn moves(nova: &mut Nova, from: ThingId, to: ThingId) {
+    let it = nova.my::<Minute>();
+    let all = it.signs.iter_mut().map(|it| &mut it.terminal);
+    let all =
+        all.chain(it.brings.as_mut().map(|it| &mut it.terminal)).chain(it.github.as_mut().map(|it| &mut it.terminal));
+    all.filter(|it| **it == from).for_each(|it| *it = to);
+}
+
+/// Something that was begun with a press did not come about. Who looks at it sees that, and who is elsewhere hears it.
+fn tells(nova: &mut Nova, terminal: ThingId, page: Option<ThingId>, words: String) {
+    if page.is_none() {
+        if control::connected::in_front(nova) {
+            return;
+        }
+        nova.my::<Minute>().told = Some(words.clone());
+    }
+    let sees = |it: &nova_desk::View| it.thing().is_some_and(|it| it == terminal || Some(it) == page);
+    let over = nova.desk.over() != nova_desk::Over::Nothing;
+    if !over && nova.desk.tab().is_some_and(|tab| tab.views().iter().any(sees)) {
+        return;
+    }
+    nova.tell_with(words, "Show it", move |nova| {
+        nova.act(|d| d.go(nova_desk::View::Thing(terminal)));
+        nova.focus_box();
+    });
+}
+
+/// Whoever opened Connections reads it there, and the note would lie over the list.
+fn read_there(nova: &mut Nova) {
+    if nova.see::<Minute>().told.is_none() || !control::connected::in_front(nova) {
+        return;
+    }
+    let told = nova.my::<Minute>().told.take();
+    if nova.note() == told.as_deref() {
+        nova.untell();
+    }
+}
+
+/// An agent that was to come from the list of Connections and did not, once its installer is over and it was looked again.
+fn not_installed(nova: &mut Nova) {
+    let clock = nova.clock;
+    let here = nova_desk::connected::here(&nova.desk);
+    let Some(agents) = here.and_then(|at| nova.desk.agents_at(at)) else { return };
+    let missing = |name: &str| agents.iter().find(|it| it.name == name).is_none_or(|it| it.is() == Is::Missing);
+    let over = |it: &Runs| {
+        let closed = nova.desk.thing(it.terminal).is_none_or(|it| it.settled);
+        let waits = it.brings.as_deref().is_some_and(missing) && !closed;
+        (waits && terminal::rests(nova, it.terminal)).then(|| it.over.unwrap_or(clock))
+    };
+    let all: Vec<_> = nova.see::<Minute>().signs.iter().map(|it| (over(it), it.over)).collect();
+    let Some(at) = all.iter().position(|(now, was)| now != was || now.is_some_and(|at| clock >= at + 2.0 * AGAIN))
+    else {
+        return;
+    };
+    let (now, was) = all[at];
+    let it = &nova.see::<Minute>().signs[at];
+    let (terminal, name) = (it.terminal, it.brings.clone().unwrap_or_default());
+    let said = terminal::said(nova, terminal);
+    if !now.is_some_and(|at| clock >= at + 2.0 * AGAIN || is_offline(&said)) {
+        nova.my::<Minute>().signs[at].over = now;
+        if was.is_none() {
+            looks(nova);
+            back(nova);
+        }
+        return;
+    }
+    nova.my::<Minute>().signs.remove(at);
+    let label = known::known(&name).map_or(&*name, |it| it.label).to_owned();
+    let why = did_not_install(&label, &said);
+    control::set_failed(nova, &name, Some(why.clone()));
+    tells(nova, terminal, None, format!("{label} did not install. {why}"));
+}
+
+/// Whether what this command does to one of several accounts has come about. Nothing: it is about none of them.
+fn of_account(it: &AgentInfo, command: &str) -> Option<bool> {
+    let account = it.accounts.as_ref()?.all.iter().find(|it| it.sign_in == command || it.sign_out == command)?;
+    let signing_in = account.sign_in == command;
+    Some(account.signed_in == Some(signing_in))
+}
+
+/// Somebody signs in to one account or out of it while another one can answer, so nothing else would look again.
+fn signing(nova: &Nova) -> bool {
+    let agents = nova_desk::connected::here(&nova.desk).and_then(|at| nova.desk.agents_at(at)).unwrap_or_default();
+    let waits = |of: &AgentInfo, command: &str| {
+        of_account(of, command) == Some(false) || of.sign_in == command && of.signed_in == Some(false)
+    };
+    let open = |it: ThingId| nova.desk.thing(it).is_some_and(|it| !it.settled);
+    nova.see::<Minute>()
+        .signs
+        .iter()
+        .any(|it| open(it.terminal) && (it.brings.is_some() || agents.iter().any(|of| waits(of, &it.command))))
+}
+
+/// What was begun in Connections goes on by itself as the first minute does: an agent that came here is signed in to.
+fn installed(nova: &mut Nova) {
+    let here = |nova: &Nova, it: &Runs| -> Option<String> {
+        let name = it.brings.as_ref()?;
+        let agents = nova.desk.agents_at(nova_desk::connected::here(&nova.desk)?)?;
+        let agent = agents.iter().find(|it| it.name == *name && it.is() == Is::SignedOut)?;
+        (!terminal::is_theirs(nova, it.terminal)).then(|| known::signs_in(agent))
+    };
+    let all = &nova.see::<Minute>().signs;
+    let Some((at, command)) = all.iter().enumerate().find_map(|(i, it)| Some((i, here(nova, it)?))) else { return };
+    let it = &all[at];
+    let terminal = it.terminal;
+    // What is typed before that would answer the questions of its installer.
+    if !terminal::rests(nova, terminal) {
+        return;
+    }
+    let it = &mut nova.my::<Minute>().signs[at];
+    (it.brings, it.command) = (None, command.clone());
+    looks(nova);
+    terminal::then(nova, terminal, command);
+}
+
+/// One goes away once its agent is signed in, but not where somebody has gone on typing.
+fn signed(nova: &mut Nova) {
+    let Some((it, goes)) =
+        nova.see::<Minute>().signs.iter().find_map(|Runs { terminal: id, command, brings, then, .. }| {
+            let agents = nova.desk.agents_at(nova_desk::connected::here(&nova.desk)?)?;
+            let done = agents.iter().any(|it| {
+                let its = it.sign_in == *command || brings.as_ref() == Some(&it.name);
+                its && it.signed_in == Some(true) || of_account(it, command) == Some(true)
+            }) || known::is_github(command)
+                && asked(&nova.desk, Row::GitHub).is_some_and(|(_, it)| it.is == Is::Good);
+            let closed = nova.desk.thing(*id).is_none_or(|it| it.settled);
+            let goes = then.filter(|_| !closed).map(|thing| (thing, command.clone()));
+            (done && terminal::rests(nova, *id) && !terminal::is_theirs(nova, *id)).then_some((*id, goes))
+        })
+    else {
+        return;
+    };
+    nova.my::<Minute>().signs.retain(|runs| runs.terminal != it);
+    let active = nova.here() == Some(it);
+    nova.act(|d| d.under_all(|d| d.settle(it, true)));
+    if let Some((thing, command)) = goes {
+        control::accounts::goes_on(nova, thing, &command);
+    }
+    if active {
+        nova.focus_box();
+    }
+}
+
+/// The one press: the agent comes to this computer, then its sign-in begins by itself, and when it can answer the terminal
+/// goes and the box has the keyboard.
+fn bring(nova: &mut Nova, page: ThingId, it: Could) {
+    looks(nova);
+    // It may have been taken out of Nova before.
+    if let Some(here) = nova_desk::connected::here(&nova.desk).filter(|_| !it.here) {
+        nova.act(|d| d.choose_program(here, &it.agent, None));
+    }
+    let before = nova.see::<Minute>().brings.as_ref().filter(|was| was.agent == it.agent);
+    let before = before.filter(|was| was.failed.is_some() || terminal::rests(nova, was.terminal));
+    let terminal = match before.map(|was| was.terminal).filter(|id| terminal::runs(nova, *id)) {
+        Some(id) => {
+            terminal::then(nova, id, it.command);
+            id
+        }
+        None => terminal::beside(nova, it.command, Some(&it.name)),
+    };
+    let (since, talks) = (crate::nova::now(), it.talks);
+    let brings = Brings {
+        agent: it.agent,
+        page,
+        terminal,
+        since,
+        signs: it.here,
+        details: it.talks,
+        over: None,
+        failed: None,
+        asks: None,
+    };
+    let was = nova.my::<Minute>();
+    (was.brings, was.other) = (Some(brings), false);
+    if pair(nova, page, terminal) && !talks {
+        nova.act(|d| d.go(nova_desk::View::New(page)));
+    }
+}
+
+fn pair(nova: &Nova, page: ThingId, terminal: ThingId) -> bool {
+    nova.desk.tab().is_some_and(|tab| {
+        let views = tab.views();
+        views.len() == 2
+            && views.contains(&nova_desk::View::New(page))
+            && views.contains(&nova_desk::View::Thing(terminal))
+    })
+}
+
+/// Keep the terminal sized and running even when the person only sees the progress line.
+pub fn folded(nova: &Nova) -> Option<(ThingId, ThingId)> {
+    let it = nova.see::<Minute>().brings.as_ref()?;
+    (!it.details && pair(nova, it.page, it.terminal) && nova.desk.front() == nova_desk::View::New(it.page))
+        .then_some((it.page, it.terminal))
+}
+
+fn details(nova: &mut Nova) {
+    let Some(it) = &mut nova.my::<Minute>().brings else { return };
+    it.details = !it.details;
+    let view = if it.details { nova_desk::View::Thing(it.terminal) } else { nova_desk::View::New(it.page) };
+    nova.act(|d| d.go(view));
+    nova.focus_box();
+}
+
+/// They have another plan. What runs is not stopped in the middle, it only leaves the tab.
+fn another(nova: &mut Nova) {
+    let was = nova.my::<Minute>();
+    was.other = true;
+    if let Some(it) = was.brings.take() {
+        nova.act(|d| d.settle(it.terminal, true));
+    }
+}
+
+/// Before each picture, while one is brought.
+fn goes_on(nova: &mut Nova) {
+    let Some(it) = &nova.see::<Minute>().brings else { return };
+    let (page, terminal, clock) = (it.page, it.terminal, nova.clock);
+    if nova.desk.agents(page).is_none() {
+        return;
+    }
+    let agent = it.agent.clone();
+    let Some(next) = nova.desk.brings(page, &agent) else {
+        // It can answer. The terminal has done its work, unless somebody has gone on typing there.
+        let sends = nova.my::<Minute>().sends.take_if(|it| *it == page);
+        nova.my::<Minute>().brings = None;
+        if known::signs_in_itself(&agent) && !terminal::rests(nova, terminal) {
+            // It has more to ask, and nobody waits for that. It goes when it is done.
+            let command = known::known(&agent).map(known::Known::installs).unwrap_or_default();
+            nova.my::<Minute>().signs.push(Runs { terminal, command, brings: Some(agent), over: None, then: None });
+        } else if !terminal::is_theirs(nova, terminal) {
+            nova.act(|d| {
+                d.settle(terminal, true);
+                d.delete(terminal);
+            });
+        }
+        if sends.is_some() {
+            return talk::send(nova, page, None);
+        }
+        if terminal::is_theirs(nova, terminal) {
+            return;
+        }
+        if nova.desk.tab().is_some_and(|t| t.panes().iter().any(|p| p.view.thing() == Some(page))) {
+            nova.focus_box();
+        }
+        return;
+    };
+    let over =
+        if it.failed.is_some() { it.over } else { terminal::rests(nova, terminal).then(|| it.over.unwrap_or(clock)) };
+    // What is typed before that would answer the questions of its installer.
+    if next.here && !it.signs && over.is_some() {
+        let brings = nova.my::<Minute>().brings.as_mut();
+        brings
+            .into_iter()
+            .for_each(|it| (it.signs, it.over, it.failed, it.details) = (true, None, None, it.details || next.talks));
+        looks(nova);
+        return terminal::then(nova, terminal, next.command);
+    }
+    let just = over.is_some() && it.over.is_none();
+    // It was looked at again since, and it is as it was. Without a net there is nothing to wait for.
+    let failed = it.failed.clone().or_else(|| {
+        let said = terminal::said(nova, terminal);
+        let over = over.is_some_and(|at| clock >= at + 2.0 * AGAIN || is_offline(&said));
+        over.then(|| if it.signs { did_not_sign_in(&said) } else { did_not_install(&next.name, &said) })
+    });
+    let news = failed.as_ref().filter(|_| it.failed.is_none());
+    let news = news.map(|why| format!("{} did not {}. {why}", next.name, if it.signs { "sign in" } else { "install" }));
+    let asks = terminal::asks(nova, terminal).then(|| it.asks.unwrap_or(clock));
+    // What brings it goes on only when somebody has answered. In a sign-in the browser is the usual way.
+    let shows = !it.signs && !it.details && asks.is_some_and(|at| clock >= at + ASKS);
+    if (it.over, &it.failed, it.asks) != (over, &failed, asks) || shows {
+        if let Some(it) = &mut nova.my::<Minute>().brings {
+            (it.over, it.failed, it.asks) = (over, failed, asks);
+        }
+        if shows {
+            details(nova);
+        }
+        if just {
+            back(nova);
+        }
+    }
+    if let Some(words) = news {
+        tells(nova, terminal, Some(page), words);
+    }
+}
+
+/// What one writes while the agent is on its way is sent once it is there. True: it waits for that.
+pub fn holds(nova: &mut Nova, page: ThingId) -> bool {
+    let waits = minute(nova, page).is_some_and(|it| it.writes());
+    if waits {
+        nova.my::<Minute>().sends = Some(page);
+    }
+    waits
+}
+
+/// For whom the words in this box wait.
+pub fn waits_for(nova: &Nova, page: ThingId, it: &Stands) -> Option<String> {
+    let it = nova.see::<Minute>().sends.filter(|it| *it == page).and(it.next())?;
+    Some(format!("Goes when {} is ready", it.name))
+}
+
+/// Somebody in the tab in front has no agent that can answer.
+fn stuck(nova: &Nova) -> bool {
+    let all = nova.desk.tab().into_iter().flat_map(|t| t.panes()).filter(|p| terminal::of(nova, p.view).is_none());
+    let mut all = all.filter_map(|p| p.view.thing());
+    all.any(|thing| nova.desk.nobody(thing) || nova.desk.wrong(thing).is_some())
+}
+
+/// The window is in front again, perhaps from a sign-in in the browser or in a terminal.
+pub fn back(nova: &mut Nova) {
+    if let Some(all) = begun(nova) {
+        let Some(at) = nova_desk::connected::here(&nova.desk) else { return };
+        nova.act(|d| all.into_iter().for_each(|it| d.check(at, Part::Agent(it))));
+    } else if stuck(nova) || signing(nova) {
+        nova.act(nova_desk::Desk::look_again);
+    }
+}
+
+/// Those that come or are signed in to right now: only they can have changed, so nobody asks the others every few seconds.
+/// Nothing: there is none, or it is about an account that only the list of all tells of.
+fn begun(nova: &Nova) -> Option<Vec<String>> {
+    let minute = nova.see::<Minute>();
+    let agents = nova.desk.agents_at(nova_desk::connected::here(&nova.desk)?)?;
+    let open = |it: &&Runs| nova.desk.thing(it.terminal).is_some_and(|it| !it.settled);
+    let of = |it: &Runs| {
+        let own = || agents.iter().find(|of| [&of.sign_in, &of.renew].contains(&&it.command)).map(|of| of.name.clone());
+        Some((it.brings.clone().or_else(own)?, it.terminal))
+    };
+    let mut all = minute.signs.iter().filter(open).map(of).collect::<Option<Vec<_>>>()?;
+    all.extend(minute.brings.as_ref().map(|it| (it.agent.clone(), it.terminal)));
+    if all.is_empty() {
+        return None;
+    }
+    // One that is asked in a talk could bring up its sign-in once more while the first one runs.
+    all.retain(|(agent, terminal)| !known::says_who_in_a_talk(agent) || terminal::rests(nova, *terminal));
+    Some(all.into_iter().map(|it| it.0).collect())
+}
+
+/// Before each picture. Gives when it looks again.
+pub fn turn(nova: &mut Nova) -> Option<f64> {
+    goes_on(nova);
+    installed(nova);
+    not_installed(nova);
+    read_there(nova);
+    github_goes_on(nova);
+    signed(nova);
+    let (due, end) = nova.see::<Looks>().0?;
+    let clock = nova.clock;
+    if clock >= end || !(stuck(nova) || signing(nova) || control::waits(nova)) {
+        nova.my::<Looks>().0 = None;
+        return None;
+    }
+    if clock < due {
+        return Some(due);
+    }
+    back(nova);
+    control::back(nova);
+    nova.my::<Looks>().0 = Some((clock + AGAIN, end));
+    Some(clock + AGAIN)
+}
+
+/// Over the box, when the agent that would answer cannot: why, and what to press.
+pub fn wrong(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+    let told = nova.desk.thing(thing).is_some() || !nova.desk.nobody(thing) && !pages::begins(nova, thing);
+    // Nobody chose the one that Nova's own talk would take, so while none is here the question is which.
+    let which = |it: &Wrong| {
+        nova.desk.nova() == Some(thing)
+            && nova.desk.could(thing).is_some()
+            && !it.next.as_ref().is_some_and(|it| it.here)
+    };
+    let mut it = nova.desk.wrong(thing).filter(|_| told);
+    let asks = it.as_ref().is_some_and(which);
+    if let Some(it) = it.as_mut().filter(|_| asks) {
+        (it.says, it.press, it.next) = ("No agent is on this computer yet".into(), "Choose one", None);
+    }
+    ui!(retain doc, at =>
+        <div class="wrong-place">
+            if let Some(it) = &it {
+                <div class="cannot" role="group" aria-label={it.says.clone()}>
+                    <i class="needs"><i:asks/></i>
+                    <span class="fades cannot-says">{&it.says}</span>
+                    <button class="act main cannot-press" on:click={press({
+                        let next = it.next.clone();
+                        move |n| match next.clone() {
+                            Some(next) => bring(n, thing, next),
+                            None if asks => control::connected::all_agents(n),
+                            None => talk::choose_model(n, thing),
+                        }
+                    })}>{it.press}</button>
+                </div>
+            }
+        </div>
+    )
+}
+
+/// What stands on an empty page while nobody can answer.
+pub enum Stands {
+    /// Which plan do they have? One press on it.
+    Asks(Vec<Could>),
+    /// It is on its way. `since`: nobody has to do anything, so one sees how long that takes.
+    Comes { next: Could, says: String, since: Option<Ms>, open: bool, asks: bool },
+    /// One press for the only one that it can be.
+    Press { next: Could, says: String, press: &'static str, details: Option<bool>, why: Option<String> },
+}
+
+impl Stands {
+    fn next(&self) -> Option<&Could> {
+        match self {
+            Self::Asks(_) => None,
+            Self::Comes { next, .. } | Self::Press { next, .. } => Some(next),
+        }
+    }
+
+    /// Somebody will answer, so one can write already.
+    pub fn writes(&self) -> bool {
+        matches!(self, Self::Comes { .. } | Self::Press { details: Some(_), .. })
+    }
+}
+
+pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
+    // Nobody has to answer for an address.
+    if nova.desk.thing(thing).is_some() || pages::begins(nova, thing) {
+        return None;
+    }
+    let mine = nova.see::<Minute>();
+    let all = nova.desk.could(thing)?;
+    let brings = mine.brings.as_ref().and_then(|it| Some((it, all.iter().find(|one| one.agent == it.agent)?)));
+    let steps = |next: &Could, details, why| Stands::Press {
+        details,
+        why,
+        says: if next.key { format!("{} needs a key", next.name) } else { format!("Sign in to {}", next.name) },
+        press: signs(next),
+        next: next.clone(),
+    };
+    Some(match brings {
+        Some((it, next)) if it.failed.is_some() && next.here => steps(next, Some(it.details), it.failed.clone()),
+        Some((it, next)) if it.failed.is_some() => Stands::Press {
+            details: Some(it.details),
+            why: it.failed.clone(),
+            says: format!("{} did not install", next.name),
+            press: "Try again",
+            next: next.clone(),
+        },
+        Some((it, next)) => {
+            let says = if it.signs && next.key {
+                format!("Give {} a key beside this", next.name)
+            } else if it.signs && next.talks {
+                format!("Sign in to {} beside this", next.name)
+            } else if it.signs {
+                format!("Sign in to {} in your browser", next.name)
+            } else {
+                format!("Installing {}", next.name)
+            };
+            Stands::Comes {
+                next: next.clone(),
+                says,
+                since: (!it.signs).then_some(it.since),
+                open: it.details,
+                asks: it.asks.is_some(),
+            }
+        }
+        None => {
+            let mut here = all.iter().filter(|it| it.here && !mine.other);
+            match (here.next(), here.next()) {
+                (Some(next), None) => steps(next, None, None),
+                _ => Stands::Asks(all),
+            }
+        }
+    })
+}
+
+fn mark(doc: &mut Document, at: NodeId, agent: &str) -> NodeId {
+    let icon = marks::agent(agent);
+    ui!(retain doc, at => <i class="minute-mark"><i:{icon}/></i>)
+}
+
+pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Stands) -> NodeId {
+    match it {
+        Stands::Asks(all) => ui!(retain doc, at =>
+            <div class="minute-in">
+                <h1 class="fresh-asks">"Which plan do you have?"</h1>
+                <div class="minute-plans">
+                    for it in all.iter(), key = it.agent.clone() {
+                        <button id={format!("could-{}", it.agent)} class="minute-plan" on:click={press({
+                            let it = it.clone();
+                            move |n| bring(n, thing, it.clone())
+                        })}>
+                            {|doc: &mut Document, at| mark(doc, at, &it.agent)}
+                            <span class="minute-name">{&it.name}if !it.plan.is_empty() { <span class="minute-pays">{it.plan}</span> }</span>
+                        </button>
+                    }
+                </div>
+                <p class="minute-own">"Runs the maker's own program"</p>
+                <button class="act bare minute-else" on:click={press(control::connected::all_agents)}>"I use something else"</button>
+            </div>
+        ),
+        Stands::Comes { next, says, since, open, asks } => ui!(retain doc, at =>
+            <div class="minute-in one" role="status">
+                {|doc: &mut Document, at| mark(doc, at, &next.agent)}
+                <h1 class="fresh-asks">{says}</h1>
+                if next.key && next.here { <p class="minute-why">{known::KEYS}</p> }
+                <div class="minute-does">
+                    if let Some(since) = since {
+                        <span>{|doc: &mut Document, at| signs::now(doc, at, Shape::Run)}</span>
+                        <span>{|doc: &mut Document, at| clock::draw(doc, at, *since)}</span>
+                    } else {
+                        <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span>
+                    }
+                </div>
+                <div class="minute-ways">
+                    <button class="act bare minute-details" on:click={press(details)}>{if *open { "Hide details" } else if *asks { "I have a code" } else { "Show what it says" }}</button>
+                    <button class="act bare minute-other" on:click={press(another)}>"Another plan"</button>
+                </div>
+            </div>
+        ),
+        Stands::Press { next, says, press: does, details: open, why } => ui!(retain doc, at =>
+            <div class="minute-in one">
+                {|doc: &mut Document, at| mark(doc, at, &next.agent)}
+                <h1 class="fresh-asks">{says}</h1>
+                if let Some(why) = why { <p class="minute-why" role="alert">{why}</p> } else if next.key && next.here { <p class="minute-why">{known::KEYS}</p> }
+                <button id={format!("could-{}", next.agent)} class="act main large minute-press" on:click={press({
+                    let next = next.clone();
+                    move |n| bring(n, thing, next.clone())
+                })}>{*does}</button>
+                <div class="minute-ways">
+                    if let Some(open) = open {
+                        <button class="act bare minute-details" on:click={press(details)}>{if *open { "Hide details" } else { "Show what it says" }}</button>
+                    }
+                    <button class="act bare minute-other" on:click={press(another)}>"Another plan"</button>
+                </div>
+            </div>
+        ),
+    }
+}

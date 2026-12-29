@@ -1,0 +1,1843 @@
+//! The running engine. It owns one data folder, lets windows in, carries out their acts and runs their agents.
+//!
+//! `program` is all of it, as `nova host <folder>` runs it; `run` starts it inside another program. `acts` is what each
+//! act changes, `turn` is one thread at work, `words` is what they write for the list. Terminals, pages, routines and MCP will each be another file with its own `Order`s and tasks beside `turn`.
+
+mod accounts;
+mod acts;
+mod app;
+mod awake;
+mod brain;
+mod browser;
+mod can;
+mod changes;
+mod copies;
+mod decisions;
+mod drafts;
+mod errands;
+mod follows;
+mod foreign;
+mod given;
+mod goals;
+mod guest;
+mod health;
+mod history;
+mod inside;
+mod jobs;
+mod leave;
+mod library;
+pub mod load;
+mod logs;
+mod loops;
+mod made;
+mod memory;
+mod opened;
+mod own;
+mod place;
+mod plans;
+#[cfg(feature = "pretend")]
+mod pretend;
+#[cfg(feature = "pretend")]
+mod pretend_server;
+mod prints;
+mod program;
+mod rooms;
+mod routines;
+mod said;
+mod servers;
+mod show;
+pub mod site;
+mod skills;
+mod swarm;
+pub mod takes;
+mod terminal;
+mod tools;
+mod turn;
+mod updates;
+mod visits;
+mod waiting;
+mod whereabouts;
+mod windows;
+mod words;
+
+use nova_agents::Agent;
+use nova_link::{Accepted, Door, Ear, Line, Local, Out};
+use nova_model::{
+    Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, MakeRoom, Mark, Ms,
+    No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who, WorkspaceId,
+};
+use nova_model::{
+    LIBRARY,
+    files::Files,
+    health::{Device, First, Used},
+    servers::Patience,
+};
+use nova_store::{Finder, Keep, News, Store, Write, no};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File, TryLockError},
+    future::Future,
+    path::PathBuf,
+    pin::{Pin, pin},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicI64},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, Semaphore, mpsc, watch},
+    task::{JoinSet, spawn_blocking},
+    time::{Instant, sleep, timeout, timeout_at},
+};
+use turn::{Order, Worker};
+use uuid::Uuid;
+
+pub use awake::{Here as ThisComputer, Power};
+pub use decisions::Source;
+pub use guest::CLOSED;
+#[cfg(feature = "pretend")]
+pub use pretend::{Pretend, PretendKeys, Within};
+pub use program::{CHECK, program, program_with_door};
+pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
+pub use terminal::keep_places;
+#[cfg(feature = "pretend")]
+pub use updates::LOOKS;
+pub use updates::Renews;
+
+#[cfg(feature = "pretend")]
+pub enum Written {
+    State(ThingId, Mark),
+    Word(ItemId, u64),
+}
+
+#[cfg(feature = "pretend")]
+thread_local! {
+    /// A single-threaded walk can time a write before any batching or encoding.
+    pub static WRITTEN: std::cell::Cell<Option<fn(Written)>> = const { std::cell::Cell::new(None) };
+}
+
+pub struct Options {
+    /// Everything this host keeps is in here. One host per folder.
+    pub folder: PathBuf,
+    /// What people call this computer.
+    pub name: String,
+    pub agents: Vec<Arc<dyn Agent>>,
+    pub limits: Limits,
+    /// The program that gives agents Nova's own tools, and its arguments. Without it they get none.
+    pub tools: Option<(PathBuf, Vec<String>)>,
+    /// Where decisions come from beside the agents.
+    pub outside: Vec<Arc<dyn Source>>,
+    /// Where secrets of servers lie. Without it none that has one can be added.
+    pub keys: Option<Arc<dyn Keys>>,
+}
+
+/// How long an agent may take.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// To be there, and to take a message.
+    pub start: Duration,
+    /// To stop when asked. Then its program is ended.
+    pub stop: Duration,
+    /// To say nothing in the middle of a turn, while no call runs and no question waits.
+    pub quiet: Duration,
+    /// To say no word and begin nothing in a turn that nobody asked for, while a message waits.
+    pub nobody: Duration,
+    /// To stay without work, ready for the next message.
+    pub idle: Duration,
+    /// The same while no window shows it. Windows lets nobody rename or delete a folder that a program works in.
+    pub unseen: Duration,
+    /// How long Nova may be silent when something is said while it is at something else.
+    pub word: Duration,
+    /// How long Nova has nothing to do before it makes its own memory shorter.
+    pub tidy: Duration,
+    /// How long a talk rests before Nova looks what the person wished there.
+    pub rest: Duration,
+    /// How long a call of Nova's own tools waits for an answer at most. Then the answer comes as the next message.
+    pub hold: Duration,
+    /// How long an agent's program may work on a page.
+    pub page: Duration,
+    /// How often it is looked whether a routine is due, at least.
+    pub tick: Duration,
+    /// How often new mail is looked for, while a window is open.
+    pub mail: Duration,
+    /// With the servers that agents use.
+    pub servers: Patience,
+    /// For one part to say how it stands.
+    pub check: Duration,
+    /// How long a window waits at most for an agent that does not say how it is, before it hears about the others.
+    pub looks: Duration,
+    /// For so long it counts what an agent said about its sign-in, where Nova does something by itself.
+    pub lately: Duration,
+    /// How long the program for a tab without a thread waits for the next word that is written there.
+    pub soon: Duration,
+    /// How often the logs of agents are read on while nobody looks at them.
+    pub logs: Duration,
+    /// Whether that may be now, while so much of the processors is busy.
+    pub calm: fn(f32) -> bool,
+    /// Whether there is room for such a program.
+    pub spare: fn() -> bool,
+    /// How many more helpers there is room for beside so many. Two always work.
+    pub helpers: fn(&mut load::Room, usize) -> Option<usize>,
+    /// How the programs of the agents are kept up to date. Nothing: Nova never touches them.
+    pub renews: Option<updates::Renews>,
+    /// What keeps the computer awake while an agent works. Nothing: it sleeps when it wants to.
+    pub awake: Option<&'static dyn awake::Power>,
+    /// Where the list prices of models are, to be looked at once a day while somebody looks at what was used. Nothing: nobody
+    /// asks, and those that ship with Nova count.
+    pub prices: Option<&'static str>,
+    /// So many bytes stay free on the disk before another copy of a project is made.
+    pub room: u64,
+    /// What the engine does by itself is well again after so long without a fault.
+    pub well: Duration,
+    /// All programs that run on this computer.
+    pub programs: fn() -> Vec<takes::Program>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            start: Duration::from_secs(120),
+            stop: Duration::from_secs(10),
+            quiet: Duration::from_secs(15 * 60),
+            nobody: Duration::from_secs(60),
+            idle: Duration::from_secs(10 * 60),
+            unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 10 * 60 }),
+            word: Duration::from_millis(1_500),
+            // What the vendors keep ready for five minutes is still there, so this costs a tenth.
+            tidy: Duration::from_secs(4 * 60),
+            rest: Duration::from_secs(30 * 60),
+            hold: Duration::from_secs(4 * 60),
+            page: Duration::from_secs(60),
+            tick: Duration::from_secs(30),
+            mail: Duration::from_secs(120),
+            // The first start of one often fetches it from the network.
+            servers: Patience { start: 60_000, silent: 300_000 },
+            check: health::PATIENCE,
+            looks: Duration::from_secs(10),
+            lately: Duration::from_secs(60 * 60),
+            soon: Duration::from_secs(120),
+            logs: Duration::from_secs(10 * 60),
+            calm: logs::calm,
+            spare: load::spare,
+            helpers: load::Room::fits,
+            renews: None,
+            awake: None,
+            prices: None,
+            room: 20 << 30,
+            well: Duration::from_secs(10 * 60),
+            programs: takes::programs,
+        }
+    }
+}
+
+type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Most of a list that goes into one frame, in bytes of words. What is lost of a frame when the line breaks comes again.
+const PART: usize = 1 << 17;
+const STARTS: usize = 4;
+const HELLO: Duration = Duration::from_secs(10);
+const LOOK: Duration = Duration::from_secs(20);
+
+/// Who wants to know how an agent is.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// They pressed for it, so a talk may be opened to hear whether somebody is signed in.
+    Person,
+    /// Something of the person went wrong or is over, and what the program says now decides what comes of it.
+    Nova,
+    /// A window came or is in front again, or Nova looks for somebody who can do a thing: what was said last will do.
+    Passing,
+    /// Nova brings a newer program, and that has to answer as the one before did.
+    Update,
+}
+
+struct Last {
+    at: Instant,
+    signed_in: Option<bool>,
+    /// Nothing when a talk said it before anybody looked.
+    info: Option<AgentInfo>,
+}
+
+struct Host {
+    me: nova_model::Host,
+    start: StartId,
+    nova: ThingId,
+    folder: PathBuf,
+    home: Option<PathBuf>,
+    skill_site: Option<String>,
+    agents: Vec<Arc<dyn Agent>>,
+    limits: Limits,
+    /// How many programs may start at the same time.
+    starts: Semaphore,
+    /// Held by each that starts one, and alone by who puts a newer program in the place of the one before.
+    swaps: tokio::sync::RwLock<()>,
+    /// Held by each that runs one only to hear how it is, and alone by who needs a newer program now: a look is over soon,
+    /// so it is waited for. Always taken before `swaps`.
+    looks: tokio::sync::RwLock<()>,
+    swarm: swarm::Swarm,
+    core: Mutex<Core>,
+    /// The models that each agent named when it was last asked. Read while the core is held, so never the other way round.
+    models: Mutex<HashMap<String, Vec<nova_model::ModelInfo>>>,
+    /// The version that each had then.
+    versions: Mutex<HashMap<String, String>>,
+    /// What each said last, with the sign-in that is in use: what Nova does by itself starts no program to hear it again.
+    lately: Mutex<HashMap<String, Last>>,
+    /// Those that wanted a sign-in or gave no answer. They are asked again when the person does something, and not by a window
+    /// that comes or is in front again.
+    mute: Mutex<HashSet<String>>,
+    /// Held by whoever opens a talk only to hear what an agent says there, by its name.
+    asks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    finder: Mutex<Finder>,
+    jobs: jobs::Jobs,
+    terminals: terminal::Terminals,
+    tasks: mpsc::UnboundedSender<Task>,
+    /// Words came that are not in their rows yet.
+    grown: Notify,
+    /// Something was deleted, and is still to be cleared away.
+    deleted: Notify,
+    tools: Option<(PathBuf, Vec<String>)>,
+    passes: tools::Passes,
+    hands: tools::Hands,
+    /// The agents with another sign-in than their first, once each: one of them asks for all what is used of the plan.
+    accounts: Mutex<HashMap<String, Arc<dyn Agent>>>,
+    lends: windows::Lends,
+    /// Something came that a call of our tools may wait for.
+    answers: Notify,
+    /// The last use of each page and terminal that an agent opened, since this engine started.
+    used: Mutex<HashMap<ThingId, opened::Last>>,
+    changes: changes::Changes,
+    /// Held by whoever makes, takes over or clears away a copy of a project: one after the other.
+    copying: Mutex<()>,
+    /// Held by whoever reads what the agents' programs wrote down: one after the other.
+    /// How often somebody asked what the programs of agents wrote down. Whoever holds it reads there.
+    logs: Mutex<u64>,
+    prices: Mutex<logs::prices::Known>,
+    servers: servers::Servers,
+    /// What the other door knows of the way to it.
+    outside: Option<Arc<dyn nova_link::Outside>>,
+    /// A window waits for this engine to leave: see `leave`.
+    wanted: watch::Sender<bool>,
+    /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
+    ready: watch::Sender<Vec<ThingId>>,
+    left: Notify,
+    control: decisions::Control,
+    pub(crate) inbox: brain::Inbox,
+    /// A routine may be due, or one of its runs has ended.
+    routine: Notify,
+    /// What the clock said when somebody last looked for routines. Before this start nothing worked, for as long as that was.
+    routines_at: AtomicI64,
+    loops: loops::Loops,
+    /// A window shows how busy this computer is.
+    looked_at: Notify,
+    takes: takes::Seen,
+    /// Nova is at something, so a thread that rests may matter to that.
+    errands: AtomicBool,
+    /// Held as long as anything here can still write.
+    _lock: File,
+}
+
+/// What changes. Everything goes through one lock, so every window hears everything in the same order.
+struct Core {
+    store: Store,
+    windows: HashMap<u64, Window>,
+    steps: Steps,
+    works: awake::Works,
+    prints: prints::Prints,
+    entered: u64,
+    workers: HashMap<ThingId, mpsc::UnboundedSender<Order>>,
+    receipts: HashSet<(ItemId, nova_model::RunId)>,
+    /// One receiver per operation that must finish before an automatic handover.
+    work: watch::Sender<()>,
+    /// The window and the tab without a thread that a program waits for. Never more than one does.
+    soon: Option<(u64, Soon)>,
+    can: HashMap<String, Can>,
+    /// The agents that were on this computer when they last said how they are.
+    here: HashSet<String>,
+    /// Incremented whenever the person chooses or takes out a program, so an older look never overwrites it.
+    programs: u64,
+    /// The pages that the person has while Nova waits for them.
+    yours: HashMap<ThingId, errands::Theirs>,
+    /// The owner's phones and other computers that were ever here.
+    devices: Vec<Device>,
+    /// What is used of the plans, as the agents said it last.
+    plans: Vec<Used>,
+    /// When the programs were asked for that without a turn.
+    /// When each of them was asked last, or will be.
+    plans_asked: HashMap<String, Instant>,
+    /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
+    leaves: bool,
+}
+
+/// What helpers do right now, held back a moment, so that forty of them are not forty times the work for every window.
+#[derive(Default)]
+struct Steps {
+    working: HashSet<ThingId>,
+    held: Vec<Row>,
+    /// Up to here the windows have heard everything once they have those.
+    rev: Rev,
+    told: Option<Instant>,
+    more: Arc<Notify>,
+}
+
+struct Window {
+    line: Line,
+    /// Somebody else than the owner sits there.
+    guest: Option<guest::Guest>,
+    /// Which of the owner's other devices it is on.
+    device: Option<String>,
+    /// The one over other programs, without pages.
+    small: bool,
+    watches: bool,
+    short_times: bool,
+    open: HashSet<ThingId>,
+    /// Pages that are alive there.
+    pages: Vec<ThingId>,
+    /// What may not go away there by itself, and the pages that the person took over. None: it never said the first.
+    keeps: Option<Vec<ThingId>>,
+    yours: Vec<ThingId>,
+    /// When the person last said something there.
+    said: Ms,
+    /// It shows how busy this computer is.
+    busy: bool,
+    /// The person wants to be offered what to say next there.
+    offers: bool,
+    /// What running commands print goes there only when it is asked for.
+    quiet: bool,
+    /// All agents are asked how they are, and so many of the answers it has heard.
+    look: Option<(Arc<Look>, usize)>,
+}
+
+impl Window {
+    /// The owner sits there, on this computer. The program of an agent is on a line as well, and no window.
+    fn is_here(&self) -> bool {
+        self.watches && self.guest.is_none() && self.device.is_none()
+    }
+}
+
+/// One look at all agents. Each says how it is when it can.
+struct Look {
+    said: Mutex<Vec<Option<AgentInfo>>>,
+    more: Notify,
+}
+
+/// How long the engine before this one may take to be gone.
+const GONE: Duration = Duration::from_secs(2);
+
+/// Runs a host until this is dropped. It comes back when it cannot start, with the reason for the person, and when it
+/// made room for another version.
+pub async fn run(options: Options) -> Result<(), String> {
+    run_with_door(options, None).await
+}
+
+/// Alongside this computer's windows, accept streams checked by another door until it returns an error.
+pub async fn run_with_door(options: Options, other: Option<Box<dyn Door>>) -> Result<(), String> {
+    // Embedded engines have their own home. Only the installed program uses the person's.
+    run_at(options, other, true).await
+}
+
+async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -> Result<(), String> {
+    leave::begins();
+    let Options { folder, name, agents, limits, tools, mut outside, keys } = options;
+    let cannot = |e: std::io::Error| format!("Nova cannot use its folder {}: {e}", folder.display());
+    fs::create_dir_all(&folder).map_err(cannot)?;
+    #[cfg(unix)]
+    fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(cannot)?;
+    let lock = File::create(folder.join("host.lock")).map_err(cannot)?;
+    // One that was killed a moment ago can still have it: a program that it was just starting holds it until it runs.
+    let until = tokio::time::Instant::now() + GONE;
+    let mut mine = lock.try_lock();
+    while matches!(mine, Err(TryLockError::WouldBlock)) && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        mine = lock.try_lock();
+    }
+    mine.map_err(|e| match e {
+        TryLockError::WouldBlock => "Nova is already running for this folder.".to_owned(),
+        TryLockError::Error(e) => cannot(e),
+    })?;
+    let mut store = Store::open(&folder.join("nova.db")).map_err(|e| e.to_string())?;
+    tell_of_damage(&mut store).map_err(|e| e.to_string())?;
+    // A test says with this file that a person begins here.
+    let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
+    let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
+
+    let (tasks, mut wanted) = mpsc::unbounded_channel();
+    let host = Arc::new(Host {
+        me: nova_model::Host {
+            id: store.host(),
+            name,
+            system: std::env::consts::OS.into(),
+            laptop: private || program::laptop(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        },
+        start: store.start(),
+        nova,
+        folder: folder.clone(),
+        home: if private { Some(folder.clone()) } else { std::env::home_dir() },
+        skill_site: if private {
+            fs::read_to_string(folder.join("skill-port"))
+                .ok()
+                .and_then(|s| s.parse::<u16>().ok())
+                .map(|port| format!("http://127.0.0.1:{port}"))
+        } else {
+            Some("https://api.github.com".into())
+        },
+        agents,
+        limits,
+        starts: Semaphore::new(STARTS),
+        swaps: Default::default(),
+        looks: Default::default(),
+        swarm: swarm::Swarm::default(),
+        finder: Mutex::new(store.finder().map_err(|e| e.to_string())?),
+        models: Mutex::default(),
+        versions: Mutex::default(),
+        lately: Mutex::default(),
+        mute: Mutex::default(),
+        asks: Mutex::default(),
+        core: Mutex::new(Core {
+            store,
+            windows: HashMap::new(),
+            steps: Steps::default(),
+            works: Default::default(),
+            prints: prints::Prints::default(),
+            entered: 0,
+            workers: HashMap::new(),
+            receipts: HashSet::new(),
+            work: watch::Sender::default(),
+            soon: None,
+            can: HashMap::new(),
+            here: HashSet::new(),
+            programs: 0,
+            yours: HashMap::new(),
+            devices: vec![],
+            plans: vec![],
+            plans_asked: HashMap::new(),
+            leaves: false,
+        }),
+        terminals: terminal::Terminals::default(),
+        jobs: jobs::Jobs::default(),
+        tasks,
+        grown: Notify::new(),
+        deleted: Notify::new(),
+        tools,
+        passes: tools::Passes::default(),
+        hands: tools::Hands::default(),
+        logs: Mutex::default(),
+        prices: Mutex::default(),
+        accounts: Mutex::default(),
+        lends: windows::Lends::default(),
+        answers: Notify::new(),
+        used: Mutex::default(),
+        changes: changes::Changes::new(&folder, private),
+        copying: Mutex::default(),
+        wanted: watch::Sender::new(false),
+        ready: watch::Sender::default(),
+        left: Notify::new(),
+        control: decisions::Control::default(),
+        inbox: brain::Inbox::open(&folder),
+        routine: Notify::new(),
+        routines_at: AtomicI64::new(0),
+        loops: Default::default(),
+        looked_at: Notify::new(),
+        takes: takes::Seen::default(),
+        servers: servers::Servers::new(keys, limits.servers),
+        outside: other.as_ref().and_then(|door| door.outside()),
+        errands: AtomicBool::new(true),
+        _lock: lock,
+    });
+    host.clean_plugins();
+    host.programs();
+    host.core().read_devices();
+    host.core().read_plans();
+    // Before anyone looks: what was cut off says so, and what waits goes on.
+    host.pick_up().map_err(|e| e.to_string())?;
+
+    servers::cut(&host);
+
+    let mut running = JoinSet::new();
+    running.spawn(loops::keeps(host.clone(), "saved words", save_words));
+    running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
+    running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
+    running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
+    running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
+    running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
+    running.spawn(loops::keeps(host.clone(), "the library", library::fill));
+    running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
+    outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
+    for which in decisions::SERVICES {
+        outside.push(Arc::new(decisions::Service::new(Arc::downgrade(&host), limits.mail, which)));
+    }
+    crate::lock(&host.control.sources).clone_from(&outside);
+    running.spawn(loops::keeps(host.clone(), "questions", decisions::errands));
+    running.spawn(loops::keeps(host.clone(), "routines", routines::keep));
+    running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
+    running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
+    running.spawn(loops::keeps(host.clone(), "the load", load::tell));
+    running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
+    for source in outside {
+        let name = format!("news of {}", source.name());
+        running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
+    }
+    // An accept can already have taken a connection when another door or a worker wakes up.
+    let (give, mut windows) = mpsc::channel(8);
+    if let Some(mut other) = other {
+        let give = give.clone();
+        running.spawn(async move {
+            while let Ok(stream) = other.admit().await {
+                if give.send((stream, false)).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    running.spawn(async move {
+        loop {
+            match door.admit().await {
+                Ok(stream) => {
+                    if give.send((stream, true)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(_) => sleep(Duration::from_millis(100)).await,
+            }
+        }
+    });
+    loop {
+        tokio::select! {
+            Some((stream, near)) = windows.recv() => drop(running.spawn(serve(host.clone(), stream, near))),
+            Some(task) = wanted.recv() => drop(running.spawn(task)),
+            Some(_) = running.join_next() => {}
+            () = host.left.notified() => {
+                // The last words to the windows get a moment to arrive.
+                tokio::join!(sleep(Duration::from_millis(50)), host.terminals.finish());
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn tell_of_damage(store: &mut Store) -> nova_store::Result<()> {
+    let Some(aside) = store.aside().map(|p| p.display().to_string()) else { return Ok(()) };
+    store.write(Keep::Disk, |w| {
+        let title = "Nova could not read its file and started a new one";
+        let why = format!("The old one was damaged. Nothing in it was changed; it is now at {aside}");
+        let mut it = Decision::new(DecisionId::new(), "nova", title, why, w.now);
+        it.choices = vec![Way::new("All right", Does::Back)];
+        w.put_decision(it)
+    })?;
+    Ok(())
+}
+
+/// The main agent of this host. It is made at the first start, always under the same id. With `first` a person begins here:
+/// the check of each agent's own maker decides, and where one has none it asks. The first page offers another choice once.
+/// Whoever worked here before keeps what holds, also when they never chose it.
+fn nova_of(store: &mut Store, first: bool) -> nova_store::Result<ThingId> {
+    let id = ThingId(Uuid::new_v5(&store.host().0, b"nova"));
+    store.write(Keep::Disk, |w| {
+        if w.row(id.0)?.is_some() {
+            return health::shows_differs(w, id);
+        }
+        if first {
+            health::let_agents(w, nova_model::Rights::Auto)?;
+        }
+        // A project that is not there: it is in no list.
+        let nova = Thing::new(id, WorkspaceId(id.0), Kind::Thread { pick: None }, "Nova".into(), w.now);
+        w.put_thing(Thing { asks_may: first, ..nova })
+    })?;
+    Ok(id)
+}
+
+/// Auto and one offer since 28 December. Before, a new store asked before commands and a page of its own said so.
+#[test]
+fn who_begins_has_auto_and_one_offer_and_who_worked_here_keeps_what_holds() {
+    use nova_model::Rights;
+    let folder = tempfile::tempdir().expect("a folder");
+    let open = |name: &str| Store::open(&folder.path().join(name)).expect("a store");
+    let holds = |store: &mut Store, nova| {
+        let all = store.write(Keep::Soon, |w| Ok((health::rights(w)?, w.thing(nova)?.is_some_and(|it| it.asks_may))));
+        all.expect("what holds").0
+    };
+
+    let mut new = open("new.db");
+    let nova = nova_of(&mut new, true).expect("a first start");
+    assert_eq!(holds(&mut new, nova), (Rights::Auto, true));
+    drop(new);
+    let mut again = open("new.db");
+    nova_of(&mut again, true).expect("a second start");
+    assert_eq!(holds(&mut again, nova), (Rights::Auto, true), "nobody has chosen or said anything yet");
+    // What they choose is not written over, and nothing is offered again.
+    let chooses = |w: &mut Write| {
+        health::let_agents(w, Rights::All)?;
+        health::may_is_known(w, nova)
+    };
+    again.write(Keep::Disk, chooses).expect("a choice");
+    nova_of(&mut again, true).expect("a third start");
+    assert_eq!(holds(&mut again, nova), (Rights::All, false));
+
+    // From older versions: one wrote nothing at its first start, and agents worked without asking. The next one asked.
+    for chose in [None, Some(Rights::Asks)] {
+        let name = format!("old-{}.db", chose.is_some());
+        let mut old = open(&name);
+        let nova = nova_of(&mut old, false).expect("an old start");
+        if let Some(rights) = chose {
+            old.write(Keep::Disk, |w| health::let_agents(w, rights)).expect("what it wrote");
+        }
+        drop(old);
+        let mut old = open(&name);
+        nova_of(&mut old, true).expect("the first start of this version");
+        assert_eq!(holds(&mut old, nova), (chose.unwrap_or(Rights::All), false));
+    }
+}
+
+/// Puts streamed words into their rows once a second while there are any, and does nothing at rest.
+async fn save_words(host: Arc<Host>) {
+    loop {
+        host.grown.notified().await;
+        sleep(Duration::from_secs(1)).await;
+        // What cannot be saved now stays beside them and is tried again with the next words.
+        let _ = host.core().store.save_words();
+    }
+}
+
+/// The steps of all helpers together reach the windows four times a second at most.
+const STEPS: Duration = Duration::from_millis(250);
+
+/// Tells the steps that were held back, and does nothing while there are none.
+async fn tell_steps(host: Arc<Host>) {
+    let more = host.core().steps.more.clone();
+    loop {
+        more.notified().await;
+        loop {
+            let left = {
+                let mut core = host.core();
+                // Others may have told them while this slept, and then the next ones have their own time.
+                let left = core.steps.told.map_or(Duration::ZERO, |told| STEPS.saturating_sub(told.elapsed()));
+                if left.is_zero() || core.steps.held.is_empty() {
+                    core.tell_held(vec![]);
+                    break;
+                }
+                left
+            };
+            sleep(left).await;
+        }
+    }
+}
+
+/// After so many steps the log is moved into the file. More often is no quicker, and then others wait for the disk.
+const EVERY: u64 = 8;
+
+/// Takes what was deleted out of the file, a little at a time, so that everybody else gets their turn in between.
+async fn clear_away(host: Arc<Host>) {
+    let mut step = 0;
+    loop {
+        step = (step + 1) % EVERY;
+        let began = Instant::now();
+        // The step is over before the pause begins: the lock is not held.
+        let more = host.core().store.clear();
+        if step == 0 {
+            let moves = host.core().store.moves();
+            let _ = tokio::task::spawn_blocking(moves).await;
+        }
+        match more {
+            Ok(true) => sleep(began.elapsed().max(Duration::from_millis(2))).await,
+            Ok(false) => host.deleted.notified().await,
+            // A full disk, say. It is only about space, so it can wait.
+            Err(_) => sleep(Duration::from_secs(60)).await,
+        }
+    }
+}
+
+/// One window, from hello to goodbye. `near`: it is on this computer and of the same person.
+async fn serve(host: Arc<Host>, Accepted { stream, thread, who, active }: Accepted, near: bool) {
+    // The door calls it a thread; it is the invitation that this key came in with.
+    let device = who.filter(|_| thread.is_none());
+    let guest = thread.map(|t| (PersonId(t.0), guest::Shut::default()));
+    let stream = if let Some((_, shut)) = &guest { shut.gate(stream) } else { stream };
+    let (mut ear, line, send) = nova_link::open(stream);
+    let id = {
+        let mut core = host.core();
+        core.entered += 1;
+        core.entered
+    };
+    {
+        let mut send = pin!(send);
+        tokio::select! {
+            _ = &mut send => {}
+            () = first(&host, id, &mut ear, &line, (guest, device.clone()), &active, near) => {
+                line.end(None);
+                let _ = send.await;
+            }
+        }
+    }
+    {
+        let mut core = host.core();
+        let was = core.windows.remove(&id);
+        core.not_soon(id);
+        // What waited for the person there still says so.
+        core.yours.retain(|_, it| it.window != id);
+        if let Some(device) = was.and_then(|w| w.device) {
+            core.device(&device, None);
+        }
+    }
+    host.left(id);
+    host.hands.window_gone(id);
+    host.lent(id, vec![]);
+    host.lends.forget(id);
+    host.ready.send_modify(|_| {});
+    // A pipe forgets what was not read yet when it closes, so the last words get a moment to arrive.
+    let _ = timeout(Duration::from_secs(2), async { while ear.frame().await.is_ok() {} }).await;
+}
+
+/// Somebody else, or one of the owner's other devices. Neither: a window on this computer.
+type From = (Option<(PersonId, guest::Shut)>, Option<String>);
+
+/// The first word says what this line is for.
+async fn first(
+    host: &Arc<Host>,
+    id: u64,
+    ear: &mut Ear,
+    line: &Line,
+    from: From,
+    active: &(dyn Fn() -> bool + Send + Sync),
+    near: bool,
+) {
+    let Ok(Ok(first)) = timeout(HELLO, ear.frame()).await else { return };
+    if near && let Ok(room) = serde_json::from_slice::<MakeRoom>(&first) {
+        return host.asked_to_leave(room, ear, line).await;
+    }
+    if !near
+        && from.0.is_none()
+        && from.1.is_some()
+        && let Ok(request) = serde_json::from_slice::<nova_model::servers::Across>(&first)
+    {
+        return host.serve_tools(request, ear, line, active).await;
+    }
+    if let Ok(hello) = serde_json::from_slice(&first) {
+        listen(host, id, hello, ear, line, from, active).await;
+    }
+}
+
+async fn listen(
+    host: &Arc<Host>,
+    id: u64,
+    nova_link::Greeting::Hello { protocol, window: name, short_times }: nova_link::Greeting,
+    ear: &mut Ear,
+    line: &Line,
+    (guest, device): From,
+    active: &(dyn Fn() -> bool + Send + Sync),
+) {
+    if !active() {
+        return;
+    }
+    if protocol != PROTOCOL {
+        let words = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
+                     it does not, close Nova everywhere and open it again.";
+        line.end(Out::words(&Down::Bye { words: words.into() }).ok());
+        return std::future::pending().await;
+    }
+    let guest = match guest {
+        None => None,
+        Some((person, shut)) => {
+            let Some(guest) = guest::enter(host, person, shut) else {
+                line.end(Out::words(&Down::Bye { words: guest::CLOSED.into() }).ok());
+                return std::future::pending().await;
+            };
+            Some(guest)
+        }
+    };
+    let own = Down::Welcome { protocol: PROTOCOL, host: host.me.clone(), start: host.start, nova: host.nova };
+    say(line, &guest.as_ref().map_or(own, |g| g.welcome(host)));
+    let person = guest.as_ref().map(|g| g.id);
+    let mut window = Window {
+        guest,
+        line: line.clone(),
+        device: None,
+        small: name == nova_model::SMALL,
+        watches: false,
+        short_times: short_times && device.is_some() && person.is_none(),
+        open: HashSet::new(),
+        pages: vec![],
+        keeps: None,
+        yours: vec![],
+        said: 0,
+        busy: false,
+        offers: false,
+        quiet: false,
+        look: None,
+    };
+    window.device.clone_from(&device);
+    {
+        let mut core = host.core();
+        core.windows.insert(id, window);
+        if person.is_some() {
+            // The owner may have changed their mind since `enter`.
+            guest::look_again(&mut core);
+        }
+        if let Some(device) = &device {
+            core.device(device, Some(&name));
+        }
+    }
+    host.control.look_again();
+    while let Ok(words) = ear.frame().await {
+        // What this version has no words for asks for nothing that it could do.
+        let Ok(up) = serde_json::from_slice(&words) else { continue };
+        if !active() {
+            return;
+        }
+        if let Some(device) = &device {
+            host.core().device_said(device);
+        }
+        if person.is_none_or(|who| guest::pass(host, id, who, line, &up))
+            && let Err(e) = host.hear(id, line, up, person.is_some()).await
+        {
+            line.end(Out::words(&Down::Bye { words: e.to_string() }).ok());
+            return std::future::pending().await;
+        }
+        line.room().await;
+    }
+}
+
+fn failed(e: nova_store::Error) -> No {
+    no(NoCode::Failed, e.to_string())
+}
+
+fn say(line: &Line, words: &impl serde::Serialize) {
+    match Out::words(words) {
+        Ok(out) => line.send(out),
+        // The limits in `acts` and `turn` are there so that this never happens. If it does, it must not be in silence.
+        Err(_) => {
+            let words = "Something in here is too big to be shown. Nothing is lost.";
+            line.end(Out::words(&Down::Bye { words: words.into() }).ok());
+        }
+    }
+}
+
+/// In as many frames as it takes. Only the last one can say that everything up to `rev` is there; after a break before
+/// it the window asks from where it did, and says what it has of this.
+fn say_rows(line: &Line, since: Rev, rev: Rev, mut rows: Vec<Row>, anew: bool) {
+    if rows.len() <= 200 {
+        let all = Down::Rows { rev, rows, anew };
+        match Out::words(&all) {
+            Ok(out) => return line.send(out),
+            Err(_) => match all {
+                Down::Rows { rows: too_many, .. } if too_many.len() > 1 => rows = too_many,
+                one => return say(line, &one),
+            },
+        }
+    }
+    let rest = rows.split_off(rows.len().div_ceil(2).min(200));
+    say_rows(line, since, since, rows, anew);
+    say_rows(line, since, rev, rest, false);
+}
+
+/// How many of these go into one frame.
+fn that_fit(items: &[Item], most: usize) -> usize {
+    let mut size = 0;
+    let fits = items.iter().take_while(|i| {
+        size += words::size(i);
+        size < most
+    });
+    fits.count().max(1).min(items.len())
+}
+
+impl Host {
+    /// Never within `write`: that holds it, and this would wait for ever, and all of Nova with it.
+    #[track_caller]
+    fn core(&self) -> MutexGuard<'_, Core> {
+        debug_assert!(!WRITES.get(), "the core is held here already, by `write`");
+        lock(&self.core)
+    }
+
+    /// Looks whenever something may have changed, until there is something to say. Nobody polls. What happens during a
+    /// look is not missed: tokio promises that for `notify_waiters`, which is all that `answers` is told with.
+    async fn once<T>(&self, mut look: impl FnMut() -> Option<T>) -> T {
+        loop {
+            let news = self.answers.notified();
+            if let Some(come) = look() {
+                return come;
+            }
+            news.await;
+        }
+    }
+
+    /// Its own way into the file. Nobody waits for the engine meanwhile, and the engine for nobody.
+    fn finds(&self) -> nova_store::Result<Finder> {
+        let file = self.core().store.file().to_owned();
+        Finder::open(&file)
+    }
+
+    /// Changes something and tells the windows. What the file did not take stands in the log, also when nobody asks.
+    #[track_caller]
+    fn write<T>(
+        self: &Arc<Self>,
+        keep: Keep,
+        change: impl FnOnce(&mut Write) -> nova_store::Result<T>,
+    ) -> nova_store::Result<T> {
+        // Within the closure below this would be the closure's own place.
+        let at = std::panic::Location::caller();
+        let mut core = self.core();
+        let writes = Writes::begin();
+        let done = core.store.write(keep, change);
+        drop(writes);
+        let (value, news) = done.inspect_err(|e| {
+            if let Some(why) = e.fault() {
+                // On a full disk the log takes nothing either.
+                _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("not written, {at}: {why}\n"));
+            }
+        })?;
+        self.after(&mut core, news);
+        Ok(value)
+    }
+
+    /// More words for an item that streams. Gives how long it is now, or nothing when it does not stream.
+    fn grow(&self, thing: ThingId, item: ItemId, more: &str) -> nova_store::Result<Option<usize>> {
+        let mut core = self.core();
+        let Some(at) = core.store.grow(item, more)? else { return Ok(None) };
+        #[cfg(feature = "pretend")]
+        if let Some(record) = WRITTEN.get() {
+            record(Written::Word(item, at));
+        }
+        let place = core.store.place(item).unwrap_or(0);
+        let to = |w: &Window| w.open.contains(&thing) && w.guest.as_ref().is_none_or(|g| g.sees(thing, place));
+        core.send(&Down::Grow { thing, item, at, text: more.into() }, to);
+        self.grown.notify_one();
+        Ok(Some(at as usize + more.len()))
+    }
+
+    async fn hear(self: &Arc<Self>, id: u64, line: &Line, up: Up, guest: bool) -> nova_store::Result<()> {
+        match up {
+            Up::Watch { since } => {
+                // Before the lock: whoever has the jobs may wait for it.
+                let jobs = self.all_jobs();
+                // Held until this window watches: what waits for the person cannot change unheard in between.
+                let waits = self.inbox.waits();
+                let core = &mut *self.core();
+                let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
+                // A guest's numbers are only good for one connection, and there is little to say again.
+                let half = if guest { None } else { core.store.half(since) };
+                let since = if guest { 0 } else { core.store.from(since)? };
+                let mut rows = core.store.rows(half.map_or(since, |it| it.rev.max(since)))?;
+                let mut rev = core.store.rev();
+                if let Some(guest) = &mut window.guest {
+                    (rev, rows) = guest.rows(&rows);
+                }
+                say_rows(line, since, rev, rows, since == 0 && half.is_none());
+                window.watches = true;
+                if !guest {
+                    say(line, &Down::Devices(core.devices.clone()));
+                    say(line, &Down::Plans(core.plans.clone()));
+                    say(line, &Down::Jobs(jobs));
+                    say(line, &Down::Waits(waits.clone()));
+                    say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
+                    core.says_unheard();
+                }
+            }
+            Up::Open { thing, since, last } => {
+                let core = &mut *self.core();
+                // The heading must catch up before an owner sees the command already running below it.
+                if !guest && core.steps.held.iter().any(|r| matches!(r, Row::Thing(t) if t.id == thing)) {
+                    core.tell_held(vec![]);
+                }
+                let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
+                let half = if guest { None } else { core.store.half(since) };
+                let since = if guest { 0 } else { core.store.from(since)? };
+                if window.guest.as_ref().is_some_and(|g| g.grant.cutoff(thing).is_none()) {
+                    say(line, &Down::NotOpen { thing, no: guest::forbidden() });
+                    return Ok(());
+                }
+                let mut anew = since == 0 && half.is_none();
+                let mut items = match core.store.open_thread(thing, since, half, last) {
+                    Ok(items) => items,
+                    Err(e) => {
+                        say(line, &Down::NotOpen { thing, no: failed(e) });
+                        return Ok(());
+                    }
+                };
+                let mut end = core.store.rev();
+                if let Some(guest) = &mut window.guest {
+                    (end, items) = guest.items(items);
+                }
+                if window.quiet {
+                    items.iter_mut().for_each(prints::hush);
+                }
+                // Of the page: what stands apart from it does not count.
+                let older = Some(items.last().is_some_and(|i| i.n > u64::from(last.max(1))));
+                loop {
+                    let rest = items.split_off(that_fit(&items, PART));
+                    // Only the last part can say that everything up to now is there.
+                    let rev = if rest.is_empty() { end } else { since };
+                    say(line, &Down::Items { thing, rev, items, older, anew });
+                    anew = false;
+                    items = rest;
+                    if items.is_empty() {
+                        break;
+                    }
+                }
+                window.open.insert(thing);
+                if !guest {
+                    self.notes_branch(thing);
+                }
+            }
+            Up::Close { thing } => {
+                if let Some(window) = self.core().windows.get_mut(&id) {
+                    window.open.remove(&thing);
+                }
+                self.ready.send_modify(|_| {});
+            }
+            Up::Do(it) if matches!(it.act, Act::Changes(_) | Act::AddSkill { .. }) => self.do_changes(it, line.clone()),
+            Up::Do(it) if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::Share { .. })) => {
+                self.share(it, line.clone())
+            }
+            Up::Do(it) => {
+                if let (Act::Say { .. }, Some(window)) = (&it.act, self.core().windows.get_mut(&id)) {
+                    window.said = nova_store::now();
+                }
+                let there = acts::there(&it.act).await;
+                let outcome = self.act(&it, there, None);
+                say(line, &Down::Done { id: it.id, outcome });
+            }
+            Up::Get { id, get: Get::Changes(ask) } => self.see(id, ask, line.clone()),
+            Up::Get { id: ask, get } => self.get(ask, get, line, id),
+            Up::Terminal { thing, up } => self.terminal(id, line, thing, up),
+            Up::Pages(pages) => {
+                if let Some(window) = self.core().windows.get_mut(&id) {
+                    window.pages = pages;
+                }
+                self.answers.notify_waiters();
+            }
+            Up::Keeps(keeps) => self.kept(id, keeps),
+            Up::Yours(all) => {
+                if let Some(window) = self.core().windows.get_mut(&id) {
+                    window.yours = all.iter().map(|it| it.page).collect();
+                }
+                self.waits_for_you(id, all)
+            }
+            Up::Lent(lent) => {
+                self.lent(id, lent);
+                self.answers.notify_waiters();
+            }
+            Up::Paged { id: ask, answer } => self.hands.came(id, ask, answer),
+            Up::Busy(busy) => {
+                if let Some(window) = self.core().windows.get_mut(&id) {
+                    window.busy = busy;
+                }
+                if busy {
+                    self.looked_at.notify_one();
+                }
+            }
+            Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
+            Up::Soon(soon) => self.soon(id, soon),
+            Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
+            Up::Hello { .. } => {}
+        }
+        Ok(())
+    }
+
+    /// Somebody writes in a tab of this window that has no thread yet, or nobody does any more.
+    fn soon(self: &Arc<Self>, window: u64, soon: Option<Soon>) {
+        let Some(soon) = soon else { return self.core().not_soon(window) };
+        let core = &mut *self.core();
+        let unseen = |a: &Arc<dyn Agent>| a.name() == soon.pick.agent && a.waits_unseen() && a.hears_anew();
+        // Its message can have been quicker.
+        let new = matches!(core.store.write(Keep::Soon, |w| w.thing(soon.thing)), Ok((None, _)));
+        let begins = new && self.agents.iter().any(unseen);
+        let other = |(at, it): &&(u64, Soon)| if begins { it.thing != soon.thing } else { *at == window };
+        if let Some(window) = core.soon.as_ref().filter(other).map(|(at, _)| *at) {
+            core.not_soon(window);
+        }
+        if !begins {
+            return;
+        }
+        core.soon = Some((window, soon.clone()));
+        if core.workers.contains_key(&soon.thing) {
+            return self.order(core, soon.thing, Order::Soon(soon));
+        }
+        // Whether there is room can take a while to tell. Nobody waits for that, and the message may be here before.
+        let host = self.clone();
+        self.spawn(async move {
+            let room = spawn_blocking(host.limits.spare).await.unwrap_or(false);
+            let core = &mut *host.core();
+            if room && core.soon.as_ref().is_some_and(|(at, it)| (*at, it) == (window, &soon)) {
+                host.order(core, soon.thing, Order::Soon(soon));
+            }
+        });
+    }
+
+    fn act(self: &Arc<Self>, it: &Do, there: bool, guest: Option<PersonId>) -> Outcome {
+        // Not noted: after an update the same act may be done.
+        if matches!(it.act, Act::Unknown(_)) {
+            return Outcome::No(no(NoCode::Invalid, acts::OLD));
+        }
+        let agent_is_here = |name: &str| self.agents.iter().any(|a| a.name() == name);
+        // Before the lock: whoever looks at what runs holds these two the other way round.
+        let over = matches!(it.act, Act::Job { thing, job, .. } if !self.has_job(thing, job));
+        if matches!(it.act, Act::Clear) && guest.is_none() {
+            self.clear();
+        }
+        let mut core = self.core();
+        if let Some(who) = guest
+            && !rooms::allows(&mut core.store, who, &it.act)
+        {
+            return rooms::refused();
+        }
+        match core.store.act(it, |w| match guest {
+            Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here),
+            None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
+            None => {
+                if let Act::Say { thing, text, .. } = &it.act {
+                    goals::wished(self, w, *thing, text)?;
+                }
+                match it.act {
+                    Act::Rights(_) => health::chosen(w, it.id, None)?,
+                    Act::RightsHere { thing, .. } => health::chosen(w, it.id, Some(thing))?,
+                    Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
+                    _ => {}
+                }
+                acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)
+            }
+        }) {
+            Ok((outcome, done)) => {
+                if let Some((order, news)) = done {
+                    if let Act::Program { agent, .. } = &it.act {
+                        self.program_chosen(&mut core, agent);
+                        core.programs += 1;
+                        self.forgets();
+                        core.windows.values_mut().for_each(|w| w.look = None);
+                    }
+                    if let Act::Account(it) = &it.act {
+                        self.account_done(&mut core, it);
+                    }
+                    if let Act::Rights(_) = it.act {
+                        core.say_rights();
+                    }
+                    // A workspace without a session has no room whose change would say it.
+                    if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::End { .. })) {
+                        guest::look_again(&mut core);
+                    }
+                    if let Act::Delete { id } = it.act {
+                        self.deleted.notify_one();
+                        self.end_terminal(id);
+                    }
+                    match it.act {
+                        Act::Job { job, on, .. } => self.job(job, on),
+                        Act::Settle { .. } => self.look_at_jobs(),
+                        _ => {}
+                    }
+                    if let Act::Say { thing, .. } = it.act
+                        && thing == self.nova
+                    {
+                        self.has_heard();
+                    }
+                    if let Some((thing, order)) = order {
+                        self.order(&mut core, thing, order);
+                    }
+                    self.after(&mut core, news);
+                    if let Act::Answer { ask, answer } = &it.act {
+                        self.heard_of_sign_ins(&mut core, *ask, answer);
+                    }
+                    if let Act::Rename { id, .. } = it.act
+                        && let Some(news) = follows::follows(&mut core.store, id)
+                    {
+                        self.after(&mut core, news);
+                    }
+                    // Whoever did it hears next that it is done, and goes by the rows from then on.
+                    core.tell_held(vec![]);
+                }
+                outcome
+            }
+            Err(e) => Outcome::No(failed(e)),
+        }
+    }
+
+    fn get(self: &Arc<Self>, id: u64, get: Get, line: &Line, window: u64) {
+        let (host, to) = (self.clone(), line.clone());
+        let give = move |got| say(&to, &Down::Got { id, got });
+        // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
+        let theirs = matches!(
+            get,
+            Get::Hops { .. }
+                | Get::Prints { .. }
+                | Get::Seen { .. }
+                | Get::Plans
+                | Get::Paces
+                | Get::Spent { .. }
+                | Get::Logged { .. }
+                | Get::Takes { .. }
+                | Get::Library
+                | Get::Made(_)
+                | Get::MadeSince(_)
+                | Get::Shelve { .. }
+                | Get::Inbox(_)
+        );
+        if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
+            return give(Err(guest::forbidden()));
+        }
+        match get {
+            Get::Older { thing, before, count } => {
+                // Under the lock until it is on its way, or newer words could overtake it.
+                let core = &mut *self.core();
+                let quiet = core.windows.get(&window).is_some_and(|w| w.quiet);
+                let mut guest = core.windows.get_mut(&window).and_then(|w| w.guest.as_mut());
+                let Some(hidden) = guest.as_ref().map_or(Some(0), |g| g.grant.cutoff(thing)) else {
+                    return give(Err(guest::forbidden()));
+                };
+                let items = core.store.older(thing, before.saturating_add(hidden), count.min(500));
+                let got = items.map(|mut items| {
+                    // The window asks on from the last one it gets.
+                    items.truncate(that_fit(&items, 4 * PART));
+                    if let Some(guest) = &mut guest {
+                        items = guest.items(items).1;
+                    }
+                    if quiet {
+                        items.iter_mut().for_each(prints::hush);
+                    }
+                    Got::Older { older: items.last().is_some_and(|i| i.n > 1), items }
+                });
+                give(got.map_err(failed));
+            }
+            Get::Find { text, count } => {
+                tokio::task::spawn_blocking(move || {
+                    let finder = lock(&host.finder);
+                    give(finder.find(&text, count.min(500)).map(Got::Find).map_err(failed));
+                });
+            }
+            Get::Shared { thing, id: item } => {
+                let mut core = self.core();
+                let guest = core.windows.get(&window).and_then(|w| w.guest.as_ref()).map(|g| g.id);
+                let got = rooms::shared(&mut core.store, guest, thing, item);
+                // A guest does not hear whether it ever was.
+                give(got.map(Got::Shared).map_err(|why| if guest.is_some() { guest::forbidden() } else { why }));
+            }
+            Get::Names { workspace, thing } => {
+                tokio::task::spawn_blocking(move || {
+                    let folder = host.write(Keep::Soon, |w| match w.thing(thing)?.and_then(|it| it.works) {
+                        Some(works) => Ok(works.into()),
+                        None => tools::folder_of(&host, w, workspace),
+                    });
+                    let names = |at: PathBuf| Got::Names(Files::bare(at.display().to_string(), tools::names(&at)));
+                    give(folder.map(names).map_err(failed));
+                });
+            }
+            Get::Slashes { workspace, agent, typed } => self.spawn(async move {
+                let folder = host.write(Keep::Soon, |w| tools::folder_of(&host, w, workspace));
+                let agent = host.agents.iter().find(|it| it.name() == agent).map(|it| host.in_use(it));
+                give(match (folder, agent) {
+                    (Ok(folder), Some(agent)) if folder.is_dir() => {
+                        Ok(Got::Slashes(host.behind(&*agent, folder, typed).await))
+                    }
+                    _ => Ok(Got::Slashes(vec![])),
+                });
+            }),
+            Get::Server(it) => {
+                // Browser returns and relay credentials belong to this computer alone.
+                let local = self.core().windows.get(&window).is_some_and(|w| w.device.is_none() && w.guest.is_none());
+                if local || matches!(it, nova_model::servers::AskServer::Add { .. }) {
+                    self.spawn(async move { give(host.asked_of_servers(it).await) });
+                } else {
+                    give(Err(no(NoCode::Forbidden, "Open Nova on the computer that has this service.")));
+                }
+            }
+            Get::Check(part) => self.spawn(async move {
+                // Only a person asks here. What an agent asks for must not bring up a question of the system.
+                if let nova_model::health::Part::Server(id) = part {
+                    host.opens_older(id).await;
+                }
+                give(Ok(Got::Checked(host.check(part, By::Person).await)));
+            }),
+            Get::Runs { thing, id, command } => give(self.runs_in_terminal(window, line, thing, id, command)),
+            Get::Use(it) => self.spawn(async move { give(host.used(it).await) }),
+            // See `hear`.
+            Get::Hops { thing, before } => {
+                tokio::task::spawn_blocking(move || {
+                    let finder = host.finds();
+                    let got = finder.and_then(|it| it.hops(thing, before, 200));
+                    give(got.map(|(hops, older)| Got::Hops { hops, older }).map_err(failed));
+                });
+            }
+            Get::Prints { thing, item, had } => self.spawn(async move {
+                if let Some(got) = host.prints(window, (thing, item), had).await {
+                    give(got.map_err(failed));
+                }
+            }),
+            Get::Unknown(_) | Get::Changes(_) => give(Err(no(NoCode::Invalid, acts::OLD))),
+            Get::SkillLinks { workspace, link } => self.spawn(async move {
+                give(host.skill_links(workspace, &link).await.map(Got::SkillLinks));
+            }),
+            Get::Skills(workspace) => {
+                tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
+            }
+            Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
+            Get::Plans => self.spawn(async move {
+                give(Ok(Got::Plans(host.ask_plans().await)));
+            }),
+            Get::Paces => {
+                let got = self.core().paces();
+                give(got.map(Got::Paces).map_err(failed));
+            }
+            Get::Spent { since } => {
+                tokio::task::spawn_blocking(move || {
+                    // Its own way into the file: a search meanwhile does not wait for it.
+                    let spent = host.finds().and_then(|it| {
+                        host.all_ends(&it)?;
+                        it.spent(since, &host.price())
+                    });
+                    let spent = spent.map(|all| [all, host.letters_took(since)].concat());
+                    give(spent.map(Got::Spent).map_err(failed));
+                });
+            }
+            Get::Logged { since } => {
+                tokio::task::spawn_blocking(move || give(host.logged(since).map(Got::Logged).map_err(failed)));
+            }
+            Get::Takes { disk } => {
+                let here = self.core().windows.get(&window).is_some_and(|w| w.device.is_none());
+                tokio::task::spawn_blocking(move || {
+                    give(Ok(Got::Takes(if disk { host.folders() } else { host.takes(here) })))
+                });
+            }
+            it @ (Get::Library | Get::Made(_) | Get::MadeSince(_) | Get::Shelve { .. }) => {
+                tokio::task::spawn_blocking(move || {
+                    let finder = || host.finds();
+                    let got = match it {
+                        Get::Made(words) => {
+                            finder().and_then(|it| it.finds_made(&words, host.nova, LIBRARY)).map(|mut all| {
+                                all.retain(library::lies);
+                                Got::Library(all)
+                            })
+                        }
+                        Get::MadeSince(since) => {
+                            finder().and_then(|it| it.changed_since(since, host.nova)).map(Got::Library)
+                        }
+                        Get::Shelve { on, name, pieces } => {
+                            host.write(Keep::Soon, |w| w.shelves(&(on, name), pieces)).map(Got::Shelved)
+                        }
+                        _ => host.library(LIBRARY).map(Got::Library),
+                    };
+                    give(got.map_err(failed));
+                });
+            }
+            Get::Bring { id, name, at, piece, last } => {
+                tokio::task::spawn_blocking(move || {
+                    let got = given::piece(&host.folder, id, &name, at, &piece, last);
+                    let why = |e: std::io::Error| no(NoCode::Failed, format!("The file {name} did not arrive: {e}"));
+                    give(got.map(Got::Brought).map_err(why));
+                });
+            }
+            Get::Agents => self.spawn(async move { give(Ok(Got::Agents(host.look_at_all(window).await))) }),
+            Get::Folders(at) => {
+                tokio::task::spawn_blocking(move || {
+                    let why = |e: std::io::Error| match e.kind() {
+                        std::io::ErrorKind::PermissionDenied => {
+                            no(NoCode::Failed, "Nova may not look into this folder.")
+                        }
+                        _ => no(NoCode::Failed, "This folder is not there."),
+                    };
+                    give(place::folders(&at).map(Got::Folders).map_err(why));
+                });
+            }
+            Get::File { thing, name, at } => {
+                tokio::task::spawn_blocking(move || {
+                    let folders = host.write(Keep::Soon, |w| {
+                        let Some(it) = w.thing(thing)? else { return Ok(vec![]) };
+                        let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
+                        let works = it.works.clone().map(PathBuf::from);
+                        Ok(beside.into_iter().chain(works).chain([tools::works_in(&host, w, &it)?]).collect())
+                    });
+                    let why = |e: std::io::Error| match e.kind() {
+                        std::io::ErrorKind::NotFound => no(NoCode::Missing, "The file is not there any more."),
+                        std::io::ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not read this file."),
+                        std::io::ErrorKind::IsADirectory => {
+                            no(NoCode::Failed, "This is a folder, and it lies on another computer.")
+                        }
+                        _ => no(NoCode::Failed, format!("The file cannot be read: {e}")),
+                    };
+                    give(
+                        folders
+                            .map_err(failed)
+                            .and_then(|all| place::file(&all, &name, at).map(Got::File).map_err(why)),
+                    );
+                });
+            }
+            Get::Seen { thing, item } => {
+                tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
+            }
+            Get::Join { link, digits } => self.spawn(async move {
+                let joins = async { host.outside.as_ref()?.join(link, digits).await.ok() };
+                let joined = joins.await.map(|()| Got::Joined);
+                if joined.is_some() {
+                    // The windows here look again at who there is.
+                    host.core().say_devices();
+                }
+                give(
+                    joined.ok_or_else(|| no(NoCode::Failed, "It could not get to the computer you sit at. Try again.")),
+                );
+            }),
+        }
+    }
+
+    /// How every agent is. The answer waits for a slow one only while that could be the one that answers, and not longer
+    /// than `looks`. The window asks again when one has said nothing, and gets what came of the same look since then.
+    async fn look_at_all(self: &Arc<Self>, window: u64) -> Vec<AgentInfo> {
+        let (programs, look, heard) = {
+            let mut core = self.core();
+            let Some(it) = core.windows.get_mut(&window) else { return vec![] };
+            let (look, heard) = it.look.get_or_insert_with(|| (self.begin_look(), 0)).clone();
+            (core.programs, look, heard)
+        };
+        let until = Instant::now() + self.limits.looks;
+        loop {
+            let more = look.more.notified();
+            let all = lock(&look.said).clone();
+            let (count, said) = (all.len(), all.iter().flatten().count());
+            let all = all.into_iter().zip(&self.agents);
+            let all = all.map(|(it, agent)| it.unwrap_or_else(|| self.says_nothing(&**agent, true)));
+            let all: Vec<_> = all.collect();
+            // That nobody can is not clear before all have spoken: where a program is, perhaps only it can say.
+            let clear = said > heard && matches!(nova_model::health::first(&all), First::Is(_));
+            if clear || said == count || Instant::now() >= until {
+                let mut core = self.core();
+                if core.programs == programs
+                    && let Some(it) = core.windows.get_mut(&window)
+                {
+                    it.look = (said < count).then(|| (look.clone(), said));
+                }
+                return all;
+            }
+            let _ = timeout_at(until, more).await;
+        }
+    }
+
+    fn begin_look(self: &Arc<Self>) -> Arc<Look> {
+        let look = Arc::new(Look { said: Mutex::new(vec![None; self.agents.len()]), more: Notify::new() });
+        for (at, agent) in self.agents.iter().cloned().enumerate() {
+            let (host, look) = (self.clone(), look.clone());
+            self.spawn(async move {
+                let info = host.look(&*host.in_use(&agent), By::Passing).await;
+                let info = host.with_accounts(info).await;
+                lock(&look.said)[at] = Some(info);
+                look.more.notify_waiters();
+            });
+        }
+        look
+    }
+
+    /// Whether somebody is signed in to it, for what Nova does by itself. It is asked again when that is long ago.
+    async fn is_signed_in(self: &Arc<Self>, agent: &dyn Agent) -> bool {
+        let known = lock(&self.lately).get(agent.name()).map(|it| (it.at, it.signed_in));
+        match known.filter(|(at, _)| at.elapsed() < self.limits.lately) {
+            Some((_, is)) => is == Some(true),
+            None => self.look(agent, By::Passing).await.signed_in == Some(true),
+        }
+    }
+
+    /// Another program or another sign-in is in use, so nothing that was said counts any more.
+    fn forgets(&self) {
+        lock(&self.lately).clear();
+        lock(&self.mute).clear();
+    }
+
+    /// Asks an agent what it can do. One that does not answer is listed as not known. Each is asked by one at a time: who comes
+    /// meanwhile hears what that one heard.
+    async fn look(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
+        let (asked, name) = (Instant::now(), agent.name());
+        let _looks = self.looks.read().await;
+        let _stays = self.swaps.read().await;
+        let one = self.one_asks(name);
+        let _one = one.lock().await;
+        // What is kept is about the sign-in in use, and an errand may be about another.
+        let in_use = self.agent_of(&self.key_in_use(name)).is_some_and(|it| std::ptr::addr_eq(&*it, agent));
+        if by == By::Person {
+            lock(&self.mute).remove(name);
+        } else if in_use && by == By::Passing {
+            let mute = lock(&self.mute).contains(name);
+            let last = lock(&self.lately).get(name).filter(|it| mute || it.at >= asked).and_then(|it| it.info.clone());
+            if let Some(info) = last {
+                return info;
+            }
+        }
+        let programs = self.core().programs;
+        let info = self.asks_itself(agent, by).await;
+        let info = self.notes_version(info);
+        let lies = |it: &std::path::Path| nova_agents::process::is_out(it) && nova_agents::process::lies_here(it);
+        let waits = agent.waits_to_be_added() && agent.program().is_some_and(lies);
+        let info = AgentInfo { waits: waits || info.waits, ..info };
+        if in_use && self.core().programs == programs {
+            let silent = info.version.as_ref().is_some_and(String::is_empty);
+            if silent || !info.says_who && info.signed_in == Some(false) {
+                lock(&self.mute).insert(name.into());
+            }
+            let last = Last { at: Instant::now(), signed_in: info.signed_in, info: Some(info.clone()) };
+            lock(&self.lately).insert(name.into(), last);
+        }
+        info
+    }
+
+    async fn asks_itself(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
+        let programs = self.core().programs;
+        let sign_in = agent.help().sign_in.unwrap_or_default();
+        match timeout(LOOK, agent.look()).await {
+            Ok(info) => {
+                let mut info = self.with_said(agent, info, by).await;
+                info.can = nova_agents::can(agent, info.can);
+                lock(&self.models).insert(agent.name().into(), info.models.clone());
+                lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
+                {
+                    let (mut core, name) = (self.core(), agent.name());
+                    core.can.insert(name.into(), info.can);
+                    if core.programs == programs {
+                        core.here.retain(|it| it != name);
+                        core.here.extend(info.version.is_some().then(|| name.into()));
+                    }
+                }
+                // Its own words know where its program is: one that has just come here is not on the way of a shell yet.
+                let sign_in = if info.sign_in.is_empty() { sign_in } else { info.sign_in };
+                AgentInfo { sign_in, ..info }
+            }
+            Err(_) => self.says_nothing(agent, false),
+        }
+    }
+
+    /// An agent that has not said how it is. While it is still being asked it stays silent rather than missing, so an
+    /// incomplete list never wipes a fresher check or overwrites what was already known about it.
+    fn says_nothing(&self, agent: &dyn Agent, waiting: bool) -> AgentInfo {
+        let found = || agent.program().and_then(nova_agents::process::find).is_some();
+        AgentInfo {
+            name: agent.name().into(),
+            label: agent.name().into(),
+            version: (waiting || self.core().here.contains(agent.name()) || found()).then(String::new),
+            says_who: true,
+            sign_in: agent.help().sign_in.unwrap_or_default(),
+            ..AgentInfo::default()
+        }
+    }
+
+    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        // Fails only when the host is ending.
+        let _ = self.tasks.send(Box::pin(task));
+    }
+
+    fn pick_up(self: &Arc<Self>) -> nova_store::Result<()> {
+        let mut core = self.core();
+        let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
+            let mut busy = w.busy()?;
+            // Between two turns a goal has no open item or turn to wake its worker.
+            for it in w.copied()? {
+                if it.goal.is_some_and(|goal| goal.is == nova_model::Stage::Works) && !busy.contains(&it.id) {
+                    busy.push(it.id);
+                }
+            }
+            // All of them first: what one thread waited for may be another one that was cut off, too.
+            for thing in &busy {
+                windows::over(w, *thing, true)?;
+                turn::cut_off(w, *thing)?;
+            }
+            turn::pick_up(w)?;
+            tools::pick_up(w)?;
+            self.swarm.lines_up(w, &busy)?;
+            Ok((busy, plans::pick_up(w, self)?))
+        })?;
+        self.after(&mut core, news);
+        for (thing, order) in busy.into_iter().map(|thing| (thing, Order::Look)).chain(orders) {
+            self.order(&mut core, thing, order);
+        }
+        self.sees_to_copies(&core);
+        Ok(())
+    }
+
+    /// Hands something to the worker of a thread, and starts one when there is none.
+    fn order(self: &Arc<Self>, core: &mut Core, thing: ThingId, order: Order) {
+        if matches!(order, Order::Stop) {
+            self.answers.notify_waiters();
+        }
+        // Its message is here, so what waited for that is its own from now on.
+        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_)));
+        let order = match core.workers.get(&thing) {
+            Some(worker) => match worker.send(order) {
+                Ok(()) => return,
+                Err(back) => back.0,
+            },
+            None => order,
+        };
+        if matches!(order, Order::Leave) || core.leaves {
+            return;
+        }
+        // A turn that nobody runs was cut off, by the end of the last host or of a worker.
+        let cut_off = core.store.write(Keep::Disk, |w| turn::cut_off(w, thing));
+        let (orders, worker) = Worker::new(self.clone(), thing);
+        let _ = orders.send(order);
+        core.workers.insert(thing, orders);
+        self.spawn(worker.work());
+        if let Ok(((), news)) = cut_off {
+            self.after(core, news);
+        }
+    }
+}
+
+/// Both are about the same thing, so the later one is enough.
+fn same(held: &Row, row: &Row) -> bool {
+    let of = |row: &Row| match row {
+        Row::Thing(thing) => Some(thing.id),
+        Row::Gone(Gone::Thing(thing)) => Some(*thing),
+        _ => None,
+    };
+    of(held) == of(row)
+}
+
+thread_local! {
+    /// This thread is within `Host::write`.
+    static WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// As long as this is there, `Host::core` is held by `Host::write`.
+struct Writes;
+
+impl Writes {
+    fn begin() -> Self {
+        WRITES.set(true);
+        Self
+    }
+}
+
+impl Drop for Writes {
+    fn drop(&mut self) {
+        WRITES.set(false);
+    }
+}
+
+/// Also when somebody panicked while they held it.
+pub(crate) fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Core {
+    /// Somebody has a window of Nova open on this computer. Pages live only there.
+    fn has_window(&self) -> bool {
+        self.windows.values().any(Window::is_here)
+    }
+
+    /// The program that waits for a tab of this window is not needed any more.
+    fn not_soon(&mut self, window: u64) {
+        let soon = self.soon.take_if(|(it, _)| *it == window);
+        if let Some(worker) = soon.and_then(|(_, it)| self.workers.get(&it.thing)) {
+            let _ = worker.send(Order::NotSoon);
+        }
+    }
+
+    /// Gives every window what it watches. One that is too far behind has to start again: it must not hold up others.
+    fn tell(&mut self, news: News) {
+        let News { rev, mut rows, mut items } = news;
+        self.works.hear(&rows);
+        let waits = |w: &Window| w.guest.as_ref().is_some_and(|g| g.grant.waits());
+        if rows.iter().any(|row| matches!(row, Row::Room(_) | Row::Gone(Gone::Thing(_))))
+            || self.windows.values().any(waits)
+        {
+            guest::look_again(self);
+        }
+        // An open helper shows its command as soon as the item arrives. Its heading must be there too.
+        if let [Row::Thing(t)] = rows.as_slice()
+            && t.inside
+            && matches!(t.mark, Mark::Working { .. })
+            && items.iter().any(|item| item.thing == t.id && matches!(item.body, nova_model::Body::Call(_)))
+            && self.windows.values().any(|w| w.open.contains(&t.id))
+        {
+            self.steps.rev = rev;
+            self.tell_held(std::mem::take(&mut rows));
+        }
+        while let Some(thing) = items.first().map(|i| i.thing) {
+            let (mine, others) = items.into_iter().partition(|i| i.thing == thing);
+            items = others;
+            // The usual: nobody has a slow line, so there is nothing to leave out and nothing to copy.
+            let slow = self.windows.values().any(|w| w.quiet);
+            let quiet = slow.then(|| self.prints.quiet(&mine)).flatten();
+            if let Some(items) = quiet {
+                self.send(&Down::Items { thing, rev, items: mine, older: None, anew: false }, |w| {
+                    !w.quiet && w.open.contains(&thing)
+                });
+                if !items.is_empty() {
+                    self.send(&Down::Items { thing, rev, items, older: None, anew: false }, |w| {
+                        w.quiet && w.open.contains(&thing)
+                    });
+                }
+            } else {
+                self.send(&Down::Items { thing, rev, items: mine, older: None, anew: false }, |w| {
+                    w.open.contains(&thing)
+                });
+            }
+        }
+        // After the items: when the list says that something is done, the words are there.
+        if !rows.is_empty() {
+            for row in &rows {
+                if let Row::Gone(Gone::Thing(thing)) = row {
+                    for window in self.windows.values_mut() {
+                        window.open.remove(thing);
+                    }
+                }
+            }
+            self.steps.rev = rev;
+            // Only progress may wait. A short job could otherwise end before its start was shown.
+            let mut progress = true;
+            for row in &rows {
+                match row {
+                    Row::Thing(t) if t.from.is_some() && !t.waits && matches!(t.mark, Mark::Working { .. }) => {
+                        progress &= !self.steps.working.insert(t.id);
+                    }
+                    Row::Thing(Thing { id, .. }) | Row::Gone(Gone::Thing(id)) => {
+                        self.steps.working.remove(id);
+                        progress = false;
+                    }
+                    _ => progress = false,
+                }
+            }
+            if progress && self.steps.told.is_some_and(|told| told.elapsed() < STEPS) {
+                self.steps.held.retain(|held| !rows.iter().any(|row| same(held, row)));
+                self.steps.held.extend(rows);
+                self.steps.more.notify_one();
+            } else {
+                self.tell_held(rows);
+            }
+        }
+    }
+
+    /// These rows now, and before them the steps that were held. Never one without the other: a window asks after a break
+    /// from the last `rev` it heard.
+    fn tell_held(&mut self, rows: Vec<Row>) {
+        let mut all = std::mem::take(&mut self.steps.held);
+        all.retain(|held| !rows.iter().any(|row| same(held, row)));
+        all.extend(rows);
+        if !all.is_empty() {
+            self.steps.told = Some(Instant::now());
+            self.send(&Down::Rows { rev: self.steps.rev, rows: all, anew: false }, |w| w.watches);
+        }
+    }
+
+    fn send(&mut self, down: &Down, to: impl Fn(&Window) -> bool) {
+        if !self.windows.values().any(&to) {
+            return;
+        }
+        let (mut full, mut short) = (None, None);
+        self.windows.retain(|_, window| {
+            let behind = if !to(window) {
+                window.line.behind()
+            } else if let Some(guest) = &mut window.guest {
+                guest.news(&window.line, down)
+            } else {
+                let small = if window.short_times {
+                    short.get_or_insert_with(|| Out::short_times(down)).as_ref()
+                } else {
+                    None
+                };
+                match small.unwrap_or_else(|| full.get_or_insert_with(|| Out::words(down))) {
+                    Ok(out) => {
+                        window.line.news(out.clone());
+                        window.line.behind()
+                    }
+                    Err(_) => true,
+                }
+            };
+            if behind {
+                let words = "This window fell too far behind and has to catch up.";
+                window.line.end(Out::words(&Down::Bye { words: words.into() }).ok());
+            }
+            !behind
+        });
+    }
+}

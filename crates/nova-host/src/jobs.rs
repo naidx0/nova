@@ -1,0 +1,770 @@
+//! What goes on for a session without its turn: servers and commands that its agent left running, and what runs in the
+//! terminals that belong to it. The engine looks at the programs themselves, so it also sees what no agent told it.
+//!
+//! A session that is put away stops all of it, once its agent and its helpers are done. Brought back, it starts it again.
+
+use crate::{
+    Host, inside, loops,
+    terminal::Shell,
+    tools::{by_shell, did},
+    turn::Order,
+    words,
+};
+use nova_agents::runs::{self, Ran, bare};
+use nova_model::{
+    Body, Call, CallState, Down, Gone, ItemId, Job, JobId, JobKind, JobState, Kind, Ms, Port, Row, Thing, ThingId,
+    Tool, stopped, tools::What,
+};
+use nova_store::{Keep, Result, Write};
+use std::{
+    collections::{HashMap, HashSet},
+    io::{Read as _, Write as _},
+    net::{SocketAddr, TcpStream},
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
+
+/// How often it looks while something may run, with a window to show it and without.
+const LOOKS: Duration = Duration::from_secs(2);
+const SELDOM: Duration = Duration::from_secs(10);
+/// So long after a turn it does not rest: what was started in it may take a while to be there, and until then a shell of the
+/// system does not show whose it is.
+const COMES: Duration = Duration::from_secs(10);
+/// While one is on its way out, or in.
+const SOON: Duration = Duration::from_millis(250);
+/// A command that is only starting is nothing to tell, and one that ends at once never was.
+const YOUNG: Ms = 1_500;
+/// So long one that was started again has until its program is there.
+const STARTS: Duration = Duration::from_secs(5);
+/// So long one that was told to end may still be there. After that nothing could end it, and it runs.
+const ENDS: Duration = Duration::from_secs(20);
+/// So many steps back the call is looked for that began it.
+const STEPS: u32 = 400;
+/// As much of a command as says which one it is.
+const SAME: usize = 160;
+
+/// One that is stopped, by its id. And a session that was put away and still has to stop what it left, or brought back and
+/// has to start it.
+const STOPPED: &str = "job";
+const STOPS: &str = "stops";
+/// False: it stopped although they had come back, and nobody told them yet.
+const RESUMES: &str = "starts";
+
+#[derive(Default)]
+pub struct Jobs {
+    known: Mutex<Known>,
+    look: Notify,
+    /// One look at a time, or two would find the same one new.
+    looking: tokio::sync::Mutex<()>,
+}
+
+#[derive(Default)]
+struct Known {
+    jobs: Vec<Job>,
+    /// The programs behind those that run.
+    ran: HashMap<JobId, Ran>,
+    /// Started again, and its program is not there yet.
+    starts: HashMap<JobId, Instant>,
+    /// Told to end, and still there when nobody waited any longer: until when that may be, and whether its session was put
+    /// away.
+    ends: HashMap<JobId, (Instant, bool)>,
+    /// What was told to end with a session, as it was. What comes of it is decided when the last of it is gone.
+    left: HashMap<ThingId, Vec<Job>>,
+    /// What answered at a port, and how often it was asked.
+    pages: HashMap<(JobId, u16), (Option<String>, u8)>,
+    read: bool,
+}
+
+/// This session and all that work for it, down to the last.
+pub fn with_helpers(w: &Write, thing: ThingId) -> Result<Vec<ThingId>> {
+    let (mut all, mut at) = (vec![thing], 0);
+    while let Some(id) = all.get(at) {
+        let more: Vec<_> = w.started_by(*id)?.into_iter().filter(|it| it.is_thread()).map(|it| it.id).collect();
+        all.extend(more.into_iter().filter(|it| !all.contains(it)).collect::<Vec<_>>());
+        at += 1;
+    }
+    Ok(all)
+}
+
+/// The settled ones of the sessions that this one helps.
+pub fn whom_it_helps(w: &Write, thing: ThingId) -> Result<Vec<ThingId>> {
+    let mut all = vec![];
+    let mut at = w.thing(thing)?.filter(Thing::is_thread).and_then(|it| it.from);
+    // No chain is longer. Two that name each other would be one without an end.
+    for _ in 0..8 {
+        let Some(it) = at.map(|id| w.thing(id)).transpose()?.flatten() else { break };
+        at = it.from;
+        all.extend(it.settled.then_some(it.id));
+    }
+    Ok(all)
+}
+
+/// The session was put away, or brought back. `Host::settles` does the rest.
+pub fn settled(w: &mut Write, thing: ThingId, away: bool) -> Result<()> {
+    w.keep(STOPS, thing.0, away.then_some(&true))?;
+    if away && w.kept::<bool>(RESUMES, thing.0)? == Some(false) {
+        return Ok(());
+    }
+    w.keep(RESUMES, thing.0, (!away).then_some(&true))
+}
+
+/// It was put away, and waits only for its agent and its helpers to be done.
+pub fn goes_away(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.kept::<bool>(STOPS, thing.0)?.is_some() && w.thing(thing)?.is_some_and(|it| it.settled))
+}
+
+/// Whether the call stands in the line of this program. The beginning is enough: a long one may have been cut.
+fn began(it: &Ran, call: &Call) -> bool {
+    it.says(&bare(&call.target).chars().take(SAME).collect::<String>())
+}
+
+/// The words with which a shell starts this again.
+fn quoted(line: &[String]) -> String {
+    let plain = |it: &&String| !it.is_empty() && it.chars().all(|c| c.is_alphanumeric() || "-_./:=@%+,~".contains(c));
+    let word = |it: &String| if plain(&it) { it.clone() } else { format!("'{}'", it.replace('\'', "'\\''")) };
+    line.iter().map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// What was given to a shell, or the line itself. Windows keeps a line in one word.
+fn words_of(line: &[String]) -> String {
+    match line {
+        [shell, flags, command, ..]
+            if flags.starts_with('-') && flags.ends_with('c') && shell.trim_end_matches(".exe").ends_with("sh") =>
+        {
+            command.trim().into()
+        }
+        [one] => in_cmd(one).unwrap_or(one).trim().into(),
+        _ => quoted(line),
+    }
+}
+
+/// What `cmd` was given in such a line. One that is started again goes through `cmd` anyway.
+fn in_cmd(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let (program, mut rest) = match line.strip_prefix('"') {
+        Some(line) => line.split_once('"')?,
+        None => line.split_once(' ')?,
+    };
+    let name = program.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+    if name.trim_end_matches(".exe") != "cmd" {
+        return None;
+    }
+    loop {
+        let (flag, more) = rest.trim_start().split_once(' ')?;
+        rest = more.trim();
+        match flag.to_ascii_lowercase().as_str() {
+            "/c" => {
+                return Some(
+                    rest.strip_prefix('"')
+                        .and_then(|it| it.strip_suffix('"'))
+                        .filter(|it| !it.is_empty())
+                        .unwrap_or(rest),
+                );
+            }
+            "/d" | "/s" | "/q" => {}
+            _ => return None,
+        }
+    }
+}
+
+/// The call that began it, the newest first.
+fn call_of<'a>(calls: &'a [(ItemId, Call)], ran: &Ran) -> Option<&'a (ItemId, Call)> {
+    let own = bare(&words_of(&ran.line));
+    let within = |it: &&(ItemId, Call)| own.len() > 3 && bare(&it.1.target).contains(&own);
+    calls.iter().find(|it| began(ran, &it.1)).or_else(|| calls.iter().find(within))
+}
+
+/// A page that answers there says its title.
+fn title(port: u16) -> Option<String> {
+    let doors = [SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port))];
+    let mut line = doors.iter().find_map(|it| TcpStream::connect_timeout(it, Duration::from_millis(200)).ok())?;
+    line.set_read_timeout(Some(Duration::from_millis(700))).ok()?;
+    line.write_all(
+        format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: text/html\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    )
+    .ok()?;
+    let mut said = vec![];
+    let _ = line.take(64 << 10).read_to_end(&mut said);
+    let said = String::from_utf8_lossy(&said);
+    let (head, body) = said.split_once("\r\n\r\n")?;
+    if !head.to_lowercase().contains("text/html") {
+        return None;
+    }
+    let low = body.to_ascii_lowercase();
+    let name = low.find("<title").and_then(|at| {
+        let from = at + low[at..].find('>')? + 1;
+        Some(words::clip(body.get(from..from + low[from..].find("</title")?)?.trim(), 80))
+    });
+    Some(name.unwrap_or_default())
+}
+
+/// What the store knows about a session that something runs for.
+struct Of {
+    thing: Thing,
+    calls: Vec<(ItemId, Call)>,
+    folder: Option<PathBuf>,
+}
+
+impl Host {
+    fn jobs(&self) -> MutexGuard<'_, Known> {
+        crate::lock(&self.jobs.known)
+    }
+
+    pub fn look_at_jobs(&self) {
+        self.jobs.look.notify_one();
+    }
+
+    pub fn all_jobs(&self) -> Vec<Job> {
+        self.jobs().jobs.clone()
+    }
+
+    /// The programs of all that run, by their numbers.
+    pub fn job_programs(&self) -> Vec<(ThingId, JobId, Vec<u32>)> {
+        self.jobs()
+            .ran
+            .iter()
+            .map(|(id, it)| (ThingId(it.session), *id, it.all.iter().map(|it| it.id).collect()))
+            .collect()
+    }
+
+    pub fn has_job(&self, thing: ThingId, job: JobId) -> bool {
+        self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
+    }
+
+    /// What would stop with this session, looked at now.
+    pub async fn left_by(self: &Arc<Self>, thing: ThingId) -> Vec<Job> {
+        self.look_now().await;
+        let whose = self.write(Keep::Soon, |w| with_helpers(w, thing)).unwrap_or_default();
+        self.jobs().jobs.iter().filter(|it| it.state == JobState::Runs && whose.contains(&it.thing)).cloned().collect()
+    }
+
+    /// Ends what runs in these terminals, looked at now.
+    pub async fn stops_in(self: &Arc<Self>, terminals: &[ThingId]) -> Vec<Job> {
+        self.look_now().await;
+        let there = |it: &&Job| it.state == JobState::Runs && it.terminal.is_some_and(|it| terminals.contains(&it));
+        let ids: Vec<_> = self.jobs().jobs.iter().filter(there).map(|it| it.id).collect();
+        self.stops(ids, false).await
+    }
+
+    async fn look_now(self: &Arc<Self>) {
+        // Whoever asked has what the look before found.
+        let _ = self.looks_now().await;
+    }
+
+    async fn looks_now(self: &Arc<Self>) -> std::result::Result<(), tokio::task::JoinError> {
+        let _one = self.jobs.looking.lock().await;
+        let host = self.clone();
+        spawn_blocking(move || host.sees_jobs()).await
+    }
+
+    /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
+    fn sees_jobs(self: &Arc<Self>) {
+        let shells = self.terminals.shells();
+        let mut all: Vec<(Ran, Option<ThingId>)> = runs::all().into_iter().map(|it| (it, None)).collect();
+        let owners = self.write(Keep::Soon, |w| {
+            let mut found = vec![];
+            for it in &shells {
+                let Some(thing) = w.thing(it.thing)? else { continue };
+                if let Some(owner) = thing.with.or(thing.from).filter(|owner| *owner != thing.id) {
+                    found.push((it.clone(), owner));
+                }
+            }
+            Ok(found)
+        });
+        for (Shell { thing, program, plain }, owner) in owners.unwrap_or_default() {
+            all.extend(runs::within(owner.0, program, !plain).map(|it| (it, Some(thing))));
+        }
+        let sessions: HashSet<ThingId> = all.iter().map(|it| ThingId(it.0.session)).collect();
+        let (mut of, mut gone) = (HashMap::new(), HashSet::new());
+        let read = self.write(Keep::Soon, |w| {
+            for id in &sessions {
+                // One that this engine never had belongs to another.
+                let thing = match w.row(id.0)? {
+                    Some(Row::Thing(thing)) => thing,
+                    Some(Row::Gone(Gone::Thing(_))) => {
+                        gone.insert(*id);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let calls = w.newest(*id, 0, STEPS)?.into_iter().filter_map(|it| match it.body {
+                    Body::Call(call) if call.tool == Tool::Run => Some((it.id, call)),
+                    _ => None,
+                });
+                let calls = calls.collect();
+                let folder = crate::tools::works_in(self, w, &thing).ok();
+                of.insert(*id, Of { thing, calls, folder });
+            }
+            // One that is stopped stays until its session is gone.
+            let mut kept = vec![];
+            for (id, job) in w.all_kept::<Job>(STOPPED)? {
+                if w.thing(job.thing)?.is_some() { kept.push(job) } else { w.keep::<Job>(STOPPED, id, None)? }
+            }
+            Ok(kept)
+        });
+        let Ok(kept) = read else { return };
+        // Whose session was deleted while they ran.
+        all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
+
+        let now = nova_store::now();
+        let known = &mut *self.jobs();
+        if !std::mem::replace(&mut known.read, true) {
+            known.jobs.clone_from(&kept);
+        }
+        known.ends.retain(|_, (until, _)| *until > Instant::now());
+        let mut jobs: Vec<Job> = vec![];
+        let mut ran = HashMap::new();
+        for (it, terminal) in all {
+            let thing = ThingId(it.session);
+            let Some(of) = of.get(&thing) else { continue };
+            // Its first program may have ended, and the others go on.
+            let same = |old: &Ran| {
+                old.session == it.session
+                    && (old.root == it.root
+                        || old.root.group == it.root.group && old.all.iter().any(|p| it.all.contains(p)))
+            };
+            let old = known.ran.iter().find(|(_, old)| same(old));
+            let old = old.and_then(|(id, _)| known.jobs.iter().find(|job| job.id == *id));
+            let call = call_of(&of.calls, &it);
+            if old.is_none() && terminal.is_none() {
+                // In front of a turn it is a step of that turn, and what a program keeps for itself is no command.
+                let in_front = of.thing.busy()
+                    && call.is_some_and(|(_, call)| call.state == CallState::Running && !call.behind)
+                    && it.near;
+                let told = call.is_some_and(|(_, call)| call.state == CallState::Running && call.behind);
+                let early = now - it.root.born < YOUNG && it.ports.is_empty();
+                let turns = of.thing.busy() && it.ports.is_empty() && !told;
+                if in_front || early || turns || it.near && call.is_none() {
+                    continue;
+                }
+            }
+            let told = call.filter(|(_, call)| call.behind && began(&it, call));
+            let words = told.map_or_else(|| words_of(&it.line), |(_, call)| call.target.clone());
+            // The same one again, by whoever started it.
+            let again = |job: &&Job| {
+                job.thing == thing
+                    && !jobs.iter().any(|it| it.id == job.id)
+                    && !ran.contains_key(&job.id)
+                    && (job.terminal.is_some() && job.terminal == terminal
+                        || job.state == JobState::Stopped && bare(&job.words) == bare(&words))
+            };
+            let old = old.or_else(|| known.jobs.iter().find(again)).cloned();
+            let server = !it.ports.is_empty() || old.as_ref().is_some_and(|it| it.kind == JobKind::Server);
+            let folder = nova_terminal::pty::folder(it.root.id).or_else(|| of.folder.clone());
+            let id = old.as_ref().map_or_else(JobId::new, |it| it.id);
+            let page = |port: u16| known.pages.get(&(id, port)).and_then(|it| it.0.clone());
+            let stopping = known.ends.contains_key(&id);
+            jobs.push(Job {
+                id,
+                thing,
+                kind: if server { JobKind::Server } else { JobKind::Command },
+                words: old.as_ref().map(|it| it.words.clone()).filter(|it| !it.is_empty()).unwrap_or(words),
+                folder: folder.map(|it| it.display().to_string()).unwrap_or_default(),
+                call: old.as_ref().and_then(|it| it.call).or(call.map(|it| it.0)),
+                terminal,
+                ports: it.ports.iter().map(|port| Port { port: *port, page: page(*port) }).collect(),
+                since: if it.root.born > 0 { it.root.born } else { old.as_ref().map_or(now, |it| it.since) },
+                state: if stopping { JobState::Stopping } else { JobState::Runs },
+                settled: false,
+            });
+            ran.insert(id, it);
+        }
+        known.starts.retain(|_, until| *until > Instant::now());
+        for old in &known.jobs {
+            let starts = known.starts.contains_key(&old.id);
+            if let Some((_, settled)) = known.ends.get(&old.id).filter(|_| !ran.contains_key(&old.id)) {
+                if self.there(&old.thing) {
+                    jobs.push(Job { state: JobState::Stopped, settled: *settled, ..old.clone() });
+                }
+            } else if !ran.contains_key(&old.id)
+                && (matches!(old.state, JobState::Stopped | JobState::Stopping) || starts)
+                && self.there(&old.thing)
+            {
+                jobs.push(old.clone());
+            }
+        }
+        known.starts.retain(|id, _| !ran.contains_key(id));
+        known.ends.retain(|id, _| ran.contains_key(id));
+        jobs.sort_by_key(|it| (it.since, it.id));
+        let over: Vec<JobId> =
+            kept.iter().map(|it| it.id).filter(|id| ran.contains_key(id) && !known.ends.contains_key(id)).collect();
+        known.pages.retain(|(id, _), _| jobs.iter().any(|it| it.id == *id));
+        known.ran = ran;
+        let news = known.jobs != jobs;
+        known.jobs = jobs;
+        let ask: Vec<(JobId, u16)> = known
+            .jobs
+            .iter()
+            .filter(|it| it.state == JobState::Runs)
+            .flat_map(|it| it.ports.iter().map(|port| (it.id, port.port)))
+            .collect();
+        let ask: Vec<_> = ask
+            .into_iter()
+            .filter(|it| known.pages.get(it).is_none_or(|(page, times)| page.is_none() && *times < 5))
+            .collect();
+        if !over.is_empty() {
+            let _ = self.write(Keep::Soon, |w| over.iter().try_for_each(|id| w.keep::<Job>(STOPPED, id.0, None)));
+        }
+        if news {
+            self.say_jobs(known);
+        }
+        if !ask.is_empty() {
+            self.ask_pages(ask);
+        }
+    }
+
+    fn there(self: &Arc<Self>, thing: &ThingId) -> bool {
+        self.write(Keep::Soon, |w| w.thing(*thing)).is_ok_and(|it| it.is_some())
+    }
+
+    /// Beside the look, because a server may take its time.
+    fn ask_pages(self: &Arc<Self>, ask: Vec<(JobId, u16)>) {
+        let host = self.clone();
+        std::thread::spawn(move || {
+            for (id, port) in ask {
+                let page = title(port);
+                let known = &mut *host.jobs();
+                let old = known.pages.entry((id, port)).or_default();
+                *old = (page.clone(), old.1.saturating_add(1));
+                let there = known
+                    .jobs
+                    .iter_mut()
+                    .find(|it| it.id == id)
+                    .and_then(|it| it.ports.iter_mut().find(|it| it.port == port));
+                if let Some(there) = there.filter(|it| it.page != page) {
+                    there.page = page;
+                    host.say_jobs(known);
+                }
+            }
+        });
+    }
+
+    fn say_jobs(&self, known: &Known) {
+        self.core().send(&Down::Jobs(known.jobs.clone()), |w| w.watches && w.guest.is_none());
+    }
+
+    /// The press on Stop, or on Start again.
+    pub fn job(self: &Arc<Self>, job: JobId, on: bool) {
+        let host = self.clone();
+        self.spawn(
+            async move { if on { host.starts(vec![job]).await } else { drop(host.stops(vec![job], false).await) } },
+        );
+    }
+
+    /// Ends these, each with all that it started, and gives what they were. One that takes too long is in `ends` then.
+    async fn stops(self: &Arc<Self>, ids: Vec<JobId>, settled: bool) -> Vec<Job> {
+        let _one = self.jobs.looking.lock().await;
+        let mut work = tokio::task::JoinSet::new();
+        {
+            let known = &mut *self.jobs();
+            // Written down first: they can be gone before this engine hears of it, and it can be gone, too.
+            let ends = known.jobs.iter().filter(|it| ids.contains(&it.id) && it.state == JobState::Runs);
+            let ends: Vec<_> = ends.map(|it| Job { state: JobState::Stopped, settled, ..it.clone() }).collect();
+            let _ = self.write(Keep::Disk, |w| ends.iter().try_for_each(|it| w.keep(STOPPED, it.id.0, Some(it))));
+            for id in ids {
+                let (Some(job), Some(ran)) =
+                    (known.jobs.iter_mut().find(|it| it.id == id && it.state == JobState::Runs), known.ran.get(&id))
+                else {
+                    continue;
+                };
+                let (was, ran) = (job.clone(), ran.clone());
+                job.state = JobState::Stopping;
+                if let Some(terminal) = job.terminal {
+                    self.terminal_stops(terminal);
+                }
+                #[cfg(feature = "pretend")]
+                if self.folder.join("slow-end").exists() {
+                    // As on a busy computer: it ends only after the patience for it did, here when a test says so.
+                    let holds = self.folder.join("slow-end");
+                    work.spawn_blocking(move || {
+                        std::thread::spawn(move || {
+                            while holds.exists() {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            runs::stop(&ran)
+                        });
+                        (false, was)
+                    });
+                    continue;
+                }
+                work.spawn_blocking(move || (runs::stop(&ran), was));
+            }
+            self.say_jobs(known);
+        }
+        let mut told = vec![];
+        while let Some(it) = work.join_next().await {
+            let Ok((over, was)) = it else { continue };
+            let known = &mut *self.jobs();
+            if let Some(job) = known.jobs.iter_mut().find(|it| it.id == was.id) {
+                if over {
+                    (job.state, job.settled) = (JobState::Stopped, settled);
+                    known.ran.remove(&was.id);
+                } else {
+                    // The looks see when it is gone, or that nothing could end it.
+                    known.ends.insert(was.id, (Instant::now() + ENDS, settled));
+                }
+                told.push(was);
+            }
+            self.say_jobs(known);
+        }
+        told.sort_by_key(|it| (it.since, it.id));
+        told
+    }
+
+    /// The same commands in the same folders, each in a terminal that belongs to the session.
+    async fn starts(self: &Arc<Self>, ids: Vec<JobId>) {
+        let one = self.jobs.looking.lock().await;
+        for id in ids {
+            let Some(mut job) =
+                self.jobs().jobs.iter().find(|it| it.id == id && it.state == JobState::Stopped).cloned()
+            else {
+                continue;
+            };
+            let made = self.write(Keep::Disk, |w| {
+                let Some(owner) = w.thing(job.thing)? else { return Ok(None) };
+                let old = job
+                    .terminal
+                    .map_or(Ok(None), |it| w.thing(it))?
+                    .filter(|it| matches!(it.kind, Kind::Terminal { .. }));
+                let new = old.is_none();
+                let terminal = old.unwrap_or_else(|| {
+                    let kind = Kind::Terminal { shell: Some(by_shell(&job.words)) };
+                    let name = words::clip(&job.words, 60);
+                    Thing {
+                        from: Some(owner.id),
+                        with: Some(owner.id),
+                        ..Thing::new(ThingId::new(), owner.workspace, kind, name, w.now)
+                    }
+                });
+                let id = terminal.id;
+                w.put_thing(Thing { settled: false, ..terminal })?;
+                w.keep::<Job>(STOPPED, job.id.0, None)?;
+                Ok(Some((id, new)))
+            });
+            let Ok(Some((terminal, new))) = made else { continue };
+            (job.terminal, job.state, job.settled) = (Some(terminal), JobState::Runs, false);
+            job.since = nova_store::now();
+            // It listens nowhere yet.
+            job.ports.clear();
+            {
+                let known = &mut *self.jobs();
+                known.starts.insert(id, Instant::now() + STARTS);
+                known.jobs.iter_mut().filter(|it| it.id == id).for_each(|it| it.clone_from(&job));
+                self.say_jobs(known);
+            }
+            self.terminal_starts(terminal, new.then(|| PathBuf::from(&job.folder)), &job.words);
+        }
+        drop(one);
+        self.look_at_jobs();
+    }
+
+    /// Sessions that were put away and rest now stop what they left, and those that came back start it again.
+    async fn settles(self: &Arc<Self>) {
+        let ending: HashSet<ThingId> = self.jobs().left.keys().copied().collect();
+        let todo = self.write(Keep::Soon, |w| {
+            let (mut away, mut back) = (vec![], vec![]);
+            for (id, _) in w.all_kept::<bool>(STOPS)? {
+                let thing = ThingId(id);
+                if ending.contains(&thing) {
+                    continue;
+                }
+                // Whoever said something there meanwhile wants it to go on.
+                if w.thing(thing)?.is_none_or(|it| !it.settled) {
+                    w.keep::<bool>(STOPS, id, None)?;
+                    continue;
+                }
+                let all = with_helpers(w, thing)?;
+                let mut works = false;
+                for it in &all {
+                    works |= w.thing(*it)?.is_some_and(|it| matches!(it.mark, nova_model::Mark::Working { .. }))
+                        || w.at_work_for(*it)? > 0;
+                }
+                if !works {
+                    away.push((thing, all));
+                }
+            }
+            for (id, _) in w.all_kept::<bool>(RESUMES)? {
+                // They left again before it started: then it only has to be told.
+                if w.kept::<bool>(STOPS, id)?.is_none() {
+                    back.push(ThingId(id));
+                }
+            }
+            Ok((away, back))
+        });
+        let Ok((away, back)) = todo else { return };
+        self.decides();
+        if away.is_empty() && back.is_empty() {
+            return;
+        }
+        self.look_now().await;
+        for (thing, all) in away {
+            // The look took a moment, and whoever said something there meanwhile wants it to go on.
+            if !self.write(Keep::Soon, |w| goes_away(w, thing)).unwrap_or(false) {
+                continue;
+            }
+            let (ids, mut told) = {
+                let known = self.jobs();
+                let its = |it: &&Job| all.contains(&it.thing);
+                // One that is only starting cannot be stopped yet. The next look finds it, or that it never came.
+                if known.jobs.iter().filter(its).any(|it| known.starts.contains_key(&it.id)) {
+                    continue;
+                }
+                let runs = known.jobs.iter().filter(its).filter(|it| it.state == JobState::Runs);
+                let ids: Vec<JobId> = runs.map(|it| it.id).collect();
+                let owes = self.write(Keep::Soon, |w| w.kept::<bool>(RESUMES, thing.0));
+                let owes = matches!(owes, Ok(Some(false)));
+                let over = |it: &&Job| owes && it.settled && it.state == JobState::Stopped;
+                (ids, known.jobs.iter().filter(its).filter(over).cloned().collect::<Vec<_>>())
+            };
+            // First the agent's program, which would wake and ask its model why its server is gone.
+            for it in &all {
+                let worker = self.core().workers.get(it).cloned();
+                if let Some(worker) = worker {
+                    let (done, wait) = tokio::sync::oneshot::channel();
+                    if worker.send(Order::Settles(done)).is_ok() {
+                        let _ = timeout(Duration::from_secs(1), wait).await;
+                    }
+                }
+            }
+            if !ids.is_empty() {
+                told.extend(self.stops(ids, true).await);
+            }
+            self.jobs().left.insert(thing, told);
+        }
+        self.decides();
+        for thing in back {
+            let whose = self.write(Keep::Soon, |w| with_helpers(w, thing)).unwrap_or_default();
+            // What is still on its way out starts when it is gone.
+            let waits = |known: &Known| {
+                known.jobs.iter().any(|it| known.ends.contains_key(&it.id) && whose.contains(&it.thing))
+            };
+            if waits(&self.jobs()) {
+                continue;
+            }
+            self.jobs().left.remove(&thing);
+            let _ = self.write(Keep::Disk, |w| w.keep::<bool>(RESUMES, thing.0, None));
+            let ids =
+                self.jobs().jobs.iter().filter(|it| it.settled && whose.contains(&it.thing)).map(|it| it.id).collect();
+            self.starts(ids).await;
+        }
+    }
+
+    /// Of each session whose last program is gone: whether they came back meanwhile, else what is told of it.
+    fn decides(self: &Arc<Self>) {
+        let gone: Vec<(ThingId, Vec<Job>)> = {
+            let known = &mut *self.jobs();
+            let ends = &known.ends;
+            let mut gone: Vec<_> =
+                known.left.extract_if(|_, told| told.iter().all(|it| !ends.contains_key(&it.id))).collect();
+            // What nothing could end was not stopped.
+            let over = |it: &Job| known.jobs.iter().any(|now| now.id == it.id && now.state == JobState::Stopped);
+            gone.iter_mut().for_each(|(_, told)| told.retain(over));
+            gone
+        };
+        for (thing, over) in gone {
+            let _ = self.write(Keep::Disk, |w| {
+                // Undo was pressed, and has its own mark.
+                if w.kept::<bool>(STOPS, thing.0)?.is_none() {
+                    return Ok(());
+                }
+                w.keep::<bool>(STOPS, thing.0, None)?;
+                // They came back while it stopped: it starts again.
+                if !over.is_empty() && w.thing(thing)?.is_some_and(|it| !it.settled) {
+                    self.look_at_jobs();
+                    return w.keep(RESUMES, thing.0, Some(&false));
+                }
+                w.keep::<bool>(RESUMES, thing.0, None)?;
+                match stopped(&over) {
+                    Some(words) => {
+                        did(w, &self.me(w, thing)?, What::Stopped, None, words.trim_start_matches("Stopped "))
+                    }
+                    None => Ok(()),
+                }
+            });
+        }
+    }
+
+    fn quiet(self: &Arc<Self>) -> bool {
+        let waits = self.write(Keep::Soon, |w| {
+            Ok(!w.all_kept::<bool>(STOPS)?.is_empty() || !w.all_kept::<bool>(RESUMES)?.is_empty())
+        });
+        !waits.unwrap_or(false)
+            && !runs::some()
+            && self.jobs().ran.is_empty()
+            && self.jobs().starts.is_empty()
+            && self.terminals.shells().is_empty()
+    }
+}
+
+/// Looks as long as something may run. At rest it waits for a word.
+pub async fn keep(host: Arc<Host>) {
+    let mut told = Instant::now();
+    loop {
+        host.settles().await;
+        loops::joined(host.looks_now().await);
+        loops::point(&host, "background-commands");
+        let moves = |known: &Known| !known.ends.is_empty() || !known.starts.is_empty();
+        let pause = if moves(&host.jobs()) {
+            SOON
+        } else if told.elapsed() > COMES && host.quiet() {
+            Duration::from_secs(60)
+        } else if host.core().has_window() {
+            LOOKS
+        } else {
+            SELDOM
+        };
+        if timeout(pause, host.jobs.look.notified()).await.is_ok() {
+            told = Instant::now();
+        }
+    }
+}
+
+/// Its program ends because the session was put away: nobody has to be told, and what it left counts as stopped.
+pub fn put_away(w: &mut Write, thing: ThingId) -> Result<()> {
+    let _ = inside::cut(w, thing, |call| call.behind);
+    w.set_left(thing, false)?;
+    w.change_thing(thing, |it| it.background = None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(words: &[&str]) -> Vec<String> {
+        words.iter().map(|it| (*it).into()).collect()
+    }
+
+    fn ran(words: &[&str]) -> Ran {
+        Ran { line: line(words), ..Ran::of(runs::Proc { id: 2, parent: 1, group: 2, born: 0 }) }
+    }
+
+    #[test]
+    fn a_command_is_known_again_whatever_quotes_a_program_put_around_it() {
+        let call = |target: &str| (ItemId::new(), Call { tool: Tool::Run, target: target.into(), ..Call::default() });
+        let calls = [call("ls"), call("PORT=1 npm run dev -- --name 'my shop'"), call("npm run watch &")];
+        let shell =
+            ran(&["/bin/zsh", "-c", "source x && eval 'PORT=1 npm run dev -- --name '\\''my shop'\\''' < /dev/null"]);
+        assert_eq!(call_of(&calls, &shell).map(|it| it.0), Some(calls[1].0));
+        assert_eq!(
+            call_of(&calls, &ran(&["npm", "run", "watch"])).map(|it| it.0),
+            Some(calls[2].0),
+            "its shell is gone"
+        );
+        assert!(call_of(&calls, &ran(&["node", "mcp-server.js"])).is_none());
+        let cmd = ran(&[r#""cmd" /c "npm run watch & rem""#]);
+        assert_eq!(
+            call_of(&[call("ls"), call("npm run watch & rem &")], &cmd).map(|it| it.1.target.as_str()),
+            Some("npm run watch & rem &")
+        );
+        assert_eq!(words_of(&line(&["/bin/sh", "-lc", "a && b"])), "a && b");
+        assert_eq!(words_of(&line(&[r#"C:\Windows\system32\cmd.exe /d /s /c "npm run dev""#])), "npm run dev");
+        assert_eq!(
+            words_of(&line(&[r#""C:\Program Files\nodejs\node.exe" /c x.js"#])),
+            r#""C:\Program Files\nodejs\node.exe" /c x.js"#
+        );
+        assert_eq!(words_of(&line(&["node", "my file.js", "it's"])), "node 'my file.js' 'it'\\''s'");
+    }
+}
