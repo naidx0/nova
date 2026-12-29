@@ -18,6 +18,22 @@ struct InboxRow: Decodable, Identifiable, Sendable {
     let card: InboxCard?
     var heading: String { card?.title ?? notice?.what ?? what ?? title ?? kind ?? "" }
     var actions: [InboxButton] { card?.buttons ?? notice?.answers ?? [] }
+
+    // Layout only. Keep the original button indices, including when a notice points to a talk.
+    var choices: [InboxButton] { actions.filter { $0.ticked != nil } }
+    private var prominent: Int? {
+        guard choices.isEmpty else { return nil }
+        return actions.firstIndex { $0.main == true && $0.elsewhere != true }
+            ?? actions.firstIndex { $0.quiet != true && $0.elsewhere != true }
+            ?? actions.indices.first
+    }
+    var primary: InboxButton? { prominent.map { actions[$0] } }
+    var secondary: [InboxButton] {
+        let front = prominent
+        return actions.enumerated().compactMap { index, action in
+            index != front && action.ticked == nil ? action : nil
+        }
+    }
 }
 
 struct InboxNotice: Decodable, Sendable {
@@ -47,6 +63,7 @@ struct InboxButton: Decodable, Sendable {
     let note, at, seen, url: String?
     let main, quiet, ticked, final, elsewhere, turns: Bool?
     let writes: [String]?
+    var label: String { words == "Take it off this list" ? "Clear" : words }
 
     /// Keep the exact card revision present when the person began typing or confirming.
     func command(in row: InboxRow, text: String? = nil, confirmed: Bool = false) -> DeskCommand? {

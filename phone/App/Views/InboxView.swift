@@ -10,6 +10,8 @@ struct InboxView: View {
                 ForEach(inbox.rows) { row in
                     InboxLine(row: row, desk: desk)
                         .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 14, trailing: 20))
                 }
             }
         }
@@ -71,21 +73,30 @@ private struct InboxLine: View {
                         .accessibilityValue(row.card == nil ? "Collapsed" : "Expanded")
                 }
                 if let card = row.card { InboxDetails(card: card) }
-                if row.goes == true || row.card?.busy == true {
+                if busy {
                     ProgressView("On its way")
                 } else {
-                    ForEach(Array(row.actions.enumerated()), id: \.offset) { _, action in
-                        control(action)
+                    ForEach(Array(row.choices.enumerated()), id: \.offset) { _, action in
+                        toggle(action)
                     }
-                    if row.actions.contains(where: { $0.ticked == true }), let seen = row.seen {
-                        Button("Answer") { desk.press(.init(action: .ticked, at: row.at, seen: seen)) }
-                            .frame(minHeight: 44).foregroundStyle(Ink.ask)
+                    if row.choices.contains(where: { $0.ticked == true }), let seen = row.seen {
+                        Button {
+                            desk.press(.init(action: .ticked, at: row.at, seen: seen))
+                        } label: {
+                            mainLabel("Answer")
+                        }
+                    }
+                    if let action = row.primary {
+                        primary(action)
                     }
                 }
             }
         }
-        .padding(.vertical, 6)
         .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { alternatives }
+        .contextMenu { alternatives }
+        .accessibilityActions { alternatives }
         .disabled(desk.locked)
         .sensoryFeedback(.success, trigger: row.just) { $0 == nil && $1 != nil }
         .sheet(item: $writing) { choice in
@@ -95,7 +106,7 @@ private struct InboxLine: View {
         .confirmationDialog("This can’t be undone.", isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }
         ), titleVisibility: .visible, presenting: confirming) { choice in
-            Button(choice.button.words, role: .destructive) {
+            Button(choice.button.label, role: .destructive) {
                 if let command = choice.button.command(in: choice.row, confirmed: true) {
                     desk.press(command)
                 }
@@ -137,39 +148,71 @@ private struct InboxLine: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func control(_ action: InboxButton) -> some View {
-        if let address = action.url, let url = URL(string: address) {
-            Link(destination: url) {
-                Label(action.words, systemImage: "arrow.up.right").frame(minHeight: 44)
+    private var busy: Bool { row.goes == true || row.card?.busy == true }
+
+    private func choose(_ action: InboxButton) {
+        let choice = Choice(row: row, button: action)
+        if action.writes != nil { writing = choice }
+        else if action.final == true { confirming = choice }
+        else if let command = action.command(in: row) { desk.press(command) }
+    }
+
+    @ViewBuilder private var alternatives: some View {
+        if !busy {
+            ForEach(Array(row.secondary.enumerated()), id: \.offset) { _, action in
+                if let address = action.url, let url = URL(string: address) {
+                    Link(action.label, destination: url)
+                } else {
+                    Button(action.label) { choose(action) }
+                        .disabled(action.elsewhere == true || desk.locked)
+                }
             }
+        }
+    }
+
+    private func mainLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.body.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+            .frame(minWidth: 88, minHeight: 44)
+            .foregroundStyle(.black)
+            .background(.white, in: .capsule)
+    }
+
+    @ViewBuilder private func primary(_ action: InboxButton) -> some View {
+        if let address = action.url, let url = URL(string: address) {
+            Link(destination: url) { mainLabel(action.label) }
         } else {
-            Button {
-                let choice = Choice(row: row, button: action)
-                if action.writes != nil { writing = choice }
-                else if action.final == true { confirming = choice }
-                else if let command = action.command(in: row) { desk.press(command) }
-            } label: {
-                HStack {
-                    if let tick = action.ticked {
-                        Image(systemName: tick ? "checkmark.circle.fill" : "circle")
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(action.words)
-                        if action.elsewhere == true {
-                            Text("On your computer").font(.footnote)
-                        } else if let note = action.note, !note.isEmpty {
-                            Text(note).font(.footnote).foregroundStyle(Ink.quiet)
-                        }
+            Button { choose(action) } label: { mainLabel(action.label) }
+                .disabled(action.elsewhere == true)
+                .accessibilityIdentifier("inbox.action")
+        }
+        if action.elsewhere == true {
+            Text("On your computer").font(.footnote).foregroundStyle(Ink.quiet)
+        } else if let note = action.note, !note.isEmpty {
+            Text(note).font(.footnote).foregroundStyle(Ink.quiet)
+        }
+    }
+
+    private func toggle(_ action: InboxButton) -> some View {
+        Button { choose(action) } label: {
+            HStack {
+                Image(systemName: action.ticked == true ? "checkmark.circle.fill" : "circle")
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(action.label)
+                    if let note = action.note, !note.isEmpty {
+                        Text(note).font(.footnote).foregroundStyle(Ink.quiet)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                .foregroundStyle(action.main == true ? Ink.ask : Ink.words)
             }
-            .disabled(action.elsewhere == true)
-            .accessibilityAddTraits(action.ticked == true ? .isSelected : [])
-            .accessibilityIdentifier("inbox.action")
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .accessibilityAddTraits(action.ticked == true ? .isSelected : [])
+        .accessibilityIdentifier("inbox.choice")
     }
 }
 

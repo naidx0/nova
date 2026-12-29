@@ -205,12 +205,16 @@ final class PhoneWalk: XCTestCase {
         let card = app.buttons["inbox.row"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         if card.value as? String == "Collapsed" { card.tap() }
-        let clear = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ AND label CONTAINS %@", "inbox.action", "Take it off this list"
-        )).firstMatch
-        XCTAssertTrue(clear.waitForExistence(timeout: 12))
-        reveal(clear, in: app.collectionViews.firstMatch)
+        let primary = app.buttons["inbox.action"].firstMatch
+        XCTAssertTrue(primary.waitForExistence(timeout: 12))
+        let inboxList = app.collectionViews.firstMatch
+        reveal(primary, in: inboxList)
+        XCTAssertTrue(primary.label.contains("Go on"))
         picture("13 Inbox")
+        reveal(card, in: inboxList, towardTop: true)
+        card.press(forDuration: 0.8)
+        let clear = app.buttons.matching(NSPredicate(format: "label == %@", "Clear")).firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
         clear.tap()
         let confirm = app.buttons["inbox.confirm"]
         if confirm.waitForExistence(timeout: 1) { confirm.tap() }
