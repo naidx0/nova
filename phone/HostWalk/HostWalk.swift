@@ -17,7 +17,7 @@ struct HostWalk {
     }
 
     private enum Failure: Error {
-        case newSession, home, inbox, clear, day, changes, logbook
+        case model, newSession, home, inbox, clear, day, changes, logbook
         case control, invitation, pairing, list, open, send, reply, witness, stream, permission, steer, stop, offline, reconnect
     }
 
@@ -72,6 +72,7 @@ struct HostWalk {
         guard desk.press(.init(action: .active, reading: true)) else { throw Failure.open }
         try await wait(desk, for: .open) { !desk.locked }
 
+        guard desk.model == ["GPT-5.4", "High"] else { throw Failure.model }
         let message = "say Back at the gate"
         desk.edit("say Back")
         desk.edit(message)
