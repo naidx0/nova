@@ -39,21 +39,19 @@ struct Talk: View {
                     .font(.footnote).foregroundStyle(Ink.quiet)
                     .padding(.vertical, 6)
             }
-            // Resolve the inset outside the scroll view. Even when its content
-            // anchor changes the transcript cannot draw into the composer.
-            GeometryReader { viewport in
-                transcript
-                    .frame(width: viewport.size.width, height: viewport.size.height)
-                    .clipped()
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 6) {
-            Composer(desk: desk)
+            transcript
         }
         .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(subtitle)
+    }
+
+    // The transcript extends under the glass. Measure the readable end at
+    // the top of the inset, including the keyboard when it is up.
+    private nonisolated func distanceToEnd(_ geometry: ScrollGeometry) -> CGFloat {
+        geometry.contentSize.height + geometry.contentInsets.bottom
+            - geometry.contentOffset.y - geometry.containerSize.height
     }
 
     private func followTail(_ reader: ScrollViewProxy) {
@@ -106,7 +104,7 @@ struct Talk: View {
                     reading = true
                 } else if phase == .idle && reading {
                     let view = context.geometry
-                    follows = view.contentSize.height - view.visibleRect.maxY < 28
+                    follows = distanceToEnd(view) < 28
                     reading = false
                 }
             }
@@ -114,22 +112,30 @@ struct Talk: View {
                 if !desk.rows.isEmpty && follows && !reading { followTail(reader) }
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height - geometry.visibleRect.maxY > 2
+                distanceToEnd(geometry) > 2
             } action: { _, below in
                 if below && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
             }
             .scrollDismissesKeyboard(.interactively)
-            .overlay(alignment: .bottomTrailing) {
-                if !follows {
-                    Button("Latest message", systemImage: "arrow.down") {
-                        follows = true
-                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
-                            followTail(reader)
+            .safeAreaInset(edge: .bottom, spacing: 8) {
+                Composer(desk: desk)
+                    .overlay(alignment: .topTrailing) {
+                        if !follows {
+                            Button("Latest message", systemImage: "arrow.down") {
+                                follows = true
+                                withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+                                    followTail(reader)
+                                }
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.circle)
+                            .controlSize(.large)
+                            .padding(.trailing, 12)
+                            .padding(.bottom, 8)
+                            .alignmentGuide(.top) { $0[.bottom] }
                         }
                     }
-                    .labelStyle(.iconOnly).buttonStyle(.glass)
-                    .controlSize(.large).padding(12)
-                }
             }
         }
     }
@@ -218,6 +224,7 @@ private struct TalkItem: View, Equatable {
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { Button("Done") { selecting = false } }
                         }
+                        .modifier(NovaSheetGlass())
                     }
                 if newest && row.live == false { CopyAnswer(text: text) }
             } else {

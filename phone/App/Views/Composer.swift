@@ -7,10 +7,49 @@ struct Composer: View {
     @State private var composing: ComposerTarget?
     @State private var choosing = false
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
+        GlassEffectContainer(spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let session = desk.session, session.state == "working",
+                   session.reach == "Here", !desk.saved {
+                    Label {
+                        Text(verbatim: session.activityStep)
+                            .lineLimit(1)
+                    } icon: {
+                        Image(systemName: "waveform")
+                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                            .accessibilityHidden(true)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Ink.words)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(solid ? Ink.raised : .clear, in: .capsule)
+                    .glassEffect(solid ? .identity : .regular, in: .capsule)
+                    .accessibilityIdentifier("talk.step")
+                }
+                HStack(alignment: .bottom, spacing: 8) {
+                    if !size.isAccessibilitySize {
+                        PhotoButton(desk: desk)
+                            .frame(width: 50, height: 50)
+                            .background(solid ? Ink.raised : .clear, in: .circle)
+                            .glassEffect(solid ? .identity : .regular.interactive(), in: .circle)
+                            .padding(.bottom, 5)
+                    }
+                    input
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .sensoryFeedback(.impact(weight: .light), trigger: desk.sentFeedback)
+    }
+
+    private var input: some View {
         let address = composing ?? ComposerTarget(desk)
-        VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 6) {
             if !desk.attachments.isEmpty || !desk.uploading.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
@@ -48,8 +87,7 @@ struct Composer: View {
                         }
                     }
                 } else {
-                    HStack(alignment: .bottom) {
-                        PhotoButton(desk: desk)
+                    HStack(alignment: .bottom, spacing: 4) {
                         field(address)
                         action(address)
                     }
@@ -64,10 +102,8 @@ struct Composer: View {
             if empty { composing = nil }
         }
         .padding(6)
-        .glassEffect(.regular, in: .rect(cornerRadius: 30))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
-        .sensoryFeedback(.impact(weight: .light), trigger: desk.sentFeedback)
+        .background(solid ? Ink.raised : .clear, in: .rect(cornerRadius: 30))
+        .glassEffect(solid ? .identity : .regular, in: .rect(cornerRadius: 30))
     }
 
     private func field(_ address: ComposerTarget) -> some View {
@@ -100,7 +136,7 @@ struct Composer: View {
                     desk.send(steer: true)
                     focused = false
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(.white)
                 .foregroundStyle(.black)
                 .disabled(!desk.uploading.isEmpty)
@@ -114,7 +150,7 @@ struct Composer: View {
                     Label(address.ask == nil ? "Send" : "Answer", systemImage: "arrow.up")
                         .foregroundStyle(empty ? Color.white : Color.black).fontWeight(.bold)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(empty ? Color.gray : Color.white)
                 .opacity(empty ? 0.42 : 1)
                 .disabled(empty || !desk.uploading.isEmpty)
@@ -124,7 +160,7 @@ struct Composer: View {
         .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.22), value: desk.running)
         .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.22), value: desk.text.isEmpty)
         .labelStyle(.iconOnly)
-        .buttonStyle(.bordered)
+        .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .controlSize(.large)
         .disabled(desk.locked)

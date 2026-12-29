@@ -12,6 +12,20 @@ enum PairMode: String, Identifiable {
     var id: String { rawValue }
 }
 
+struct NovaSheetGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    func body(content: Content) -> some View {
+        content.presentationBackground {
+            if solid {
+                Ink.raised
+            } else {
+                Color.clear.glassEffect(.regular, in: .rect)
+            }
+        }
+    }
+}
+
 struct PairSheet: View {
     #if DEBUG && targetEnvironment(simulator)
     @Environment(\.fixtureCamera) private var fixtureCamera
@@ -80,6 +94,7 @@ struct PairSheet: View {
                 }
             }
         }
+        .modifier(NovaSheetGlass())
         .preferredColorScheme(.dark)
         .tint(Ink.words)
         .task(id: screen) {
@@ -159,7 +174,8 @@ struct PairSheet: View {
                     .font(.largeTitle)
                     .labelStyle(.iconOnly)
                     .frame(minWidth: 52, minHeight: 52)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
                     .disabled(fixtureAction != nil)
                     .accessibilityIdentifier("fixture.scan")
             }
@@ -220,7 +236,7 @@ struct PairSheet: View {
         #if DEBUG && targetEnvironment(simulator)
         if fixtureCamera != nil {
             Button("Paste", systemImage: "doc.on.clipboard") { fixtureAction = .manual }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .disabled(fixtureAction != nil)
                 .accessibilityIdentifier("fixture.paste")
         } else {

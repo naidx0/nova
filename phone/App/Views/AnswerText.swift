@@ -205,13 +205,15 @@ struct CopyAnswer: View {
             copied = true
         } label: {
             Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                .font(.footnote)
+                .labelStyle(.iconOnly)
+                .font(.callout)
                 .foregroundStyle(Ink.quiet)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(copied ? "Answer copied" : "Copy answer")
+        .sensoryFeedback(.success, trigger: copied) { _, copied in copied }
         .task(id: copied) {
             guard copied else { return }
             do { try await Task.sleep(for: .seconds(2)) }
