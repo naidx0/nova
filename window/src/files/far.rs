@@ -1,0 +1,862 @@
+//! A file that lies on another computer. It is read over the line for as long as somebody looks at it, a piece after the
+//! other, so that what has come stays when the line breaks. Nothing of it stays here.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+use nova_desk::{Reach, View};
+use nova_model::files::{self, FileKind};
+use nova_model::{FilePiece, Get, Got as Answer, ItemId, Ms, No, NoCode, ThingId, Up};
+
+use super::read::{self, Got, Reading, SIDE, Seen};
+use super::{Files, came, kind, path, shots};
+use crate::lately::Lately;
+use crate::nova::{Nova, Post};
+use crate::talk::sees;
+
+/// The window's own count for this starts here.
+pub const MINE: u64 = 1 << 44;
+/// How often it is asked whether somebody wrote it again.
+const LOOKS: Duration = Duration::from_secs(2);
+/// The largest file that comes from another computer.
+const LARGE: u64 = 32 << 20;
+/// So many bytes of whole pictures stay for who goes to and fro among them.
+const KEEPS: usize = 64 << 20;
+/// So many small ones are on their way from one computer at once.
+const TWO: usize = 2;
+
+#[derive(Default)]
+pub struct Far {
+    asked: u64,
+    /// A press on a name in this talk, until its computer says which file that is.
+    opens: Option<(u64, Opening)>,
+    all: HashMap<ThingId, It>,
+    /// Small ones of what an agent there saw, by their question: from which road, and for which place.
+    small: HashMap<u64, (String, (String, usize))>,
+    /// Those that do not know the question yet, until they come back.
+    old: HashSet<String>,
+    /// Whole pictures that an agent saw. Nobody writes them again.
+    seen: Lately<String, Whole, { usize::MAX }, KEEPS>,
+}
+
+/// When it was written and how large it is, and what is in it.
+type Whole = ((Ms, u64), Arc<Vec<u8>>);
+
+#[derive(Clone, Copy)]
+struct Opening {
+    from: ThingId,
+    front: View,
+    apart: Option<bool>,
+}
+
+#[derive(Default)]
+struct It {
+    /// The file that this page shows now. The one before it is not this one.
+    name: String,
+    /// The question that has no answer yet.
+    waits: Option<u64>,
+    is: (Ms, u64),
+    bytes: Arc<Vec<u8>>,
+    /// As what it was shown last, or why it was not.
+    shown: Option<(FileKind, (Ms, u64))>,
+    no: Option<String>,
+    lies: Option<Lies>,
+    /// It is being read from what came.
+    reads: bool,
+}
+
+/// The engine of the browser reads files only. It has this one until the tab goes.
+struct Lies(PathBuf);
+
+impl Drop for Lies {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.0.parent().unwrap_or(&self.0));
+    }
+}
+
+/// The name of the computer this lies on, when that is another one.
+pub fn on(nova: &Nova, thing: ThingId) -> Option<&str> {
+    nova.desk.computer_for(thing).filter(|_| !nova.desk.is_here(thing)).map(|it| it.name)
+}
+
+/// What a file needs of the disk while it is read. Each window has its own.
+fn folder(data: &Path, small: bool, no: u32) -> PathBuf {
+    data.join(match no {
+        _ if small => "far-over".into(),
+        ..=1 => "far".into(),
+        _ => format!("far-{no}"),
+    })
+}
+
+/// A window that was killed could not take away what lay there.
+pub fn clear(data: &Path, small: bool, no: u32) {
+    let _ = std::fs::remove_dir_all(folder(data, small, no));
+}
+
+/// Where the engine of the browser finds it.
+pub fn lies(nova: &Nova, thing: ThingId) -> Option<String> {
+    let it = nova.see::<Files>().far.all.get(&thing)?.lies.as_ref()?;
+    Some(files::file_url(&it.0.to_string_lossy()))
+}
+
+fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
+    let road = nova.desk.road_of(thing)?;
+    let computer = nova.desk.computer_at(road)?;
+    if computer.room || computer.reach != Reach::Here || nova.desk.is_here(thing) {
+        return None;
+    }
+    let road = road.to_owned();
+    let far = &mut nova.my::<Files>().far;
+    far.asked += 1;
+    let id = MINE + far.asked;
+    nova.ask_road(&road, Up::Get { id, get: Get::File { thing, name, at } });
+    Some(id)
+}
+
+/// A press on a name in a talk. Only its computer knows which file that is, and whether it is there.
+pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
+    if nova.desk.computer_for(from).is_some_and(|it| it.room) {
+        return nova.tell("Its owner has to share it");
+    }
+    match ask(nova, from, name, u64::MAX) {
+        Some(id) => {
+            let apart = nova.desk.in_a_tab().or(alone.then_some(true));
+            let front = nova.desk.front();
+            nova.my::<Files>().far.opens = Some((id, Opening { from, front, apart }));
+        }
+        None => {
+            let name = on(nova, from).unwrap_or("The other computer").to_owned();
+            nova.tell(format!("{name} is away"));
+        }
+    }
+}
+
+/// What an agent on that computer saw can be asked for: it is the person's own, and new enough.
+pub fn sends(nova: &Nova, thing: ThingId) -> bool {
+    let old = &nova.see::<Files>().far.old;
+    nova.desk.computer_for(thing).is_some_and(|it| !it.room && !it.road.is_some_and(|road| old.contains(road)))
+}
+
+/// So many small ones can be asked for now.
+pub fn free(nova: &Nova, thing: ThingId) -> usize {
+    let there = |road: &&str| nova.desk.computer_at(road).is_some_and(|it| it.reach == Reach::Here);
+    let Some(road) = nova.desk.road_of(thing).filter(there).filter(|_| sends(nova, thing)) else { return 0 };
+    TWO.saturating_sub(nova.see::<Files>().far.small.values().filter(|it| it.0 == road).count())
+}
+
+/// The small one of this step, for this place.
+pub fn asks_small(nova: &mut Nova, thing: ThingId, item: ItemId, place: (String, usize)) {
+    let road = nova.desk.road_of(thing).filter(|_| free(nova, thing) > 0).map(str::to_owned);
+    let Some(road) = road else { return sees::not_yet(nova, &place) };
+    let far = &mut nova.quiet::<Files>().far;
+    far.asked += 1;
+    let id = MINE + far.asked;
+    far.small.insert(id, (road.clone(), place));
+    nova.ask_road(&road, Up::Get { id, get: Get::Seen { thing, item } });
+}
+
+fn small_came(nova: &mut Nova, road: &str, place: (String, usize), got: Result<Answer, No>) {
+    match got {
+        Ok(Answer::File(it)) => sees::came_small(nova, place, nova_pages::bytes(&it.piece)),
+        Err(no) if no.code == NoCode::Missing => sees::was_read(nova, place, None),
+        // An engine from before this question. The lines stand alone, as they did.
+        Err(no) if no.code == NoCode::Invalid => {
+            nova.my::<Files>().far.old.insert(road.into());
+            sees::not_yet(nova, &place);
+        }
+        _ => sees::only_large(nova, place.0),
+    }
+}
+
+/// The small ones that are on their way, in the order in which they were asked for.
+#[cfg(test)]
+pub fn asked(nova: &Nova) -> Vec<(u64, String)> {
+    let mut all: Vec<_> = nova.see::<Files>().far.small.iter().map(|(id, it)| (*id, it.1.0.clone())).collect();
+    all.sort();
+    all
+}
+
+/// The question for the file of this page.
+#[cfg(test)]
+pub fn waits(nova: &Nova, page: ThingId) -> Option<u64> {
+    nova.see::<Files>().far.all.get(&page)?.waits
+}
+
+#[cfg(test)]
+pub fn looks(nova: &mut Nova, page: ThingId) {
+    look(nova, page);
+}
+
+/// Before each picture. Whoever was too old may be a newer one when it comes back.
+pub fn rests(nova: &mut Nova) {
+    let now = nova.clock;
+    nova.quiet::<Files>().far.seen.rests(now, |_| false);
+    let here = |road: &String| nova.desk.computer_at(road).is_some_and(|it| it.reach == Reach::Here);
+    let gone: Vec<_> = nova.see::<Files>().far.old.iter().filter(|it| !here(it)).cloned().collect();
+    gone.iter().for_each(|it| _ = nova.my::<Files>().far.old.remove(it));
+}
+
+/// A link that only broke asks again by itself. This one is taken away, and nobody answers any more what was asked on it.
+pub fn ended(nova: &mut Nova, road: &str) {
+    let far = &nova.see::<Files>().far;
+    let lost: Vec<_> = far.small.iter().filter(|it| it.1.0 == road).map(|(id, it)| (*id, it.1.clone())).collect();
+    let large: Vec<_> = far.all.keys().copied().filter(|it| nova.desk.road_of(*it) == Some(road)).collect();
+    for (id, place) in lost {
+        nova.quiet::<Files>().far.small.remove(&id);
+        sees::not_yet(nova, &place);
+    }
+    let far = &mut nova.quiet::<Files>().far;
+    far.all.iter_mut().filter(|it| large.contains(it.0)).for_each(|it| it.1.waits = None);
+}
+
+/// Looks now and then for as long as somebody holds `alive`.
+pub fn start(thing: ThingId, alive: Weak<()>, post: Post) {
+    std::thread::spawn(move || {
+        while alive.strong_count() > 0 {
+            post.send(move |n| look(n, thing));
+            std::thread::sleep(LOOKS);
+        }
+    });
+}
+
+fn look(nova: &mut Nova, thing: ThingId) {
+    let there: Vec<_> = nova
+        .see::<Files>()
+        .far
+        .all
+        .keys()
+        .copied()
+        .filter(|it| nova.desk.thing(*it).is_some_and(|t| !t.settled))
+        .collect();
+    let Some(at) = path(nova, thing) else { return };
+    let (name, now) = (at.to_string_lossy().into_owned(), nova.clock);
+    let there_yet = shots::among(nova, thing).map(|(talk, at, all)| sees::is_there(nova, talk, &all[at]));
+    let has_it = has(nova, thing);
+    let far = &mut nova.my::<Files>().far;
+    far.all.retain(|it, _| there.contains(it) || *it == thing);
+    let it = far.all.entry(thing).or_default();
+    if it.name != name {
+        let kept = far.seen.get(&name, now).cloned();
+        let has = kept.is_some();
+        let (is, bytes) = kept.unwrap_or_default();
+        *it = It { name, is, bytes, ..It::default() };
+        if has {
+            return show(nova, thing);
+        }
+        if there_yet.is_some() {
+            // The one before it does not stand under the name of this one.
+            blank(nova, thing, COMES);
+        }
+    } else if it.shown.is_some() && !has_it && it.bytes.len() as u64 == it.is.1 {
+        // Nobody saw it for a while, so it was let go. What came is still here.
+        return show(nova, thing);
+    } else if there_yet.is_some() && it.shown.is_some() {
+        // Nobody writes it again.
+        return;
+    }
+    if there_yet == Some(false) {
+        return not(nova, thing, GONE.into(), GONE);
+    }
+    let Some(it) = nova.see::<Files>().far.all.get(&thing) else { return };
+    if it.waits.is_none() {
+        let at = it.bytes.len() as u64;
+        goes_on(nova, thing, at);
+    }
+}
+
+fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
+    let Some(name) = path(nova, thing).map(|it| it.to_string_lossy().into_owned()) else { return };
+    let id = ask(nova, thing, name, at);
+    if id.is_none() && nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none()) {
+        let name = on(nova, thing).unwrap_or("The other computer").to_owned();
+        not(nova, thing, format!("{name} is away"), "Its computer is away");
+    }
+    if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
+        it.waits = id;
+    }
+}
+
+/// Why there is no file. An engine from before this question calls it invalid.
+fn why(nova: &Nova, thing: ThingId, got: Result<Answer, No>) -> String {
+    match got {
+        Err(no) if no.code != NoCode::Invalid => no.words,
+        _ => format!("Update Nova on {} first", on(nova, thing).unwrap_or("the other computer")),
+    }
+}
+
+pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
+    if let Some(asked) = nova.see::<Files>().far.small.get(&id) {
+        if asked.0 == road
+            && let Some((_, place)) = nova.quiet::<Files>().far.small.remove(&id)
+        {
+            small_came(nova, road, place, got);
+        }
+        return;
+    }
+    let far = &nova.see::<Files>().far;
+    if let Some((_, Opening { from, front, apart })) = far.opens.filter(|it| it.0 == id) {
+        if nova.desk.road_of(from) != Some(road) {
+            return;
+        }
+        nova.my::<Files>().far.opens = None;
+        return match got {
+            Ok(Answer::File(it)) => {
+                if nova.act(|d| d.file_arrived(from, &it.path, front, apart)) {
+                    nova.focus_box();
+                }
+            }
+            no if nova.desk.front() == front => nova.tell(why(nova, from, no)),
+            _ => {}
+        };
+    }
+    let Some((&thing, _)) = far.all.iter().find(|(_, it)| it.waits == Some(id)) else { return };
+    if nova.desk.road_of(thing) != Some(road) {
+        return;
+    }
+    let now = path(nova, thing);
+    let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) else { return };
+    it.waits = None;
+    if now.is_none_or(|now| now != Path::new(&it.name)) {
+        // It is about the one before. The next look asks for the one that the page shows by now.
+        return;
+    }
+    match got {
+        Ok(Answer::File(piece)) => takes(nova, thing, &piece),
+        no => {
+            it.shown = None;
+            let short = match &no {
+                Err(no) if no.code == NoCode::Missing => GONE,
+                Err(no) if no.code == NoCode::Invalid => "Update Nova there",
+                _ => "It cannot be read",
+            };
+            // The arrows go past it from now on, and nobody asks again.
+            let kept = shots::among(nova, thing).filter(|_| short == GONE).map(|(_, at, all)| all[at].kept.to_owned());
+            kept.into_iter().for_each(|it| sees::gone(nova, it));
+            not(nova, thing, why(nova, thing, no), short);
+        }
+    }
+}
+
+fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
+    // One that nobody looks at any more is not read to its end.
+    let seen = nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|it| it.view.thing() == Some(thing)));
+    let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) else { return };
+    let is = (piece.written, piece.size);
+    if piece.size > LARGE {
+        return not(nova, thing, "Too large. Open it on its computer".into(), "Too large");
+    }
+    if it.is != is {
+        // Somebody wrote it since the last piece.
+        (it.is, it.bytes) = (is, Arc::default());
+    }
+    let have = it.bytes.len() as u64;
+    if piece.at == have {
+        Arc::make_mut(&mut it.bytes).extend(nova_pages::bytes(&piece.piece));
+    }
+    let (now, all) = (it.bytes.len() as u64, piece.size);
+    if now >= all {
+        return show(nova, thing);
+    }
+    if seen && (now > have || piece.at != have) {
+        if have == 0 && it.shown.is_none() && all > 1 << 20 {
+            not(nova, thing, format!("{} MB on the way", (all >> 20).max(1)), COMES);
+        }
+        goes_on(nova, thing, now);
+    }
+}
+
+/// What was read of it is there, or will be in a moment.
+fn has(nova: &Nova, thing: ThingId) -> bool {
+    let files = nova.see::<Files>();
+    files.far.all.get(&thing).is_some_and(|it| it.reads) || files.open.get(&thing).is_some_and(|it| it.got.is_some())
+}
+
+/// Once for each state of it, and again when it is to be shown as something else or was let go.
+pub fn show(nova: &mut Nova, thing: ThingId) {
+    let Some(at) = path(nova, thing) else { return };
+    let (kind, folder) = (kind(nova, thing, &at), folder(&nova.data, nova.small, nova.no));
+    let (post, now, seen) = (nova.post(), nova.clock, shots::among(nova, thing).is_some());
+    let has = has(nova, thing);
+    let far = &mut nova.my::<Files>().far;
+    far.asked += 1;
+    // Who goes on quickly reads two at once, and the first one takes its folder with it. What an engine shows keeps its
+    // address.
+    let folder =
+        folder.join(if kind == FileKind::Picture { format!("{thing}-{}", far.asked) } else { thing.to_string() });
+    let Some(it) = far.all.get_mut(&thing).filter(|it| Path::new(&it.name) == at) else { return };
+    if it.bytes.len() as u64 != it.is.1 || it.is == Default::default() || has && it.shown == Some((kind, it.is)) {
+        return;
+    }
+    (it.shown, it.no, it.reads) = (Some((kind, it.is)), None, true);
+    let (began, bytes) = (Instant::now(), it.bytes.clone());
+    if seen {
+        far.seen.put(it.name.clone(), (it.is, it.bytes.clone()), it.bytes.len(), now);
+    }
+    std::thread::spawn(move || {
+        // Its ending says how it is read.
+        let name = Path::new("file").with_extension(at.extension().unwrap_or_default());
+        let lies = Lies(folder.join(name));
+        let wrote = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&lies.0, &*bytes));
+        let got = wrote
+            .map_err(|why| format!("The file cannot be shown: {why}"))
+            .and_then(|()| read::read(&lies.0, kind, LARGE, SIDE));
+        let keeps = matches!(got, Ok(Got::Page)).then_some(lies);
+        post.send(move |n| {
+            if let Some(it) = n.my::<Files>().far.all.get_mut(&thing).filter(|it| Path::new(&it.name) == at) {
+                it.reads = false;
+                // The same file: the one that goes must not take the new one with it.
+                match (&it.lies, keeps) {
+                    (Some(_), Some(new)) => std::mem::forget(new),
+                    (_, new) => it.lies = new,
+                }
+            }
+            // Nobody saw it, because the page went on in that moment. So it does not count as shown when one comes back to it.
+            if path(n, thing).is_none_or(|now| now != at) {
+                n.my::<Files>().far.all.retain(|id, it| *id != thing || Path::new(&it.name) != at);
+            }
+            let got = got.unwrap_or_else(Got::Not);
+            came(n, thing, &at, kind, Reading { began, known: HashMap::new(), got });
+        });
+    });
+}
+
+/// Under a picture until it is there.
+const COMES: &str = "On the way";
+const GONE: &str = "This picture is gone";
+
+/// Nothing stands there, and why is said under it. The stage stays, and with it the keys that go on to the next one.
+fn blank(nova: &mut Nova, thing: ThingId, says: &'static str) {
+    let Some(at) = path(nova, thing) else { return };
+    let (kind, got) = (kind(nova, thing, &at), Got::Picture(Seen { says: Some(says), ..Seen::nothing() }));
+    came(nova, thing, &at, kind, Reading { began: Instant::now(), known: HashMap::new(), got });
+}
+
+/// Why there is nothing to see, said once. `short`: under the place of a picture that an agent saw.
+fn not(nova: &mut Nova, thing: ThingId, why: String, short: &'static str) {
+    let (seen, has) = (shots::among(nova, thing).is_some(), has(nova, thing));
+    let Some(at) = path(nova, thing) else { return };
+    let kind = kind(nova, thing, &at);
+    let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) else { return };
+    if !has || it.no.as_ref() != Some(&why) {
+        it.no = Some(why.clone());
+        if seen {
+            return blank(nova, thing, short);
+        }
+        came(nova, thing, &at, kind, Reading { began: Instant::now(), known: HashMap::new(), got: Got::Not(why) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nova_model::{Down, Host, HostId, Kind, PROTOCOL, Row, StartId, Thing, Workspace, WorkspaceId};
+
+    use super::*;
+    use crate::press::in_a_tab;
+    use crate::tests::Screen;
+
+    const SIZE: u64 = 25;
+    const AT: &str = "/home/ada/shop/notes.md";
+
+    fn hear(nova: &mut Nova, id: u64, got: Result<Answer, No>) {
+        super::hear(nova, "other", id, got);
+    }
+
+    fn piece(at: u64, size: u64, written: Ms, piece: &str) -> Result<Answer, No> {
+        Ok(Answer::File(FilePiece { path: AT.into(), written, size, at, piece: piece.into() }))
+    }
+
+    /// A session of another computer, and nobody at the end of that road but the test.
+    fn far() -> (Screen, ThingId) {
+        there(ThingId::new(), ThingId::new())
+    }
+
+    fn there(id: ThingId, nova: ThingId) -> (Screen, ThingId) {
+        let mut s = Screen::new();
+        let space = WorkspaceId::new();
+        let host = Host {
+            id: HostId::new(),
+            name: "Studio".into(),
+            system: "macos".into(),
+            laptop: false,
+            version: "1".into(),
+        };
+        let workspace = if id == nova { WorkspaceId(Default::default()) } else { space };
+        let thread = Thing { rev: 1, ..Thing::new(id, workspace, Kind::Thread { pick: None }, "Review".into(), 1) };
+        let project = Workspace { rev: 1, ..Workspace::new(space, "Shop".into(), None, 1) };
+        s.window.nova.act(|d| {
+            d.link("other");
+            d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova });
+            d.hear("other", Down::Rows { rev: 1, rows: vec![Row::Workspace(project), Row::Thing(thread)], anew: true });
+            // Its list is whole once the question behind it has an answer.
+            let no = || No { code: NoCode::Missing, words: String::new() };
+            (1..99).for_each(|id| d.hear("other", Down::Got { id, got: Err(no()) }));
+            d.go(nova_desk::View::Thing(id));
+        });
+        s.run(48.0);
+        (s, id)
+    }
+
+    /// The question that waits now for this file.
+    fn waits(s: &Screen) -> Option<u64> {
+        s.window.nova.see::<Files>().far.all.values().find_map(|it| it.waits)
+    }
+
+    #[test]
+    fn a_file_of_another_computer_opens_as_one_and_says_where_it_lies() {
+        let (mut s, talk) = far();
+        assert!(super::super::open(&mut s.window.nova, talk, "notes.md", false));
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        s.until("it asks for what is in it", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        hear(&mut s.window.nova, id, piece(0, SIZE, 7, "IyBUZWEKCkdyZWVuIA=="));
+        // Only the rest is asked for.
+        let id = waits(&s).unwrap();
+        hear(&mut s.window.nova, id, piece(13, SIZE, 7, "c2VsbHMgYmVzdC4K"));
+        s.until("its words", |s| s.says(".file-room").contains("Green sells best."));
+        assert!(s.says(".file-line").contains("on Studio"), "{}", s.says(".file-line"));
+        assert!(s.all("[aria-label=\"Show in its folder\"]").is_empty());
+        let left = std::fs::read_dir(s.window.nova.data.join("far")).map_or(0, |it| it.count());
+        assert_eq!(left, 0, "something of it stays here");
+        // Somebody writes it there.
+        s.until("it is looked at again", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        hear(&mut s.window.nova, id, piece(SIZE, 7, 8, ""));
+        let id = waits(&s).unwrap();
+        hear(&mut s.window.nova, id, piece(0, 7, 8, "IyBNaWxrCg=="));
+        s.until("the new words", |s| s.says(".file-room").contains("Milk") && !s.says(".file-room").contains("Tea"));
+    }
+
+    /// Written again, half of it came, and then nobody looked for a while. The rest is asked for, and no empty pane stays.
+    #[test]
+    fn a_picture_that_came_by_half_goes_on_after_a_while() {
+        let (mut s, talk) = far();
+        let mut dots = vec![];
+        let ink = vec![stencil_ui::color::Rgba8([200, 100, 0, 255]); 160_000];
+        stencil_image::encode_png(400, 400, &ink, &mut dots).unwrap();
+        let (all, half) = (dots.len() as u64, dots.len() / 2);
+        let gives = |s: &mut Screen, id: u64, written: Ms, at: usize, to: usize| {
+            use base64::prelude::{BASE64_STANDARD, Engine};
+            let piece = BASE64_STANDARD.encode(&dots[at..to]);
+            let path = "/home/ada/shop/chart.png".into();
+            hear(
+                &mut s.window.nova,
+                id,
+                Ok(Answer::File(FilePiece { path, written, size: all, at: at as u64, piece })),
+            );
+        };
+        super::super::open(&mut s.window.nova, talk, "chart.png", false);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        gives(&mut s, id, 7, 0, 0);
+        s.until("it asks for it", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        gives(&mut s, id, 7, 0, dots.len());
+        s.until("it shows", |s| s.says(".file-size") == "400 by 400");
+        s.until("it is looked at again", |s| waits(s).is_some());
+        // Nobody looks any more when the half of the new one comes.
+        s.press("#new-tab");
+        s.run(400.0);
+        let id = waits(&s).unwrap();
+        gives(&mut s, id, 8, 0, half);
+        assert_eq!(waits(&s), None);
+        s.jump(601.0);
+        s.window.nova.act(|d| d.go(View::Thing(talk)));
+        s.until("the rest is asked for", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        gives(&mut s, id, 8, half, dots.len());
+        s.until("the new one", |s| s.says(".file-size") == "400 by 400");
+    }
+
+    #[test]
+    fn a_remote_nova_workbook_does_not_open_the_local_copy() {
+        let id = ThingId::new();
+        let (mut s, talk) = there(id, id);
+        let local = s.folder().join("May totals.xlsx");
+        std::fs::write(&local, b"Local copy").unwrap();
+        let path = local.to_string_lossy().replace('\\', "/");
+        assert!(super::super::open(&mut s.window.nova, talk, &path, false));
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let book = |at, piece: &str| {
+            Ok(Answer::File(FilePiece { path: path.clone(), written: 7, size: 5, at, piece: piece.into() }))
+        };
+        hear(&mut s.window.nova, id, book(u64::MAX, ""));
+        let file = s.window.nova.here().unwrap();
+        assert_ne!(file, talk);
+        assert_eq!(s.window.nova.desk.road_of(file), Some("other"));
+        s.until("it asks Studio for the workbook", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        hear(&mut s.window.nova, id, book(0, "UEsDBAA="));
+        s.until("the workbook", |s| !s.all(".file-not").is_empty());
+        assert!(s.says(".file-line").contains("on Studio"));
+        assert!(!s.text().contains("Local copy"));
+        assert!(!s.says(".file-not").contains(super::super::PROGRAM));
+        assert!(s.all("[aria-label='Show in its folder']").is_empty());
+        assert!(s.window.nova.went.is_empty());
+        s.still("workbook-on-studio");
+    }
+
+    #[test]
+    fn a_remote_file_url_asks_its_own_host_even_if_the_path_exists_here() {
+        let (mut s, talk) = far();
+        let local = s.folder().join("orders.md");
+        std::fs::write(&local, "Local copy").unwrap();
+        let url = files::file_url(&local.to_string_lossy());
+        crate::talk::follow(&mut s.window.nova, talk, &url);
+        assert!(s.window.nova.see::<Files>().far.opens.is_some(), "only the remote host may resolve this path");
+        assert_eq!(s.window.nova.here(), Some(talk));
+        assert!(super::super::find(&s.window.nova, talk, &url).is_none());
+    }
+
+    #[test]
+    fn an_invited_guest_cannot_open_a_local_file_with_a_room_link() {
+        let (mut s, talk) = there(ThingId::new(), ThingId(Default::default()));
+        assert!(s.window.nova.desk.computer_for(talk).unwrap().room);
+        let local = s.folder().join("orders.md");
+        std::fs::write(&local, "Local copy").unwrap();
+        crate::talk::follow(&mut s.window.nova, talk, &files::file_url(&local.to_string_lossy()));
+        assert_eq!(s.window.nova.here(), Some(talk));
+        assert!(s.window.nova.see::<Files>().far.opens.is_none());
+        assert!(s.window.nova.note().is_some_and(|it| it.contains("owner has to share it")));
+        s.run(300.0);
+        assert!(s.all(".file-line").is_empty());
+        assert!(s.window.nova.went.is_empty());
+    }
+
+    #[test]
+    fn open_as_a_tab_still_means_a_tab_when_studio_answers() {
+        let (mut s, talk) = far();
+        let tabs = s.window.nova.desk.tabs().len();
+        super::super::open(&mut s.window.nova, talk, "notes.md", true);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        let d = &s.window.nova.desk;
+        assert_eq!((d.tabs().len(), d.tab().unwrap().panes().len()), (tabs + 1, 1));
+        assert_eq!(d.road_of(d.front().thing().unwrap()), Some("other"));
+    }
+
+    #[test]
+    fn a_late_file_opens_beside_its_talk_without_taking_the_new_tab() {
+        let (mut s, talk) = far();
+        let was = s.window.nova.desk.tab().unwrap().id;
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        s.press("#new-tab");
+        let now = s.window.nova.desk.front();
+        assert_ne!(now.thing(), Some(talk));
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(s.window.nova.desk.front(), now);
+        s.types("keep writing");
+        assert_eq!(s.window.nova.desk.paper(now.thing().unwrap()).text, "keep writing");
+        s.window.nova.act(|d| d.go_tab(was));
+        assert_eq!(s.window.nova.desk.tab().unwrap().panes().len(), 2);
+        assert_eq!(s.window.nova.desk.road_of(s.window.nova.here().unwrap()), Some("other"));
+    }
+
+    fn in_library(s: &mut Screen, talk: ThingId, path: &str) {
+        let tab = s.window.nova.desk.tab().unwrap().id;
+        s.window.nova.act(|d| {
+            d.close_tab(tab);
+            d.ask_library();
+            let id = d
+                .take()
+                .into_iter()
+                .find_map(|out| match out {
+                    nova_desk::Out::Say { road, up: Up::Get { id, get: Get::Library } } if road == "other" => Some(id),
+                    _ => None,
+                })
+                .unwrap();
+            let it = nova_model::Piece {
+                id: Default::default(),
+                at: 1,
+                thing: talk,
+                item: nova_model::ItemId::new(),
+                from: "Review".into(),
+                is: nova_model::Made::File(files::file_url(path)),
+                name: "notes.md".into(),
+                line: String::new(),
+                topics: vec![],
+                project: None,
+                wish: None,
+                outside: None,
+                own: true,
+                better: false,
+                before: vec![],
+                on: None,
+                changed: 1,
+                gone: false,
+            };
+            d.hear("other", Down::Got { id, got: Ok(Answer::Library(vec![it])) });
+        });
+    }
+
+    #[test]
+    fn a_file_in_novas_library_can_come_from_a_talk_that_was_already_closed() {
+        let (mut s, talk) = far();
+        in_library(&mut s, talk, AT);
+        s.press("#nova-tile");
+        s.until("Nova", |s| !s.all("#nova-library").is_empty());
+        s.press("#nova-library");
+        s.until("the file in the library", |s| s.says(".piece-one").contains("notes.md"));
+        s.press(".piece-one");
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        let d = &s.window.nova.desk;
+        let file = d.front().thing().unwrap();
+        assert_eq!(d.thing(file).unwrap().kind.file().as_deref(), Some(AT));
+        assert_eq!(d.road_of(file), Some("other"));
+    }
+
+    #[test]
+    fn a_file_in_the_library_without_its_remote_talk_never_falls_back_to_this_computer() {
+        use stencil_ui::{Key, Modifiers};
+        let (mut s, _) = far();
+        let local = s.folder().join("notes.md");
+        std::fs::write(&local, "Local copy").unwrap();
+        in_library(&mut s, ThingId::new(), &local.to_string_lossy());
+        s.window.nova.act(|d| d.go(View::Control));
+        s.run(300.0);
+        s.key(Key::Char('4'), Modifiers { alt: true, ..Modifiers::default() });
+        s.until("the file in the Inbox", |s| s.says(".piece-one").contains("notes.md"));
+        assert!(s.window.nova.desk.is_here(s.window.nova.desk.nova().unwrap()));
+        s.press(".piece-one");
+        assert_eq!(s.window.nova.desk.front(), View::Control);
+        assert!(s.window.nova.note().is_some());
+        assert!(!s.window.nova.desk.things().any(|it| it.kind.file().is_some()));
+        assert!(s.window.nova.went.is_empty());
+    }
+
+    #[test]
+    fn a_late_file_never_reopens_a_closed_talk() {
+        let (mut s, talk) = far();
+        let was = s.window.nova.desk.tab().unwrap().id;
+        super::super::open(&mut s.window.nova, talk, "notes.md", true);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        s.window.nova.act(|d| d.close_tab(was));
+        let state = |s: &Screen| (s.window.nova.desk.front(), s.window.nova.desk.tabs().len());
+        let before = state(&s);
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(state(&s), before);
+        assert!(!s.window.nova.desk.things().any(|it| it.kind.file().is_some()));
+    }
+
+    #[test]
+    fn only_the_computer_that_was_asked_can_supply_the_path_or_bytes() {
+        let (mut s, talk) = far();
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let answer = || Down::Got { id, got: piece(u64::MAX, SIZE, 7, "") };
+        s.window.nova.hear("here", vec![answer()]);
+        assert_eq!(s.window.nova.here(), Some(talk));
+        s.window.nova.hear("other", vec![answer()]);
+        s.until("it asks for the bytes", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        let answer = || Down::Got { id, got: piece(0, 7, 8, "IyBNaWxrCg==") };
+        s.window.nova.hear("here", vec![answer()]);
+        assert_eq!(waits(&s), Some(id));
+        s.window.nova.hear("other", vec![answer()]);
+        s.until("the right answer", |s| s.says(".file-room").contains("Milk"));
+    }
+
+    /// Its computer answers after the press, and what was held then still counts.
+    #[test]
+    fn one_that_was_opened_with_cmd_comes_in_a_tab_behind_when_its_computer_answers() {
+        let (mut s, talk) = far();
+        let was = s.window.nova.desk.tab().map(|it| it.id);
+        let tabs = s.window.nova.desk.tabs().len();
+        in_a_tab(&mut s.window.nova, Some(false), |n| _ = super::super::open(n, talk, "notes.md", false));
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!((s.window.nova.desk.tabs().len(), s.window.nova.desk.tab().map(|it| it.id)), (tabs + 1, was));
+    }
+
+    #[test]
+    fn a_press_on_a_session_dials_its_computer_that_is_away_at_once() {
+        use std::sync::mpsc;
+        // Nobody answers, and nobody says no: without a press the next dial would be half a minute away.
+        struct Hole(mpsc::Sender<()>);
+        impl nova_link::Road for Hole {
+            fn dial(&self) -> nova_link::Later<'_, std::io::Result<Box<dyn nova_link::Stream>>> {
+                let _ = self.0.send(());
+                if std::mem::take(&mut *FIRST.lock().unwrap()) {
+                    return Box::pin(async { Err(std::io::ErrorKind::NotConnected.into()) });
+                }
+                Box::pin(std::future::pending())
+            }
+        }
+        static FIRST: std::sync::Mutex<bool> = std::sync::Mutex::new(true);
+        let wait = std::time::Duration::from_secs(5);
+        let (mut s, talk) = far();
+        s.window.nova.act(|d| d.go(nova_desk::View::Control));
+        s.run(48.0);
+        let (tx, dials) = mpsc::channel();
+        s.window.nova.link("other", |hear| crate::engine::Talk::start(Hole(tx), hear));
+        // The first one fails, which says that it is away, and the second hangs.
+        for _ in 0..2 {
+            dials.recv_timeout(wait).expect("it dials by itself");
+        }
+        assert!(dials.recv_timeout(wait / 20).is_err());
+        s.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+        s.run(48.0);
+        dials.recv_timeout(wait).expect("the press dials anew");
+    }
+
+    #[test]
+    fn one_that_is_not_there_or_whose_computer_is_away_says_so_and_opens_nothing() {
+        let (mut s, talk) = far();
+        super::super::open(&mut s.window.nova, talk, "gone.md", false);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        let no = No { code: NoCode::Missing, words: "The file is not there any more.".into() };
+        hear(&mut s.window.nova, id, Err(no));
+        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("not there any more")));
+        s.window.nova.act(|d| d.hear("other", Down::Bye { words: String::new() }));
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("Studio is away")));
+        s.run(48.0);
+        assert!(s.all(".file-line").is_empty());
+    }
+
+    const UPDATE: &str = "Update Nova on Studio first";
+
+    /// What the engines from before this question say to it, word for word (`Get::Unknown` in nova-host).
+    fn old() -> Result<Answer, No> {
+        Err(No {
+            code: NoCode::Invalid,
+            words: "The Nova that does the work is too old for this. Update Nova on that computer.".into(),
+        })
+    }
+
+    #[test]
+    fn an_older_nova_there_is_to_be_updated() {
+        let (mut s, talk) = far();
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        hear(&mut s.window.nova, id, old());
+        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains(UPDATE)));
+        // One that was open here before stands in its tab.
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = s.window.nova.see::<Files>().far.opens.unwrap().0;
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        s.until("it asks for what is in it", |s| waits(s).is_some());
+        let id = waits(&s).unwrap();
+        hear(&mut s.window.nova, id, old());
+        s.until("why there is nothing", |s| s.says(".file-not").contains(UPDATE));
+    }
+
+    /// The end of a program that was killed takes nothing with it.
+    #[test]
+    fn what_a_killed_window_left_is_gone_when_one_opens() {
+        let room = tempfile::tempdir().unwrap();
+        for small in [false, true] {
+            let left = folder(room.path(), small, 1).join("one/file.pdf");
+            std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+            std::fs::write(&left, "%PDF").unwrap();
+        }
+        let there = |small| folder(room.path(), small, 1).exists();
+        drop(Nova::alone(room.path().into(), true).unwrap());
+        assert!(there(false) && !there(true), "the small window takes nothing from the large one");
+        drop(Nova::alone(room.path().into(), false).unwrap());
+        assert!(!there(false));
+    }
+}
