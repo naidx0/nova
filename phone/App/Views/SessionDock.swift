@@ -58,7 +58,7 @@ struct SessionDock: View {
             Image(systemName: symbol)
                 .symbolVariant(selected ? .fill : .none)
                 .font(.system(size: compact ? 18 : 21, weight: .medium))
-                .foregroundStyle(selected ? Color(uiColor: .systemBlue) : Ink.words)
+                .foregroundStyle(Ink.words)
                 .frame(minWidth: 44, maxWidth: compact ? 44 : .infinity, minHeight: compact ? 44 : 46)
                 .background {
                     if selected {

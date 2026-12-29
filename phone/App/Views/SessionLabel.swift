@@ -30,16 +30,30 @@ struct SessionLabel: View {
         }
     }
 
-    // The mark identifies the agent. State always has its own shape and text.
-    private var mark: Color {
-        switch session.agent?.lowercased() {
-        case "claude": .orange
-        case "codex": .mint
-        case "grok": .pink
-        case "antigravity": .cyan
+    // Use the same vector marks as the desktop. A custom agent and the
+    // isolated test engine have no maker artwork.
+    @ViewBuilder private var mark: some View {
+        if let agent = session.agent?.lowercased(), let color = ink(for: agent) {
+            Image("agent-" + agent)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(color)
+        } else {
+            Image(systemName: "terminal")
+                .font(.body.weight(.medium))
+                .foregroundStyle(Ink.quiet)
+        }
+    }
+
+    private func ink(for agent: String) -> Color? {
+        switch agent {
+        case "claude": Color(red: 0.96, green: 0.55, blue: 0.38)
+        case "codex", "grok": Ink.words
+        case "antigravity": .mint
         case "omp": .yellow
         case "devin": .purple
-        default: Ink.ask
+        default: nil
         }
     }
 
@@ -67,8 +81,9 @@ struct SessionLabel: View {
             AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
         return HStack(alignment: .top, spacing: 10) {
             if !size.isAccessibilitySize {
-                NovaFace(lookingUp: session.state == "working", color: mark)
-                    .frame(width: 22, height: 22)
+                mark
+                    .frame(width: 20, height: 22)
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 5) {
                 layout {
@@ -98,6 +113,7 @@ struct SessionLabel: View {
                         Image(systemName: status.symbol)
                         Text(status.label)
                     }
+                    .foregroundStyle(session.state == "asks" ? Ink.ask : Ink.quiet)
                     .layoutPriority(1)
                 }
                 .font(.footnote)
