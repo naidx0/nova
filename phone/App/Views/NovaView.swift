@@ -42,7 +42,6 @@ struct NovaView: View {
     @State private var searching = false
     @FocusState private var searchFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var size
     @AppStorage("ultraDark") private var ultra = true
 
     var body: some View {

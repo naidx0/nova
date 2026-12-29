@@ -28,7 +28,6 @@ private struct UsagePlan: Identifiable {
 struct UsageView: View {
     let desk: PhoneDesk
     @Binding var compact: Bool
-    @Environment(\.dynamicTypeSize) private var size
     @AppStorage("ultraDark") private var ultra = true
 
     var body: some View {
@@ -41,10 +40,7 @@ struct UsageView: View {
             }
             if desk.limits.isEmpty {
                 Section {
-                    let layout = size.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
-                        : AnyLayout(HStackLayout(spacing: 18))
-                    layout {
+                    HStack(spacing: 18) {
                         activity("Working", "waveform", desk.workingCount)
                         activity("Questions", "questionmark.circle", desk.waitingCount)
                     }
@@ -136,13 +132,9 @@ struct UsageView: View {
 
 private struct ComputerStatus: View {
     let computer: Computer
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let layout = size.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(spacing: 12))
-        layout {
+        HStack(spacing: 12) {
             Label { Text(computer.name) } icon: { DeviceSign(name: computer.deviceSign, row: true) }
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(computer.reach == "Here" ? "Connected" : computer.reach)
@@ -158,7 +150,6 @@ struct SettingsView: View {
     let desk: PhoneDesk
     @Binding var compact: Bool
     let pair: (PairMode) -> Void
-    @Environment(\.dynamicTypeSize) private var size
     @AppStorage("liveDetails") private var liveDetails = false
     @AppStorage("ultraDark") private var ultra = true
 
@@ -191,23 +182,13 @@ struct SettingsView: View {
                         Label("Black", systemImage: "moon.fill").tag(true)
                     }
                 } label: {
-                    let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) :
-                        AnyLayout(HStackLayout(spacing: 8))
-                    layout {
-                        Group {
-                            if size.isAccessibilitySize {
-                                Text("Appearance")
-                            } else {
-                                Label("Appearance", systemImage: "circle.lefthalf.filled")
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        Label("Appearance", systemImage: "circle.lefthalf.filled")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 8) {
-                            if !size.isAccessibilitySize {
-                                Image(systemName: ultra ? "moon.fill" : "moon")
-                            }
+                            Image(systemName: ultra ? "moon.fill" : "moon")
                             Text(ultra ? "Black" : "Night")
-                                .font(size.isAccessibilitySize ? .subheadline : .body)
+                                .font(.body)
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.footnote)
                                 .accessibilityHidden(true)

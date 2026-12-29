@@ -3,7 +3,6 @@ import SwiftUI
 /// The sender, subject and arrival stay in the same place when a letter opens.
 struct InboxHeader: View {
     let row: InboxRow
-    @Environment(\.dynamicTypeSize) private var size
 
     private var sender: String? {
         if row.service != nil, let who = row.who, !who.isEmpty { return who }
@@ -11,8 +10,6 @@ struct InboxHeader: View {
     }
 
     var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) :
-            AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
         HStack(alignment: .top, spacing: 12) {
             if let service = row.service {
                 ServiceMark(service: service)
@@ -20,7 +17,7 @@ struct InboxHeader: View {
                     .accessibilityLabel(service.name)
             }
             VStack(alignment: .leading, spacing: 5) {
-                layout {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     if let sender, !sender.isEmpty {
                         Text(verbatim: sender)
                             .font(.subheadline.weight(.medium))
@@ -44,7 +41,7 @@ struct InboxHeader: View {
                    let more = row.notice?.more ?? row.about, !more.isEmpty {
                     Text(verbatim: more)
                         .font(row.notice?.runs == true ? .subheadline.monospaced() : .subheadline)
-                        .lineLimit(size.isAccessibilitySize || row.notice != nil ? nil : 2)
+                        .lineLimit(row.notice != nil ? nil : 2)
                         .foregroundStyle(Ink.quiet)
                 }
             }

@@ -16,7 +16,6 @@ enum SessionTime {
 
 struct SessionLabel: View {
     let session: Session
-    @Environment(\.dynamicTypeSize) private var size
 
     private var status: (symbol: String, label: String) {
         switch session.state {
@@ -50,22 +49,18 @@ struct SessionLabel: View {
     }
 
     private func row(time: String?) -> some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) :
-            AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
-        return HStack(alignment: .top, spacing: 10) {
-            if !size.isAccessibilitySize {
-                NovaGlyph("chat", size: 21)
-                    .foregroundStyle(Ink.navName)
-                    .padding(5)
-                    .background(Ink.words.opacity(0.06), in: .rect(cornerRadius: Ink.rowRadius))
-                    .accessibilityHidden(true)
-            }
+        HStack(alignment: .top, spacing: 10) {
+            NovaGlyph("chat", size: 21)
+                .foregroundStyle(Ink.navName)
+                .padding(5)
+                .background(Ink.words.opacity(0.06), in: .rect(cornerRadius: Ink.rowRadius))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                layout {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(session.name)
                         .font(.body.weight(.medium))
                         .foregroundStyle(session.state == "working" ? Ink.navWorking : Ink.navName)
-                        .lineLimit(size.isAccessibilitySize ? nil : 1)
+                        .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let time {
                         Text(time).font(.footnote).foregroundStyle(Ink.step)
@@ -75,15 +70,15 @@ struct SessionLabel: View {
                 if let detail {
                     Text(detail)
                         .font(.subheadline).foregroundStyle(Ink.quiet)
-                        .lineLimit(size.isAccessibilitySize ? nil : 1)
+                        .lineLimit(1)
                 }
-                layout {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     if let computer = session.computer {
                         HStack(spacing: 5) {
                             DeviceSign(name: session.deviceSign)
                             if session.reach == "Away" { Image(systemName: "wifi.slash") }
                             if session.reach == "Connecting" { Image(systemName: "clock") }
-                            Text(computer).lineLimit(size.isAccessibilitySize ? nil : 1)
+                            Text(computer).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }

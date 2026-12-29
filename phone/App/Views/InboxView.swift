@@ -47,7 +47,6 @@ private struct Choice: Identifiable {
 private struct InboxLine: View {
     let row: InboxRow
     let desk: PhoneDesk
-    @Environment(\.dynamicTypeSize) private var size
     @State private var writing: Choice?
     @State private var confirming: Choice?
 
@@ -68,11 +67,10 @@ private struct InboxLine: View {
                 }
             } else if let just = row.just {
                 Text(row.heading).font(.headline)
-                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-                layout {
+                HStack {
                     Label(row.chose == "Taken off this list" ? "Cleared" : row.chose ?? "", systemImage: "checkmark")
                         .foregroundStyle(Ink.working)
-                    if !size.isAccessibilitySize { Spacer() }
+                    Spacer()
                     if row.undo == true {
                         Button("Undo") { desk.press(.init(action: .undo, just: just)) }
                             .frame(minHeight: 44)

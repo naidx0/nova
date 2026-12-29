@@ -33,7 +33,6 @@ struct SessionDock: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var type
 
-    private var compact: Bool { minimized || type.isAccessibilitySize }
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.26) }
 
     var body: some View {
@@ -44,12 +43,12 @@ struct SessionDock: View {
                 } label: {
                     HStack(spacing: 7) {
                         NovaGlyph("chat-new", size: 22)
-                        if !compact && type <= .xLarge {
+                        if !minimized && type <= .xLarge {
                             Text("New").font(.body.weight(.semibold))
                         }
                     }
-                    .padding(.horizontal, compact ? 0 : 16)
-                    .frame(minWidth: 50, minHeight: compact ? 50 : 56)
+                    .padding(.horizontal, minimized ? 0 : 16)
+                    .frame(minWidth: 50, minHeight: minimized ? 50 : 56)
                     .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
@@ -67,13 +66,13 @@ struct SessionDock: View {
                     item(.usage, "Usage", "usage", id: "usage")
                     item(.settings, "Settings", "settings", id: "settings")
                 }
-                .padding(compact ? 3 : 5)
+                .padding(minimized ? 3 : 5)
                 .modifier(FloatingSurface(shape: Capsule()))
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .animation(motion, value: compact)
+        .animation(motion, value: minimized)
         .animation(motion, value: desk.section)
         .sensoryFeedback(.selection, trigger: desk.section)
     }
@@ -83,9 +82,9 @@ struct SessionDock: View {
         return Button {
             desk.section = section
         } label: {
-            NovaGlyph(symbol, size: compact ? 20 : 23)
+            NovaGlyph(symbol, size: minimized ? 20 : 23)
                 .foregroundStyle(selected ? Ink.words : Ink.navName)
-                .frame(minWidth: 44, maxWidth: compact ? 44 : 56, minHeight: compact ? 44 : 46)
+                .frame(minWidth: 44, maxWidth: minimized ? 44 : 56, minHeight: minimized ? 44 : 46)
                 .background {
                     if selected {
                         Capsule().fill(Ink.words.opacity(0.16))

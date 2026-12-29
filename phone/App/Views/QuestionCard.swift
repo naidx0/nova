@@ -20,12 +20,9 @@ struct QuestionHeader: View {
     let connection: String?
     var arrived: Date?
     var sign = "asks"
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
-            AnyLayout(HStackLayout(alignment: .firstTextBaseline))
-        layout {
+        HStack(alignment: .firstTextBaseline) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 switch sign {
                 case "stopped": NovaGlyph("cell-error", size: 20).foregroundStyle(Ink.stopped)
@@ -38,7 +35,7 @@ struct QuestionHeader: View {
             .font(.headline)
             .frame(maxWidth: .infinity, alignment: .leading)
             if computer != nil || connection != nil {
-                VStack(alignment: size.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                VStack(alignment: .trailing, spacing: 2) {
                     if let computer {
                         HStack(spacing: 4) {
                             DeviceSign(name: deviceSign)
