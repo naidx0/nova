@@ -4,19 +4,28 @@ struct ComposerTarget {
     let ask: String?
     let prompt: String?
     let placeholder: String?
+    let fromCard: Bool
 
     @MainActor
     init(_ desk: PhoneDesk) {
+        // Locking removes the view. The address belongs to the desk's local edit.
+        if let editing = desk.composing {
+            self = editing
+            return
+        }
         thread = desk.current
-        // A restored draft predates this view. Never turn it into an answer without a new edit.
+        // A draft restored by Rust has no local address. Never adopt those words.
         let question: TalkRow?
         if !desk.text.isEmpty {
             question = nil
+            fromCard = false
         } else if let card = desk.answerCard, card.thread == thread {
             // Keep the tapped address even if a new question appears above it.
             question = card.row
+            fromCard = true
         } else {
             question = desk.rows.first { $0.ask != nil }
+            fromCard = false
         }
         ask = question?.ask
         prompt = question?.text

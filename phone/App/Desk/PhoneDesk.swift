@@ -40,6 +40,7 @@ import QuartzCore
     private(set) var attachments: [String] = []
     private(set) var uploading: [String] = []
     private(set) var text = ""
+    private(set) var composing: ComposerTarget?
     private(set) var sentFeedback: UInt64 = 0
     private(set) var doneFeedback: UInt64 = 0
     var session: Session? { threads.first { $0.id == current } }
@@ -137,6 +138,7 @@ import QuartzCore
             next = nil
             pictures.reset()
             current = value
+            composing = nil
             if answerCard?.thread != current { answerCard = nil }
             text = draft
             if value == nil { path.removeAll { $0 == .talk } }
@@ -145,6 +147,11 @@ import QuartzCore
         if let value = change.uploading { uploading = value }
         if let reply = frame.copy, reply.thread == current { pictures.deliver(reply) }
         receive()
+        // A pending open validates its card in showTalk. Once open, retire a closed
+        // card immediately. Any words already being typed retain their own address.
+        if let cards = change.needs, let card = answerCard, card.thread == current, waiting?.command.action != .open {
+            answerCard = cards.first { $0.thread == card.thread && $0.row.ask == card.row.ask }
+        }
         if frame.goes == true, current != nil { showTalk() }
     }
 
@@ -178,8 +185,15 @@ import QuartzCore
         if !reading { path.append(.talk) }
     }
 
-    func edit(_ value: String) {
+    func edit(_ value: String, at address: ComposerTarget? = nil) {
         guard !locked, current != nil, text != value else { return }
+        if value.isEmpty {
+            composing = nil
+        } else if text.isEmpty {
+            let target = address ?? ComposerTarget(self)
+            guard target.thread == current else { return }
+            composing = target
+        }
         text = value
         dirty = true
         flush()
@@ -187,8 +201,9 @@ import QuartzCore
 
     func send(steer: Bool = false, ask: String? = nil) {
         guard let current, (ask == nil && !attachments.isEmpty) || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if let ask, let card = answerCard {
-            guard card.thread == current, card.row.ask == ask, question(current, ask) != nil else { return }
+        guard ask == composing?.ask else { return }
+        if let ask, composing?.fromCard == true {
+            guard question(current, ask) != nil else { return }
         }
         press(.init(action: steer ? .steer : .send, thread: current, text: text, ask: ask))
     }
@@ -255,7 +270,10 @@ import QuartzCore
                 break
             }
         }
-        if !dirty, text != draft { text = draft }
+        if !dirty, text != draft {
+            composing = nil
+            text = draft
+        }
         flush()
     }
 }

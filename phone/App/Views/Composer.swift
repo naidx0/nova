@@ -4,7 +4,6 @@ struct Composer: View {
     let desk: PhoneDesk
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
-    @State private var composing: ComposerTarget?
     @State private var choosing = false
     @State private var preparation = AttachmentPreparation<AttachmentSource>()
     @Environment(\.dynamicTypeSize) private var size
@@ -42,7 +41,7 @@ struct Composer: View {
     }
 
     private var input: some View {
-        let address = composing ?? ComposerTarget(desk)
+        let address = ComposerTarget(desk)
         return VStack(alignment: .leading, spacing: 0) {
             if !desk.attachments.isEmpty || transferring {
                 ScrollView(.horizontal) {
@@ -96,9 +95,6 @@ struct Composer: View {
                     .layoutPriority(1)
             }
         }
-        .onChange(of: desk.text.isEmpty) { _, empty in
-            if empty { composing = nil }
-        }
         .padding(6)
         .background(solid ? Ink.raised : .clear, in: .rect(cornerRadius: 30))
         .glassEffect(solid ? .identity : .regular, in: .rect(cornerRadius: 30))
@@ -108,8 +104,7 @@ struct Composer: View {
         let placeholder = desk.places == nil ? "Message" : "Describe the task"
         let hint = size.isAccessibilitySize && address.ask != nil ? "Reply" : address.placeholder ?? placeholder
         return TextField(hint, text: Binding(get: { desk.text }, set: { value in
-            if !desk.locked && desk.text.isEmpty && !value.isEmpty { composing = address }
-            desk.edit(value)
+            desk.edit(value, at: address)
         }), prompt: Text(hint).foregroundColor(Ink.quiet), axis: .vertical)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()

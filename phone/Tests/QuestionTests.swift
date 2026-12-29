@@ -19,6 +19,87 @@ final class QuestionTests: XCTestCase {
     }
 
     @MainActor
+    func testReturningToTheComposerKeepsTheTappedQuestionThroughEditAcknowledgements() async throws {
+        var sent = [String]()
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(home)
+        desk.open("one", answering: "gate")
+        try desk.apply(opened())
+        desk.edit("N")
+        desk.edit("North")
+        XCTAssertEqual(ComposerTarget(desk).ask, "gate")
+        try desk.apply(Data(#"{"ack":2,"paired":true,"pairing":false,"view":{"draft":"N"}}"#.utf8))
+        try desk.apply(Data(#"{"ack":3,"paired":true,"pairing":false,"view":{"draft":"North"}}"#.utf8))
+        let resumed = ComposerTarget(desk)
+        XCTAssertEqual(resumed.prompt, "Which gate?")
+        XCTAssertEqual(resumed.placeholder, "Type a gate")
+        resumed.send(on: desk)
+        let command = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((sent.last ?? "").utf8)) as? [String:String])
+        XCTAssertEqual(command, ["action":"send", "thread":"one", "ask":"gate", "text":"North"])
+    }
+
+    @MainActor
+    func testErasingAStaleReplyReleasesTheCardAfterResuming() async throws {
+        var sent = [String]()
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(home)
+        desk.open("one", answering: "gate")
+        try desk.apply(opened())
+        desk.edit("North")
+        try desk.apply(Data(#"""
+        {"ack":2,"paired":true,"pairing":false,"view":{"draft":"North",
+         "needs":[{"thread":"one","row":{"id":"time","ask":"time","text":"When?"}}],
+         "rows":{"from":1,"gone":1,"fresh":[]}}}
+        """#.utf8))
+        let resumed = ComposerTarget(desk)
+        XCTAssertEqual(resumed.ask, "gate")
+        resumed.send(on: desk)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(desk.text, "North")
+        XCTAssertNotNil(desk.note)
+        desk.edit("")
+        XCTAssertNil(desk.answerCard)
+        XCTAssertEqual(ComposerTarget(desk).ask, "time")
+        desk.edit("Noon")
+        XCTAssertEqual(ComposerTarget(desk).ask, "time")
+    }
+
+    @MainActor
+    func testClosedCardBeforeTheFirstKeystrokeDoesNotTrapTheComposer() async throws {
+        let desk = PhoneDesk { _ in 1 }
+        try desk.apply(home)
+        desk.open("one", answering: "gate")
+        try desk.apply(opened())
+        try desk.apply(Data(#"""
+        {"ack":1,"paired":true,"pairing":false,"view":{
+         "needs":[{"thread":"one","row":{"id":"time","ask":"time","text":"When?"}}],
+         "rows":{"from":1,"gone":1,"fresh":[]}}}
+        """#.utf8))
+        XCTAssertNil(desk.answerCard)
+        XCTAssertEqual(ComposerTarget(desk).ask, "time")
+    }
+
+    @MainActor
+    func testReplacementDraftAndDifferentThreadDoNotInheritAnAddress() async throws {
+        let desk = PhoneDesk { _ in 1 }
+        try desk.apply(home)
+        try desk.apply(opened())
+        desk.open("one", answering: "gate")
+        desk.edit("North")
+        XCTAssertEqual(ComposerTarget(desk).ask, "gate")
+        try desk.apply(Data(#"{"ack":1,"paired":true,"pairing":false,"view":{"draft":"North"}}"#.utf8))
+        try desk.apply(Data(#"{"ack":1,"paired":true,"pairing":false,"view":{"draft":"Other words"}}"#.utf8))
+        XCTAssertNil(ComposerTarget(desk).ask)
+        XCTAssertEqual(desk.text, "Other words")
+        desk.edit("")
+        desk.edit("Again")
+        XCTAssertNotNil(ComposerTarget(desk).ask)
+        try desk.apply(Data(#"{"ack":2,"paired":true,"pairing":false,"view":{"current":"two","draft":"Again"}}"#.utf8))
+        XCTAssertEqual(ComposerTarget(desk).thread, "two")
+        XCTAssertNil(ComposerTarget(desk).ask)
+    }
+
+    @MainActor
     func testWriteAnAnswerKeepsTheSecondCardAcrossOpenAndEdit() async throws {
         var sent = [String]()
         let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
