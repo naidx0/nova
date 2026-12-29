@@ -1,0 +1,115 @@
+//! Every test of this package in one program. One of them: `-E 'test(/^NAME::/)'`, with the name of its file.
+
+mod desk;
+mod house;
+
+mod accounts;
+mod always;
+mod answers;
+mod asks;
+mod awake;
+mod big;
+mod brain;
+mod browser;
+mod busy;
+mod changes;
+mod copies;
+mod cuts;
+mod decisions;
+mod decisions_storm;
+mod delete;
+mod disk;
+mod drafts;
+mod errands;
+mod goals;
+mod handover;
+mod health;
+mod helpers;
+mod jobs;
+mod kill;
+mod leave;
+mod lends;
+mod library;
+mod limits;
+#[cfg(unix)]
+mod logs;
+mod loops;
+mod memory;
+mod opened;
+mod outside;
+mod own;
+mod plans;
+mod plans_storm;
+mod reads;
+mod remote;
+mod rooms;
+mod rooms_shared;
+mod rooms_spaces;
+mod rooms_storm;
+mod routines;
+mod routines_storm;
+mod said;
+mod servers;
+mod skills;
+mod soon;
+mod speed;
+mod swap;
+mod swarm;
+mod terminal;
+mod thrift;
+mod times;
+mod tools;
+mod tools_storm;
+mod turns;
+mod updates;
+mod waiting;
+mod whereabouts;
+mod windows;
+mod works;
+
+#[test]
+fn every_file_is_in_it() {
+    let (all, own): (&str, &[&str]) = (include_str!("all.rs"), &[]);
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests")).expect("the tests") {
+        let file = file.expect("a file").path();
+        let name = file.file_stem().expect("a name").to_string_lossy().into_owned();
+        if file.extension().is_some_and(|it| it == "rs") && name != "all" && !own.contains(&&*name) {
+            assert!(
+                all.contains(&format!("\nmod {name};")),
+                "tests/{name}.rs never runs: it has no line in tests/all.rs"
+            );
+        }
+    }
+}
+
+/// A pattern also fits what is somebody else's. What a test started it ends by its number, or with its group.
+#[test]
+fn nothing_ends_programs_by_their_name() {
+    // In two parts, or this file would be one that does.
+    let names = [concat!("p", "kill"), concat!("kill", "all")];
+    let finds = |text: &str| {
+        let mut words = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        words.any(|it| names.contains(&it))
+    };
+    for planted in names.map(|it| format!("Command::new(\"/usr/bin/{it}\").args([\"-f\", at])")) {
+        assert!(finds(&planted), "{planted}");
+    }
+    let native = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let (mut left, mut read) = (vec![std::path::PathBuf::from(native)], 0);
+    while let Some(folder) = left.pop() {
+        for file in std::fs::read_dir(folder).expect("a folder").map(|it| it.expect("a file")) {
+            let (path, kind) = (file.path(), file.file_type().expect("its kind"));
+            let name = file.file_name().to_string_lossy().into_owned();
+            // What was built lies in `target`, or in `target.noindex` where the system is not to look into it.
+            if kind.is_dir() && !name.starts_with("target") && !name.starts_with('.') {
+                left.push(path);
+            } else if kind.is_file()
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                read += 1;
+                assert!(!finds(&text), "{} ends programs by their name", path.display());
+            }
+        }
+    }
+    assert!(read > 500, "it read only {read} files");
+}

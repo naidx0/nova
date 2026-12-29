@@ -1,0 +1,198 @@
+use crate::{
+    Made, Places, Version,
+    now::{patient, whole},
+};
+use std::{
+    fs, io,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+/// On a Mac a program is a folder, `Nova.app`, with everything the system wants to know about it.
+pub const PROGRAM: &str = if cfg!(target_os = "macos") { "Nova.app" } else { "nova" };
+const INSIDE: &str = "Contents/MacOS/Nova";
+
+/// It is done in two seconds here.
+pub fn behind(_: &mut Command) {}
+
+/// The file that runs.
+pub fn exe(program: &Path) -> PathBuf {
+    if program.extension().is_some_and(|e| e == "app") { program.join(INSIDE) } else { program.into() }
+}
+
+/// The program that a running file belongs to.
+pub fn program(exe: &Path) -> PathBuf {
+    let app = exe.ancestors().nth(3).filter(|app| app.extension().is_some_and(|e| e == "app"));
+    app.unwrap_or(exe).into()
+}
+
+/// What an app tells the system under this name.
+fn says(about: &Path, key: &str) -> Option<String> {
+    let about = fs::read_to_string(about).ok()?;
+    let after = about.split_once(&format!("<key>{key}</key>"))?.1.trim_start();
+    Some(after.strip_prefix("<string>")?.split_once("</string>")?.0.into())
+}
+
+/// What its app tells the system. Nothing for one that is no app.
+pub fn made(exe: &Path) -> Option<Made> {
+    let about = exe.parent()?.with_file_name("Info.plist");
+    let made = says(&about, "CFBundleVersion")?.split('.').map(|it| it.parse().ok()).collect::<Option<_>>()?;
+    Some((says(&about, "CFBundleShortVersionString")?.parse().ok()?, made))
+}
+
+/// A Nova as people get it, and not another program of that name.
+pub fn ours(program: &Path) -> bool {
+    says(&program.join("Contents/Info.plist"), "CFBundleIdentifier").is_some_and(|it| it == "app.trysequence.nova")
+}
+
+/// On a Mac what was fetched is the packed folder.
+pub fn unpack(file: &Path) -> io::Result<PathBuf> {
+    if cfg!(not(target_os = "macos")) {
+        return Ok(file.into());
+    }
+    let to = file.with_extension("open");
+    remove(&to)?;
+    let said = nova_first::output(Command::new("/usr/bin/ditto").arg("-xk").arg(file).arg(&to))?;
+    if !said.status.success() {
+        // Half of it would take the last room there is.
+        remove(&to)?;
+        return Err(wrong(&said.stderr, "it could not be unpacked"));
+    }
+    Ok(to.join(PROGRAM))
+}
+
+/// What the system's program says of it. A disk that is full is the one thing that a person can mend.
+fn wrong(said: &[u8], else_: &'static str) -> io::Error {
+    if String::from_utf8_lossy(said).contains("No space left") {
+        io::ErrorKind::StorageFull.into()
+    } else {
+        io::Error::other(else_)
+    }
+}
+
+/// Whole or not at all: a copy beside it first, then its name in one step.
+pub fn copy(from: &Path, bytes: &[u8], to: &Path) -> io::Result<()> {
+    if from.is_dir() {
+        return same(from, to);
+    }
+    whole(to, bytes)?;
+    fs::set_permissions(to, fs::Permissions::from_mode(0o755))
+}
+
+/// Makes `to` the same program. A folder cannot take the place of another one in one step, so the old one steps aside
+/// first; what it was is written down before (`door` in `now`), and the next start does it again.
+pub fn same(program: &Path, to: &Path) -> io::Result<()> {
+    if !program.is_dir() {
+        copy(program, &fs::read(program)?, to)?;
+        return Ok(());
+    }
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let (part, old) = (to.with_extension("part"), to.with_extension("old"));
+    remove(&part)?;
+    remove(&old)?;
+    // The system's own copy: shares the space on disk, and keeps the signature whole.
+    let copy = |how: &str| nova_first::output(Command::new("/bin/cp").arg(how).arg(program).arg(&part));
+    if !copy("-Rc")?.status.success() {
+        remove(&part)?;
+        let said = copy("-R")?;
+        if !said.status.success() {
+            // Half of it would take the last room there is.
+            remove(&part)?;
+            return Err(wrong(&said.stderr, "it could not be copied"));
+        }
+    }
+    // Came from the internet: the person has just allowed it, and the system need not ask again.
+    let _ = nova_first::status(Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&part));
+    if to.exists() {
+        fs::rename(to, &old)?;
+    }
+    fs::rename(&part, to)?;
+    remove(&old)
+}
+
+pub fn remove(program: &Path) -> io::Result<()> {
+    let gone = if program.is_dir() { fs::remove_dir_all(program) } else { fs::remove_file(program) };
+    gone.or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+}
+
+pub fn known_as(_: &Places) {}
+
+/// The system and its version, as one tells it to who looks for a fault: "macOS 26.6".
+pub fn runs_on() -> String {
+    if !cfg!(target_os = "macos") {
+        return "Linux".into();
+    }
+    let all = fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").unwrap_or_default();
+    let after = all.split_once("<key>ProductVersion</key>").and_then(|it| it.1.split_once("<string>"));
+    let version = after.and_then(|it| it.1.split_once("</string>")).map_or("", |it| it.0);
+    format!("macOS {version}").trim_end().to_owned()
+}
+
+/// The system finds what lies in the Applications folder by itself, with its links.
+pub fn place(_: &Places, _: &Path, _: Version, _: bool) -> io::Result<()> {
+    Ok(())
+}
+
+pub fn displace(_: &Places, _: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Every other program that runs from this folder: its number and its file.
+pub fn running(root: &Path) -> Vec<(u32, PathBuf)> {
+    let Ok(root) = fs::canonicalize(root) else { return vec![] };
+    let Ok(list) = nova_first::output(Command::new("/bin/ps").args(["-axo", "pid=,comm="])) else { return vec![] };
+    let list = String::from_utf8_lossy(&list.stdout).into_owned();
+    let all = list.lines().filter_map(|line| {
+        let (process, exe) = line.trim_start().split_once(' ')?;
+        Some((process.parse().ok()?, fs::canonicalize(exe.trim()).ok()?))
+    });
+    all.filter(|(process, exe)| *process != std::process::id() && exe.starts_with(&root)).collect()
+}
+
+/// Asks them to end, and ends what is still there after `patience`.
+pub fn end(root: &Path, patience: Duration) {
+    let tell = |how: &str| {
+        for (process, _) in running(root) {
+            let _ = nova_first::status(Command::new("/bin/kill").arg(how).arg(process.to_string()));
+        }
+    };
+    tell("-TERM");
+    let until = std::time::Instant::now() + patience;
+    while !running(root).is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    tell("-KILL");
+}
+
+pub const GOES: &str = "Nova.gone";
+
+/// Here a program can take its own file away while it runs.
+pub fn last(door: &Path, root: &Path) -> io::Result<()> {
+    patient(|| remove(door))?;
+    fs::remove_dir(root)
+}
+
+/// The disk is full in the middle of it, most of all.
+#[test]
+fn a_copy_that_does_not_work_leaves_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let (from, to) = (folder.path().join("a/Nova.app"), folder.path().join("b/Nova.app"));
+    fs::create_dir_all(from.join("Contents")).unwrap();
+    fs::write(from.join("Contents/one"), "one").unwrap();
+    fs::write(from.join("Contents/two"), "two").unwrap();
+    fs::set_permissions(from.join("Contents/two"), fs::Permissions::from_mode(0o000)).unwrap();
+    same(&from, &to).unwrap_err();
+    assert_eq!(fs::read_dir(folder.path().join("b")).unwrap().count(), 0);
+}
+
+/// The words of `ditto` and `cp`. Everything else that hinders them nobody can name.
+#[test]
+fn a_disk_that_is_full_is_told_from_all_else() {
+    let kind = |said: &[u8]| wrong(said, "it could not be unpacked").kind();
+    assert_eq!(kind(b"ditto: Nova.app/Contents/MacOS/nova: No space left on device\n"), io::ErrorKind::StorageFull);
+    assert_eq!(kind(b"ditto: Couldn't read PKZip signature\n"), io::ErrorKind::Other);
+}
