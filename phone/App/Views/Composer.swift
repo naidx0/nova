@@ -125,7 +125,7 @@ struct Composer: View {
 
     private func action(_ address: ComposerTarget) -> some View {
         HStack(spacing: 4) {
-            if desk.running && (preparation.busy || (desk.text.isEmpty && desk.attachments.isEmpty)) {
+            if desk.running && desk.text.isEmpty && desk.attachments.isEmpty {
                 Button("Stop", systemImage: "stop.fill") {
                     desk.press(.init(action: .stop, thread: desk.current))
                 }
