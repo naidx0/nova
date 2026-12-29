@@ -461,7 +461,8 @@ impl Drop for Address {
 async fn an_address_works_as_a_program_does() {
     let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
     let at = folder.path();
-    let _host = Engine::quick(at);
+    // Not the quick one: Windows takes about 2 s to say that nobody listens there, and that one waits no longer than that.
+    let _host = Engine::start(at);
     let mut w = Window::open(at);
     let address = Address::new(&shop).await;
     let config = |key: &str| {

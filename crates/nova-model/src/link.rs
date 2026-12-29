@@ -483,6 +483,13 @@ pub enum Get {
         name: String,
         at: u64,
     },
+    /// The picture that an agent had before it in this step, as small as it stands under the line of the step: all of it at
+    /// once and never more than 60 KB, or a no when it cannot be made so. The answer is a `File`. Whole it is one like any
+    /// other. Only for the owner.
+    Seen {
+        thing: ThingId,
+        item: ItemId,
+    },
     /// The person lets this computer use the one they sit at: with this link and these digits it pairs, as if they had been
     /// typed here. Only for the owner.
     Join {

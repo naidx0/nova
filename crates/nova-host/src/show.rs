@@ -9,6 +9,8 @@ use nova_model::{
 use nova_store::{Result, Write};
 use serde_json::Value;
 
+/// What else an answer can hold, for who asks. The list of tools names only what is used most.
+const FENCES: &str = include_str!("fences.md");
 /// More than that nobody looks through in a talk.
 const ROWS: usize = 200;
 
@@ -16,6 +18,9 @@ pub fn show(w: &mut Write, thing: ThingId, id: ItemId, want: Want) -> Result<Str
     let Want::Show { shape, title, columns, rows } = want else {
         return refuse(NoCode::Invalid, "This shows nothing.");
     };
+    if title.is_empty() && columns.is_empty() && rows.is_empty() {
+        return Ok(FENCES.trim_end().into());
+    }
     let text = markdown(shape, &one_line(&title), columns.iter().map(|it| one_line(it)).collect(), &rows)?;
     if w.item(id)?.is_none() {
         let run = w.turn(thing)?.map(|it| it.run);

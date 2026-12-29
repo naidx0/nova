@@ -174,6 +174,10 @@ pub trait Fake {
     fn about(&self) -> String;
     /// How it was told what it may do.
     fn rights(&self) -> String;
+    /// The servers whose tools its model has from the start, where it has to be told so.
+    fn at_hand(&self) -> String {
+        String::new()
+    }
     fn skills(&self) -> Vec<std::path::PathBuf>;
 }
 
@@ -473,6 +477,32 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 }
             }
         }
+        "reach chrome three" => {
+            fake.uses("chrome three");
+            for _ in 0..3 {
+                if let Some(In::Answer(answer)) = wait(fake, lines) {
+                    say(fake, &answer);
+                }
+            }
+        }
+        // Of a no it hears why: with the no, or right behind it.
+        reaches if reaches.starts_with("reach ") => {
+            fake.uses(&reaches["reach ".len()..]);
+            let Some(In::Answer(answer)) = wait(fake, lines) else { return };
+            let more = match answer.contains("no, not the person")
+                || !["No", "den", "dec", "rej"].iter().any(|it| answer.starts_with(it))
+            {
+                true => String::new(),
+                false => match wait(fake, lines) {
+                    Some(In::Steer(more)) => {
+                        fake.takes();
+                        more
+                    }
+                    _ => return,
+                },
+            };
+            say(fake, &format!("{answer} {more}"));
+        }
         "prints" => {
             fake.starts("c1", &Did::Test);
             fake.prints("c1", "running 48 tests\n");
@@ -704,6 +734,10 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         "about" => {
             let about = fake.about();
             say(fake, &about);
+        }
+        "at hand" => {
+            let names = fake.at_hand();
+            say(fake, &format!("at hand: {names}"));
         }
         "rights" => {
             let rights = fake.rights();

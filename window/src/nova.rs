@@ -696,6 +696,7 @@ impl Nova {
     // A new Talk starts its welcome count over, even on the same road.
     fn end_talk(&mut self, road: &str) -> Option<Talk> {
         windows::left(self, road);
+        files::far::ended(self, road);
         self.retire_turns(road);
         // What waits here for the disk was for the link that ends. The desk says to the next one what still counts, and what
         // it dropped with this one, like a Stop, would come out of nowhere.

@@ -31,23 +31,40 @@ pub fn lets(nova: &mut Nova, rights: Rights) {
     if was.iter().all(|it| it.1 == rights) {
         return;
     }
-    // At the first start the choice itself says it.
-    if nova.desk.is_new() {
-        return;
-    }
     nova.tell_with(format!("{AGENTS_MAY}: {}", may(rights).name), words::UNDO, move |n| {
         n.act(|d| was.iter().for_each(|(at, was)| d.let_agents(*at, *was)));
     });
 }
 
-/// The three of them, large. Also the step at the first start. `within` keeps the names of the two apart.
-pub fn three(doc: &mut Document, at: NodeId, nova: &Nova, within: &str) -> NodeId {
+/// One quiet row under the box of the very first page. What holds without a press is on already, and one press changes it
+/// for all agents. `STILL` and what each means come with the pointer.
+pub fn once(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    const ALL: [Rights; 3] = [Rights::Auto, Rights::All, Rights::Asks];
+    let id = |it| format!("may-once-{}", key(it));
+    let d = &nova.desk;
+    let now = d.rights_everywhere().unwrap_or(Rights::Auto);
+    let all = ALL.map(|it| (id(it), may(it).name.to_owned(), it));
+    let node = ui!(retain doc, at =>
+        <div class="may-once"><span>"Agents may"</span>{|doc: &mut Document, at| several(doc, at, AGENTS_MAY, "several", all, now, lets)}</div>
+    );
+    for it in ALL {
+        // Who has no check of its own is named there too.
+        let tip = [vec![may(it).about.to_owned()], d.differs(here(d).unwrap_or_default(), it)].concat().join(". ");
+        if let Some(one) = doc.get_element_by_id(&id(it)) {
+            doc.set_attr(one, "title", tip);
+        }
+    }
+    node
+}
+
+/// The three of them, large.
+fn three(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;
     let (now, home) = (d.rights_everywhere(), here(d).unwrap_or_default());
     ui!(retain doc, at =>
         <div class="may-three" role="radiogroup" aria-label={AGENTS_MAY}>
             for it in ways(now), key = key(it.rights) {
-                <button id={format!("{within}agents-may-{}", key(it.rights))} class="may-one" class:on={now == Some(it.rights)} role="radio" title={if it.rights == Rights::Asks { STILL } else { "" }}
+                <button id={format!("agents-may-{}", key(it.rights))} class="may-one" class:on={now == Some(it.rights)} role="radio" title={if it.rights == Rights::Asks { STILL } else { "" }}
                     aria-checked={(now == Some(it.rights)).to_string()} tabindex={stop(now.unwrap_or(Rights::Asks) == it.rights)}
                     on:click={press(move |n| lets(n, it.rights))}>
                     <span class="may-says"><b>{it.name}</b><span class="may-about">{it.about}</span>
@@ -70,7 +87,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div class="may-do">
             <h3 class="head centre-head">{AGENTS_MAY}</h3>
-            {|doc: &mut Document, at| three(doc, at, nova, "")}
+            {|doc: &mut Document, at| three(doc, at, nova)}
             if !late.is_empty() {
                 <div class="settings-line may-late"><span>{words::as_begun(late.len())}</span>
                     <button id="may-stop" class="act" on:click={press(|n| n.act(|d| d.as_begun().into_iter().for_each(|it| d.stop(it))))}>{if late.len() == 1 { "Stop it" } else { "Stop them" }}</button></div>

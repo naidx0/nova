@@ -213,6 +213,9 @@ impl Fake for Claude {
         match (line["type"].as_str()?, request["subtype"].as_str().unwrap_or("")) {
             ("control_request", "initialize") => {
                 self.offers = request["promptSuggestions"] == true;
+                // Without that it waits a minute for an answer, and then goes on without one.
+                let waits = |it: &Value| it["timeout"].as_u64().is_some_and(|it| it >= 86_400);
+                assert!(request["hooks"]["PreToolUse"].as_array().is_none_or(|all| all.iter().all(waits)), "{request}");
                 self.hook = request["hooks"]["PreToolUse"][0]["hookCallbackIds"][0].clone();
                 self.outside = request["hooks"]["PreToolUse"][1]["hookCallbackIds"][0].clone();
                 self.matches = request["hooks"]["PreToolUse"][1]["matcher"].as_str().unwrap_or_default().into();
@@ -544,6 +547,13 @@ impl Fake for Claude {
     }
 
     fn uses(&mut self, what: &str) {
+        if let Some(command) = what.strip_prefix("command ") {
+            return send(
+                json!({"type": "control_request", "request_id": "hook0", "request": {"subtype": "hook_callback",
+                "tool_use_id": "w0", "callback_id": self.hook, "input": {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                "tool_input": {"command": command}}}}),
+            );
+        }
         let tool = |name: &str| match name {
             "chrome" => "mcp__claude-in-chrome__navigate",
             "playwright" => "mcp__Playwright__browser_navigate",
@@ -552,7 +562,11 @@ impl Fake for Claude {
             "chrome more" => "mcp__claude-in-chrome__computer",
             _ => "mcp__computer-use__screenshot",
         };
-        let all = if what == "chrome twice" { vec!["chrome", "chrome more"] } else { vec![what] };
+        let all = match what {
+            "chrome twice" => vec!["chrome", "chrome more"],
+            "chrome three" => vec!["chrome", "chrome more", "chrome"],
+            _ => vec![what],
+        };
         for (n, name) in all.into_iter().enumerate() {
             // Its pattern, as far as Nova uses it: words with anything between them.
             let fits = |one: &str| {
@@ -564,8 +578,9 @@ impl Fake for Claude {
             }
             send(
                 json!({"type": "control_request", "request_id": format!("hook{n}"), "request": {"subtype": "hook_callback",
+                "tool_use_id": format!("w{n}"),
                 "callback_id": self.outside, "input": {"hook_event_name": "PreToolUse", "tool_name": tool(name),
-                "tool_input": {"url": "https://example.com"}}}}),
+                "tool_input": {"url": format!("https://example.com{}", if n == 2 { "/other" } else { "" })}}}}),
             );
         }
     }
@@ -574,6 +589,7 @@ impl Fake for Claude {
         for (n, command) in ["open http://localhost:3000/shop", "npm run build"].iter().enumerate() {
             send(
                 json!({"type": "control_request", "request_id": format!("hook{n}"), "request": {"subtype": "hook_callback",
+                "tool_use_id": format!("w{n}"),
                 "callback_id": self.hook, "input": {"hook_event_name": "PreToolUse", "tool_name": "Bash",
                 "tool_input": {"command": command}}}}),
             );

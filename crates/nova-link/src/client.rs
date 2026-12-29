@@ -112,7 +112,7 @@ fn start<T: Send + 'static>(
 ) -> (mpsc::UnboundedSender<T>, mpsc::Receiver<Down>) {
     let (up, ups) = mpsc::unbounded_channel();
     let (downs, down) = mpsc::channel(256);
-    let hello = Up::Hello { protocol: PROTOCOL, window: window.into() };
+    let hello = crate::Greeting::Hello { protocol: PROTOCOL, window: window.into(), short_times: true };
     tasks::spawn(
         Client {
             road: Arc::new(road),
@@ -140,7 +140,7 @@ async fn at(when: Option<Instant>) {
 struct Client<R, T> {
     road: Arc<R>,
     wake: Arc<Notify>,
-    hello: Up,
+    hello: crate::Greeting,
     address: Address<T>,
     ups: mpsc::UnboundedReceiver<T>,
     downs: mpsc::Sender<Down>,
@@ -381,7 +381,7 @@ impl<R: Road, T: Send> Client<R, T> {
                     }
                     down = ear.frame() => {
                         // What this version has no words for is for a newer window. See `PROTOCOL`.
-                        let Ok(down) = serde_json::from_slice::<Down>(&down?) else { continue };
+                        let Some(down) = crate::brief::down(&down?) else { continue };
                         if matches!(down, Down::Bye { .. }) {
                             return Ok(Some(down));
                         }

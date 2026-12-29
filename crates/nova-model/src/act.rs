@@ -247,6 +247,11 @@ pub enum Act {
         id: ThingId,
         on: bool,
     },
+    /// Which browser the agents on the computer of this Nova use.
+    Browses {
+        id: ThingId,
+        by: crate::Browser,
+    },
     /// What agents on this computer may do from their next message on.
     Rights(crate::Rights),
     /// The same for one session alone. Nothing: as on its computer.

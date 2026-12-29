@@ -164,6 +164,14 @@ pub fn let_agents(w: &mut Write, rights: Rights) -> Result<()> {
     w.keep(RIGHTS, Uuid::nil(), Some(&rights))
 }
 
+/// The person chose what agents may do, or their first message goes out with what holds. Nobody offers that choice again.
+pub fn may_is_known(w: &mut Write, nova: ThingId) -> Result<()> {
+    if w.thing(nova)?.is_some_and(|it| it.asks_may) {
+        w.change_thing(nova, |it| it.asks_may = false)?;
+    }
+    Ok(())
+}
+
 /// A device that was away brings its choice late. One that was made before the last change here counts no more. `of`: the
 /// choice is for that session alone.
 pub fn chosen(w: &mut Write, act: ActId, of: Option<ThingId>) -> Result<()> {

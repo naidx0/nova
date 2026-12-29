@@ -1,7 +1,7 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
 use crate::{Desk, Fact, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
-use nova_model::{PageAnswer, Rights, tools::Set};
+use nova_model::{Browser, PageAnswer, Rights, ThingId, tools::Set};
 
 const LINES: [(Lines, &str, &str); 3] =
     [(Lines::One, "1", "One"), (Lines::Two, "2", "Two"), (Lines::Three, "3", "Three")];
@@ -48,6 +48,9 @@ pub const BEGINS: &str = "begins-with";
 const PAGES: &str = "agents-pages";
 pub const MAY: &str = "agents-may";
 pub const AGENTS_MAY: &str = "What agents may do";
+/// Whom Nova asks by itself, in few words, and then each of them.
+pub const TELLS_NOBODY: &str = "No telemetry. Asks only for updates and prices.";
+pub const ASKS_WHOM: &str = "GitHub for Nova and the list of prices, the makers, npm and PyPI for your agents. With a phone or another computer, a relay that cannot read it.";
 const VISITS: &str = "visits";
 pub const SIGN_INS: &str = "sign-ins";
 const USES: [(SignIns, &str, &str); 3] = [
@@ -55,6 +58,10 @@ const USES: [(SignIns, &str, &str); 3] = [
     (SignIns::Ask, "ask", "Ask"),
     (SignIns::Never, "never", "Never"),
 ];
+/// Which browser agents use.
+const BROWSER: &str = "agents-use";
+const BROWSERS: [(&str, &str, Browser); 3] =
+    [("nova", "Nova's browser", Browser::Nova), ("ask", "Ask me", Browser::Ask), ("any", "Any browser", Browser::Any)];
 const MARKS: &str = "bookmarks-bar";
 const ON: &str = "on";
 const OFF: &str = "off";
@@ -105,6 +112,13 @@ impl Desk {
     /// The bookmarks stand under the address of a page.
     pub fn has_marks_bar(&self) -> bool {
         self.taste.marks_bar
+    }
+
+    /// The first page here offers what agents may do, once: until the person chose or said their first words.
+    pub fn asks_may(&self, thing: ThingId) -> bool {
+        let it = here(self).filter(|at| *at == self.host_for(thing)).map(|at| &self.hosts[at]);
+        let nova = it.filter(|it| it.lets.is_none()).and_then(|it| self.thing(it.nova?));
+        nova.is_some_and(|it| it.asks_may)
     }
 
     /// Agents may look up where the person was on the web.
@@ -230,6 +244,10 @@ impl Desk {
             }
         }
         if self.own_novas().next().is_some() {
+            let at = all.iter().position(|it| it.key == PAGES).unwrap_or(all.len());
+            let now = BROWSERS.iter().find(|it| it.2 == self.browser()).map_or("", |it| it.0);
+            let ways = BROWSERS.map(|it| (it.0.to_owned(), it.1.to_owned())).into();
+            all.insert(at, one(BROWSER, "Pages", "Agents use", "", Way::Several, ways, now.into()));
             all.push(switch("renews", "Agents", "Keep agents up to date", "", self.renews()));
         }
         all.push(switch(CALLS, "Notifications", "Say when something needs you", "", self.calls()));
@@ -294,6 +312,7 @@ impl Desk {
             "number" => self.number_or_not(),
             "names" => self.name_or_not(),
             "renews" => self.renew_or_not(),
+            BROWSER => BROWSERS.iter().filter(|it| it.0 == to).for_each(|it| self.browse_with(it.2)),
             CALLS => self.call_or_not(),
             CALLS_ALL => self.call_for_all_or_not(),
             MAY => {
@@ -333,7 +352,7 @@ impl Desk {
         if known.is_some_and(|one| one.0 == it.now) {
             return Ok(says(format!("{} is {} already.", it.whole(), it.says(&it.now))));
         }
-        if matches!(it.key, MAY | VISITS | SIGN_INS | "renews") || it.key == SEARCH && known.is_none() {
+        if matches!(it.key, MAY | VISITS | SIGN_INS | BROWSER | "renews") || it.key == SEARCH && known.is_none() {
             let fits = known.is_some()
                 || it.key == SEARCH && to.contains("%s") && words::address(&to.replace("%s", "")).is_some();
             if !fits {

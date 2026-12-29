@@ -1330,6 +1330,7 @@ async fn answering_an_agent_question_after_turn_ends_or_stops_is_refused_as_late
     let key = p.begin().await;
     p.tell(Event::Ask {
         helper: None,
+        site: None,
         key: "q1".into(),
         kind: AskKind::Permission { tool: Tool::Run, target: "rm -rf".into(), always: false },
         text: "Run rm -rf?".into(),
@@ -1359,6 +1360,7 @@ async fn answering_an_agent_question_after_turn_ends_or_stops_is_refused_as_late
     let key2 = p2.begin().await;
     p2.tell(Event::Ask {
         helper: None,
+        site: None,
         key: "q2".into(),
         kind: AskKind::Permission { tool: Tool::Run, target: "deploy".into(), always: false },
         text: "Deploy?".into(),

@@ -39,6 +39,9 @@ pub async fn there(act: &Act) -> bool {
         Act::Program { file: Some(file), .. } if !file.is_empty() => (vec![file.clone()], Path::is_file),
         _ => return true,
     };
+    if paths.is_empty() {
+        return true;
+    }
     let look = move || paths.iter().map(Path::new).all(|p| p.is_absolute() && is(p));
     spawn_blocking(look).await.unwrap_or(false)
 }
@@ -80,7 +83,10 @@ pub fn perform(
         }
         // What it does is not in the store.
         Act::Clear => {}
-        Act::Rights(rights) => health::let_agents(w, *rights)?,
+        Act::Rights(rights) => {
+            health::let_agents(w, *rights)?;
+            health::may_is_known(w, nova)?;
+        }
         Act::DropLasting(it) => w.change_thing(nova, |row| row.lasting.retain(|one| one != it))?,
         Act::RightsHere { thing, rights } => {
             let it = thing_of(w, *thing)?;
@@ -152,6 +158,12 @@ pub fn perform(
                 return refuse(NoCode::Invalid, "Only a computer can be told that.");
             }
             w.put_thing(Thing { renews: *on, ..thing_of(w, *id)? })?;
+        }
+        Act::Browses { id, by } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            w.put_thing(Thing { browser: *by, ..thing_of(w, *id)? })?;
         }
         Act::AgentMay { id, agent, rights } => {
             if *id != nova {
@@ -301,6 +313,7 @@ pub fn perform(
                 errands::answered(w)?;
             }
             if by == Who::Me {
+                health::may_is_known(w, nova)?;
                 tools::typed(w, *item, text)?;
                 if how.uses_draft() {
                     drafts::sent(w, *thing, text)?;
@@ -648,7 +661,23 @@ pub fn say(
     how: How,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
-    let mut to = fits(w, thing, item, text, files)?;
+    let to = fits(w, thing, item, text, files)?;
+    say_to(w, to, item, text, files, pick, by, how, agent_is_here)
+}
+
+#[expect(clippy::too_many_arguments, reason = "it is what an `Act::Say` holds, and who says it")]
+pub fn say_to(
+    w: &mut Write,
+    mut to: Thing,
+    item: ItemId,
+    text: &str,
+    files: &[String],
+    pick: Option<Pick>,
+    by: Who,
+    how: How,
+    agent_is_here: impl Fn(&str) -> bool,
+) -> Result<Then> {
+    let thing = to.id;
     let (pick, sent) = match &mut to.kind {
         Kind::Thread { pick: usual } => {
             let Some(pick) = pick.or_else(|| usual.clone()) else {
@@ -667,6 +696,9 @@ pub fn say(
     to.settled = false;
     to.touched = w.now;
     let runs = sent == Sent::Waiting;
+    if runs {
+        starting(&mut to);
+    }
     w.put_thing(to)?;
     if by == Who::Me {
         tools::person(w, thing)?;
@@ -687,7 +719,7 @@ pub fn say(
         added.stands = Some(added.n);
         w.put_item(added.clone())?;
     }
-    goes_on(w, thing)?;
+    decisions::helped(w, thing)?;
     let order = match how {
         How::Now | How::KeepDraftNow => Order::Steer(turn::Attempt::of(&added)),
         How::Next | How::KeepDraftNext => Order::Look,
@@ -771,6 +803,13 @@ fn never_ran(w: &mut Write, thing: ThingId, tool: &Tool, target: &str) -> Result
 pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     decisions::helped(w, thing)?;
     let mut thing = thing_of(w, thing)?;
+    starting(&mut thing);
+    thing.settled = false;
+    thing.touched = w.now;
+    w.put_thing(thing)
+}
+
+fn starting(thing: &mut Thing) {
     if !thing.busy() {
         thing.mark = Mark::Working { work: Work::Think };
         thing.line = words::STARTING.into();
@@ -779,9 +818,6 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     if thing.goal.as_ref().is_some_and(Goal::over) && thing.copy.as_ref().is_none_or(|copy| !copy.counts()) {
         (thing.goal, thing.copy) = (None, None);
     }
-    thing.settled = false;
-    thing.touched = w.now;
-    w.put_thing(thing)
 }
 
 /// Nothing waits any more: back to what came of the last turn.
@@ -807,4 +843,37 @@ pub fn rests(w: &mut Write, id: ThingId) -> Result<()> {
         (thing.mark, thing.line) = waits;
     }
     w.put_thing(thing)
+}
+
+#[test]
+fn a_message_without_paths_does_not_queue_behind_disk_work() {
+    let runtime = tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).build().expect("runtime");
+    runtime.block_on(async {
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let busy = spawn_blocking(move || wait.blocking_recv());
+        let message = |files| Act::Say {
+            thing: ThingId::new(),
+            item: ItemId::new(),
+            text: "hello".into(),
+            files,
+            pick: None,
+            how: How::Next,
+        };
+        let immediate = async |act: Act| {
+            tokio::select! {
+                biased;
+                there = there(&act) => Some(there),
+                () = std::future::ready(()) => None,
+            }
+        };
+        let dir = tempfile::tempdir().expect("folder");
+        let missing = message(vec![dir.path().join("missing").display().to_string()]);
+        assert_eq!(immediate(missing.clone()).await, None);
+        let text = immediate(message(vec![])).await;
+        let named = immediate(message(vec![format!("{NAMED}note")])).await;
+        release.send(()).expect("release");
+        busy.await.expect("worker").expect("released");
+        assert!(!there(&missing).await);
+        assert_eq!((text, named), (Some(true), Some(true)));
+    });
 }

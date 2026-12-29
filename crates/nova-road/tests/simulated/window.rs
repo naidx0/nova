@@ -40,6 +40,7 @@ pub struct Window {
     pub said: Vec<String>,
     pub byes: usize,
     pub welcomes: usize,
+    pub trace: bool,
 }
 
 impl Window {
@@ -64,6 +65,7 @@ impl Window {
             said: vec![],
             byes: 0,
             welcomes: 0,
+            trace: false,
         }
     }
 
@@ -86,6 +88,14 @@ impl Window {
                         && let Act::Say { text, .. } = &it.act
                     {
                         self.said.push(text.clone());
+                    }
+                    if self.trace {
+                        let value = serde_json::to_value(&up).unwrap();
+                        eprintln!(
+                            "up {} bytes {}",
+                            value.to_string().len(),
+                            value.as_object().unwrap().keys().next().unwrap()
+                        );
                     }
                     self.up.send(up).map_err(|_| Gate::Lost)?;
                 }
@@ -147,6 +157,16 @@ impl Window {
     }
 
     fn hear(&mut self, down: Down) -> Result<()> {
+        if self.trace {
+            let value = serde_json::to_value(&down).unwrap();
+            let key = value.as_object().unwrap().keys().next().unwrap();
+            let count = match &down {
+                Down::Rows { rows, .. } => rows.len(),
+                Down::Items { items, .. } => items.len(),
+                _ => 1,
+            };
+            eprintln!("down {} bytes {key} {count}", value.to_string().len());
+        }
         let was_here = self.here();
         let welcome = matches!(down, Down::Welcome { .. });
         match &down {

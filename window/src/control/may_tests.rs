@@ -249,27 +249,117 @@ fn one_without_a_mode_of_its_own_says_at_its_box_that_it_asks() {
     }
 }
 
+const ONCE: &str = ".pane.on .rolled:not(.bye) .may-once";
+
+/// A store that is made now, with these who can answer.
+fn begins_here(agents: &Value) -> Screen {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("first-start"), "").unwrap();
+        std::fs::write(data.join("agents.json"), agents.to_string()).unwrap();
+    });
+    s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
+    s.run(400.0);
+    s
+}
+
+fn new_tab(s: &mut Screen) {
+    s.key(Key::Char('t'), CTRL);
+    s.run(400.0);
+}
+
+/// Which of the three is on, on the first page.
+fn on(s: &Screen) -> Vec<String> {
+    s.each(&format!("{ONCE} [aria-checked=true]"))
+}
+
+/// One quiet row under the box of the first page, with Auto on already, and nothing before it. A press on another one counts
+/// for all of them, and the row is gone for good: on no page and after no start it comes again.
 #[test]
-fn the_first_start_says_what_agents_may_do_and_one_press_goes_on() {
-    let mut s = screen();
-    // As a store that is made new has it.
-    s.window.nova.act(|d| d.let_agents(0, Rights::Asks));
-    crate::first::begins(&mut s.window.nova);
-    s.key(Key::Char('t'), CTRL);
+fn the_first_page_offers_once_what_agents_may_do_and_a_press_takes_it_away_for_good() {
+    let mut s = begins_here(&six());
+    assert_eq!(s.each(&format!("{ONCE} button")), ["Auto", "Bypass", "Ask before commands"]);
+    assert_eq!((on(&s), s.all(".pop, .may-three").len()), (vec!["Auto".to_owned()], 0));
+    let (under, paper) = (s.one(ONCE), s.one(".pane.on .box"));
+    assert!(s.rect(under)[1] >= s.rect(paper)[1] + s.rect(paper)[3], "under the box");
+    let tip = |s: &Screen, it: &str| s.window.ui.attr(s.one(it), "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(tip(&s, "#may-once-auto").as_deref(), Some("Agents decide what to ask. OMP asks instead"));
+    assert_eq!(tip(&s, "#may-once-bypass").as_deref(), Some("Nothing is asked"));
+    assert_eq!(tip(&s, "#may-once-asks").as_deref(), Some("You say yes first"));
+    s.press("#may-once-bypass");
+    s.until("it is gone", |s| s.all(".may-once").is_empty());
+    s.until("it holds", |s| s.window.nova.desk.rights_at(0) == Some(Rights::All));
+    assert_eq!(sign(&s), "Bypass", "the box says what holds now");
+    new_tab(&mut s);
+    assert!(s.all(".may-once").is_empty(), "nobody is asked twice");
+    // Also not after another start, though nobody has worked here yet.
+    let mut s = s.again();
+    s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
     s.run(400.0);
-    assert_eq!(s.says(".pane.on .fresh-asks"), "What agents may do");
-    let on = s.one(".pane.on .may-one.on");
-    assert!(s.window.ui.text_content(on).starts_with("Ask before commands"));
-    s.press(".pane.on #first-goes-on");
-    s.run(400.0);
-    assert!(s.all(".may-three").is_empty());
-    s.say("say Hello");
-    s.until("an answer", |s| s.says(".row-answer").contains("Hello"));
-    // Whoever has worked here is not asked again.
-    crate::first::begins(&mut s.window.nova);
-    s.key(Key::Char('t'), CTRL);
-    s.run(400.0);
-    assert!(s.all(".may-three").is_empty());
+    assert_eq!((s.all(".may-once").len(), s.window.nova.desk.rights_at(0)), (0, Some(Rights::All)));
+}
+
+/// Whoever just begins to write has chosen what was on, and each of the six is told that in its own way: the one without a
+/// check of its own asks.
+#[test]
+fn the_first_message_takes_the_choice_away_and_each_of_the_six_begins_as_it_was() {
+    for (agent, label, auto) in SIX {
+        let mut s = begins_here(&json!([six().as_array().unwrap().iter().find(|it| it["name"] == agent).unwrap()]));
+        assert_eq!(on(&s), ["Auto"], "{label}");
+        s.say("ask rm -r old");
+        s.until("its question", |s| !s.all(".question .pill").is_empty());
+        assert!(s.all(".may-once").is_empty(), "{label}");
+        assert!(!s.says(".question").contains("gents may"), "it has only its own words: {}", s.says(".question"));
+        let (rights, no) = if auto { ("Auto", "Asks") } else { ("Asks", "Auto") };
+        assert_eq!((told(&s, rights), told(&s, no), told(&s, "All")), (1, 0, 0), "{label}");
+        // The thread goes, so that nobody has worked here again.
+        let thing = s.window.nova.here().unwrap();
+        new_tab(&mut s);
+        s.window.nova.act(|d| d.delete(thing));
+        s.until("as new", |s| s.window.nova.desk.is_new());
+        s.run(400.0);
+        assert!(s.all(".may-once").is_empty(), "{label}: never again");
+        assert_eq!(s.window.nova.desk.rights_at(0), Some(Rights::Auto));
+    }
+}
+
+/// A store from before keeps what holds there, chosen or not, and nothing is offered: not even while nobody has worked here.
+#[test]
+fn an_older_store_keeps_what_holds_and_is_offered_nothing() {
+    for rights in [Rights::All, Rights::Asks, Rights::Auto] {
+        let mut s = screen();
+        s.window.nova.act(|d| d.let_agents(0, rights));
+        new_tab(&mut s);
+        s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
+        s.until("it is known", |s| s.window.nova.desk.rights_at(0) == Some(rights));
+        assert!(s.all(".may-once").is_empty(), "{rights:?}");
+        // Another version starts on the same store.
+        std::fs::write(s.folder().join("first-start"), "").unwrap();
+        let mut s = s.again();
+        s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
+        s.run(400.0);
+        assert_eq!((s.all(".may-once").len(), s.window.nova.desk.rights_at(0)), (0, Some(rights)));
+    }
+}
+
+/// The model is chosen once as well: what one picked last is what the next session begins with, from the first start on.
+#[test]
+fn from_the_first_start_on_a_new_session_begins_with_the_model_that_was_picked_last() {
+    let mut s = begins_here(&six());
+    assert_eq!(s.says(".pane.on .box .model-name"), "Claude Code One");
+    s.press(".pane.on .model");
+    s.until("the models", |s| !s.all(".model-one").is_empty());
+    let grok = s.all(".model-one").into_iter().find(|it| s.window.ui.text_content(*it).contains("Grok Build One"));
+    s.press_with(grok.expect("the one of Grok Build"), stencil_ui::PointerButton::Primary);
+    s.until("it is chosen", |s| s.says(".pane.on .box .model-name") == "Grok Build One");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    new_tab(&mut s);
+    assert_eq!(s.says(".pane.on .box .model-name"), "Grok Build One");
+    let mut s = s.again();
+    s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
+    new_tab(&mut s);
+    assert_eq!(s.says(".pane.on .box .model-name"), "Grok Build One");
 }
 
 #[test]
@@ -281,11 +371,8 @@ fn pictures_of_what_agents_may_do() {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);
-            crate::first::begins(&mut s.window.nova);
             s.key(Key::Char('t'), CTRL);
             s.run(500.0);
-            s.shot(&format!("may-first-{look}-{wide}"));
-            s.press(".pane.on #first-goes-on");
             opens(&mut s);
             s.shot(&format!("may-settings-{look}-{wide}"));
             s.key(Key::Escape, Modifiers::default());
@@ -297,5 +384,15 @@ fn pictures_of_what_agents_may_do() {
             s.run(400.0);
             s.shot(&format!("may-here-{look}-{wide}"));
         }
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_first_page() {
+    let mut s = begins_here(&six());
+    for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+        s.window.nova.act(|d| _ = d.set("frame", ground));
+        s.shots(&format!("minute-ready-{look}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)], 400.0);
     }
 }

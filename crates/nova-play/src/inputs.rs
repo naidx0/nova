@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, DecisionId, Do, DoAccount, DoControl, DoDraft, DraftId, Get, How, ItemId, Kind, Lent, LentId,
-    Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon, ThingId, Up, Use, Want,
-    Yours,
+    Act, ActId, AskId, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DraftId, Get, How, ItemId, Kind, Lent,
+    LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon, ThingId, Up, Use,
+    Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -174,6 +174,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
+        Browses => desk.browse_with(if index % 2 == 0 { Browser::Ask } else { Browser::Nova }),
         // At the time that `Rights` has, too: the clocks of these windows are hours apart, and the later choice counts.
         AgentMay => {
             let id = desk.own_novas().find(|it| it.0 == home).expect("its computer").1.id;
@@ -353,6 +354,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
+        GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
         GetHops => return send(get(Get::Hops { thing, before: None }), None),
         // This line comes from another computer, and only a window of the computer itself may.
         GetRuns => {
@@ -362,6 +364,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetUnknown => return send(get(Get::Unknown(json!({"future_read":{}}))), invalid),
         // A normal window is not a running agent. Each of these late requests must be refused.
         ToolFind => return send(tool(Want::Find { words: name }), ended),
+        ToolInbox => {
+            let want = Want::Inbox { words: name, from: String::new(), source: String::new(), days: None, id: None };
+            return send(tool(want), ended);
+        }
+        ToolDraw => return send(tool(Want::Draw { page: String::new(), steps: serde_json::json!([]) }), ended),
         ToolFindTool => return send(tool(Want::FindTool { words: name }), ended),
         ToolUseTool => return send(tool(Want::UseTool { tool: name, arguments: Default::default() }), ended),
         ToolRead => return send(tool(Want::Read { what: name, from: None }), ended),

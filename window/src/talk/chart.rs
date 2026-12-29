@@ -6,17 +6,11 @@ use nova_desk::{Choosing, Did, Dot, SOURCE};
 use stencil_ui::{Document, Event, NodeId, ui};
 
 use super::line::Line;
-use super::models::{ALONE, BOTH};
 use crate::nova::Nova;
 use crate::press::{press, soon};
 
-/// The numbers of the scores stand here, left of the field.
-const NUMBERS: f32 = 40.0;
-/// The field that the dots stand in: as wide as the sheet leaves it beside the names, and as high as half a window has room for.
-const WIDE: [f32; 2] = [300.0, 360.0];
-const HIGH: f32 = 216.0;
-/// All that is over and under it.
-const ROUND: f32 = 124.0;
+/// The field that the dots stand in, before the sheet has said how much room it has.
+const FIELD: [f32; 2] = [360.0, 216.0];
 /// The air in it: over the best stands its name, and beside the lowest a little under it.
 const AIR: [f32; 4] = [24.0, 18.0, 20.0, 18.0];
 /// A letter of a name, as wide as it is on the average, and the height of a name.
@@ -302,11 +296,19 @@ struct Spot<'a> {
 const INDEX: &str = "Artificial Analysis Intelligence Index";
 const LEADERBOARD: &str = "https://artificialanalysis.ai/leaderboards/models";
 
-pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing, dots: &[Dot]) -> NodeId {
+/// The field fills what the sheet leaves it, and `room` is that. Until it is known no dot stands there, so that none glides
+/// to its place while the sheet comes.
+pub fn draw(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    c: &Choosing,
+    dots: &[Dot],
+    room: Option<[f32; 2]>,
+    its: &mut NodeId,
+) -> NodeId {
     let index = nova.desk.uses_index();
-    let [w, h] = [doc.viewport.w, doc.viewport.h].map(|it| it / nova.larger());
-    let wide = ((w - 16.0).min(BOTH) - ALONE - NUMBERS).clamp(WIDE[0], WIDE[1]);
-    let tall = HIGH.min(h / 2.0 - ROUND) - if index { 22.0 } else { 0.0 };
+    let [wide, tall] = room.unwrap_or(FIELD);
     let field = Field::new(dots, wide, tall);
     let place = |it: &Did| [field.x(it.cost), field.y(it.score)];
     let step = nova.see::<Held>().0.unwrap_or(c.effort);
@@ -320,7 +322,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing, dots: &[D
     // An older one is there only while it is meant, and then nothing makes room for it.
     let spots: Vec<_> = dots
         .iter()
-        .filter(|it| !it.older || has(it, c.chosen) || has(it, told))
+        .filter(|it| room.is_some() && (!it.older || has(it, c.chosen) || has(it, told)))
         .map(spot)
         .filter(|it| !index || it.exact)
         .collect();
@@ -396,9 +398,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing, dots: &[D
     let (mut under, mut nodes, mut words) =
         (NodeId::default(), vec![NodeId::default(); spots.len()], vec![NodeId::default(); spots.len()]);
     let node = ui!(retain doc, at =>
-        <div class="chart" role="group" aria-label="How well each model works, and what a task costs" style={format!("width: {:.0}px", NUMBERS + wide)}>
+        <div class="chart" role="group" aria-label="How well each model works, and what a task costs">
             <p class="chart-score" class:index={index}>{if index { INDEX } else { "Score" }}</p>
-            <div class="chart-field" style={format!("height: {tall:.0}px")}>
+            <div ref={its} class="chart-field">
                 <p class="chart-best">"Best value"</p>
                 for (y, score) in field.scores(), key = score { <span class="chart-left digits" style={format!("top: {y:.1}px")}>{score.to_string()}</span> }
                 for (x, price) in field.dollars(), key = price.clone() { <span class="chart-under digits" style={format!("left: {x:.1}px")}>{price}</span> }
@@ -530,7 +532,7 @@ mod tests {
         for _ in 0..200 {
             let dots: Vec<_> = (0..8)
                 .map(|_| Says {
-                    at: [next(440.0), next(HIGH)],
+                    at: [next(440.0), next(FIELD[1])],
                     half: HALF,
                     name: "GPT-6.3 Astra",
                     best: next(1.0) > 0.5,
@@ -543,13 +545,13 @@ mod tests {
                 taken: taken[8..].to_vec(),
                 said: vec![],
                 ways: vec![],
-                size: [440.0, HIGH],
+                size: [440.0, FIELD[1]],
             };
             let all: Vec<_> = dots.iter().map(|it| names.place(it, f32::MAX)).collect();
             let found: Vec<_> = all.iter().flatten().collect();
             said += found.len();
             for (n, a) in found.iter().enumerate() {
-                assert!(a[0] >= 0.0 && a[0] + a[2] <= 440.0 && a[1] >= 0.0 && a[1] + a[3] <= HIGH, "{a:?}");
+                assert!(a[0] >= 0.0 && a[0] + a[2] <= 440.0 && a[1] >= 0.0 && a[1] + a[3] <= FIELD[1], "{a:?}");
                 assert!(!found[n + 1..].iter().any(|b| meet(a, b)), "{found:?}");
                 assert!(!taken.iter().any(|b| meet(a, b)), "{a:?}");
                 for (dot, own) in dots.iter().zip(&all).filter_map(|(dot, own)| Some((dot, (*own)?))) {
@@ -573,7 +575,7 @@ mod tests {
             did: vec![Did { effort: None, says: String::new(), score, cost }],
         };
         let all = [dot(0.2, 30.0), dot(2.0, 40.0), dot(20.0, 50.0)];
-        let field = Field::new(&all, 440.0, HIGH);
+        let field = Field::new(&all, 440.0, FIELD[1]);
         let [a, b, c] = all.map(|it| [field.x(it.did[0].cost), field.y(it.did[0].score)]);
         assert!(
             (a[0] - b[0] - (b[0] - c[0])).abs() < 0.01 && a[0] < b[0] && a[1] > b[1] && b[1] > c[1],
@@ -586,8 +588,8 @@ mod tests {
         }
         assert!(["$1", "$10"].iter().all(|it| marks.iter().any(|(_, says)| says == it)), "{marks:?}");
         assert_eq!(field.scores().iter().map(|it| it.1).collect::<Vec<_>>(), [30, 35, 40, 45]);
-        let alone = Field::new(&[dot(5.0, 50.0)], 440.0, HIGH);
-        assert!((alone.x(5.0) - 220.0).abs() < 0.1 && (alone.y(50.0) - (24.0 + (HIGH - 44.0) / 2.0)).abs() < 0.1);
+        let alone = Field::new(&[dot(5.0, 50.0)], 440.0, FIELD[1]);
+        assert!((alone.x(5.0) - 220.0).abs() < 0.1 && (alone.y(50.0) - (24.0 + (FIELD[1] - 44.0) / 2.0)).abs() < 0.1);
     }
 
     /// The list was opened right after the start, before its program had said its models: they come while it is open.
@@ -1026,6 +1028,112 @@ mod tests {
                 for row in s.all(".model-row") {
                     assert_eq!(s.rect(row)[3], 26.0);
                 }
+            }
+        }
+    }
+
+    /// The field reaches from edge to edge of what the sheet has beside the names, whatever the window, and
+    /// its dots go over all of it.
+    #[test]
+    fn the_chart_fills_its_place_in_every_window() {
+        for (agents, index) in [(crowd(REAL), false), (crowd(8), false), (crowd(8), true)] {
+            let mut s = if index {
+                Screen::with(|data| {
+                    std::fs::write(data.join("agents.json"), agents.to_string()).unwrap();
+                    std::fs::create_dir_all(data.join("window")).unwrap();
+                    let table = include_bytes!("../../../crates/nova-desk/tests/synthetic-comparison.csv");
+                    std::fs::write(data.join("window/intelligence.csv"), table).unwrap();
+                })
+            } else {
+                with_table(|data| std::fs::write(data.join("agents.json"), agents.to_string()).unwrap())
+            };
+            s.until("a model", |s| !s.all(".model").is_empty());
+            for (w, h) in [(480.0, 800.0), (860.0, 800.0), (860.0, 640.0), (1440.0, 900.0), (3600.0, 2182.0)] {
+                s.window.ui.set_viewport(w, h, 1.0);
+                s.run(300.0);
+                s.press(".model");
+                s.run(500.0);
+                let at = format!("at {w} by {h}, index {index}");
+                let sheet = s.rect(s.one(".models"));
+                if w < 760.0 {
+                    let names = s.rect(s.one(".models-names"));
+                    assert!(s.all(".chart").is_empty() && names[2] >= sheet[2] - 20.6, "the names have it all {at}");
+                } else {
+                    fills(&mut s, &at);
+                    let end = s.rect(s.one(".chart-field"));
+                    // Also when the window changes while it is open.
+                    s.window.ui.set_viewport(w + 40.0, h.max(680.0) + 20.0, 1.0);
+                    s.run(500.0);
+                    fills(&mut s, &format!("{at}, then larger"));
+                    s.window.ui.set_viewport(w, h, 1.0);
+                    s.run(500.0);
+                    let again = s.rect(s.one(".chart-field"));
+                    assert!((0..4).all(|k| (again[k] - end[k]).abs() < 0.6), "{again:?}, not {end:?} {at}");
+                }
+                s.key(Key::Escape, Modifiers::default());
+                s.run(300.0);
+            }
+        }
+    }
+
+    fn fills(s: &mut Screen, at: &str) {
+        let [sheet, names, chart, field, foot] =
+            [".models", ".models-names", ".chart", ".chart-field", ".chart-foot"].map(|it| s.rect(s.one(it)));
+        let end = |it: Place| [it[0] + it[2], it[1] + it[3]];
+        let near = |a: f32, b: f32| (a - b).abs() < 0.6;
+        // The same air at its three edges, and as high as the names with their slider.
+        assert!(near(chart[1], sheet[1] + 8.0) && near(end(chart)[0], end(sheet)[0] - 8.0), "{chart:?} {sheet:?} {at}");
+        assert!(near(end(foot)[1], end(sheet)[1] - 8.0), "{foot:?} ends in {sheet:?} {at}");
+        assert!(near(chart[1], names[1]) && near(end(chart)[1], end(names)[1]), "{chart:?} beside {names:?} {at}");
+        let head = s.all(".chart-score.index").first().map_or(0.0, |it| s.rect(*it)[3]);
+        assert!(
+            near(field[1], chart[1] + head) && near(end(field)[1], end(chart)[1] - 38.0),
+            "{field:?} {chart:?} {at}"
+        );
+        assert!(near(end(field)[0], end(chart)[0]) && near(field[0], chart[0] + 40.0), "{field:?} {chart:?} {at}");
+        // The dots are where the field is, and whatever is written stands in it and apart.
+        let dots: Vec<_> = s.all(".chart-dot").into_iter().map(|it| middle(s.rect(it))).collect();
+        assert!(dots.len() >= 8, "{at}");
+        let span = |k: usize| {
+            let all = || dots.iter().map(|it| it[k]);
+            all().fold(f32::MIN, f32::max) - all().fold(f32::MAX, f32::min)
+        };
+        assert!(span(0) > field[2] * 0.6 && span(1) > field[3] * 0.5, "{} by {} in {field:?} {at}", span(0), span(1));
+        for what in [".chart-name", ".chart-left", ".chart-under"] {
+            let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)).collect();
+            for (n, a) in all.iter().enumerate() {
+                assert!(!all[n + 1..].iter().any(|b| meet(a, b)), "{what} over another one {at}: {all:?}");
+                let inside = a[0] >= chart[0] && end(*a)[0] <= end(chart)[0] + 0.6 && end(*a)[1] <= end(chart)[1] + 0.6;
+                assert!(inside && a[1] >= chart[1], "{what} outside {at}: {a:?} {chart:?}");
+            }
+        }
+    }
+
+    /// In both looks and in every window: `NOVA_PICTURES=<folder>`.
+    #[test]
+    #[ignore = "leaves pictures for somebody to look at"]
+    fn pictures_of_a_chart_that_fills_its_place() {
+        for ground in ["gray", "black"] {
+            let mut s = with_table(|data| std::fs::write(data.join("agents.json"), crowd(REAL).to_string()).unwrap());
+            s.until("a model", |s| !s.all(".model").is_empty());
+            s.window.nova.act(|d| _ = d.set("frame", ground));
+            s.say("say The button sends the order once now, and a second press while it is on its way does nothing.");
+            s.until("an answer", |s| s.says(".answer").contains("once now") && s.window.nova.desk.running().is_empty());
+            for (w, h, scale) in [
+                (480.0, 800.0, 2.0),
+                (860.0, 800.0, 2.0),
+                (1440.0, 900.0, 2.0),
+                (1800.0, 1091.0, 2.0),
+                (3600.0, 2182.0, 1.0),
+            ] {
+                s.window.ui.set_viewport(w, h, scale);
+                s.run(400.0);
+                s.press(".model");
+                s.over_nothing();
+                s.run(600.0);
+                s.shot(&format!("fills-{ground}-{w}"));
+                s.key(Key::Escape, Modifiers::default());
+                s.run(300.0);
             }
         }
     }

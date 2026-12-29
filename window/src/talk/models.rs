@@ -21,11 +21,9 @@ use crate::unroll::rolls;
 const NAME: &str = "Models";
 /// As in the sheet of styles: the names alone, and with the chart.
 const WIDE: f32 = 560.0;
-pub const BOTH: f32 = 704.0;
+const BOTH: f32 = 704.0;
 /// Leave room for the effort and index without taking it from the model name.
 const INDEX: f32 = 796.0;
-/// Of it the names, their air and the air of the sheet.
-pub const ALONE: f32 = 304.0;
 /// In a window that is less high there is no room for a chart.
 pub const TALL: f32 = 640.0;
 const LOW: f32 = 860.0;
@@ -96,6 +94,9 @@ pub struct Models {
     seen: Option<Option<InList>>,
     /// The highest that the list was in a window of this size. It gets no lower, or the field would go away under the hands.
     high: (f32, f32),
+    /// The room of the chart's field.
+    room: Option<[f32; 2]>,
+    dots_in: NodeId,
 }
 
 impl Models {
@@ -108,6 +109,8 @@ impl Models {
             list: NodeId::default(),
             seen: None,
             high: (0.0, 0.0),
+            room: None,
+            dots_in: NodeId::default(),
         }
     }
 }
@@ -220,7 +223,7 @@ impl Area for Models {
                 </div>
                 if c.chosen.is_some() { {|doc: &mut Document, at| slider::draw(doc, at, c.efforts(), c.effort)} }
                 </div>
-                if self.charts { {|doc: &mut Document, at| chart::draw(doc, at, nova, c, &dots)} }
+                if self.charts { {|doc: &mut Document, at| chart::draw(doc, at, nova, c, &dots, self.room, &mut self.dots_in)} }
             </div>
         );
     }
@@ -233,6 +236,14 @@ impl Area for Models {
         if self.high.0 != doc.viewport.h {
             self.high = (doc.viewport.h, 0.0);
             doc.set_style(self.list, "");
+        }
+        if self.charts {
+            let size = doc.box_size(self.dots_in);
+            let room = [size.w, size.h].map(|it| it / nova.larger());
+            if self.room.is_none_or(|was| was.iter().zip(room).any(|(was, is)| (was - is).abs() > 0.5)) {
+                self.room = Some(room);
+                self.draw(doc, nova, &News::first());
+            }
         }
         // What one can read has no tip that says it again.
         for one in doc.query_all_in(self.list, ".model-one").unwrap_or_default() {

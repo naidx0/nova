@@ -17,6 +17,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[path = "delay.rs"]
+mod delay;
+
 #[cfg(feature = "relay-test")]
 #[path = "gap.rs"]
 mod gap;
@@ -39,7 +42,11 @@ impl Host {
     }
 
     fn serve(device: Device, name: &str) -> Self {
-        let dir = tempfile::tempdir().expect("host folder");
+        let door = Box::new(device.door());
+        Self::in_folder(device, name, tempfile::tempdir().expect("host folder"), door)
+    }
+
+    fn in_folder(device: Device, name: &str, dir: tempfile::TempDir, door: Box<dyn nova_link::Door>) -> Self {
         let options = Options {
             name: name.into(),
             folder: dir.path().into(),
@@ -49,7 +56,7 @@ impl Host {
             outside: vec![],
             keys: None,
         };
-        let engine = tokio::spawn(nova_host::run_with_door(options, Some(Box::new(device.door()))));
+        let engine = tokio::spawn(nova_host::run_with_door(options, Some(door)));
         Self { dir, device, engine }
     }
 

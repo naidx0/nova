@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr::NonNull;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use block2::RcBlock;
@@ -41,6 +41,8 @@ pub struct Tools {
     pub acts: Cell<bool>,
     /// Waits until the page has felt the last key.
     felt: RefCell<Option<Reply>>,
+    /// What waits for something that the page promised.
+    waits: RefCell<Vec<Weak<Cell<Option<Reply>>>>>,
     /// What the next question for files gets.
     pub files: RefCell<Option<Vec<String>>>,
 }
@@ -104,7 +106,11 @@ impl Page {
              try {{ return JSON.stringify({{ ok: (await ({ask})) ?? null }}) }}
              catch (e) {{ return JSON.stringify({{ no: String(e?.message ?? e) }}) }}"
         ));
-        let done = Cell::new(Some(done));
+        let done = Rc::new(Cell::new(Some(Box::new(done) as Reply)));
+        let mut waits = self.hand.waits.borrow_mut();
+        waits.retain(|it| it.strong_count() > 0);
+        waits.push(Rc::downgrade(&done));
+        drop(waits);
         let answer = RcBlock::new(move |found: *mut AnyObject, _: *mut NSError| {
             let Some(done) = done.take() else { return };
             // SAFETY: the engine hands over a live object or nothing.
@@ -126,6 +132,14 @@ impl Page {
                 &inner.world,
                 Some(&answer),
             );
+        }
+    }
+
+    /// Another document stands there. The engine says nothing of what the one before had promised until it sweeps up, which
+    /// can take longer than an agent's whole program.
+    pub fn promised_nothing(&self) {
+        for done in self.hand.waits.take().iter().filter_map(Weak::upgrade).filter_map(|it| it.take()) {
+            super::safely(|| done(Err("The page went away.".into())));
         }
     }
 

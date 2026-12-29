@@ -380,6 +380,11 @@ impl Fake for Codex {
                 );
             }
             "thread/start" | "thread/resume"
+                if self.names == "knows no later" && params.to_string().contains("omit_tools_from") =>
+            {
+                fail(&self.id, "failed to load configuration: unknown field `omit_tools_from`, expected `command`")
+            }
+            "thread/start" | "thread/resume"
                 if self.names == "knows no check" && params["approvalsReviewer"] == "auto_review" =>
             {
                 fail(&self.id, "Invalid request: unknown variant `auto_review`, expected `user`")
@@ -598,6 +603,22 @@ impl Fake for Codex {
             self.asked = false;
             return send(self.tell("serverRequest/resolved", json!({"requestId": 0})));
         }
+        if let Some(command) = server.strip_prefix("command ") {
+            return self.ask(
+                "item/commandExecution/requestApproval",
+                json!({"itemId": "i3", "availableDecisions": ["accept", "cancel"], "command": command,
+                    "commandActions": [{"type": "unknown", "command": command}]}),
+            );
+        }
+        if server == "playwright" {
+            return self.ask(
+                "mcpServer/elicitation/request",
+                json!({"serverName": server, "environmentId": null, "mode": "form",
+                    "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": "browser_navigate",
+                        "tool_params": {"url": "https://example.com/a"}},
+                    "message": "Allow it?", "requestedSchema": {"type": "object", "properties": {}}}),
+            );
+        }
         if let "files" | "rights" = server {
             let (method, params) = itself(server);
             return self.ask(method, params);
@@ -720,6 +741,11 @@ impl Fake for Codex {
         }
         let reader = self.open["approvalsReviewer"].as_str().map(|it| format!(" {it}")).unwrap_or_default();
         format!("{} {}{reader}", self.open["approvalPolicy"], self.open["sandbox"]).replace('"', "")
+    }
+
+    fn at_hand(&self) -> String {
+        let nova = &self.open["config"]["mcp_servers"][common::server()];
+        if nova["omit_tools_from"] == json!(["deferred"]) { common::server() } else { String::new() }
     }
 
     fn about(&self) -> String {

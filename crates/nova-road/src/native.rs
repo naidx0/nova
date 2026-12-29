@@ -255,11 +255,7 @@ impl Device {
         let mut relay = self.endpoint.home_relay_status();
         let there = |all: &Vec<RelayStatus>| all.iter().any(RelayStatus::is_connected);
         loop {
-            while !there(&relay.get()) {
-                if relay.updated().await.is_err() {
-                    return;
-                }
-            }
+            // The relay may have gone before this task first ran, including at startup after sleep.
             while there(&relay.get()) {
                 if relay.updated().await.is_err() {
                     return;
@@ -302,6 +298,7 @@ impl Device {
     pub fn door(&self) -> Door {
         let (queue, ready) = mpsc::channel(8);
         let device = self.clone();
+        let online = dial::seems(&device.endpoint);
         let task = tokio::spawn(async move {
             let mut announcements = JoinSet::new();
             if !device.relays.is_empty() {
@@ -311,9 +308,7 @@ impl Device {
                     Ok(Ok(()))
                 });
             }
-            if !device.relays.is_empty()
-                && let Ok(peers) = device.access.own_windows()
-            {
+            if let Ok(peers) = device.access.own_windows() {
                 for id in peers {
                     let device = device.clone();
                     announcements.spawn(async move { timeout(ANSWERS, device.tells(id, wire::AWAKE)).await });
@@ -325,14 +320,19 @@ impl Device {
             let mut before = network.get();
             let mut relay = device.endpoint.home_relay_status();
             let stands = |all: &Vec<RelayStatus>| all.iter().any(RelayStatus::is_connected);
-            let (mut stood, back) = (stands(&relay.get()).then_some(true), tokio::sync::watch::Sender::new(()));
+            // A line present when the door opened may have gone before this task got its first turn.
+            let ready = stands(&relay.get());
+            let mut stood = (online || ready).then_some(ready);
+            let back = tokio::sync::watch::Sender::new(());
             loop {
                 tokio::select! {
                     Ok(all) = relay.updated() => {
                         let now = stands(&all);
-                        // It was there, went and is back by itself.
-                        if now && stood == Some(false) {
+                        // Even the first usual line can take a greeting away from a spare.
+                        if now && stood != Some(true) {
                             back.send_replace(());
+                        }
+                        if now && stood == Some(false) {
                             for id in device.access.own_windows().unwrap_or_default() {
                                 let device = device.clone();
                                 announcements.spawn(async move { timeout(ANSWERS, device.tells(id, wire::AWAKE)).await });
@@ -429,6 +429,7 @@ impl Device {
             wire::AWAKE => {
                 let id = peer.remote_id();
                 if self.devices()?.iter().any(|p| p.id == id && p.outgoing) {
+                    self.access.wake_readers(id)?;
                     let _ = self.awake.send(id);
                 }
                 return Err(refused(()));

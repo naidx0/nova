@@ -1,4 +1,4 @@
-//! A picture as small as it stands in a talk on a phone. What reads each kind stands here by itself: a library for all of
+//! A picture as small as it stands in a talk on a phone, or on another computer. What reads each kind stands here by itself: a library for all of
 //! them brings colour profiles and more, 1.3 MB of it.
 
 mod jpeg;
@@ -8,6 +8,9 @@ use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options:
 
 /// Three dots for each point of the place it has there, 140 by 76.
 const SIZE: (usize, usize) = (420, 228);
+/// Two dots for each point of the place that one has under a line of a talk, 240 by 150, and the most that it weighs.
+const WHOLE: (usize, usize) = (480, 300);
+const LIGHT: usize = 60 << 10;
 /// What is no larger than this goes as it is, whatever kind it is.
 const LITTLE: usize = 32 << 10;
 /// More dots than any camera makes are not opened only for a look.
@@ -28,13 +31,29 @@ pub fn picture(bytes: Vec<u8>) -> Option<Vec<u8>> {
     if bytes.len() <= LITTLE {
         return Some(bytes);
     }
-    let from = match &*bytes {
-        [0x89, b'P', b'N', b'G', ..] => png(&bytes),
-        [0xff, 0xd8, ..] => photo(&bytes),
-        [b'R', b'I', b'F', b'F', ..] => webp(&bytes),
+    written(fills(&opened(&bytes)?, SIZE, true)?)
+}
+
+/// All of it, smaller again for as long as it weighs too much.
+pub fn whole(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.len() <= LITTLE {
+        return Some(bytes);
+    }
+    let from = opened(&bytes)?;
+    let places = std::iter::successors(Some(WHOLE), |it| Some((it.0 * 3 / 4, it.1 * 3 / 4)).filter(|it| it.1 > 8));
+    places.map_while(|place| written(fills(&from, place, false)?)).find(|it| it.len() <= LIGHT)
+}
+
+fn opened(bytes: &[u8]) -> Option<Dots> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => png(bytes),
+        [0xff, 0xd8, ..] => photo(bytes),
+        [b'R', b'I', b'F', b'F', ..] => webp(bytes),
         _ => None,
-    }?;
-    let (w, h, all) = fills(&from)?;
+    }
+}
+
+fn written((w, h, all): (usize, usize, Vec<u8>)) -> Option<Vec<u8>> {
     let mut to = Vec::new();
     if all.iter().skip(3).step_by(4).any(|clear| *clear < 255) {
         let mut it = png::Encoder::new(&mut to, w as u32, h as u32);
@@ -91,13 +110,19 @@ fn up(exif: &[u8]) -> u8 {
 }
 
 /// Each dot of the place is the middle of all those that fall into it.
-fn fills(from: &Dots) -> Option<(usize, usize, Vec<u8>)> {
+fn fills(from: &Dots, place: (usize, usize), cuts: bool) -> Option<(usize, usize, Vec<u8>)> {
     let (turned, each) = (from.up >= 5, from.each);
     let (wide, high) = if turned { (from.high, from.wide) } else { (from.wide, from.high) };
-    // As much of its middle as has the shape of the place.
-    let (cut, tall) = (wide.min(high * SIZE.0 / SIZE.1).max(1), high.min(wide * SIZE.1 / SIZE.0).max(1));
+    (wide > 0 && high > 0).then_some(())?;
+    let shape = (wide.min(high * place.0 / place.1).max(1), high.min(wide * place.1 / place.0).max(1));
+    // As much of its middle as has the shape of the place, or all of it in as much of the place as has its shape.
+    let ((cut, tall), (w, h)) = if cuts {
+        (shape, (place.0.min(shape.0), place.1.min(shape.1)))
+    } else {
+        let fits = (place.0.min(place.1 * wide / high), place.1.min(place.0 * high / wide));
+        ((wide, high), (fits.0.clamp(1, wide), fits.1.clamp(1, high)))
+    };
     let (left, top) = ((wide - cut) / 2, (high - tall) / 2);
-    let (w, h) = (SIZE.0.min(cut), SIZE.1.min(tall));
     let mut to = Vec::with_capacity(w * h * 4);
     for (y, x) in (0..h).flat_map(|y| (0..w).map(move |x| (y, x))) {
         let mut sum = [0u64; 4];
@@ -128,6 +153,39 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// No dot is like the one beside it, so nothing of it can be left out.
+    fn noise(wide: u32, high: u32, kind: png::ColorType) -> Vec<u8> {
+        let mut n = 7u32;
+        let next = |_| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (n >> 24) as u8
+        };
+        let all: Vec<u8> = (0..(wide * high) as usize * kind.samples()).map(next).collect();
+        let mut to = vec![];
+        let mut it = png::Encoder::new(&mut to, wide, high);
+        it.set_color(kind);
+        it.write_header().unwrap().write_image_data(&all).unwrap();
+        to
+    }
+
+    #[test]
+    fn all_of_it_stands_small_and_never_weighs_much() {
+        for (wide, high) in [(1_600, 1_000), (900, 1_600), (3_000, 60)] {
+            for kind in [png::ColorType::Rgb, png::ColorType::Rgba] {
+                let small = whole(noise(wide, high, kind)).unwrap();
+                assert!(small.len() <= LIGHT, "{} bytes", small.len());
+                let it = opened(&small).unwrap();
+                assert!(it.wide <= WHOLE.0 && it.high <= WHOLE.1, "{} by {}", it.wide, it.high);
+                let bends = (it.wide as f32 * high as f32 / wide as f32 - it.high as f32).abs();
+                assert!(bends <= 1.5, "{wide} by {high} became {} by {}", it.wide, it.high);
+            }
+        }
+        // What weighs nothing goes as it is, and what cannot be read is not sent large instead.
+        assert_eq!(whole(b"GIF89a".to_vec()).as_deref(), Some(&b"GIF89a"[..]));
+        assert_eq!(whole([b"GIF89a".to_vec(), vec![0; LITTLE]].concat()), None);
+        assert_eq!(whole([b"\x89PNG".to_vec(), vec![0; LITTLE]].concat()), None);
+    }
+
     /// 420 by 228 dots or the other way round, and one corner of it is white: which one is up to the camera.
     #[test]
     fn a_photo_stands_as_the_camera_was_held() {
@@ -146,7 +204,7 @@ mod tests {
             let (wide, high) = if up < 5 { SIZE } else { (SIZE.1, SIZE.0) };
             let dot = |n: usize| if n % wide < 9 && n / wide < 9 { 255 } else { 0 };
             let from = Dots { wide, high, each: 1, all: (0..wide * high).map(dot).collect(), up };
-            let (w, h, all) = fills(&from).unwrap();
+            let (w, h, all) = fills(&from, SIZE, true).unwrap();
             assert_eq!((w, h), SIZE);
             let seen =
                 |right: bool, foot: bool| all[((if foot { h - 1 } else { 0 }) * w + if right { w - 1 } else { 0 }) * 4];

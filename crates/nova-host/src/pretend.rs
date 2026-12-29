@@ -32,6 +32,8 @@
 //! came back. `$opened` in them is what it opened last, `$found` the first tool that `find_tool` named last. `echo <a> <b>` says to thread a to say to b to say to a, without end; `deeper` starts a helper that does the
 //! same; `proof` says what it could prove itself with.
 //!
+//! `reaches <address>` wants to open it in the person's own Chrome.
+//!
 //! What another agent says is played as a script, too. What it waited for it only repeats.
 //!
 //! When Nova is told that an errand was left it plays the next line of the file `left` beside the log. When the person is
@@ -883,6 +885,7 @@ fn script(text: &str) -> String {
     let text = [TOOL_ABOVE, NAMED_ABOVE, COMPUTER_ABOVE, NOVA_ABOVE]
         .into_iter()
         .fold(text, |text, above| text.split_once(&format!("\n\n{above}")).map_or(text, |it| it.0));
+    let text = text.split_once(crate::whereabouts::NEWS).map_or(text, |(said, _)| said);
     let text = text.split_once(&format!("\n\n{LENDS}\n")).map_or(text, |(said, _)| said);
     let text = text.split_once(&format!("\n\n{MAY_MATTER}\n")).map_or(text, |(said, _)| said);
     let text = text.split_once(&format!("\n\n{SINCE}\n")).map_or(text, |(asked, _)| asked);
@@ -1163,6 +1166,7 @@ impl Talk {
                     )
                     .await?
                 }
+                "reaches" => self.reaches(rest).await?,
                 "choose" | "free" => {
                     let choice = |option: &str| {
                         let (label, note) = option.split_once(": ").unwrap_or((option, ""));
@@ -1603,6 +1607,7 @@ impl Talk {
             why: String::new(),
             wants: Wants::Word,
             helper: None,
+            site: None,
         })
         .await?;
         loop {
@@ -1611,6 +1616,34 @@ impl Talk {
             {
                 return self.words(&format!("Heard {answer:?}")).await;
             }
+        }
+    }
+
+    /// Wants to open this address in the person's own browser, as a program does that has a tool for it.
+    async fn reaches(&mut self, site: &str) -> Result<(), End> {
+        self.parts += 1;
+        let (key, part) = (format!("ask-{}", self.parts), format!("tool-{}", self.parts));
+        let tool = Tool::Other("Chrome".into());
+        let call = |state, result| Call { tool: tool.clone(), target: site.into(), state, result, ..Call::default() };
+        self.tell(Event::Call { part: part.clone(), call: call(CallState::Running, String::new()) }).await?;
+        self.tell(Event::Ask {
+            key: key.clone(),
+            kind: AskKind::Permission { tool: tool.clone(), target: String::new(), always: true },
+            text: "Use Chrome?".into(),
+            why: "It is outside of Nova, with your own sign-ins.".into(),
+            wants: Wants::Outside,
+            helper: None,
+            site: Some(nova_agents::Away::to(site)),
+        })
+        .await?;
+        loop {
+            let (state, result) = match self.hear(None).await? {
+                Some((to, Answer::Allow | Answer::AllowAlways)) if to == key => (CallState::Done, String::new()),
+                Some((to, Answer::Words(words))) if to == key => (CallState::Failed, words),
+                Some((to, _)) if to == key => (CallState::Failed, "The person said no.".into()),
+                _ => continue,
+            };
+            return self.tell(Event::Call { part, call: call(state, result) }).await;
         }
     }
 
@@ -1678,6 +1711,10 @@ impl Talk {
             Tell::Answer { key, answer } => {
                 self.log.note(&format!("answer {key} {answer:?}"));
                 Ok(Some((key, answer)))
+            }
+            Tell::Instead { key, words } => {
+                self.log.note(&format!("instead {key} {words}"));
+                Ok(Some((key, Answer::Words(words))))
             }
             Tell::Say { key, text, files, .. } => {
                 self.log.given(&files);

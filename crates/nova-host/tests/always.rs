@@ -10,7 +10,15 @@ use std::time::Duration;
 
 fn may(tool: Tool, target: &str) -> Event {
     let kind = AskKind::Permission { tool, target: target.into(), always: true };
-    Event::Ask { key: "k".into(), kind, text: "May I?".into(), why: String::new(), wants: Wants::Leave, helper: None }
+    Event::Ask {
+        key: "k".into(),
+        kind,
+        text: "May I?".into(),
+        why: String::new(),
+        wants: Wants::Leave,
+        helper: None,
+        site: None,
+    }
 }
 
 /// The program wants this. The person is asked, and answers.
@@ -107,7 +115,15 @@ async fn a_yes_to_a_title_is_not_one_to_the_next_command_with_that_title() {
     p.begin().await;
     let titled = |why: &str| {
         let kind = AskKind::Permission { tool: Tool::Run, target: "Run command".into(), always: true };
-        Event::Ask { key: why.into(), kind, text: "May I?".into(), why: why.into(), wants: Wants::Title, helper: None }
+        Event::Ask {
+            key: why.into(),
+            kind,
+            text: "May I?".into(),
+            why: why.into(),
+            wants: Wants::Title,
+            helper: None,
+            site: None,
+        }
     };
     for (n, command) in ["npm test", "rm -r old"].into_iter().enumerate() {
         p.tell(titled(command)).await;
@@ -170,8 +186,19 @@ async fn a_yes_to_what_is_outside_holds_in_every_session_of_that_agent_until_it_
     let browser = || {
         let kind = AskKind::Permission { tool: Tool::Other("Chrome".into()), target: String::new(), always: true };
         let (text, why) = ("Use Chrome, outside of Nova?".into(), String::new());
-        Event::Ask { key: "k".into(), kind, text, why, wants: Wants::Outside, helper: None }
+        Event::Ask {
+            key: "k".into(),
+            kind,
+            text,
+            why,
+            wants: Wants::Outside,
+            helper: None,
+            site: Some(nova_agents::Away::default()),
+        }
     };
+    // Agents use Nova's browser by themselves, so there is such a question only for who wants it.
+    w.until("the computer", |w| w.nova.is_some_and(|nova| w.things.contains_key(&nova))).await;
+    w.ok(Act::Browses { id: w.nova.unwrap(), by: Browser::Ask }).await;
     let first = w.thread_with(pick_of("a")).await;
     w.say(first, "look").await;
     let mut p = programs.next().await;
@@ -264,7 +291,7 @@ async fn an_address_that_was_allowed_opens_beside_the_session_and_is_the_persons
         let kind = AskKind::Permission { tool: Tool::Web, target: target.into(), always: false };
         let key = format!("{}{at}", nova_agents::OPENS);
         let (text, why) = ("Open this address?".to_owned(), String::new());
-        p.tell(Event::Ask { key: key.clone(), kind, text, why, wants: Wants::Leave, helper: None }).await;
+        p.tell(Event::Ask { key: key.clone(), kind, text, why, wants: Wants::Leave, helper: None, site: None }).await;
         w.until("a question", |w| w.asks(thing).len() > at).await;
         let ask = w.asks(thing).last().unwrap().id;
         w.ok(Act::Answer { ask, answer }).await;
@@ -342,6 +369,71 @@ async fn a_picture_that_was_read_is_kept_as_it_was() {
     w.wait(200).await;
     let has: Vec<_> = all(&w).into_iter().map(|it| it.1.map(|it| std::fs::read(it).unwrap())).collect();
     assert_eq!(has, [Some(png("first")), Some(png("")), None, None, None, None]);
+}
+
+/// Its person sees it at another computer of theirs, by its step, and small.
+#[tokio::test]
+async fn a_picture_that_was_read_is_seen_from_another_computer() {
+    use base64::prelude::{BASE64_STANDARD, Engine};
+    let folder = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "look at them").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    let plan = work.path().join("plan.png");
+    // Every dot is another one than that beside it, so it weighs what it weighs.
+    let dots = image::RgbImage::from_fn(800, 500, |x, y| {
+        let n = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(1_597_334_677);
+        image::Rgb([(n >> 8) as u8, (n >> 16) as u8, (n >> 24) as u8])
+    });
+    dots.save(&plan).unwrap();
+    let anim = work.path().join("anim.gif");
+    std::fs::write(&anim, [b"GIF89a".to_vec(), vec![1; 90_000]].concat()).unwrap();
+    for (part, at) in [("c1", &plan), ("c2", &anim)] {
+        let target = at.to_string_lossy().into();
+        let call = Call { tool: Tool::Read, target, state: CallState::Done, ..Call::default() };
+        p.tell(Event::Call { part: part.into(), call }).await;
+    }
+    let kept = |w: &Window| {
+        let one = |it: &Item| {
+            let Body::Call(call) = &it.body else { return None };
+            Some((it.id, call.picture.clone()?))
+        };
+        w.all(thing).filter_map(one).collect::<Vec<_>>()
+    };
+    w.until("both are kept", |w| kept(w).len() == 2).await;
+    let [(plan_at, plan_kept), (anim_at, _)] = kept(&w).try_into().unwrap();
+    // Written anew, it stays what was read.
+    std::fs::write(&plan, "something else").unwrap();
+    async fn asks(w: &mut Window, thing: ThingId, item: ItemId) -> Result<FilePiece, NoCode> {
+        let (got, no) = (w.got.len(), w.no.len());
+        w.send(Up::Get { id: 0, get: Get::Seen { thing, item } });
+        w.until("an answer", |w| w.got.len() + w.no.len() > got + no).await;
+        match w.got.get(got) {
+            Some(Got::File(it)) => Ok(it.clone()),
+            Some(other) => panic!("{other:?}"),
+            None => Err(w.no[no].code),
+        }
+    }
+    let small = asks(&mut w, thing, plan_at).await.unwrap();
+    let bytes = BASE64_STANDARD.decode(&small.piece).unwrap();
+    assert!(bytes.len() <= 60 << 10 && small.size == bytes.len() as u64, "{} bytes", bytes.len());
+    let it = image::load_from_memory(&bytes).unwrap();
+    let bends = (it.width() * 5).abs_diff(it.height() * 8);
+    assert!(it.width() <= 480 && bends <= 8, "all of it: {} by {}", it.width(), it.height());
+    // One that cannot be made small is not sent large instead.
+    assert_eq!(asks(&mut w, thing, anim_at).await, Err(NoCode::Failed));
+    // Nothing but a picture of this very step: none of a step elsewhere, and none that is gone.
+    let said = w.all(thing).next().unwrap().id;
+    for (thing, item) in [(ThingId::new(), plan_at), (thing, said), (thing, ItemId::new())] {
+        assert_eq!(asks(&mut w, thing, item).await, Err(NoCode::Missing));
+    }
+    std::fs::remove_file(plan_kept).unwrap();
+    assert_eq!(asks(&mut w, thing, plan_at).await, Err(NoCode::Missing));
 }
 
 /// A day of several agents stays. Beyond that the oldest goes, and what was just read never does.

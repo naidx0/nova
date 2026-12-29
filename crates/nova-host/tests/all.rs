@@ -10,6 +10,7 @@ mod asks;
 mod awake;
 mod big;
 mod brain;
+mod browser;
 mod busy;
 mod changes;
 mod copies;
@@ -60,6 +61,7 @@ mod tools;
 mod tools_storm;
 mod turns;
 mod updates;
+mod whereabouts;
 mod windows;
 mod works;
 

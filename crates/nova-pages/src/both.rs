@@ -73,6 +73,8 @@ pub enum Timer {
     Limit,
     /// Whether the site took a sign-in.
     Taken,
+    /// What the page fetched since it last said that it did.
+    Fetched,
     /// Whether what it loads is whole.
     Whole,
     /// How far its files are.
@@ -747,7 +749,7 @@ impl Inner {
             self.window_has_keyboard();
         }
         if !self.leaves(&page) {
-            [Timer::Rest, Timer::LongRest, Timer::Taken, Timer::Whole]
+            [Timer::Rest, Timer::LongRest, Timer::Taken, Timer::Fetched, Timer::Whole]
                 .into_iter()
                 .for_each(|what| self.stop_timer(id, what));
             self.pages.borrow_mut().retain(|p| p.id != id);
@@ -811,6 +813,7 @@ impl Inner {
             }
             Timer::Limit => self.finish(&page, End::TimeOver),
             Timer::Taken => page.stayed_away(),
+            Timer::Fetched => page.fetched(),
             Timer::Whole => page.load_looks(),
             #[cfg(target_os = "macos")]
             Timer::Loads => page.says_how_far(),
@@ -1002,11 +1005,15 @@ impl Page {
             board.whose = whose;
             board.clean(&address)
         });
-        let known = self.address.replace(Some(address.clone())) == Some(address);
+        let known = self.address.replace(Some(address.clone())).as_ref() == Some(&address);
         self.shuts_the_maker();
         // The engine of a Mac says it also when it is the same one.
         if cfg!(windows) || !known || self.shared.board().loading {
-            self.tell(News::Address(told));
+            #[cfg(windows)]
+            let told = self.after_a_form(address, told);
+            #[cfg(target_os = "macos")]
+            let told = Some(told);
+            told.into_iter().for_each(|it| self.tell(News::Address(it)));
             // Many a site signs one in without loading a new page.
             self.stays();
         }

@@ -2973,6 +2973,43 @@ fn what_was_not_allowed_is_told_as_that() {
     }
 }
 
+/// Nobody refused it: the page that it wanted stands in Nova, and that is what the line says.
+#[test]
+fn what_went_to_novas_browser_is_not_told_as_a_no() {
+    let mut w = World::new(1);
+    let kept = || {
+        let mut it = call(Tool::Other("Chrome".into()), "https://a.test/prices", None);
+        if let Body::Call(call) = &mut it {
+            (call.state, call.result) = (CallState::Refused, nova_model::IN_NOVA.into());
+        }
+        it
+    };
+    for (n, (all, about)) in [
+        (vec![kept()], "Kept in Nova Chrome, https://a.test/prices"),
+        (vec![kept(), call(Tool::Run, "ls", None)], "Ran ls"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let t = w.thread(0, &format!("Prices {n}"));
+        let run = Some(RunId(w.all[0].id()));
+        for body in all {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+            w.rest();
+        }
+        let ended = Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
+        let words = Body::Words { text: "24 euros.".into(), done: true };
+        for body in [words, ended] {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+        }
+        w.rest();
+        assert!(matches!(&w.rows(t)[0], Is::Fold { about: it, .. } if *it == about), "{:?}", w.rows(t));
+        assert!(!format!("{:?}", w.rows(t)).contains("ot allowed"), "{:?}", w.rows(t));
+    }
+}
+
 /// The step says what came of a question about it. The question goes with its answer, and nobody pressed Stop when a no
 /// was the end.
 #[test]
@@ -6749,6 +6786,36 @@ fn keeping_agents_up_to_date_takes_a_press_even_when_an_agent_asks() {
         w.rest();
         assert!(ids.iter().all(|id| w.app.desk.thing(*id).unwrap().renews != before));
     }
+}
+
+#[test]
+fn which_browser_agents_use_is_set_by_the_person_on_all_computers_alike() {
+    let mut w = World::new(2);
+    let ids = [w.all[0].make_nova(), w.all[1].make_nova()];
+    w.rest();
+    let at = |w: &World| ids.map(|id| w.app.desk.thing(id).unwrap().browser);
+    let it = w.app.desk.setting("agents-use").unwrap();
+    assert_eq!((it.whole(), it.now.as_str(), it.about.as_str()), ("Agents use".to_owned(), "nova", ""));
+    assert_eq!(it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>(), ["Nova's browser", "Ask me", "Any browser"]);
+    // An agent only proposes it.
+    let set = tools::SetHere { id: Uuid::now_v7(), key: Some("agents-use".into()), to: Some("Any browser".into()) };
+    w.app.desk.hear(&road(0), Down::SetHere(set));
+    let out = w.app.desk.take();
+    let asked = out.iter().find_map(|it| match it {
+        Out::Say { up: Up::Paged { answer, .. }, .. } => answer.set.as_ref(),
+        _ => None,
+    });
+    assert!(asked.is_some_and(|it| it.asks && it.now == "any"), "{asked:?}");
+    assert_eq!(at(&w), [Browser::Nova; 2]);
+    for (to, by) in [("any", Browser::Any), ("ask", Browser::Ask), ("nova", Browser::Nova)] {
+        assert!(w.app.desk.set("agents-use", to));
+        w.rest();
+        assert_eq!((at(&w), w.app.desk.setting("agents-use").unwrap().now.as_str()), ([by; 2], to));
+    }
+    // Where two differ it shows the one that lets them the least.
+    w.all[1].change(ids[1], |t| t.browser = Browser::Any);
+    w.rest();
+    assert_eq!(w.app.desk.browser(), Browser::Nova);
 }
 
 #[test]

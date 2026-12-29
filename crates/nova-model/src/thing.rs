@@ -123,6 +123,9 @@ pub struct Thing {
     /// have settled it, or a file of the program itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forbidden: Option<String>,
+    /// Nova's own session in a store that is new: nobody has chosen what agents may do, and nobody has said a word yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_may: bool,
     /// The person wants it on top of its group, whatever happens in the others.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
@@ -195,6 +198,9 @@ pub struct Thing {
     /// On Nova itself: it keeps the programs of the agents on its computer up to date. Not before a person says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renews: bool,
+    /// On Nova itself: which browser the agents on its computer use.
+    #[serde(default, skip_serializing_if = "Browser::is_novas")]
+    pub browser: Browser,
     /// On Nova itself: the agents that may something else than the others on its computer. Its computer knows it for itself
     /// too: an older version loses it here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -206,6 +212,25 @@ pub struct Thing {
     /// Its agent works only on these frames of a drawing, until the person points at something else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Box<Along>>,
+}
+
+/// Which browser an agent uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Browser {
+    /// The person is asked each time.
+    Ask,
+    Any,
+    /// Nova's pages. Another one only when the person named it, or a page of Nova cannot do what is needed: then they are asked.
+    #[default]
+    #[serde(other)]
+    Nova,
+}
+
+impl Browser {
+    fn is_novas(&self) -> bool {
+        *self == Self::Nova
+    }
 }
 
 fn nothing(count: &u32) -> bool {
@@ -272,6 +297,7 @@ impl Thing {
             group: None,
             rights: None,
             forbidden: None,
+            asks_may: false,
             pinned: false,
             waits: false,
             part: None,
@@ -295,6 +321,7 @@ impl Thing {
             face: None,
             unnamed: false,
             renews: false,
+            browser: Browser::Nova,
             differs: vec![],
             before: vec![],
             only: None,

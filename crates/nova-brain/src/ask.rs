@@ -2,7 +2,8 @@
 //! tables, each with only what comes from where agents may read, and of the talks with agents only those of the asker's
 //! own project. The real tables cannot be named. It ends in time, and it gives no more than fits.
 
-use crate::{Brain, Error, Result, cut, matching};
+use crate::{Brain, Error, Result, called, cut, matching};
+use nova_model::Ms;
 use rusqlite::{
     Connection, OpenFlags,
     hooks::{AuthAction, AuthContext, Authorization},
@@ -38,6 +39,10 @@ whose first column has them; to: the hours for later, the words for topic and fa
 /// What is asked when words come without SQL.
 const WORDS: &str = "SELECT t.id AS talk, t.source, t.title, e.who, datetime(e.at/1000,'unixepoch','localtime') AS at, e.text \
     FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk ORDER BY e.at DESC LIMIT 12";
+
+/// A line for each talk that came in, with what an agent narrows it by.
+const CAME: &str = "SELECT t.id, t.source, t.title, t.who, datetime(t.at/1000,'unixepoch','localtime') AS at, t.state, \
+    CASE t.waits WHEN 1 THEN 'yes' ELSE '' END AS waits, t.line FROM talks t";
 
 /// `~` is a word that is made anew for each connection. SQLite tells the guard only the name of what reads a table, and
 /// a query can give any name to a part of itself. So the real tables open for names alone that nobody can guess.
@@ -154,7 +159,38 @@ pub fn words(e: &Error) -> String {
     }
 }
 
+/// Within the marks of SQL, and with no sign that `LIKE` takes for any letter.
+fn holds(what: &str) -> String {
+    let what = what.trim().replace('\'', "''").replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    format!("LIKE '%{what}%' ESCAPE '\\'")
+}
+
 impl Brain {
+    /// What came in, the newest first, and without words what waits for the person before all. Of the talks with
+    /// agents only what one of them asks: the rest `find` has. The same gate as `ask`.
+    pub fn came(&self, words: &str, [from, source]: [&str; 2], since: Ms, space: Option<&str>) -> Result<Table> {
+        let mut sql = format!("{CAME} WHERE (t.kind <> 'agent' OR t.waits = 1) AND t.at >= {since}");
+        let searches = matching(words).is_some();
+        if searches {
+            sql += " AND t.id IN (SELECT f.talk FROM found f)";
+        }
+        if !from.trim().is_empty() {
+            let it = holds(from);
+            sql += &format!(
+                " AND t.id IN (SELECT e.talk FROM entries e WHERE e.person IN (SELECT p.id FROM people p WHERE p.name {it} OR p.handle {it}))"
+            );
+        }
+        if !source.trim().is_empty() {
+            let kind = called(&source.trim().to_lowercase()).replace('\'', "''");
+            let it = holds(source);
+            sql += &format!(
+                " AND t.source IN (SELECT s.source FROM sources s WHERE s.kind = '{kind}' OR s.name {it} OR s.source {it})"
+            );
+        }
+        sql += if searches { " ORDER BY t.at DESC LIMIT 20" } else { " ORDER BY t.waits DESC, t.at DESC LIMIT 20" };
+        self.ask(&sql, words, space)
+    }
+
     /// `space`: the project of who asks, or nothing for one that reaches everything.
     pub fn ask(&self, sql: &str, words: &str, space: Option<&str>) -> Result<Table> {
         let db = open(self, words, space)?;

@@ -378,6 +378,8 @@ const HERE: &str = "This would open another program. Nova shows pages itself: us
                     as \"tab\" or \"beside\".";
 /// It would use the person's own browser or their programs.
 const OUTSIDE: &str = "outside";
+/// Its command would open a page in another program.
+const COMMAND: &str = "command";
 /// Its words for asking first: the one of before, and the one that takes its place.
 const ASKS: &str = "default";
 const ASKS_NEXT: &str = "manual";
@@ -505,7 +507,7 @@ impl Speak for Speaks {
 
     fn open(&mut self, desk: &mut Desk) {
         // A person may take a day for an answer. After its own minute it would go on without one.
-        let hook = json!([{"matcher": "Bash|PowerShell", "hookCallbackIds": ["command"]},
+        let hook = json!([{"matcher": "Bash|PowerShell", "hookCallbackIds": [COMMAND], "timeout": 86_400},
             {"matcher": MATCHES, "hookCallbackIds": [OUTSIDE], "timeout": 86_400}]);
         // Not by its argument for this: a program that is older would not start with it.
         let hooks = json!({"PreToolUse": hook});
@@ -628,10 +630,16 @@ impl Speak for Speaks {
             if yes {
                 self.lets.insert(who);
             }
-            for id in others.iter().chain([&request["request_id"]]) {
-                desk.send(reply(id, decides(yes, "The person said no.")));
+            for it in others.iter().chain([&request]) {
+                desk.send(reply(&it["request_id"], decides(yes, "The person said no.")));
             }
             return;
+        }
+        if request["request"]["callback_id"] == COMMAND {
+            // A yes to the page is none to what else stands in the command.
+            let yes = answer != Answer::Deny;
+            let says = if yes { json!({}) } else { decides(false, "The person said no.") };
+            return desk.send(reply(&request["request_id"], says));
         }
         let input = &request["request"]["input"];
         let answer = match answer {
@@ -646,6 +654,23 @@ impl Speak for Speaks {
             _ => json!({"behavior": "deny", "message": "The person said no."}),
         };
         desk.send(reply(&request["request_id"], answer));
+    }
+
+    /// Its hooks take a reason with a no.
+    fn instead(&mut self, request: Value, words: String, desk: &mut Desk) {
+        if request["request"]["subtype"] != "hook_callback" {
+            self.answer(request, Answer::Deny, desk);
+            return desk.adds_news(words);
+        }
+        let of_tool = request["request"]["callback_id"] == OUTSIDE;
+        let others = of_tool.then(|| self.wants.remove(&where_to(&request["request"]).0)).flatten().unwrap_or_default();
+        let to = |it: &Value| it["request"]["input"]["tool_input"]["url"].clone();
+        let (same, rest): (Vec<_>, Vec<_>) = others.into_iter().partition(|it| to(it) == to(&request));
+        for it in same.iter().chain([&request]) {
+            desk.send(reply(&it["request_id"], decides(false, &words)));
+        }
+        // Another page has an answer of its own.
+        rest.into_iter().for_each(|it| self.asked(it, desk));
     }
 
     fn filled(&mut self, mut form: Form, desk: &mut Desk) {
@@ -927,11 +952,13 @@ impl Speaks {
                 return desk.send(reply(&id, decides(yes, "The person lets agents only read.")));
             }
             if let Some(others) = self.wants.get_mut(&who) {
-                return others.push(id);
+                return others.push(line);
             }
             self.wants.insert(who.clone(), vec![]);
             // Many tools for one thing: a yes is for all of them in this turn, or in this session.
-            let kind = AskKind::Permission { tool: Tool::Other(who), target: String::new(), always: true };
+            let tool = Tool::Other(who);
+            desk.site = words::site(&tool, &request["input"]["tool_input"]).map(|it| it.of(&request["tool_use_id"]));
+            let kind = AskKind::Permission { tool, target: String::new(), always: true };
             return desk.ask(
                 key(&id),
                 kind,
@@ -942,10 +969,17 @@ impl Speaks {
             );
         }
         if request["subtype"] == "hook_callback" {
-            let outside = words::opens_outside(text(&request["input"]["tool_input"]["command"])).is_some();
-            let no =
-                json!({"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": HERE});
-            return desk.send(reply(&id, if outside { json!({"hookSpecificOutput": no}) } else { json!({}) }));
+            let command = text(&request["input"]["tool_input"]["command"]);
+            let Some(at) = words::opens_outside(command) else { return desk.send(reply(&id, json!({}))) };
+            if self.rights == Rights::Reads {
+                return desk.send(reply(&id, decides(false, HERE)));
+            }
+            desk.site = Some(at.of(&request["tool_use_id"]));
+            let (tool, why) = (Tool::Other(words::THEIRS.into()), command.to_owned());
+            let title = words::may(&tool);
+            // For this command. A yes for always would be one for each command and each browser.
+            let kind = AskKind::Permission { tool, target: String::new(), always: false };
+            return desk.ask(key(&id), kind, title, &why, Wants::Outside, line);
         }
         if request["subtype"] != "can_use_tool" {
             let error = "Nova does not know this request.";

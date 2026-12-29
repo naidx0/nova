@@ -93,6 +93,11 @@ pub(crate) trait Speak: Send + 'static {
     }
     /// Only for an open question, once, and with an answer that fits it. `request` is what the program sent.
     fn answer(&mut self, request: Value, answer: Answer, desk: &mut Desk);
+    /// No, and what to do in its place. Few programs take words with a no, so they come right behind it.
+    fn instead(&mut self, request: Value, words: String, desk: &mut Desk) {
+        self.answer(request, Answer::Deny, desk);
+        desk.adds_news(words);
+    }
     /// Every question that came at once has its answer. Only of one that asks so (`Desk::form`).
     fn filled(&mut self, _form: Form, _desk: &mut Desk) {}
 }
@@ -142,6 +147,8 @@ pub(crate) struct Desk {
     told_to: bool,
     /// The call that started the helper whose request is read now.
     pub asker: Option<String>,
+    /// The next question is about another browser, and this is the address there. Empty: it does not say one.
+    pub site: Option<crate::Away>,
     /// The open questions, each with what the program sent. One of a form has nothing of its own.
     asks: HashMap<String, (AskKind, Value)>,
     forms: Vec<Form>,
@@ -544,7 +551,8 @@ impl Desk {
     pub fn ask(&mut self, key: String, kind: AskKind, text: String, why: &str, wants: Wants, request: Value) {
         self.runs();
         self.asks.insert(key.clone(), (kind.clone(), request));
-        self.events.push(Event::Ask { key, kind, text, why: plain(why), wants, helper: self.asker.clone() });
+        let (helper, site) = (self.asker.clone(), self.site.take());
+        self.events.push(Event::Ask { key, kind, text, why: plain(why), wants, helper, site });
     }
 
     /// Several questions at once. The host sees one after the other; the program gets all answers together. All agents
@@ -586,6 +594,17 @@ impl Desk {
             let form = self.forms.remove(at);
             speak.filled(form, self);
         }
+    }
+
+    fn instead(&mut self, name: &str, words: String, speak: &mut impl Speak) {
+        if let Some((_, request)) = self.asks.remove(name) {
+            speak.instead(request, words, self);
+        }
+    }
+
+    /// Nova's own words, for the turn that runs.
+    pub fn adds_news(&mut self, words: String) {
+        self.news.push(words);
     }
 
     /// The program does not want to know any more.
@@ -931,6 +950,7 @@ async fn speak_with(
                     why: "End the agent program and everything it started.".into(),
                     wants: Wants::Leave,
                     helper: None,
+                    site: None,
                 });
             }
         }
@@ -1089,6 +1109,12 @@ async fn speak_with(
                         desk.hands_over(&mut speak);
                     }
                     desk.answered(&key, answer, &mut speak);
+                }
+                Some(Tell::Instead { key, words }) => {
+                    desk.instead(&key, words, &mut speak);
+                    if !desk.is_asking() {
+                        desk.hands_over(&mut speak);
+                    }
                 }
             },
             () = async move { sleep_until(deadline.unwrap_or_else(Instant::now)).await }, if deadline.is_some() => {

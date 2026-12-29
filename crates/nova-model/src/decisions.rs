@@ -18,6 +18,17 @@ pub fn folder_gone(words: &str) -> Option<&str> {
     words.strip_prefix(FOLDER.0)?.strip_suffix(FOLDER.1)
 }
 
+/// The account that is signed in pays for nothing that this program goes with, as the programs say it. "Does not have access"
+/// is said of a model as well, which is another thing.
+pub fn no_plan(words: &str) -> bool {
+    let low = words.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|it| low.contains(it));
+    has(&["has no plan", "no active subscription", "no subscription", "with your chatgpt plan, upgrade to"])
+        || low.contains("does not have access to")
+            && has(&["account", "organization", "subscription"])
+            && !low.contains("model")
+}
+
 /// Something to decide, with the reason and what would happen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Decision {

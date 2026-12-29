@@ -37,6 +37,11 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_list_that_loads_while_scrolling_is_read_to_its_end", a_list_that_loads_while_scrolling_is_read_to_its_end),
     ("a_card_is_dragged_to_another_column", a_card_is_dragged_to_another_column),
     ("a_press_never_meets_the_wrong_thing", a_press_never_meets_the_wrong_thing),
+    ("a_press_waits_for_the_page_that_is_on_its_way", a_press_waits_for_the_page_that_is_on_its_way),
+    (
+        "a_press_finds_the_same_thing_on_the_page_that_came_meanwhile_and_presses_nothing_else",
+        a_press_finds_the_same_thing_on_the_page_that_came_meanwhile_and_presses_nothing_else,
+    ),
     ("a_press_on_what_lies_below_something_else_says_what", a_press_on_what_lies_below_something_else_says_what),
     (
         "a_press_leaves_the_words_to_be_read_where_there_is_room",
@@ -410,6 +415,46 @@ fn a_press_never_meets_the_wrong_thing() {
     w.does(page, r#"press("Safe")"#);
     let look = w.look(page, false);
     assert!(look.contains("pressed safe, aimed 2"), "{look}");
+}
+
+/// The page goes elsewhere after the hand found the thing and before it stands still.
+#[cfg_attr(windows, test)]
+fn a_press_finds_the_same_thing_on_the_page_that_came_meanwhile_and_presses_nothing_else() {
+    let (_data, w) = world();
+    let page = w.open("/leaves?same");
+    assert_eq!(w.does(page, r#"press("Start"); press("Pay"); return read("css=#out")"#), "pressed 1");
+    for (how, by) in [("other", "a name"), ("other", "a path"), ("same", "a path"), ("same", "a number")] {
+        let page = w.open(&format!("/leaves?{how}"));
+        let what = match by {
+            "a name" => r#""Pay""#.into(),
+            "a path" => r#""css=#run""#.into(),
+            _ => number(&w.look(page, false), "Pay").to_string(),
+        };
+        let why = w.fails(page, &format!(r#"press("Start"); press({what})"#));
+        assert!(
+            why.contains("The page changed before the press on") && why.contains("Look again"),
+            "{how} {by}: {why}"
+        );
+        assert_eq!(w.does(page, r#"return read("css=#out")"#), "-", "{how} {by}");
+    }
+}
+
+/// The next page is asked for and not there yet, and a press would come to it as it stands there.
+#[cfg_attr(windows, test)]
+fn a_press_waits_for_the_page_that_is_on_its_way() {
+    let (_data, w) = world();
+    let page = w.open("/leaves-late?other");
+    let why = w.fails(page, r#"press("Pay")"#);
+    assert!(why.contains("The page changed before the press on"), "{why}");
+    assert_eq!(w.does(page, r#"return read("css=#out")"#), "-");
+    let page = w.open("/leaves-late?same");
+    assert_eq!(w.does(page, r#"press("Pay"); return read("css=#out")"#), "pressed 1");
+    // The end of a long name is a part of it.
+    let page = w.open("/leaves-long");
+    let long = "A".repeat(100);
+    let why = w.fails(page, &format!(r#"press("Start"); press("{long}")"#));
+    assert!(why.contains("The page changed before the press on"), "{why}");
+    assert_eq!(w.does(page, r#"return read("css=#out")"#), "-");
 }
 
 #[cfg_attr(windows, test)]

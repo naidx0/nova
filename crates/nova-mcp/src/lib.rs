@@ -350,6 +350,9 @@ mod tests {
         match (about["enum"].as_array(), about["type"].as_str().unwrap()) {
             (Some(one), _) => one[0].clone(),
             (_, "string") => json!("x"),
+            (_, "array") if about["items"]["properties"].is_null() && about["items"]["type"] == "object" => {
+                json!([{"x": 1}])
+            }
             (_, "integer" | "number") => json!(3),
             (_, "boolean") => json!(true),
             (_, "array") if about["items"].is_null() => json!(["x"]),
@@ -441,10 +444,12 @@ mod tests {
             names,
             [
                 "find",
+                "inbox",
                 "find_tool",
                 "use_tool",
                 "read",
                 "run",
+                "draw",
                 "say",
                 "start",
                 "plan",

@@ -6,7 +6,7 @@ use crate::{
     Host,
     decisions::{SERVICES, calls::Calls, sender_of},
     foreign, loops, no,
-    tools::{data, did, put_did, refuse, step},
+    tools::{ago, data, did, put_did, refuse, step},
     words,
 };
 use nova_brain::{Brain, Came, ask, page, read};
@@ -96,6 +96,8 @@ pub struct Inbox {
     /// The cards that went with their talks when these were done, by the number with which it is taken back.
     closed: Mutex<HashMap<i64, Vec<DecisionId>>>,
     gone: Mutex<Went>,
+    /// What agents may read there, in words. Beside the file, so that a start never waits for a look.
+    open: Mutex<Vec<String>>,
     /// When what lies on this computer itself was looked at last.
     near: AtomicI64,
     /// One look at a time.
@@ -165,6 +167,7 @@ impl Inbox {
     pub fn open(folder: &Path) -> Self {
         let brain = Brain::open(&folder.join("brain.db")).map_err(|e| format!("Nova could not open its inbox: {e}"));
         Self {
+            open: Mutex::new(brain.as_ref().ok().and_then(|it| it.open_to_agents().ok()).unwrap_or_default()),
             brain: Mutex::new(brain),
             calls: Calls::default(),
             asked: Notify::new(),
@@ -249,6 +252,10 @@ impl Inbox {
         Ok(all)
     }
 
+    pub fn open_to_agents(&self) -> Vec<String> {
+        crate::lock(&self.open).clone()
+    }
+
     fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
         match &mut *crate::lock(&self.brain) {
             Ok(brain) => {
@@ -259,7 +266,11 @@ impl Inbox {
                     gone.entries.clear();
                 }
                 drop(gone);
-                does(brain).map_err(|e| failed(&e))
+                let came = does(brain).map_err(|e| failed(&e));
+                if let Ok(open) = brain.open_to_agents() {
+                    *crate::lock(&self.open) = open;
+                }
+                came
             }
             Err(why) => Err(no(NoCode::Failed, why.clone())),
         }
@@ -1026,26 +1037,98 @@ impl Host {
         Ok(GotBrain::Well)
     }
 
-    /// A question of an agent in SQL, or in words, or in neither: what there is to ask.
-    pub fn query(self: &Arc<Self>, thing: ThingId, sql: &str, words: &str) -> nova_store::Result<String> {
+    /// Where agents may not look, in words for one that found nothing.
+    fn not_open(&self) -> nova_store::Result<String> {
+        let there = self.inbox.with(|b| b.feeds(now())).map_err(nova_store::Error::No)?;
+        let not: Vec<_> = there.iter().filter(|it| !it.agents).map(|it| words::line(&it.name)).collect();
+        if not.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(format!("\nNot open to agents, the person has a switch for each in the Inbox: {}", not.join(", ")))
+    }
+
+    /// The project of who asks. Others in a room see nothing of what the person got.
+    fn asks_inbox(self: &Arc<Self>, thing: ThingId) -> nova_store::Result<(crate::tools::Me, Option<String>)> {
         let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
         if me.room {
             return refuse(NoCode::Forbidden, "Others are in this room, so its agent does not see the person's inbox.");
         }
         self.mailboxes();
         let space = self.space_of(&me);
+        Ok((me, space))
+    }
+
+    /// What came in, a line for each.
+    pub fn came_in(
+        self: &Arc<Self>,
+        thing: ThingId,
+        words: &str,
+        by: [&str; 2],
+        days: Option<u32>,
+    ) -> nova_store::Result<String> {
+        let (me, space) = self.asks_inbox(thing)?;
+        let since = days.map_or(0, |days| now() - Ms::from(days) * 24 * HOUR);
+        // Others go on meanwhile: it has a connection of its own.
+        let brain = self.inbox.with(|b| b.beside()).map_err(nova_store::Error::No)?;
+        let table = match brain.came(words, by, since, space.as_deref()) {
+            Ok(table) => table,
+            Err(e) => return refuse(NoCode::Invalid, ask::words(&e)),
+        };
+        let name = [words, by[0], by[1]].into_iter().find(|it| !it.trim().is_empty()).unwrap_or("your inbox");
+        self.write(Keep::Soon, |w| {
+            if table.rows > 0 {
+                // Anybody can have written what is in there.
+                foreign::comes(w, thing, "your inbox")?;
+            }
+            did(w, &me, What::Found, None, name)
+        })?;
+        let not = self.not_open()?;
+        if table.rows == 0 {
+            return Ok(format!("Nothing came in that fits. Fewer words, or none, find more.{not}"));
+        }
+        Ok(format!("{}\n`inbox` with an id gives all of it.{not}", data("the person's inbox", &table.text)))
+    }
+
+    /// All that was said in one of them, the last of it when that is too long.
+    pub fn came_whole(self: &Arc<Self>, thing: ThingId, id: i64) -> nova_store::Result<String> {
+        const MOST: usize = 16 << 10;
+        let (me, space) = self.asks_inbox(thing)?;
+        let said = self.inbox.with(|b| {
+            if b.may(&[id], space.as_deref())?.is_empty() { Ok(None) } else { b.talk(id).map(|it| Some(it.0)) }
+        });
+        let Some(said) = said.map_err(nova_store::Error::No)? else {
+            return refuse(
+                NoCode::Missing,
+                format!("There is no {id} in the inbox that you may read.{}", self.not_open()?),
+            );
+        };
+        let mut all = vec![];
+        let mut left = MOST;
+        for it in said.iter().rev() {
+            let text = nova_brain::cut(&it.text, left);
+            let who = if it.mine { "the person" } else { &it.who };
+            all.push(format!("{}, {}:\n{text}", words::line(who), ago(it.at)));
+            left -= text.len();
+            if left == 0 || text.len() < it.text.len() {
+                all.push("What was before is too long to stand here.".into());
+                break;
+            }
+        }
+        all.reverse();
+        self.write(Keep::Soon, |w| {
+            foreign::comes(w, thing, "your inbox")?;
+            did(w, &me, What::Read, None, "your inbox")
+        })?;
+        Ok(data("the person's inbox", &all.join("\n\n")))
+    }
+
+    /// A question of an agent in SQL, or in words, or in neither: what there is to ask.
+    pub fn query(self: &Arc<Self>, thing: ThingId, sql: &str, words: &str) -> nova_store::Result<String> {
+        let (me, space) = self.asks_inbox(thing)?;
         if sql.trim().eq_ignore_ascii_case("help") || sql.trim().is_empty() && words.trim().is_empty() {
             let there = self.inbox.with(|b| b.feeds(now())).map_err(nova_store::Error::No)?;
-            let (may, not): (Vec<_>, Vec<_>) = there.iter().partition(|it| it.agents);
-            let names = |all: Vec<&nova_model::brain::Feed>| {
-                all.iter().map(|it| words::line(&it.name)).collect::<Vec<_>>().join(", ")
-            };
-            let not = if not.is_empty() {
-                String::new()
-            } else {
-                format!("\nNot open to agents, the person has a switch for each in the Inbox: {}", names(not))
-            };
-            return Ok(format!("{}\nThere now: {}{not}", ask::GUIDE, names(may)));
+            let may: Vec<_> = there.iter().filter(|it| it.agents).map(|it| words::line(&it.name)).collect();
+            return Ok(format!("{}\nThere now: {}{}", ask::GUIDE, may.join(", "), self.not_open()?));
         }
         // Others go on meanwhile: it has a connection of its own.
         let brain = self.inbox.with(|b| b.beside()).map_err(nova_store::Error::No)?;

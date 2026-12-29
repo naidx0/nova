@@ -1,8 +1,23 @@
 [
   {
     "name": "find",
-    "description": "Who does what, pages, terminals. words: also files, memory, visits, inbox (sql help)",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits",
     "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "inbox",
+    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in for the person.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "words": { "type": "string" },
+        "from": { "type": "string" },
+        "source": { "type": "string" },
+        "days": { "type": "integer" },
+        "id": { "type": "integer" }
+      }
+    },
     "annotations": { "readOnlyHint": true }
   },
   {
@@ -42,7 +57,7 @@
   },
   {
     "name": "run",
-    "description": "Work on a page, lent window or canvas (x.canvas.stx) with a JavaScript program of many steps. Read it first.",
+    "description": "Work on a page or lent window with a JavaScript program of many steps. Read it first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -51,6 +66,18 @@
         "ask": { "type": "string", "description": "Runs only after their yes" }
       },
       "required": ["page", "program"]
+    }
+  },
+  {
+    "name": "draw",
+    "description": "Draw for the person on a canvas that they can change: how parts hang together, a flow, a layout, what you found.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": { "type": "string" },
+        "steps": { "type": "array", "items": { "type": "object" }, "description": "{add: 'box', id: 'a', at: [280, 0], words: 'Pay'}, {add: 'arrow', from: 'a', to: 'b'}" }
+      },
+      "required": ["steps"]
     }
   },
   {
@@ -129,16 +156,15 @@
   },
   {
     "name": "show",
-    "description": "Bar for amounts, line for trends, pie for shares, cards for choices, table to compare. Given numbers only, estimates in prose. If words won't do, fence mermaid, or excalidraw JSON with elements. Fences in your answer, one thing a line, first `title X`: numbers `Orders | 1,240 | +12% | 31, 35, 48`, steps `done Export`, `now Check | 2 left`, `next Move`, colors `Ink #1b2a41 | text`. To let the person choose: choice (or choices, for several) `Loft | 40 seats | €320`, slider `guests | 10 to 60 by 2 | 24` with sums below `Dinner | 45 * x | €`, day `2027-01-05 | 9:00, 10:30`. You hear what they pressed. To show your work: compare `old.png | Before`, `new.png | After`; pictures for several. For what else needs hands, page: small HTML, inline script and style, colors var(--words) --quiet --tile --blue; nova.say(text) writes into their box.",
+    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a small flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats | €320` to press. Without anything: steps, colors, sliders, days, pictures, page.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "as": { "type": "string", "enum": ["table", "bar", "line", "pie", "cards"] },
         "title": { "type": "string" },
         "columns": { "type": "array", "items": { "type": "string" }, "description": "Names first, with units" },
-        "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "Charts: bare numbers" }
-      },
-      "required": ["as", "title", "columns", "rows"]
+        "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } }
+      }
     }
   },
   {

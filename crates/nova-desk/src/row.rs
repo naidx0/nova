@@ -196,6 +196,8 @@ pub struct Line<'a> {
 /// A picture that an agent saw, as it was then.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot<'a> {
+    /// The step in which it did.
+    pub item: nova_model::ItemId,
     /// The copy that was kept, on the computer of its agent.
     pub kept: &'a str,
     /// The file that it read. Empty: a tool gave the picture, or it is of a page.
@@ -214,11 +216,11 @@ pub(crate) fn seen(item: &Item) -> Option<Shot<'_>> {
         Body::Call(call) => {
             let (kept, reads) = (call.picture.as_deref()?, call.tool == Tool::Read);
             let name = if reads { String::new() } else { words::short(&call.tool, &call.target) };
-            Some(Shot { kept, path: if reads { &call.target } else { "" }, name })
+            Some(Shot { item: item.id, kept, path: if reads { &call.target } else { "" }, name })
         }
         Body::Did(did) => {
             let kept = did.picture.as_deref().filter(|it| did.no.is_none() && !it.is_empty())?;
-            Some(Shot { kept, path: "", name: words::named(did) })
+            Some(Shot { item: item.id, kept, path: "", name: words::named(did) })
         }
         _ => None,
     }
@@ -369,7 +371,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
         Body::Call(call) => Is::Work(Line {
             result: if call.state == CallState::CutOff && !was_stopped(call) {
                 words::CUT_OFF
-            } else if call.changes.is_some() && words::lines_of(call).is_none() {
+            } else if call.is_in_nova() || call.changes.is_some() && words::lines_of(call).is_none() {
                 ""
             } else {
                 &call.result
@@ -380,6 +382,8 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
                 ""
             } else if call.result == nova_model::NEW_FILE {
                 "Made"
+            } else if call.is_in_nova() {
+                words::KEPT
             } else {
                 words::verb(&call.tool, call.state)
             },

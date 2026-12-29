@@ -132,11 +132,10 @@ pub fn plain(pick: &Pick) -> Pick {
 }
 
 /// A turn begins with this one. The row says which, as soon as there are two.
-pub fn begins(w: &mut Write, thing: ThingId, key: &str) -> Result<()> {
-    let Some(it) = w.thing(thing)? else { return Ok(()) };
+pub fn begins(w: &Write, it: &mut nova_model::Thing, key: &str) -> Result<()> {
     let one = it.account.is_none() && kept(w, of_account(key).0)?.more.is_empty();
     if !one && it.account.as_deref() != Some(key) {
-        w.change_thing(thing, |it| it.account = Some(key.into()))?;
+        it.account = Some(key.into());
     }
     Ok(())
 }

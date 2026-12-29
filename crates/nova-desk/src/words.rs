@@ -459,6 +459,8 @@ pub const CUT_OFF: &str = "cut off";
 /// In the place of a thing that an agent only had by its number.
 pub const GONE: &str = "something that is not there";
 pub const NOT_ALLOWED: &str = "Not allowed";
+/// It wanted another browser, and got the page in Nova.
+pub const KEPT: &str = "Kept in Nova";
 
 pub fn many(n: usize, one: &str, more: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {more}") }
@@ -493,7 +495,7 @@ pub fn line(call: &Call) -> String {
         return why.into();
     }
     let thing = short(&call.tool, &call.target);
-    let verb = verb(&call.tool, call.state);
+    let verb = if call.is_in_nova() { KEPT } else { verb(&call.tool, call.state) };
     let some = match call.tool {
         Tool::Read | Tool::Write => " a file",
         Tool::Run => " a command",
@@ -710,10 +712,12 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
     let mut deeds: Vec<(What, Vec<&Did>)> = vec![];
     // Whether it is a call, and which of them.
     let mut order: Vec<(bool, usize)> = vec![];
-    let mut refused: Vec<&Call> = vec![];
+    let (mut refused, mut kept): (Vec<&Call>, Vec<&Call>) = (vec![], vec![]);
     for item in items {
         match &item.body {
-            Body::Call(it) if it.state == CallState::Refused => refused.push(it),
+            // What it did in its place says the rest.
+            Body::Call(it) if it.is_in_nova() => kept.push(it),
+            Body::Call(it) if it.is_refused() => refused.push(it),
             Body::Call(it) => match calls.iter_mut().find(|had| is_same(had.0, &it.tool)) {
                 Some(had) => had.1.push(it),
                 None => {
@@ -730,6 +734,10 @@ pub fn activity<'a>(items: impl Iterator<Item = &'a Item>, counts: bool) -> Stri
             },
             _ => {}
         }
+    }
+    let kept = kept.first().filter(|_| calls.is_empty() && deeds.is_empty() && refused.is_empty());
+    if let Some(call) = kept {
+        return line(call);
     }
     let mut each = calls.iter().flat_map(|it| &it.1).copied().chain(refused.iter().copied());
     if let (Some(call), None, true) = (each.next(), each.next(), deeds.is_empty()) {

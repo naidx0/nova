@@ -459,6 +459,17 @@ impl Brain {
         self.db.execute("UPDATE feeds SET agents = ?2, asks = asks AND ?2 WHERE key = ?1", params![key, may]).map(drop)
     }
 
+    /// What a person calls the kinds of what agents may read there, but for their own talks. A service has a name.
+    pub fn open_to_agents(&self) -> Result<Vec<String>> {
+        self.db
+            .prepare_cached(
+                "SELECT DISTINCT CASE kind WHEN 'mail' THEN 'mail' WHEN 'message' THEN 'messages' WHEN 'meeting' THEN 'meetings'
+                 ELSE name END AS says FROM feeds WHERE agents = 1 AND away = 0 AND kind <> 'agent' ORDER BY kind = 'service', says",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect()
+    }
+
     /// What is new there goes to a model once a day. Only where agents may read.
     pub fn lets_ask(&mut self, key: &str, may: bool) -> Result<()> {
         self.db.execute("UPDATE feeds SET asks = agents AND ?2 WHERE key = ?1", params![key, may]).map(drop)

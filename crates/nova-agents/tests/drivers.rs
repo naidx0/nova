@@ -848,10 +848,10 @@ async fn wants(talk: &mut Talk, what: &str, answer: Answer) -> (Option<Event>, S
     let mut asked = None;
     loop {
         match talk.next().await.unwrap() {
-            Event::Ask { key, kind, text, why, wants, helper } => {
+            Event::Ask { key, kind, text, why, wants, helper, site } => {
                 assert!(asked.is_none(), "{what}: one question is enough");
                 talk.tell(Tell::Answer { key: key.clone(), answer: answer.clone() }).await;
-                asked = Some(Event::Ask { key, kind, text, why, wants, helper });
+                asked = Some(Event::Ask { key, kind, text, why, wants, helper, site });
             }
             Event::Words { more, .. } => {
                 talk.turn().await;
@@ -2330,11 +2330,8 @@ async fn what_it_is_started_with_reaches_the_program() {
         let mut talk = Talk::with(name, session, folder);
         talk.say_to("about", own("big", "high")).await;
         let lines = told(talk.turn().await);
-        // Codex brings browsers of its own, so it hears which one comes first.
-        let first = "\nFor the web use Nova's pages: the person sees them and is signed in there. Another browser only when they ask for it or a page cannot do it.";
-        let more = if name == "codex" { first } else { "" };
         let expect = format!(
-            "words about=You are in Nova.\nBe \"kind\".{more} tools=nova.exe mcp s3cret model=big effort=high resume="
+            "words about=You are in Nova.\nBe \"kind\". tools=nova.exe mcp s3cret model=big effort=high resume="
         );
         assert_eq!(lines, ["began", &*expect, "ended Done"], "{name}");
         // Else a server that it leaves behind is nobody's, and nobody can stop it.
@@ -2342,6 +2339,84 @@ async fn what_it_is_started_with_reaches_the_program() {
         talk.say_to("about", own("small", "low")).await;
         let lines = told(talk.turn().await);
         assert!(lines[1].contains("model=small effort=low"), "{name}: {lines:?}");
+    }
+}
+
+/// A whole start, as the engine puts it together (a test there holds it to this file), and what a person says without a word
+/// about how. What each program gets with it holds what it needs to go the right way at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
+    const START: &str = include_str!("../../nova-host/tests/start.md");
+    let web = "For the web use Nova's browser: `open` an address, then `read` and `run`";
+    let signed_in = "It has their sign-ins";
+    let done = "What they said to do is done, without a question";
+    let sentences: [(&str, &[&str]); 20] = [
+        ("Open the browser and look at my orders", &[web, signed_in]),
+        ("Look this up on the web", &[web]),
+        ("Log in to my bank and tell me the balance", &[web, signed_in]),
+        ("Check this site in a real browser", &[web, "No other one"]),
+        ("Fetch my invoice from the portal", &[web, "no curl where a sign-in is needed"]),
+        ("Order the same beans again", &[web, done, "a price they did not name"]),
+        ("Cancel my newsletter", &[web, done]),
+        ("Use my computer", &["other programs", "`borrow`"]),
+        ("Click through that program for me", &["other programs", "`borrow`"]),
+        ("Which computer are you on?", &["in Nova on MacBook (macOS)"]),
+        ("Do this on my PC", &["Desktop (connected)", "on another they start a session"]),
+        ("Send it to my phone", &["iPhone (away)"]),
+        ("What plan am I on?", &["on their plan Max"]),
+        ("Which model are you?", &["as Opus 5.6 of Claude Code"]),
+        ("May you just do it?", &["They let you work without asking"]),
+        ("Answer that mail", &["Inbox with mail", "`inbox`", "words in their name"]),
+        ("When is my next meeting?", &["Inbox with mail and meetings", "`inbox`"]),
+        ("Which tickets are open?", &["connected: linear and stripe", "`find_tool`"]),
+        ("Draw me how that hangs together", &["a canvas (`draw`)"]),
+        ("Let somebody else look at it too", &["helpers (`start`)"]),
+    ];
+    for (name, program) in FAKES {
+        let folder = Folder::new();
+        let start = Start { about: START.trim_end().into(), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say("about").await;
+        let heard = told(talk.turn().await).join("\n");
+        assert!(heard.contains(START.trim_end()), "{name}: not letter for letter: {heard}");
+        for (says, needs) in &sentences {
+            for need in *needs {
+                assert!(heard.contains(need), "{name}: \"{says}\" needs {need:?}: {heard}");
+            }
+        }
+    }
+}
+
+/// Two leave out what a server can until their model searches. An older one of them does not know the word and starts as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tools_of_nova_are_at_hand_from_the_start() {
+    for (name, start, at_hand) in [
+        ("codex", "", "nova"),
+        ("codex", "knows no later", ""),
+        ("antigravity", "", "nova"),
+        ("antigravity", "older", ""),
+        ("devin", "", ""),
+        ("grok", "", ""),
+    ] {
+        for rights in [Rights::All, Rights::Asks] {
+            let (_, program) = FAKES.into_iter().find(|it| it.0 == name).unwrap();
+            let folder = Folder::new();
+            fs::write(folder.0.join("start"), start).unwrap();
+            let env = vec![("NOVA_PROOF".to_owned(), "s3cret".to_owned())];
+            let tools = Some(Tools { program: "nova.exe".into(), args: vec!["mcp".into()], env });
+            let session = agent(name, program).start(Start { tools, rights, ..plain(name, &folder.0) }).await;
+            let mut talk = Talk::with(name, session, folder);
+            talk.say("at hand").await;
+            let lines = told(talk.turn().await);
+            assert!(lines.contains(&format!("words at hand: {at_hand}")), "{name} {start}: {lines:?}");
+            talk.say("rights").await;
+            let said = told(talk.turn().await);
+            // What it is told anew has all that the first try had.
+            let known = !(name == "codex" && rights == Rights::All);
+            assert!(known || said.contains(&format!("words {ITSELF}")), "{name} {start}: {said:?}");
+            talk.say("about").await;
+            assert!(told(talk.turn().await)[1].contains("tools=nova.exe mcp s3cret"), "{name} {start}");
+        }
     }
 }
 
@@ -2933,14 +3008,144 @@ async fn an_older_claude_says_only_how_full_it_is() {
     assert_eq!(talk.holds(105).await, Fill { used: 105, all: 1000, ..Fill::default() });
 }
 
-/// A page belongs into Nova, and a command would show it in another program.
+/// A page belongs into Nova, and a command would show it in another program. It is not opened before the host has said so, and a
+/// yes to the page is none to the command.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_opens_no_page_with_a_command() {
-    let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+    let page = "http://localhost:3000/shop";
+    for (rights, yes) in [(Rights::All, false), (Rights::Asks, false), (Rights::All, true)] {
+        let mut talk = of(FAKES[0], rights, "").await;
+        talk.say("browse").await;
+        let (mut said, mut asked) = (String::new(), 0);
+        loop {
+            match talk.next().await.unwrap() {
+                Event::Ask { key, why, site, wants, .. } => {
+                    assert_eq!((site.map(|it| it.at).as_deref(), wants), (Some(page), Wants::Outside));
+                    assert_eq!(why, format!("open {page}"), "whoever is asked sees the whole command");
+                    asked += 1;
+                    let words = "Nova says this no, not the person: it is open here.".into();
+                    let no = Tell::Instead { key: key.clone(), words };
+                    talk.tell(if yes { Tell::Answer { key, answer: Answer::Allow } } else { no }).await;
+                }
+                Event::Words { more, .. } => said += &more,
+                Event::Ended(..) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(asked, 1, "the other command shows no page");
+        assert_eq!(said.matches("It runs.").count(), if yes { 2 } else { 1 }, "{said}");
+        assert_eq!(said.contains("No: Nova says this no, not the person: it is open here."), !yes, "{said}");
+    }
+    let mut talk = of(FAKES[0], Rights::Reads, "").await;
     talk.say("browse").await;
     let all = told(talk.turn().await);
-    assert!(all[1].starts_with("words No: ") && all[1].contains("the tool open"), "{all:?}");
-    assert!(all[1].ends_with("It runs."), "{all:?}");
+    assert!(all.iter().any(|it| it.contains("the tool open")), "{all:?}");
+}
+
+/// Each of the six reaches for another browser. The host hears where it wants to go, and the agent hears the host's no with
+/// what to do in its place: Claude Code with the no itself, the others right behind it, in the same turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_agent_that_reaches_for_another_browser_hears_what_to_do_in_its_place() {
+    let whole = "https://example.com/a";
+    let all = [
+        (0, "chrome", "https://example.com"),
+        (0, "playwright", "https://example.com"),
+        // Codex says only the site.
+        (1, "site", "https://example.com"),
+        (1, "playwright", whole),
+        (3, "browser", "https://example.com"),
+        (4, "server devin playwright browser_navigate", whole),
+        (5, "server wrapped chrome-devtools navigate_page", whole),
+        (6, "server grok playwright browser_navigate", whole),
+        // A command, where its program asks before it.
+        (0, "command open https://example.com/a", whole),
+        (4, "command open https://example.com/a", whole),
+        (5, "command open https://example.com/a", whole),
+        (6, "command open https://example.com/a", whole),
+    ];
+    for (who, what, at) in all {
+        let name = FAKES[who].0;
+        // Grok asks nothing when it may do all. Else it asks before everything, and this is one of its questions.
+        let (rights, is) = if who == 6 { (Rights::Asks, Wants::Leave) } else { (Rights::All, Wants::Outside) };
+        let mut talk = of(FAKES[who], rights, "").await;
+        talk.say(&format!("reach {what}")).await;
+        let (mut said, mut asked) = (String::new(), 0);
+        loop {
+            match talk.next().await.unwrap() {
+                Event::Ask { key, kind, site, wants, .. } => {
+                    // What Nova itself asks about a command is for that one, and never for each other one.
+                    let AskKind::Permission { always, target, .. } = kind else { panic!("{name}: {what}") };
+                    let all = always && target.is_empty();
+                    assert!(!(all && what.starts_with("command")), "{name}: {what}");
+                    let away = site.expect(what);
+                    assert_eq!((&*away.at, wants), (at, is), "{name}: {what}");
+                    // Codex does not say which step of its own browser it is about, nor of a server.
+                    assert!(who == 1 || !away.call.is_empty(), "{name}: {what}: {away:?}");
+                    asked += 1;
+                    let words = "Nova says this no, not the person. Open already: a1.".into();
+                    talk.tell(Tell::Instead { key, words }).await;
+                }
+                Event::Words { more, .. } => said += &more,
+                Event::Ended(_, why) => break assert_eq!(why, Why::Done, "{name}: {what}"),
+                _ => {}
+            }
+        }
+        assert_eq!(asked, 1, "{name}: {what}");
+        assert!(said.contains("Open already: a1."), "{name}: {what}: {said}");
+        // The talk goes on as any other.
+        talk.say("hello").await;
+        assert!(talk.turn().await.iter().any(|it| it == "ended Done"), "{name}: {what}");
+    }
+}
+
+/// It can reach for two pages at once. Each gets the words about its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_hears_of_each_page_that_it_reached_for_at_once() {
+    let mut talk = of(FAKES[0], Rights::All, "").await;
+    talk.say("reach chrome three").await;
+    let (mut said, mut asked) = (String::new(), vec![]);
+    loop {
+        match talk.next().await.unwrap() {
+            Event::Ask { key, site, .. } => {
+                let at = site.unwrap().at;
+                talk.tell(Tell::Instead { key, words: format!("Open already: {at}.") }).await;
+                asked.push(at);
+            }
+            Event::Words { more, .. } => said += &more,
+            Event::Ended(..) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(asked, ["https://example.com", "https://example.com/other"]);
+    assert_eq!(said.matches("Open already: https://example.com. ").count(), 2, "{said}");
+    assert_eq!(said.matches("Open already: https://example.com/other. ").count(), 1, "{said}");
+}
+
+/// Also where the person is asked about everything: the host hears that it is a browser.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn who_asks_about_everything_says_too_that_it_is_a_browser() {
+    let all = [
+        (0, "chrome"),
+        (1, "playwright"),
+        (1, "command open https://example.com/a"),
+        (3, "browser"),
+        (3, "server playwright browser_navigate"),
+        (3, "command open https://example.com/a"),
+        (4, "server devin playwright browser_navigate"),
+        (5, "command open https://example.com/a"),
+    ];
+    for (who, what) in all {
+        let mut talk = of(FAKES[who], Rights::Asks, "").await;
+        let (asked, _) = wants(&mut talk, what, Answer::Deny).await;
+        let Some(Event::Ask { site: Some(site), .. }) = asked else { panic!("{} {what}: {asked:?}", FAKES[who].0) };
+        assert!(site.at.starts_with("https://example.com"), "{site:?}");
+    }
+    // The computer is no browser, nor is a command that opens no page: a project's own tests run as they did.
+    for (who, what) in [(0, "computer"), (1, "notes"), (4, "computer"), (5, "command npx playwright test")] {
+        let mut talk = of(FAKES[who], if who == 5 { Rights::Asks } else { Rights::All }, "").await;
+        let (asked, _) = wants(&mut talk, what, Answer::Deny).await;
+        assert!(matches!(asked, Some(Event::Ask { site: None, .. })), "{} {what}: {asked:?}", FAKES[who].0);
+    }
 }
 
 /// Whoever manages a computer can forbid it. The person hears that, and is not left to wonder why they are asked.
@@ -3011,9 +3216,24 @@ fn a_command_that_opens_a_page_is_known() {
         format!("explorer.exe {page}"),
     ];
     for command in &opens {
-        assert_eq!(nova_agents::opens_outside(command), Some(page), "{command}");
+        assert_eq!(nova_agents::opens_outside(command).map(|it| it.at).as_deref(), Some(page), "{command}");
     }
-    assert_eq!(nova_agents::opens_outside("open out/report.html"), Some("out/report.html"));
+    // The whole path, and the program that it names.
+    for (command, at, app) in [
+        ("open out/report.html", "out/report.html", ""),
+        (r#"open "/Users/a/July sales.html""#, "/Users/a/July sales.html", ""),
+        (r"open /Users/a/July\ sales.html", "/Users/a/July sales.html", ""),
+        (r#"Start-Process "C:\Reports\July sales.html""#, r"C:\Reports\July sales.html", ""),
+        (r#"powershell -Command "Start-Process 'C:\Reports\July sales.html'""#, r"C:\Reports\July sales.html", ""),
+        ("open -a 'Google Chrome' https://a.test", "https://a.test", "Google Chrome"),
+        ("open -a Safari https://a.test", "https://a.test", "Safari"),
+        ("cmd /c start chrome https://a.test", "https://a.test", "chrome"),
+        ("open -a Firefox --env TEST=1 https://a.test", "https://a.test", "Firefox"),
+        ("open -n --env TEST=1 https://a.test", "https://a.test", ""),
+    ] {
+        let is = nova_agents::opens_outside(command).expect(command);
+        assert_eq!((&*is.at, &*is.app), (at, app), "{command}");
+    }
     for command in [
         format!("curl {page}"),
         format!("npm start -- {page}"),
@@ -4121,8 +4341,8 @@ async fn omp_asks_in_several_ways() {
     ] {
         talk.say(prompt).await;
         let key = loop {
-            if let Some(Event::Ask { key, kind, text, why, wants, helper }) = talk.next().await {
-                assert_eq!(short(Event::Ask { key: key.clone(), kind, text, why, wants, helper }), question);
+            if let Some(Event::Ask { key, kind, text, why, wants, helper, site }) = talk.next().await {
+                assert_eq!(short(Event::Ask { key: key.clone(), kind, text, why, wants, helper, site }), question);
                 break key;
             }
         };

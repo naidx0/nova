@@ -253,7 +253,7 @@ impl Agent for Acp {
                 mode,
                 rights: start.rights,
                 nods: mode.is_some() && start.rights == Rights::All,
-                open: json!({"cwd": start.folder, "mcpServers": tools.collect::<Vec<_>>()}),
+                open: opens(&self.name, &start.folder, tools.collect()),
                 resume: start.resume.clone(),
                 // The protocol has no place for it, so it goes before the first words of a new talk.
                 about: Some(start.about.clone()).filter(|about| !about.is_empty() && start.resume.is_none()),
@@ -262,6 +262,16 @@ impl Agent for Acp {
             talk::start(speak, find(&self.program), args.clone(), start)
         })
     }
+}
+
+/// Antigravity gives its model only the names of what a server has, unless it is asked for more, since 1.5.26.
+/// https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md
+fn opens(name: &str, folder: &Path, servers: Vec<Value>) -> Value {
+    let mut open = json!({"cwd": folder, "mcpServers": servers});
+    if name == "antigravity" && open["mcpServers"][0].is_object() {
+        open["_meta"] = json!({"antigravity": {"eagerMcpServers": ["nova"]}});
+    }
+    open
 }
 
 /// Without files and terminals of ours: it uses its own.
@@ -830,6 +840,14 @@ fn away(call: &Value, desk: &Desk) -> Option<Call> {
     Some(describe(call, desk)).filter(|call| call.tool.is_outside())
 }
 
+/// The address, when it is about a browser that is not Nova's.
+fn site(call: &Value, told: &Call) -> Option<words::Away> {
+    let input = of_server(call).map_or(&call["rawInput"], |it| it.1);
+    let run = told.tool == Tool::Run;
+    let site = if run { words::opens_outside(&told.target) } else { words::site(&told.tool, input) };
+    site.map(|it| it.of(&call["toolCallId"]))
+}
+
 /// A call is told in pieces, each with only what is new.
 fn merge(calls: &mut HashMap<String, Value>, more: &Value) -> Value {
     let call = calls.entry(text(&more["toolCallId"]).into()).or_insert_with(|| json!({}));
@@ -1172,12 +1190,22 @@ impl Speaks {
                     let kind = AskKind::Choice { options, many: false, free: false };
                     let title = text(&params["toolCall"]["title"]).into();
                     desk.ask(key(&id), kind, title, &told.target, Wants::Leave, line);
+                } else if let Some(at) =
+                    words::opens_outside(&told.target).filter(|_| self.nods && told.tool == Tool::Run)
+                {
+                    // Who does everything without asking opens no other browser with a command either.
+                    desk.site = Some(at.of(&call["toolCallId"]));
+                    let tool = Tool::Other(words::THEIRS.into());
+                    let (title, why) = (words::may(&tool), told.target.clone());
+                    let kind = AskKind::Permission { tool, target: String::new(), always: false };
+                    desk.ask(key(&id), kind, title, &why, Wants::Outside, line);
                 } else if let Some(yes) = once().next().filter(|_| self.nods && self.may(&told)) {
                     desk.send(chosen(&id, Some(&yes["optionId"])));
                 } else if self.nods && told.tool.is_outside() {
                     // Many tools for one thing: a yes is for all of them in this turn, or in this session.
                     let kind = AskKind::Permission { tool: told.tool.clone(), target: String::new(), always: true };
                     let why = "It is outside of Nova, with your own sign-ins.";
+                    desk.site = site(&call, &told);
                     desk.ask(key(&id), kind, words::may(&told.tool), why, Wants::Outside, line);
                 } else {
                     let title = match of_server(&call) {
@@ -1195,6 +1223,7 @@ impl Speaks {
                     } else {
                         !is_unknown(&told.tool) && options.iter().any(|option| option["kind"] == "allow_always")
                     };
+                    desk.site = site(&call, &told);
                     desk.leave(key(&id), (told.tool, told.target), always, &title, wants, line);
                 }
             }

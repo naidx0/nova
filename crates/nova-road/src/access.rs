@@ -217,6 +217,15 @@ impl Access {
         all.filter(|line| !direct(line)).for_each(|line| line.close(0u32.into(), b""));
     }
 
+    pub fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
+        for live in locked(&self.book)?.good(id) {
+            if let Some(watch) = &live.watch {
+                watch.wake();
+            }
+        }
+        Ok(())
+    }
+
     pub fn last_read(&self, id: EndpointId) -> Option<Instant> {
         locked(&self.book).ok()?.good(id).filter_map(|live| live.watch.as_ref()?.last_read()).max()
     }

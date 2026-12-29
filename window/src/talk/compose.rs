@@ -262,6 +262,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             </div>}
         </div>
         if !new && nova.desk.nova() != Some(thing) { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
+        if new {
+            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, ready.is_some() && nova.desk.asks_may(thing), |doc, at| crate::control::may::once(doc, at, nova))}
+        }
         if new && !asked.open() && first.is_none() {
             if nova.desk.nobody(thing) && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>

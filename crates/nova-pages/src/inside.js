@@ -43,9 +43,12 @@
     stopped.clear();
   }, true);
   // A site renews its session with whatever it fetches by itself, and nobody else says so.
-  let fetched = 0;
+  // Nova looks at once and again when this may be said anew. A clock in here stands still where nobody sees the page.
+  let fetched = -Infinity;
   new PerformanceObserver(() => {
-    fetched ||= setTimeout(() => { fetched = 0; globalThis.novaSigns?.(JSON.stringify({ fetched: true })); }, 4000);
+    if (performance.now() - fetched < 4000) return;
+    fetched = performance.now();
+    globalThis.novaSigns?.(JSON.stringify({ fetched: true }));
   }).observe({ type: "resource" });
   // A page names its icons before all of it is there, and some change them for a count or a state.
   if (globalThis.novaIcons && window === top) {
@@ -103,13 +106,19 @@
   const signs = (what, times = 0) => {
     if (globalThis.novaSigns) novaSigns(JSON.stringify(what));
     // The engine gives us the way to say it a moment after the document began.
-    else if (times < 30) setTimeout(() => signs(what, times + 1), 100);
+    else if (times < 60) setTimeout(() => signs(what, times + 1), times < 30 ? 10 : 100);
   };
-  // The next page may show them, and nobody may have looked at this one.
-  addEventListener("pagehide", () => {
+  // The site can show them from the moment they are written, and nobody may have looked at this page. When it goes is too
+  // late, and so is Enter: the address of the next one can be there before the word of it. So Nova knows them letter by
+  // letter, and only what they are at last is kept.
+  addEventListener("input", (e) => { if (inner(e).localName === "input" && isSecret(inner(e))) signs({ writes: secrets() }); }, true);
+  const hide = () => {
     const hides = secrets();
     if (hides.length) signs({ hides });
-  });
+  };
+  addEventListener("change", (e) => { if (inner(e).localName === "input" && isSecret(inner(e))) hide(); }, true);
+  addEventListener("submit", hide, true);
+  addEventListener("pagehide", hide);
   // Where passwords for programs are made, one stands there as four groups of four letters. Which site it is Nova asks itself.
   const makes = () => window === top && /^(\/u\/\d+)?\/apppasswords\/?$/.test(location.pathname);
   const made = () => {
@@ -479,7 +488,9 @@
     // Whether it is still there. From now on the hand follows it.
     keeps: (el) => { if (el.isConnected) hold(el); return el.isConnected; },
     arm: (el, x, y) => { guard = { el, x, y, landed: null }; ends(); wrong = []; },
-    landed: () => {
+    // `last`: nobody asks once more. Until then it goes on watching for a press that has not come.
+    landed: (last) => {
+      if (!last && guard && !guard.landed) return "none";
       const it = guard, was = it?.landed ?? "none";
       guard = null;
       // It went from under the pointer between down and up, so nobody clicked it. A menu that opened over it is no such thing.

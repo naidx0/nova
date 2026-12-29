@@ -26,6 +26,7 @@ macro_rules! all {
 all! {
     title_address_icon_history_and_zoom,
     a_session_that_a_site_renews_lasts_when_nova_closes,
+    a_session_that_a_site_renews_lasts_when_its_tab_closes,
     a_session_that_a_site_renews_is_there_after_a_restart,
     the_address_is_that_of_the_page_one_sees,
     in_a_light_system_the_glass_stays_dark_and_a_page_hears_light,
@@ -2727,6 +2728,25 @@ fn a_session_that_a_site_renews_lasts_when_nova_closes() {
     w.wait(Duration::from_secs(2));
     let after = keeps_cookie(&w, &store, "room").expect("the cookie").isSessionOnly();
     assert_eq!((before, after), (false, false), "(8 s after it was renewed, after Nova closed): goes with the engine");
+}
+
+/// The same where the person closes the tab right after it, and nobody is there any more to say so.
+fn a_session_that_a_site_renews_lasts_when_its_tab_closes() {
+    let (_data, w) = world();
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    let page = w.open_as(Profile::Mine, "/quiet");
+    w.pages.place(page, room.place());
+    // SAFETY: a live view on its own thread.
+    let store = unsafe { room.page().expect("a page").configuration().websiteDataStore() };
+    w.until("that it lasts", || keeps_cookie(&w, &store, "room").is_some_and(|it| !it.isSessionOnly()));
+    // All that came of its first load is over.
+    w.wait(Duration::from_secs(6));
+    w.js(&room, "(fetch('/quiet').then(() => document.title = 'renewed'), 1)");
+    w.until("the new one", || w.heard(page, |n| *n == News::Title("renewed".into())));
+    w.wait(Duration::from_millis(300));
+    w.pages.close(page);
+    w.wait(Duration::from_secs(3));
+    assert!(!keeps_cookie(&w, &store, "room").expect("the cookie").isSessionOnly(), "it goes with the engine");
 }
 
 const RENEWS: &str = "NOVA_TEST_RENEWS";

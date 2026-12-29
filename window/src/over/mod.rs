@@ -167,7 +167,6 @@ pub fn begins(start: Start, large: &Nova) {
         (b.set, b.start) = (set.unwrap_or_default(), Some(start));
     });
     if may("first") {
-        post.send(crate::first::begins);
         post.send(rights::again);
     }
     std::thread::spawn(move || {

@@ -105,10 +105,11 @@ fn act_kind(act: &Act) -> usize {
         Act::SendAgainWith { .. } => 60,
         Act::RightsHere { .. } => 61,
         Act::DropLasting(_) => 62,
-        Act::AgentMay { .. } => 63,
+        Act::Browses { .. } => 63,
+        Act::AgentMay { .. } => 64,
     }
 }
-const ACTS: usize = 64;
+const ACTS: usize = 65;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -214,7 +215,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         44 => Act::Rights(Rights::Reads),
         56 => Act::Clear,
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
-        63 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
+        64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },
@@ -228,6 +229,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         52 => Act::NameAnew { id: thing },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
+        63 => Act::Browses { id: thing, by: Browser::Any },
         55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0 },
         59 => {
             let (agent, account) = ("pretend".into(), if luck.to(2) == 0 { "2".into() } else { String::new() });
@@ -286,9 +288,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Inbox(_) => 26,
         Get::Logged { .. } => 27,
         Get::Runs { .. } => 28,
+        Get::Seen { .. } => 29,
     }
 }
-const GETS: usize = 29;
+const GETS: usize = 30;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -326,6 +329,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         }
         27 => Get::Logged { since: 0 },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
+        29 => Get::Seen { thing: own, item: ItemId(id) },
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

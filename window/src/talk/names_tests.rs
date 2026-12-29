@@ -480,7 +480,7 @@ fn what_nova_can_do_has_a_sign_of_its_own_and_its_agent_hears_how_it_begins() {
     assert_eq!((value(&s).as_str(), s.all(".grounds i").len()), ("Draw the shop on @Canvas ", 1));
     key(&mut s, Key::Enter);
     s.until("it was sent", |s| s.each(".row-mine").last().is_some_and(|it| it.contains("@Canvas")));
-    s.until("its agent hears how", |s| s.log().contains("Canvas: `run` with page"));
+    s.until("its agent hears how", |s| s.log().contains("Canvas: `draw` with page"));
 }
 
 #[test]

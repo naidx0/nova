@@ -74,5 +74,16 @@ async fn a_guest_reads_no_file_not_even_in_the_folder_of_their_room() {
     for name in ["private.txt", &*path.to_string_lossy()] {
         assert_eq!(guest.reads(house.thread, name, 0).await.unwrap_err().code, NoCode::Forbidden);
     }
+    // Nor what an agent looked at, not even by the step it was in.
+    let id = guest.heard.len() as u64 + 1_000;
+    guest.up(&Up::Get { id, get: Get::Seen { thing: house.thread, item: ItemId::new() } });
+    let no = loop {
+        if let Down::Got { id: it, got: Err(no) } = guest.hear().await.unwrap()
+            && it == id
+        {
+            break no;
+        }
+    };
+    assert_eq!(no.code, NoCode::Forbidden);
     assert!(!guest.all().contains("bm9ib2R5"), "its first letters, as they would come");
 }

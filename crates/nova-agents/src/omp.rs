@@ -370,7 +370,7 @@ impl Files {
             // What only reads runs by itself. These are not even asked for.
             let no: Value = CHANGES.map(|tool| (tool.to_owned(), Value::from("deny"))).into_iter().collect();
             config["tools"]["approval"] = no;
-        } else if rights == Rights::All {
+        } else {
             // It adds this to what the person set there.
             let ask: Value = OUTSIDE.map(|tool| (tool.to_owned(), Value::from("prompt"))).into_iter().collect();
             config["tools"]["approval"] = ask;
@@ -958,6 +958,19 @@ impl Speaks {
         OUTSIDE.into_iter().find(|it| *it == name && request["approval"] == true)
     }
 
+    /// Where it wants to go with this. What it opens out of a piece of code has begun nowhere, and then the code says it.
+    fn site(&self, tool: &Tool, request: &Value) -> Option<words::Away> {
+        let given = |id: &str| self.calls.get(text(&request[id])).map_or(&Value::Null, |(_, input)| input);
+        let site = words::site(tool, given("toolCallId"))?;
+        let code = text(&given("parentToolCallId")["code"]);
+        let site = if site.at.is_empty() {
+            words::Away { at: words::only_address(code).unwrap_or_default().into(), ..site }
+        } else {
+            site
+        };
+        Some(site.of(&request["toolCallId"]))
+    }
+
     fn asked(&mut self, line: &Value, desk: &mut Desk) {
         let id = &line["id"];
         if line["approval"] == true
@@ -974,8 +987,9 @@ impl Speaks {
                 return self.answer(line.clone(), Answer::Allow, desk);
             }
             // Many steps of one thing: a yes is for all of them in this turn, or in this session.
-            let tool = Tool::Other(if name == "computer" { words::computer() } else { "its own browser" }.into());
+            let tool = Tool::Other(if name == "computer" { words::computer() } else { words::ITS_OWN }.into());
             let title = words::may(&tool);
+            desk.site = self.site(&tool, line);
             let kind = AskKind::Permission { tool, target: String::new(), always: true };
             return desk.ask(key(id), kind, title, "It is outside of Nova.", Wants::Outside, line.clone());
         }
@@ -993,6 +1007,13 @@ impl Speaks {
                 );
                 let always = list(&line["options"]).iter().any(|option| text(option).ends_with(FOR_THE_TALK));
                 let wants = if call.is_some() { Wants::Leave } else { Wants::Title };
+                let own = self.outside(line).is_some_and(|it| it != "computer");
+                let theirs = || match (&about.0, call) {
+                    (Tool::Other(name), Some((_, input))) => words::outside(name, input).map(|it| it.0),
+                    _ => None,
+                };
+                let tool = if own { Tool::Other(words::ITS_OWN.into()) } else { theirs().unwrap_or(about.0.clone()) };
+                desk.site = self.site(&tool, line);
                 desk.leave(key(id), about, always, &words::one_line(&title, 200), wants, line.clone());
             }
             "select" => {

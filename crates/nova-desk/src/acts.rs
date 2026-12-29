@@ -114,6 +114,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
+                    | Act::Browses { .. }
                     | Act::AgentMay { .. }
             )
     }
@@ -249,6 +250,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
+        (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
         (Act::Nick { nick, .. }, Row::Thing(thing)) => thing.nick = (!nick.is_empty()).then(|| nick.clone()),
         // What counted on its computer then it says itself. Until it does, what was pressed last counts.
         (Act::RightsHere { rights, .. }, Row::Thing(thing)) => {

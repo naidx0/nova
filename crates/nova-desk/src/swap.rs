@@ -99,9 +99,12 @@ impl Desk {
         }
     }
 
-    /// The person chose another account at the limit of this session: its task goes on with that.
+    /// The person chose another account at the limit of this session, or because that one has no plan: its task goes on.
     pub fn goes_on_with_account(&mut self, thing: ThingId) {
-        if let Some(pick) = self.pick_of(thing).filter(|_| self.thing(thing).is_some_and(|it| it.limit.is_some())) {
+        if let Some(pick) = self
+            .pick_of(thing)
+            .filter(|_| self.thing(thing).is_some_and(|it| it.limit.is_some()) || self.no_plan_at(thing).is_some())
+        {
             self.act(thing.0, Act::Switch { thing, pick });
             self.show(Show::Box(thing));
         }

@@ -1,6 +1,7 @@
 //! What an agent's program can do to a page: find a thing, wait until it is ready, and touch it the way a person would.
 //! Every step ends with the thing done, or with a reason and nothing done.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -51,12 +52,24 @@ struct Held {
     at: usize,
     object: String,
     words: String,
+    /// All of its kind and name. Empty: only a path or plain words led to it.
+    whole: String,
+    /// `Board::begun` when it was found, or when the page was seen to stay in spite of that.
+    begun: Cell<u64>,
 }
 
 impl Held {
     fn frame(&self) -> &Frame {
         &self.frames[self.at]
     }
+}
+
+enum Landed {
+    Right,
+    /// It met something else, which felt nothing of it.
+    Wrong,
+    /// Nobody saw it come.
+    Unfelt,
 }
 
 struct Spot {
@@ -318,22 +331,62 @@ impl Hand {
     }
 
     /// Presses what was found. When the page draws it anew before that, it felt nothing, and a name finds the new one.
-    /// Nor did it when it moved just then, by itself or because the person moved the page: then the hand aims again.
+    /// Nor did it when it moved just then, by itself or because the person moved the page: then the hand aims again. When
+    /// another page came before the press, the same thing is looked for there, and nothing else is pressed.
     /// `settles`: it waits for what comes of the press.
     fn touch(&self, what: &Value, mut held: Held, button: &str, times: u64, settles: bool) -> Step<Held> {
         self.pace()?;
         let until = Instant::now() + READY;
         let rolled = || self.line.shared.board().rolled;
+        // One was sent and nothing said that it was felt. What the page does from then on can be the work of that.
+        let mut sent = false;
         loop {
             let before = rolled();
             match self.press_held(&held, button, times, settles) {
-                Err(No::Why(why)) if why.contains(NOTHING) && (rolled() != before || Instant::now() < until) => {}
+                Err(No::Why(why)) if why.contains(NOTHING) && (rolled() != before || Instant::now() < until) => {
+                    sent |= why.contains(UNFELT);
+                }
+                Err(No::Why(why)) if why.contains(ELSEWHERE) && sent => {
+                    self.may_be_done(&held);
+                    if settles {
+                        self.loaded()?;
+                    }
+                    return Ok(held);
+                }
+                Err(No::Why(why)) if why.contains(ELSEWHERE) => held = self.anew(what, &held)?,
                 Err(No::Why(why)) if why.contains(GONE) && !what.is_number() && Instant::now() < until => {
-                    held = self.find(what)?;
+                    let now = self.find(what)?;
+                    held = if now.frame().loader == held.frame().loader { now } else { same(&held, now)? };
                 }
                 done => return done.map(|()| held),
             }
         }
+    }
+
+    /// The same thing on the page that came in the place of the one where it was found.
+    fn anew(&self, what: &Value, held: &Held) -> Step<Held> {
+        if what.is_number() {
+            return Err(elsewhere(held));
+        }
+        same(held, self.find(what).map_err(|no| if no == No::Over { no } else { elsewhere(held) })?)
+    }
+
+    /// Something before the press did not work. When that is because its page is not there any more, it says so.
+    fn before<T>(&self, held: &Held, step: Step<T>) -> Step<T> {
+        or(step, |why| {
+            let there = match frames(&self.line) {
+                Ok(all) => all.iter().any(|it| it.loader == held.frame().loader),
+                Err(No::Over) => return Err(No::Over),
+                // It waits for an answer, or nothing has come yet.
+                Err(No::Why(_)) => self.line.shared.board().dialog.is_some(),
+            };
+            Err(if there { No::Why(why) } else { elsewhere(held) })
+        })
+    }
+
+    fn may_be_done(&self, held: &Held) {
+        let why = format!("The page changed under the press on {}: look whether it was done.", held.words);
+        self.line.record(|board| board.say(why));
     }
 
     fn by_number(&self, n: usize) -> Step<Held> {
@@ -350,6 +403,10 @@ impl Hand {
         })
     }
 
+    fn holds(&self, (at, object, frames): (usize, String, Vec<Frame>), words: String, whole: String) -> Held {
+        Held { frames, at, object, words, whole, begun: Cell::new(self.line.shared.board().begun) }
+    }
+
     /// Takes hold of the thing itself, and makes sure that it is still what it was.
     fn hold(&self, thing: &Thing) -> Step<Held> {
         let frames = frames(&self.line)?;
@@ -358,7 +415,7 @@ impl Hand {
         let params = resolve_params(thing.node, frames[at].context);
         let found = self.line.call(session, "DOM.resolveNode", params).map_err(gone)?;
         let object = found["object"]["objectId"].as_str().ok_or(IS_GONE)?.to_owned();
-        let held = Held { at, object, words: thing.words(), frames };
+        let held = self.holds((at, object, frames), thing.words(), whole(thing));
         let there = self.ask(&held, "function() { return nova.keeps(this) }", json!([]))?;
         if there != true {
             return Err(IS_GONE.into());
@@ -378,12 +435,8 @@ impl Hand {
         let session = frames[at].session.clone();
         let params = resolve_params(thing.node, frames[at].context);
         let found = self.line.call(&session, "DOM.resolveNode", params).map_err(gone)?;
-        let mut held = Held {
-            at,
-            object: found["object"]["objectId"].as_str().ok_or(IS_GONE)?.to_owned(),
-            words: thing.words(),
-            frames,
-        };
+        let object = found["object"]["objectId"].as_str().ok_or(IS_GONE)?.to_owned();
+        let mut held = self.holds((at, object, frames), thing.words(), whole(thing));
         // Its name is asked of the engine, and until that has said it the page can have drawn it anew once more.
         for _ in 0..TIMES {
             let params = json!({ "objectId": held.object, "functionDeclaration": "function() { return nova.now(this) }", "objectGroup": "nova" });
@@ -503,7 +556,7 @@ impl Hand {
                 json!({ "expression": format!("{holds}[0]"), "contextId": frame.context, "objectGroup": "nova" });
             let found = self.line.call(session, "Runtime.evaluate", params)?;
             let object = found["result"]["objectId"].as_str().ok_or(IS_GONE)?.to_owned();
-            return Ok(Held { at, object, words: format!("\"{words}\""), frames });
+            return Ok(self.holds((at, object, frames), format!("\"{words}\""), String::new()));
         }
         Err(No::Why(format!("\"{words}\" does not stand on the page, down to its end.")))
     }
@@ -536,7 +589,7 @@ impl Hand {
         }
         match &found[..] {
             [] => Err(No::Why(format!("There is nothing at \"{path}\"."))),
-            [(at, object)] => Ok(Held { at: *at, object: object.clone(), words: format!("\"{path}\""), frames }),
+            [(at, object)] => Ok(self.holds((*at, object.clone(), frames), format!("\"{path}\""), String::new())),
             _ => Err(No::Why(format!("{} things are at \"{path}\". Say which.", found.len()))),
         }
     }
@@ -640,9 +693,16 @@ impl Hand {
     // Touching.
 
     fn press(&self, what: &Value, how: &Value) -> Step<Value> {
-        let held = self.find(what)?;
+        let mut held = self.find(what)?;
         // These open a window of the system, in front of whoever sits there.
-        let kind = self.ask(&held, "function() { return nova.what(this) }", json!([]))?;
+        let kind = |held: &Held| self.before(held, self.ask(held, "function() { return nova.what(this) }", json!([])));
+        let kind = match kind(&held) {
+            Err(No::Why(why)) if why.contains(ELSEWHERE) => {
+                held = self.anew(what, &held)?;
+                kind(&held)?
+            }
+            it => it?,
+        };
         if kind["kind"] == "select" {
             let why = format!("{} is a list. choose(what, \"option\") takes one.", capital(&held.words));
             return Err(No::Why(why));
@@ -672,15 +732,22 @@ impl Hand {
         if held.frame().parent.is_some() && is_captcha(&held.frame().url) {
             self.your_turn(Turn::Captcha, "The site wants to know whether you are a person.".into())?;
         }
-        let spot = self.ready(held, true)?;
+        let spot = self.before(held, self.ready(held, true))?;
         self.mouse("mouseMoved", &spot, "none", 0)?;
         // Coming near can move things. What is there now is what counts.
         let moved = || No::Why(format!("{NOTHING}: {} moved away. Look again.", held.words));
-        match self.spot(held, true)? {
+        match self.before(held, self.spot(held, true))? {
             Ok(now) if (now.x - spot.x).abs() < 1.0 && (now.y - spot.y).abs() < 1.0 => {}
             _ => return Err(moved()),
         }
+        self.before(held, self.arms(held, &spot))?;
         let begun = self.line.shared.board().begun;
+        // Another page is on its way since it was found, and could stand there when the press comes. That one is waited for.
+        if held.begun.replace(begun) != begun {
+            self.line.wait(LOAD, |b| (!b.loading || b.dialog.is_some()).then_some(()))?;
+            self.before(held, self.ask(held, "function() { return nova.keeps(this) }", json!([])))?;
+            return Err(moved());
+        }
         let landed = self.guarded(held, &spot, || {
             let mut last = 0;
             for time in 1..=times {
@@ -690,15 +757,16 @@ impl Hand {
             }
             last
         })?;
-        if !landed {
-            return Err(moved());
+        match landed {
+            Landed::Right => {}
+            Landed::Wrong => return Err(moved()),
+            Landed::Unfelt => return Err(No::Why(format!("{NOTHING}: {} {UNFELT}. Look again.", held.words))),
         }
         if settles && self.line.shared.board().dialog.is_none() { self.settle(begun).map(drop) } else { Ok(()) }
     }
 
-    /// Does one press while everything on its way watches where it lands. False: it met something else, which felt
-    /// nothing of it.
-    fn guarded(&self, held: &Held, spot: &Spot, press: impl FnOnce() -> u64) -> Step<bool> {
+    /// From here on everything on the way of a press watches where it lands.
+    fn arms(&self, held: &Held, spot: &Spot) -> Step<()> {
         for (n, (at, x, y)) in spot.chain.iter().enumerate() {
             let frame = &held.frames[*at];
             if n == 0 {
@@ -707,31 +775,43 @@ impl Hand {
                 evaluate(&self.line, &frame.session, frame.context, &format!("nova.arm(null, {x}, {y})"))?;
             }
         }
+        Ok(())
+    }
+
+    /// Does one press under that watch.
+    fn guarded(&self, held: &Held, spot: &Spot, press: impl FnOnce() -> u64) -> Step<Landed> {
         let pressed = self.line.answer("", press());
         if self.line.shared.board().dialog.is_some() {
-            return Ok(true);
+            return Ok(Landed::Right);
         }
         pressed?;
         let mut landed = Vec::new();
+        // The page can feel it a moment after the engine said that it was sent.
+        let until = Instant::now() + FEELS;
         for (at, _, _) in &spot.chain {
             let frame = &held.frames[*at];
-            match evaluate(&self.line, &frame.session, frame.context, "nova.landed()") {
-                Ok(word) => landed.push(word),
-                // The press opened another page: it did land.
-                Err(No::Why(_)) => landed.push(json!("right")),
-                Err(no) => return Err(no),
+            loop {
+                let last = !landed.is_empty() || Instant::now() >= until;
+                match evaluate(&self.line, &frame.session, frame.context, &format!("nova.landed({last})")) {
+                    Ok(word) if word == "none" && !last => self.line.pause(Duration::from_millis(20))?,
+                    Ok(word) => break landed.push(word),
+                    // The press opened another page: it did land.
+                    Err(No::Why(_)) => break landed.push(json!("right")),
+                    Err(no) => return Err(no),
+                }
             }
         }
         if landed[0] == "wrong" && self.ask(held, "function() { return this.isConnected }", json!([]))? == false {
             return Err(No::Why(format!("{} {GONE}", capital(&held.words))));
         }
         if landed[0] == "lost" {
-            let why = format!("The page changed under the press on {}: look whether it was done.", held.words);
-            self.line.record(|board| board.say(why));
+            self.may_be_done(held);
+        } else if landed[0] == "none" {
+            return Ok(Landed::Unfelt);
         } else if landed[0] != "right" {
-            return Ok(false);
+            return Ok(Landed::Wrong);
         }
-        Ok(true)
+        Ok(Landed::Right)
     }
 
     fn mouse(&self, kind: &str, spot: &Spot, button: &str, times: u64) -> Step<()> {
@@ -1282,6 +1362,23 @@ const IS_GONE: &str = "It is gone.";
 const NOTHING: &str = "Nothing was pressed";
 /// Said before anything was pressed.
 const GONE: &str = "is gone. Look again.";
+const ELSEWHERE: &str = "The page changed before the press on";
+const UNFELT: &str = "did not feel it";
+const FEELS: Duration = Duration::from_millis(400);
+
+fn elsewhere(held: &Held) -> No {
+    No::Why(format!("{ELSEWHERE} {}. Look again.", held.words))
+}
+
+/// What was found by its name is the same on another page when it is of the same kind and name. A path or plain words in
+/// quotes do not say what they lead to.
+fn same(was: &Held, now: Held) -> Step<Held> {
+    if now.whole == was.whole && !was.whole.is_empty() { Ok(now) } else { Err(elsewhere(was)) }
+}
+
+fn whole(thing: &Thing) -> String {
+    format!("{} {}", thing.role, thing.name)
+}
 
 /// What there is when it did not work. A run that is over stays over.
 fn or<T>(step: Step<T>, other: impl FnOnce(String) -> Step<T>) -> Step<T> {

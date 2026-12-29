@@ -87,6 +87,7 @@ const KIND: u64 = 0x20;
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Count {
     pub bytes: usize,
+    pub packets: usize,
     pub relay: usize,
     pub dropped: usize,
     pub doubled: usize,
@@ -121,6 +122,9 @@ struct State {
     dice: Dice,
     nodes: BTreeMap<u8, Node>,
     cut: bool,
+    fixed: bool,
+    #[cfg(test)]
+    late: Vec<Duration>,
     #[cfg(test)]
     stopped: Option<u8>,
     #[cfg(test)]
@@ -166,6 +170,9 @@ impl Net {
             dice: Dice(seed ^ 0xa593_c47b),
             nodes: BTreeMap::new(),
             cut: false,
+            fixed: false,
+            #[cfg(test)]
+            late: Vec::new(),
             #[cfg(test)]
             stopped: None,
             #[cfg(test)]
@@ -180,6 +187,18 @@ impl Net {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.inner.lock().expect("private network")
+    }
+
+    #[cfg(test)]
+    pub fn fixed(&self, delay: u64) {
+        let mut state = self.state();
+        state.fixed = true;
+        state.day.delay = delay;
+    }
+
+    #[cfg(test)]
+    pub fn take_lateness(&self) -> Vec<Duration> {
+        std::mem::take(&mut self.state().late)
     }
 
     pub fn count(&self) -> Count {
@@ -281,6 +300,8 @@ impl Port {
 
     fn packet(&self, to: &CustomAddr, data: &[u8]) {
         let mut state = self.net.state();
+        state.count.packets += 1;
+        let fixed = state.fixed;
         #[cfg(test)]
         if state.silent == Some(self.at) {
             state.count.bytes += data.len();
@@ -319,15 +340,15 @@ impl Port {
             return;
         }
         let delay = day.delay + if relay { day.relay.unwrap_or_default() } else { 0 };
-        let extra = if dice.below(17) == 0 {
+        let extra = if !fixed && dice.below(17) == 0 {
             count.delayed += 1;
             delay
         } else {
             0
         };
-        let jitter = dice.below(1 + delay / 4);
+        let jitter = if fixed { 0 } else { dice.below(1 + delay / 4) };
         let due = source.free + Duration::from_millis(delay + extra + jitter);
-        let double = dice.below(23) == 0;
+        let double = !fixed && dice.below(23) == 0;
         count.doubled += usize::from(double);
         for i in 0..=u64::from(double) {
             // Reserve before spawning. Even an hour of silence can never leave more than SLOTS packets in flight.
@@ -344,6 +365,10 @@ impl Port {
                 if state.epoch == sent && state.nodes[&dst.data()[0]].addrs.get()[0] == dst {
                     #[cfg(test)]
                     let packet = state.in_transit(packet);
+                    #[cfg(test)]
+                    if fixed {
+                        state.late.push(due.elapsed());
+                    }
                     slot.send(packet);
                 } else {
                     state.count.dropped += 1;

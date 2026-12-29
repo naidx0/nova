@@ -111,7 +111,15 @@ async fn a_question_of_a_helper_stands_in_its_session_with_who_asks() {
     for (part, who) in [(Some("h"), Some(it)), (None, None), (Some("nobody"), None)] {
         let kind = AskKind::Permission { tool: Tool::Run, target: "rm a".into(), always: false };
         let (key, helper) = (format!("{part:?}"), part.map(Into::into));
-        let ask = Event::Ask { key, kind, text: "May I?".into(), why: String::new(), wants: Wants::Leave, helper };
+        let ask = Event::Ask {
+            key,
+            kind,
+            text: "May I?".into(),
+            why: String::new(),
+            wants: Wants::Leave,
+            helper,
+            site: None,
+        };
         p.tell(ask).await;
         w.until("it asks", |w| w.asks(thing).iter().any(|it| it.state == AskState::Open)).await;
         let ask = w.asks(thing).into_iter().find(|it| it.state == AskState::Open).unwrap();

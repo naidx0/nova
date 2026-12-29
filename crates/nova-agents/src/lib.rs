@@ -36,7 +36,7 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::mpsc;
-pub use words::{is_outside, opens_outside};
+pub use words::{Away, THEIRS, is_outside, opens_outside};
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -307,6 +307,11 @@ pub enum Tell {
         key: String,
         answer: Answer,
     },
+    /// No to that question, and what the agent is to do in its place. Not the person said so, and these words say that.
+    Instead {
+        key: String,
+        words: String,
+    },
 }
 
 /// What a program did. `part` is the program's own name for a stretch of words or a call, unique in the session.
@@ -382,6 +387,8 @@ pub enum Event {
         wants: Wants,
         /// The call that started the helper who asks, when its program says so. Else nobody guesses.
         helper: Option<String>,
+        /// It is about a browser that is not Nova's: the address, as far as it says one.
+        site: Option<Away>,
     },
     /// The program does not want to know this any more, by the key of the question.
     NotAsked(String),

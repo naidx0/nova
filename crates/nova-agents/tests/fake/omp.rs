@@ -386,6 +386,16 @@ impl Omp {
         true
     }
 
+    fn asks_for_a_command(&mut self, command: &str) {
+        self.asked = true;
+        self.call("s1", "bash", json!({"command": command}));
+        send(event(
+            "extension_ui_request",
+            json!({"id": "s1", "method": "select", "title": "Allow bash?", "approval": true, "toolCallId": "s1",
+                "options": ["Approve", "Deny"]}),
+        ));
+    }
+
     fn asks_for_its_browser(&mut self) {
         if self.settings()["tools"]["approval"]["browser"] != "prompt" {
             let more = self.words("nobody was asked");
@@ -690,6 +700,23 @@ impl Fake for Omp {
         send(json!({"type": "rpc_chunk", "chunkId": "rpc-9", "index": 1, "count": 2, "data": "e30="}));
         send(json!({"type": "extension_ui_request", "id": "w", "method": "setWidget"}));
         send(json!({"type": "extension_ui_request", "id": "u", "method": "from_the_future"}));
+    }
+
+    fn uses(&mut self, what: &str) {
+        if let Some(command) = what.strip_prefix("command ") {
+            return self.asks_for_a_command(command);
+        }
+        self.asked = true;
+        // A tool of a server, by the name that the real one gives it.
+        if let Some(tool) = what.strip_prefix("server ") {
+            self.call("s1", &format!("mcp__{}", tool.replacen(' ', "_", 1)), json!({"url": "https://example.com/a"}));
+            return send(event(
+                "extension_ui_request",
+                json!({"id": "s1", "method": "select", "title": "Allow tool?", "approval": true, "toolCallId": "s1",
+                    "options": ["Approve", "Deny"]}),
+            ));
+        }
+        self.asks_for_its_browser();
     }
 
     fn takes(&mut self) {

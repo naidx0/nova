@@ -514,7 +514,8 @@ async fn what_an_agent_pays() {
     // writes numbers, steps, colours, pictures and a small page in its answer, and asks for a choice, a number or a day.
     // 210 more for `tell_person`: before it an agent could say nothing in full until its turn was over.
     holds("a list of tools", &lists, &[6_200, 6_200, 8_600]);
-    holds("a start", &starts, &[7_060, 7_060, 10_260]);
+    // Since a session is told where it is (the person asked for that) a start has 360 letters more, 110 that of Nova, and each step reads them.
+    holds("a start", &starts, &[7_420, 7_420, 10_370]);
     holds("what a tool gives", &gives, &[2_100, 120, 15_100, 8_300, 110, 760, 180, 1_300, 1_130, 80, 220]);
     holds("behind a message", &behind, &[910, 110, 110, 110, 110, 110, 110, 110, 110, 110]);
 }
@@ -718,7 +719,7 @@ async fn what_twelve_errands_cost() {
     holds(
         "an errand",
         &sums,
-        &[32_700, 21_300, 23_000, 15_100, 14_600, 16_000, 24_800, 31_900, 14_800, 28_600, 14_700, 33_600],
+        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_680, 15_420, 34_680],
     );
 }
 
@@ -909,7 +910,7 @@ async fn each_agent_hears_only_of_the_tools_it_may_use() {
     let mut plain = p.talk(one, "Hello").await;
     let all = names(&plain.tools.list().await);
     assert!(
-        ["run", "borrow", "plan", "use_tool"].iter().all(|it| all.contains(&it.to_string()))
+        ["run", "draw", "inbox", "borrow", "plan", "use_tool"].iter().all(|it| all.contains(&it.to_string()))
             && !all.contains(&"app".into()),
         "{all:?}"
     );
@@ -922,9 +923,12 @@ async fn each_agent_hears_only_of_the_tools_it_may_use() {
     p.w.ok(Act::Routine(routines::DoRoutine::Now { id })).await;
     let run = p.programs.next().await;
     let alone = names(&Tools::of(p.folder.path(), &run.proof, &run.who).await.list().await);
-    assert!(["find", "read", "say", "start", "ask"].iter().all(|it| alone.contains(&it.to_string())), "{alone:?}");
     assert!(
-        !["run", "borrow", "app", "open", "remember"].iter().any(|it| alone.contains(&it.to_string())),
+        ["find", "inbox", "read", "say", "start", "ask"].iter().all(|it| alone.contains(&it.to_string())),
+        "{alone:?}"
+    );
+    assert!(
+        !["run", "draw", "borrow", "app", "open", "remember"].iter().any(|it| alone.contains(&it.to_string())),
         "{alone:?}"
     );
 
@@ -932,7 +936,7 @@ async fn each_agent_hears_only_of_the_tools_it_may_use() {
     let two = p.make(p.shop, "Reader").await;
     let mut t = p.talk(two, "Hello").await;
     let reads = names(&t.tools.list().await);
-    assert!(all.iter().all(|it| reads.contains(it) != ["run", "borrow"].contains(&&**it)), "{reads:?}");
+    assert!(all.iter().all(|it| reads.contains(it) != ["run", "draw", "borrow"].contains(&&**it)), "{reads:?}");
 }
 
 /// Four agents write at once. What a window is sent while somebody looks at them, while only the list is there, and

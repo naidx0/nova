@@ -143,7 +143,9 @@ impl Acp {
     fn uses_server(&mut self, what: &str) {
         let words: Vec<_> = what.split(' ').collect();
         let [form, server, tool] = words[..] else { panic!("{what}") };
-        let (id, given) = (words.concat(), json!({"cup": "blue"}));
+        let browser = ["playwright", "chrome"].iter().any(|it| server.contains(it));
+        let given = if browser { json!({"url": "https://example.com/a"}) } else { json!({"cup": "blue"}) };
+        let id = words.concat();
         let wrapped = json!({"Arguments": given, "ServerName": server, "ToolName": tool});
         let (name, title) = (format!("mcp__{server}__{tool}"), format!("Calling {tool} from {server}"));
         let agy = |name: &str, kind: &str, title: &str, input: &Value| {
@@ -559,6 +561,13 @@ impl Fake for Acp {
         if let Some(what) = what.strip_prefix("server ") {
             return self.uses_server(what);
         }
+        if let Some(command) = what.strip_prefix("command ") {
+            let call =
+                json!({"toolCallId": "p5", "title": command, "kind": "execute", "rawInput": {"command": command}});
+            let options = [option("one", "allow_once"), option("no", "reject_once")];
+            let ask = json!({"sessionId": "s1", "toolCall": call, "options": options});
+            return self.ask("session/request_permission", ask);
+        }
         let (call, options) = match what {
             "plan" => (
                 json!({"toolCallId": "p2", "title": "Ready to code?", "kind": "switch_mode"}),
@@ -801,6 +810,11 @@ impl Fake for Acp {
             return self.mode.clone();
         }
         std::env::args().skip(1).collect::<Vec<_>>().join(" ")
+    }
+
+    fn at_hand(&self) -> String {
+        let all = self.open["_meta"]["antigravity"]["eagerMcpServers"].as_array().filter(|_| self.start != "older");
+        all.into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(",")
     }
 
     fn about(&self) -> String {

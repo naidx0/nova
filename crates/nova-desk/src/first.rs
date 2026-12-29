@@ -89,7 +89,7 @@ pub enum Fails {
 }
 
 /// What curl, tar, npm, a shell and PowerShell say then, in small letters.
-const SAID: [(Fails, &[&str]); 8] = [
+const SAID: [(Fails, &[&str]); 7] = [
     (
         Fails::Offline,
         &[
@@ -150,7 +150,6 @@ const SAID: [(Fails, &[&str]); 8] = [
             "no developer tools were found",
         ],
     ),
-    (Fails::NoPlan, &["no plan", "no active subscription", "no subscription", "does not have access to"]),
     (Fails::Cancelled, &["^c", "cancelled", "canceled", "interrupted", "aborted"]),
 ];
 
@@ -161,7 +160,10 @@ impl Fails {
             let line = line.to_lowercase();
             let is = |words: &&str| line.contains(*words);
             // A server that answers says it with a number, and some with words of ours beside it.
-            answered(&line).or_else(|| SAID.iter().find(|(_, all)| all.iter().any(|it| is(it))).map(|it| it.0))
+            let no_plan = || nova_model::no_plan(&line).then_some(Self::NoPlan);
+            answered(&line)
+                .or_else(no_plan)
+                .or_else(|| SAID.iter().find(|(_, all)| all.iter().any(|it| is(it))).map(|it| it.0))
         })
     }
 

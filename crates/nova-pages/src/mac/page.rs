@@ -269,6 +269,7 @@ impl Page {
         self.go_on();
         self.empties(loading);
         self.hand.docs.borrow_mut().clear();
+        self.promised_nothing();
         self.tab_closes();
         let Some(Control { view, ear }) = self.control.take() else { return };
         // SAFETY: live objects on their own thread; each name was watched since `start`.
@@ -885,6 +886,7 @@ impl Page {
         self.typed_inside.set(false);
         self.forgets_files();
         self.hand.docs.borrow_mut().clear();
+        self.promised_nothing();
         // What was there before stays until the page draws, so nothing flashes. From here on a site that says nothing
         // about its background gets the white it counts on.
         self.with(|view| {

@@ -151,8 +151,8 @@ fn has_room() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 7] =
-    [Timer::Rest, Timer::LongRest, Timer::Limit, Timer::Taken, Timer::Whole, Timer::Seen, Timer::Ends];
+const TIMERS: [Timer; 8] =
+    [Timer::Rest, Timer::LongRest, Timer::Limit, Timer::Taken, Timer::Fetched, Timer::Whole, Timer::Seen, Timer::Ends];
 const _: () = {
     let mut n = 0;
     while n < TIMERS.len() {

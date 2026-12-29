@@ -105,6 +105,7 @@ fn also(setting: &str) -> &'static str {
         "number" => "badge dock notifications count",
         "names" => "title rename",
         "agents-pages" => "browser headless",
+        "agents-use" => "browser chrome playwright web",
         "bookmarks-bar" => "bookmarks favorites favourites bar",
         "sign-ins" => "login logins signed websites sites browser cookies",
         "visits" => "visited visits pages websites sites browser",

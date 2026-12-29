@@ -269,6 +269,8 @@ impl Agent for Codex {
                 config["mcp_servers"] = json!({"nova": {
                     "command": tools.program, "args": tools.args, "env_vars": names,
                     "default_tools_approval_mode": "approve", "tool_timeout_sec": 600,
+                    // Its model has them from the start. Else it only hears of them when it searches.
+                    NOT_LATER: ["deferred"],
                 }});
             }
             let (asks, sandbox) = match start.rights {
@@ -296,9 +298,6 @@ impl Agent for Codex {
                 open["approvalsReviewer"] = OWN_CHECK.into();
             }
             let mut instructions = start.about.clone();
-            if start.tools.is_some() {
-                instructions.push_str(&format!("\n{PAGES}"));
-            }
             if self.home.is_some()
                 && !start.others
                 && let Some(words) = tells_all()
@@ -399,6 +398,9 @@ fn asks_for_others(agent: &str) -> Option<Value> {
             "request_permissions": false, "mcp_elicitations": true}})
     })
 }
+
+/// For one server, known since 0.147.0. One that refuses it is started without.
+const NOT_LATER: &str = "omit_tools_from";
 
 /// It looks itself at what goes beyond the folder, and asks about what it does not let through.
 const OWN_CHECK: &str = "auto_review";
@@ -937,14 +939,13 @@ impl Speaks {
                 if self.keeps.is_some() {
                     return self.request("config/read", json!({"cwd": self.open["cwd"]}), Sent::Config, desk);
                 }
-                let mut open = self.open.clone();
                 if self.rights == Rights::All
                     && let Some(asks) = asks_for_others(text(&result["userAgent"]))
                 {
-                    open["approvalPolicy"] = asks;
-                    open["approvalsReviewer"] = "user".into();
+                    self.open["approvalPolicy"] = asks;
+                    self.open["approvalsReviewer"] = "user".into();
                 }
-                self.opens(open, desk);
+                self.opens(self.open.clone(), desk);
             }
             (Sent::Config, None) => {
                 let theirs = result["config"]["mcp_servers"].as_object();
@@ -969,6 +970,13 @@ impl Speaks {
                     && result["approvalPolicy"] != ASKS_FIRST =>
             {
                 desk.gone(Why::Failed(words::not_held(LABEL, self.rights)));
+            }
+            (Sent::Thread, Some(error))
+                if error.contains(NOT_LATER)
+                    && let Some(nova) = self.open["config"]["mcp_servers"]["nova"].as_object_mut()
+                    && nova.remove(NOT_LATER).is_some() =>
+            {
+                self.opens(self.open.clone(), desk);
             }
             (Sent::Thread, Some(error))
                 if self.rights == Rights::Auto && (error.contains(OWN_CHECK) || error.contains("eviewer")) =>
@@ -1125,6 +1133,9 @@ impl Speaks {
             }
         };
         let kept = |all: &Vec<Value>| all.iter().any(|one| one == "acceptForSession");
+        if about.0 == Tool::Run {
+            desk.site = words::opens_outside(&about.1).map(|it| it.of(&params["itemId"]));
+        }
         let always = params["availableDecisions"].as_array().is_none_or(kept);
         desk.permission(key(&id), about, always, &why, line);
     }
@@ -1143,10 +1154,14 @@ impl Speaks {
             && meta["codex_requires_user_input"] != true
             && (["", "node_repl"].contains(&connector) || server == "codex_apps" && meta["source"] == "connector");
         let answer = |answer| json!({"jsonrpc": "2.0", "id": id, "result": uses(answer, false)});
+        // A browser that is a server of the person's, as Playwright's.
+        let named = format!("{server} {}", text(&meta["tool_name"]));
+        let theirs = words::outside(&named, &meta["tool_params"]).map(|it| it.0).filter(|_| own && server != "nova");
+        let theirs = theirs.and_then(|tool| Some((words::site(&tool, &meta["tool_params"])?, tool)));
         match self.rights {
             // Nova itself knows what only reads, and says why it refuses the rest.
             Rights::All | Rights::Reads if own && server == "nova" => return desk.send(answer(Answer::Allow)),
-            Rights::All if own && self.keeps.is_none() => return desk.send(answer(Answer::Allow)),
+            Rights::All if own && self.keeps.is_none() && theirs.is_none() => return desk.send(answer(Answer::Allow)),
             Rights::Reads => return desk.send(answer(Answer::Deny)),
             _ => {}
         }
@@ -1156,11 +1171,18 @@ impl Speaks {
         let target = if cut < target.len() { format!("{}…", &target[..cut]) } else { target };
         let said = words::plain(text(&params["message"]));
         // A no from here reads to its agent as one of the person, so nobody says it for them in silence.
-        if own {
+        if let Some((site, tool)) = theirs.filter(|_| self.rights == Rights::All) {
+            desk.site = Some(site);
+            let title = words::may(&tool);
+            let kind = AskKind::Permission { tool, target: String::new(), always: true };
+            desk.ask(key(&id), kind, title, "It is outside of Nova.", Wants::Outside, line);
+        } else if own {
+            desk.site = words::outside(&named, given).and_then(|it| words::site(&it.0, given));
             let tool = Tool::Other(format!("{} of {server}", text(&meta["tool_name"])));
             desk.permission(key(&id), (tool, target), keeps(meta), "", line);
-        } else if let Some(Outside { name, target, text, why }) = outside(connector, meta).filter(|_| bare) {
+        } else if let Some(Outside { name, target, text, why, site }) = outside(connector, meta).filter(|_| bare) {
             // Nova keeps a yes for this session, also when its program would ask at the next site again.
+            desk.site = site;
             let kind = AskKind::Permission { tool: Tool::Other(name), target, always: true };
             desk.ask(key(&id), kind, text, &why, Wants::Outside, line);
         } else if bare {
@@ -1592,10 +1614,6 @@ const TOOL: &str = "mcpServer/elicitation/request";
 /// Its tools for browsers and for the programs of the computer. Both run scripts, and only those say what they work on.
 const SCRIPTS: [&str; 2] = ["cua_repl", "node_repl"];
 
-/// It brings browsers of its own. The person sees only what is in Nova.
-const PAGES: &str = "For the web use Nova's pages: the person sees them and is signed in there. Another browser only when they \
-ask for it or a page cannot do it.";
-
 /// Longer arguments of a tool are cut for the question.
 const ASKED: usize = 300;
 
@@ -1619,6 +1637,7 @@ struct Outside {
     target: String,
     text: String,
     why: String,
+    site: Option<words::Away>,
 }
 
 /// What its tool for the computer and for browsers asks, as version 26.1218 of the app says it. Only the question whether it
@@ -1631,6 +1650,7 @@ fn outside(connector: &str, meta: &Value) -> Option<Outside> {
             target: String::new(),
             text: "Record the sound of this computer?".into(),
             why: "All that plays on it, also from other programs.".into(),
+            site: None,
         }),
         "computer-use" => {
             let app = given["app"].as_str().filter(|it| !it.is_empty())?;
@@ -1641,7 +1661,7 @@ fn outside(connector: &str, meta: &Value) -> Option<Outside> {
             let why = "It is outside of Nova. The agent sees this program, and clicks and types in it.";
             let why = if more.is_empty() { why.to_owned() } else { format!("{why} {more}") };
             // Two programs can have one name.
-            Some(Outside { text: format!("Use {name} on this computer?"), name, target: app.into(), why })
+            Some(Outside { text: format!("Use {name} on this computer?"), name, target: app.into(), why, site: None })
         }
         "browser-use" if tool == "access_browser_origin" => {
             let name = Some(words::one_line(text(&meta["connector_name"]), 60));
@@ -1654,6 +1674,7 @@ fn outside(connector: &str, meta: &Value) -> Option<Outside> {
                 why: format!(
                     "It is a browser outside of Nova, and wants to open {site}. Always allow this is for all sites there."
                 ),
+                site: Some(words::Away { who: words::OF_CODEX.into(), ..words::Away::to(site) }),
             })
         }
         _ => None,

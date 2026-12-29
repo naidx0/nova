@@ -5,8 +5,15 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, can, copies, decisions, errands, foreign, goals, health, history::History, library, memory,
-    opened, own, plans, rooms, routines, show::show, turn::Order, visits, windows::WindowCall, words,
+    Core, Host, acts, can, copies, decisions, errands, foreign, goals, health,
+    history::History,
+    library, memory, opened, own, plans, rooms, routines,
+    show::show,
+    turn::Order,
+    visits,
+    whereabouts::{self, Around},
+    windows::WindowCall,
+    words,
 };
 use nova_agents::Tools;
 use nova_model::{
@@ -85,8 +92,9 @@ const NO_WINDOW: &str = "No window of Nova is open";
 pub const GUIDE: &str = include_str!("page.md");
 /// How to draw on a canvas, once.
 const DRAWS: &str = include_str!("canvas.md");
+const BEGINS: &str = "Steps that add something begin one.";
 /// As much of it as the first shapes need, said with the message of who chose the canvas. The answer to them brings the rest.
-const FIRST_SHAPES: &str = r#"The program is a JSON list of steps, not JavaScript: [{"add": "box", "id": "pay", "at": [0, 0], "size": [180, 100], "words": "Payment", "color": "blue"}, {"add": "arrow", "from": "pay", "to": [380, 50], "words": "then"}]. Instead of box also round, diamond, triangle, database, pill, note, text. `id` is your own word for it. Leave 100 between shapes with an arrow. Begin with that: the answer says all else that you can draw."#;
+const FIRST_SHAPES: &str = r#"`steps` is a JSON list of steps: [{"add": "box", "id": "pay", "at": [0, 0], "size": [180, 100], "words": "Payment", "color": "blue"}, {"add": "arrow", "from": "pay", "to": [380, 50], "words": "then"}]. Instead of box also round, diamond, triangle, database, pill, note, text. `id` is your own word for it. Leave 100 between shapes with an arrow. Begin with that: the answer says all else that you can draw."#;
 /// So much of sets goes to the window at once.
 const SETS: usize = 8 << 20;
 /// What is on a drawing is said there too, when it is no longer than this.
@@ -601,6 +609,8 @@ impl Host {
         let done = match it.want {
             // Whoever asks: words of a guest can come in many ways, and this way none of them reaches further.
             Want::Run { .. }
+            | Want::Draw { .. }
+            | Want::Inbox { .. }
             | Want::FindTool { .. }
             | Want::UseTool { .. }
             | Want::Borrow { .. }
@@ -624,6 +634,7 @@ impl Host {
             }
             // These go further than reading, and none of them asks the person first.
             Want::Run { .. }
+            | Want::Draw { .. }
             | Want::Borrow { .. }
             | Want::App { .. }
             | Want::Open { .. }
@@ -640,6 +651,7 @@ impl Host {
             }
             // Its own program knows nothing of what these do.
             Want::Run { .. }
+            | Want::Draw { .. }
             | Want::Borrow { .. }
             | Want::Routine { .. }
             | Want::Settings { to: Some(_), .. }
@@ -650,6 +662,14 @@ impl Host {
             }
             Want::Check {} if !self.is_nova(thing) => {
                 refuse(NoCode::Forbidden, "Only Nova, the main agent, sees what all of it is connected to.")
+            }
+            Want::Inbox { words, from, source, days, id } => {
+                let host = self.clone();
+                let asked = tokio::task::spawn_blocking(move || match id {
+                    Some(id) => host.came_whole(thing, id),
+                    None => host.came_in(thing, &words, [&from, &source], days),
+                });
+                asked.await.unwrap_or_else(|_| refuse(NoCode::Failed, "The inbox gave no answer.")).map(only)
             }
             // A question may take a second, and then nobody else waits for it.
             Want::Query { sql, words } => {
@@ -700,6 +720,7 @@ impl Host {
             Want::Run { page, program, .. } if let Some(lent) = lent(&page) => {
                 self.run_in_window(active_call()?, lent, program).await
             }
+            Want::Draw { page, steps } => self.draw((thing, &proof, it.id), &page, &steps).await,
             Want::Run { page, program, .. } => self.run(thing, &it.proof, it.id, &page, program).await,
             Want::Say { to, take: true, .. } if to.trim().eq_ignore_ascii_case("all") => {
                 self.takes_all(thing).await.map(only)
@@ -975,7 +996,7 @@ impl Host {
             }
             let came = if me.room { vec![] } else { host.came_with(&words) };
             let others = !came.is_empty();
-            part("Came in for the person, with the id of its talk. More with sql: help", came, "");
+            part("Came in for the person. `inbox` with an id gives all of it", came, "");
             // In a room others would hear it too.
             let visits = if me.room { vec![] } else { visits::about(&host.folder, &all) };
             let web = !visits.is_empty();
@@ -1248,15 +1269,8 @@ impl Host {
         page: &str,
         program: String,
     ) -> Result<(String, Vec<String>)> {
-        let drawing = match self.drawing(thing, page)? {
-            None => self.canvas(thing, page, &program)?,
-            it => it,
-        };
-        if let Some(it) = drawing {
-            if let Some(words) = steps_of(&program).and_then(|_| self.stays(thing, proof, &it.1).transpose()) {
-                return words.map(|it| (it, vec![]));
-            }
-            return self.draws((thing, proof, id), it, &program).await;
+        if let Some(drew) = self.draws_on((thing, proof, id), page, &program).await? {
+            return Ok(drew);
         }
         let (page, folder, again) = self.write_open(|w, needed| {
             let me = self.me(w, thing)?;
@@ -1264,7 +1278,7 @@ impl Host {
                 return refuse(
                     NoCode::Missing,
                     "There is no such page that you reach, and no such window lent to you. Use open or borrow first. To draw, \
-                     page is a name like Flow.canvas.stx.",
+                     use `draw`.",
                 );
             };
             self.uses(w, needed, thing, &mut page)?;
@@ -1281,6 +1295,39 @@ impl Host {
         }
         let done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
         Ok(ran(&format!("page {}", title(&page)), done))
+    }
+
+    /// The steps of an agent on the drawing that it names, or on the one of its session.
+    async fn draw(
+        self: &Arc<Self>,
+        of: (ThingId, &str, Uuid),
+        page: &str,
+        steps: &serde_json::Value,
+    ) -> Result<(String, Vec<String>)> {
+        let page = if page.trim().is_empty() { "canvas" } else { page };
+        let steps = steps.as_str().map_or_else(|| steps.to_string(), str::to_owned);
+        match self.draws_on(of, page, &steps).await? {
+            Some(drew) => Ok(drew),
+            None => refuse(NoCode::Missing, format!("There is no drawing {}. {BEGINS}", plain(page))),
+        }
+    }
+
+    /// Nothing: this is no drawing.
+    async fn draws_on(
+        self: &Arc<Self>,
+        (thing, proof, id): (ThingId, &str, Uuid),
+        page: &str,
+        program: &str,
+    ) -> Result<Option<(String, Vec<String>)>> {
+        let drawing = match self.drawing(thing, page)? {
+            None => self.canvas(thing, page, program)?,
+            it => it,
+        };
+        let Some(it) = drawing else { return Ok(None) };
+        if let Some(words) = steps_of(program).and_then(|_| self.stays(thing, proof, &it.1).transpose()) {
+            return words.map(|it| Some((it, vec![])));
+        }
+        self.draws((thing, proof, id), it, program).await.map(Some)
     }
 
     /// The drawing that an agent means: by its file, also one that is not there yet, or by the name of its tab, which may
@@ -1330,18 +1377,20 @@ impl Host {
         shows.flat_map(|it| it.keeps.iter().flatten()).copied().collect()
     }
 
+    /// It has no file, and no tab in which it is still empty.
+    fn is_nowhere(self: &Arc<Self>, path: &str) -> Result<bool> {
+        Ok(Path::new(path).symlink_metadata().is_err()
+            && self.write(Keep::Soon, |w| Ok(w.pages_at(&files::file_url(path))?.iter().all(|it| it.settled)))?)
+    }
+
     /// The person looks at one drawing, and their agent begins another one, or one in another project: nobody asked for
     /// that. So it hears first what there is. When it still wants it, it says so by doing the same again.
     fn stays(self: &Arc<Self>, thing: ThingId, proof: &str, path: &Path) -> Result<Option<String>> {
-        if path.symlink_metadata().is_ok() {
+        if !self.is_nowhere(&path.to_string_lossy())? {
             return Ok(None);
         }
         let front = self.seen_with(thing);
         self.write(Keep::Soon, |w| {
-            // One that is open and still empty has no file.
-            if w.pages_at(&files::file_url(&path.to_string_lossy()))?.iter().any(|it| !it.settled) {
-                return Ok(None);
-            }
             let me = self.me(w, thing)?;
             if let Some((name, at)) = other_project(w, &me, path)? {
                 let named = is_named(&persons_words(w, &me)?, &name, &at);
@@ -1425,7 +1474,7 @@ impl Host {
         if !can::is_canvas(what) {
             return Ok(Some(how));
         }
-        let new = "`run` with page \"Name.canvas.stx\", called after what will be on it, makes a new one and shows it to the person \
+        let new = "`draw` with page \"Name.canvas.stx\", called after what will be on it, makes a new one and shows it to the person \
                    beside this session.";
         let Some((page, path)) = open.first().and_then(|it| Some((it, it.kind.file()?))) else {
             return self.says_how(thing, proof, format!("The canvas: {new}")).map(Some);
@@ -1569,12 +1618,21 @@ impl Host {
         program: &str,
     ) -> Result<(String, Vec<String>)> {
         let Some((steps, program)) = steps_of(program) else {
-            let words = "The program for a drawing is no JavaScript but a list of steps, and this is none.";
+            let words = "A drawing takes a list of steps, and this is none.";
             return refuse(NoCode::Invalid, self.says_how(thing, proof, words.into())?);
         };
+        if is_pile(&steps) {
+            let words = "Nothing was drawn: these would lie on one pile. `at` counts points and not places in a grid: a box is 180 \
+                         wide and 100 high, so the next one stands 280 to the right or 200 below.";
+            return refuse(NoCode::Invalid, words);
+        }
         let brings = self.with_sets(&me, &steps)?;
         let what = if steps.is_empty() { What::Looked } else { What::Drew };
         let path = path.to_string_lossy().into_owned();
+        if steps.iter().all(|it| it["add"].is_null()) && self.is_nowhere(&path)? {
+            let name = plain(plugs::called(&path));
+            return refuse(NoCode::Missing, format!("There is no drawing {name} yet. {BEGINS}"));
+        }
         if !self.core().has_window() {
             let words = format!("{NO_WINDOW}, and only a window can draw. You can read it, and say so to the person.");
             return refuse(NoCode::Missing, words);
@@ -2268,12 +2326,14 @@ impl Host {
         Ok(id)
     }
 
+    /// What its agent proves itself with, when it has the tools of Nova.
+    pub fn proof_of(&self, thing: ThingId) -> Option<String> {
+        self.passes.all().iter().find(|(_, run)| run.thing == thing).map(|(proof, _)| proof.clone())
+    }
+
     /// Its agent showed this with a command, in another program. It comes here too, as if it had used the tool.
     pub fn opened_outside(self: &Arc<Self>, thing: ThingId, id: Uuid, what: &str) {
-        let Some(proof) = self.passes.all().iter().find(|(_, run)| run.thing == thing).map(|(proof, _)| proof.clone())
-        else {
-            return;
-        };
+        let Some(proof) = self.proof_of(thing) else { return };
         let want = Want::Open { what: what.into(), side: None, read: false, asked: false };
         let host = self.clone();
         tokio::spawn(async move { host.used(Use { proof, id, want }).await });
@@ -2733,6 +2793,14 @@ impl Host {
         if news.rows.is_empty() && news.items.is_empty() {
             return;
         }
+        #[cfg(feature = "pretend")]
+        if let Some(record) = crate::WRITTEN.get() {
+            for row in &news.rows {
+                if let Row::Thing(t) = row {
+                    record(crate::Written::State(t.id, t.mark));
+                }
+            }
+        }
         if self.inbox.hears(&news) {
             // Whoever looks takes it out first. When nobody does, it lies in the file no longer for that.
             let host = self.clone();
@@ -2866,11 +2934,14 @@ const OFTEN: &str = "Agents have answered each other ten times without a person.
 fn tried(want: &Want) -> (What, String) {
     let (what, name) = match want {
         Want::Find { words } => (What::Found, words),
+        Want::Inbox { .. } => return (What::Found, "your inbox".into()),
         Want::FindTool { .. } => return (What::Found, "a connected tool".into()),
         Want::UseTool { .. } => return (What::Asked, "a connected service".into()),
         Want::Read { what, .. } => (What::Read, what),
         Want::Run { page, .. } if plugs::of(page).is_some() || can::is_canvas(page) => (What::Drew, page),
         Want::Run { page, .. } => (What::Ran, page),
+        Want::Draw { page, .. } if page.trim().is_empty() => return (What::Drew, "canvas".into()),
+        Want::Draw { page, .. } => (What::Drew, page),
         Want::Borrow { window, .. } => (What::AskedYou, window),
         Want::Say { to, take: true, .. } => (What::TookOver, to),
         Want::Say { to, wait: true, .. } => (What::Asked, to),
@@ -3142,6 +3213,30 @@ impl Host {
         let bytes = STANDARD.decode(picture).ok()?;
         let kind = KINDS.iter().find(|it| bytes.starts_with(it.0)).map_or("png", |it| it.1);
         self.keep_as(id, kind, &bytes)
+    }
+
+    /// What was kept of this step, small, for the person at another computer of theirs.
+    pub(crate) fn seen_small(
+        self: &Arc<Self>,
+        thing: ThingId,
+        item: ItemId,
+    ) -> std::result::Result<nova_model::FilePiece, No> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let gone = || no(NoCode::Missing, "The picture is not there any more.");
+        let kept = self.write(Keep::Soon, |w| {
+            Ok(w.item(item)?.filter(|it| it.thing == thing).and_then(|it| match it.body {
+                Body::Call(call) => call.picture,
+                Body::Did(did) => did.picture,
+                _ => None,
+            }))
+        });
+        let kept = kept.map_err(crate::failed)?.ok_or_else(gone)?;
+        // Only its name counts, so nothing but what was kept here is ever read.
+        let path = self.folder.join("seen").join(Path::new(&kept).file_name().ok_or_else(gone)?);
+        let bytes = std::fs::read(&path).map_err(|_| gone())?;
+        let small = nova_small::whole(bytes).ok_or_else(|| no(NoCode::Failed, "The picture cannot be made small."))?;
+        let (size, piece) = (small.len() as u64, STANDARD.encode(small));
+        Ok(nova_model::FilePiece { path: kept, written: 0, size, at: 0, piece })
     }
 
     /// Keeps what an agent saw on disk. The oldest go when all of them weigh too much.
@@ -3986,6 +4081,7 @@ pub fn told(
     said: &Said,
     agent: &str,
     front: &[ThingId],
+    around: &Around,
 ) -> Result<memory::Text> {
     let mut told = memory::Text::of(said_to(host, w, thing, item, said, agent)?);
     // Behind `/` a program does what nobody else may set off: some of it sends things out.
@@ -4019,6 +4115,7 @@ pub fn told(
             if thing == host.nova {
                 told.text += &own::changed(w, thing)?;
             }
+            told.text += &whereabouts::changed(host, w, thing, agent, around)?;
             told.text += &host.lends.told(thing);
         }
         let (nova, named): (Vec<_>, Vec<_>) = named_in(&said.files).partition(|it| host.is_nova(*it) && *it != thing);
@@ -4100,12 +4197,12 @@ fn begins(
             }
             None => format!("Window \"{name}\" is not lent any more. `borrow` asks the person for it."),
         },
-        does::CANVAS if !nova_mcp::refused(who, "run") => {
+        does::CANVAS if !nova_mcp::refused(who, "draw") => {
             let me = host.me(w, thing)?;
             match canvases(w, &me, front)?.first().and_then(|it| Some((it, it.kind.file()?))) {
                 Some((page, path)) => {
                     let page = format!(
-                        "Canvas: {}, the drawing of this session, is meant. `run` with page \"{}\" draws on it.",
+                        "Canvas: {}, the drawing of this session, is meant. `draw` with page \"{}\" draws on it.",
                         title(page),
                         plain(&me.says(&path))
                     );
@@ -4115,7 +4212,7 @@ fn begins(
                     }
                 }
                 None => format!(
-                    "Canvas: `run` with page \"Name.canvas.stx\", called after what will be on it, makes a drawing beside \
+                    "Canvas: `draw` with page \"Name.canvas.stx\", called after what will be on it, makes a drawing beside \
                      this session and draws. {FIRST_SHAPES}"
                 ),
             }
@@ -4330,12 +4427,28 @@ fn meanwhile(w: &Write, nova: ThingId, item: ItemId) -> Result<String> {
 pub const CAME: &str = "Before that, your routines put this into this talk:";
 
 /// What each thread is told at its start about Nova, and what is remembered.
-pub fn about(host: &Host, w: &mut Write, thing: ThingId, agent: &str, goes_on: bool) -> Result<memory::Text> {
+pub fn about(
+    host: &Host,
+    w: &mut Write,
+    thing: ThingId,
+    agent: &str,
+    goes_on: bool,
+    around: &Around,
+) -> Result<memory::Text> {
     let me = host.me(w, thing)?;
     if !goes_on {
         says_again(w, thing)?;
     }
-    let mut text = if me.nova { NOVA.to_owned() } else { format!("{THREAD_TEXT} You are session {}.", short(thing.0)) };
+    let mut text = if me.nova {
+        NOVA.to_owned()
+    } else {
+        format!("{} You are session {}.", THREAD_TEXT.trim_end(), short(thing.0))
+    };
+    let who = host.who(w, thing)?;
+    let place = whereabouts::starts(host, w, (thing, agent, &who), goes_on, around)?;
+    if !place.is_empty() {
+        text = format!("{}\n\n{place}", text.trim_end());
+    }
     if me.thing.routine.is_some() {
         text += &format!("\n\n{}\n{}{}.", routines::TEXT.trim_end(), routines::RUN, short(thing.0));
     }
@@ -4396,6 +4509,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                     CallState::Running => "runs",
                     CallState::Failed => "failed",
                     CallState::CutOff => "cut off",
+                    CallState::Refused if call.is_in_nova() => "never ran:",
                     CallState::Refused => "not allowed, so it never ran",
                     CallState::Done => "",
                 };
@@ -4653,21 +4767,49 @@ fn lays(path: &str) -> Result<bool> {
     }
 }
 
-/// `[…]`, or `{"do": […], "look": true, "propose": true}`. Instead of true, `look` may name what to look at. Back come the
+/// `[…]`, or `{"do": […], "look": true, "propose": true}`, also as one in the list. Instead of true, `look` may name what to look at. Back come the
 /// steps and all of it for the window.
 fn steps_of(program: &str) -> Option<(Vec<serde_json::Value>, serde_json::Value)> {
-    let whole: serde_json::Value = serde_json::from_str(program).ok()?;
-    let propose = whole["propose"] == true;
-    let mut it = whole;
-    let look = it.get_mut("look").map_or(false.into(), serde_json::Value::take);
-    let looks = look == true || look.is_string() || look.as_array().is_some_and(|it| !it.is_empty());
-    let steps =
-        if it.is_array() { it } else { it.get_mut("do").map_or(serde_json::json!([]), serde_json::Value::take) };
-    let steps = steps.as_array()?.clone();
-    ((looks || !steps.is_empty()) && steps.iter().all(serde_json::Value::is_object)).then(|| {
-        let program = serde_json::json!({"do": steps, "look": look, "propose": propose});
+    use serde_json::{Value, json};
+    let parts = match serde_json::from_str(program).ok()? {
+        Value::Array(all) => all,
+        one => vec![one],
+    };
+    let (mut steps, mut look, mut propose) = (vec![], json!(false), false);
+    for mut part in parts {
+        let it = part.as_object_mut()?;
+        // Said once for all steps, beside them or as one of them.
+        propose |= it.remove("propose").is_some_and(|it| it == true);
+        if let Some(at) = it
+            .remove("look")
+            .filter(|at| *at == true || at.is_string() || at.as_array().is_some_and(|it| !it.is_empty()))
+        {
+            look = at;
+        }
+        match it.remove("do") {
+            Some(Value::Array(all)) => steps.extend(all),
+            Some(_) => return None,
+            None if it.is_empty() => {}
+            None => steps.push(part),
+        }
+    }
+    ((look != false || !steps.is_empty()) && steps.iter().all(Value::is_object)).then(|| {
+        let program = json!({"do": steps, "look": look, "propose": propose});
         (steps, program)
     })
+}
+
+/// Several shapes of the usual size, and all of them begin at nearly the same point. Not what counts from a frame.
+fn is_pile(steps: &[serde_json::Value]) -> bool {
+    let at = |it: &serde_json::Value| Some([it["at"][0].as_f64()?, it["at"][1].as_f64()?]);
+    let usual = |it: &&serde_json::Value| {
+        it["add"].as_str().is_some_and(|it| !matches!(it, "text" | "frame" | "set"))
+            && it["in"].is_null()
+            && it["size"].is_null()
+    };
+    let all: Vec<_> = steps.iter().filter(usual).filter_map(at).collect();
+    let near = |it: &[f64; 2]| (0..2).all(|n| (it[n] - all[0][n]).abs() < 20.0);
+    all.len() > 1 && all.iter().all(near)
 }
 
 fn drawn(path: &str) -> Result<String> {

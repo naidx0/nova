@@ -39,6 +39,7 @@ pub const ALL: &[(&str, fn())] = &[
         "what_a_careless_site_shows_is_hidden_in_words_and_pictures",
         what_a_careless_site_shows_is_hidden_in_words_and_pictures,
     ),
+    ("what_a_site_writes_down_at_once_is_hidden_too", what_a_site_writes_down_at_once_is_hidden_too),
     ("no_file_holds_the_name_or_the_password", no_file_holds_the_name_or_the_password),
 ];
 
@@ -509,12 +510,19 @@ fn what_a_careless_site_shows_is_hidden_in_words_and_pictures() {
     let (_data, h) = here();
     let page = h.w.open_as(ACCOUNT, "/careless");
     h.w.looks(page);
-    h.keys_go(page, "name");
+    // On Windows a page that an agent has does not say that its first field got the keyboard. Nobody writes in it yet.
+    if cfg!(target_os = "macos") {
+        h.keys_go(page, "name");
+    }
     h.w.pages.take(page);
     // It asks who I am, so it comes again with my own sign-ins before I write.
     h.w.until("the page to be mine", || h.w.heard(page, |n| *n == News::AsPerson(true)));
     h.w.clear();
     h.keys_go(page, "name");
+    // The engine of Windows lets a page tell Nova something a few milliseconds after it began, and nobody writes before they
+    // see it.
+    #[cfg(windows)]
+    h.w.until("a picture of it", || h.w.heard(page, |n| matches!(n, News::Seen { .. })));
     h.writes(page, "ada", PASS);
     h.w.until("the next page", || h.at(page, "p="));
     assert!(!h.at(page, PASS), "the window writes addresses down");
@@ -551,6 +559,28 @@ fn what_a_careless_site_shows_is_hidden_in_words_and_pictures() {
     h.w.does(page, &format!(r#"goto("{}")"#, h.w.site.at("/")));
     let (_, said, pictures) = ask("picture()");
     assert_eq!((&*said, pictures), ("", 1));
+}
+
+/// A site can put it into its address and its title without going anywhere, and the window writes both down.
+#[cfg_attr(windows, test)]
+fn what_a_site_writes_down_at_once_is_hidden_too() {
+    let (_data, h) = here();
+    // Once the field is left, and while one is still in it.
+    for (path, leaves) in [("/writes-down", true), ("/writes-along", false)] {
+        let page = h.w.open_as(Profile::Mine, path);
+        h.w.looks(page);
+        h.keys_go(page, "p");
+        h.w.touch(page, Touch::Words(PASS.into()));
+        if leaves {
+            h.w.touch(page, Touch::Key("Tab".into()));
+        }
+        h.w.until("its new title", || {
+            h.last(page, |n| matches!(n, News::Title(t) if t.starts_with("has ")).then_some(())).is_some()
+        });
+        h.w.until("its new address", || h.at(page, "p="));
+    }
+    let told: Vec<_> = h.w.news.borrow().iter().map(|it| format!("{it:?}")).filter(|it| leaks(it)).collect();
+    assert!(told.is_empty(), "{told:?}");
 }
 
 /// Everything the engine wrote down, read as bytes.

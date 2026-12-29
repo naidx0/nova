@@ -487,6 +487,7 @@ async fn how_a_helper_stands_is_what_its_program_does() {
         why: String::new(),
         wants: Wants::Leave,
         helper: None,
+        site: None,
     })
     .await;
     w.until("it asks", |w| w.thing(one).fares(0) == Fares::Needs).await;

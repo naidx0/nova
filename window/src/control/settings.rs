@@ -2,7 +2,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use nova_desk::settings::{AGENTS_MAY, CALLS, SEARCH, Setting, Way};
+use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, CALLS, SEARCH, Setting, TELLS_NOBODY, Way};
 use nova_desk::{Command, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
@@ -50,6 +50,7 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
             }
             <h3 class="head centre-head">"This Nova"</h3>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
+            <div class="settings-line"><span id="tells-nobody" title={ASKS_WHOM}>{TELLS_NOBODY}</span></div>
             <div class="settings-line settings-told"><span>"Your work is kept in"<span class="settings-about">{nova.data.display().to_string()}</span></span>
                 <button id="show-work" class="act" on:click={press(|n| { let data = n.data.clone(); n.system(move |host| _ = host.reveal_path(&data)); })}>{SHOW}</button>
             </div>

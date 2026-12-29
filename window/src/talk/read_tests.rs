@@ -6,7 +6,7 @@ use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 use super::tests::thing;
 use crate::tests::Screen;
 
-const NONE: Modifiers = Modifiers { primary: false, secondary: false, shift: false, alt: false, alt_right: false };
+pub const NONE: Modifiers = Modifiers { primary: false, secondary: false, shift: false, alt: false, alt_right: false };
 
 /// A drawing of its own for each: a floor with rooms, on paper or on a dark ground.
 fn draws(at: &std::path::Path, n: u32) {
@@ -90,12 +90,12 @@ impl Told {
     }
 }
 
-fn drawn(s: &Screen, what: &str) -> usize {
+pub fn drawn(s: &Screen, what: &str) -> usize {
     s.all(what).into_iter().filter(|it| super::sees::drawn(&s.window.ui, *it).is_some()).count()
 }
 
 /// The turn that is over, and in it the chapter that began with what it said.
-fn opens_all(s: &mut Screen) {
+pub fn opens_all(s: &mut Screen) {
     s.press(".took");
     s.run(400.0);
     if !s.all(".row-chapter").is_empty() {

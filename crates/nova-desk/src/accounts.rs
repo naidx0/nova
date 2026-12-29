@@ -1,7 +1,7 @@
 //! Several sign-ins of the person at one agent: which there are, what is left of each, and which one is in use. The computer
 //! that they are on decides; what was pressed shows at once.
 
-use crate::{Asked, Desk, usage::Plan, words};
+use crate::{Asked, Desk, Need, usage::Plan, words};
 use nova_model::{Account, Accounts, Act, DoAccount, Get, Ms, ThingId, account_key, of_account};
 
 /// One of them, as it stands in the glass.
@@ -72,6 +72,16 @@ impl Desk {
         let (h, agent) = (self.host_of(thing.0)?, self.pick_of(thing)?.agent);
         self.accounts(h, &agent).filter(|it| it.several())?;
         Some((h, agent))
+    }
+
+    /// This session stands still because the account at work has no plan for it: where, and of which agent.
+    pub fn no_plan_at(&self, thing: ThingId) -> Option<(usize, String)> {
+        self.needs().iter().find(|it| {
+            let Need::Decision(id) = it else { return false };
+            let of = |it: &&nova_model::Decision| it.source == "trouble" && it.is_about(thing);
+            self.decision(*id).filter(of).is_some_and(|it| nova_model::no_plan(&it.why))
+        })?;
+        Some((self.host_of(thing.0)?, of_account(&self.pick_of(thing)?.agent).0.to_owned()))
     }
 
     /// The first of these computers where this account is in use and there are others to choose.

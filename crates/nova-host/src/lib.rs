@@ -8,6 +8,7 @@ mod acts;
 mod app;
 mod awake;
 mod brain;
+mod browser;
 mod can;
 mod changes;
 mod copies;
@@ -54,6 +55,7 @@ mod tools;
 mod turn;
 mod updates;
 mod visits;
+mod whereabouts;
 mod windows;
 mod words;
 
@@ -101,6 +103,18 @@ pub use terminal::keep_places;
 #[cfg(feature = "pretend")]
 pub use updates::LOOKS;
 pub use updates::Renews;
+
+#[cfg(feature = "pretend")]
+pub enum Written {
+    State(ThingId, Mark),
+    Word(ItemId, u64),
+}
+
+#[cfg(feature = "pretend")]
+thread_local! {
+    /// A single-threaded walk can time a write before any batching or encoding.
+    pub static WRITTEN: std::cell::Cell<Option<fn(Written)>> = const { std::cell::Cell::new(None) };
+}
 
 pub struct Options {
     /// Everything this host keeps is in here. One host per folder.
@@ -357,6 +371,7 @@ struct Core {
 /// What helpers do right now, held back a moment, so that forty of them are not forty times the work for every window.
 #[derive(Default)]
 struct Steps {
+    working: HashSet<ThingId>,
     held: Vec<Row>,
     /// Up to here the windows have heard everything once they have those.
     rev: Rev,
@@ -373,6 +388,7 @@ struct Window {
     /// The one over other programs, without pages.
     small: bool,
     watches: bool,
+    short_times: bool,
     open: HashSet<ThingId>,
     /// Pages that are alive there.
     pages: Vec<ThingId>,
@@ -440,7 +456,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     })?;
     let mut store = Store::open(&folder.join("nova.db")).map_err(|e| e.to_string())?;
     tell_of_damage(&mut store).map_err(|e| e.to_string())?;
-    let nova = nova_of(&mut store, !private).map_err(|e| e.to_string())?;
+    // A test says with this file that a person begins here.
+    let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
     let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
 
     let (tasks, mut wanted) = mpsc::unbounded_channel();
@@ -610,50 +627,65 @@ fn tell_of_damage(store: &mut Store) -> nova_store::Result<()> {
     Ok(())
 }
 
-/// The main agent of this host. It is made at the first start, always under the same id. With `asks` a person begins here,
-/// who knows no agent yet: from the first command on they are asked. Whoever worked here before keeps what holds, also when
-/// they never chose it.
-fn nova_of(store: &mut Store, asks: bool) -> nova_store::Result<ThingId> {
+/// The main agent of this host. It is made at the first start, always under the same id. With `first` a person begins here:
+/// the check of each agent's own maker decides, and where one has none it asks. The first page offers another choice once.
+/// Whoever worked here before keeps what holds, also when they never chose it.
+fn nova_of(store: &mut Store, first: bool) -> nova_store::Result<ThingId> {
     let id = ThingId(Uuid::new_v5(&store.host().0, b"nova"));
     store.write(Keep::Disk, |w| {
         if w.row(id.0)?.is_some() {
             return health::shows_differs(w, id);
         }
-        if asks {
-            health::let_agents(w, nova_model::Rights::Asks)?;
+        if first {
+            health::let_agents(w, nova_model::Rights::Auto)?;
         }
         // A project that is not there: it is in no list.
-        w.put_thing(Thing::new(id, WorkspaceId(id.0), Kind::Thread { pick: None }, "Nova".into(), w.now))
+        let nova = Thing::new(id, WorkspaceId(id.0), Kind::Thread { pick: None }, "Nova".into(), w.now);
+        w.put_thing(Thing { asks_may: first, ..nova })
     })?;
     Ok(id)
 }
 
+/// Auto and one offer since 28 December. Before, a new store asked before commands and a page of its own said so.
 #[test]
-fn who_begins_is_asked_before_commands_and_who_worked_here_keeps_what_holds() {
+fn who_begins_has_auto_and_one_offer_and_who_worked_here_keeps_what_holds() {
     use nova_model::Rights;
     let folder = tempfile::tempdir().expect("a folder");
     let open = |name: &str| Store::open(&folder.path().join(name)).expect("a store");
-    let holds = |store: &mut Store| store.write(Keep::Soon, |w| health::rights(w)).expect("what holds").0;
+    let holds = |store: &mut Store, nova| {
+        let all = store.write(Keep::Soon, |w| Ok((health::rights(w)?, w.thing(nova)?.is_some_and(|it| it.asks_may))));
+        all.expect("what holds").0
+    };
 
     let mut new = open("new.db");
-    nova_of(&mut new, true).expect("a first start");
-    assert_eq!(holds(&mut new), Rights::Asks);
+    let nova = nova_of(&mut new, true).expect("a first start");
+    assert_eq!(holds(&mut new, nova), (Rights::Auto, true));
     drop(new);
     let mut again = open("new.db");
     nova_of(&mut again, true).expect("a second start");
-    assert_eq!(holds(&mut again), Rights::Asks);
-    // What they choose later is not written over.
-    again.write(Keep::Disk, |w| health::let_agents(w, Rights::All)).expect("a choice");
+    assert_eq!(holds(&mut again, nova), (Rights::Auto, true), "nobody has chosen or said anything yet");
+    // What they choose is not written over, and nothing is offered again.
+    let chooses = |w: &mut Write| {
+        health::let_agents(w, Rights::All)?;
+        health::may_is_known(w, nova)
+    };
+    again.write(Keep::Disk, chooses).expect("a choice");
     nova_of(&mut again, true).expect("a third start");
-    assert_eq!(holds(&mut again), Rights::All);
+    assert_eq!(holds(&mut again, nova), (Rights::All, false));
 
-    // From a version that wrote nothing at its first start: nobody ever chose, and agents worked without asking.
-    let mut old = open("old.db");
-    nova_of(&mut old, false).expect("an old start");
-    drop(old);
-    let mut old = open("old.db");
-    nova_of(&mut old, true).expect("the first start of this version");
-    assert_eq!(holds(&mut old), Rights::All);
+    // From older versions: one wrote nothing at its first start, and agents worked without asking. The next one asked.
+    for chose in [None, Some(Rights::Asks)] {
+        let name = format!("old-{}.db", chose.is_some());
+        let mut old = open(&name);
+        let nova = nova_of(&mut old, false).expect("an old start");
+        if let Some(rights) = chose {
+            old.write(Keep::Disk, |w| health::let_agents(w, rights)).expect("what it wrote");
+        }
+        drop(old);
+        let mut old = open(&name);
+        nova_of(&mut old, true).expect("the first start of this version");
+        assert_eq!(holds(&mut old, nova), (chose.unwrap_or(Rights::All), false));
+    }
 }
 
 /// Puts streamed words into their rows once a second while there are any, and does nothing at rest.
@@ -779,15 +811,15 @@ async fn first(
     {
         return host.serve_tools(request, ear, line, active).await;
     }
-    if let Ok(Up::Hello { protocol, window }) = serde_json::from_slice(&first) {
-        listen(host, id, (protocol, window), ear, line, from, active).await;
+    if let Ok(hello) = serde_json::from_slice(&first) {
+        listen(host, id, hello, ear, line, from, active).await;
     }
 }
 
 async fn listen(
     host: &Arc<Host>,
     id: u64,
-    (protocol, name): (u32, String),
+    nova_link::Greeting::Hello { protocol, window: name, short_times }: nova_link::Greeting,
     ear: &mut Ear,
     line: &Line,
     (guest, device): From,
@@ -821,6 +853,7 @@ async fn listen(
         device: None,
         small: name == nova_model::SMALL,
         watches: false,
+        short_times: short_times && device.is_some() && person.is_none(),
         open: HashSet::new(),
         pages: vec![],
         keeps: None,
@@ -959,6 +992,10 @@ impl Host {
     fn grow(&self, thing: ThingId, item: ItemId, more: &str) -> nova_store::Result<Option<usize>> {
         let mut core = self.core();
         let Some(at) = core.store.grow(item, more)? else { return Ok(None) };
+        #[cfg(feature = "pretend")]
+        if let Some(record) = WRITTEN.get() {
+            record(Written::Word(item, at));
+        }
         let place = core.store.place(item).unwrap_or(0);
         let to = |w: &Window| w.open.contains(&thing) && w.guest.as_ref().is_none_or(|g| g.sees(thing, place));
         core.send(&Down::Grow { thing, item, at, text: more.into() }, to);
@@ -996,6 +1033,10 @@ impl Host {
             }
             Up::Open { thing, since, last } => {
                 let core = &mut *self.core();
+                // The heading must catch up before an owner sees the command already running below it.
+                if !guest && core.steps.held.iter().any(|r| matches!(r, Row::Thing(t) if t.id == thing)) {
+                    core.tell_held(vec![]);
+                }
                 let Some(window) = core.windows.get_mut(&id) else { return Ok(()) };
                 let half = if guest { None } else { core.store.half(since) };
                 let since = if guest { 0 } else { core.store.from(since)? };
@@ -1144,8 +1185,6 @@ impl Host {
             None => {
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;
-                    let now = w.now;
-                    w.change_thing(*thing, |it| it.spoke = it.spoke.map(|was| was + 1).max(Some(now)))?;
                 }
                 match it.act {
                     Act::Rights(_) => health::chosen(w, it.id, None)?,
@@ -1217,6 +1256,7 @@ impl Host {
             get,
             Get::Hops { .. }
                 | Get::Prints { .. }
+                | Get::Seen { .. }
                 | Get::Plans
                 | Get::Paces
                 | Get::Spent { .. }
@@ -1415,6 +1455,9 @@ impl Host {
                             .and_then(|all| place::file(&all, &name, at).map(Got::File).map_err(why)),
                     );
                 });
+            }
+            Get::Seen { thing, item } => {
+                tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
             }
             Get::Join { link, digits } => self.spawn(async move {
                 let joins = async { host.outside.as_ref()?.join(link, digits).await.ok() };
@@ -1680,13 +1723,23 @@ impl Core {
 
     /// Gives every window what it watches. One that is too far behind has to start again: it must not hold up others.
     fn tell(&mut self, news: News) {
-        let News { rev, rows, mut items } = news;
+        let News { rev, mut rows, mut items } = news;
         self.works.hear(&rows);
         let waits = |w: &Window| w.guest.as_ref().is_some_and(|g| g.grant.waits());
         if rows.iter().any(|row| matches!(row, Row::Room(_) | Row::Gone(Gone::Thing(_))))
             || self.windows.values().any(waits)
         {
             guest::look_again(self);
+        }
+        // An open helper shows its command as soon as the item arrives. Its heading must be there too.
+        if let [Row::Thing(t)] = rows.as_slice()
+            && t.inside
+            && matches!(t.mark, Mark::Working { .. })
+            && items.iter().any(|item| item.thing == t.id && matches!(item.body, nova_model::Body::Call(_)))
+            && self.windows.values().any(|w| w.open.contains(&t.id))
+        {
+            self.steps.rev = rev;
+            self.tell_held(std::mem::take(&mut rows));
         }
         while let Some(thing) = items.first().map(|i| i.thing) {
             let (mine, others) = items.into_iter().partition(|i| i.thing == thing);
@@ -1719,8 +1772,21 @@ impl Core {
                 }
             }
             self.steps.rev = rev;
-            let step = |row: &Row| matches!(row, Row::Thing(t) if t.from.is_some() && !t.waits && matches!(t.mark, Mark::Working { .. }));
-            if rows.iter().all(step) && self.steps.told.is_some_and(|told| told.elapsed() < STEPS) {
+            // Only progress may wait. A short job could otherwise end before its start was shown.
+            let mut progress = true;
+            for row in &rows {
+                match row {
+                    Row::Thing(t) if t.from.is_some() && !t.waits && matches!(t.mark, Mark::Working { .. }) => {
+                        progress &= !self.steps.working.insert(t.id);
+                    }
+                    Row::Thing(Thing { id, .. }) | Row::Gone(Gone::Thing(id)) => {
+                        self.steps.working.remove(id);
+                        progress = false;
+                    }
+                    _ => progress = false,
+                }
+            }
+            if progress && self.steps.told.is_some_and(|told| told.elapsed() < STEPS) {
                 self.steps.held.retain(|held| !rows.iter().any(|row| same(held, row)));
                 self.steps.held.extend(rows);
                 self.steps.more.notify_one();
@@ -1746,19 +1812,25 @@ impl Core {
         if !self.windows.values().any(&to) {
             return;
         }
-        let out = Out::words(down);
+        let (mut full, mut short) = (None, None);
         self.windows.retain(|_, window| {
-            // News that no frame can hold are more than a window may be behind, too.
-            let behind = match &out {
-                _ if window.guest.is_some() && to(window) => {
-                    window.guest.as_mut().is_some_and(|guest| guest.news(&window.line, down))
+            let behind = if !to(window) {
+                window.line.behind()
+            } else if let Some(guest) = &mut window.guest {
+                guest.news(&window.line, down)
+            } else {
+                let small = if window.short_times {
+                    short.get_or_insert_with(|| Out::short_times(down)).as_ref()
+                } else {
+                    None
+                };
+                match small.unwrap_or_else(|| full.get_or_insert_with(|| Out::words(down))) {
+                    Ok(out) => {
+                        window.line.news(out.clone());
+                        window.line.behind()
+                    }
+                    Err(_) => true,
                 }
-                Ok(out) if to(window) => {
-                    window.line.news(out.clone());
-                    window.line.behind()
-                }
-                Ok(_) => window.line.behind(),
-                Err(_) => to(window),
             };
             if behind {
                 let words = "This window fell too far behind and has to catch up.";

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use nova_desk::{Is, Line, RowId, Shot, View};
-use nova_model::{Kind, Mark, ThingId, What};
+use nova_model::{ItemId, Kind, Mark, ThingId, What};
 use stencil_image::Limits;
 use stencil_kit::drag::{Arm, Axis};
 use stencil_ui::gfx::{Radii, Rect, Sampling, Vec2};
@@ -16,7 +16,7 @@ use stencil_ui::{
 };
 
 use super::rows::unfold;
-use crate::files::{Drawn, Seen, fine};
+use crate::files::{Drawn, Seen, far, fine};
 use crate::lately::Lately;
 use crate::nova::Nova;
 use crate::press::{open, opens, soon};
@@ -30,6 +30,8 @@ const DOTS: [u32; 2] = [1_400, 320];
 /// The places of those that are read from the disk, in points: one that goes on is as wide as the words, the largest of the
 /// small ones is a tile, and those that were read stand whole, tiny in a row and one that goes on. And the memory for them.
 const PLACES: [[f32; 2]; 4] = [[800.0, 500.0], [264.0, 165.0], [56.0, 40.0], [240.0, 150.0]];
+const TINY_ONE: usize = 2;
+const NEWEST: usize = 3;
 const KEEPS: usize = 32 << 20;
 /// How long one picture takes to become the next, in seconds.
 const FADES: f64 = 0.12;
@@ -322,13 +324,18 @@ fn path_of(doc: &Document, stage: NodeId) -> Option<(String, usize)> {
 }
 
 /// Those that were read from the disk, those and all that are being read, and all that were found there and whether they can
-/// be drawn. A file that is gone has none.
+/// be drawn. A file that is gone has none. The last are those of another computer that nobody can make small: a press shows
+/// them.
 #[derive(Default)]
 struct Read(
     Lately<(String, usize), Option<Seen>, { usize::MAX }, KEEPS>,
     RefCell<HashSet<(String, usize)>>,
     RefCell<HashMap<String, bool>>,
+    HashSet<String>,
 );
+
+/// What stands in this place comes from another computer, and is asked for by the step it belongs to.
+struct Wants(ItemId);
 
 /// How many dots each has that is kept here.
 #[cfg(test)]
@@ -361,7 +368,7 @@ fn kept(nova: &Nova, path: &str) -> bool {
 /// How many of its pictures can be drawn.
 pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
     let looks = if let Is::Work(it) = is { it.pictures.iter().filter(|it| kept(nova, it.0)).count() } else { 0 };
-    looks + of(is).iter().filter(|it| nova.desk.is_here(thing) && kept(nova, it.kept)).count()
+    looks + of(is).iter().filter(|it| is_small(nova, thing, it)).count()
 }
 
 /// The pictures that were read here and stand under this line.
@@ -373,9 +380,17 @@ fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
     }
 }
 
-/// This one can be looked at.
-pub fn is_read_here(nova: &Nova, thing: ThingId, it: &Shot) -> bool {
-    nova.desk.is_here(thing) && kept(nova, it.kept)
+/// This one can be looked at: it lies here, or on another computer of the person that did not say it is gone.
+pub fn is_there(nova: &Nova, thing: ThingId, it: &Shot) -> bool {
+    if nova.desk.is_here(thing) {
+        return kept(nova, it.kept);
+    }
+    far::sends(nova, thing) && nova.see::<Read>().2.borrow().get(it.kept) != Some(&false)
+}
+
+/// And it can stand small under its line.
+fn is_small(nova: &Nova, thing: ThingId, it: &Shot) -> bool {
+    is_there(nova, thing, it) && !nova.see::<Read>().3.contains(it.kept)
 }
 
 /// So many stand in the row under a line, in a wide pane and in a narrow one.
@@ -383,9 +398,9 @@ const TINY: [usize; 2] = [8, 5];
 
 /// Those that can be drawn, how many are gone, and whether they are of work that goes on.
 pub fn read_here<'a>(nova: &Nova, thing: ThingId, is: &Is<'a>) -> (Vec<Shot<'a>>, usize, bool) {
-    let all = if nova.desk.is_here(thing) { of(is) } else { &[] };
-    let there: Vec<_> = all.iter().filter(|it| kept(nova, it.kept)).cloned().collect();
-    let gone = all.len() - there.len();
+    let all = if nova.desk.is_here(thing) || far::sends(nova, thing) { of(is) } else { &[] };
+    let there: Vec<_> = all.iter().filter(|it| is_small(nova, thing, it)).cloned().collect();
+    let gone = all.iter().filter(|it| !is_there(nova, thing, it)).count();
     (there, gone, matches!(is, Is::Rest { .. }))
 }
 
@@ -417,7 +432,7 @@ fn pulls(doc: &mut Document, at: NodeId) {
 }
 
 /// The pictures that were read, under the line that says so. While it works that is the newest one, which changes in its
-/// place, and afterwards a row of tiny ones. A computer that is not this one has them there, and the line says it alone.
+/// place, and afterwards a row of tiny ones. Those on another computer of the person have their room until they come.
 pub fn read_stands(
     doc: &mut Document,
     node: NodeId,
@@ -465,11 +480,15 @@ pub fn read_stands(
         if let Some(path) = path_of(doc, stage) {
             // Its place is kept when another one comes there, so whoever pulls asks which one it is.
             let shot = all.iter().find(|it| it.kept == path.0);
-            let lies = shot.and_then(|it| crate::files::lay_at(nova, thing, it));
-            let new = doc.state::<Pulled>(stage).is_none();
-            doc.set_state(stage, Pulled(lies, PathBuf::from(&path.0)));
-            if new {
-                pulls(doc, stage);
+            if nova.desk.is_here(thing) {
+                let lies = shot.and_then(|it| crate::files::lay_at(nova, thing, it));
+                let new = doc.state::<Pulled>(stage).is_none();
+                doc.set_state(stage, Pulled(lies, PathBuf::from(&path.0)));
+                if new {
+                    pulls(doc, stage);
+                }
+            } else if let Some(shot) = shot {
+                doc.set_state(stage, Wants(shot.item));
             }
             read(doc, stage, nova, path);
         }
@@ -491,10 +510,18 @@ fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, usize)) {
     if let Some(Some(seen)) = cache.0.get(&path, nova.clock) {
         return paint(doc, stage, &name, seen);
     }
-    if !cache.1.borrow_mut().insert(path.clone()) {
+    let far = doc.state::<Wants>(stage).is_some();
+    // The one that stood there while it worked has all that a tiny one needs. Any other is asked for once it is in sight.
+    let larger = if far && path.1 == TINY_ONE { cache.0.get(&(path.0.clone(), NEWEST), nova.clock) } else { None };
+    if far && larger.is_none() || !cache.1.borrow_mut().insert(path.clone()) {
         return;
     }
     let (post, fine) = (nova.post(), fine(nova));
+    if let Some(seen) = larger {
+        let seen = seen.clone().map(|it| it.fitting(PLACES[TINY_ONE].map(|it| it * fine)));
+        post.send(move |n| was_read(n, path, seen));
+        return;
+    }
     std::thread::spawn(move || {
         let place = PLACES[path.1].map(|it| it * fine);
         let seen = Seen::read(Path::new(&path.0), u32::MAX)
@@ -504,7 +531,62 @@ fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, usize)) {
     });
 }
 
-pub(super) fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {
+/// The rows have their places: what is in sight and comes from another computer is asked for now, the newest first.
+pub fn asks(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
+    let mut free = if nova.desk.is_here(thing) { 0 } else { far::free(nova, thing) };
+    if free == 0 {
+        return;
+    }
+    let (room, cache) = (doc.rect(scroll).raw(), nova.see::<Read>());
+    for stage in doc.query_all_in(scroll, ".read-shots .seen-stage").unwrap_or_default().into_iter().rev() {
+        let (Some(item), Some(path)) = (doc.state::<Wants>(stage).map(|it| it.0), path_of(doc, stage)) else {
+            continue;
+        };
+        let at = doc.rect(stage).raw();
+        let seen = at.w > 0.0 && at.y < room.y + room.h && at.y + at.h > room.y;
+        let has = doc.painted::<Drawing>(stage).is_some_and(|it| it.is.0 == name(&path));
+        if !seen || has || !cache.1.borrow_mut().insert(path.clone()) {
+            continue;
+        }
+        soon(doc, move |n| far::asks_small(n, thing, item, path));
+        free -= 1;
+        if free == 0 {
+            return;
+        }
+    }
+}
+
+/// It did not come, and is asked for again when somebody sees its place.
+pub fn not_yet(nova: &mut Nova, path: &(String, usize)) {
+    nova.my::<Read>().1.get_mut().remove(path);
+    nova.my::<Sees>();
+}
+
+/// Its computer has it no more.
+pub fn gone(nova: &mut Nova, path: String) {
+    nova.my::<Read>().2.get_mut().insert(path, false);
+    nova.my::<Sees>();
+}
+
+/// Its line stands alone from now on, and a press on that shows it whole.
+pub fn only_large(nova: &mut Nova, path: String) {
+    nova.my::<Read>().3.insert(path);
+    nova.my::<Sees>();
+}
+
+/// It came from another computer.
+pub fn came_small(nova: &Nova, path: (String, usize), bytes: Vec<u8>) {
+    let (post, place) = (nova.post(), PLACES[path.1].map(|it| it * fine(nova)));
+    std::thread::spawn(move || {
+        let seen = Limits::EMBEDDED.decode_premul(&bytes).map(|it| Seen::dots(it).fitting(place));
+        post.send(move |n| match seen {
+            Some(seen) => was_read(n, path, Some(seen)),
+            None => only_large(n, path.0),
+        });
+    });
+}
+
+pub fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {
     let now = nova.clock;
     let cache = nova.my::<Read>();
     let weighs = seen.as_ref().map_or(0, Seen::weighs);

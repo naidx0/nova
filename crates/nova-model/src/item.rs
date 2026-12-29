@@ -230,6 +230,20 @@ pub struct Lasting {
 /// Longer ones are cut.
 pub const TARGET: usize = 8_000;
 
+/// The result of a step that wanted another browser: nobody refused it, and it goes on in Nova's.
+pub const IN_NOVA: &str = "Opened in Nova";
+
+impl Call {
+    /// Somebody said no to it.
+    pub fn is_refused(&self) -> bool {
+        self.state == CallState::Refused && !self.is_in_nova()
+    }
+
+    pub fn is_in_nova(&self) -> bool {
+        self.state == CallState::Refused && self.result == IN_NOVA
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CallState {

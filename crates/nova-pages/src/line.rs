@@ -144,6 +144,8 @@ pub struct Board {
     pub numbers: Numbers,
     /// Never given to an agent, not even inside other words.
     pub secrets: Vec<String>,
+    /// What stands in the secret fields while somebody writes there.
+    pub writes: Vec<String>,
     /// What the page does, whoever has it.
     pub log: Log,
     /// What the running program said, and what happened meanwhile.
@@ -184,7 +186,7 @@ impl Board {
     /// Takes every known secret out of a text.
     pub fn clean(&self, text: &str) -> String {
         let mut text = text.to_owned();
-        for secret in &self.secrets {
+        for secret in self.writes.iter().chain(&self.secrets) {
             if text == *secret || (secret.chars().count() >= 4 && text.contains(secret.as_str())) {
                 text = text.replace(secret.as_str(), "(hidden)");
             }

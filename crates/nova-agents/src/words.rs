@@ -37,8 +37,31 @@ fn answered(said: &str) -> Option<u64> {
     })
 }
 
-/// The address, or the page in a file, that this command shows in another program than Nova.
-pub fn opens_outside(command: &str) -> Option<&str> {
+/// A browser that is not Nova's, and what an agent wants there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Away {
+    /// The address, or the page in a file. Empty: it does not say one.
+    pub at: String,
+    /// The browser by the one name that Nova has for it, whatever its tool is called. Empty for a command.
+    pub who: String,
+    /// The program that a command names for it.
+    pub app: String,
+    /// The step that wants it, as its program calls it.
+    pub call: String,
+}
+
+impl Away {
+    pub fn to(at: impl Into<String>) -> Self {
+        Self { at: at.into(), ..Self::default() }
+    }
+
+    pub(crate) fn of(self, call: &Value) -> Self {
+        Self { call: call.as_str().unwrap_or_default().into(), ..self }
+    }
+}
+
+/// The page that this command shows in another program than Nova.
+pub fn opens_outside(command: &str) -> Option<Away> {
     const OPEN: [&str; 6] = ["open", "xdg-open", "start", "start-process", "explorer", "sensible-browser"];
     // Behind these another command begins.
     const BEFORE: [&str; 10] = ["&&", "||", "|", "&", "cmd", "c", "powershell", "pwsh", "-c", "-command"];
@@ -46,18 +69,66 @@ pub fn opens_outside(command: &str) -> Option<&str> {
         ["http://", "https://"].iter().any(|start| low.starts_with(start))
             || [".html", ".htm"].iter().any(|end| low.ends_with(end))
     };
+    // These say with `-a` which program, and what else stands there is no name.
+    const BY_FLAG: [&str; 3] = ["open", "xdg-open", "sensible-browser"];
+    let bare = |word: &str| word.trim_matches(['"', '\'', ';', '(', ')']).to_owned();
     command.lines().find_map(|line| {
-        let (mut begins, mut opens) = (true, false);
-        line.split_whitespace().find_map(|word| {
-            let bare = word.trim_matches(['"', '\'', ';', '(', ')']);
+        let (mut rest, mut begins, mut opens, mut app) = (line.trim_start(), true, false, String::new());
+        let (mut by_flag, mut flag) = (false, String::new());
+        while !rest.is_empty() {
+            let (word, whole, next) = if opens { argument(rest) } else { (None, first(rest), after(rest)) };
+            let bare = word.unwrap_or_else(|| bare(whole));
             let low = bare.to_lowercase();
+            if opens && page(&low) {
+                return Some(Away { app, ..Away::to(bare) });
+            }
             let name = low.rsplit(['/', '\\']).next().unwrap_or_default().trim_end_matches(".exe");
-            let found = (opens && page(&low)).then_some(bare);
-            let over = word.ends_with(';') || BEFORE.contains(&name);
-            (begins, opens) = (over, !over && (opens || begins && OPEN.contains(&name)));
-            found
-        })
+            let over = whole.ends_with(';') || BEFORE.contains(&name);
+            let starts = begins && OPEN.contains(&name);
+            if over || starts {
+                (app, by_flag) = (String::new(), BY_FLAG.contains(&name));
+            } else if opens && app.is_empty() && !bare.is_empty() && !bare.starts_with('-') {
+                app = if !by_flag || ["-a", "-b"].contains(&&*flag) { bare.clone() } else { app };
+            }
+            (begins, opens) = (over, !over && (opens || starts));
+            flag = low;
+            rest = next.trim_start();
+        }
+        None
     })
+}
+
+fn first(rest: &str) -> &str {
+    rest.split_whitespace().next().unwrap_or_default()
+}
+
+fn after(rest: &str) -> &str {
+    &rest[first(rest).len()..]
+}
+
+/// The next word as a shell takes it: what stands in quotes is one, and so is what has a space behind `\`. Then as it was
+/// written, and the rest. `None`: it is a plain word, or a quote that begins further out ends here.
+fn argument(rest: &str) -> (Option<String>, &str, &str) {
+    if let Some(quote) = rest.chars().next().filter(|it| ['"', '\''].contains(it))
+        && let Some(end) = rest[1..].find(quote)
+    {
+        let whole = end + 2 + first_len(&rest[end + 2..]);
+        return (Some(rest[1..=end].into()), &rest[..whole], &rest[whole..]);
+    }
+    let (mut end, mut word) = (first(rest).len(), first(rest).to_owned());
+    while word.ends_with('\\') && rest[end..].starts_with(' ') && !first(&rest[end + 1..]).is_empty() {
+        let more = first_len(&rest[end + 1..]);
+        word.pop();
+        word = format!("{word} {}", &rest[end + 1..end + 1 + more]);
+        end += 1 + more;
+    }
+    let is_one = word.contains(' ');
+    (is_one.then(|| word.trim_matches(['"', '\'', ';']).into()), &rest[..end], &rest[end..])
+}
+
+/// How much belongs to a word that goes on here.
+fn first_len(rest: &str) -> usize {
+    rest.find(char::is_whitespace).unwrap_or(rest.len())
 }
 
 /// What stands in a list. Nothing when it is none.
@@ -347,9 +418,13 @@ pub(crate) fn differ(old: &str, new: &str) -> Changes {
 const CHROME: &str = nova_model::OUTSIDE[0];
 const EDGE: &str = nova_model::OUTSIDE[1];
 const PLAYWRIGHT: &str = nova_model::OUTSIDE[2];
-const OF_CODEX: &str = nova_model::OUTSIDE[3];
+pub(crate) const OF_CODEX: &str = nova_model::OUTSIDE[3];
 const A_MAC: &str = nova_model::OUTSIDE[4];
 const A_COMPUTER: &str = nova_model::OUTSIDE[5];
+/// That of OMP.
+pub(crate) const ITS_OWN: &str = "its own browser";
+/// A command opens a page there.
+pub const THEIRS: &str = "your browser";
 /// What a program of an agent runs by itself, and not in a shell.
 const SCRIPT: &str = "JavaScript";
 
@@ -361,6 +436,25 @@ pub(crate) fn computer() -> &'static str {
 /// Whether such a step has one word for something that is not of Nova. All others with one word are tools of the agent's own.
 pub fn is_outside(name: &str) -> bool {
     [CHROME, EDGE, SCRIPT].contains(&name)
+}
+
+/// The address in a piece of code, if there is just one: of several nobody knows which it opens.
+pub(crate) fn only_address(code: &str) -> Option<&str> {
+    let ends = |c: char| c.is_whitespace() || "'\"`<>(){}\\".contains(c);
+    let mut all = code.split(ends).filter(|it| it.starts_with("https://") || it.starts_with("http://"));
+    let first = all.next()?;
+    all.all(|it| it == first).then_some(first)
+}
+
+/// The address that this step opens in a browser which is not Nova's. Empty: it is one, and does not say where.
+pub(crate) fn site(tool: &Tool, input: &Value) -> Option<Away> {
+    match tool {
+        Tool::Run => opens_outside(input["command"].as_str()?),
+        Tool::Other(name) if [CHROME, EDGE, PLAYWRIGHT, OF_CODEX, ITS_OWN].contains(&&**name) => {
+            Some(Away { who: name.clone(), ..Away::to(input["url"].as_str().unwrap_or_default()) })
+        }
+        _ => None,
+    }
 }
 
 /// The last picture of what a tool gave, in base64. A larger one than a screen gives is not kept.
@@ -644,6 +738,18 @@ pub fn time(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_says_where_it_goes_only_when_it_names_one_address() {
+        for (code, is) in [
+            ("await browser.open('https://a.test/x?y=1')", Some("https://a.test/x?y=1")),
+            ("open(`http://localhost:3000`); open(\"http://localhost:3000\")", Some("http://localhost:3000")),
+            ("open('https://a.test'); open('https://b.test')", None),
+            ("open(where)", None),
+        ] {
+            assert_eq!(only_address(code), is, "{code}");
+        }
+    }
 
     /// As the programs themselves word it.
     #[test]

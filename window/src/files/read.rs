@@ -120,6 +120,13 @@ impl Seen {
         Self { is, size: Size::new(width as f32, height as f32), on_light, says: None }
     }
 
+    /// One dot that nobody sees.
+    pub fn nothing() -> Self {
+        let bytes = vec![0; 4];
+        let is = Drawn::Dots(Arc::new(ImageData { width: 1, height: 1, format: ImageFormat::Rgba8Premul, bytes }));
+        Self { is, size: Size::new(1.0, 1.0), on_light: false, says: None }
+    }
+
     /// `large`: no side has more dots than this.
     pub fn read(path: &Path, large: u32) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|why| gone(&why))?;

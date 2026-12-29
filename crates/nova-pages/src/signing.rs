@@ -19,6 +19,8 @@ use crate::{End, Form, Holder, Logins, Making, News, Offer, PageId, Profile, Sec
 
 /// A site has taken a sign-in when its form is gone for so long. Some take it away while they look.
 const TAKEN: Duration = Duration::from_secs(3);
+/// A page says at most every four seconds that it fetched something. So long after it, that is looked at too.
+const FETCHED: Duration = Duration::from_millis(4200);
 /// A form that still stands after this time took nothing, whatever becomes of the page later. One that is out of sight for
 /// so long, with the password still in it, took it.
 const DECIDED: Duration = Duration::from_secs(10);
@@ -392,6 +394,14 @@ impl Page {
         });
     }
 
+    /// The page fetched something by itself, and with that a site can renew a sign-in, or make one.
+    pub fn fetched(self: &Rc<Self>) {
+        if self.uses() == Profile::Mine {
+            self.lasts(&self.shared.board().address.clone());
+            self.came_in();
+        }
+    }
+
     /// What the scripts in the page say of a sign-in. Only the person's hand counts.
     pub fn signs(self: &Rc<Self>, what: &Value) {
         if let Some(form) = what["form"].as_u64() {
@@ -410,11 +420,16 @@ impl Page {
             return self.tell(News::Makes(far));
         }
         if what["fetched"] == true {
-            if self.uses() == Profile::Mine {
-                self.lasts(&self.shared.board().address.clone());
-                self.came_in();
+            if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
+                self.fetched();
+                inner.timer(self.id, Timer::Fetched, FETCHED);
             }
             return;
+        }
+        if let Some(all) = what["writes"].as_array() {
+            let mut all: Vec<_> = all.iter().filter_map(|it| it.as_str().map(str::to_owned)).collect();
+            all.sort_by_key(|it| std::cmp::Reverse(it.len()));
+            return self.shared.note(|board| board.writes = all);
         }
         if let Some(all) = what["hides"].as_array() {
             return all.iter().filter_map(Value::as_str).for_each(|it| self.hides(&Secret::new(it.into())));

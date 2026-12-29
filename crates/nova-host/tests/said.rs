@@ -36,6 +36,7 @@ async fn stopped_before_it_was_handed_over_it_is_not_sent_and_the_program_stays(
             why: String::new(),
             wants: Wants::Leave,
             helper: None,
+            site: None,
         })
         .await;
         sleep(Duration::from_millis(5)).await;
@@ -729,6 +730,7 @@ async fn one_stop_is_enough_also_when_more_was_written() {
     let first = p.begin().await;
     let ask = Event::Ask {
         helper: None,
+        site: None,
         key: "q".into(),
         kind: AskKind::Choice { options: vec![], many: false, free: true },
         text: "?".into(),
@@ -1346,6 +1348,7 @@ pub(crate) mod start_stop {
                 why: String::new(),
                 wants: Wants::Leave,
                 helper: None,
+                site: None,
             })
             .await;
         tokio::select! {
@@ -1505,6 +1508,7 @@ pub(crate) mod start_stop {
                     why: String::new(),
                     wants: Wants::Leave,
                     helper: None,
+                    site: None,
                 })
                 .await;
             tokio::select! {

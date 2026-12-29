@@ -46,6 +46,8 @@ mod names;
 #[cfg(test)]
 mod names_tests;
 pub use models::{Models, TALL, open as choose_model, turn as who_answers};
+#[cfg(test)]
+mod afar_tests;
 mod may;
 mod passed;
 mod prints;
@@ -723,6 +725,7 @@ impl Area for Talk {
                 None => doc.exclude_item_from_copy(self.list, i),
             }
         }
+        sees::asks(doc, nova, self.thing, self.scroll);
         crate::fresh::runs::fit_all(doc);
         if doc.has_class(self.at, "fresh") {
             crate::fresh::fit(doc, self.dock, nova, self.thing, &mut self.new);

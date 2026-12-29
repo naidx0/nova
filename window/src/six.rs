@@ -123,6 +123,41 @@ fn pictures_of_what_the_six_ask_and_of_their_memory() {
     }
 }
 
+/// An agent wants the prices in the person's Chrome. Its page stands beside its talk, and nobody was asked.
+#[test]
+#[ignore = "pictures"]
+fn pictures_of_an_agent_that_uses_novas_browser() {
+    for look in ["gray", "black"] {
+        let mut s = with("claude");
+        let plays = json!({"What does the big box cost?":
+            "say I look at the prices.\nreaches https://example.com/prices\nsay The big box costs 24 euros, with delivery."});
+        std::fs::write(s.folder().join("plays.json"), plays.to_string()).unwrap();
+        s.window.nova.act(|d| {
+            d.set("frame", look);
+        });
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.say("What does the big box cost?");
+        s.until("its words", |s| s.says(".pane").contains("24 euros"));
+        rests(&mut s);
+        assert!(s.all(".question").is_empty(), "nobody is asked");
+        assert_eq!(
+            s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Page { .. })).count(),
+            1
+        );
+        for (wide, high) in [(1440.0, 900.0), (860.0, 700.0)] {
+            s.still_at(&format!("browser-{look}-talk-{wide}"), wide, high);
+        }
+        assert!(!s.says(".pane").contains("ot allowed"), "nobody refused it: {}", s.says(".pane"));
+        for (wide, high) in [(1440.0, 900.0), (860.0, 700.0)] {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.run(300.0);
+            crate::control::to_setting(&mut s.window.nova, "agents-use");
+            s.run(500.0);
+            s.still_at(&format!("browser-{look}-settings-{wide}"), wide, high);
+        }
+    }
+}
+
 /// What the person lets agents do counts for all of them, and two of them cannot be told.
 #[test]
 #[ignore = "pictures"]

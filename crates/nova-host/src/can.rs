@@ -10,7 +10,7 @@ struct Can {
     says: &'static str,
 }
 
-const ALL: [Can; 12] = [
+const ALL: [Can; 13] = [
     CANVAS,
     Can {
         words: "browser browse website internet chrome webpage",
@@ -29,13 +29,18 @@ const ALL: [Can; 12] = [
     },
     Can {
         words: "inbox mail email",
-        tool: "start",
-        says: "Inbox: `find` with sql \"help\" says how to look through it.",
+        tool: "inbox",
+        says: "Inbox: `inbox` with words, a name or a source, and with an id for all of one.",
     },
     Can {
         words: "routine schedule reminder timer cron",
         tool: "settings",
         says: "Routine: `settings` with what \"routine\", and in to a short name, when and what, like \"Week, Fridays at 9:00 and 16:00: say what was done\".",
+    },
+    Can {
+        words: "settings setting preferences permission permissions allow allowed",
+        tool: "settings",
+        says: "Settings: `settings` without anything lists them, and changes one when the person asks. What agents may do: the person opens Settings, General, \"What agents may do\".",
     },
     Can {
         words: "plan",
@@ -67,8 +72,8 @@ const ALL: [Can; 12] = [
 
 const CANVAS: Can = Can {
     words: "canvas draw drawing sketch whiteboard diagram flowchart",
-    tool: "run",
-    says: "Canvas: a drawing beside your session. `run` with page \"Name.canvas.stx\" begins one and draws. How to draw: `read` \"canvas\".",
+    tool: "draw",
+    says: "Canvas: a drawing beside your session. `draw` with page \"Name.canvas.stx\" begins one and draws. How to draw: `read` \"canvas\".",
 };
 
 /// They say only that one wants it.

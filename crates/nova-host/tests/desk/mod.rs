@@ -187,6 +187,8 @@ pub struct Window {
     pub windows: Vec<WindowAsk>,
     /// What Nova does here.
     pub heres: Vec<tools::DoHere>,
+    pub sets: Vec<tools::SetHere>,
+    answered: HashSet<AskId>,
     /// Pages whose address an agent opened once more.
     pub again: Vec<ThingId>,
     /// What runs for sessions, as the host said it last.
@@ -254,6 +256,8 @@ impl Window {
             pages: vec![],
             windows: vec![],
             heres: vec![],
+            sets: vec![],
+            answered: HashSet::new(),
             again: vec![],
             jobs: vec![],
             waits: vec![],
@@ -379,12 +383,60 @@ impl Window {
             Down::Window(ask) => self.windows.push(ask),
             Down::Here(it) => self.heres.push(it),
             Down::Again { page } => self.again.push(page),
-            Down::SetHere(_) => {}
+            Down::SetHere(it) => self.sets.push(it),
             Down::PageCut { id } => self.cuts.push(id),
             Down::PageMay { by, site, may, everywhere } => {
                 self.may.push((by, site, if everywhere { SiteMay::Everywhere } else { may }))
             }
         }
+    }
+
+    /// Answers all that a window or the person is asked, as far as one without a screen can: so no tool of an agent waits in
+    /// vain, and none goes to look for its answer elsewhere. A test holds it against the list of tools. Gives what was drawn.
+    pub fn answers(&mut self) -> Vec<serde_json::Value> {
+        let mut drawn = vec![];
+        for ask in std::mem::take(&mut self.pages) {
+            let file = self.things.get(&ask.page).and_then(|it| it.kind.file());
+            let steps = match &ask.want {
+                PageWant::Run { program, .. } => serde_json::from_str::<serde_json::Value>(program).ok(),
+                PageWant::Look => None,
+            };
+            let text = match (steps.filter(|it| it["do"].is_array()), &file) {
+                (Some(steps), Some(file)) => {
+                    let shape = r#"{"stencil": 3, "snapshot": {"format": 1, "shapes": [{"id": "aaaa111122223333"}]}}"#;
+                    std::fs::write(file, shape).unwrap();
+                    drawn.push(steps);
+                    "Done.".to_owned()
+                }
+                (_, Some(file)) => std::fs::read_to_string(file).unwrap_or_default(),
+                _ => "This page is empty.".into(),
+            };
+            self.send(Up::Paged { id: ask.id, answer: PageAnswer { ok: true, text, ..PageAnswer::default() } });
+        }
+        let says = |id, text: &str| {
+            let answer = PageAnswer { ok: true, text: text.into(), ..PageAnswer::default() };
+            self.up.send(Up::Paged { id, answer }).ok();
+        };
+        std::mem::take(&mut self.windows).iter().for_each(|it| says(it.id, "This window is empty."));
+        std::mem::take(&mut self.heres).iter().for_each(|it| says(it.id, "Done."));
+        // As a window lists them.
+        let all = "may: What agents may do = Bypass (Ask before commands, Auto, Bypass)\nframe: Window frame = Night (Night, Ultra dark)";
+        std::mem::take(&mut self.sets).iter().for_each(|it| says(it.id, all));
+        let open = |it: &Item| match &it.body {
+            Body::Ask(ask) if ask.state == AskState::Open => Some((ask.id, ask.kind.clone())),
+            _ => None,
+        };
+        let asks: Vec<_> = self.items.values().flat_map(|it| it.values()).filter_map(open).collect();
+        for (ask, kind) in asks.into_iter().filter(|it| !self.answered.contains(&it.0)).collect::<Vec<_>>() {
+            let answer = match kind {
+                AskKind::Permission { .. } => Answer::Deny,
+                AskKind::Choice { options, .. } if options.is_empty() => Answer::Words("Yes".into()),
+                AskKind::Choice { .. } => Answer::Picked(vec![0]),
+            };
+            self.answered.insert(ask);
+            self.send(Up::Do(Do { id: ActId::new(), act: Act::Answer { ask, answer } }));
+        }
+        drawn
     }
 
     /// Closes the window, and waits for what was said to arrive.

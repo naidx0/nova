@@ -241,6 +241,35 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             r#"<style>@keyframes m{to{transform:translateX(600px)}}#run{animation:m 1s linear infinite alternate}</style>
             <button id=run onclick="document.title='caught'">Runner</button>"#,
         ),
+        // Runs until another page of another site comes in its place, with what the address says.
+        "/leaves" => page(&format!(
+            r#"<style>@keyframes m{{to{{transform:translateX(300px)}}}}.runs{{animation:m 1s linear infinite alternate}}</style>
+            <button id=start onclick="run.className='runs';setTimeout(()=>location='http://localhost:{port}/arrives'+location.search,900)">Start</button>
+            <p><button id=run>Pay</button></p>"#,
+        )),
+        // It goes as soon as a hand comes near, and the next one takes its time.
+        "/leaves-late" => page(&format!(
+            r#"<p><button id=run onmousemove="location='/arrives-late?{query}'">Pay</button></p>"#
+        )),
+        "/arrives-late" => {
+            std::thread::sleep(Duration::from_millis(700));
+            answer("/arrives", query, body, cookie, port)
+        }
+        // Names that differ only at their end.
+        "/leaves-long" => page(&format!(
+            r#"<style>@keyframes m{{to{{transform:translateX(300px)}}}}.runs{{animation:m 1s linear infinite alternate}}</style>
+            <button id=start onclick="run.className='runs';setTimeout(()=>location='/arrives?long',900)">Start</button>
+            <p><button id=run>{} Pay Ada</button></p>"#,
+            "A".repeat(100)
+        )),
+        "/arrives" => page(&format!(
+            r#"<p><button id=run onclick="out.textContent='pressed '+ ++n">{}</button></p><p id=out>-</p><script>let n=0</script>"#,
+            match query {
+                "same" => "Pay".into(),
+                "long" => format!("{} Pay Bob", "A".repeat(100)),
+                _ => "Delete".to_owned(),
+            },
+        )),
         // Steps aside for one picture and is back in the next, for ever.
         "/blinks" => page(
             r#"<button id=b style='position:absolute;left:0;top:90px;width:200px;height:60px' onclick="document.title='caught'">Blinker</button>
@@ -465,6 +494,9 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             let words = field(query, "p");
             page(&format!("<form><label>Name <input name=n autofocus onfocus=\"document.title='name'\"></label><label>Password <input name=p type=password></label><button>Sign in</button></form><p>You wrote {words}</p><button>Not {words}</button><ul><li>{words} <button>Pick</button><li>Plums <button>Pick</button></ul>"))
         }
+        // It writes the password down while one is still there.
+        "/writes-along" => page("<input type=password autofocus onfocus=\"document.title='p'\" oninput=\"setTimeout(()=>{history.replaceState(0,'','?p='+value);document.title='has '+value},300)\">"),
+        "/writes-down" => page("<input id=p type=password autofocus onfocus=\"document.title='p'\" onchange=\"setTimeout(()=>{history.replaceState(0,'','?p='+value);document.title='has '+value},300)\"><input>"),
         "/walled" => match query {
             _ if !cookie.contains("never") => ("WWW-Authenticate: Basic realm=x\r\n".into(), "no".into()),
             _ => page(""),

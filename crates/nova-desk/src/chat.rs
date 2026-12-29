@@ -1165,7 +1165,7 @@ impl Chat {
     /// The turn ended here right with a no, so nobody pressed Stop.
     fn a_no_ended(&self, end: u64) -> bool {
         let last = self.before(end).find(|i| !self.is_told(i));
-        last.is_some_and(|i| matches!(&i.body, Body::Call(call) if call.state == CallState::Refused))
+        last.is_some_and(|i| matches!(&i.body, Body::Call(call) if call.is_refused()))
     }
 
     /// What was said while it worked is read after all of that, so there it stands: right before the work that it began, and
@@ -1527,6 +1527,7 @@ impl Chat {
         let how = match it.state {
             CallState::Running => return None,
             CallState::Done => "Done",
+            CallState::Refused if it.is_in_nova() => words::KEPT,
             CallState::Refused => words::NOT_ALLOWED,
             CallState::CutOff => "Stopped",
             CallState::Failed => "Failed",
@@ -1783,7 +1784,7 @@ impl Chat {
         }
         // What failed and was not put right or was not allowed, and what the person opened.
         let last = |it: &Step| it.1.last().map_or(it.0.n, |i| i.n).max(first.n);
-        let refused = |i: &Item| matches!(&i.body, Body::Call(call) if call.state == CallState::Refused);
+        let refused = |i: &Item| matches!(&i.body, Body::Call(call) if call.is_refused());
         let still = if all().any(crate::story::failed) { crate::story::still_wrong(all()) } else { HashSet::new() };
         let mut wrong: Vec<_> =
             steps.iter().filter(|it| it.1.iter().any(|i| refused(i) || still.contains(&i.id))).collect();

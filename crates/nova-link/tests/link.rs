@@ -192,6 +192,24 @@ async fn after_a_break_it_asks_from_where_it_was_and_sends_unanswered_acts_again
     assert_eq!(host.hear().await, fresh);
 }
 
+/// Whoever asked need not know that the line broke: the same computer hears the question again, under its number.
+#[tokio::test]
+async fn a_question_without_an_answer_is_asked_again_after_a_break() {
+    let (_folder, local) = folder();
+    let mut door = local.listen().unwrap();
+    let (up, mut down) = connect(local, "test");
+    let owner = HostId::new();
+    let mut one = Host::accept(&mut door, owner).await;
+    assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+    let asks = Up::Get { id: 7, get: Get::Seen { thing: ThingId::new(), item: nova_model::ItemId::new() } };
+    up.send(asks.clone()).unwrap();
+    assert_eq!(one.hear().await, asks);
+    drop(one);
+    assert!(matches!(down.recv().await, Some(Down::Bye { .. })));
+    let mut again = Host::accept(&mut door, owner).await;
+    assert_eq!(again.hear().await, asks);
+}
+
 #[tokio::test]
 async fn a_replacement_gets_no_old_questions_pages_or_work_queued_during_hello() {
     let (_folder, local) = folder();

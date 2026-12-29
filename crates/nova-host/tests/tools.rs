@@ -1226,7 +1226,7 @@ async fn nova_sees_what_everybody_does_in_every_project() {
     assert!(!nova.is_empty(), "{told:?}");
     let browser = |l: &&String| l.contains("You have a browser of your own");
     assert_eq!(told.iter().filter(browser).count(), 0, "{told:?}");
-    assert!(nova.iter().all(|l| l.contains("On sites work with open and run, never a command; that needs a window.")));
+    assert!(nova.iter().all(|l| l.contains(tools::BROWSER)));
 }
 
 /// "Which agents and tabs are open?" is one look and not a dozen searches.
@@ -2435,22 +2435,23 @@ async fn an_agent_finds_the_canvas_with_its_first_call() {
     let one = p.thread(space, "Clerk").await;
     let shop = p.folder.path().join("shop");
     let steps = r#"[{"add": "box", "at": [0, 0], "words": "Supplier"}]"#;
-    let run = |page: &str, program: &str| tool("run", json!({"page": page, "program": program}));
+    let run = |page: &str, steps: &str| tool("draw", json!({"page": page, "steps": steps}));
     let list = nova_mcp::list(&[]);
-    let about = list.iter().find(|it| it["name"] == "run").unwrap()["description"].to_string();
-    assert!(about.contains("canvas"), "the word of the person stands there: {about}");
+    let about = |name: &str| list.iter().find(|it| it["name"] == name).expect(name)["description"].to_string();
+    assert!(about("draw").contains("canvas"), "the word of the person stands there: {}", about("draw"));
+    assert!(!about("run").contains("canvas"), "one way to draw is enough: {}", about("run"));
     // The agent chooses the word by itself. Nobody has said it yet, so nothing is found and the line in the talk says so.
     let plays = json!({"Draw our stock": tool("find", json!({"words": "canvas"}))});
     std::fs::write(p.folder.path().join("plays.json"), plays.to_string()).unwrap();
     let said = p.does(one, "Draw our stock").await;
-    assert!(said[0].contains("`run` with page \"Name.canvas.stx\""), "{said:?}");
+    assert!(said[0].contains("`draw` with page \"Name.canvas.stx\""), "{said:?}");
     let last = p.w.all(one).filter_map(|i| if let Body::Did(d) = &i.body { Some(d) } else { None }).last();
     assert!(last.is_some_and(tools::Did::found_nothing), "{last:?} {said:?}");
     for words in ["canvas", "the canvas", "canvas draw diagram", "whiteboard"] {
         let said = p.does(one, &tool("find", json!({"words": words}))).await;
-        assert!(said[0].contains("`run` with page \"Name.canvas.stx\""), "{words}: {said:?}");
+        assert!(said[0].contains("`draw` with page \"Name.canvas.stx\""), "{words}: {said:?}");
         // Its own words are found too. How it is done stands before all of that.
-        let how = said[0].find("`run`").unwrap();
+        let how = said[0].find("`draw`").unwrap();
         assert!(said[0].find("<data").is_none_or(|found| how < found), "{words}: {said:?}");
     }
     let said = p.does(one, &tool("read", json!({"what": "canvas"}))).await;
@@ -2487,13 +2488,146 @@ async fn an_agent_finds_the_canvas_with_its_first_call() {
     assert!(said[0].contains("Nothing was done yet") && said[0].contains("Login flow.canvas.stx"), "{said:?}");
     assert!(said[1].contains("Opened") && said[1].contains("Nothing is on it yet"), "{said:?}");
     let said = p.does(one, &run("9f3ab2", steps)).await;
-    assert!(said[0].contains("no such page"), "a number is no name: {said:?}");
+    assert!(said[0].contains("no drawing"), "a number is no name: {said:?}");
     assert_eq!(std::fs::read_dir(&shop).unwrap().count(), 3);
 
     p.w.ok(Act::Rights(Rights::Reads)).await;
     let two = p.thread(space, "Reader").await;
     let said = p.does(two, &tool("find", json!({"words": "whiteboard"}))).await;
-    assert!(!said[0].contains("`run`"), "it may not draw: {said:?}");
+    assert!(!said[0].contains("`draw`"), "it may not draw: {said:?}");
+}
+
+/// Left out, the page is the drawing that is open, and else a new one. What only looks begins none.
+#[tokio::test]
+async fn draw_needs_no_page_and_takes_its_steps_in_each_way() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let shop = p.folder.path().join("shop");
+    let draw = |given: serde_json::Value| tool("draw", given);
+    let step = json!({"add": "box", "at": [0, 0], "words": "Supplier"});
+
+    for steps in [json!([]), json!({"look": true}), json!([{"look": "Checkout"}]), json!([{"show": ["3f2a"]}])] {
+        let said = p.does(one, &draw(json!({"steps": steps}))).await;
+        assert!(said[0].contains("no drawing") || said[0].contains("a list of steps"), "{steps}: {said:?}");
+    }
+    // As if it were a grid: three drawings of a real agent were written so, and all of it would lie on one pile.
+    let grid = json!([{"add": "box", "id": "a", "at": [0, 0]}, {"add": "box", "id": "b", "at": [2, 1]}, {"add": "arrow", "from": "a", "to": "b"}]);
+    let said = p.does(one, &draw(json!({"steps": grid}))).await;
+    assert!(said[0].contains("one pile") && said[0].contains("180 wide"), "{said:?}");
+    assert!(p.w.pages.is_empty(), "nothing was asked of a window");
+    assert_eq!(std::fs::read_dir(&shop).unwrap().count(), 0, "to look makes nothing");
+
+    let steps = [
+        (json!([step]), false, false),
+        (json!([step]).to_string().into(), false, false),
+        (step.clone(), false, false),
+        (json!({"do": [step], "look": true}), true, false),
+        (json!([step, {"look": true}]), true, false),
+        (json!([{"do": [step], "propose": true}]), false, true),
+    ];
+    for (n, (steps, look, propose)) in steps.into_iter().enumerate() {
+        p.w.say(one, &draw(json!({"steps": steps}))).await;
+        p.w.until("the steps", |w| w.pages.len() == n + 1).await;
+        let ask = p.w.pages[n].clone();
+        let PageWant::Run { program, .. } = &ask.want else { panic!("{ask:?}") };
+        let program: serde_json::Value = serde_json::from_str(program).unwrap();
+        assert_eq!(program["do"], json!([step]), "{steps}");
+        assert_eq!((program["look"] == true, program["propose"] == true), (look, propose), "{steps}");
+        assert_eq!(ask.page, p.w.pages[0].page, "it goes on in the same drawing");
+        let answer = PageAnswer { ok: true, text: "a1 box".into(), ..Default::default() };
+        p.w.send(Up::Paged { id: ask.id, answer });
+        p.w.until("the end of the turn", |w| !w.busy(one)).await;
+        std::fs::write(shop.join("Drawing.canvas.stx"), DRAWN).unwrap();
+    }
+    assert_eq!(std::fs::read_dir(&shop).unwrap().count(), 1);
+
+    // In a frame `at` counts from its corner, and words may lie on their box: that is no pile.
+    let near = json!([
+        {"add": "frame", "id": "f", "at": [0, 0], "words": "Checkout"},
+        {"add": "box", "in": "f", "at": [10, 10]},
+        {"add": "box", "at": [0, 0]},
+        {"add": "text", "at": [10, 10], "words": "Pay"},
+        {"add": "round", "at": [5, 5], "size": [20, 20]},
+    ]);
+    let before = p.w.pages.len();
+    p.w.say(one, &draw(json!({"steps": near}))).await;
+    p.w.until("the steps in a frame", |w| w.pages.len() == before + 1).await;
+    let answer = PageAnswer { ok: true, text: "f frame".into(), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[before].id, answer });
+    p.w.until("the end of the turn", |w| !w.busy(one)).await;
+}
+
+/// What an agent has here for a try-out answers, each tool in the list. One did not, and a real agent went to look for the
+/// answer in the files of the person.
+#[tokio::test]
+async fn the_window_of_a_tryout_answers_every_tool() {
+    const SILENT: [&str; 3] = ["did not answer in time", "has not answered yet", "No window of Nova"];
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let shop = p.folder.path().join("shop");
+    // The one name that every argument has is one that is there, so that each tool gets as far as the window.
+    let name = "prices.html";
+    std::fs::write(shop.join(name), "<h1>Prices</h1>").unwrap();
+    let given = |about: &serde_json::Value| match (about["enum"].as_array(), about["type"].as_str()) {
+        (Some(one), _) => one[0].clone(),
+        (_, Some("string")) => json!(name),
+        (_, Some("integer")) => json!(1),
+        (_, Some("boolean")) => json!(false),
+        (_, Some("array")) if about["items"]["type"] == "array" => json!([[name, "1"]]),
+        (_, Some("array")) if about["items"]["type"] == "object" => {
+            json!([{"add": "box", "words": "Pay", "at": [0, 0]}])
+        }
+        (_, Some("array")) => json!([name, "Two"]),
+        _ => json!({}),
+    };
+    // Without an answer it is seen here. In a world of its own: `find` lists the last words of every session.
+    let mut silent = Place::new();
+    let there = silent.project("shop").await;
+    let one = silent.thread(there, "Clerk").await;
+    let said = silent.does(one, &tool("settings", json!({}))).await;
+    assert!(said[0].contains(SILENT[0]), "{said:?}");
+    p.w.answers();
+
+    for it in nova_mcp::list(&[]) {
+        let (tool_name, schema) = (it["name"].as_str().unwrap(), &it["inputSchema"]);
+        let all = schema["properties"].as_object().unwrap();
+        let needs = |name: &str| schema["required"].as_array().is_some_and(|it| it.iter().any(|it| it == name));
+        for whole in [false, true] {
+            let with: serde_json::Map<_, _> = all
+                .iter()
+                .filter(|(name, _)| whole || needs(name.as_str()))
+                .map(|(name, about)| (name.clone(), given(about)))
+                .collect();
+            let one = p.thread(space, &format!("Clerk {tool_name} {whole}")).await;
+            let opens = tool("open", json!({"what": name}));
+            p.w.say(one, &format!("{opens}\n{}", tool(tool_name, with.into()))).await;
+            let end = Instant::now() + LONG_ENOUGH;
+            while p.w.ends(one).is_empty() {
+                assert!(Instant::now() < end, "{tool_name} waits for ever");
+                p.w.answers();
+                p.w.wait(20).await;
+            }
+            let said = p.w.words(one).join("\n");
+            assert!(SILENT.iter().all(|it| !said.contains(it)), "{tool_name}, all of it {whole}: {said}");
+        }
+    }
+}
+
+/// The list says the three that are used most. The rest an agent hears when it asks.
+#[tokio::test]
+async fn show_without_anything_says_what_else_an_answer_can_hold() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let said = p.does(one, &tool("show", json!({}))).await;
+    for fence in
+        ["numbers", "steps", "colors", "choice", "choices", "slider", "day", "compare", "pictures", "page", "mermaid"]
+    {
+        assert!(said[0].contains(&format!("```{fence}\n")), "{fence}: {}", said[0]);
+    }
+    let said = p.does(one, &tool("show", json!({"title": "Orders"}))).await;
+    assert!(said[0].contains("at least two columns"), "{said:?}");
 }
 
 /// A drawing with one shape on it, as far as the engine looks.
@@ -2566,7 +2700,7 @@ async fn what_the_person_chose_with_at_is_said_with_how_it_begins() {
     let said = told(&mut p, &["nova:tool/canvas", "nova:tool/terminal", "nova:tool/connector/linear-1/Linear"]).await;
     for words in [
         "The person chose these of nova's tools",
-        "`run` with page \"Name.canvas.stx\", called after what will be on it",
+        "`draw` with page \"Name.canvas.stx\", called after what will be on it",
         "{\"add\": \"box\"",
         "Terminal: `open` with \"$ command\"",
         "Linear, a connected service: `find_tool` with \"linear-1\"",
@@ -2616,11 +2750,11 @@ async fn the_steps_in_the_message_draw_with_the_first_call() {
     p.w.ok(act).await;
     p.w.until("the end of the turn", |w| w.ends(one).len() == 1).await;
     let log = told_all(&p);
-    let (_, how) = log.split_once("not JavaScript: ").unwrap();
+    let (_, how) = log.split_once("a JSON list of steps: ").unwrap();
     let steps = &how[..how.find("}]").unwrap() + 2];
     let whole = &how[..how.find("all else that you can draw.").unwrap()];
     assert!(whole.len() < 600, "{} bytes", whole.len());
-    p.w.say(one, &tool("run", json!({"page": "Shop.canvas.stx", "program": steps}))).await;
+    p.w.say(one, &tool("draw", json!({"page": "Shop.canvas.stx", "steps": steps}))).await;
     p.w.until("the steps", |w| w.pages.len() == 1).await;
     p.w.send(Up::Paged { id: p.w.pages[0].id, answer: PageAnswer { ok: true, ..Default::default() } });
     p.w.until("the end of the turn", |w| !w.busy(one)).await;
@@ -2760,9 +2894,11 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("browser", "`open` with an address"),
         ("terminal", "`open` with \"$ command\""),
         ("library", "`find` with words"),
-        ("inbox", "`find` with sql"),
+        ("inbox", "`inbox` with words"),
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
+        ("settings", "Settings, General"),
+        ("permissions", "What agents may do"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {

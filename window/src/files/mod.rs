@@ -79,6 +79,8 @@ const HIDDEN: usize = 64 << 20;
 /// What is open, and how each was left. A tab one comes back to stands where it stood.
 #[derive(Default)]
 pub struct Files {
+    /// Of a picture that stands in a tab of its own the talk whose agent saw it.
+    alone: HashMap<ThingId, ThingId>,
     open: HashMap<ThingId, Open>,
     /// Closed, and without what was in them: how each was left.
     left: HashMap<ThingId, Open>,
@@ -220,6 +222,7 @@ pub fn leave(nova: &Nova) {
 pub fn comes(nova: &mut Nova) {
     nova.see::<watch::Watch>().rests(nova.undrawn);
     rests(nova);
+    far::rests(nova);
     let now = nova.clock;
     let files = nova.quiet::<Files>();
     for gone in files.small.rests(now, Got::is_held) {
@@ -411,7 +414,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     // Of a copy of what an agent read the file counts.
     let read = shots::among(nova, thing).map(|(talk, at, all)| {
         let shot = &all[at];
-        shots::lies(nova, talk, shot).unwrap_or_else(|| shots::called(nova, shot).into())
+        shots::says_from(nova, talk, shot).unwrap_or_else(|| shots::called(nova, shot).into())
     });
     let (is_read, file) = (read.is_some(), read.unwrap_or(kept));
     let (is, far) = (FileKind::of(&file.to_string_lossy()), far::on(nova, thing));
@@ -481,7 +484,8 @@ type MenuAction = fn(&mut Nova, ThingId);
 pub const MENU: [(Icon, &str, &str, MenuAction); 2] = [
     (Icon::ExternalLink, PROGRAM, "", |nova, thing| shows(nova, thing, false)),
     (Icon::Copy, "Copy the path", "", |nova, thing| {
-        if let Some(path) = shots::stands_for(nova, thing).or_else(|| path(nova, thing)) {
+        let read = shots::among(nova, thing).and_then(|(talk, at, all)| shots::says_from(nova, talk, &all[at]));
+        if let Some(path) = read.or_else(|| path(nova, thing)) {
             nova.copy(path.to_string_lossy().into_owned())
         }
     }),

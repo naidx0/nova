@@ -496,6 +496,8 @@
 /* Where nobody can answer yet there is no box, and no list to go under it. */
 .fresh .dock-in.no-agent::before { display: none; }
 .fresh .dock::after { bottom: 0; height: 28px; margin-top: -28px; background: linear-gradient(to bottom, transparent, var(--page)); }
+/* What agents may do, offered once. */
+.may-once { display: flex; align-items: center; justify-content: center; gap: 10px; padding-top: 10px; font: var(--interface); color: var(--words3); }
 .now-ready { min-height: 32px; color: var(--words); }
 .now-ready > span { display: block; animation: appears var(--changes) var(--lands); }
 .minute .fresh-asks, .fresh .now-ready { margin-bottom: 22px; font: var(--hello); letter-spacing: -0.015em; text-align: center; }
@@ -1023,10 +1025,10 @@ a.named:hover { background: var(--pressed); }
 .models-more .arrow { display: grid; place-items: center; width: 12px; height: 12px; }
 .models-more.open .arrow { transform: rotate(90deg); }
 
-/* Up is better at work, right costs more. How large the field is, `chart.rs` says. */
-.chart { position: relative; flex: none; padding-left: 40px; color: var(--words3); font: var(--second); }
+/* Up is better at work, right costs more. The names say how high it is, and its field has all that is left. */
+.chart { position: relative; flex: none; width: clamp(340px, 100% - 288px, 400px); display: flex; flex-direction: column; padding-left: 40px; color: var(--words3); font: var(--second); }
 .chart-score { position: absolute; left: 0; top: 0; }
-.chart-score.index { position: static; height: 22px; color: var(--words2); }
+.chart-score.index { position: static; flex: none; height: 22px; color: var(--words2); }
 /* The colour of each maker, only here. */
 .by-anthropic { --by: var(--claude); }
 .by-openai { --by: var(--codex); }
@@ -1034,7 +1036,7 @@ a.named:hover { background: var(--pressed); }
 .by-google { --by: var(--google); }
 .by-meta { --by: var(--meta); }
 .by-amazon { --by: var(--amazon); }
-.chart-field { position: relative; border-radius: var(--r-row); background: var(--under); }
+.chart-field { flex: 1 1 160px; min-height: 0; position: relative; border-radius: var(--r-row); background: var(--under); }
 .chart-best { position: absolute; left: 0; top: 0; width: 50%; height: 50%; padding: 7px 10px; border-radius: 10px 0 0; background: rgb(31 184 92 / 8%); }
 .chart-left { position: absolute; right: 100%; padding-right: 8px; margin-top: -8px; }
 .chart-under { position: absolute; top: 100%; width: 40px; margin: 3px 0 0 -20px; text-align: center; }
@@ -1048,7 +1050,7 @@ a.named:hover { background: var(--pressed); }
 .chart-ring { width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 1.5px solid var(--send); border-radius: 50%; pointer-events: none; }
 .chart-name { white-space: nowrap; pointer-events: none; color: var(--gauge); }
 .chart-name.chosen, .chart-name.chart-told { color: var(--words); }
-.chart-foot { display: flex; justify-content: space-between; height: 16px; margin-top: 22px; }
+.chart-foot { flex: none; display: flex; justify-content: space-between; height: 16px; margin-top: 22px; }
 .act.bare.chart-from { height: 16px; padding: 0; font: var(--second); color: var(--words3); }
 .act.bare.chart-from:hover { background: none; color: var(--words); }
 

@@ -1,6 +1,6 @@
 //! Which computer is at the end of which road.
 
-use nova_model::{Act, Face, NICK, Thing, ThingId};
+use nova_model::{Act, Browser, Face, NICK, Thing, ThingId};
 
 use uuid::Uuid;
 
@@ -119,6 +119,21 @@ impl Desk {
     /// Even one computer updating needs an Off switch. One press stops them all.
     pub fn renews(&self) -> bool {
         self.own_novas().any(|(_, it)| it.renews)
+    }
+
+    /// Which browser agents use, on all own computers alike. Where they differ it is the one that lets them the least.
+    pub fn browser(&self) -> Browser {
+        let is = |by| self.own_novas().any(|(_, it)| it.browser == by);
+        [Browser::Nova, Browser::Ask]
+            .into_iter()
+            .find(|by| is(*by))
+            .unwrap_or_else(|| if is(Browser::Any) { Browser::Any } else { Browser::Nova })
+    }
+
+    pub fn browse_with(&mut self, by: Browser) {
+        for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
+            self.act(id.0, Act::Browses { id, by });
+        }
     }
 
     pub fn renew_or_not(&mut self) {

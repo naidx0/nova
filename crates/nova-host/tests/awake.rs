@@ -91,6 +91,7 @@ async fn the_computer_stays_awake_while_an_agent_works_and_is_on_power() {
     until(1, "it works").await;
     let (kind, wants) = (AskKind::Choice { options: vec![], many: false, free: true }, Wants::Leave);
     let ask = nova_agents::Event::Ask {
+        site: None,
         key: "q".into(),
         kind,
         text: "Which one?".into(),

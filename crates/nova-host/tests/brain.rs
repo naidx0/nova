@@ -89,6 +89,11 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
 
     // Nothing of it reaches an agent, and none touches it.
     let agent = s.session().await;
+    for ask in [json!({}), json!({"words": "300"}), json!({"from": "printer"}), json!({"id": letter.id})] {
+        let said = s.tool(agent, "inbox", ask.clone()).await;
+        assert!(!said.contains("300 g") && !said.contains("Paper"), "{ask}: {said}");
+        assert!(said.contains("Not open to agents") && said.contains("me@example.com"), "{ask}: {said}");
+    }
     let all = json!({"sql": "SELECT * FROM entries"});
     let said = s.tool(agent, "find", all.clone()).await;
     assert!(!said.contains("300 g"), "{said}");
@@ -105,7 +110,25 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
     let said = s.tool(agent, "find", all).await;
     assert!(said.contains("300 g") && said.contains("data"), "{said}");
     let said = s.tool(agent, "find", json!({"words": "300"})).await;
-    assert!(said.contains("300 g"), "{said}");
+    assert!(said.contains("300 g") && said.contains("`inbox` with an id"), "{said}");
+    let line = format!("{} | ", letter.id);
+    for (ask, there) in [
+        (json!({}), true),
+        (json!({"words": "300 paper"}), true),
+        (json!({"from": "PRINTER"}), true),
+        (json!({"from": "p@example.com", "source": "mail", "days": 100_000}), true),
+        (json!({"words": "sql"}), false),
+        (json!({"words": "plums"}), false),
+        (json!({"from": "it's %"}), false),
+        (json!({"source": "meetings"}), false),
+    ] {
+        let said = s.tool(agent, "inbox", ask.clone()).await;
+        assert_eq!(said.contains(&line) && said.contains("Paper"), there, "{ask}: {said}");
+        assert!(there == said.contains("<data") && there != said.contains("Nothing came in"), "{ask}: {said}");
+    }
+    let said = s.tool(agent, "inbox", json!({"id": letter.id})).await;
+    assert!(said.contains("Is 300 g right?") && said.contains("The printer") && said.contains("<data"), "{said}");
+    assert!(s.stream(Which::Open).await.talks.iter().any(|it| it.id == letter.id), "to read changes nothing");
     let said = s.tool(agent, "use_tool", json!({"tool": "change", "arguments": json!({"do": "done", "sql": "SELECT id FROM talks WHERE title = 'Paper'"})})).await;
     assert!(said.starts_with("Done with 1."), "{said}");
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != letter.id));

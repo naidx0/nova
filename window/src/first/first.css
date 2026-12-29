@@ -13,6 +13,7 @@
 .minute-name { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 36px; }
 .minute-pays { font: var(--second); color: var(--words3); }
 .minute-plan:hover { background: var(--raised); }
+.minute-own { margin-top: 14px; font: var(--second); color: var(--words3); }
 /* All in one white: the maker's colour would make one of them the answer. */
 .minute-mark { color: var(--words); }
 .minute-mark svg { width: 24px; height: 24px; }
@@ -21,7 +22,6 @@
 .minute-in.one { margin-top: -44px; }
 .one > .minute-mark { height: 28px; margin-bottom: 16px; }
 .one > .minute-mark svg { width: 28px; height: 28px; }
-.minute-may { width: 100%; max-width: 520px; margin-bottom: 20px; }
 .minute-does { display: flex; align-items: center; gap: 10px; height: 36px; color: var(--words3); font: var(--interface); }
 .minute-else, .minute-ways { margin-top: 12px; }
 .minute-ways { display: flex; justify-content: center; gap: 4px; }
@@ -30,10 +30,11 @@
 /* In the least window all of it is there without scrolling. */
 @container pane (max-height: 480px) {
   .minute .fresh-asks { margin-bottom: 12px; }
-  .minute-plan { height: 52px; flex-direction: row; gap: 10px; }
+  .minute-plan { height: 48px; flex-direction: row; gap: 10px; }
   .minute-plan .minute-mark svg { width: 20px; height: 20px; }
   .minute-plan .minute-name { justify-items: start; min-height: 0; }
   .minute-in.one { margin-top: 0; }
   .minute-kinds { margin-top: 8px; }
+  .minute-own, .minute-else { margin-top: 4px; }
 }
 .nobody-there { padding: 16px 16px 0; color: var(--words2); font: var(--interface); }

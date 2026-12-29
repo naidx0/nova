@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use stencil_ui::{Key, Modifiers};
+use stencil_window::Doc;
 
 use crate::tests::Screen;
 
@@ -192,6 +193,53 @@ fn at_a_limit_another_account_is_a_press_and_never_comes_by_itself() {
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.shots("accounts-usage", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
+}
+
+/// The account has no plan for it. To go on with that could only fail again: another sign-in helps, or another plan.
+#[test]
+fn an_account_without_a_plan_offers_another_sign_in_and_another_plan() {
+    const NONE: &str = "fail Your account does not have access to Pretend. Subscribe at https://example.test/upgrade.";
+    let ways = ["Sign in with another account", "Another plan"];
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    let mut s = several();
+    s.run(200.0);
+    s.press("#new-tab");
+    s.say(NONE);
+    s.until("the ways on", |s| s.each(".goes-on button") == ways);
+    assert!(s.says(".ended").contains("does not have access to Pretend"), "its own words stay");
+    let first = s.all(".goes-on button")[0];
+    s.press_with(first, stencil_ui::PointerButton::Primary);
+    s.until("its sign-in", |s| !s.all(".term").is_empty());
+    let mark = home(&s, "2").join("in");
+    s.until("signed in", |_| mark.exists());
+    s.until("the talk goes on with that one", |s| {
+        std::fs::read_to_string(s.folder().join("pretend.log")).unwrap().contains("home pretend-2")
+    });
+    s.until("nothing is asked any more", |s| s.all(".goes-on button").is_empty());
+
+    // With another plan: who else can answer.
+    let mut s = several();
+    s.run(200.0);
+    s.press("#new-tab");
+    s.say(NONE);
+    s.until("the ways on", |s| s.each(".goes-on button") == ways);
+    let other = s.all(".goes-on button")[1];
+    s.press_with(other, stencil_ui::PointerButton::Primary);
+    s.until("the models", |s| !s.all(".model-one").is_empty());
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_an_account_without_a_plan() {
+    let mut s = several();
+    s.run(200.0);
+    s.press("#new-tab");
+    s.say("fail Your account does not have access to Pretend. Subscribe at https://example.test/upgrade.");
+    s.until("the ways on", |s| s.all(".goes-on button").len() == 2);
+    for ground in ["gray", "black"] {
+        s.window.nova.act(|d| d.set("frame", ground));
+        s.shots(&format!("minute-no-plan-{ground}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)], 400.0);
+    }
 }
 
 /// The same place in the box as for another model: who is at it, who comes next, and the press that does not wait.

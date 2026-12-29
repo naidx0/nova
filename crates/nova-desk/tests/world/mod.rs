@@ -682,6 +682,7 @@ impl Engine {
                     | Get::Shared { .. }
                     | Get::Folders(_)
                     | Get::File { .. }
+                    | Get::Seen { .. }
                     | Get::Join { .. }
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };
@@ -826,6 +827,11 @@ impl Engine {
                 Outcome::Ok
             }
             Act::Renews { .. } => no(NoCode::Missing),
+            Act::Browses { id, by } if id.0 == self.me.id.0 && thing(&self.file, id).is_some() => {
+                self.change(id, |t| t.browser = by);
+                Outcome::Ok
+            }
+            Act::Browses { .. } => no(NoCode::Missing),
             Act::AgentMay { id, agent, rights } => {
                 self.change(id, |t| {
                     t.differs.retain(|it| it.agent != agent);

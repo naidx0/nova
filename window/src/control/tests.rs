@@ -1750,7 +1750,11 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.run(64.0);
     assert_eq!(
         (s.says(".yes-title"), s.says(".yes-line"), s.says("#yes-aside")),
-        ("Connect me@example.com?".into(), "Gmail needs a password for apps".into(), "Make one at Google".into())
+        ("Connect me@example.com?".into(), "Gmail needs an app password".into(), "Make one at Google".into())
+    );
+    assert_eq!(
+        s.window.ui.attr(s.one("#yes-field"), "placeholder").and_then(|it| Some(it.text()?.into_owned())).as_deref(),
+        Some("App password")
     );
     s.shots("asks-password", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
     s.types("wrong wrong");
@@ -4387,4 +4391,39 @@ fn of_many_memories_only_those_in_sight_are_made() {
     s.run(300.0);
     let [_, y, _, h] = here(&mut s).expect("the keys are at one that is made");
     assert!(y > 0.0 && y + h < 900.0, "it is in sight: {y}");
+}
+
+/// Does it phone home? One line says it where one looks for that, and whom exactly stands under the pointer.
+#[test]
+fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
+    let mut s = Screen::new();
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    s.press("#settings");
+    s.run(400.0);
+    let line = s.one("#tells-nobody");
+    assert_eq!(s.window.ui.text_content(line), "No telemetry. Asks only for updates and prices.");
+    let whom = s.window.ui.attr(line, "title").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    for one in ["GitHub", "npm", "PyPI", "relay"] {
+        assert!(whom.contains(one), "{whom}");
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_no_telemetry() {
+    let mut s = Screen::new();
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    s.press("#settings");
+    s.run(400.0);
+    let line = s.one("#tells-nobody");
+    for ground in ["gray", "black"] {
+        s.window.nova.act(|d| d.set("frame", ground));
+        for (wide, high) in [(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)] {
+            // The page is longer in a narrow window.
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
+            s.shots(&format!("minute-telemetry-{ground}"), &[(wide, high)], 400.0);
+        }
+    }
 }

@@ -313,6 +313,8 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         let old = nova_model::gone(&it.agent).map(|label| format!("Nova does not run {label} any more"));
         let (title, main, does) = if let Some(old) = &old {
             (&**old, "Choose another model", Does::Model)
+        } else if nova_model::no_plan(&words) {
+            ("This account has no plan for it", "Another plan", Does::Model)
         } else if states.contains(&Some(Sent::Unsure)) {
             ("Nobody knows whether your message arrived", send, Does::Back)
         } else if nova_model::folder_gone(&words).is_some() {
@@ -410,7 +412,7 @@ fn in_use(w: &mut Write, it: &Stopped, thing: &Thing, label: &str, way: &InTheWa
     put_card(w, card, Behind { update, deeds: vec![Deed::Resume, Deed::Nothing], waits, ..Behind::default() })
 }
 
-/// The person chose another model or another folder. When its card asked for that, it goes on.
+/// The person chose another model, another account or another folder. When its card asked for that, it goes on.
 pub fn chose(w: &mut Write, thing: ThingId, does: &Does) -> Result<()> {
     let id = of_thread(thing);
     if w.decision(id)?

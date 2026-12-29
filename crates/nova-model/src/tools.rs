@@ -61,6 +61,20 @@ pub enum Want {
         #[serde(default)]
         words: String,
     },
+    /// What came in for the person, to read only.
+    Inbox {
+        #[serde(default)]
+        words: String,
+        /// A name or an address, or a part of one.
+        #[serde(default)]
+        from: String,
+        /// Mail, meetings, or a service or mailbox by its name.
+        #[serde(default)]
+        source: String,
+        days: Option<u32>,
+        /// All that was said in this one.
+        id: Option<i64>,
+    },
     Read {
         /// The end of an id, a name, or a file of the project.
         what: String,
@@ -80,6 +94,13 @@ pub enum Want {
         program: String,
         /// The person hears this first. On anything but a yes the program does not run.
         ask: Option<String>,
+    },
+    /// Onto a drawing: the one that is open when none is named.
+    Draw {
+        #[serde(default)]
+        page: String,
+        /// See `canvas.md`. Some write the whole list as one string.
+        steps: Value,
     },
     Say {
         to: String,
@@ -128,11 +149,14 @@ pub enum Want {
     },
     /// Columns and rows, seen in one of five ways. The same data does for all of them.
     Show {
-        #[serde(rename = "as")]
+        #[serde(default, rename = "as")]
         shape: Shape,
+        #[serde(default)]
         title: String,
         /// The first has the names.
+        #[serde(default)]
         columns: Vec<String>,
+        #[serde(default)]
         rows: Vec<Vec<Value>>,
     },
     /// To the person, in the middle of the work. They read it as they read an answer.
@@ -309,9 +333,10 @@ fn names<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::E
     Ok(Option::<Vec<Name>>::deserialize(from)?.map(|all| all.into_iter().map(Into::into).collect()))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Shape {
+    #[default]
     Table,
     Bar,
     Line,
@@ -755,6 +780,12 @@ pub const IN_FRONT: &str = "\n\nOpen in front of me: [";
 pub const NAMED: &str = "nova:";
 /// The same for another computer: its name, a `/`, and what goes on there as the window knows it.
 pub const COMPUTER: &str = "nova:computer/";
+
+/// Every agent hears it at its start. What refuses another browser says the same.
+pub const BROWSER: &str = "For the web use Nova's browser: `open` an address, then `read` and `run`. No other one, and no curl where a \
+                           sign-in is needed, unless they name one or this one cannot do it.";
+/// Whether that is for each site, for all or for none they say themselves.
+pub const SIGNED_IN: &str = "It has their sign-ins once they say yes.";
 /// Among the files of a message about who helps: the id of each that it is for, because two can have one name.
 pub const HELPER: &str = "nova:helper/";
 

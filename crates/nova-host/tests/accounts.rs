@@ -528,3 +528,27 @@ async fn an_account_that_cannot_begin_gives_nothing_back_to_the_one_before() {
     );
     assert!(matches!(w.ends(thing)[1], Why::Failed(_)) && !spoke(&w, thing, "Two"));
 }
+
+/// Whose account has no plan could only fail again. With another account, that the person chose, it goes on without a press.
+#[tokio::test]
+async fn an_account_without_a_plan_asks_for_another_one_and_then_goes_on() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(pick()).await;
+    w.say(thing, "fail Your account does not have access to Made. Subscribe at https://example.test/upgrade.").await;
+    let title = "This account has no plan for it";
+    w.until("the card", |w| w.decisions.iter().any(|it| it.title == title && it.state == Decided::Open)).await;
+    let card = w.decisions.iter().find(|it| it.title == title).unwrap().clone();
+    assert_eq!((&*card.choices[0].label, &card.choices[0].does), ("Another plan", &Does::Model));
+    assert!(card.choices.iter().all(|it| it.label != "Go on"), "{:?}", card.choices);
+    second(&mut w, at, "2").await;
+    w.wait(300).await;
+    assert_eq!(starts(at).len(), 1, "nothing goes to another account by itself");
+    w.ok(uses("2")).await;
+    w.ok(Act::Switch { thing, pick: pick() }).await;
+    w.until("it goes on", |_| told(at).iter().any(|l| l.contains("Go on where you stopped."))).await;
+    assert_eq!(starts(at).last().unwrap().0, "pretend-2");
+    w.until("nobody has to help", |w| w.decisions.iter().all(|it| it.state != Decided::Open)).await;
+}

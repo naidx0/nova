@@ -1,11 +1,13 @@
 //! Frames and connections. `Local` reaches a host on this computer; an encrypted link between computers will be another
 //! `Road` and `Door`. `connect` is what a window uses: it stays connected by itself and loses nothing on the way.
 
+mod brief;
 mod client;
 mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 mod local;
 
+pub use brief::Greeting;
 pub use client::{Refusal, WindowSender, connect, connect_to, connect_waking, connect_window};
 pub use frame::{Ear, Line, MAX, Out, open};
 #[cfg(not(target_arch = "wasm32"))]

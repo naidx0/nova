@@ -23,6 +23,7 @@ use crate::start::Icon;
 
 pub const NAME: &str = "Accounts";
 pub const SWITCH: &str = "Switch account";
+pub const ANOTHER: &str = "Sign in with another account";
 /// As `.accounts` in control.css.
 pub const WIDE: f32 = 340.0;
 const WORDS: &str = "account-name";
@@ -60,6 +61,34 @@ pub fn signs_in(nova: &mut Nova, at: usize, agent: &str, it: &Account) {
         nova.act(|d| d.do_account(at, DoAccount::New { agent, account }))
     }
     first::go(nova, &command);
+}
+
+/// The account at work has no plan for this session. Another one of the person, or one that they sign in to now. Of a program
+/// that has only one the sign-in is done anew.
+pub fn another(nova: &mut Nova, at: usize, agent: String, thing: ThingId, under: String) {
+    let all = nova.desk.accounts(at, &agent);
+    if all.is_some_and(nova_model::Accounts::several) {
+        return open(nova, at, agent, Under::Below(under), Some(thing));
+    }
+    if let Some(next) = all.map(|it| it.next.clone()) {
+        nova.act(|d| d.do_account(at, DoAccount::New { agent, account: next.id }));
+        return first::goes_for(nova, &next.sign_in, thing);
+    }
+    let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
+    if let Some(command) = info.map(programs::signs_in) {
+        first::goes_for(nova, &command, thing);
+    }
+}
+
+/// Somebody signed in with this command for the sake of that session, so it goes on with that account.
+pub fn goes_on(nova: &mut Nova, thing: ThingId, command: &str) {
+    let Some((at, agent)) = nova.desk.no_plan_at(thing) else { return };
+    let account = nova.desk.accounts(at, &agent).and_then(|it| it.all.iter().find(|it| it.sign_in == command));
+    let account = account.map(|it| it.id.clone());
+    nova.act(|d| {
+        account.into_iter().for_each(|account| d.do_account(at, DoAccount::Use { agent: agent.clone(), account }));
+        d.goes_on_with_account(thing);
+    });
 }
 
 fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<ThingId>) {

@@ -271,7 +271,10 @@ fn who_signs_in_through_another_site_is_signed_in() {
         w.until("the shop", || w.heard(mine, |n| matches!(n, News::Loaded { .. })));
         w.wait(Duration::from_millis(500));
         // By the agent's hand where no agent has it: the person's press.
-        let press = |page, words: &str| w.does(page, &format!("press({words:?}); pause(1)"));
+        let press = |page, words: &str| {
+            let answer = w.run(page, &format!("press({words:?}); pause(1)"));
+            assert_eq!(answer.end, End::Done, "{words}: {} {:?}", answer.text, w.news.borrow());
+        };
         if small {
             press(mine, "Sign in with a window");
             let child = w
@@ -491,7 +494,12 @@ fn my_sign_in_is_offered_once_an_agent_may_have_it_without_a_new_load() {
     let mine = w.open_as(Profile::Mine, "/shop-in");
     w.until("inside", || w.heard(mine, |n| matches!(n, News::Loaded { .. })));
     let its = w.pages.open_for(w.agent, false, ACCOUNT, &w.site.at("/shop"));
+    // What a load asks for itself has come, so that only the change is left to say it.
+    w.until("the page", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
     w.until("nothing of mine", || w.heard(its, |n| *n == News::HasMine(false)));
+    w.wait(Duration::from_secs(1));
+    assert!(!w.heard(its, |n| *n == News::HasMine(true)));
+    w.clear();
     w.pages.person(its, w.agent, true);
     w.until("something of mine", || w.heard(its, |n| *n == News::HasMine(true)));
     assert_eq!(w.does(its, WHO), "nobody", "it is only offered");

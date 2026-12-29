@@ -61,28 +61,37 @@ pub(crate) fn limits() -> QuicTransportConfigBuilder {
 // Only new bytes read by a window count here. Retransmissions to the old
 // address can keep the QUIC packet counters moving after the host moves.
 #[derive(Clone)]
-pub(crate) struct Watch(Arc<Mutex<Instant>>);
+pub(crate) struct Watch {
+    last: Arc<Mutex<Instant>>,
+    wake: Arc<tokio::sync::Notify>,
+}
 
 impl Watch {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn last_read(&self) -> Option<Instant> {
-        self.0.lock().ok().map(|last| *last)
+        self.last.lock().ok().map(|last| *last)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wake(&self) {
+        self.wake.notify_one();
     }
 
     pub fn read(&self) {
-        if let Ok(mut last) = self.0.lock() {
+        if let Ok(mut last) = self.last.lock() {
             *last = Instant::now();
         }
     }
 }
 
 pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 'static) -> Watch {
-    let last = Arc::new(Mutex::new(Instant::now()));
+    let reader = Watch { last: Arc::new(Mutex::new(Instant::now())), wake: Arc::default() };
     if peer.max_datagram_size().is_none() {
-        return Watch(last); // Earlier hosts do not accept datagrams.
+        return reader; // Earlier hosts do not accept datagrams.
     }
     let weak = peer.weak_handle();
-    let reads = Arc::downgrade(&last);
+    let reads = Arc::downgrade(&reader.last);
+    let signal = reader.wake.clone();
     let watch = async move {
         let deadline = Duration::from_millis(4500);
         let active = Duration::from_secs(1);
@@ -94,7 +103,10 @@ pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 
                 Some((until, retry, _, _)) => next.min(until).min(retry),
                 None => next,
             };
-            sleep(wake.saturating_duration_since(Instant::now())).await;
+            let awake = tokio::select! {
+                () = sleep(wake.saturating_duration_since(Instant::now())) => false,
+                () = signal.notified() => true,
+            };
             let Some(read) = reads.upgrade() else { return };
             let Ok(last) = read.lock().map(|last| *last) else { return };
             let Some(peer) = weak.upgrade() else { return };
@@ -107,6 +119,13 @@ pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 
             let rtt = path.map_or(Duration::from_secs(1), |(_, rtt)| rtt);
             let stats = peer.stats();
             let acks = stats.frame_rx.acks + stats.frame_rx.path_acks;
+            // A paired host just called us. It may have restarted, or only changed networks.
+            // Give the old line a chance to answer without extending an earlier deadline.
+            if awake {
+                let until = now + (2 * rtt).max(Duration::from_millis(150));
+                let until = pending.map_or(until, |(end, _, _, _)| until.min(end));
+                pending = Some((until, now, confirmed.or(selected), acks));
+            }
             if let Some((until, retry, route, before)) = pending {
                 // Incoming words alone do not prove that a press can get back on this path.
                 if selected == route && acks != before {
@@ -148,7 +167,7 @@ pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 
     tokio::spawn(watch);
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(watch);
-    Watch(last)
+    reader
 }
 
 /// Whoever is left behind in the middle of the greeting calls again at once.
@@ -393,9 +412,26 @@ pub(crate) async fn reopen(
     host: EndpointId,
     broke: &Broke,
 ) -> io::Result<Connection> {
+    let open = async || {
+        let peer = half(endpoint, relays.urls(), host).await?;
+        // A direct path has no competing relay to steal the last packet of the greeting.
+        if !peer.paths().iter().any(|path| path.is_selected() && !path.is_relay()) {
+            match greeted(&peer).await {
+                Err(error) if error.kind() == LEFT_BEHIND => return call(endpoint, relays, host).await,
+                result => result?,
+            }
+        }
+        Ok(peer)
+    };
     tokio::select! {
         biased;
-        ready = redial(endpoint, relays, host) => ready,
+        ready = open() => ready,
+        Ok(peer) = async {
+            // After silence the first handshake can be between its one and three second retries.
+            // Stagger the same single spare so its first retry falls inside that gap.
+            sleep(if broke.lately() { Duration::from_millis(650) } else { SPARE }).await;
+            open().await
+        } => Ok(peer),
         Ok(peer) = call_anew(endpoint, relays, host, broke) => Ok(peer),
         Ok(peer) = async {
             sleep(SPARE).await;

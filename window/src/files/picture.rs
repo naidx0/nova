@@ -203,7 +203,12 @@ impl Picture {
                 }
                 Some(Key::Escape) => {
                     taken(ev);
-                    hand(doc, move |n| n.act_then_type(|d| d.shut_tool(View::Thing(thing))));
+                    // A tab of its own is closed as every tab is.
+                    hand(doc, move |n| {
+                        if n.desk.carrier(thing).is_some() {
+                            n.act_then_type(|d| d.shut_tool(View::Thing(thing)));
+                        }
+                    });
                 }
                 _ => {}
             }

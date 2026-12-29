@@ -275,6 +275,8 @@ fn the_six_stand_in_two_rows_of_three_and_none_is_larger() {
         under.into_iter().all(|(name, pays, key)| pays != name && (key || !pays.is_empty())),
         "each says something else than its name"
     );
+    // Whose program it is, for all of them, and no promise about what a maker allows.
+    assert_eq!(s.says(".minute-own"), "Runs the maker's own program");
 }
 
 /// Its installer signs in by itself at its end and asks more after that. Nova would have typed the sign-in into its questions.

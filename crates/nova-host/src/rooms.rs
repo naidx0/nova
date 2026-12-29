@@ -667,10 +667,13 @@ pub fn say(
     may: Option<May>,
     here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
-    let Some(room) = shared_room(w, thing)? else {
-        return acts::say(w, thing, item, text, files, pick, by, how, here);
-    };
     let mut to = acts::fits(w, thing, item, text, files)?;
+    if by == Who::Me {
+        to.spoke = to.spoke.map(|was| was + 1).max(Some(w.now));
+    }
+    let Some(room) = shared_room(w, thing)? else {
+        return acts::say_to(w, to, item, text, files, pick, by, how, here);
+    };
     let guest = may.is_some();
     if let Some(call) = called(w, &to, text, guest, &here)? {
         if may.is_some_and(|may| may < May::Ask) {
@@ -680,9 +683,10 @@ pub fn say(
         let own = matches!(&to.kind, Kind::Thread { pick: Some(usual) } if usual.agent == call.agent);
         // Only the owner's box says with which model. Another agent that is called once does not become the usual one.
         let pick = if own && !guest { pick.or(Some(call)) } else { Some(call) };
-        let then = acts::say(w, thing, item, text, files, pick, by, how, here)?;
-        if !own || guest {
-            w.change_thing(thing, |it| it.kind = to.kind)?;
+        let restore = (!own || guest).then(|| to.kind.clone());
+        let then = acts::say_to(w, to, item, text, files, pick, by, how, here)?;
+        if let Some(kind) = restore {
+            w.change_thing(thing, |it| it.kind = kind)?;
         }
         return Ok(then);
     }

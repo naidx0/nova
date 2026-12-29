@@ -232,7 +232,7 @@ impl Adds {
             },
             Step::Password(it) => Asks {
                 title: format!("Connect {}?", it.address),
-                field: "The password for apps",
+                field: "App password",
                 secret: true,
                 words: needs(it),
                 whose: Some(it.address.clone()),
@@ -279,7 +279,7 @@ impl Adds {
 
 fn needs(it: &Place) -> String {
     match it.maker {
-        Some((name, ..)) => format!("{name} needs a password for apps"),
+        Some((name, ..)) => format!("{name} needs an app password"),
         None => format!("Nova looks at {}", it.imap.split(':').next().unwrap_or_default()),
     }
 }

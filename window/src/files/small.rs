@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use stencil_image::Limits;
 use stencil_ui::color::Rgba8;
-use stencil_ui::gfx::Size;
+use stencil_ui::gfx::{ImageData, Size};
 
 use super::read::{Drawn, Got, Seen};
 
@@ -42,14 +42,19 @@ pub fn read(at: &Path) -> Option<Got> {
     Some(Got::Picture(Seen { size: Size::new(w, h), ..seen }))
 }
 
-/// Only of dots. A drawing, words and rows are made faster than read.
-pub fn write(at: &Path, got: &Got) {
-    let Got::Picture(Seen { is: Drawn::Dots(it), size, .. }) = got else { return };
+/// Its dots as others take them: with their whole colour where the ground comes through.
+pub fn full(it: &ImageData) -> Vec<Rgba8> {
     let whole = |dot: &[u8; 4]| {
         let full = |part: u8| (u32::from(part) * 255 / u32::from(dot[3].max(1))).min(255) as u8;
         Rgba8([full(dot[0]), full(dot[1]), full(dot[2]), dot[3]])
     };
-    let dots: Vec<_> = it.bytes.as_chunks().0.iter().map(whole).collect();
+    it.bytes.as_chunks().0.iter().map(whole).collect()
+}
+
+/// Only of dots. A drawing, words and rows are made faster than read.
+pub fn write(at: &Path, got: &Got) {
+    let Got::Picture(Seen { is: Drawn::Dots(it), size, .. }) = got else { return };
+    let dots = full(it);
     let mut bytes = [size.w as u32, size.h as u32].map(u32::to_le_bytes).concat();
     let Some(folder) = at.parent() else { return };
     // It is only a copy: where it cannot be kept it is made again.
