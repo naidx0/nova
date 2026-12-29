@@ -28,7 +28,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone
-        OTHER_LDFLAGS: ["$(inherited)", "-lc++", "-lz", "-framework", "SystemConfiguration", "-framework", "Security", "-framework", "Network"]
+        OTHER_LDFLAGS: ["$(inherited)", "-lc++", "-lz", "-lresolv", "-framework", "SystemConfiguration", "-framework", "Security", "-framework", "Network"]
     dependencies:
       - framework: NovaCore.xcframework
         embed: false

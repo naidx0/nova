@@ -46,6 +46,7 @@ export NOVA_FIXTURE
 cd phone
 # Put only the ephemeral loopback address in the generated scheme.
 xcodegen generate --spec project.yml
+grep -Fq "$NOVA_FIXTURE" Nova.xcodeproj/xcshareddata/xcschemes/Nova.xcscheme || { echo "Missing loopback fixture in test scheme"; exit 1; }
 udid=$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 devices=json.load(sys.stdin)["devices"]
