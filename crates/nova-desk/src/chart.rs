@@ -105,8 +105,11 @@ impl Desk {
             return vec![];
         }
         let Some(c) = &self.choosing else { return vec![] };
+        let at = self.host_for(c.thing);
         let mut models: Vec<(Named, usize, Vec<usize>)> = vec![];
-        for i in c.groups.order.iter().copied().filter(|i| c.stands(*i) && c.all[*i].signed_in) {
+        // Where each provider is one line, it offers the older ones as well.
+        let listed = |i: &usize| (c.folds() || c.stands(*i)) && c.all[*i].signed_in && c.all[*i].computer == at;
+        for i in c.groups.order.iter().copied().filter(listed) {
             let is = Named::of_model(&c.all[i]);
             if let Some((_, model, ways)) = models.iter_mut().find(|(other, ..)| *other == is) {
                 ways.push(i);

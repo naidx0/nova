@@ -40,6 +40,8 @@ pub(crate) mod large;
 mod line;
 pub mod links;
 pub mod models;
+#[cfg(test)]
+mod models_tests;
 mod names;
 #[cfg(test)]
 mod names_tests;
@@ -48,6 +50,7 @@ mod may;
 mod passed;
 mod prints;
 pub mod projects;
+mod retired;
 pub mod rows;
 pub mod sees;
 pub mod settled;

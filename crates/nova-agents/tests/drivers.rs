@@ -5,7 +5,7 @@
 use nova_agents::{Acp, Agent, Claude, Codex, Event, Omp, Session, Start, Tell, Tools};
 use nova_model::health::{Amount, Span, Theirs, Used};
 use nova_model::{
-    Answer, AskKind, CallState, Can, Fill, Parts, Pick, Plan, Rights, Spent, StepState, Tool, Wants, Why,
+    Answer, AskKind, CallState, Can, Fill, Parts, Pick, Plan, Retires, Rights, Spent, StepState, Tool, Wants, Why,
 };
 use std::{
     fs,
@@ -3054,6 +3054,11 @@ async fn a_look_says_what_is_there() {
         );
         if name == "codex" {
             assert_eq!(big.usual.as_deref(), Some("low"), "it says itself where it begins");
+            let ids: Vec<_> = info.models.iter().map(|model| model.id.as_str()).collect();
+            assert_eq!(ids, ["big", "little"], "what its maker hides is not offered");
+            let gone =
+                Retires { model: "gone".into(), label: "Gone".into(), at: 1_798_000_000_000, then: "big".into() };
+            assert_eq!(info.retires, [gone], "and it says when one goes, and what comes then");
         }
         if name == "claude" {
             // Its own choice comes first, once and by its real name.

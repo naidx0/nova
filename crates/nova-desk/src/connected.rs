@@ -638,7 +638,7 @@ pub fn signed_in(d: &Desk, at: usize) -> bool {
     }
 }
 
-fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
+pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
     let Some(it) = agent(d, at) else { return Stands::default() };
     let is = asked(d, row).map_or(it.is(), |(_, came)| came.is);
     let signs_in = || Some(("Sign in", Does::Run(known::signs_in(it))));

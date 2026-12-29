@@ -89,7 +89,7 @@ pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
 pub use made::Out as CameOut;
-pub use models::{Choosing, InList, Model, Move};
+pub use models::{Choosing, InList, Model, Move, Provider};
 pub use names::{Offer, Offered, Wish, sign};
 pub use notice::Notice;
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};

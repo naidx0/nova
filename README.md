@@ -4,7 +4,7 @@ One quiet window for all your work with agents: Claude Code, Codex, Antigravity,
 
 ![Nova with six sessions: an agent changed two files, three helpers look at what else could go wrong, and the changes stand beside the talk](docs/nova.png)
 
-> **0.0.1 is an early beta.** We use it every day, and it still has rough edges. [Tell us what broke](https://github.com/naidx0/nova/issues/new).
+> **Nova is an early beta.** We use it every day, and it still has rough edges. [Tell us what broke](https://github.com/naidx0/nova/issues/new).
 
 ## Install
 

@@ -4182,11 +4182,18 @@ fn a_question_without_words_says_at_least_that_it_is_one() {
 /// Three hundred and twenty of them, all with the same words, so that a picture is the same each time.
 fn many_known(s: &mut Screen) {
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    crate::news::CAME.set(Some(Default::default()));
     for n in 0..320 {
         let folder = (n % 2 == 1).then(|| "/work/shop".to_owned());
         s.window.nova.act(|d| _ = d.remember(0, "Prices in kroner, with tax", folder));
     }
     s.until("all kept", |s| s.window.nova.desk.memories().len() == 320);
+    // They are there at once. Each word of the engine that it has one draws the page again, for as long as those come.
+    s.until("the engine has them", |_| {
+        let twice = |all: &std::collections::BTreeMap<String, usize>| all.values().filter(|it| **it > 1).count() >= 320;
+        crate::news::CAME.with_borrow(|all| all.as_ref().is_some_and(twice))
+    });
+    crate::news::CAME.take();
     memory(s);
     s.run(400.0);
 }
@@ -4235,10 +4242,12 @@ fn of_many_memories_only_those_in_sight_are_made() {
     assert!((5..60).contains(&rows(&s)), "{} rows are made", rows(&s));
     assert_eq!(s.each(".centre-list .centre-head").first().map(String::as_str), Some("You"));
     crate::tests::BUILT.set(0);
+    crate::news::CAME.set(Some(Default::default()));
     for _ in 0..4 {
         s.wheel(".centre .centre-scroll", 700.0);
     }
-    assert!(crate::tests::BUILT.get() < 200, "{} rows were built for four pushes", crate::tests::BUILT.get());
+    let (built, came) = (crate::tests::BUILT.get(), crate::news::CAME.take());
+    assert!(built < 200, "{built} rows were built for four pushes, because of {came:?}");
     let list = s.one(".centre-list");
     let (seen, made) = (s.window.ui.visible_items(list), s.window.ui.mounted_items(list));
     assert!(seen.start > 30 && made.start <= seen.start && seen.end <= made.end, "{seen:?} in {made:?}");

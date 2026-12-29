@@ -84,6 +84,8 @@ pub struct Nova {
     pub roomy: bool,
     /// It is high enough for a chart beside a list.
     pub tall: bool,
+    /// How high the window is.
+    pub high: f32,
     /// Nobody can see the window: it is small, or others lie over all of it.
     pub unseen: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
@@ -226,6 +228,7 @@ impl Nova {
             wide: 0.0,
             roomy: true,
             tall: true,
+            high: 0.0,
             unseen: false,
             undrawn: false,
             clock: 0.0,

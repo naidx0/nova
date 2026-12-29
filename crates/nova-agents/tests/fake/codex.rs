@@ -302,15 +302,20 @@ impl Fake for Codex {
                     "credits": {"hasCredits": true, "unlimited": false, "balance": "12.5"},
                     "individualLimit": {"used": "300", "limit": "1000", "remainingPercent": 70, "resetsAt": 1_800_000_000}}}),
             ),
-            "model/list" => reply(
-                &self.id,
-                json!({"data": [
-                {"id": "big", "displayName": "Big", "hidden": false,
-                    "defaultReasoningEffort": "low", "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]},
-                {"id": "little", "displayName": "Little", "description": "Fast and affordable model for easier tasks.", "hidden": false,
-                    "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "minimal"}]},
-                {"id": "secret", "displayName": "Secret", "hidden": true, "supportedReasoningEfforts": []}]}),
-            ),
+            "model/list" => {
+                let mut all = vec![
+                    json!({"id": "gone", "displayName": "Gone", "hidden": true, "supportedReasoningEfforts": [],
+                        "upgradeInfo": {"model": "big", "upgradeCopy": null, "retirementAt": 1_798_000_000}}),
+                    json!({"id": "big", "displayName": "Big", "hidden": false, "defaultReasoningEffort": "low",
+                        "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]}),
+                    json!({"id": "little", "displayName": "Little", "description": "Fast and affordable model for easier tasks.",
+                        "hidden": false, "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "minimal"}],
+                        "upgradeInfo": {"model": "big", "retirementAt": null}}),
+                    json!({"id": "secret", "displayName": "Secret", "hidden": true, "supportedReasoningEfforts": []}),
+                ];
+                all.retain(|it| it["hidden"] != true || params["includeHidden"] == true);
+                reply(&self.id, json!({"data": all}));
+            }
             "skills/list" => {
                 let skill = |name: &str, on: bool| json!({"name": name, "description": "Look at a pull request\nand say what is wrong", "enabled": on});
                 let folder = std::env::current_dir().unwrap_or_default();

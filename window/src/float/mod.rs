@@ -401,8 +401,19 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
         }
         _ => Anchor::Node(pressed?),
     };
-    let (prefer, gap) =
-        if matches!(under, Under::Below(_) | Under::Row { .. }) { (Side::Below, 4.0) } else { (Side::Above, 8.0) };
+    let (prefer, gap) = match under {
+        Under::Below(_) | Under::Row { .. } => (Side::Below, 4.0),
+        // It gets higher and lower while it is open and never changes its side for that: it takes the one with more room.
+        Under::Above { place, .. }
+            if doc
+                .get_element_by_id(place)
+                .map(|it| doc.rect(it).raw())
+                .is_some_and(|at| doc.viewport.h - at.y - at.h > at.y) =>
+        {
+            (Side::Below, 8.0)
+        }
+        _ => (Side::Above, 8.0),
+    };
     // What stands above a box leaves the row of tabs in sight, where the panes are as wide as it.
     let within = match under {
         Under::Above { wide, .. } => pressed

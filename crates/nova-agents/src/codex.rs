@@ -10,8 +10,8 @@ use crate::{
     words::{self, list},
 };
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, ModelInfo, NOT_LET, Pick, Rights, Slash, Spent, Tool,
-    Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, ModelInfo, NOT_LET, Pick, Retires, Rights, Slash, Spent,
+    Tool, Wants, Why,
 };
 use nova_model::{
     files,
@@ -146,7 +146,7 @@ impl Agent for Codex {
             info.sign_in = self.help().sign_in.unwrap_or_default();
             info.version = Some(String::new());
             // What it said before the time was up still counts.
-            let all = [("account/read", json!({})), ("model/list", json!({}))];
+            let all = [("account/read", json!({})), ("model/list", json!({"includeHidden": true}))];
             _ = timeout(LOOK, asks(&program, &all, |at, result| about(at, &result, &mut info))).await;
             info
         })
@@ -457,8 +457,9 @@ fn about(at: u64, result: &Value, info: &mut AgentInfo) {
             info.signed_in = needed.map(|needed| !needed || !result["account"].is_null());
         }
         _ => {
-            let models = list(&result["data"]).iter();
-            info.models = models.filter(|model| model["hidden"] != true).map(model).collect();
+            let models = || list(&result["data"]).iter();
+            info.models = models().filter(|model| model["hidden"] != true).map(model).collect();
+            info.retires = models().filter_map(retires).collect();
         }
     }
 }
@@ -499,6 +500,16 @@ fn model(model: &Value) -> ModelInfo {
         usual: model["defaultReasoningEffort"].as_str().map(Into::into),
         is: None,
     }
+}
+
+fn retires(model: &Value) -> Option<Retires> {
+    let next = &model["upgradeInfo"];
+    Some(Retires {
+        model: text(&model["id"]).into(),
+        label: text(&model["displayName"]).into(),
+        at: next["retirementAt"].as_i64()? * 1000,
+        then: text(&next["model"]).into(),
+    })
 }
 
 /// What we asked for and wait to hear about.

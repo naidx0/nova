@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::Model;
 
 /// A group with more current models than this shows only those that matter to the person.
-const MANY: usize = 12;
+const MANY: usize = 60;
 /// So many of it when the person has used none of them.
 const FEW: usize = 5;
 
@@ -36,12 +36,12 @@ pub struct Groups {
     /// The models in the order of the list. Those of a program without a sign-in are not there.
     pub order: Vec<usize>,
     /// The group of the favourites. It is behind the others, so that these keep their numbers when a star comes or goes. After it
-    /// comes that of the last ones.
+    /// comes the head of the last ones, which stand in their own groups too.
     pub stars: usize,
 }
 
 pub const FAVOURITES: &str = "Favourites";
-/// Behind the favourites and before the programs, in a list that one has to look through.
+/// On top of a list that one has to look through.
 pub const LAST: &str = "Last used";
 
 /// The gateway and the model's own name: "OpenRouter / OpenAI: GPT-6 Luna" is "GPT-6 Luna" there.
@@ -55,25 +55,23 @@ pub fn parts(name: &str) -> (&str, &str) {
 
 impl Groups {
     /// Program after program and gateway after gateway, each in its own order: its maker puts the best first. Older ones
-    /// wait under a line. `last` stand together before the programs, in this order, and only there. Of a large group
-    /// everything does but what was used, the last one first, or the first few. What nobody signed in to cannot be used and
+    /// wait under a line. Of a large group everything does but what was used, the last one first, or the first few. What nobody signed in to cannot be used and
     /// is not here, unless it is the one that is chosen. `used` says how long ago a model was used: 0 is the last one.
     /// Those with a `star` stand together before all others, in its order.
     pub fn new(
         all: &[Model],
         chosen: Option<usize>,
-        last: &[usize],
         whose: impl Fn(&Model) -> Option<String>,
         used: impl Fn(&Model) -> Option<usize>,
         star: impl Fn(&Model) -> Option<usize>,
     ) -> Self {
-        let mut found: HashMap<(&str, &str), usize> = HashMap::new();
+        let mut found: HashMap<(usize, &str, &str), usize> = HashMap::new();
         let mut groups: Vec<Group> = vec![];
         let mut of: Vec<usize> = all
             .iter()
             .map(|m| {
                 let gateway = parts(&m.name).0;
-                *found.entry((&m.agent, gateway)).or_insert_with(|| {
+                *found.entry((m.computer, &m.agent, gateway)).or_insert_with(|| {
                     let more = if gateway.is_empty() { String::new() } else { format!(", {gateway}") };
                     let whose = whose(m).map_or_else(String::new, |it| format!(", {it}"));
                     groups.push(Group { head: format!("{}{more}{whose}", m.program), many: false });
@@ -101,9 +99,6 @@ impl Groups {
             first[i] = used.unwrap_or(usize::MAX);
         }
         let stars = groups.len();
-        for (at, i) in last.iter().enumerate() {
-            (of[*i], under[*i], first[*i]) = (stars + 1, false, at);
-        }
         // Nothing but a line would be a riddle.
         for g in (0..groups.len()).filter(|g| groups[*g].many) {
             let theirs = || (0..all.len()).filter(|i| of[*i] == g);

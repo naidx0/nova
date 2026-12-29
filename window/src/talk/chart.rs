@@ -457,7 +457,7 @@ mod tests {
         // The first row appears during the sheet's opening scale transition.
         s.run(200.0);
         assert!(s.all(".chart").is_empty());
-        assert_eq!(s.rect(s.one(".models"))[2], 476.0);
+        assert_eq!(s.rect(s.one(".models"))[2], 560.0);
     }
 
     #[test]
@@ -637,7 +637,7 @@ mod tests {
         s.run(200.0);
         assert!(s.all(".chart").is_empty());
         let sheet = s.one(".models");
-        assert_eq!(s.rect(sheet)[2], 476.0);
+        assert_eq!(s.rect(sheet)[2], 560.0);
     }
 
     const REAL: usize = 99;
@@ -961,7 +961,8 @@ mod tests {
                 s.until("its dots", |s| !s.all(".chart-dot").is_empty());
                 s.run(400.0);
                 let ([x, y, wide, high], [left, ..]) = (s.rect(s.one(".models")), s.rect(s.one(".pane.on")));
-                assert!((640.0..=680.0).contains(&wide) && high <= 290.0, "{wide} by {high} at {w}");
+                // Six providers and what one of them offers are in sight since 28 December. It was 662 by 290.
+                assert!((690.0..=704.0).contains(&wide) && high <= 420.0, "{wide} by {high} at {w}");
                 assert!(x >= left && y >= 0.0, "from {x}, and the pane from {left} at {w}");
                 for row in s.all(".model-row") {
                     assert_eq!(s.rect(row)[3], 26.0);
@@ -984,7 +985,14 @@ mod tests {
         };
         let rest = who(&s);
         assert!(rest.len() >= 10 && rest.len() <= 12, "{rest:?}");
-        let listed = s.each(".model-row");
+        // One provider is open at a time.
+        let mut listed = vec![];
+        s.window.nova.act(|d| d.open_provider(3));
+        for n in 0..s.window.nova.desk.choosing().unwrap().providers.len() {
+            s.window.nova.act(|d| d.open_provider(n));
+            s.run(400.0);
+            listed.extend(s.each(".model-one"));
+        }
         assert!(rest.iter().all(|it| listed.contains(it)), "{rest:?} of {listed:?}");
         for (w, h) in [(1000.0, 800.0), (1440.0, 900.0)] {
             s.window.ui.set_viewport(w, h, 1.0);
@@ -996,17 +1004,20 @@ mod tests {
                 assert_eq!(s.each(".chart-name").contains(&name), tip.is_empty(), "{name} at {w}: {tip:?}");
             }
         }
-        // Their line opens, and the chart keeps to those.
-        let more = s.all(".models-more")[0];
-        s.window.ui.scroll_into_view(more, stencil_ui::ScrollBlock::Center);
-        s.run(48.0);
-        s.press_with(more, PointerButton::Primary);
+        // The list has the older ones, too, and the chart keeps to those.
+        let claude =
+            s.window.nova.desk.choosing().unwrap().providers.iter().position(|it| it.agent == "claude").unwrap();
+        s.window.nova.act(|d| d.open_provider(claude));
         s.over_nothing();
         s.run(400.0);
         assert_eq!(who(&s), rest);
         let row = |s: &mut Screen, name: &str| {
-            let it = *s.all(".model-row").iter().find(|it| s.window.ui.text_content(**it) == name).unwrap();
-            s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
+            let it = s.all(".model-row").into_iter().find(|it| s.window.ui.text_content(*it) == name);
+            let it = it.unwrap_or_else(|| panic!("no {name} in {:?}", s.says(".models")));
+            let its = s.window.ui.closest(it, ".models-its").unwrap();
+            s.window.ui.scroll_into_view_within(it, its, stencil_ui::ScrollBlock::Center);
+            // What a provider offers scrolls in the list, which scrolls itself.
+            s.window.ui.scroll_into_view_within(it, s.one(".models-all"), stencil_ui::ScrollBlock::Center);
             s.run(48.0);
             it
         };
@@ -1014,7 +1025,15 @@ mod tests {
         let before: Vec<_> = s.all(".chart-name, .chart-dot").into_iter().map(|it| s.rect(it)).collect();
         s.over(old);
         s.run(400.0);
-        assert_eq!(who(&s).len(), rest.len() + 1);
+        assert_eq!(
+            who(&s).len(),
+            rest.len() + 1,
+            "over {:?}, the row at {:?} in {:?} of {:?}",
+            s.says(".model-row.over"),
+            s.rect(old),
+            s.all(".models-its").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>(),
+            s.rect(s.one(".models-all"))
+        );
         assert!(
             who(&s).contains(&"Opus 5.5".into()) && s.each(".chart-name").contains(&"Opus 5.5".into()),
             "under the pointer it is there with its name"

@@ -138,7 +138,7 @@ fn what_opens_is_wide_and_cuts_none_of_its_lines() {
     let all: [(&str, f32, Does); 6] = [
         (".pop", 260.0, menu),
         (".pop", 260.0, &|s| s.press(&format!("#plus-{thing}"))),
-        (".models", 476.0, &|s| s.press(&format!("#model-{thing}"))),
+        (".models", 560.0, &|s| s.press(&format!("#model-{thing}"))),
         (".foot-more", 332.0, &|s| s.press("#says-memory")),
         (".sheet.high", 800.0, &|s| s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() })),
         (".deletes", 352.0, &|s| {

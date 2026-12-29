@@ -800,6 +800,13 @@ fn choosing(desk: &Desk) -> Option<Value> {
     let it = desk.choosing().filter(|it| desk.front().thing() == Some(it.thing))?;
     let row = |row| match row {
         InList::Head(group) => json!({"head":it.head(group)}),
+        InList::Computer(at) => json!({"head":it.computer(at)}),
+        // The page opens it as it does a line of older ones.
+        InList::Provider(n) if it.providers[n].usable => {
+            json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
+        }
+        InList::Provider(n) => json!({"head":format!("{}, {}", it.providers[n].label, it.providers[n].says)}),
+        InList::Last(n) => json!({"n":n, "name":it.all[n].name, "title":it.title_alone(n), "on":it.chosen == Some(n)}),
         InList::Model(n) => json!({"n":n, "name":it.all[n].name, "title":it.title(n), "on":it.chosen == Some(n)}),
         InList::More(group) => json!({"group":group, "more":it.more(group), "open":it.is_unfolded(group)}),
     };

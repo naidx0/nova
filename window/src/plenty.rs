@@ -246,38 +246,40 @@ fn thirty_models_begin_with_the_ones_i_use_and_each_stands_once() {
     s.until("a model", |s| !s.all(".model").is_empty());
     s.press(".model");
     s.run(400.0);
-    let heads = s.each(".models-of");
-    assert_eq!(heads[..3], ["Last used".to_owned(), format!("Claude Code, {WORK}"), "Codex, Work".to_owned()]);
-    assert!(!heads.iter().any(|it| it == "Cursor"), "nobody is signed in there: {heads:?}");
     let c = s.window.nova.desk.choosing().unwrap().clone();
     let rows = c.rows();
+    // On top the one in use and those used last, each with its program where another one has the same.
+    let last: Vec<_> = rows.iter().filter_map(|it| if let InList::Last(i) = it { Some(*i) } else { None }).collect();
+    assert_eq!((last.len(), c.chosen), (4, Some(last[0])), "{:?}", s.each(".model-row"));
+    let twice: Vec<_> = last.iter().map(|i| c.title_alone(*i)).filter(|it| it.starts_with("Opus 5.6")).collect();
+    assert_eq!(twice, ["Opus 5.6, Claude Code", "Opus 5.6, GitHub Copilot"]);
+    // Then each program in one line with its account, and what the first of them offers.
+    let lines = s.each(".models-provider");
+    assert!(lines[0].contains("Claude Code") && lines[0].contains(WORK), "{lines:?}");
+    assert!(lines[1].contains("Codex") && lines[1].contains("Work"), "{lines:?}");
+    assert!(lines.iter().all(|it| !it.starts_with("Cursor") || it.contains("not signed in")), "{lines:?}");
     let all: Vec<_> = rows.iter().filter_map(|it| if let InList::Model(i) = it { Some(*i) } else { None }).collect();
-    let above = rows[1..].iter().position(|it| !matches!(it, InList::Model(_))).unwrap();
-    assert_eq!(above, 4, "{:?}", s.each(".model-row"));
-    assert_eq!(c.chosen, Some(all[0]), "the one in use is the first");
     let once: std::collections::HashSet<_> = all.iter().collect();
     assert_eq!(once.len(), all.len());
-    // The same model of two programs, and of each one knows whose it is.
-    let twice: Vec<_> = all[..4].iter().map(|i| c.title(*i)).filter(|it| it.starts_with("Opus 5.6")).collect();
-    assert_eq!(twice, ["Opus 5.6, Claude Code", "Opus 5.6, GitHub Copilot"]);
+    assert!(!all.is_empty() && all.iter().all(|i| c.all[*i].agent == "claude"), "only one is open");
 
     // With the keys from the first to the last, and none moves when another is chosen.
+    let steps = rows.iter().filter(|it| matches!(it, InList::Last(_) | InList::Model(_) | InList::Provider(_)));
     let mut lit = vec![];
-    for _ in &all {
+    for _ in steps.clone() {
+        lit.push(s.window.nova.desk.choosing().unwrap().at().unwrap());
         s.key(Key::Down, Modifiers::default());
         s.run(16.0);
-        lit.push(s.window.nova.desk.choosing().unwrap().lit.unwrap());
     }
-    lit.rotate_right(1);
-    assert_eq!(lit, all);
-    s.window.nova.act(|d| d.take_model(all[6]));
+    assert_eq!(lit.iter().collect::<Vec<_>>(), steps.collect::<Vec<_>>());
+    s.window.nova.act(|d| d.take_model(all[2]));
     s.run(200.0);
     assert_eq!(s.window.nova.desk.choosing().unwrap().rows(), rows);
 
     for at in &SIZES[..2] {
         size(&mut s, *at);
-        one_edge(&mut s, ".model-one > span", all.len());
-        one_edge(&mut s, ".models-of", heads.len());
+        one_edge(&mut s, ".models-provider", lines.len());
+        one_edge(&mut s, ".models-its .model-one", all.len());
     }
     s.types("qwen context");
     s.run(200.0);

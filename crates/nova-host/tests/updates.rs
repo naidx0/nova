@@ -149,6 +149,7 @@ struct There {
     looks: Arc<AtomicUsize>,
     /// How long its agent takes to say how it is.
     slow: Duration,
+    agent: &'static str,
     /// Its agents have Nova's tools, as in the app. By them it knows which program belongs to which session.
     tools: bool,
     runs: Vec<Within>,
@@ -214,7 +215,8 @@ impl There {
                 );
             }
         });
-        let it = Self { home, offers, registry, looks, slow: Duration::ZERO, tools: false, runs: vec![] };
+        let it =
+            Self { home, offers, registry, looks, slow: Duration::ZERO, agent: "made", tools: false, runs: vec![] };
         let mut all = vec![("1.0.0", 900, first)];
         all.extend(more);
         it.offers(&all);
@@ -422,7 +424,7 @@ impl There {
         let folder = self.at(name);
         fs::create_dir_all(&folder).unwrap();
         let agent =
-            Acp { name: "made".into(), label: "Made".into(), program: program.into(), args: vec![], held: None };
+            Acp { name: self.agent.into(), label: "Made".into(), program: program.into(), args: vec![], held: None };
         let renews = Renews {
             registry: self.registry,
             github: self.registry,
@@ -883,6 +885,23 @@ async fn handover_waits_for_a_live_cli_exchange() {
     asks.until(Stays::Leaves).await;
     assert_eq!(there.says(name), "made 1.1.0");
     assert!(!there.at("nova/before/made").exists());
+}
+
+/// Brew names nothing when all is new. That ended the task that looks for updates, and nothing was brought any more.
+#[cfg(unix)]
+#[tokio::test]
+async fn one_that_brew_has_nothing_newer_for_holds_up_no_other() {
+    let (mut there, name) = There::managed(true, ("1.0.0", 30, ""));
+    there.offers(&[("1.1.0", 30, "")]);
+    // What is known of a program is kept under its name, and the other one is called `made`.
+    there.agent = "codex";
+    let _w = there.nova_with("nova", Duration::ZERO, name, &["made"]).await;
+    there.until("1.1.0").await;
+    there.stays("1.1.0").await;
+    let of_brew = there.asked().iter().filter(|it| it.contains("--cask")).count();
+    // One look a day is also there where nobody wants updates, and it was so until this window said otherwise.
+    assert!((1..=2).contains(&of_brew), "{:?}", there.asked());
+    assert_eq!(there.says(name), "made 1.0.0", "it stays as it is");
 }
 
 #[cfg(unix)]

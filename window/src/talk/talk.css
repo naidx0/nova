@@ -940,26 +940,50 @@ a.named:hover { background: var(--pressed); }
 .typing { display: flex; align-items: center; gap: 10px; max-width: 100%; height: 40px; font: var(--work); color: var(--words2); }
 
 
-/* Who answers. As good as solid: one reads and works in it. */
-.models { width: min(476px, calc(100vw - 16px)); display: flex; gap: 14px; padding: 10px; border-radius: var(--r-sheet); }
+/* Who answers. As good as solid: one reads and works in it. As high as what it holds, or as the room beside its box. */
+.models { max-height: 100%; width: min(560px, calc(100vw - 16px)); display: flex; gap: 14px; padding: 10px; border-radius: var(--r-sheet); }
 /* Beside a chart the names have less room, and the word beside the slider is its step. */
-.models.both { width: min(662px, calc(100vw - 16px)); gap: 10px; padding: 8px; }
-.both .models-all { height: min(176px, calc(50vh - 164px)); }
+.models.both { width: min(704px, calc(100vw - 16px)); gap: 10px; padding: 8px; }
+.both .models-all { flex-basis: 176px; }
+.both.lines .models-all { flex-basis: 320px; }
 .both .hard { margin-top: 4px; }
 .both .hard-says { display: none; }
 .both .hard-name { flex: 0 0 68px; }
 .both .hard-none { flex: 1; }
 .both .slider { flex: 1; width: auto; }
-.models-names { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.models-names { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .models-asks { padding: 4px 10px 12px; font: var(--work); color: var(--words); }
 .models-find { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; }
 .models-all .row { height: 26px; }
 .models-field { flex: 1; min-width: 0; font: var(--work); color: var(--words); }
 .models-field::placeholder { color: var(--words2); }
-/* Under the box of a new tab there is a little less than half of the window. */
-.models-all { height: min(272px, calc(50vh - 178px)); margin-top: 4px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 20px), transparent); padding-bottom: 14px; }
-/* The small window over every program is all there for the list: what is left between its line on top and the box. */
-.window.over .models-all { height: min(272px, calc(100vh - 262px)); }
+.models-all { flex-grow: 0; flex-shrink: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 4px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 20px), transparent); padding-bottom: 14px; }
+.models.short .models-all { max-height: 272px; }
+.models-part { flex: none; }
+/* Each provider is a line. Only what the open one offers scrolls, so that the others stay in sight. */
+.lines .models-all { mask-image: none; padding-bottom: 0; }
+.lines .models-part { min-height: 0; transition: min-height var(--unrolls) var(--lands); }
+.lines .models-part.open { flex: 0 1 auto; min-height: 118px; display: flex; flex-direction: column; }
+/* It ends where the room ends, or what lies below that could not be reached. */
+.lines .models-part.open > .rolls { flex: 0 1 auto; min-height: 0; align-items: stretch; }
+.lines .rolled { display: flex; flex-direction: column; }
+.lines .models-its { min-height: 0; padding-bottom: 12px; mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
+.models:not(.lines) .models-its { overflow: visible; }
+.models-its .model-one { padding-left: 36px; }
+.models-its .models-of { padding-left: 36px; }
+.models-name { flex: 0 1 auto; }
+.models-retires { flex: 0 1 auto; margin-left: 10px; font: var(--second); color: var(--words3); }
+.model-one:has(> .models-mark) { padding-left: 0; }
+.models-mark { flex: none; width: 16px; height: 16px; margin-right: 10px; color: var(--words); }
+.models-all .row.models-provider { height: 32px; padding: 0; gap: 0; }
+.models-opens { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; padding: 0 10px; text-align: left; }
+.models-opens b { flex: none; font: var(--name); color: var(--words); }
+.models-whose { flex: 1; min-width: 0; margin-left: 10px; font: var(--second); color: var(--words3); }
+.models-many { flex: none; margin: 0 8px 0 10px; font: var(--second); color: var(--words3); }
+.models-provider .arrow { flex: none; display: grid; place-items: center; width: 12px; height: 12px; color: var(--words3); transition: transform var(--unrolls) var(--lands); }
+.models-provider.open .arrow { transform: rotate(90deg); }
+.act.bare.models-does { flex: none; height: 24px; margin-right: 4px; background: var(--under); color: var(--words); }
+.act.bare.models-does:hover { background: var(--soft-on); }
 .models-all > :first-child > .model-row { margin-top: 12px; }
 .models-none { padding: 14px 10px; font: var(--second); color: var(--on-glass); }
 .model-one { flex: 1; min-width: 0; display: flex; align-items: center; height: 26px; padding-left: 10px; }

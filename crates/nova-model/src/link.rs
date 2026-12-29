@@ -791,12 +791,27 @@ pub struct AgentInfo {
     /// What they run in a terminal to do it. Empty: it is tried again by itself.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub renew: String,
+    /// Those that their maker retires on a day, also where they are no longer among `models`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retires: Vec<Retires>,
     /// Its program lies here, and Nova does not start it before the person adds it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
     /// The folder that its program keeps for the first sign-in. Empty: nobody knows it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kept: String,
+}
+
+/// A model that its maker takes away.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Retires {
+    /// Its id.
+    pub model: String,
+    pub label: String,
+    pub at: Ms,
+    /// The id of the one that its maker names for it. Empty: none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub then: String,
 }
 
 /// Something that an agent's own program does when it stands in a message.

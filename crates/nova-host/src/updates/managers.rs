@@ -94,7 +94,9 @@ impl Put {
                     .prints(&args, &std::env::temp_dir(), &QUIET, MAKES)
                     .await
                     .ok_or("It did not answer.")?;
-                serde_json::from_str::<Value>(&said).map_err(|e| e.to_string())?["casks"][0]["current_version"].take()
+                let said: Value = serde_json::from_str(&said).map_err(|e| e.to_string())?;
+                // The list is empty when nothing is newer.
+                said["casks"][0]["current_version"].clone()
             }
             By::Scoop => {
                 does("scoop", &["update"]).await?;

@@ -495,6 +495,7 @@ impl Doc for Window {
         self.shown = Some(Instant::now());
         self.nova.roomy = self.ui.viewport.w >= foot::ROOMY;
         self.nova.tall = self.ui.viewport.h >= talk::TALL;
+        self.nova.high = self.ui.viewport.h;
         // A sign that is painted for nobody asks for no further picture. The system says so by itself when the window lies on
         // another desktop, and then it was not hidden here: its signs stood still for good.
         let away = hidden || self.ui.occluded();

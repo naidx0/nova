@@ -307,6 +307,7 @@ impl Agent for MadeUp {
                 renewed: it["renewed"].as_i64(),
                 stuck: text("stuck").unwrap_or_default(),
                 renew: text("renew").unwrap_or_default(),
+                retires: serde_json::from_value(it["retires"].clone()).unwrap_or_default(),
                 ..is
             };
             if it["talks"] == true { AgentInfo { signed_in: None, models: vec![], ..now } } else { now }

@@ -4247,7 +4247,9 @@ fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     d.choose_computer(t, 1);
     let there = d.pick_of(t).unwrap();
     assert_eq!(there.model.as_deref(), Some("claude-fable-5-1"));
-    assert_eq!(d.choosing().unwrap().all.len(), 2);
+    // What the first computer has stands behind it.
+    let there = d.choosing().unwrap().all.iter().map(|it| it.computer).collect::<Vec<_>>();
+    assert!(there[..2] == [1, 1] && there[2..].iter().all(|it| *it == 0), "{there:?}");
     assert_eq!(d.paper(t).text, "keep this draft");
     d.take_model(1);
     let remote = d.pick_of(t).unwrap();
@@ -8712,7 +8714,7 @@ fn choosing_a_model_works_as_drawn() {
     assert_eq!(names(&w, &c.shown()), all);
     let line = *c.rows().iter().find(|row| matches!(row, InList::More(_))).unwrap();
     let InList::More(group) = line else { panic!() };
-    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "Older, 1"));
+    assert_eq!((c.head(group), c.more(group).as_str()), ("Claude Code", "1 more model"));
     w.app.desk.unfold_models(group);
     let c = w.app.desk.choosing().unwrap().clone();
     assert_eq!(names(&w, &c.shown())[4], "Opus 5.5", "under its line");
@@ -8755,6 +8757,165 @@ fn choosing_a_model_works_as_drawn() {
     w.rest();
     let Body::Said(said) = &w.all[0].file.items[&t][1].body else { panic!() };
     assert_eq!(said.pick.as_ref().unwrap().model.as_deref(), Some("claude-opus-5-6"));
+}
+
+/// Six programs with twenty models each, of which the fourth is signed out and the third older than Nova can use.
+fn six() -> Vec<AgentInfo> {
+    let one = |(name, label): (&str, &str)| {
+        let model = |n: usize| ModelInfo {
+            id: format!("{name}-{n}"),
+            label: format!("{} {n}", label.split(' ').next().unwrap()),
+            efforts: vec!["low".into(), "high".into()],
+            usual: None,
+            is: None,
+        };
+        AgentInfo {
+            name: name.into(),
+            label: label.into(),
+            version: Some("1.0.0".into()),
+            signed_in: Some(name != "grok"),
+            tried: if name == "antigravity" { "1.2.0".into() } else { String::new() },
+            models: (1..=20).map(model).collect(),
+            ..AgentInfo::default()
+        }
+    };
+    [
+        ("claude", "Claude Code"),
+        ("codex", "Codex"),
+        ("antigravity", "Antigravity"),
+        ("grok", "Grok Build"),
+        ("omp", "OMP"),
+        ("devin", "Devin"),
+    ]
+    .map(one)
+    .into()
+}
+
+#[test]
+fn of_six_providers_each_is_one_line_and_only_one_is_open() {
+    let mut w = World::new(1);
+    w.all[0].agents = six();
+    w.app.die();
+    let t = w.thread(0, "a");
+    let choose = |w: &mut World, name: &str| {
+        w.app.desk.choose_model(t);
+        let at = w.app.desk.choosing().unwrap().all.iter().position(|m| m.name == name).unwrap();
+        w.app.desk.take_model(at);
+        w.app.desk.close_models();
+    };
+    choose(&mut w, "Codex 3");
+    w.app.desk.choose_model(t);
+    // Each line as one reads it: a provider with what is in its way, or a model.
+    let says = |w: &World| {
+        let c = w.app.desk.choosing().unwrap();
+        let line = |row| match row {
+            InList::Provider(n) => Some(format!("{}: {}", c.providers[n].label, c.providers[n].says)),
+            InList::Last(i) => Some(format!("last {}", c.title(i))),
+            InList::Model(i) => Some(c.title(i).to_owned()),
+            InList::More(group) => Some(c.more(group)),
+            InList::Head(_) | InList::Computer(_) => None,
+        };
+        c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
+    };
+    let lines = |w: &World| says(w).into_iter().filter(|it| it.contains(':')).collect::<Vec<_>>();
+    let all = [
+        "Claude Code: ",
+        "Codex: ",
+        "Antigravity: 1.0.0, Nova needs 1.2.0",
+        "Grok Build: not signed in",
+        "OMP: ",
+        "Devin: ",
+    ];
+    assert_eq!(lines(&w), all);
+    let of = |w: &World, name: &str| says(w).iter().filter(|it| it.starts_with(name) && !it.contains(':')).count();
+    assert!(of(&w, "Codex") > 0, "the one of the chosen model is open: {:?}", says(&w));
+    assert_eq!(["Claude", "Antigravity", "Grok", "OMP", "Devin"].map(|it| of(&w, it)), [0; 5]);
+    let words = says(&w).join(" ").to_lowercase();
+    assert!(!words.contains("older") && !words.contains("outdated") && !words.contains("old "), "{words}");
+
+    // By keys: up from the first of the last one to its line, which opens it, and the other is a line again.
+    w.app.desk.move_model(Move::Up);
+    let mut presses = 1;
+    while w.app.desk.choosing().unwrap().at() != Some(InList::Provider(5)) {
+        w.app.desk.move_model(Move::Up);
+        presses += 1;
+        assert!(presses < 40, "never at the last line");
+    }
+    w.app.desk.move_model(Move::Enter);
+    assert!(of(&w, "Devin") > 0 && of(&w, "Codex") == 0, "{:?}", says(&w));
+    // One that is signed out has nothing to open.
+    w.app.desk.open_provider(3);
+    assert!(of(&w, "Grok") == 0 && of(&w, "Devin") > 0);
+
+    // The words look through all of them, by the model and by its provider.
+    for (text, name, many) in [("omp 7", "OMP 7", 1), ("devin", "Devin", 20), ("20", "20", 1)] {
+        w.app.desk.find_model(text);
+        assert_eq!(of(&w, name), many, "{text}: {:?}", says(&w));
+    }
+}
+
+#[test]
+fn a_new_tab_offers_the_models_of_my_other_computer_and_goes_there() {
+    let mut w = two_catalogs();
+    let t = w.app.desk.new_tab(Strip::Agent);
+    w.app.desk.choose_model(t);
+    let c = w.app.desk.choosing().unwrap().clone();
+    let far = c.all.iter().position(|m| m.computer == 1).expect("what the other one has");
+    assert!(c.rows().iter().any(|row| *row == InList::Computer(1)) && !c.computer(1).is_empty(), "under its name");
+    let (agent, id) = (c.all[far].agent.clone(), c.all[far].id.clone());
+    w.app.desk.take_model(far);
+    assert_eq!(w.app.desk.host_for(t), 1);
+    let pick = w.app.desk.pick_of(t).unwrap();
+    assert_eq!((pick.agent, pick.model), (agent, id));
+    // A session stays where it is.
+    let old = w.thread(0, "a");
+    w.app.desk.choose_model(old);
+    assert!(w.app.desk.choosing().unwrap().all.iter().all(|m| m.computer == 0));
+}
+
+#[test]
+fn a_model_that_its_maker_retires_says_the_day_and_then_offers_the_one_that_comes() {
+    const DAY: Ms = 24 * 3_600_000;
+    let mut w = World::new(1);
+    let day = w.app.now.div_euclid(DAY) + 3;
+    let mut all = agents();
+    all[1].retires = vec![Retires {
+        model: "gpt-6-luna".into(),
+        label: "Luna 6".into(),
+        at: day * DAY + DAY / 2,
+        then: "gpt-6.1-sol".into(),
+    }];
+    w.all[0].agents = all;
+    w.app.die();
+    let t = w.thread(0, "a");
+    w.app.desk.choose_model(t);
+    let says = |w: &World| {
+        let c = w.app.desk.choosing().unwrap();
+        c.all.iter().filter(|m| !m.retires.is_empty()).map(|m| (m.name.clone(), m.retires.clone())).collect::<Vec<_>>()
+    };
+    let one = says(&w);
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert!(
+        one[0].0 == "Luna 6" && one[0].1.starts_with("retires ") && one[0].1.ends_with(", then Sol 6.1"),
+        "{one:?}"
+    );
+    let at = w.app.desk.choosing().unwrap().all.iter().position(|m| m.name == "Luna 6").unwrap();
+    w.app.desk.take_model(at);
+    w.app.desk.take_effort(3);
+    w.app.desk.close_models();
+    assert_eq!(w.app.desk.retired(t), None, "it still answers");
+
+    // That day comes, and its maker lists it no more.
+    w.all[0].agents[1].models.remove(0);
+    w.app.now += 4 * DAY;
+    w.app.desk.look_again();
+    w.rest();
+    let (says, next, pick) = w.app.desk.retired(t).unwrap();
+    assert!(says.starts_with("Luna 6 retired on "), "{says}");
+    assert_eq!(w.app.desk.paper(t).model, "Luna 6", "not by its number");
+    assert_eq!((next.as_str(), pick.effort.as_deref()), ("Sol 6.1", Some("xhigh")));
+    w.app.desk.pick(t, pick);
+    assert_eq!((w.app.desk.paper(t).model.as_str(), w.app.desk.retired(t)), ("Sol 6.1", None));
 }
 
 /// A message can be sent before the list of models is there. Then nobody chose one, and the box said "Claude Code" for good.
