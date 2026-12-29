@@ -3,15 +3,31 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 
+enum AttachmentSource {
+    case photo(PhotosPickerItem)
+    case file(URL)
+}
+
 struct PhotoButton: View {
     let desk: PhoneDesk
-    @State private var selection: PhotosPickerItem?
-    @State private var loading = false
+    @Binding var preparation: AttachmentPreparation<AttachmentSource>
 
     @State private var pickingPhoto = false
     @State private var pickingFile = false
     @State private var destination: String?
-    @State private var document: URL?
+
+    // Set the gate as soon as the selection lands, before the asynchronous
+    // task starts. Dismissing either picker without selecting starts no work.
+    private var selection: Binding<PhotosPickerItem?> {
+        Binding(get: {
+            if case .photo(let item) = preparation.pending?.source { return item }
+            return nil
+        }, set: { item in
+            if let item {
+                preparation.begin(.photo(item), for: destination, current: desk.current)
+            }
+        })
+    }
 
     var body: some View {
         Menu {
@@ -31,55 +47,59 @@ struct PhotoButton: View {
         .buttonStyle(.plain)
         .buttonBorderShape(.circle)
         .accessibilityIdentifier("attach")
-        .disabled(desk.locked || loading)
-        .photosPicker(isPresented: $pickingPhoto, selection: $selection, matching: .images)
-        .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.data]) { result in
+        .disabled(desk.locked || preparation.busy)
+        .photosPicker(isPresented: $pickingPhoto, selection: selection, matching: .images)
+        .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.data]) { [destination] result in
             Task { @MainActor in
+                guard let destination, destination == desk.current else { return }
                 switch result {
-                case .success(let url): document = url
+                case .success(let url):
+                    preparation.begin(.file(url), for: destination, current: desk.current)
                 case .failure: desk.note = "Couldn’t open this file."
                 }
             }
         }
-        .task(id: document) {
-            guard let url = document, let thread = destination else { return }
-            loading = true
-            defer { loading = false; document = nil }
-            do {
-                let data = try await Task.detached(priority: .userInitiated) {
-                    try Self.readDocument(url)
-                }.value
-                try Task.checkCancellation()
-                guard thread == desk.current else { return }
-                guard let data else {
-                    desk.note = "Choose a file up to 4 MB."
-                    return
-                }
-                if !desk.press(.init(action: .file, thread: thread, data: data, name: url.lastPathComponent)) {
-                    desk.note = "Couldn’t attach the file. Try again."
-                }
-            } catch {
-                if !Task.isCancelled { desk.note = "Couldn’t read this file." }
-            }
+        .onChange(of: desk.current) { _, _ in
+            destination = nil
+            pickingPhoto = false
+            pickingFile = false
+            preparation.cancel()
         }
-        .task(id: selection) {
-            guard let item = selection, let thread = destination else { return }
-            loading = true
-            defer { loading = false; selection = nil }
+        .onDisappear { preparation.cancel() }
+        .task(id: preparation.pending?.id) { [job = preparation.pending] in
+            guard let job else { return }
+            defer { preparation.finish(job) }
             do {
-                guard let data = try await item.loadTransferable(type: Data.self) else {
-                    throw CocoaError(.fileReadCorruptFile)
+                let command: DeskCommand
+                switch job.source {
+                case .file(let url):
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        try Self.readDocument(url)
+                    }.value
+                    try Task.checkCancellation()
+                    guard preparation.accepts(job, current: desk.current) else { return }
+                    guard let data else {
+                        desk.note = "Choose a file up to 4 MB."
+                        return
+                    }
+                    command = .init(action: .file, thread: job.thread, data: data, name: url.lastPathComponent)
+                case .photo(let item):
+                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    try Task.checkCancellation()
+                    let photo = try await Task.detached(priority: .userInitiated) {
+                        try Self.jpeg(data)
+                    }.value
+                    command = .init(action: .photo, thread: job.thread, data: photo)
                 }
-                let photo = try await Task.detached(priority: .userInitiated) {
-                    try Self.jpeg(data)
-                }.value
                 try Task.checkCancellation()
-                guard thread == desk.current else { return }
-                if !desk.press(.init(action: .photo, thread: thread, data: photo)) {
-                    desk.note = "Couldn’t attach the photo. Try again."
-                }
+                guard preparation.accepts(job, current: desk.current) else { return }
+                if !desk.press(command) { desk.note = "Couldn’t attach this item. Try again." }
             } catch {
-                if !Task.isCancelled { desk.note = "Couldn’t read this photo." }
+                if !Task.isCancelled, preparation.accepts(job, current: desk.current) {
+                    desk.note = "Couldn’t read this item."
+                }
             }
         }
     }

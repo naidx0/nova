@@ -6,8 +6,11 @@ struct Composer: View {
     @FocusState private var focused: Bool
     @State private var composing: ComposerTarget?
     @State private var choosing = false
+    @State private var preparation = AttachmentPreparation<AttachmentSource>()
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.accessibilityReduceTransparency) private var solid
+
+    private var transferring: Bool { preparation.busy || !desk.uploading.isEmpty }
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
@@ -41,9 +44,25 @@ struct Composer: View {
     private var input: some View {
         let address = composing ?? ComposerTarget(desk)
         return VStack(alignment: .leading, spacing: 0) {
-            if !desk.attachments.isEmpty || !desk.uploading.isEmpty {
+            if !desk.attachments.isEmpty || transferring {
                 ScrollView(.horizontal) {
                     HStack {
+                        if preparation.busy {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Preparing attachment").font(.footnote)
+                                Button {
+                                    preparation.cancel()
+                                } label: {
+                                    Label("Cancel attachment", systemImage: "xmark.circle.fill")
+                                        .labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityIdentifier("attach.cancel")
+                            }
+                            .padding(.leading, 12)
+                        }
                         ForEach(Array(desk.attachments.enumerated()), id: \.offset) { index, name in
                             Button {
                                 desk.press(.init(action: .detach, thread: desk.current, name: name, n: index))
@@ -68,7 +87,7 @@ struct Composer: View {
             }
             field(address)
             HStack(spacing: 6) {
-                PhotoButton(desk: desk)
+                PhotoButton(desk: desk, preparation: $preparation)
                     .font(.title3)
                     .layoutPriority(1)
                 NewWork(desk: desk, choosing: $choosing)
@@ -106,24 +125,26 @@ struct Composer: View {
 
     private func action(_ address: ComposerTarget) -> some View {
         HStack(spacing: 4) {
-            if desk.running && desk.text.isEmpty && desk.attachments.isEmpty {
+            if desk.running && (preparation.busy || (desk.text.isEmpty && desk.attachments.isEmpty)) {
                 Button("Stop", systemImage: "stop.fill") {
                     desk.press(.init(action: .stop, thread: desk.current))
                 }
                 .accessibilityIdentifier("stop")
             } else if desk.running && address.ask == nil {
                 Button("Steer", systemImage: "arrow.turn.up.right") {
+                    guard !transferring else { return }
                     desk.send(steer: true)
                     focused = false
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.white)
                 .foregroundStyle(.black)
-                .disabled(!desk.uploading.isEmpty)
+                .disabled(transferring)
                 .accessibilityIdentifier("steer")
             } else {
                 let empty = desk.text.isEmpty && (address.ask != nil || desk.attachments.isEmpty)
                 Button {
+                    guard !transferring else { return }
                     address.send(on: desk)
                     focused = false
                 } label: {
@@ -133,7 +154,7 @@ struct Composer: View {
                 .buttonStyle(.glassProminent)
                 .tint(empty ? Color.gray : Color.white)
                 .opacity(empty ? 0.42 : 1)
-                .disabled(empty || !desk.uploading.isEmpty)
+                .disabled(empty || transferring)
                 .accessibilityIdentifier("send")
             }
         }
