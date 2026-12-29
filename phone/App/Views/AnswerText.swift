@@ -162,7 +162,7 @@ struct CopyAnswer: View {
                 .labelStyle(.iconOnly)
                 .font(.callout)
                 .foregroundStyle(Ink.quiet)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
