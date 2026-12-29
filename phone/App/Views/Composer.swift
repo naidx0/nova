@@ -70,10 +70,11 @@ struct Composer: View {
     }
 
     private func field(_ address: ComposerTarget) -> some View {
-        TextField(size.isAccessibilitySize && address.ask != nil ? "Reply" : address.placeholder ?? "Message", text: Binding(get: { desk.text }, set: { value in
+        let hint = size.isAccessibilitySize && address.ask != nil ? "Reply" : address.placeholder ?? "Message"
+        return TextField(hint, text: Binding(get: { desk.text }, set: { value in
             if !desk.locked && desk.text.isEmpty && !value.isEmpty { composing = address }
             desk.edit(value)
-        }), axis: .vertical)
+        }), prompt: Text(hint).foregroundColor(Ink.quiet), axis: .vertical)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .lineLimit(1...6)

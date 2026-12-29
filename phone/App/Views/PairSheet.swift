@@ -100,7 +100,7 @@ struct PairSheet: View {
     @ViewBuilder
     private var manual: some View {
         Text("Choose Add a device on your computer. Paste the pairing link first, then enter the six digits.")
-        SecureField("Pairing link", text: $enteredLink)
+        SecureField("Pairing link", text: $enteredLink, prompt: Text("Pairing link").foregroundColor(Ink.quiet))
             .keyboardType(.URL)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()

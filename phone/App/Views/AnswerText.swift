@@ -18,7 +18,7 @@ struct AnswerText: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("words." + rowID)
         } else if markdown && live == false && text.contains("\n") {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(ReadingBlock.parse(text).enumerated()), id: \.offset) { _, block in
                     switch block {
                     case .words(let words): InlineWords(text: words)

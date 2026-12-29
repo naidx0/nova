@@ -11,11 +11,17 @@ struct NewWork: View {
         if let thread = desk.current, desk.places != nil || desk.asksWho || desk.model != nil {
             Group {
                 if size.isAccessibilitySize {
-                    ScrollView(.horizontal) {
-                        controls(thread)
+                    Menu {
+                        options(thread)
+                    } label: {
+                        Label("Session settings", systemImage: "slider.horizontal.3")
+                            .labelStyle(.iconOnly).frame(minWidth: 48, minHeight: 48)
                     }
+                    .accessibilityValue([desk.places?.computer, desk.places?.project, desk.model?.first]
+                        .compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityIdentifier("work.settings")
                 } else {
-                    controls(thread)
+                    HStack(spacing: 12) { options(thread) }
                 }
             }
             .padding(.horizontal, 6)
@@ -36,51 +42,50 @@ struct NewWork: View {
         choosing = desk.press(.init(action: .models, thread: thread))
     }
 
-    private func controls(_ thread: String) -> some View {
-        HStack(spacing: 12) {
-            if let places = desk.places {
-                Menu {
-                    ForEach(places.computers, id: \.n) { computer in
-                        Button {
-                            desk.press(computer.select(thread: thread))
-                        } label: {
-                            Text(computer.name)
-                            Text(computer.words)
-                        }
+    @ViewBuilder
+    private func options(_ thread: String) -> some View {
+        if let places = desk.places {
+            Menu {
+                ForEach(places.computers, id: \.n) { computer in
+                    Button {
+                        desk.press(computer.select(thread: thread))
+                    } label: {
+                        Text(computer.name)
+                        Text(computer.words)
                     }
-                } label: {
-                    WorkLabel(name: places.computer ?? "Computer", sign: "desktopcomputer")
                 }
-                .accessibilityLabel("Computer")
-                .accessibilityValue(places.computer ?? "")
-                .accessibilityIdentifier("work.computer")
+            } label: {
+                WorkLabel(name: places.computer ?? "Computer", sign: "desktopcomputer")
+            }
+            .accessibilityLabel("Computer")
+            .accessibilityValue(places.computer ?? "")
+            .accessibilityIdentifier("work.computer")
 
-                Menu {
-                    ForEach(places.projects) { project in
-                        Button {
-                            desk.press(project.select(thread: thread))
-                        } label: {
-                            Text(project.name)
-                            Text([project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
-                        }
+            Menu {
+                ForEach(places.projects) { project in
+                    Button {
+                        desk.press(project.select(thread: thread))
+                    } label: {
+                        Text(project.name)
+                        Text([project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
                     }
-                } label: {
-                    WorkLabel(name: places.project, sign: "folder")
                 }
-                .accessibilityLabel("Project")
-                .accessibilityValue(places.project)
-                .accessibilityIdentifier("work.project")
+            } label: {
+                WorkLabel(name: places.project, sign: "folder")
             }
-            if let model = desk.model?.first {
-                Button {
-                    showModels(thread)
-                } label: {
-                    WorkLabel(name: model, sign: "cpu")
-                }
-                .accessibilityLabel("Agent and model")
-                .accessibilityValue(model)
-                .accessibilityIdentifier("work.model")
+            .accessibilityLabel("Project")
+            .accessibilityValue(places.project)
+            .accessibilityIdentifier("work.project")
+        }
+        if let model = desk.model?.first {
+            Button {
+                showModels(thread)
+            } label: {
+                WorkLabel(name: model, sign: "cpu")
             }
+            .accessibilityLabel("Agent and model")
+            .accessibilityValue(model)
+            .accessibilityIdentifier("work.model")
         }
     }
 }
@@ -90,10 +95,7 @@ private struct WorkLabel: View {
     let sign: String
 
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: sign)
-            Text(name).lineLimit(1)
-        }
+        Label(name, systemImage: sign).lineLimit(1)
         .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
     }

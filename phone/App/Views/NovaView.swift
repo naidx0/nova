@@ -169,6 +169,7 @@ struct NovaView: View {
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
         .contentMargins(.bottom, 86, for: .scrollContent)
+        .toolbarBackground(.visible, for: .bottomBar)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay {

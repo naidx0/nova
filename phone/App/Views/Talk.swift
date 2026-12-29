@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Talk: View {
     let desk: PhoneDesk
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var follows = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reading = false
@@ -57,6 +58,14 @@ struct Talk: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(desk.session?.name ?? "Nova").font(.headline)
+                            subtitle.font(.subheadline).foregroundStyle(Ink.words)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
+                    }
                     if desk.older {
                         Button("Earlier messages") {
                             desk.press(.init(action: .older, thread: desk.current))
@@ -92,10 +101,10 @@ struct Talk: View {
             .onChange(of: desk.revision) { _, _ in
                 if follows && !reading { reader.scrollTo("talk.bottom", anchor: .bottom) }
             }
-            .onScrollGeometryChange(for: CGSize.self) { geometry in
-                geometry.containerSize
-            } action: { _, _ in
-                if follows && !reading { reader.scrollTo("talk.bottom", anchor: .bottom) }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY > 2
+            } action: { _, below in
+                if below && follows && !reading { reader.scrollTo("talk.bottom", anchor: .bottom) }
             }
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottomTrailing) {
