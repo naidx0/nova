@@ -397,3 +397,92 @@ async fn photo_reaches_the_computer_before_it_can_be_removed() {
     }
     std::fs::write(computer.path().join("go"), b"").unwrap();
 }
+
+#[tokio::test]
+async fn a_stream_finishes_during_a_relay_outage_and_returns_once() {
+    let listen = |address| {
+        let mut config = ServerConfig::default();
+        config.relay = Some(RelayConfig::new(address));
+        Server::spawn(config)
+    };
+    let relay = listen((Ipv4Addr::LOCALHOST, 0).into()).await.unwrap();
+    let address = relay.http_addr().unwrap();
+    let url = format!("http://{address}");
+    let computer = tempfile::tempdir().unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let prompt = "Read the tide log";
+    let words: Vec<_> = (1..=10_000).map(|n| format!("tide{n}")).collect();
+    let expected = words.join(" ");
+    let half = words[..5000].join(" ");
+    let mut script = String::new();
+    for (i, page) in words.chunks(50).enumerate() {
+        if i == 100 {
+            script.push_str("hold\n");
+        }
+        script.push_str(if i == 0 { "say " } else { "more \\s" });
+        script.push_str(&page.join(" "));
+        script.push('\n');
+    }
+    std::fs::write(computer.path().join("plays.json"), json!({(prompt):script}).to_string()).unwrap();
+    let (desk, _host) = host(computer.path(), &url, "Studio", support::Memory::new()).await;
+    let mut screen = Screen::open(phone.path(), &url, support::Memory::new());
+    let code = desk.invite().await.unwrap();
+    screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
+    screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
+    screen.press(json!({"action":"new"}));
+    screen.until("new talk", |v| v["current"].is_string()).await;
+    let id = screen.view["current"].clone();
+    screen.press(json!({"action":"edit","thread":id,"text":prompt}));
+    screen.press(json!({"action":"send","thread":id,"text":prompt}));
+    let partial = |row: &Value| row["live"] == true && row["text"] == half;
+    screen.until("first 5,000 words", |v| v["rows"].as_array().unwrap().iter().any(partial)).await;
+    let answer = screen.view["rows"].as_array().unwrap().iter().find(|r| partial(r)).unwrap()["id"].clone();
+
+    // Both endpoints have IP transports disabled. Remove their only route.
+    relay.shutdown().await.unwrap();
+    screen.until("disconnected", |v| v["reach"] == "Away").await;
+    assert!(screen.view["rows"].as_array().unwrap().iter().any(partial));
+    std::fs::write(computer.path().join("go"), []).unwrap();
+
+    // Witness the *finished* answer through the computer's local socket before
+    // restoring the relay. The phone cannot have received the remaining words.
+    let thread = serde_json::from_value(id.clone()).unwrap();
+    let (up, mut down) = nova_link::connect(nova_link::Local::of(computer.path()).unwrap(), "observer");
+    let mut observer = nova_desk::Desk::open(vec![], 0, [1; 16]);
+    observer.link("local");
+    timeout(Duration::from_secs(20), async {
+        while observer.last_words(thread, 0) != Some(expected.as_str()) {
+            for event in observer.take() {
+                if let nova_desk::Out::Say { up: message, .. } = event {
+                    up.send(message).unwrap();
+                }
+            }
+            observer.hear("local", down.recv().await.unwrap());
+            if observer.thing(thread).is_some() && observer.front().thing() != Some(thread) {
+                observer.go(nova_desk::View::Thing(thread));
+            }
+        }
+    })
+    .await
+    .expect("host completed the turn while disconnected");
+
+    let _restored = listen(address).await.unwrap();
+    let shown = std::cell::Cell::new(half.len());
+    screen
+        .until("complete answer", |v| {
+            assert_eq!(v["current"], id);
+            let rows = v["rows"].as_array().unwrap();
+            assert_eq!(rows.iter().filter(|r| r["text"] == prompt).count(), 1);
+            let mut answers = rows.iter().filter(|r| r["live"].is_boolean());
+            let row = answers.next().expect("partial reply must stay visible during replay");
+            assert!(answers.next().is_none(), "duplicate answer");
+            assert_eq!(row["id"], answer);
+            let text = row["text"].as_str().unwrap();
+            assert!(expected.starts_with(text), "words were lost, repeated or reordered");
+            assert!(text.len() >= shown.replace(text.len()), "the replay went backwards");
+            v["reach"] == "Here" && v["running"] == false && row["live"] == false && text == expected
+        })
+        .await;
+    let turns = std::fs::read_to_string(computer.path().join("turns")).unwrap();
+    assert_eq!(turns.lines().filter(|l| l.starts_with("say ")).count(), 1);
+}
