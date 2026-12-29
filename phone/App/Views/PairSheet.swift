@@ -244,8 +244,11 @@ struct PairSheet: View {
 
     private var next: some View {
         Button { receive(enteredLink) } label: {
-            Text("Next").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            Text("Next").frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
         }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
         .accessibilityIdentifier("pair.next")
         .disabled(enteredLink.isEmpty)
     }

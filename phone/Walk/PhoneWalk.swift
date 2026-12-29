@@ -173,7 +173,21 @@ final class PhoneWalk: XCTestCase {
         }
     }
 
+    // Capture target dimensions on the exact screen being checked. Report
+    // every undersized control, even if a later step throws. A geometry
+    // defect must not prevent collecting the independent timing samples.
+    private var targets = [(name: String, height: CGFloat, minimum: CGFloat)]()
+
+    private func measureTarget(_ element: XCUIElement, _ name: String, minimum: CGFloat = 44) {
+        targets.append((name, element.frame.height, minimum))
+    }
+
     func testAtTheDesk() async throws {
+        defer {
+            for target in targets {
+                XCTAssertGreaterThanOrEqual(target.height, target.minimum, target.name)
+            }
+        }
         do {
             try await walk()
         } catch {
@@ -207,7 +221,7 @@ final class PhoneWalk: XCTestCase {
         for id in ["filter.projects", "filter.computers"] {
             let menu = app.descendants(matching: .any).matching(identifier: id).firstMatch
             try require(menu.waitForExistence(timeout: 10))
-            try require(menu.frame.height >= 44)
+            measureTarget(menu, id)
         }
         try picture("15 Sessions")
         step = "Stream"
@@ -251,7 +265,7 @@ final class PhoneWalk: XCTestCase {
         try reveal(options.element(boundBy: 1), in: inbox)
         try require(options.element(boundBy: 0).label.contains("Fastest"))
         try require(options.element(boundBy: 1).label.contains("Fewest changes"))
-        try require(options.element(boundBy: 1).frame.height >= 48)
+        measureTarget(options.element(boundBy: 1), "inbox.option", minimum: 48)
         try picture("27 InboxActions")
         let letter = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "New gate for the island ferry")).firstMatch
         try reveal(letter, in: inbox)
@@ -373,7 +387,7 @@ final class PhoneWalk: XCTestCase {
         try require(preview.waitForExistence(timeout: 12))
         try require(manual.wait(for: \.isHittable, toEqual: true, timeout: 10))
         try require(app.frame.intersects(preview.frame))
-        try require(manual.frame.height >= 44)
+        measureTarget(manual, "pair.camera.manual")
         try picture("20 Camera")
 
         let scan = environment["NOVA_CASE"] == "scan"
@@ -396,7 +410,7 @@ final class PhoneWalk: XCTestCase {
             let paste = app.buttons["fixture.paste"]
             try require(paste.wait(for: \.isHittable, toEqual: true, timeout: 10))
             try require(link.isHittable)
-            try require(app.buttons["pair.next"].frame.height >= 44)
+            measureTarget(app.buttons["pair.next"], "pair.next")
             try picture("18 PairingLink")
             step = "Pair"
             paste.tap()
@@ -551,7 +565,7 @@ final class PhoneWalk: XCTestCase {
             try require(list.frame.maxY <= newSession.frame.minY)
             let deny = app.buttons["home.do not allow"]
             try require(deny.waitForExistence(timeout: 10))
-            try require(deny.frame.height >= 72)
+            measureTarget(deny, "home.do not allow", minimum: 72)
             try require(homeAllow.frame.maxY < deny.frame.minY)
         }
         let target = homeAllow.frame
