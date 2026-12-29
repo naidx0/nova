@@ -1,0 +1,411 @@
+//! What the person said and nobody has read stands at the box, in the order in which it goes: one line for each. A press on
+//! one changes it where it stands, and nobody reads it meanwhile.
+
+use nova_desk::{Waits, words};
+use nova_model::{ItemId, ThingId, first_line, waiting::Words};
+use stencil_ui::gfx::Vec2;
+use stencil_ui::input::FieldIdentity;
+use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, PointerButton, ScrollBlock, ui};
+use stencil_window::system::OpenDialog;
+
+use super::given;
+use crate::float::{self, Under};
+use crate::glide;
+use crate::nova::Nova;
+use crate::press::{focus, hand, in_groups, item as line, press, soon, taken, typing};
+use crate::start::Icon;
+
+/// So far the pointer goes before a press is no press any more.
+const FAR: f32 = 6.0;
+
+/// The one that was pressed, where, and whether it is pulled.
+struct Pull(ThingId, ItemId, f32, bool);
+
+/// How they stood in the picture before, from the upper edge of all of them, and how high all were.
+#[derive(Default)]
+struct Stood(Vec<(NodeId, f32, f32)>, f32);
+
+fn field_id(thing: ThingId) -> String {
+    format!("waits-field-{thing}")
+}
+
+fn line_id(item: ItemId) -> String {
+    format!("waits-{item}")
+}
+
+/// Its place, which is empty while nothing waits.
+pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+    let all = nova.desk.said_waiting(thing);
+    let several = nova.desk.moves_waiting(thing) && all.iter().filter(|it| !it.there).count() > 1;
+    let late = nova.desk.changed_late(thing);
+    let some = late.is_some() || !all.is_empty();
+    let mut field = None;
+    let place = ui!(retain doc, at =>
+        <div class="waits-place" class:waits-some={some}>
+            if some {
+                <div class="waits-box glass" role="group" aria-label="Messages that wait" exit={ExitTransition::class("waits-goes")}>
+                    <div class="waits-all scrolls" on:pointermove={|doc: &mut Document, ev: &mut Event| pulls(doc, ev)}
+                        on:pointerup={|doc: &mut Document, ev: &mut Event| _ = doc.take_state::<Pull>(ev.current)}
+                        on:lostpointercapture={|doc: &mut Document, ev: &mut Event| _ = doc.take_state::<Pull>(ev.current)}>
+                        if let Some(late) = late {
+                            <div class="waits-one">{|doc: &mut Document, at| changed_late(doc, at, nova, thing, late)}</div>
+                        }
+                        for it in all.iter(), key = it.item.0 {
+                            <div class="waits-one">
+                                if let Some(edit) = it.edit {
+                                    {|doc: &mut Document, at| { let (node, its) = changes(doc, at, nova, thing, it, edit); field = Some((its, edit.text.as_str())); node }}
+                                } else {
+                                    {|doc: &mut Document, at| one(doc, at, nova, thing, it, several && !it.there)}
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    );
+    if let Some((field, text)) = field {
+        doc.sync_input_value(field, FieldIdentity::Stable, text);
+    }
+    place
+}
+
+/// All of it is one piece that comes out of the box, and goes into it. A line that others came between or went from goes to
+/// its place, and nothing is laid out on the way. Once all is laid out: where a line stands is not known before.
+pub fn moves(doc: &mut Document, glass: NodeId) {
+    let Some(place) = doc.parent(glass) else { return };
+    let lines = doc.query_all_in(glass, ".waits-one").unwrap_or_default();
+    let now: Vec<_> = lines.iter().map(|it| (*it, doc.offset_in(*it, glass).y, doc.box_size(*it).h)).collect();
+    let high = doc.box_size(place).h;
+    let was = doc.take_state::<Stood>(glass).unwrap_or_default();
+    let grew = high - was.1;
+    // What comes with a key is there at once. What is read goes by itself, whoever typed last.
+    let still = doc.reduced_motion || grew > 0.0 && doc.has_class(doc.root(), "by-key");
+    if !still {
+        if grew != 0.0 {
+            glide::goes(doc, glass, Vec2::new(0.0, grew), glide::SLIDES);
+        }
+        for (node, y, tall) in &now {
+            let Some((_, from, before)) = was.0.iter().find(|it| it.0 == *node) else { continue };
+            let by = from - y;
+            if by.abs() > 0.5 {
+                glide::goes(doc, *node, Vec2::new(0.0, by), glide::SLIDES);
+            }
+            if tall - before > 0.5 {
+                glide::uncovers(doc, *node, [-before, -tall], glide::SLIDES);
+            }
+        }
+    }
+    doc.set_state(glass, Stood(now, high));
+}
+
+/// The hand goes over the lines, and the one that it holds goes along.
+fn pulls(doc: &mut Document, ev: &Event) {
+    let list = ev.current;
+    let Some(Pull(thing, item, from, pulled)) = doc.state_mut::<Pull>(list) else { return };
+    if !*pulled && (ev.y - *from).abs() < FAR {
+        return;
+    }
+    let (thing, item, first) = (*thing, *item, !std::mem::replace(pulled, true));
+    if first {
+        doc.deny_click();
+        doc.set_pointer_capture(list);
+    }
+    // Those in the turn stand on top, and nothing goes before them.
+    let lines = doc.query_all_in(list, ".waits-moves").unwrap_or_default();
+    let above = lines.into_iter().filter(|it| {
+        let r = doc.rect(*it).raw();
+        r.y + r.h <= ev.y
+    });
+    let to = above.count();
+    soon(doc, move |n| n.act(|d| d.place_waiting(thing, item, to)));
+}
+
+/// The person presses it, and writes in it.
+fn edit(nova: &mut Nova, thing: ThingId, item: ItemId) {
+    if nova.act(|d| d.edit(thing, item)) {
+        writes(nova, thing);
+    } else if nova.desk.edits(thing).is_none() {
+        nova.focus_box();
+    }
+}
+
+fn writes(nova: &mut Nova, thing: ThingId) {
+    // In somebody else's room its words come into the box.
+    if nova.desk.edits(thing).is_none() {
+        return nova.focus_box();
+    }
+    nova.later(move |doc, _| {
+        let Some(field) = doc.get_element_by_id(&field_id(thing)) else { return };
+        doc.focus(field);
+        let end = doc.input_value(field).chars().count();
+        doc.select_input_range(field, end, end);
+        doc.scroll_into_view(field, ScrollBlock::Nearest);
+    });
+}
+
+/// With the up arrow out of the empty box to the last of them. Nothing waits: to what the person said before.
+pub fn from_box(nova: &mut Nova, thing: ThingId, down: bool) {
+    if !down && nova.desk.paper(thing).text.is_empty() && nova.act(|d| d.edit_next(thing, false)) {
+        return writes(nova, thing);
+    }
+    if nova.act(|d| d.said_before(thing, down)) {
+        at_its_end(nova, thing, down);
+    }
+}
+
+/// The next press goes on: of several lines the first is where one goes up from.
+fn at_its_end(nova: &mut Nova, thing: ThingId, down: bool) {
+    nova.later(move |doc, _| {
+        let Some(field) = doc.get_element_by_id(&crate::nova::box_id(thing)) else { return };
+        let text = doc.input_value(field);
+        let at = if down || !text.contains('\n') { text.chars().count() } else { 0 };
+        doc.select_input_range(field, at, at);
+    });
+}
+
+fn keeps(nova: &mut Nova, thing: ThingId) {
+    if !nova.act(|d| d.keep_edit(thing)) {
+        gone(nova, thing);
+    }
+    nova.focus_box();
+}
+
+fn removes(nova: &mut Nova, thing: ThingId, item: ItemId) {
+    if nova.act(|d| d.remove(thing, item)) {
+        gone(nova, thing);
+    }
+    nova.focus_box();
+}
+
+fn gone(nova: &mut Nova, thing: ThingId) {
+    nova.tell_with("Removed", words::UNDO, move |n| n.act(|d| d.undo_removed(thing)));
+}
+
+fn now(nova: &mut Nova, thing: ThingId, item: ItemId) {
+    nova.act_then_type(|d| {
+        if d.edits(thing).is_some_and(|it| it.0 == item) {
+            d.keep_edit(thing);
+        }
+        d.send_now(thing, item);
+    });
+}
+
+/// What one can do with it, each with its key.
+fn choices(nova: &mut Nova, thing: ThingId, item: ItemId, at: Under) {
+    let all = nova.desk.said_waiting(thing);
+    let Some(it) = all.iter().find(|it| it.item == item) else { return };
+    let moves: Vec<_> = all.iter().filter(|it| !it.there).map(|it| it.item).collect();
+    let place = moves.iter().position(|it| *it == item).filter(|_| nova.desk.moves_waiting(thing));
+    let keys = |on_a_mac: &'static str, else_: &'static str| if cfg!(target_os = "macos") { on_a_mac } else { else_ };
+    let step = |down| move |n: &mut Nova| n.act(|d| d.step_waiting(thing, item, down));
+    let all = in_groups([
+        vec![
+            it.now.then(|| {
+                line(Icon::ArrowUp, words::SEND_NOW, move |n| now(n, thing, item))
+                    .keys(keys("\u{2325}\u{23ce}", "Alt+Enter"))
+            }),
+            it.changes
+                .then(|| line(Icon::Pencil, "Change", move |n| edit(n, thing, item)).keys(keys("\u{23ce}", "Enter"))),
+        ],
+        vec![
+            place
+                .filter(|at| *at > 0)
+                .map(|_| line(Icon::ChevronUp, "Up", step(false)).keys(keys("\u{2325}\u{2191}", "Alt+\u{2191}"))),
+            place
+                .filter(|at| at + 1 < moves.len())
+                .map(|_| line(Icon::ChevronDown, "Down", step(true)).keys(keys("\u{2325}\u{2193}", "Alt+\u{2193}"))),
+            nova.desk.joins(thing, item).map(|_| {
+                let joins =
+                    line(Icon::Plus, "Join with the one before", move |n| n.act(|d| d.join_waiting(thing, item)));
+                joins.keys(keys("\u{2325}\u{21e7}\u{2191}", "Alt+Shift+\u{2191}"))
+            }),
+        ],
+        vec![it.changes.then(|| {
+            line(Icon::Trash, "Remove", move |n| removes(n, thing, item)).keys(keys("\u{232b}", "Backspace"))
+        })],
+    ]);
+    if !all.is_empty() {
+        nova.menu(at, "Message that waits", all);
+    }
+}
+
+/// The same with a key, on the line and in its field. False: this key is none of them.
+fn keys(doc: &mut Document, ev: &mut Event, thing: ThingId, item: ItemId) -> bool {
+    let mods = ev.mods;
+    match ev.key {
+        Some(Key::Up) if mods.alt && mods.shift && !mods.primary => {
+            hand(doc, move |n| n.act(|d| d.join_waiting(thing, item)))
+        }
+        Some(key @ (Key::Up | Key::Down)) if mods.alt && !mods.shift && !mods.primary => {
+            hand(doc, move |n| n.act(|d| d.step_waiting(thing, item, key == Key::Down)));
+        }
+        // With Ctrl it is for when the agent is done, here as in the box, and that is what it waits for.
+        Some(Key::Enter) if mods.alt && !mods.shift && !mods.primary => hand(doc, move |n| now(n, thing, item)),
+        _ => return false,
+    }
+    taken(ev);
+    true
+}
+
+fn says(nova: &Nova, text: &str, files: &[String]) -> String {
+    match (first_line(text), files) {
+        ("", [first, ..]) => nova.desk.is_called(first).to_string(),
+        (line, _) => line.to_owned(),
+    }
+}
+
+/// What there is to know of it. The message itself has the room.
+fn noted(doc: &mut Document, at: NodeId, it: &Waits) -> NodeId {
+    let says = it.note.as_deref().unwrap_or_default();
+    ui!(retain doc, at =>
+        <span class="waits-note" role="status" title={if it.short.is_some() { says } else { "" }}><span class="fades">{it.short.unwrap_or(says)}</span></span>
+    )
+}
+
+fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, moves: bool) -> NodeId {
+    let (item, says) = (it.item, says(nova, it.text, it.files));
+    let changes = it.changes;
+    let many = it.files.len();
+    ui!(retain doc, at =>
+        <div class="waits-line" class:waits-moves={!it.there} class:waits-late={!changes}
+            on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
+                let list = doc.closest(ev.current, ".waits-all").filter(|_| moves && ev.button == PointerButton::Primary);
+                if let Some(list) = list { doc.set_state(list, Pull(thing, item, ev.y, false)) }
+                float::asks(doc, ev, move |n, at| choices(n, thing, item, at));
+                // Else the box asks too, at the same place, and that closes this one.
+                if ev.button == PointerButton::Secondary { ev.stop() }
+            }}>
+            <span class="waits-grip" class:none={!moves} aria-hidden="true"></span>
+            <button id={line_id(item)} class="waits-says" title={if changes { "Change it" } else { "" }} aria-label={format!("Waits: {says}")} aria-disabled={(!changes).to_string()}
+                on:keydown={move |doc: &mut Document, ev: &mut Event| {
+                    if keys(doc, ev, thing, item) { return }
+                    if let Some(Key::Backspace | Key::Delete) = ev.key && changes {
+                        taken(ev);
+                        hand(doc, move |n| removes(n, thing, item));
+                    }
+                }}
+                on:click={press(move |n| edit(n, thing, item))}><span class="fades">{&says}</span></button>
+            if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
+            if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
+            <span class="waits-acts">
+                if it.now { <button class="act bare waits-now" title={words::WHAT_NOW} on:click={press(move |n| now(n, thing, item))}>{words::SEND_NOW}</button> }
+                <button id={format!("waits-more-{item}")} class="icon small waits-more" title="More" aria-label={format!("More for {says}")} aria-haspopup="menu"
+                    on:click={press(move |n| choices(n, thing, item, Under::Node(format!("waits-more-{item}"))))}><i:more-horizontal/></button>
+                if changes { <button class="icon small waits-away" title="Remove" aria-label={format!("Remove {says}")} on:click={press(move |n| removes(n, thing, item))}><i:{Icon::X12} class="small"/></button> }
+            </span>
+        </div>
+    )
+}
+
+/// The old words were read before these could go, and the window that they were written in is gone.
+fn changed_late(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, late: &Words) -> NodeId {
+    let says = says(nova, &late.text, &late.files);
+    ui!(retain doc, at =>
+        <div class="waits-line waits-changed" role="status">
+            <span class="waits-grip none" aria-hidden="true"></span>
+            <span class="waits-says" title={late.text.clone()}><span class="fades">{&says}</span></span>
+            <span class="waits-note"><span class="fades">{words::CHANGED_LATE}</span></span>
+            <span class="waits-acts">
+                <button class="act bare waits-goes-late" aria-label={format!("Send {says}")} on:click={press(move |n| n.act_then_type(|d| _ = d.late_goes(thing, true)))}>"Send"</button>
+                <button class="act bare waits-drops-late" aria-label={format!("Take away {says}")} on:click={press(move |n| {
+                    if let Some(words) = n.act(|d| d.late_goes(thing, false)) {
+                        n.tell_with("Removed", words::UNDO, move |n| n.act(|d| d.late_back(thing, &words)));
+                    }
+                    n.focus_box();
+                })}>"Take away"</button>
+            </span>
+        </div>
+    )
+}
+
+/// It is written in, where it stands.
+fn changes(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, edit: &Words) -> (NodeId, NodeId) {
+    let (item, mut field) = (it.item, NodeId::default());
+    let (model, effort) = nova.desk.pick_words_of(thing, edit.pick.as_ref());
+    let whole = ui!(retain doc, at =>
+        <div class="waits-edit" class:waits-moves={!it.there}>
+            <textarea ref={&mut field} id={field_id(thing)} class="waits-field" rows="1" aria-label="Message that waits"
+                on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| n.act(|d| d.edited(thing, |it| it.text = text)))}
+                on:keydown={move |doc: &mut Document, ev: &mut Event| written(doc, ev, thing, item)}></textarea>
+            <div class="waits-with">
+                <button class="icon small" title="Add files" aria-label="Add files" on:click={press(move |n| adds(n, thing))}><i:plus/></button>
+                for (i, path) in edit.files.iter().enumerate(), key = path.clone() {
+                    <button class="act chip" title={given::title(nova, path)} aria-label={format!("{}, take away", nova.desk.is_called(path))}
+                        on:click={press(move |n| { n.act(|d| d.edited(thing, |it| if i < it.files.len() { it.files.remove(i); })); writes(n, thing); })}><i:{given::of(nova, path)}/><span class="fades">{nova.desk.is_called(path)}</span><i:{Icon::X12} class="small"/></button>
+                }
+                if !it.there {
+                    <button id={format!("waits-model-{thing}")} class="act bare waits-model" aria-haspopup="dialog" aria-label={format!("Model {model} {effort}")}
+                        on:click={press(move |n| super::models::open_waiting(n, thing))}><span class="fades">{&model}</span>if !effort.is_empty() { <span class="effort">{&effort}</span> }</button>
+                }
+                <span class="with-grows"></span>
+                if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
+                <span class="waits-ends">
+                    <button class="act bare waits-cancel" title="Escape" on:click={press(move |n| n.act_then_type(|d| d.let_go(thing)))}>{words::CANCEL}</button>
+                    <button class="act pill waits-keep" title="Enter" on:click={press(move |n| keeps(n, thing))}>"Keep"</button>
+                </span>
+            </div>
+        </div>
+    );
+    (whole, field)
+}
+
+fn written(doc: &mut Document, ev: &mut Event, thing: ThingId, item: ItemId) {
+    if keys(doc, ev, thing, item) {
+        return;
+    }
+    let alone = !ev.mods.shift && !ev.mods.alt && !ev.mods.primary && !ev.mods.secondary;
+    let (caret, text) = (doc.node(ev.current).input().caret(), doc.input_value(ev.current));
+    let single = !text.contains('\n');
+    let (first, last) = (caret == 0 || single, single || caret >= text.len());
+    match ev.key {
+        Some(Key::Enter) if !ev.mods.shift && !ev.mods.alt => {
+            ev.prevent();
+            hand(doc, move |n| keeps(n, thing));
+        }
+        Some(Key::Escape) if alone => {
+            taken(ev);
+            hand(doc, move |n| n.act_then_type(|d| d.let_go(thing)));
+        }
+        Some(Key::Up) if alone && first => {
+            ev.prevent();
+            hand(doc, move |n| {
+                if n.act(|d| d.edit_next(thing, false)) {
+                    writes(n, thing)
+                } else if n.desk.edits(thing).is_none() {
+                    n.focus_box()
+                } else if n.desk.paper(thing).text.is_empty() && n.act(|d| d.said_before(thing, false)) {
+                    // Before the first that waits is what was said last.
+                    keeps(n, thing);
+                    at_its_end(n, thing, false);
+                }
+            });
+        }
+        // Behind the last of them is the box.
+        Some(Key::Down) if alone && last => {
+            ev.prevent();
+            hand(doc, move |n| if n.act(|d| d.edit_next(thing, true)) { writes(n, thing) } else { keeps(n, thing) });
+        }
+        _ => {}
+    }
+}
+
+fn adds(nova: &mut Nova, thing: ThingId) {
+    if nova.desk.is_far(thing) {
+        // They go there with the box, which waits for them.
+        return nova.tell("Add files in the box. Those of a message that waits on another computer stay as they are.");
+    }
+    let dialog = OpenDialog { multiple: true, ..OpenDialog::default() };
+    nova.choose(dialog, move |n, all| {
+        n.act(|d| {
+            d.edited(thing, |it| {
+                for path in all.into_iter().map(|it| it.to_string_lossy().into_owned()) {
+                    if !it.files.contains(&path) {
+                        it.files.push(path);
+                    }
+                }
+            });
+        });
+        writes(n, thing);
+    });
+}

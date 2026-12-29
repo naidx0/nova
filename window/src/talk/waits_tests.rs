@@ -1,0 +1,400 @@
+//! What waits at the box, with real presses and a real engine.
+
+use nova_desk::Desk;
+use stencil_ui::{Key, Modifiers, PointerButton};
+
+use super::tests::thing;
+use crate::tests::Screen;
+
+const ALT: Modifiers = Modifiers { alt: true, alt_right: false, shift: false, primary: false, secondary: false };
+
+/// One that hears nothing until it is done, and these said behind it.
+fn at_work(says: &[&str]) -> Screen {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say("say The till takes each order once now.\nhold");
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    for (at, text) in says.iter().enumerate() {
+        s.say(text);
+        s.until("it waits", |s| lines(s).len() == at + 1);
+    }
+    let policy = s.window.ui.frame_policy();
+    s.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
+    s.run(400.0);
+    s
+}
+
+fn lines(s: &Screen) -> Vec<String> {
+    s.each(".waits-says")
+}
+
+fn act(s: &mut Screen, does: impl FnOnce(&mut Desk)) {
+    s.window.nova.act(does);
+}
+
+/// The next picture of a screen that draws 120 in a second.
+fn next(s: &mut Screen) {
+    s.pictures.invalidate();
+    s.frame_at(s.now + 1000.0 / 120.0);
+}
+
+fn key(s: &mut Screen, key: Key, mods: Modifiers) {
+    s.key(key, mods);
+    s.run(100.0);
+}
+
+#[test]
+fn they_stand_in_their_order_and_a_hand_and_keys_change_it() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    assert_eq!(lines(&s), ["say One", "say Two", "say Three"]);
+    assert!(!s.says(".talk-scroll").contains("say Two"), "in one place only");
+    let all = s.all(".waits-says");
+    let (from, to) = (s.middle(all[2]), s.middle(all[0]));
+    s.pulls(from, (to.0, to.1 - 8.0));
+    s.until("it was pulled up", |s| lines(s) == ["say Three", "say One", "say Two"]);
+    assert!(s.all(".waits-field").is_empty(), "a pull is no press");
+    let third = s.all(".waits-says")[0];
+    s.window.ui.focus(third);
+    key(&mut s, Key::Down, ALT);
+    s.until("a key does it too", |s| lines(s) == ["say One", "say Three", "say Two"]);
+    key(&mut s, Key::Up, Modifiers { shift: true, ..ALT });
+    s.until("and joins it", |s| lines(s) == ["say One", "say Two"]);
+    let it = thing(&s);
+    assert_eq!(s.window.nova.desk.said_waiting(it)[0].text, "say One\n\nsay Three");
+    // All of it is heard once, in this order.
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("all is read", |s| lines(s).is_empty() && s.window.nova.desk.running().is_empty());
+}
+
+#[test]
+fn one_is_written_in_where_it_stands_and_the_box_keeps_its_words() {
+    let mut s = at_work(&["say One", "say Two"]);
+    s.types("Meanwhile");
+    let first = s.all(".waits-says")[0];
+    s.press_with(first, PointerButton::Primary);
+    s.until("one writes in it", |s| s.typed(".waits-field") == "say One");
+    s.types(" and a half");
+    key(&mut s, Key::Escape, Modifiers::default());
+    assert_eq!(lines(&s), ["say One", "say Two"], "as it was");
+    let first = s.all(".waits-says")[0];
+    s.press_with(first, PointerButton::Primary);
+    s.until("again", |s| !s.all(".waits-field").is_empty());
+    s.types(" and a half");
+    // Another window knows only what the engine has heard. Before that the turn may end first, and it would be read.
+    let (other, it) = (std::cell::RefCell::new(s.beside()), thing(&s));
+    s.until("the engine knows what is written in it", |_| {
+        let mut other = other.borrow_mut();
+        other.frame();
+        let held = other.window.nova.desk.thing(it).and_then(|it| it.waiting.held.as_ref());
+        held.is_some_and(|it| it.draft.text == "say One and a half")
+    });
+    // While it is written in it does not go, and neither does the one behind it.
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("the turn is over", |s| s.says(".waits-note") == "Waits until you are done");
+    s.run(500.0);
+    assert!(!s.log().contains("say One") && !s.log().contains("say Two"), "{}", s.log());
+    s.press(".waits-keep");
+    s.until("both are answered, as changed", |s| {
+        let all = s.each(".answer").join(" ");
+        all.contains("One and a half") && all.contains("Two")
+    });
+    assert_eq!(s.typed(".box .field"), "Meanwhile");
+}
+
+#[test]
+fn the_arrow_out_of_the_empty_box_goes_from_the_last_to_the_first() {
+    let mut s = at_work(&["say One", "say Two"]);
+    for text in ["say Two", "say One"] {
+        key(&mut s, Key::Up, Modifiers::default());
+        assert_eq!(s.typed(".waits-field"), text);
+    }
+    key(&mut s, Key::Down, Modifiers::default());
+    assert_eq!(s.typed(".waits-field"), "say Two");
+    key(&mut s, Key::Down, Modifiers::default());
+    assert!(s.all(".waits-field").is_empty(), "behind the last one is the box");
+    s.types("Hm");
+    assert_eq!(s.typed(".box .field"), "Hm");
+}
+
+#[test]
+fn what_is_removed_comes_back_with_undo_and_the_menu_has_all_with_its_key() {
+    let mut s = at_work(&["say One", "say Two"]);
+    let first = s.all(".waits-says")[0];
+    s.over(first);
+    let away = s.all(".waits-away")[0];
+    s.press_with(away, PointerButton::Primary);
+    s.until("it is gone", |s| lines(s) == ["say Two"]);
+    assert_eq!(s.typed(".box .field"), "", "it is in no box");
+    let undo = s.window.nova.way().expect("Undo").1;
+    undo(&mut s.window.nova);
+    s.until("it is back where it stood", |s| lines(s) == ["say One", "say Two"]);
+    let second = s.all(".waits-says")[1];
+    s.press_with(second, PointerButton::Secondary);
+    s.until("the menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
+    let all = s.each(".pop:not(.closing) .mi");
+    let names = ["Send now", "Change", "Up", "Join with the one before", "Remove"];
+    assert!(all.len() == 5 && names.iter().zip(&all).all(|(name, it)| it.trim().starts_with(name)), "{all:?}");
+    assert!(all.iter().zip(names).all(|(it, name)| it.trim().len() > name.len()), "each with its key: {all:?}");
+    let up = s.all(".pop:not(.closing) .mi")[2];
+    s.press_with(up, PointerButton::Primary);
+    s.until("it went up", |s| lines(s) == ["say Two", "say One"]);
+}
+
+/// One press on each of what stands in the one that is written in.
+#[test]
+fn its_files_and_its_model_are_changed_with_it() {
+    let mut s = at_work(&["say One"]);
+    let it = thing(&s);
+    let item = s.window.nova.desk.said_waiting(it)[0].item;
+    act(&mut s, |d| {
+        d.edit(it, item);
+        d.edited(it, |it| it.files.push("/tmp/offer.pdf".into()));
+    });
+    s.until("the file", |s| s.says(".waits-with .chip").contains("offer.pdf"));
+    s.press(".waits-with .chip");
+    s.until("it is away", |s| s.all(".waits-with .chip").is_empty());
+    s.press(".waits-model");
+    s.until("the models", |s| !s.all(".models .model-row, .models [role=option]").is_empty());
+    let other = *s.all(".models [role=option]").last().unwrap();
+    s.press_with(other, PointerButton::Primary);
+    s.until("it has a model of its own", |s| s.window.nova.desk.edits(it).is_some_and(|it| it.1.pick.is_some()));
+    act(&mut s, |d| _ = d.keep_edit(it));
+    s.until("and keeps it", |s| s.window.nova.desk.said_waiting(it)[0].pick.is_some());
+}
+
+/// Nothing in the talk moves when the list comes, grows and goes, and its glass always stands on the box.
+#[test]
+fn the_list_moves_and_the_talk_stands_still() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    let answer = s.all(".answer")[0];
+    let stood = s.rect(answer)[1];
+    // Where it is drawn: laid out it is there at once.
+    let top = |s: &Screen| s.window.ui.rect_now(s.all(".waits-one")[0]).raw().y;
+    let was = top(&s);
+    let line = s.all(".waits-says")[1];
+    s.over(line);
+    let away = s.all(".waits-away")[1];
+    s.press_with(away, PointerButton::Primary);
+    // Its engine takes it away. Until it says so no time goes by here, so the way is seen from its beginning.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while lines(&s).len() == 3 {
+        assert!(std::time::Instant::now() < end, "never gone");
+        s.stands();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let mut seen = vec![top(&s)];
+    for _ in 0..40 {
+        next(&mut s);
+        seen.push(top(&s));
+        assert_eq!(s.rect(answer)[1], stood, "the talk moved");
+    }
+    let end = *seen.last().unwrap();
+    assert!((end - was - 32.0).abs() < 1.0, "from {was} to {end}");
+    assert!(seen.windows(2).all(|it| it[1] >= it[0] - 0.1), "it goes one way: {seen:?}");
+    assert!(seen.windows(2).all(|it| it[1] - it[0] < 14.0), "without a jump: {seen:?}");
+    assert!(seen.iter().filter(|it| **it > was + 0.5 && **it < end - 0.5).count() >= 6, "{seen:?}");
+}
+
+/// However many wait, the talk keeps two thirds.
+#[test]
+fn many_of_them_are_no_higher_than_a_third_of_the_pane() {
+    let mut s = at_work(&["say One"]);
+    let it = thing(&s);
+    for n in 0..14 {
+        act(&mut s, |d| {
+            d.typed(it, &format!("say More {n}"));
+            d.send(it, None);
+        });
+    }
+    s.until("all wait", |s| lines(s).len() == 15);
+    s.run(400.0);
+    let (list, pane) = (s.one(".waits-place"), s.one(".inside"));
+    let (list, pane) = (s.rect(list)[3], s.rect(pane)[3]);
+    assert!(list <= pane / 3.0 + 1.0 && list > pane / 4.0, "{list} of {pane}");
+}
+
+/// As a person sees it: one that was sent into the turn, one that is written in, and two behind it.
+fn posed() -> Screen {
+    let mut s = Screen::new();
+    s.say("between\nsay The till takes each order once now. I am looking at the letters that came since Monday.\nhold");
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    s.say("Use the till of the shop and not the one of the bakery");
+    s.until("it is with the agent", |s| s.says(".waits-note").contains("Sent, not read yet"));
+    let it = thing(&s);
+    for text in [
+        "Then write the letter to the oven maker",
+        "Look at the prices of flour once more, since March",
+        "And tell me what is left to do",
+    ] {
+        act(&mut s, |d| {
+            d.typed(it, text);
+            d.send(it, Some(nova_model::How::Next));
+        });
+    }
+    s.until("four wait", |s| lines(s).len() == 4);
+    s
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_waits_at_the_box() {
+    for look in ["night", "ultra"] {
+        let mut s = posed();
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        let it = thing(&s);
+        for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0)] {
+            s.still_at(&format!("waits-{look}-{wide}-1-all"), wide, high);
+            let third = s.all(".waits-says")[2];
+            s.over(third);
+            s.run(200.0);
+            s.still(&format!("waits-{look}-{wide}-2-pointed"));
+            let second = s.window.nova.desk.said_waiting(it)[1].item;
+            act(&mut s, |d| {
+                d.edit(it, second);
+                d.edited(it, |it| {
+                    it.text += ",\nand ask what the new door costs";
+                    it.files = vec!["/tmp/offer.pdf".into()];
+                });
+                d.typed(it, "What I am typing meanwhile stays here");
+            });
+            s.run(300.0);
+            s.still(&format!("waits-{look}-{wide}-3-written-in"));
+            act(&mut s, |d| {
+                d.let_go(it);
+                d.typed(it, "");
+            });
+            s.run(300.0);
+        }
+        let third = s.all(".waits-says")[2];
+        s.press_with(third, PointerButton::Secondary);
+        s.run(300.0);
+        s.still(&format!("waits-{look}-480-4-menu"));
+    }
+}
+
+/// With a file in it and in a narrow pane there is not room for all in one line. What ends it stays together, at the right.
+#[test]
+fn what_ends_a_change_stands_together_in_a_narrow_pane() {
+    let mut s = posed();
+    s.window.ui.set_viewport(480.0, 800.0, 2.0);
+    s.run(300.0);
+    let it = thing(&s);
+    let second = s.window.nova.desk.said_waiting(it)[1].item;
+    act(&mut s, |d| {
+        d.edit(it, second);
+        d.edited(it, |it| it.files = vec!["/tmp/offer.pdf".into()]);
+    });
+    s.run(300.0);
+    let [cancel, keep, all] = [".waits-cancel", ".waits-keep", ".waits-edit"].map(|it| {
+        let at = s.one(it);
+        s.rect(at)
+    });
+    assert!((cancel[1] + cancel[3] / 2.0 - keep[1] - keep[3] / 2.0).abs() < 1.0, "{cancel:?} {keep:?}");
+    assert!(cancel[0] < keep[0] && all[0] + all[2] - keep[0] - keep[2] < 10.0, "{keep:?} in {all:?}");
+}
+
+/// As its computer says it when the window in which they were written is gone.
+fn comes_too_late(s: &mut Screen, text: &str) {
+    use nova_model::{Down, Row, waiting};
+    let it = thing(s);
+    let mut row = s.window.nova.desk.thing(it).unwrap().clone();
+    let draft = waiting::Words { text: text.into(), ..Default::default() };
+    let item = nova_model::ItemId::new();
+    let held = waiting::Held { item, by: Default::default(), at: 1, draft, done: true, read: true, was: None };
+    row.waiting.held = Some(Box::new(held));
+    act(s, |d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows: vec![Row::Thing(row)], anew: false }));
+}
+
+#[test]
+fn new_words_that_came_too_late_stand_in_the_list_with_both_ways_out() {
+    let mut s = at_work(&["say One"]);
+    // Its engine knows nothing of it and may say its own row again at any moment: then it is said once more.
+    let stands = |s: &mut Screen| {
+        for _ in 0..50 {
+            comes_too_late(s, "Use the oat milk");
+            s.frame();
+            if !s.all(".waits-changed").is_empty() {
+                return;
+            }
+        }
+        panic!("never there: {}", s.text());
+    };
+    stands(&mut s);
+    let line = s.says(".waits-changed");
+    for says in ["Use the oat milk", "Changed, not sent", "Send", "Take away"] {
+        assert!(line.contains(says), "{says}: {line}");
+    }
+    assert_eq!(lines(&s), ["Use the oat milk", "say One"], "over what waits");
+    for _ in 0..50 {
+        s.run(300.0);
+        if !s.all(".waits-changed").is_empty() {
+            break;
+        }
+        stands(&mut s);
+    }
+    // No picture is drawn after it: its engine, which never had these words, says no to it, and that would stand there
+    // instead. One that has them takes them away without a word.
+    s.tap(".waits-drops-late");
+    let undo = s.window.nova.way().expect("Undo").1;
+    undo(&mut s.window.nova);
+    s.until("they are in the box", |s| s.typed(".box .field") == "Use the oat milk");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_new_words_that_came_too_late() {
+    for look in ["night", "ultra"] {
+        let mut s = posed();
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(300.0);
+            // Its engine knows nothing of it and may say its own row again at any moment.
+            comes_too_late(&mut s, "Use the till of the bakery, and only that one, until the letter is written");
+            s.still(&format!("late-{look}-{wide}"));
+            let line = s.rect(s.one(".waits-changed"));
+            let list = s.rect(s.one(".waits-all"));
+            assert!(line[1] >= list[1] - 1.0, "it is in sight: {line:?} in {list:?}");
+        }
+    }
+}
+
+/// One comes, one is written in and kept, one is removed, one goes into the talk, at 120 pictures a second.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_what_waits_at_the_box() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut s = posed();
+    s.window.ui.set_viewport(860.0, 700.0, 2.0);
+    let policy = s.window.ui.frame_policy();
+    s.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
+    s.run(600.0);
+    let it = thing(&s);
+    s.over_nothing();
+    let mut n = 0;
+    let mut films = |s: &mut Screen| {
+        for _ in 0..40 {
+            next(s);
+            s.picture(&folder.join(format!("{n:04}.png")));
+            n += 1;
+        }
+    };
+    act(&mut s, |d| {
+        d.typed(it, "And lock the door");
+        d.send(it, Some(nova_model::How::Next));
+    });
+    films(&mut s);
+    let second = s.window.nova.desk.said_waiting(it)[1].item;
+    act(&mut s, |d| _ = d.edit(it, second));
+    films(&mut s);
+    act(&mut s, |d| {
+        d.edited(it, |it| it.text += ", today");
+        d.keep_edit(it);
+    });
+    films(&mut s);
+    act(&mut s, |d| _ = d.remove(it, second));
+    films(&mut s);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    films(&mut s);
+    films(&mut s);
+}

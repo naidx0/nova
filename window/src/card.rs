@@ -1,0 +1,421 @@
+//! The driver of the graphics card is loaded once in a start and not twice.
+//!
+//! The kit opens a device on every card to look at it, lets all of them go, and then opens the best one. With the last
+//! device of a card its driver goes, too, and loading it is most of what a start takes: 200 ms each time. While one is held
+//! here from the first moment on, the kit's own take 20.
+
+use std::fs::File;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_APPEND_ALIGNED_ELEMENT, D3D11_BIND_RENDER_TARGET, D3D11_CREATE_DEVICE_FLAG, D3D11_INPUT_ELEMENT_DESC,
+    D3D11_INPUT_PER_INSTANCE_DATA, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_VIEWPORT, D3D11CreateDevice,
+    ID3D11Device, ID3D11DeviceContext,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32G32B32A32_UINT, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+use windows::core::PCSTR;
+
+use crate::brought::{One, unpacked};
+
+enum Held {
+    No,
+    Yes(ID3D11Device),
+    /// The first picture is there: one that comes later is not kept.
+    Over,
+}
+
+static HELD: Mutex<Held> = Mutex::new(Held::No);
+
+/// So many draw at once: the longest of them takes as long as all the others together.
+const HANDS: usize = 3;
+/// The person has just got a window, and it is not to stutter under their first letters.
+const CALM: Duration = Duration::from_secs(10);
+/// What the note says when nothing is left to do.
+const ALL: &str = "all";
+/// Whatever the driver does, the window comes.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The file that was opened and the window each have one waiter. Even on an early return, dropping the sender wakes it.
+static DRAWS: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+
+fn beside(work: impl FnOnce() + Send + 'static) {
+    let (done, next) = mpsc::channel();
+    let before = DRAWS.lock().unwrap_or_else(PoisonError::into_inner).replace(next);
+    thread::spawn(move || {
+        if let Some(ready) = before {
+            let _ = ready.recv_timeout(PATIENCE);
+            stencil_window::perf::launch_mark("dots");
+        }
+        work();
+        drop(done);
+    });
+}
+
+fn device() -> Option<(ID3D11Device, ID3D11DeviceContext)> {
+    let (mut device, mut context) = (None, None);
+    // SAFETY: the places for both live until the call returns.
+    let made = unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_FLAG(0),
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    };
+    made.ok()?;
+    device.zip(context)
+}
+
+/// The first thing a window does. It waits for nothing, and without a card nothing is held.
+pub fn hold() {
+    // The driver reads its cache when the first device opens. Give the helper time to finish writing it.
+    stencil_window::perf::launch_mark("main");
+    beside(|| {
+        let Some((device, _)) = device() else { return };
+        stencil_window::perf::launch_mark("driver");
+        let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*held, Held::No) {
+            *held = Held::Yes(device);
+        }
+    });
+}
+
+/// The driver of the card compiles a shader when something is drawn with it, and not before: 0.9 s at the first picture ever.
+/// It keeps them by the name of the program. So another one of this name draws a dot with each, and ends: only then the
+/// driver has let go of all of them. Whoever comes first starts it, the file that was opened or the window that it starts;
+/// the other one waits. A note says that it is done. A new driver begins anew, and then one first picture is slow again. A
+/// program with another name would do it for nobody.
+pub fn ready() {
+    if !named() {
+        return;
+    }
+    let Some(note) = note().filter(|it| !it.exists()) else { return };
+    beside(move || {
+        let Ok(lock) = File::create(note.with_extension("lock")) else { return };
+        if lock.lock().is_ok()
+            && !note.exists()
+            && let Ok(me) = std::env::current_exe()
+        {
+            let mut run = Command::new(me);
+            run.args([nova_setup::SHADERS, "first"]).creation_flags(CREATE_NO_WINDOW.0 | ABOVE_NORMAL_PRIORITY_CLASS.0);
+            let _ = nova_first::status(run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
+        }
+    });
+}
+
+/// What this program brings for the card. Most new versions bring the same.
+const BROUGHT: &[u8] = include_bytes!("shaders.bin");
+
+/// It goes by the shaders and not by the version: the driver keeps them from one to the next.
+fn note() -> Option<PathBuf> {
+    let folder = crate::start::shaders()?;
+    std::fs::create_dir_all(&folder).ok()?;
+    let sum =
+        BROUGHT.iter().fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    Some(folder.join(format!("drawn-{sum:016x}")))
+}
+
+/// Whether the driver has them already, and with `all` in their best form.
+fn has(all: bool) -> bool {
+    note().and_then(|it| std::fs::read_to_string(it).ok()).is_some_and(|it| !all || it == ALL)
+}
+
+/// A dot with each shader of the first picture, on more than one thread; with `all`, also with the others.
+///
+/// The driver compiles twice: at once, and then better, for which it needs 0.3 s more. What is cut off there it does at a later
+/// start, and that one waits. So whoever has the time lets go of the devices, which waits for it. Else this program ends here,
+/// and [`better`] does it again when the window is there.
+///
+/// False: another version has done it. An update waited for it each time, 0.5 s, and 5 s beside a build.
+pub fn draws(all: bool) -> bool {
+    if has(all) {
+        return false;
+    }
+    // The driver starts its own threads below everything else on the computer, one for each core and more for each shader, and
+    // waits for them. Beside a busy build they had no turn for 20 s.
+    thread::spawn(|| {
+        loop {
+            nova_first::lifts();
+            // A look at a hundred threads takes 0.1 ms.
+            thread::sleep(Duration::from_millis(25));
+        }
+    });
+    dots(all);
+    // The last ones, too: this program ends now, and Windows ends none before each of its threads has run.
+    nova_first::lifts();
+    true
+}
+
+fn dots(all: bool) {
+    let brought = unpacked(BROUGHT).unwrap_or_default();
+    let wanted = brought.iter().filter(|it| it.is_first() || all && it.colours());
+    let mut pairs: Vec<_> = wanted.filter_map(|it| Some((it.partner(&brought)?, it))).collect();
+    // The longest first.
+    pairs.sort_by_key(|(_, it)| std::cmp::Reverse(it.code.len()));
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..if all { 1 } else { HANDS } {
+            scope.spawn(|| {
+                let on = device()?;
+                draw(&on.0, &on.1, &pairs, &next);
+                if !all {
+                    std::mem::forget(on);
+                }
+                Some(())
+            });
+        }
+    });
+    let _ = note().map(|it| std::fs::write(it, if all { ALL } else { "" }));
+}
+
+/// The first picture is there. What was only done quickly is done well now, behind everything else and once.
+fn better() {
+    if named()
+        && has(false)
+        && !has(true)
+        && let Ok(me) = std::env::current_exe()
+    {
+        let mut run = Command::new(me);
+        run.arg(nova_setup::SHADERS).creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
+        run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let _ = nova_first::alone(|| run.spawn());
+    }
+}
+
+/// Whether this is the program whose name the driver will go by.
+fn named() -> bool {
+    std::env::current_exe().is_ok_and(|it| it.file_name().is_some_and(|it| it == nova_setup::PROGRAM))
+}
+
+/// The kit must create its shaders after the driver has finished them. Waiting at the first draw is too late.
+pub fn drawn() {
+    let pending = DRAWS.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(ready) = pending {
+        let _ = ready.recv_timeout(PATIENCE);
+    }
+}
+
+/// A dot with each one that nobody else has taken yet. One that does not work is left to the kit.
+fn draw(
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    pairs: &[(&One, &One)],
+    next: &AtomicUsize,
+) -> Option<()> {
+    let one = DXGI_SAMPLE_DESC { Count: 1, Quality: 0 };
+    let paper = D3D11_TEXTURE2D_DESC {
+        Width: 1,
+        Height: 1,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: one,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        ..Default::default()
+    };
+    let (mut texture, mut target) = (None, None);
+    // SAFETY: all of it belongs to this device and this thread, and the places for the answers live as long as the calls.
+    unsafe {
+        device.CreateTexture2D(&paper, None, Some(&mut texture)).ok()?;
+        device.CreateRenderTargetView(&texture?, None, Some(&mut target)).ok()?;
+        context.OMSetRenderTargets(Some(&[target]), None);
+        context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+            Width: 1.0,
+            Height: 1.0,
+            MaxDepth: 1.0,
+            ..Default::default()
+        }]));
+        context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    }
+    while let Some((corners, colours)) = pairs.get(next.fetch_add(1, Ordering::Relaxed)) {
+        dot(device, context, corners, colours);
+    }
+    Some(())
+}
+
+fn dot(device: &ID3D11Device, context: &ID3D11DeviceContext, corners: &One, colours: &One) -> Option<()> {
+    let values = corners.values(false);
+    let names: Vec<_> = values.iter().map(|it| format!("{}\0", it.name)).collect();
+    let of_ours = values.iter().zip(&names).filter(|(it, _)| !it.system);
+    let given = of_ours.map(|(it, name)| D3D11_INPUT_ELEMENT_DESC {
+        SemanticName: PCSTR(name.as_ptr()),
+        SemanticIndex: it.index,
+        Format: if it.float { DXGI_FORMAT_R32G32B32A32_FLOAT } else { DXGI_FORMAT_R32G32B32A32_UINT },
+        AlignedByteOffset: D3D11_APPEND_ALIGNED_ELEMENT,
+        InputSlotClass: D3D11_INPUT_PER_INSTANCE_DATA,
+        InstanceDataStepRate: 1,
+        ..Default::default()
+    });
+    let given: Vec<_> = given.collect();
+    let (mut vertex, mut pixel, mut layout) = (None, None, None);
+    // SAFETY: as above; `names` outlives the layout that is made of it. Buffers that are not there read as zero.
+    unsafe {
+        device.CreateVertexShader(&corners.code, None, Some(&mut vertex)).ok()?;
+        device.CreatePixelShader(&colours.code, None, Some(&mut pixel)).ok()?;
+        device.CreateInputLayout(&given, &corners.code, Some(&mut layout)).ok()?;
+        context.IASetInputLayout(layout.as_ref());
+        context.VSSetShader(vertex.as_ref(), None);
+        context.PSSetShader(pixel.as_ref(), None);
+        context.DrawInstanced(3, 1, 0, 0);
+        context.Flush();
+    }
+    Some(())
+}
+
+/// The kit has its own now. Not on the thread that draws: the driver takes 10 ms to let go.
+pub fn let_go() {
+    let was = std::mem::replace(&mut *HELD.lock().unwrap_or_else(PoisonError::into_inner), Held::Over);
+    if let Held::Yes(device) = was {
+        thread::spawn(move || {
+            drop(device);
+            thread::sleep(CALM);
+            better();
+        });
+    }
+}
+
+#[test]
+fn it_is_held_until_the_first_picture_and_not_after_it() {
+    let held = || matches!(*HELD.lock().unwrap(), Held::Yes(_));
+    hold();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !held() {
+        assert!(std::time::Instant::now() < until, "nothing is held");
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let_go();
+    assert!(!held());
+    // One that was still on its way does not stay for good.
+    hold();
+    thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!held());
+}
+
+/// An update has the same shaders as a rule, and somebody waits. What was only done quickly is still done well later.
+#[test]
+fn what_one_version_has_drawn_the_next_does_not_draw_again() {
+    const HERE: &str = "NOVA_TEST_DRAWN";
+    if std::env::var_os(HERE).is_some() {
+        let note = note().unwrap();
+        assert!(!note.to_string_lossy().contains(env!("CARGO_PKG_VERSION")), "{}", note.display());
+        return assert_eq!(
+            [draws(false), draws(false), draws(true), draws(true), draws(false)],
+            [true, false, true, false, false]
+        );
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let mut run = Command::new(std::env::current_exe().unwrap());
+    run.args(["--exact", "card::what_one_version_has_drawn_the_next_does_not_draw_again"])
+        .creation_flags(CREATE_NO_WINDOW.0);
+    assert!(run.env(HERE, "1").env("LOCALAPPDATA", folder.path()).status().unwrap().success());
+}
+
+/// One core, and somebody else at work on it: what stands lowest there gets no turn for seconds. No fixed time: one is
+/// held against the other on the same computer.
+#[test]
+fn it_draws_and_ends_while_one_that_leaves_them_low_still_waits() {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, GetThreadPriority, SetProcessAffinityMask, SetThreadAffinityMask,
+        SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    };
+    const HERE: &str = "NOVA_TEST_ONE_CORE";
+    if let Ok(how) = std::env::var(HERE) {
+        // SAFETY: this program, which needs no handle of its own.
+        unsafe { SetProcessAffinityMask(GetCurrentProcess(), 1) }.unwrap();
+        if how == "leaves" {
+            return dots(false);
+        }
+        let _ = std::fs::remove_file(note().unwrap());
+        assert!(draws(false));
+        return assert_eq!(nova_first::lifts(), 0, "some still stand lowest");
+    }
+    // SAFETY: as above, this thread.
+    let raised = thread::spawn(|| unsafe {
+        let me = GetCurrentThread();
+        SetThreadPriority(me, THREAD_PRIORITY_HIGHEST).is_ok() && GetThreadPriority(me) == THREAD_PRIORITY_HIGHEST.0
+    });
+    if !raised.join().unwrap() {
+        // Our own builds run in a job like that. `tools/turn.py screen` runs this without one.
+        return println!("NOT CHECKED: whoever started this lets nothing in it stand higher");
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let run = |how| {
+        let me = std::env::current_exe().unwrap();
+        let mut run = Command::new(me);
+        run.args(["--exact", "card::it_draws_and_ends_while_one_that_leaves_them_low_still_waits"]);
+        run.env(HERE, how).env("LOCALAPPDATA", folder.path()).stdout(Stdio::null()).spawn().unwrap()
+    };
+    // The driver keeps what it compiled, so that only the waiting is left.
+    assert!(run("lifts").wait().unwrap().success());
+    let over = std::sync::atomic::AtomicBool::new(false);
+    let (ended, other) = thread::scope(|scope| {
+        scope.spawn(|| {
+            // SAFETY: as above.
+            unsafe { SetThreadAffinityMask(GetCurrentThread(), 1) };
+            while !over.load(Ordering::Relaxed) {
+                std::hint::spin_loop();
+            }
+        });
+        let began = std::time::Instant::now();
+        let ended = run("lifts").wait();
+        let took = began.elapsed();
+        let mut leaves = run("leaves");
+        thread::sleep(took * 3);
+        let other = leaves.try_wait();
+        over.store(true, Ordering::Relaxed);
+        let _ = (leaves.kill(), leaves.wait());
+        (ended, other)
+    });
+    assert!(ended.unwrap().success());
+    assert!(other.unwrap().is_none(), "three times as long was enough for the other one");
+}
+
+/// The line for it is in `build.rs`. Without it the window holds 12 MB more.
+#[test]
+fn the_program_runs_on_the_newer_heap() {
+    use windows::Win32::System::Memory::GetProcessHeap;
+    // SAFETY: the heap of the program is there as long as it runs, and its mark lies in its first bytes.
+    let mark = unsafe { GetProcessHeap().unwrap().0.cast::<u32>().add(4).read() };
+    assert_eq!(mark, 0xddee_ddee);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kit_gets_the_first_shaders_before_it_opens_its_device() {
+        if !named() {
+            let room = tempfile::tempdir().unwrap();
+            let me = room.path().join(nova_setup::PROGRAM);
+            std::fs::copy(std::env::current_exe().unwrap(), &me).unwrap();
+            let mut run = Command::new(me);
+            run.args(["--exact", "card::tests::the_kit_gets_the_first_shaders_before_it_opens_its_device"]);
+            return assert!(run.env("LOCALAPPDATA", room.path()).status().unwrap().success());
+        }
+        assert!(!has(true));
+        beside(|| assert!(draws(false)));
+        hold();
+        crate::start::gpu();
+        assert!(DRAWS.lock().unwrap().is_none(), "the kit would compile the same shaders again");
+        assert!(matches!(*HELD.lock().unwrap(), Held::Yes(_)), "the driver would be loaded again");
+        assert!(has(false), "the first shaders are still missing");
+        assert!(!has(true), "the other shaders still have to be drawn");
+    }
+}
