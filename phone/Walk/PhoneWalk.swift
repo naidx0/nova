@@ -238,11 +238,11 @@ final class PhoneWalk: XCTestCase {
         try reveal(denial, in: inbox)
         try require(denial.isHittable)
         try require(inbox.frame.maxY <= app.buttons["newSession"].frame.minY)
-        try picture("27 InboxActions")
         let options = app.buttons.matching(identifier: "inbox.option")
         try reveal(options.element(boundBy: 1), in: inbox)
         try require(options.element(boundBy: 0).label.contains("Fastest"))
         try require(options.element(boundBy: 1).label.contains("Fewest changes"))
+        try picture("27 InboxActions")
         let letter = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "New gate for the island ferry")).firstMatch
         try reveal(letter, in: inbox)
         try picture("26 Mail")
