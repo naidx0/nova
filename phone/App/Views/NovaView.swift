@@ -105,7 +105,7 @@ struct NovaView: View {
                 .accessibilityIdentifier("pair")
                 .accessibilityHint("Opens the camera to scan the code on your computer.")
                 Button { pair(.manual) } label: {
-                    Text("Type the code")
+                    Text("Paste a link")
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -160,6 +160,58 @@ struct NovaView: View {
     }
 
     private var sessions: some View {
+        VStack(spacing: 0) {
+            sessionList
+                // At accessibility sizes the list owns only the space above the
+                // controls, even halfway through a drag or a permission transition.
+                .clipped()
+            if size.isAccessibilitySize {
+                GlassEffectContainer {
+                    HStack(spacing: 10) { actions }
+                        .buttonStyle(.glass)
+                        .labelStyle(.iconOnly)
+                        .controlSize(.large)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .accessibilityShowsLargeContentViewer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+        }
+        .modifier(ListTitle(title: "Sessions"))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: PhoneDesk.Page.computers) {
+                    Label("Computers", systemImage: "desktopcomputer")
+                }
+            }
+            if !size.isAccessibilitySize {
+                ToolbarItemGroup(placement: .bottomBar) { actions }
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if let nova = desk.nova {
+            Button { desk.open(nova) } label: {
+                NovaFace().frame(width: 30, height: 30)
+            }
+            .accessibilityLabel("Nova")
+            .disabled(desk.locked)
+        }
+        if desk.inbox != nil {
+            Button("Inbox", systemImage: "tray") { desk.showInbox() }
+                .accessibilityIdentifier("inbox")
+        }
+        Spacer()
+        Button("New session", systemImage: "square.and.pencil") {
+            desk.press(.init(action: .new))
+        }
+        .accessibilityIdentifier("newSession")
+        .disabled(desk.locked)
+    }
+
+    private var sessionList: some View {
         let shown = entries
         return List {
             Section {
@@ -197,40 +249,13 @@ struct NovaView: View {
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
         // Reserve scrollable space for the floating controls, including when
         // the last computer and its status occupy separate lines at large type.
-        .safeAreaPadding(.bottom, min(128, max(80, toolbarClearance)))
+        .safeAreaPadding(.bottom, size.isAccessibilitySize ? 8 : min(128, max(80, toolbarClearance)))
         .toolbarBackground(.visible, for: .bottomBar)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay {
             if desk.threads.isEmpty && desk.computers.isEmpty {
                 ContentUnavailableView(desk.reach, systemImage: "desktopcomputer")
-            }
-        }
-        .modifier(ListTitle(title: "Sessions"))
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: PhoneDesk.Page.computers) {
-                    Label("Computers", systemImage: "desktopcomputer")
-                }
-            }
-            ToolbarItemGroup(placement: .bottomBar) {
-                if let nova = desk.nova {
-                    Button { desk.open(nova) } label: {
-                        NovaFace().frame(width: 30, height: 30)
-                    }
-                    .accessibilityLabel("Nova")
-                    .disabled(desk.locked)
-                }
-                if desk.inbox != nil {
-                    Button("Inbox", systemImage: "tray") { desk.showInbox() }
-                        .accessibilityIdentifier("inbox")
-                }
-                Spacer()
-                Button("New session", systemImage: "square.and.pencil") {
-                    desk.press(.init(action: .new))
-                }
-                .accessibilityIdentifier("newSession")
-                .disabled(desk.locked)
             }
         }
     }
