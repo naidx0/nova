@@ -1,0 +1,82 @@
+//! The computer does not go to sleep while an agent works, as long as it is on power. A battery is left alone, and so is a lid
+//! that somebody closes. One that waits for the person does not work.
+
+use crate::Host;
+use nova_model::{Gone, Kind, Mark, Row, ThingId};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+use tokio::{sync::Notify, time::timeout};
+
+/// How often it looks for the plug while somebody works. Nobody works: it looks at nothing.
+const EVERY: Duration = Duration::from_secs(10);
+/// So long after the last one, as the next message often follows at once.
+const REST: Duration = Duration::from_secs(5);
+
+pub trait Power: Send + Sync {
+    /// It runs on the wall and not on a battery.
+    fn on(&self) -> bool;
+    /// It stays awake until this is dropped.
+    fn hold(&self) -> Box<dyn Send>;
+}
+
+/// This computer.
+pub struct Here;
+
+impl Power for Here {
+    fn on(&self) -> bool {
+        nova_first::on_power()
+    }
+
+    fn hold(&self) -> Box<dyn Send> {
+        Box::new(nova_first::awake())
+    }
+}
+
+/// Who works on this computer now.
+#[derive(Default)]
+pub(crate) struct Works {
+    all: HashSet<ThingId>,
+    changed: Arc<Notify>,
+}
+
+impl Works {
+    pub fn hear(&mut self, rows: &[Row]) {
+        let none = self.all.is_empty();
+        for row in rows {
+            match row {
+                // What runs in a terminal can be a server that never ends.
+                Row::Thing(it)
+                    if matches!(it.mark, Mark::Working { .. }) && !matches!(it.kind, Kind::Terminal { .. }) =>
+                {
+                    self.all.insert(it.id);
+                }
+                Row::Thing(it) => drop(self.all.remove(&it.id)),
+                Row::Gone(Gone::Thing(id)) => drop(self.all.remove(id)),
+                _ => {}
+            }
+        }
+        if self.all.is_empty() != none {
+            self.changed.notify_one();
+        }
+    }
+}
+
+pub(crate) async fn keep(host: Arc<Host>) {
+    let Some(power) = host.limits.awake else { return };
+    let changed = host.core().works.changed.clone();
+    let mut held = None;
+    loop {
+        if host.core().works.all.is_empty() {
+            if held.is_none() || timeout(REST, changed.notified()).await.is_err() {
+                held = None;
+                changed.notified().await;
+            }
+            continue;
+        }
+        if power.on() {
+            held.get_or_insert_with(|| power.hold());
+        } else {
+            held = None;
+        }
+        _ = timeout(EVERY, changed.notified()).await;
+    }
+}
