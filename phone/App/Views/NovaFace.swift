@@ -16,7 +16,7 @@ struct NovaFace: View {
                         }
                     }
                     .offset(y: -size * (lookingUp ? 0.15 : 0.04))
-                    .animation(reduceMotion ? nil : .snappy, value: lookingUp)
+                    .animation(reduceMotion ? nil : .smooth, value: lookingUp)
                 }
                 .frame(width: size, height: size)
         }

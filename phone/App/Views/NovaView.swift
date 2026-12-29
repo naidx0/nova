@@ -39,7 +39,8 @@ struct NovaView: View {
         }
         .tint(Ink.words)
         .preferredColorScheme(.dark)
-        .sensoryFeedback(.success, trigger: desk.paired) { !$0 && $1 }
+        .sensoryFeedback(.success, trigger: desk.doneFeedback)
+        .sensoryFeedback(.warning, trigger: desk.needs.count) { $1 > $0 }
         .alert("Nova", isPresented: Binding(get: { desk.note != nil }, set: { if !$0 { desk.note = nil } })) {
             Button("OK") { desk.note = nil }
         } message: {
@@ -134,7 +135,6 @@ struct NovaView: View {
         }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
-        .sensoryFeedback(.warning, trigger: desk.needs.count) { $1 > $0 }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay {
@@ -207,7 +207,7 @@ struct NovaView: View {
                 VStack(alignment: .leading) {
                     Text(computer.name).font(.headline)
                     Text(computer.words).foregroundStyle(Ink.quiet)
-                    Text(computer.reach).font(.caption)
+                    Text(computer.reach == "Here" ? "Connected" : computer.reach).font(.caption)
                 }
             }
             Button("Pair a computer") { pair(.scan) }.disabled(desk.pairing)

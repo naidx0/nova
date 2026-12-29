@@ -33,6 +33,8 @@ import Observation
     private(set) var uploading: [String] = []
     private(set) var text = ""
     private(set) var revision: UInt64 = 0
+    private(set) var sentFeedback: UInt64 = 0
+    private(set) var doneFeedback: UInt64 = 0
     var session: Session? { threads.first { $0.id == current } }
     var reading: Bool { path.last == .talk }
     var workingCount: Int { threads.count { $0.state == "working" } }
@@ -63,6 +65,12 @@ import Observation
                 rows = splice.fresh
             } else {
                 let range = try splice.range(in: rows.count)
+                if reading, case .same = change.current,
+                   splice.fresh.contains(where: { row in
+                       row.md == true && row.live == false && rows[range].contains { $0.id == row.id && $0.live == true }
+                   }) {
+                    doneFeedback &+= 1
+                }
                 rows.replaceSubrange(range, with: splice.fresh)
             }
             #if DEBUG && targetEnvironment(simulator)
@@ -176,6 +184,10 @@ import Observation
             guard ack >= pending.serial else { return }
             waiting = nil
             let command = pending.command
+            if reading, command.thread == current, draft.isEmpty, attachments.isEmpty,
+               command.action == .send || command.action == .steer {
+                sentFeedback &+= 1
+            }
             switch command.action {
             case .open where current == command.thread, .new where current != nil:
                 showTalk()

@@ -48,7 +48,7 @@ struct Composer: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        .sensoryFeedback(.selection, trigger: desk.text.isEmpty) { !$0 && $1 && !focused }
+        .sensoryFeedback(.impact(weight: .light), trigger: desk.sentFeedback)
     }
 
     private func controls(_ layout: AnyLayout, address: ComposerTarget) -> some View {
