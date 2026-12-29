@@ -5,7 +5,6 @@ struct ChangeCard: View {
     var totals: [Int]?
     @State private var showing = false
     @Namespace private var source
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let files = ChangeLayout.files(diff)
@@ -47,7 +46,7 @@ struct ChangeCard: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { showing = false } }
             }
-            .presentationDetents(size.isAccessibilitySize || files.count > 1 ? [.large] : [.medium, .large])
+            .presentationDetents(files.count > 1 ? [.large] : [.medium, .large])
             .presentationDragIndicator(.visible)
             .navigationTransition(.zoom(sourceID: "change", in: source))
         }
@@ -57,12 +56,9 @@ struct ChangeCard: View {
 struct FileHeading: View {
     let title: String
     let lines: [Int]?
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) :
-            AnyLayout(HStackLayout(spacing: 10))
-        layout {
+        HStack(spacing: 10) {
             Label(title, systemImage: "doc")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Ink.words)

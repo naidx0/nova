@@ -5,16 +5,15 @@ struct Composer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var choosing = false
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
             VStack(alignment: .leading, spacing: 8) {
                 if let session = desk.session, session.state == "working",
-                   session.reach == "Here", !desk.saved, !(size.isAccessibilitySize && focused) {
+                   session.reach == "Here", !desk.saved {
                     Label {
                         Text(verbatim: session.activityStep)
-                            .lineLimit(size.isAccessibilitySize ? 2 : 1)
+                            .lineLimit(1)
                     } icon: {
                         Image(systemName: "waveform")
                             .accessibilityHidden(true)
@@ -101,15 +100,14 @@ struct Composer: View {
     }
 
     private func field(_ address: ComposerTarget) -> some View {
-        let placeholder = desk.places == nil ? "Message" : (size.isAccessibilitySize ? "Task" : "Describe the task")
-        let hint = size.isAccessibilitySize && address.ask != nil ? "Reply" : address.placeholder ?? placeholder
+        let hint = address.placeholder ?? (desk.places == nil ? "Message" : "Describe the task")
         return TextField(hint, text: Binding(get: { desk.text }, set: { value in
             desk.edit(value, at: address)
         }), prompt: Text(hint).foregroundColor(Ink.quiet), axis: .vertical)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .lineLimit(1...(size.isAccessibilitySize ? 2 : 6))
-            .frame(maxHeight: size.isAccessibilitySize ? 145 : 185, alignment: .bottom)
+            .lineLimit(1...6)
+            .frame(maxHeight: 185, alignment: .bottom)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

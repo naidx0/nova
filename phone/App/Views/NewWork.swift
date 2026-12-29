@@ -60,22 +60,17 @@ struct NewChatPrompt: View {
     let places: WorkPlaces
     let thread: String
 
-    @Environment(\.dynamicTypeSize) private var type
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 8) {
-            if !type.isAccessibilitySize {
-                NovaFace(lookingUp: desk.locked)
-                    .frame(width: 52, height: 52)
-                    .padding(.bottom, 6)
-            }
-            if !type.isAccessibilitySize || desk.text.isEmpty {
-                Text("What’s next?")
-                    .font(.title.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("work.prompt")
-            }
+            NovaFace(lookingUp: desk.locked)
+                .frame(width: 52, height: 52)
+                .padding(.bottom, 6)
+            Text("What’s next?")
+                .font(.title.bold())
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("work.prompt")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) { choices }
                     .fixedSize(horizontal: true, vertical: false)
@@ -89,7 +84,7 @@ struct NewChatPrompt: View {
         .sensoryFeedback(.selection, trigger: [places.project, places.computer ?? ""])
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: places.project)
         .frame(maxWidth: .infinity)
-        .padding(type.isAccessibilitySize && !desk.text.isEmpty ? 8 : 24)
+        .padding(24)
     }
 
     @ViewBuilder private var choices: some View {
