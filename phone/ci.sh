@@ -12,6 +12,10 @@ cargo test --locked -p nova-phone --test walk
 cargo build --locked -p nova-road --features relay-test --example phone
 command -v xcodegen >/dev/null || brew install xcodegen
 root=$PWD
+limit=41943040
+failure() {
+    printf '%s failed on %s during %s.\n' "$1" "$2" "$3" | tee -a "$OUT/summary.md" >&2
+}
 work=$(mktemp -d)
 # Reuse products. Isolate every pairing, desktop, profile, result bundle and recording.
 walk() (
@@ -20,6 +24,26 @@ walk() (
     tmp=$work/$1
     evidence=$OUT
     if [[ $1 != phone ]]; then evidence=$OUT/$1; fi
+    device=$2
+    step="fixture startup"
+    films=(walk.mp4)
+    finished=0
+    finish() {
+        local result=$?
+        if [[ $result != 0 ]]; then
+            if [[ $step == PhoneWalk && -s "$tmp/walk.log" ]]; then
+                # Only publish a file and line, never arbitrary application output.
+                line=$(grep -Eo 'PhoneWalk[.]swift:[0-9]+' "$tmp/walk.log" | head -1 || true)
+                if [[ -n $line ]]; then
+                    previous=$(awk -v n="${line##*:}" -F'"' 'NR <= n && /picture\("[0-9]/ { photo=$2 } END { print photo }' "$root/phone/Walk/PhoneWalk.swift")
+                    step="$step ($line${previous:+ after $previous})"
+                fi
+            fi
+            failure "$NOVA_CASE" "$device" "$step"
+        fi
+        if [[ $finished == 0 ]]; then cleanup; fi
+        exit "$result"
+    }
     mkdir -p "$tmp" "$evidence"
     target/debug/examples/phone > "$tmp/control" &
     host=$!
@@ -39,19 +63,23 @@ walk() (
             xcrun simctl shutdown "$udid" 2>/dev/null || true
             xcrun simctl delete "$udid"
         fi
+        if [[ -d "$tmp/walk.xcresult" ]]; then
+            step="screenshot export"
+            xcrun xcresulttool export attachments --path "$tmp/walk.xcresult" --output-path "$tmp/images"
+            python3 "$root/phone/evidence.py" "$tmp/images" "$evidence"
+        fi
         if [[ -s "$tmp/walk.mp4" ]]; then
-            if [[ $(wc -c < "$tmp/walk.mp4") -gt 41943040 ]]; then
-                avconvert --source "$tmp/walk.mp4" --preset Preset1280x720 --output "$evidence/walk.mp4"
+            step="film export"
+            if [[ $(wc -c < "$tmp/walk.mp4") -gt $limit ]]; then
+                step="film split"
+                xcrun swift "$root/phone/Split.swift" "$tmp/walk.mp4" "$evidence" "$limit"
+                films=(walk-1.mp4 walk-2.mp4)
             else
                 cp "$tmp/walk.mp4" "$evidence/walk.mp4"
             fi
         fi
-        if [[ -d "$tmp/walk.xcresult" ]]; then
-            xcrun xcresulttool export attachments --path "$tmp/walk.xcresult" --output-path "$tmp/images"
-            python3 "$root/phone/evidence.py" "$tmp/images" "$evidence"
-        fi
     }
-    trap cleanup EXIT
+    trap finish EXIT
     for _ in {1..200}; do
         [[ -s "$tmp/control" ]] && break
         kill -0 "$host"
@@ -61,35 +89,46 @@ walk() (
     export NOVA_FIXTURE
     [[ $NOVA_FIXTURE == http://127.0.0.1:* ]]
     cd phone
+    step="project generation"
     xcodegen generate --spec project.yml
     grep -Fq "$NOVA_FIXTURE" Nova.xcodeproj/xcshareddata/xcschemes/Nova.xcscheme
     # Each scenario gets a new device, including consecutive runs of the same size.
+    step="simulator lookup"
     read -r model runtime < <(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 devices=json.load(sys.stdin)["devices"]
 print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=True) if "iOS-26-" in key
             for d in devices[key] if d["name"]==sys.argv[1]))' "$2")
+    step="simulator creation"
     udid=$(xcrun simctl create "Nova $1" "$model" "$runtime")
+    step="simulator boot"
     xcrun simctl bootstatus "$udid" -b
     build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$work/Derived" -parallel-testing-enabled NO)
+    step="build for testing"
     "${build[@]}" build-for-testing
     app="$work/Derived/Build/Products/Debug-iphonesimulator/Nova.app"
+    step="version check"
     for key in CFBundleVersion CFBundleShortVersionString; do
         main=$(plutil -extract "$key" raw "$app/Info.plist")
         widget=$(plutil -extract "$key" raw "$app/PlugIns/NovaWidget.appex/Info.plist")
         [[ -n $main && $main == "$widget" ]]
     done
     if [[ $1 == phone ]]; then
+        step="NovaTests"
         "${build[@]}" test-without-building -only-testing:NovaTests
     fi
+    step="recording setup"
     started=$(python3 -c 'import time; print(time.time())')
     echo "$started" > "$tmp/started"
     xcrun simctl io "$udid" recordVideo --codec=h264 "$tmp/walk.mp4" &
     film=$!
+    step="PhoneWalk"
     "${build[@]}" test-without-building -only-testing:PhoneWalk -resultBundlePath "$tmp/walk.xcresult" | tee "$tmp/walk.log"
     if [[ $1 == phone ]]; then
+        step="frame probe retrieval"
         container=$(xcrun simctl get_app_container "$udid" app.nova.phone data)
         cp "$container/Documents/frame-probe.json" "$OUT/frame-probe.json"
+        step="frame probe validation"
         python3 - "$OUT/frame-probe.json" >> "$OUT/summary.md" <<'PYTHON'
 import json, sys
 report = json.load(open(sys.argv[1]))
@@ -99,15 +138,21 @@ assert report["stream"]["frames"] >= 2 and report["control"]["missed"] > 0
 assert report["firstFrameMS"] > 0 and report["launchToFrameMS"] > 0
 PYTHON
     fi
-    trap - EXIT
+    finished=1
+    step="simulator cleanup"
     cleanup
+    files=("${films[@]}")
     if [[ $1 == phone ]]; then
-        test -s "$evidence/17-Logbook.png"
+        files+=(17-Logbook.png)
     fi
-    for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png walk.mp4; do
+    for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png "${files[@]}"; do
+        step="checking $file"
         [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
-        [[ $(wc -c < "$evidence/$file") -le 41943040 ]] || { echo "$file is too large to publish"; exit 1; }
+        [[ $(wc -c < "$evidence/$file") -le $limit ]] || { echo "$file is too large to publish"; exit 1; }
     done
+    if [[ ${films[0]} == walk-1.mp4 ]]; then
+        printf '%s recording split into %s and %s.\n' "$1" "${films[0]}" "${films[1]}" >> "$OUT/summary.md"
+    fi
     printf '%s passed on %s. Ultra dark %s. Largest type %s.\n' "$1" "$2" "$3" "$4" >> "$OUT/summary.md"
 )
 # A failed phone must not erase the evidence from the other screens. Each child
@@ -123,6 +168,12 @@ capture small-night "iPhone 17e" 0 1
 capture small-ultra "iPhone 17e" 1 1
 capture large-night "iPhone 17 Pro Max" 0 1
 capture large-ultra "iPhone 17 Pro Max" 1 1
-xcrun swift "$root/phone/Slow.swift" "$work/phone/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || status=1
-python3 phone/metrics.py "$OUT" || status=1
+xcrun swift "$root/phone/Slow.swift" "$work/phone/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || {
+    failure phone "iPhone 17 Pro Max" "slow-motion export"
+    status=1
+}
+python3 phone/metrics.py "$OUT" || {
+    failure phone "iPhone 17 Pro Max" "performance checks"
+    status=1
+}
 exit "$status"
