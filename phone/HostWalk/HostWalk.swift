@@ -190,7 +190,25 @@ struct HostWalk {
         try await wait(desk, for: .changes) {
             desk.current == dock.id && desk.rows.contains { row in
                 guard row.md == true, row.live == false, let text = row.text else { return false }
-                return ReadingBlock.parse(text).contains(.diff("-let opacity = 0.4\n+let opacity = 1.0"))
+                return ReadingBlock.parse(text).contains { block in
+                    guard case .diff(let diff) = block, diff == """
+                    --- a/Views/Pier.swift
+                    +++ b/Views/Pier.swift
+                    @@ -17 +17 @@
+                    -let opacity = 0.4
+                    +let opacity = 1.0
+                    --- a/Tests/PierTests.swift
+                    +++ b/Tests/PierTests.swift
+                    @@ -23 +23 @@
+                    -#expect(opacity == 0.4)
+                    +#expect(opacity == 1.0)
+                    """ else { return false }
+                    let files = ChangeLayout.files(diff)
+                    return files.map(\.path) == ["Views/Pier.swift", "Tests/PierTests.swift"]
+                        && files.first?.rows.compactMap(\.number) == [17, 17]
+                        && files.last?.rows.compactMap(\.number) == [23, 23]
+                        && files.map(\.counts) == [[1, 1], [1, 1]]
+                }
             }
         }
         print("Six sessions loaded. Read the finished diff from Dock colours.")

@@ -35,7 +35,7 @@ struct WorkStep: View {
             if row.open == true {
                 if let whole = row.whole { CodeText(code: whole) }
                 if let output = row.out, !output.isEmpty {
-                    if row.changed == true { ChangeCard(diff: output) }
+                    if row.changed == true { ChangeCard(diff: output, totals: row.lines) }
                     else { CodeText(code: output) }
                 }
             }
@@ -58,13 +58,15 @@ struct WorkStep: View {
                     Text(detail).font(.footnote)
                 }
             }
-            if let lines = row.lines { Counts(lines: lines) }
+            if let lines = row.lines, !(row.open == true && row.changed == true && row.out?.isEmpty == false) {
+                Counts(lines: lines)
+            }
         }
         .multilineTextAlignment(.leading)
     }
 }
 
-private struct Counts: View {
+struct Counts: View {
     let lines: [Int]
 
     var body: some View {
@@ -88,10 +90,8 @@ struct FileSummary: View {
     var body: some View {
         Button { showing = true } label: {
             HStack {
-                Label(files.count == 1 ? files[0].name : "\(files.count) files", systemImage: "doc.on.doc")
-                    .lineLimit(2)
-                Spacer()
-                if files.count == 1, let lines = files[0].lines { Counts(lines: lines) }
+                FileHeading(title: files.count == 1 ? files[0].name : "\(files.count) files",
+                            lines: files.count == 1 ? files[0].lines : nil)
                 Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true)
             }
             .frame(minHeight: 44)
@@ -103,12 +103,12 @@ struct FileSummary: View {
             NavigationStack {
                 List(files.indices, id: \.self) { index in
                     let file = files[index]
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(file.path).textSelection(.enabled)
-                        if let lines = file.lines { Counts(lines: lines) }
-                    }
+                    FileHeading(title: file.path, lines: file.lines)
+                        .textSelection(.enabled)
                 }
+                .scrollContentBackground(.hidden)
                 .navigationTitle("Files")
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { showing = false } }
             }
             .presentationDetents([.medium, .large])

@@ -135,66 +135,6 @@ struct CodeText: View {
     }
 }
 
-struct ChangeCard: View {
-    let diff: String
-    @State private var showing = false
-    @Namespace private var source
-
-    var body: some View {
-        Button { showing = true } label: {
-            HStack {
-                Label("Changes", systemImage: "plus.forwardslash.minus")
-                Spacer()
-                Image(systemName: "chevron.right").accessibilityHidden(true)
-            }
-            .frame(minHeight: 44)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(Ink.raised, in: .rect(cornerRadius: 14))
-        }
-        .matchedTransitionSource(id: "change", in: source)
-        .sheet(isPresented: $showing) {
-            NavigationStack {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
-                            DiffLine(line: line)
-                        }
-                    }
-                    .padding(.vertical)
-                    .textSelection(.enabled)
-                }
-                .navigationTitle("Changes")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Done") { showing = false } }
-            }
-            .presentationDetents([.medium, .large])
-            .navigationTransition(.zoom(sourceID: "change", in: source))
-        }
-    }
-}
-
-private struct DiffLine: View {
-    let line: String
-
-    private var tint: Color {
-        if line.hasPrefix("--- ") || line.hasPrefix("+++ ") || line.hasPrefix("@@") { return Ink.quiet }
-        if line.hasPrefix("+") { return Ink.working }
-        if line.hasPrefix("-") { return Ink.stopped }
-        return Ink.answer
-    }
-
-    var body: some View {
-        Text(verbatim: line)
-            .font(.callout.monospaced())
-            .foregroundStyle(tint)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.07))
-    }
-}
-
 struct CopyAnswer: View {
     let text: String
     @State private var copied = false
