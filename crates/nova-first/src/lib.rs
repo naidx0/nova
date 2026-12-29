@@ -1,0 +1,71 @@
+//! Who comes first when the computer is busy: the picture and the person's keys, then the engine that hands words to the
+//! window, then what agents and terminals run. That uses all that is left, and everything when nobody else wants it.
+//!
+//! The plan and its numbers: `docs/plans/load.md`. What a system has no way for does nothing there.
+
+#[cfg_attr(target_os = "macos", path = "mac.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(not(any(target_os = "macos", windows)), path = "other.rs")]
+mod system;
+
+mod alone;
+mod disk;
+mod lean;
+pub use alone::{alone, output, status};
+pub use disk::{clears, patient, puts, whole};
+pub use lean::{heard, lean};
+
+#[cfg(windows)]
+pub use system::{programs, started};
+
+/// Once the window of this thread is small for so long, others may have the memory that `draws` keeps for it. When it comes
+/// back it has its share again.
+#[cfg(windows)]
+pub use system::lends;
+
+/// A program that was just started, and all that it starts, stands behind the window. On a Mac and on Linux `pid` leads
+/// a group of its own. Nothing is lost when it cannot be done: the program runs as any other.
+pub fn behind(pid: u32) {
+    system::behind(pid);
+}
+
+/// The same for the program that calls it, between its fork and its exec: then nothing that it starts was ever in front.
+#[cfg(unix)]
+pub fn goes_behind() {
+    system::goes_behind();
+}
+
+/// The thread that calls this makes the picture and hears the keys. First thing in it.
+pub fn draws() {
+    system::draws();
+}
+
+/// The thread that calls this hands words on to a window: each thread of the engine, and those that listen to it.
+pub fn brings() {
+    system::brings();
+}
+
+/// Threads of this program that stand below everything else on the computer stand as any other from now on. The driver of the
+/// graphics card starts such ones and waits for them, and beside a busy build they had no turn for half a minute. How many there were.
+pub fn lifts() -> usize {
+    system::lifts()
+}
+
+/// The person told the system to save power. A battery alone is not that.
+pub fn saves_power() -> bool {
+    system::saves_power()
+}
+
+/// Nobody can see this window, because it is small or others lie over all of it. `window` is its `HWND`. On a Mac the
+/// kit hears that from the system, so there it is always no.
+pub fn covered(window: isize) -> bool {
+    system::covered(window)
+}
+
+/// Something moves in a window that can be seen, as long as this is held, also when another window is in front.
+#[must_use = "it ends when this is dropped"]
+pub struct AtWork(#[allow(dead_code, reason = "held for its end")] system::Work);
+
+pub fn at_work() -> AtWork {
+    AtWork(system::work())
+}

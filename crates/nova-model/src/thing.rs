@@ -1,0 +1,567 @@
+use crate::{
+    Along, Fill, Goal, HostId, Ms, Pick, Rev, RoutineId, ThingId, Times, Who, WorkspaceId, clip, first_name, plain_line,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Where a piece of work lives: its threads, pages, terminals, rooms and drawings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: WorkspaceId,
+    pub rev: Rev,
+    pub name: String,
+    /// The folder agents and terminals start in.
+    pub folder: Option<String>,
+    /// Put away: not in the list, nothing deleted.
+    pub closed: bool,
+    pub made: Ms,
+    /// All available skills are on unless switched off in this project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_off: Vec<crate::SkillId>,
+}
+
+impl Workspace {
+    /// A new one, in which nothing is yet.
+    pub fn new(id: WorkspaceId, name: String, folder: Option<String>, made: Ms) -> Self {
+        Self { id, rev: 0, name, folder, closed: false, made, skills_off: vec![] }
+    }
+}
+
+/// The line of a session that the person stopped, until something is said there again.
+pub const STOPPED: &str = "Stopped";
+/// What came of a command that ended because somebody else goes on with the task.
+pub const LEFT_OFF: &str = "Not finished";
+
+/// So long after the last sign of a helper it is quiet: a step can take its time, and between two of them nobody knows
+/// what its model does.
+pub const SILENT: Ms = 3 * 60_000;
+/// `did` is written anew no more often than this.
+const DID: Ms = 15_000;
+
+/// How a helper stands, whoever started it. What matters most comes first, and in this order they stand beside each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Fares {
+    /// Only the person can go on: it asks, or what it changed in its copy waits.
+    Needs,
+    /// It is over before its end. Its line says why. A limit and a press on Stop are no failure.
+    Stopped {
+        failed: bool,
+    },
+    /// Nothing came of it for a while, and no step of it runs.
+    Quiet,
+    Works,
+    /// There is no room for it yet, or its plan is used up: with `Thing::limit`.
+    Waits,
+    Done,
+}
+
+/// Anything a person can open. The row the list shows; what is inside is its items.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Thing {
+    pub id: ThingId,
+    pub rev: Rev,
+    pub workspace: WorkspaceId,
+    pub kind: Kind,
+    #[serde(deserialize_with = "name")]
+    pub name: String,
+    /// The first line of what was said first, when the name leaves out some of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<String>,
+    /// What is happening, or what came of it, in a few words.
+    pub line: String,
+    pub mark: Mark,
+    /// While its mark is `Stopped`: the limit of its plan did that, and it is no fault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<AtLimit>,
+    pub settled: bool,
+    pub made: Ms,
+    /// When something last happened in it. The list is sorted by this.
+    pub touched: Ms,
+    /// The thread whose agent started it.
+    pub from: Option<ThingId>,
+    /// A helper within the program of `from`. It is a session to look into: nobody can write to it, it stands in no list,
+    /// and it ends with that program. The call that started it has its id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
+    /// Of such a helper: that call. The helper is known by it from before it has a session until after its end. An engine from
+    /// before this does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<crate::ItemId>,
+    /// Such a helper failed or was stopped, and the person goes on without it. `Act::Settle` says so: it is settled anyway.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without: bool,
+    /// Of such a helper: what its program calls its kind, and how many steps it took.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub steps: u32,
+    /// Its agent opened this page to work on it by itself, and not to show it: nobody has to look at it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub behind: bool,
+    /// The person asked its agent to see it, so it comes in front beside the session. Else it only stands there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wanted: bool,
+    /// The session that a page or a terminal belongs to since the person put it there. It gives that one's agent no
+    /// right to it, which `from` does. Itself: it stands alone, whoever opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<ThingId>,
+    /// The group that the person put it into, by its name: so it is the same group on every computer and in every
+    /// window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// What its agent may do, when the person chose that for this session alone. Its computer knows it for itself too: an
+    /// older version loses it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<crate::JustHere>,
+    /// The agent whose program said that it may not work without asking, though the person lets it: so an organisation can
+    /// have settled it, or a file of the program itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forbidden: Option<String>,
+    /// The person wants it on top of its group, whatever happens in the others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// It is ordered, and its computer has no room for it yet: nothing of it runs. An older version sees it at work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+    /// The part of the work that this helper was started for, as whoever started it calls it. Those of one part stand
+    /// together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// While it works: when its program last did or said something. Told a few times a minute at most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did: Option<Ms>,
+    /// It is one run of this routine: it stands in no list, only behind the routine, unless it needs the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine: Option<RoutineId>,
+    /// The store keeps it, whoever writes the row.
+    #[serde(default, skip_serializing_if = "Times::is_empty")]
+    pub times: Times,
+    /// How full the memory of its agent is, once its program has said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Fill>,
+    /// The program and the model that answered last, by that program's own name for it, once it has said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Pick>,
+    /// The sign-in that its last turn ran with, as `account_key` writes it. Nothing while its agent has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Who has the turn that runs now, or stands at the limit of its plan, as the person chose it. Who comes next is in
+    /// `kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_it: Option<Pick>,
+    /// When the person last said something to its agent themselves. No helper, routine or goal is that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoke: Option<Ms>,
+    /// Last report from the running program, including between turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Background>,
+    /// The person allowed its agent something for always.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allowed: bool,
+    /// The top folder of the repository that its agent works in, by the whole path, when that is not in its project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub works: Option<String>,
+    /// The branch that lies in the folder it works in. Nothing where git keeps none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// It works in a copy of its project that nobody else is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<Box<Copied>>,
+    /// What it works towards by itself, or did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Goal>,
+    /// On Nova itself: what the person allowed on its computer for always and for every session. An older version loses it,
+    /// and then it is asked again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lasting: Vec<crate::Lasting>,
+    /// On Nova itself: the short name that the person gave to its computer. Nothing: each window makes the same one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nick: Option<String>,
+    /// On Nova itself: how its face looks. Nothing: as it came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<Face>,
+    /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
+    /// On Nova itself: it keeps the programs of the agents on its computer up to date. Not before a person says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renews: bool,
+    /// Where its file lay before it got the name that the person gave it, the last one at the end. What was said then still
+    /// finds it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    /// Its agent works only on these frames of a drawing, until the person points at something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Box<Along>>,
+}
+
+fn nothing(count: &u32) -> bool {
+    *count == 0
+}
+
+/// The colour and the shape of Nova's face, by name. A window that does not know one of them draws that as it came.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Face {
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub shape: String,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+/// So many letters the short name of a computer has at most.
+pub const NICK: usize = 10;
+
+/// A plan is used up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtLimit {
+    /// When it opens again, if its program said so.
+    pub until: Option<Ms>,
+}
+
+/// What a session is called until its first message.
+pub const NEW: &str = "New session";
+
+/// It was called a thread once, and those that nobody wrote in are stored like that.
+fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    let name = String::deserialize(from)?;
+    Ok(if name == "New thread" { NEW.into() } else { name })
+}
+
+impl Thing {
+    /// A new one, in which nothing has happened yet.
+    pub fn new(id: ThingId, workspace: WorkspaceId, kind: Kind, name: String, made: Ms) -> Self {
+        Self {
+            id,
+            rev: 0,
+            workspace,
+            kind,
+            name,
+            asked: None,
+            line: String::new(),
+            mark: Mark::Idle,
+            limit: None,
+            settled: false,
+            made,
+            touched: made,
+            from: None,
+            inside: false,
+            call: None,
+            without: false,
+            role: String::new(),
+            steps: 0,
+            behind: false,
+            wanted: false,
+            with: None,
+            group: None,
+            rights: None,
+            forbidden: None,
+            pinned: false,
+            waits: false,
+            part: None,
+            did: None,
+            routine: None,
+            times: Times::default(),
+            fill: None,
+            answers: None,
+            account: None,
+            at_it: None,
+            spoke: None,
+            background: None,
+            allowed: false,
+            works: None,
+            branch: None,
+            copy: None,
+            goal: None,
+            lasting: vec![],
+            nick: None,
+            face: None,
+            unnamed: false,
+            renews: false,
+            before: vec![],
+            only: None,
+        }
+    }
+
+    /// What was said first gives it its name.
+    pub fn called_after(&mut self, said: &str, files: &[String]) {
+        let said = crate::own_words(said);
+        let Some(name) = first_name(said, files) else { return };
+        let asked = clip(&plain_line(said), 240);
+        self.asked = (asked.trim_end_matches(['.', '!', '?']).to_lowercase() != name.to_lowercase())
+            .then_some(asked)
+            .filter(|it| !it.is_empty());
+        self.name = name;
+    }
+
+    /// A command that it began still runs and will end.
+    pub fn waits(&self) -> bool {
+        self.background.as_ref().is_some_and(|it| !it.serves)
+    }
+
+    /// Out of the list, or of a helper within a program: one goes on without it.
+    pub fn settle(&mut self, settled: bool) {
+        *(if self.inside { &mut self.without } else { &mut self.settled }) = settled;
+    }
+
+    /// It did not get to its end, and nobody has decided yet what now.
+    pub fn undecided(&self) -> bool {
+        !(if self.inside { self.without } else { self.settled }) && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
+    }
+
+    /// The one place that says how a helper stands. Whether its computer is there only the window knows.
+    pub fn fares(&self, now: Ms) -> Fares {
+        match self.mark {
+            Mark::Asks => Fares::Needs,
+            Mark::Working { .. } if self.waits => Fares::Waits,
+            Mark::Working { .. } if self.quiet_from().is_some_and(|from| now >= from) => Fares::Quiet,
+            Mark::Working { .. } => Fares::Works,
+            _ if self.copy.as_ref().is_some_and(|it| it.waits()) => Fares::Needs,
+            Mark::Stopped => Fares::Stopped { failed: self.limit.is_none() },
+            Mark::Idle | Mark::Seen if self.line == STOPPED => Fares::Stopped { failed: false },
+            Mark::Idle | Mark::Fresh | Mark::Seen => Fares::Done,
+        }
+    }
+
+    /// From then on it is quiet, unless something comes of it. Nothing: a step of it runs, or it does not work.
+    pub fn quiet_from(&self) -> Option<Ms> {
+        if self.mark != (Mark::Working { work: Work::Think }) || self.waits || self.waits() {
+            return None;
+        }
+        // An older engine tells only the other two.
+        let heard = self.did.or(Some(if self.inside { self.touched } else { self.times.heard }));
+        heard.filter(|at| *at > 0).map(|at| at + SILENT)
+    }
+
+    /// Something came of it.
+    pub fn does(&mut self, now: Ms) {
+        if self.did.is_none_or(|did| (now - did).abs() >= DID) {
+            self.did = Some(now);
+        }
+    }
+
+    pub fn is_thread(&self) -> bool {
+        matches!(self.kind, Kind::Thread { .. })
+    }
+
+    /// Something went wrong, and that is no limit, also when it stood at one before.
+    pub fn fails(&mut self, line: String) {
+        (self.mark, self.line, self.limit) = (Mark::Stopped, line, None);
+    }
+
+    /// It works, or cannot go on without the person.
+    pub fn busy(&self) -> bool {
+        matches!(self.mark, Mark::Working { .. } | Mark::Asks)
+    }
+}
+
+/// A copy of a project for one helper, so that others can work in the same files at the same time.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Copied {
+    /// Where the helper works, by the whole path.
+    pub folder: String,
+    pub is: Copying,
+    /// Files that are not as they were when it began, and all that lies there, in bytes.
+    pub changed: u32,
+    pub size: u64,
+    /// These two are of when the helper came to rest at this time (`Thing::touched`).
+    pub counted: Ms,
+    /// The project has a `.env`. Git leaves that out, so the copy has none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_env: bool,
+    /// Others had changed the same, and its helper was asked to settle that. Then it goes on for whoever wanted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<Who>,
+    /// Why its changes are not in the project. Only the person can go on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<String>,
+    /// What lies only there and cannot go along: git leaves it out, or it is a repository of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
+    /// When what it changed went into the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<Ms>,
+}
+
+/// How a copy is to be. The engine writes this down first and then does it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Copying {
+    /// It is made right before its helper begins.
+    #[default]
+    ToCome,
+    There,
+    /// Its changes are on their way into the project, for whom.
+    Goes(Who),
+    /// They are there, and the copy is gone. The next message makes a new one.
+    Taken,
+    /// They are on their way out of the project again, into a copy as it was.
+    Returns,
+    Thrown,
+}
+
+impl Copied {
+    /// It lies on the disk.
+    pub fn there(&self) -> bool {
+        matches!(self.is, Copying::There | Copying::Goes(_) | Copying::Returns)
+    }
+
+    /// It takes one of the few places that there are for copies.
+    pub fn counts(&self) -> bool {
+        !matches!(self.is, Copying::Taken | Copying::Thrown)
+    }
+
+    /// Something in it waits to be taken over or thrown away.
+    pub fn waits(&self) -> bool {
+        self.is == Copying::There && (self.changed > 0 || self.stuck.is_some() || !self.left.is_empty())
+    }
+
+    /// All of it is in the project, and one can still take it back.
+    pub fn undoes(&self) -> bool {
+        self.is == Copying::Taken && self.changed > 0 && self.taken.is_some()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Background {
+    pub count: usize,
+    /// Some programs only give the count. At most the first 32 descriptions travel with the row.
+    pub names: Vec<String>,
+    /// All of it are servers, which never end by themselves: the agent waits for nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub serves: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Thread {
+        pick: Option<Pick>,
+    },
+    Page {
+        url: String,
+        profile: Profile,
+    },
+    Terminal {
+        shell: Option<String>,
+    },
+    Room,
+    /// Made by a later version. The list shows its name, and that this version cannot open it.
+    #[serde(untagged)]
+    Unknown(Value),
+}
+
+/// Whose sign-ins a page has. A page never changes profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    Mine,
+    /// Nova had some of its own before.
+    #[serde(alias = "nova")]
+    Agents,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    #[default]
+    Idle,
+    Working {
+        work: Work,
+    },
+    /// Only the person can go on.
+    Asks,
+    /// Done, and not opened since.
+    Fresh,
+    Seen,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Work {
+    Read,
+    Write,
+    Run,
+    /// Helpers that the agent started are at work.
+    Help,
+    /// Also what an older version makes of a kind that it does not know.
+    #[default]
+    #[serde(other)]
+    Think,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Host {
+    pub id: HostId,
+    pub name: String,
+    /// `windows`, `macos` or `linux`.
+    pub system: String,
+    /// One with a lid and a battery: it is drawn as one.
+    #[serde(default)]
+    pub laptop: bool,
+    pub version: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: Ms = 100 * SILENT;
+
+    fn helper(mark: Mark) -> Thing {
+        Thing {
+            mark,
+            did: Some(NOW - 1),
+            ..Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 0)
+        }
+    }
+
+    #[test]
+    fn a_helper_stands_in_one_of_six_ways() {
+        let works = |work| helper(Mark::Working { work });
+        let fares = |it: Thing| it.fares(NOW);
+        let long = Some(NOW - SILENT);
+        assert_eq!(fares(Thing { waits: true, ..works(Work::Think) }), Fares::Waits);
+        assert_eq!(fares(works(Work::Think)), Fares::Works);
+        assert_eq!(fares(Thing { did: long, ..works(Work::Think) }), Fares::Quiet);
+        assert_eq!(fares(Thing { did: long, ..works(Work::Run) }), Fares::Works, "a command of it runs");
+        assert_eq!(fares(Thing { did: long, ..works(Work::Help) }), Fares::Works, "it waits for its own helpers");
+        let build = Background { count: 1, names: vec![], serves: false };
+        assert_eq!(
+            fares(Thing { did: long, background: Some(build), ..works(Work::Think) }),
+            Fares::Works,
+            "one runs behind"
+        );
+        assert_eq!(fares(helper(Mark::Asks)), Fares::Needs);
+        assert_eq!((fares(helper(Mark::Fresh)), fares(helper(Mark::Seen))), (Fares::Done, Fares::Done));
+        assert_eq!(fares(helper(Mark::Stopped)), Fares::Stopped { failed: true });
+        assert_eq!(
+            fares(Thing { limit: Some(AtLimit::default()), ..helper(Mark::Stopped) }),
+            Fares::Stopped { failed: false }
+        );
+        assert_eq!(
+            fares(Thing { line: STOPPED.into(), ..helper(Mark::Seen) }),
+            Fares::Stopped { failed: false },
+            "the person did that"
+        );
+        let copy = Copied { is: Copying::There, changed: 3, ..Copied::default() };
+        assert_eq!(
+            fares(Thing { copy: Some(copy.into()), ..helper(Mark::Fresh) }),
+            Fares::Needs,
+            "what it changed waits"
+        );
+    }
+
+    /// An older engine tells no `did`, and one within a program has only when its row changed.
+    #[test]
+    fn what_an_older_engine_says_is_enough_to_be_quiet() {
+        let it = Thing { did: None, ..helper(Mark::Working { work: Work::Think }) };
+        assert_eq!(it.fares(NOW), Fares::Works, "nobody knows, so nobody guesses");
+        let times = Times { heard: NOW - SILENT, ..Times::default() };
+        assert_eq!(Thing { times, ..it.clone() }.fares(NOW), Fares::Quiet);
+        assert_eq!(Thing { inside: true, touched: NOW - SILENT, ..it }.fares(NOW), Fares::Quiet);
+    }
+}

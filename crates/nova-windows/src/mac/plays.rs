@@ -1,0 +1,172 @@
+//! A small sign that the system plays over the picture of our window. Nova draws nothing while it goes on.
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObjectProtocol};
+use objc2::{MainThreadMarker, sel};
+use objc2_app_kit::NSWindow;
+use objc2_core_foundation::{CFData, CFRetained};
+use objc2_core_graphics::{
+    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo, kCGColorSpaceSRGB,
+};
+use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::{
+    CAAnimation, CABasicAnimation, CAFrameRateRange, CAKeyframeAnimation, CALayer, CAMediaTiming,
+    CAMediaTimingFunction, kCAAnimationDiscrete, kCAGravityResize,
+};
+
+use super::show::glides;
+use crate::Room;
+
+const PLAYS: &str = "plays";
+
+/// Dots of the screen, four bytes each: red, green and blue as they come through their own alpha, then that.
+#[derive(Clone, Default)]
+pub struct Still {
+    pub wide: usize,
+    pub high: usize,
+    pub dots: Vec<u8>,
+}
+
+pub struct Plays {
+    into: Retained<NSWindow>,
+    clip: Retained<CALayer>,
+    sign: Retained<CALayer>,
+}
+
+impl Plays {
+    /// `into`: the window of ours that it is shown in. None where the system cannot be told how often it may draw.
+    pub fn new(into: isize) -> Option<Self> {
+        MainThreadMarker::new()?;
+        // SAFETY: a window of ours, asked for on this thread a moment ago.
+        let into = unsafe { Retained::retain(into as *mut NSWindow) }?;
+        if !CAAnimation::animation().respondsToSelector(sel!(setPreferredFrameRateRange:)) {
+            return None;
+        }
+        let root = into.contentView()?;
+        root.setWantsLayer(true);
+        let [clip, sign] = [CALayer::new(), CALayer::new()];
+        clip.setMasksToBounds(true);
+        clip.setHidden(true);
+        // Over what Nova draws.
+        clip.setZPosition(1.0);
+        // SAFETY: a word of the system.
+        sign.setContentsGravity(unsafe { kCAGravityResize });
+        clip.addSublayer(&sign);
+        root.layer()?.addSublayer(&clip);
+        Some(Self { into, clip, sign })
+    }
+
+    /// These one after the other, each for `each` seconds, round and round. `at`: where, in dots of the window. `began`: when
+    /// the first one was there, by the clock of the system. `light`: how much of it shows.
+    pub fn turns(&self, all: &[Still], each: f64, at: Room, began: f64, light: f32) {
+        let images: Vec<_> = all.iter().filter_map(image).collect();
+        if images.is_empty() || images.len() != all.len() {
+            return self.hide();
+        }
+        let many = images.len() as f64;
+        let turns = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str("contents")));
+        let times: Vec<_> = (0..=images.len()).map(|n| NSNumber::new_f64(n as f64 / many)).collect();
+        // SAFETY: pictures for contents, and one time more than there are of them, as this kind wants it.
+        unsafe {
+            turns.setValues(Some(&NSArray::from_retained_slice(&images)));
+            turns.setCalculationMode(kCAAnimationDiscrete);
+        }
+        turns.setKeyTimes(Some(&NSArray::from_retained_slice(&times)));
+        turns.setDuration(each * many);
+        turns.setRepeatCount(f32::INFINITY);
+        self.goes(&turns, began, 30.0);
+        self.lies(at, [0.0, 0.0, f64::from(at.wide()), f64::from(at.high())], light, Some(&images[0]), Some(&turns));
+    }
+
+    /// One that goes through its place from the left to the right once, slow, fast and slow again. Outside of its time
+    /// nothing is seen.
+    pub fn passes(&self, still: &Still, at: Room, began: f64, takes: f64, light: f32) {
+        let Some(image) = image(still) else { return self.hide() };
+        let dots = self.into.backingScaleFactor();
+        let (wide, room) = (still.wide as f64, f64::from(at.wide()));
+        let goes = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("position.x")));
+        let (from, to) = (NSNumber::new_f64(-wide / 2.0 / dots), NSNumber::new_f64((room + wide / 2.0) / dots));
+        // SAFETY: numbers for a number.
+        unsafe {
+            goes.setFromValue(Some(&from));
+            goes.setToValue(Some(&to));
+        }
+        goes.setTimingFunction(Some(&CAMediaTimingFunction::functionWithControlPoints(0.37, 0.0, 0.63, 1.0)));
+        goes.setDuration(takes);
+        // It goes 15 points and more from one picture to the next, and with 30 a second it is seen to jump.
+        self.goes(&goes, began, 60.0);
+        self.lies(at, [-wide, 0.0, wide, still.high as f64], light, Some(&image), Some(&goes));
+    }
+
+    pub fn hide(&self) {
+        glides(None, || {
+            self.clip.setHidden(true);
+            self.sign.removeAllAnimations();
+        });
+    }
+
+    fn goes(&self, it: &CAAnimation, began: f64, most: f32) {
+        it.setBeginTime(began);
+        it.setRemovedOnCompletion(false);
+        it.setPreferredFrameRateRange(CAFrameRateRange::new(most / 2.0, most, most));
+    }
+
+    /// `inside`: the sign in there, in dots from the left and from above.
+    fn lies(&self, at: Room, inside: [f64; 4], light: f32, image: Option<&AnyObject>, plays: Option<&CAAnimation>) {
+        let dots = self.into.backingScaleFactor();
+        let [left, top, wide, high] = [at.left, at.top, at.wide(), at.high()].map(|it| f64::from(it) / dots);
+        let root = self.into.contentView();
+        let from_above = root.as_ref().is_some_and(|it| it.isFlipped());
+        let whole = root.map_or(0.0, |it| it.bounds().size.height);
+        let y = if from_above { top } else { whole - top - high };
+        let [x, from_top, w, h] = inside.map(|it| it / dots);
+        glides(None, || {
+            self.clip.setFrame(NSRect::new(NSPoint::new(left, y), NSSize::new(wide, high)));
+            self.sign.setFrame(NSRect::new(NSPoint::new(x, high - from_top - h), NSSize::new(w, h)));
+            self.sign.setContentsScale(dots);
+            self.sign.setOpacity(light);
+            // SAFETY: a picture.
+            unsafe { self.sign.setContents(image) };
+            self.sign.removeAllAnimations();
+            if let Some(it) = plays {
+                self.sign.addAnimation_forKey(it, Some(&NSString::from_str(PLAYS)));
+            }
+            self.clip.setHidden(false);
+        });
+    }
+}
+
+impl Drop for Plays {
+    fn drop(&mut self) {
+        glides(None, || self.clip.removeFromSuperlayer());
+    }
+}
+
+fn image(it: &Still) -> Option<Retained<AnyObject>> {
+    let bytes = CFData::from_bytes(&it.dots);
+    let provider = CGDataProvider::with_cf_data(Some(&bytes))?;
+    // SAFETY: a name of the system.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let how = CGBitmapInfo(CGImageAlphaInfo::PremultipliedLast.0);
+    if it.dots.len() != it.wide * it.high * 4 {
+        return None;
+    }
+    // SAFETY: as many bytes as the numbers say, which was just looked at.
+    let image = unsafe {
+        CGImage::new(
+            it.wide,
+            it.high,
+            8,
+            32,
+            it.wide * 4,
+            Some(&space),
+            how,
+            Some(&provider),
+            std::ptr::null(),
+            true,
+            CGColorRenderingIntent::RenderingIntentDefault,
+        )
+    }?;
+    // SAFETY: a picture is an object like others.
+    unsafe { Retained::retain(CFRetained::as_ptr(&image).as_ptr().cast()) }
+}
