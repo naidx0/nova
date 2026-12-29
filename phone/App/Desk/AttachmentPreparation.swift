@@ -1,6 +1,7 @@
 import Foundation
 #if os(iOS)
 import PhotosUI
+import SwiftUI
 #endif
 
 enum AttachmentSource {
