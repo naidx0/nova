@@ -1,0 +1,29 @@
+Xcode 26.6
+Build version 17F113
+-- iOS 26.2 --
+    iPhone 17 Pro (E532DC3C-15C7-4959-93EC-4FB8FC0D4585) (Shutdown) 
+    iPhone 17 Pro Max (FE35E0E6-E9D0-43D9-B622-8DC82794E7D8) (Shutdown) 
+    iPhone Air (16682C28-2453-4BAF-9691-5EC066D0EB9D) (Shutdown) 
+    iPhone 17 (8AE78EEB-4FA1-45F8-B224-9DD122CDDA18) (Shutdown) 
+    iPhone 16e (9BCEBB3C-0C28-41F3-AB47-A863C2F4A483) (Shutdown) 
+-- iOS 26.4 --
+    iPhone 17 Pro (74815C59-F2D8-41E2-BEEC-1E9FF785356A) (Shutdown) 
+    iPhone 17 Pro Max (20185151-E8A6-4B57-9FE6-C348195A2EB0) (Shutdown) 
+    iPhone 17e (0CB5E252-4DEF-4257-B57F-E18389ADE198) (Shutdown) 
+    iPhone Air (789839E7-CB1D-4DDE-8701-96FD8F0F6E4D) (Shutdown) 
+    iPhone 17 (6A1F4BAF-CA7C-40DC-94DF-F7EC156912F4) (Shutdown) 
+-- iOS 26.5 --
+    iPhone 17 Pro (8060E8D6-ADAF-40E7-B4A5-AB3667C76B6F) (Shutdown) 
+    iPhone 17 Pro Max (5BE88E82-DDE6-4997-8300-42700B0FD914) (Shutdown) 
+    iPhone 17e (A1A70056-8531-4E08-904B-B405ED12AC34) (Shutdown) 
+    iPhone Air (6021438A-F2FE-4FAB-8823-F0743BA54C91) (Shutdown) 
+    iPhone 17 (2842ADE0-EA39-4B18-B79F-3874B9EB5ECE) (Shutdown) 
+-- tvOS 26.2 --
+-- tvOS 26.4 --
+-- tvOS 26.5 --
+-- watchOS 26.2 --
+-- watchOS 26.4 --
+-- watchOS 26.5 --
+-- visionOS 26.2 --
+-- visionOS 26.4 --
+-- visionOS 26.5 --

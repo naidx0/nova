@@ -1,1 +1,1 @@
-{"commit": "e8683048551235c2123c2df95103d4ebff359812", "branch": "phone", "result": "pending", "run": "https://github.com/naidx0/nova/actions/runs/52567588226", "groups": {"pictures": "success"}}
+{"commit": "e8683048551235c2123c2df95103d4ebff359812", "branch": "phone", "result": "failure", "run": "https://github.com/naidx0/nova/actions/runs/52567588226", "groups": {"pictures": "success", "large": "failure"}}
