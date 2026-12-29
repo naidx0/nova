@@ -315,6 +315,7 @@ async fn run(
     desk.called("iPhone");
     desk.focus(false);
     let (down, mut events) = mpsc::channel(256);
+    let mut incoming = Vec::new();
     let mut links = Links { up: HashMap::new(), down, wake: Arc::default() };
     for peer in device.devices()?.into_iter().filter(|p| p.outgoing) {
         links.add(&mut desk, peer.id.to_string(), device.road(peer.id)?);
@@ -442,9 +443,15 @@ async fn run(
                     _=>note=Some("Could not pair. Check the code on your computer.".into()),
                 }
             }
-            Some((road,event))=events.recv()=>{
+            // Drain only what is already queued. Project the transcript once per
+            // burst, then give local input a turn even under sustained traffic.
+            1..=usize::MAX = events.recv_many(&mut incoming, 32) => {
                 desk.time(now());
-                if !pictures.hear(&road,&event){desk.hear(&road,event);}
+                for (road, event) in incoming.drain(..) {
+                    if !pictures.hear(&road, &event) {
+                        desk.hear(&road, event);
+                    }
+                }
             }
             ()=tokio::time::sleep(Duration::from_millis(delay as u64))=>desk.time(now()),
         }

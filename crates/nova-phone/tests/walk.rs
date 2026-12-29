@@ -486,3 +486,41 @@ async fn a_stream_finishes_during_a_relay_outage_and_returns_once() {
     let turns = std::fs::read_to_string(computer.path().join("turns")).unwrap();
     assert_eq!(turns.lines().filter(|l| l.starts_with("say ")).count(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_burst_of_two_thousand_messages_reaches_the_phone_in_order() {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let computer = tempfile::tempdir().unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let prompt = "Read the archive";
+    let script: String = (1..2000).map(|n| format!("say Entry {n}.\n")).collect();
+    std::fs::write(computer.path().join("plays.json"), json!({(prompt):script}).to_string()).unwrap();
+    let (desk, _host) = host(computer.path(), &url, "Studio", support::Memory::new()).await;
+    let mut screen = Screen::open(phone.path(), &url, support::Memory::new());
+    let code = desk.invite().await.unwrap();
+    screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
+    screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
+    screen.press(json!({"action":"new"}));
+    screen.until("new talk", |v| v["current"].is_string()).await;
+    let id = screen.view["current"].clone();
+    let start = std::time::Instant::now();
+    screen.press(json!({"action":"edit","thread":id,"text":prompt}));
+    screen.press(json!({"action":"send","thread":id,"text":prompt}));
+    screen.until("end of archive", |v| {
+        v["running"] == false && v["rows"].as_array().unwrap().iter().any(|r| r["text"] == "Entry 1999.")
+    }).await;
+    let mut messages = screen.view["rows"].as_array().unwrap().iter().filter(|row| row["text"].is_string());
+    assert_eq!(messages.next().unwrap()["text"], prompt);
+    let mut ids = std::collections::HashSet::new();
+    for n in 1..2000 {
+        let row = messages.next().unwrap();
+        assert_eq!(row["text"], format!("Entry {n}."));
+        assert_eq!(row["live"], false);
+        assert!(ids.insert(&row["id"]));
+    }
+    assert!(messages.next().is_none());
+    println!("2,000 messages in the phone projection in {:?}", start.elapsed());
+}
