@@ -75,6 +75,7 @@ struct PairSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .task { if invitation == nil && problem == nil { await scan() } }
         .sensoryFeedback(.selection, trigger: invitation != nil)
     }
 

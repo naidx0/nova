@@ -54,20 +54,19 @@ struct NovaView: View {
 
     private var welcome: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Image(systemName: "laptopcomputer.and.iphone")
-                    .font(.largeTitle).accessibilityHidden(true)
-                Text("Nova").font(.largeTitle.bold())
-                Text("Open Nova on your computer and choose Add a device.")
-                    .font(.title3).foregroundStyle(Ink.quiet)
+            VStack(spacing: 16) {
+                NovaFace(lookingUp: desk.pairing).frame(width: 100, height: 100)
+                Text("Nova").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text("Your agents, in your hand").font(.title3).foregroundStyle(Ink.quiet)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(28)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(24)
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .safeAreaInset(edge: .bottom) {
             Button(action: pair) {
-                Text(desk.pairing ? "Pairing…" : "Pair a computer")
+                Label(desk.pairing ? "Pairing…" : "Scan the code", systemImage: "qrcode.viewfinder")
                     .font(.headline).foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -84,15 +83,16 @@ struct NovaView: View {
             if desk.waitingCount > 0 {
                 Section("Needs you") { rows(desk.threads.filter { $0.state == "asks" }) }
             }
-            Section("Sessions") { rows(desk.threads.filter { $0.state != "asks" }) }
+            rows(desk.threads.filter { $0.state != "asks" })
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay {
             if desk.threads.isEmpty {
                 ContentUnavailableView(desk.reach, systemImage: "desktopcomputer")
             }
         }
-        .navigationTitle("Nova")
+        .navigationTitle("Sessions")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: PhoneDesk.Page.computers) {
@@ -119,7 +119,7 @@ struct NovaView: View {
                 SessionLabel(session: session)
             }
             .disabled(desk.locked)
-            .listRowBackground(ultra ? Ink.night : Ink.raised)
+            .listRowBackground(Color.clear)
         }
     }
 
@@ -147,22 +147,24 @@ private struct SessionLabel: View {
     private var state: (String, Color, String) {
         switch session.state {
         case "asks": ("questionmark.circle.fill", Ink.ask, "Needs you")
-        case "working": ("waveform", Ink.working, "Working")
+        case "working": ("waveform", Ink.words, "Working")
         case "stopped": ("stop.circle", Ink.stopped, "Stopped")
-        case "fresh": ("checkmark.circle", Ink.words, "New reply")
+        case "fresh": ("checkmark.circle.fill", Ink.working, "New reply")
         default: ("circle", Ink.quiet, session.state)
         }
     }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: state.0).foregroundStyle(state.1).accessibilityHidden(true)
+            if session.state != "idle" {
+                Image(systemName: state.0).foregroundStyle(state.1).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(session.name).font(.headline).foregroundStyle(Ink.words)
                 if let line = session.line, !line.isEmpty {
                     Text(line).lineLimit(2).font(.subheadline).foregroundStyle(Ink.quiet)
                 }
-                Text([session.computer, session.project, session.reach].compactMap { $0 }.joined(separator: ", "))
+                Text([session.computer, session.project == session.line ? nil : session.project, session.reach == "Here" ? nil : session.reach].compactMap { $0 }.joined(separator: ", "))
                     .font(.footnote).foregroundStyle(Ink.quiet)
             }
             Spacer(minLength: 0)
