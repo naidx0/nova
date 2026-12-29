@@ -1,0 +1,120 @@
+Xcode 26.6
+Build version 17F113
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.665s
+
+OK
+Building for debugging...
+[0/7] /private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.GnPsBqkkJx/.build/arm64-apple-macosx/debug/NovaPackageTests.derived/runner.swift
+[0/7] Write sources
+[4/7] Write swift-version-7974D3F7F03D5E95.txt
+[6/19] Compiling Nova FrameGaps.swift
+[7/19] Compiling Nova GlanceDestination.swift
+[8/19] Compiling Nova Inbox.swift
+[9/19] Compiling Nova Invitation.swift
+[10/19] Compiling Nova PhoneDesk.swift
+error: emit-module command failed with exit code 1 (use -v to see invocation)
+[11/19] Emitting module Nova
+/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.GnPsBqkkJx/Sources/Nova/SessionCounts.swift:5:22: error: 'ActivityAttributes' is unavailable in macOS
+ 3 | import ActivityKit
+ 4 | 
+ 5 | struct NovaActivity: ActivityAttributes {
+   |                      `- error: 'ActivityAttributes' is unavailable in macOS
+ 6 |     typealias ContentState = LiveSession
+ 7 | }
+
+ActivityKit.ActivityAttributes:6:17: note: 'ActivityAttributes' has been explicitly marked unavailable here
+4 | @available(tvOS, unavailable)
+5 | @available(watchOS, unavailable)
+6 | public protocol ActivityAttributes : Decodable, Encodable {
+  |                 `- note: 'ActivityAttributes' has been explicitly marked unavailable here
+7 |     associatedtype ContentState : Decodable, Encodable, Hashable
+8 | }
+[12/19] Compiling Nova ActivityDecision.swift
+[13/19] Compiling Nova AttachmentPreparation.swift
+[14/19] Compiling Nova ChangeLayout.swift
+[15/19] Compiling Nova ChatScope.swift
+[16/19] Compiling Nova Command.swift
+[17/19] Compiling Nova ComposerTarget.swift
+[18/24] Compiling Nova Pictures.swift
+/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.GnPsBqkkJx/Sources/Nova/SessionCounts.swift:5:22: error: 'ActivityAttributes' is unavailable in macOS
+ 3 | import ActivityKit
+ 4 | 
+ 5 | struct NovaActivity: ActivityAttributes {
+   |                      `- error: 'ActivityAttributes' is unavailable in macOS
+ 6 |     typealias ContentState = LiveSession
+ 7 | }
+
+ActivityKit.ActivityAttributes:6:17: note: 'ActivityAttributes' has been explicitly marked unavailable here
+4 | @available(tvOS, unavailable)
+5 | @available(watchOS, unavailable)
+6 | public protocol ActivityAttributes : Decodable, Encodable {
+  |                 `- note: 'ActivityAttributes' has been explicitly marked unavailable here
+7 |     associatedtype ContentState : Decodable, Encodable, Hashable
+8 | }
+[19/24] Compiling Nova Projection.swift
+/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.GnPsBqkkJx/Sources/Nova/SessionCounts.swift:5:22: error: 'ActivityAttributes' is unavailable in macOS
+ 3 | import ActivityKit
+ 4 | 
+ 5 | struct NovaActivity: ActivityAttributes {
+   |                      `- error: 'ActivityAttributes' is unavailable in macOS
+ 6 |     typealias ContentState = LiveSession
+ 7 | }
+
+ActivityKit.ActivityAttributes:6:17: note: 'ActivityAttributes' has been explicitly marked unavailable here
+4 | @available(tvOS, unavailable)
+5 | @available(watchOS, unavailable)
+6 | public protocol ActivityAttributes : Decodable, Encodable {
+  |                 `- note: 'ActivityAttributes' has been explicitly marked unavailable here
+7 |     associatedtype ContentState : Decodable, Encodable, Hashable
+8 | }
+[20/24] Compiling Nova Reading.swift
+/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.GnPsBqkkJx/Sources/Nova/SessionCounts.swift:5:22: error: 'ActivityAttributes' is unavailable in macOS
+ 3 | import ActivityKit
+ 4 | 
+ 5 | struct NovaActivity: ActivityAttributes {
+   |                      `- error: 'ActivityAttributes' is unavailable in macOS
+ 6 |     typealias ContentState = LiveSession
+ 7 | }
+
+ActivityKit.ActivityAttributes:6:17: note: 'ActivityAttributes' has been explicitly marked unavailable here
+4 | @available(tvOS, unavailable)
+5 | @available(watchOS, unavailable)
+6 | public protocol ActivityAttributes : Decodable, Encodable {
+  |                 `- note: 'ActivityAttributes' has been explicitly marked unavailable here
+7 |     associatedtype ContentState : Decodable, Encodable, Hashable
+8 | }
+[21/24] Compiling Nova SessionCounts.swift
+/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.GnPsBqkkJx/Sources/Nova/SessionCounts.swift:5:22: error: 'ActivityAttributes' is unavailable in macOS
+ 3 | import ActivityKit
+ 4 | 
+ 5 | struct NovaActivity: ActivityAttributes {
+   |                      `- error: 'ActivityAttributes' is unavailable in macOS
+ 6 |     typealias ContentState = LiveSession
+ 7 | }
+
+ActivityKit.ActivityAttributes:6:17: note: 'ActivityAttributes' has been explicitly marked unavailable here
+4 | @available(tvOS, unavailable)
+5 | @available(watchOS, unavailable)
+6 | public protocol ActivityAttributes : Decodable, Encodable {
+  |                 `- note: 'ActivityAttributes' has been explicitly marked unavailable here
+7 |     associatedtype ContentState : Decodable, Encodable, Hashable
+8 | }
+[22/24] Compiling Nova WorkPlaces.swift
+/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.GnPsBqkkJx/Sources/Nova/SessionCounts.swift:5:22: error: 'ActivityAttributes' is unavailable in macOS
+ 3 | import ActivityKit
+ 4 | 
+ 5 | struct NovaActivity: ActivityAttributes {
+   |                      `- error: 'ActivityAttributes' is unavailable in macOS
+ 6 |     typealias ContentState = LiveSession
+ 7 | }
+
+ActivityKit.ActivityAttributes:6:17: note: 'ActivityAttributes' has been explicitly marked unavailable here
+4 | @available(tvOS, unavailable)
+5 | @available(watchOS, unavailable)
+6 | public protocol ActivityAttributes : Decodable, Encodable {
+  |                 `- note: 'ActivityAttributes' has been explicitly marked unavailable here
+7 |     associatedtype ContentState : Decodable, Encodable, Hashable
+8 | }
+error: fatalError
