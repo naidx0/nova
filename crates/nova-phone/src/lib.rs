@@ -223,7 +223,7 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
             .flat_map(|plan| {
                 plan.limits.into_iter().map(move |limit| {
                     json!({
-                        "provider":plan.name, "computer":plan.computer, "name":limit.name,
+                        "provider":plan.name, "computer":plan.computer, "laptop":plan.laptop, "name":limit.name,
                         "percent":limit.percent, "until":limit.until
                     })
                 })
@@ -253,7 +253,9 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
     view["computers"] = Value::Array(
         desk.own_computers()
             .into_iter()
-            .map(|(n, c)| json!({"n":n,"name":computer_name(c.name, c.road),"words":c.words,"reach":reach(c.reach)}))
+            .map(|(n, c)| {
+                json!({"n":n,"name":computer_name(c.name, c.road),"laptop":c.laptop,"words":c.words,"reach":reach(c.reach)})
+            })
             .collect(),
     );
     if let Some(rows) = view["threads"].as_array_mut() {
@@ -266,6 +268,7 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
                 }
                 row["agent"] = json!(desk.pick_of(id).map(|pick| pick.agent));
                 row["computer"] = json!(computer_name(c.name, c.road));
+                row["laptop"] = json!(c.laptop);
                 row["reach"] = json!(reach(c.reach));
             }
         }

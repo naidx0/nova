@@ -104,7 +104,9 @@ struct SessionLabel: View {
                 layout {
                     if let computer = session.computer {
                         HStack(spacing: 5) {
-                            Image(systemName: reachIcon)
+                            Image(systemName: Computer.symbol(laptop: session.laptop))
+                            if session.reach == "Away" { Image(systemName: "wifi.slash") }
+                            if session.reach == "Connecting" { Image(systemName: "clock") }
                             Text(computer).lineLimit(size.isAccessibilitySize ? nil : 1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,13 +130,5 @@ struct SessionLabel: View {
                              session.reach == "Away" ? "Offline" : nil,
                              session.reach == "Connecting" ? "Connecting" : nil, time]
             .compactMap { $0 }.joined(separator: ", "))
-    }
-
-    private var reachIcon: String {
-        switch session.reach {
-        case "Away": "wifi.slash"
-        case "Connecting": "clock"
-        default: session.laptop == true ? "laptopcomputer" : "desktopcomputer"
-        }
     }
 }

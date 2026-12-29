@@ -202,7 +202,7 @@ fn logbook() -> String {
     script
 }
 
-fn computer(folder: &Path, name: &str, device: &Device, plays: &Value) -> Trial<Within> {
+fn computer(folder: &Path, name: &str, laptop: bool, device: &Device, plays: &Value) -> Trial<Within> {
     models(folder)?;
     std::fs::write(folder.join("plays.json"), plays.to_string())?;
     let options = Options {
@@ -214,7 +214,7 @@ fn computer(folder: &Path, name: &str, device: &Device, plays: &Value) -> Trial<
         outside: vec![],
         keys: None,
     };
-    Ok(Within::new(options, Some(Box::new(device.door()))))
+    Ok(Within::on_computer(options, Some(Box::new(device.door())), laptop))
 }
 
 async fn serve(listener: TcpListener) -> Trial<()> {
@@ -247,7 +247,7 @@ async fn serve(listener: TcpListener) -> Trial<()> {
         plays[prompt] = play.into();
     }
     projects::scripts(&mut plays);
-    let _host = computer(&folder, "Studio", &device, &plays)?;
+    let _host = computer(&folder, "Studio", false, &device, &plays)?;
     let mut laptop = None;
     let harbour = timeout(Duration::from_secs(20), session(&folder)).await??;
     println!("http://{}", listener.local_addr()?);

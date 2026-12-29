@@ -55,6 +55,12 @@ struct Session: Decodable, Identifiable, Sendable {
 struct Computer: Decodable, Identifiable, Sendable {
     let n: Int
     let name, words, reach: String
+    let laptop: Bool?
+
+    static func symbol(laptop: Bool?) -> String {
+        laptop == true ? "laptopcomputer" : "desktopcomputer"
+    }
+
     var id: Int { n }
 }
 
@@ -120,5 +126,6 @@ struct HomeQuestion: Decodable, Identifiable, Sendable {
 struct PlanLimit: Decodable, Sendable {
     let provider, name, until: String
     let computer: String?
+    let laptop: Bool?
     let percent: Int
 }

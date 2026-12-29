@@ -646,12 +646,16 @@ fn a_plan_that_two_computers_use_is_there_once_and_another_one_beside_it() {
     let all = w.app.desk.plans();
     assert_eq!((all.len(), all[0].limits[0].percent, &*all[0].name), (1, 44, "Claude Code"));
     assert_eq!((all[0].at, &all[0].computer), (now, &None));
+    assert_eq!(all[0].laptop, None);
     // Somebody else is signed in there.
     w.app.desk.hear(&road(1), Down::Plans(vec![used("claude", now, &[(10_080, 5, now + 5 * day)])]));
     let all = w.app.desk.plans();
     assert_eq!(all.iter().map(|it| it.limits[0].percent).collect::<Vec<_>>(), [40, 5]);
     assert_eq!(&*all[0].about(now - all[0].at), "2 h ago");
     assert!(all.iter().all(|it| it.computer.is_some()));
+    for (plan, computer) in all.iter().zip(w.app.desk.computers()) {
+        assert_eq!(plan.laptop, Some(computer.laptop));
+    }
     assert_eq!(
         w.app.desk.numbers(None).iter().filter(|it| it.fact == Fact::Plans).count(),
         1,

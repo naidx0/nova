@@ -31,6 +31,7 @@ async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
         let mut phone = Window::new(road, Saved::new(), 63);
         phone.until(|w| w.here() && w.agents && w.listed).await.expect("list");
         assert_eq!(phone.desk.computers()[0].name, "Studio");
+        assert!(!phone.desk.computers()[0].laptop, "the Studio is a desktop");
         let thread = *phone.desk.threads().iter().find(|id| phone.desk.thing(**id).is_some_and(|t| t.name == "Harbour lights")).expect("session");
         phone.open(thread).await.expect("read session");
         phone.say(thread, "say Back at the gate").expect("send");
@@ -196,7 +197,7 @@ async fn one_phone_pairs_two_computers_with_twelve_sessions_in_three_projects() 
         call(&addr, "POST /projects").await;
         let mut counts = std::collections::BTreeMap::new();
         let mut states = [0_usize; 4];
-        for (w, (computer, n)) in windows.iter_mut().zip([("Studio", 8), ("Laptop", 4)]) {
+        for (w, (computer, n, laptop)) in windows.iter_mut().zip([("Studio", 8, false), ("Laptop", 4, true)]) {
             w.until(|w| {
                 w.desk.threads().len() == n && w.desk.threads().iter().all(|id| {
                     w.desk.project_at(*id).is_some_and(|p| p.folder.is_some())
@@ -209,6 +210,7 @@ async fn one_phone_pairs_two_computers_with_twelve_sessions_in_three_projects() 
                 })
             }).await.expect("all projects");
             assert_eq!(w.desk.computers()[0].name, computer);
+            assert_eq!(w.desk.computers()[0].laptop, laptop);
             for id in w.desk.threads() {
                 *counts.entry(w.desk.project_at(*id).expect("project").name.to_string()).or_insert(0) += 1;
                 let it = w.desk.thing(*id).expect("thread");

@@ -15,7 +15,7 @@ impl Laptop {
         let device = online(url).await?;
         let room = tempfile::tempdir()?;
         let folder = nova_model::files::real(room.path())?;
-        let host = computer(&folder, "Laptop", &device, plays)?;
+        let host = computer(&folder, "Laptop", true, &device, plays)?;
         let mut owner = Window::new(nova_link::Local::of(&folder)?, Saved::new(), 35);
         owner.until(|w| w.here() && w.listed && w.agents).await.map_err(|_| "open laptop")?;
         Ok(Self { device, folder, _host: host, _room: room })

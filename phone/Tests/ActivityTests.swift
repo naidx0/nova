@@ -2,6 +2,22 @@ import XCTest
 @testable import Nova
 
 final class ActivityTests: XCTestCase {
+    @MainActor
+    func testMachineSymbolUsesTheHostReportEvenForDuplicateNames() async throws {
+        let desk = PhoneDesk { _ in nil }
+        try desk.apply(Data(#"""
+        {"ack":0,"paired":true,"pairing":false,"view":{
+            "computers":[{"n":0,"name":"A","laptop":false,"words":"","reach":"Here"},
+                         {"n":1,"name":"A","laptop":true,"words":"","reach":"Here"}],
+            "threads":[{"id":"1","name":"B","computer":"A","laptop":true,"state":"working"}],
+            "limits":[{"provider":"Demo","computer":"A","laptop":false,"name":"Week","percent":4,"until":""}]
+        }}
+        """#.utf8))
+        XCTAssertEqual(desk.computers.map { Computer.symbol(laptop: $0.laptop) }, ["desktopcomputer", "laptopcomputer"])
+        XCTAssertEqual(Computer.symbol(laptop: desk.threads[0].laptop), "laptopcomputer")
+        XCTAssertEqual(Computer.symbol(laptop: desk.limits[0].laptop), "desktopcomputer")
+    }
+
     func testWorkingActivityIdentifiesTheComputerWithoutAStep() throws {
         let json = #"{"id":"a","name":"Beacon","computer":"Studio","state":"working"}"#
         let session = try JSONDecoder().decode(Session.self, from: Data(json.utf8))

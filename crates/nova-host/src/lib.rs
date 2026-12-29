@@ -420,6 +420,10 @@ pub async fn run_with_door(options: Options, other: Option<Box<dyn Door>>) -> Re
 }
 
 async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -> Result<(), String> {
+    run_on(options, other, private, private || program::laptop()).await
+}
+
+async fn run_on(options: Options, other: Option<Box<dyn Door>>, private: bool, laptop: bool) -> Result<(), String> {
     leave::begins();
     let Options { folder, name, agents, limits, tools, mut outside, keys } = options;
     let cannot = |e: std::io::Error| format!("Nova cannot use its folder {}: {e}", folder.display());
@@ -449,7 +453,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             id: store.host(),
             name,
             system: std::env::consts::OS.into(),
-            laptop: private || program::laptop(),
+            laptop,
             version: env!("CARGO_PKG_VERSION").into(),
         },
         start: store.start(),

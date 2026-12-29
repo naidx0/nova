@@ -1755,12 +1755,17 @@ pub struct Within {
 
 impl Within {
     pub fn new(options: Options, door: Option<Box<dyn nova_link::Door>>) -> Self {
+        Self::on_computer(options, door, true)
+    }
+
+    /// Choose the hardware reported in the test engine's greeting.
+    pub fn on_computer(options: Options, door: Option<Box<dyn nova_link::Door>>, laptop: bool) -> Self {
         let threads = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("an engine beside the test");
-        Self { ends: threads.spawn(crate::run_with_door(options, door)), threads: Some(threads) }
+        Self { ends: threads.spawn(crate::run_on(options, door, true, laptop)), threads: Some(threads) }
     }
 
     /// In the middle of whatever it does. After that nothing of it runs, and its folder is free.

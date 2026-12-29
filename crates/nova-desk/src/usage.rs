@@ -216,6 +216,8 @@ pub struct Plan {
     pub at: Ms,
     /// Where it is used, when the same maker has another plan elsewhere.
     pub computer: Option<String>,
+    /// The hardware of that computer, even when another has the same name.
+    pub laptop: Option<bool>,
     pub limits: Vec<Limit>,
     pub extras: Vec<Extra>,
     pub others: Vec<Other>,
@@ -537,20 +539,24 @@ impl Desk {
                 extras: self.extras(&it.amounts),
             },
         };
-        let one = |(hosts, it, by): &(Vec<usize>, Used, usize)| Plan {
-            name: self.maker(of_account(&it.agent).0),
-            account: account(hosts[0], &it.agent),
-            plan: plan_name(of_account(&it.agent).0, &it.plan),
-            at: it.at,
-            computer: several(&it.agent).then(|| self.hosts[hosts[0]].name.clone()),
-            limits: self.limits(&it.spans, it.at),
-            extras: self.extras(&it.amounts),
-            others: it.others.iter().map(|one| theirs(*by, one, it.at)).collect(),
-            no: it.no.clone(),
-            tokens: None,
-            hosts: hosts.clone(),
-            agent: of_account(&it.agent).0.into(),
-            key: it.agent.clone(),
+        let one = |(hosts, it, by): &(Vec<usize>, Used, usize)| {
+            let host = several(&it.agent).then(|| &self.hosts[hosts[0]]);
+            Plan {
+                name: self.maker(of_account(&it.agent).0),
+                account: account(hosts[0], &it.agent),
+                plan: plan_name(of_account(&it.agent).0, &it.plan),
+                at: it.at,
+                computer: host.map(|h| h.name.clone()),
+                laptop: host.map(|h| h.laptop),
+                limits: self.limits(&it.spans, it.at),
+                extras: self.extras(&it.amounts),
+                others: it.others.iter().map(|one| theirs(*by, one, it.at)).collect(),
+                no: it.no.clone(),
+                tokens: None,
+                hosts: hosts.clone(),
+                agent: of_account(&it.agent).0.into(),
+                key: it.agent.clone(),
+            }
         };
         all.iter().map(one).collect()
     }

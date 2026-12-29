@@ -6,6 +6,7 @@ private struct UsagePlan: Identifiable {
     struct Heading: Hashable {
         let provider: String
         let computer: String?
+        let laptop: Bool?
     }
     let id: Heading
     var limits: [PlanLimit]
@@ -13,7 +14,7 @@ private struct UsagePlan: Identifiable {
     static func cards(_ limits: [PlanLimit]) -> [Self] {
         var result: [Self] = []
         for limit in limits {
-            let heading = Heading(provider: limit.provider, computer: limit.computer)
+            let heading = Heading(provider: limit.provider, computer: limit.computer, laptop: limit.laptop)
             if let index = result.firstIndex(where: { $0.id == heading }) {
                 result[index].limits.append(limit)
             } else {
@@ -59,7 +60,7 @@ struct UsageView: View {
                                 .font(.headline)
                                 .accessibilityAddTraits(.isHeader)
                             if let computer = plan.id.computer {
-                                Label(computer, systemImage: "desktopcomputer")
+                                Label(computer, systemImage: Computer.symbol(laptop: plan.id.laptop))
                                     .font(.subheadline)
                                     .foregroundStyle(Ink.quiet)
                             }
@@ -141,7 +142,7 @@ private struct ComputerStatus: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            Label(computer.name, systemImage: "desktopcomputer")
+            Label(computer.name, systemImage: Computer.symbol(laptop: computer.laptop))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(computer.reach == "Here" ? "Connected" : computer.reach)
                 .font(.subheadline)
