@@ -32,6 +32,21 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(row.secondary.map(\.label), ["Later"])
     }
 
+    func testAllSingleChoiceAnswersStayVisibleAlongsideTheirNotes() throws {
+        let row = try JSONDecoder().decode(InboxRow.self, from: Data(#"""
+        {"at":"question","seen":"v7","notice":{"who":"Studio","what":"Which route first?",
+          "more":"","place":"","sign":"asks","runs":false,"answers":[
+            {"n":2,"words":"Fastest","option":true,"main":true},
+            {"n":3,"words":"Fewest changes","option":true,"note":"One train"},
+            {"n":5,"words":"Later","quiet":true}]}}
+        """#.utf8))
+        XCTAssertEqual(row.options.map(\.label), ["Fastest", "Fewest changes"])
+        XCTAssertEqual(row.options.last?.note, "One train")
+        XCTAssertEqual(row.options.last?.command(in: row)?.button, 3)
+        XCTAssertEqual(row.secondary.map(\.label), ["Later"])
+        XCTAssertNil(row.primary)
+    }
+
     func testConversationOpensWhileLettersStillExpand() throws {
         let notice = try JSONDecoder().decode(InboxRow.self, from: Data(#"{"at":"talk 7-host","talk":"7-host","conversation":[{"id":5,"mine":false,"who":"Dock","text":"Tide?"}]}"#.utf8))
         let row = try JSONDecoder().decode(InboxState.self, from: Data(sample.utf8)).rows[0]

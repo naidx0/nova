@@ -31,11 +31,8 @@ struct Talk: View {
             state = "Resting"
         }
         guard let computer = session?.computer else { return Text(state) }
-        let machine = Image(systemName: "desktopcomputer")
-        if let project = session?.project, !project.isEmpty {
-            return Text("\(state)   \(machine) \(computer)   \(Image(systemName: "folder")) \(project)")
-        }
-        return Text("\(state)   \(machine) \(computer)")
+        let location = [computer, session?.project].compactMap { $0 }.joined(separator: ", ")
+        return Text("\(state) on \(location)")
     }
 
     var body: some View {
@@ -138,25 +135,25 @@ struct Talk: View {
                 if below && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
             }
             .scrollDismissesKeyboard(.interactively)
+            .scrollEdgeEffectStyle(.hard, for: .top)
             .safeAreaInset(edge: .bottom, spacing: 8) {
-                Composer(desk: desk)
-                    .overlay(alignment: .topTrailing) {
-                        if !follows {
-                            Button("Latest message", systemImage: "arrow.down") {
-                                follows = true
-                                withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
-                                    followTail(reader)
-                                }
+                VStack(alignment: .trailing, spacing: 8) {
+                    if !follows {
+                        Button("Latest message", systemImage: "arrow.down") {
+                            follows = true
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+                                followTail(reader)
                             }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.circle)
-                            .controlSize(.large)
-                            .padding(.trailing, 12)
-                            .padding(.bottom, 8)
-                            .alignmentGuide(.top) { $0[.bottom] }
                         }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .controlSize(.large)
+                        .padding(.trailing, 12)
+                        .accessibilityIdentifier("talk.latest")
                     }
+                    Composer(desk: desk)
+                }
             }
         }
     }
@@ -255,13 +252,42 @@ private struct TalkItem: View, Equatable {
     }
 }
 
+/// One permission layout across Home, the conversation and the Inbox.
+struct PermissionButtons: View {
+    let allow, deny, allowID, denyID: String
+    let choose: (Int) -> Void
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) :
+            AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            Button { choose(0) } label: { title(allow) }
+                .buttonStyle(.glassProminent)
+                .tint(.white)
+                .foregroundStyle(.black)
+                .accessibilityIdentifier(allowID)
+            Button { choose(1) } label: { title(deny) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier(denyID)
+        }
+    }
+
+    private func title(_ label: String) -> some View {
+        Text(label)
+            .font(.body.weight(.medium))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}
+
 struct Question: View {
     let row: TalkRow
     let ask: String
     let choices: [String]
     let desk: PhoneDesk
     var homeThread: String?
-    @Environment(\.dynamicTypeSize) private var size
     @State private var picks = Set<Int>()
 
     private func answer(_ indexes: [Int]) {
@@ -289,25 +315,10 @@ struct Question: View {
                     .textSelection(.enabled)
             }
             if row.wants != nil && choices.count == 2 {
-                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) :
-                    AnyLayout(HStackLayout(spacing: 10))
-                layout {
-                    ForEach(choices.indices, id: \.self) { index in
-                        Button { answer([index]) } label: {
-                            Text(choices[index])
-                                .font(.body.weight(.medium))
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .foregroundStyle(index == 0 ? Color.black : Ink.words)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, minHeight: 46)
-                                .background(index == 0 ? Ink.words : Color.white.opacity(0.08),
-                                            in: .rect(cornerRadius: 18))
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier(homeThread == nil ? choices[index] : "home." + choices[index].lowercased())
-                    }
+                PermissionButtons(allow: choices[0], deny: choices[1],
+                                  allowID: homeThread == nil ? choices[0] : "home." + choices[0].lowercased(),
+                                  denyID: homeThread == nil ? choices[1] : "home." + choices[1].lowercased()) { index in
+                    answer([index])
                 }
             } else {
                 ForEach(choices.indices, id: \.self) { index in

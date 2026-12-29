@@ -298,6 +298,7 @@ impl Inbox {
         // The quiet ones have one row together, in the width of a hand.
         let words = if matches!(it.does, Press::Own(..)) { "Answer in words" } else { &it.words };
         json!({"n":n, "words":words, "note":it.note, "main":it.main, "quiet":n >= card.answers.len(), "ticked":ticked,
+            "option":matches!(it.does, Press::Answer(_, _, Answer::Picked(_))),
             "alternative":matches!(it.does, Press::Answer(_, _, Answer::Deny)),
             "final":final_one(d, &it.does), "url":leads(d, &it.does), "elsewhere":elsewhere(d, &it.does), "writes":begins})
     }

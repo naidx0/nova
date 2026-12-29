@@ -16,6 +16,7 @@ struct InboxView: View {
             }
         }
         .listStyle(.plain)
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .scrollContentBackground(.hidden)
         .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
         .overlay {
@@ -90,27 +91,29 @@ private struct InboxLine: View {
                     if row.choices.contains(where: { $0.ticked == true }), let seen = row.seen {
                         Button {
                             desk.press(.init(action: .ticked, at: row.at, seen: seen))
-                        } label: {
-                            mainLabel("Answer")
+                        } label: { mainLabel("Answer") }
+                        .buttonStyle(.glassProminent)
+                        .tint(.white)
+                    }
+                    ForEach(Array(row.options.enumerated()), id: \.offset) { _, option in
+                        Button { choose(option) } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(option.label)
+                                if let note = option.note, !note.isEmpty {
+                                    Text(note).font(.footnote).foregroundStyle(Ink.quiet)
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier("inbox.option")
                     }
                     if let action = row.primary {
                         if let deny = row.alternative {
-                            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) :
-                                AnyLayout(HStackLayout(spacing: 10))
-                            layout {
-                                Button { choose(action) } label: {
-                                    Text(action.label).frame(maxWidth: .infinity, minHeight: 44)
-                                }
-                                .buttonStyle(.glassProminent)
-                                .tint(.white)
-                                .foregroundStyle(.black)
-                                .accessibilityIdentifier("inbox.action")
-                                Button { choose(deny) } label: {
-                                    Text(deny.label).frame(maxWidth: .infinity, minHeight: 44)
-                                }
-                                .buttonStyle(.glass)
-                                .accessibilityIdentifier("inbox.deny")
+                            PermissionButtons(allow: action.label, deny: deny.label,
+                                              allowID: "inbox.action", denyID: "inbox.deny") { index in
+                                choose(index == 0 ? action : deny)
                             }
                         } else {
                             primary(action)
@@ -202,18 +205,19 @@ private struct InboxLine: View {
         Text(title)
             .font(.body.weight(.semibold))
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 8)
             .frame(minWidth: 88, minHeight: 44)
             .foregroundStyle(.black)
-            .background(.white, in: .capsule)
     }
 
     @ViewBuilder private func primary(_ action: InboxButton) -> some View {
         if let address = action.url, let url = URL(string: address) {
             Link(destination: url) { mainLabel(action.label) }
+                .buttonStyle(.glassProminent)
+                .tint(.white)
         } else {
             Button { choose(action) } label: { mainLabel(action.label) }
+                .buttonStyle(.glassProminent)
+                .tint(.white)
                 .disabled(action.elsewhere == true)
                 .accessibilityIdentifier("inbox.action")
         }

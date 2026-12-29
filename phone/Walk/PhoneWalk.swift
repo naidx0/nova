@@ -228,6 +228,10 @@ final class PhoneWalk: XCTestCase {
         try reveal(denial, in: inbox)
         try require(denial.isHittable)
         try picture("13 Inbox")
+        let options = app.buttons.matching(identifier: "inbox.option")
+        try reveal(options.element(boundBy: 1), in: inbox)
+        try require(options.element(boundBy: 0).label.contains("Fastest"))
+        try require(options.element(boundBy: 1).label.contains("Fewest changes"))
         let letter = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "New gate for the island ferry")).firstMatch
         try reveal(letter, in: inbox)
         try picture("26 Mail")
@@ -255,7 +259,12 @@ final class PhoneWalk: XCTestCase {
         try picture("24 Report")
         let first = app.staticTexts["The missing sailing"]
         try reveal(first, in: app.scrollViews.firstMatch, towardTop: true)
+        let latest = app.buttons["talk.latest"]
+        try require(latest.waitForExistence(timeout: 8))
+        try require(latest.frame.maxY <= editor.frame.minY)
         try picture("25 ReportStart")
+        latest.tap()
+        try require(last.wait(for: \.isHittable, toEqual: true, timeout: 10))
         let proof = try await witness(base)
         try require(proof.paired == 1 && proof.relay && proof.up > 0 && proof.down > 0)
     }

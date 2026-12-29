@@ -30,8 +30,9 @@ struct InboxRow: Decodable, Identifiable, Sendable {
 
     // Layout only. Keep the original button indices, including when a notice points to a talk.
     var choices: [InboxButton] { actions.filter { $0.ticked != nil } }
+    var options: [InboxButton] { actions.filter { $0.option == true } }
     private var prominent: Int? {
-        guard choices.isEmpty else { return nil }
+        guard choices.isEmpty && options.isEmpty else { return nil }
         return actions.firstIndex { $0.main == true && $0.elsewhere != true }
             ?? actions.firstIndex { $0.quiet != true && $0.elsewhere != true }
             ?? actions.indices.first
@@ -41,7 +42,7 @@ struct InboxRow: Decodable, Identifiable, Sendable {
     var secondary: [InboxButton] {
         let front = prominent
         return actions.enumerated().compactMap { index, action in
-            index != front && action.ticked == nil && action.alternative != true ? action : nil
+            index != front && action.ticked == nil && action.option != true && action.alternative != true ? action : nil
         }
     }
 }
@@ -71,7 +72,7 @@ struct InboxButton: Decodable, Sendable {
     let n: Int?
     let words: String
     let note, at, seen, url: String?
-    let main, alternative, quiet, ticked, final, elsewhere, turns: Bool?
+    let main, option, alternative, quiet, ticked, final, elsewhere, turns: Bool?
     let writes: [String]?
     var label: String { words == "Take it off this list" ? "Clear" : words }
 
