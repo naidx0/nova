@@ -24,15 +24,19 @@ impl Laptop {
 
 pub(super) fn scripts(plays: &mut Value) {
     plays[report::PROMPT] = report::report().into();
+    // Studio and Laptop report separate weeks. Identical reset times would mean one shared plan.
     for (prompt, play) in [
-        ("Check the harbour lights", "say All six lights respond. The beacon is ready for a separate check."),
+        (
+            "Check the harbour lights",
+            "used 10080 94 360\nsay All six lights respond. The beacon is ready for a separate check.",
+        ),
         ("Trace the shortest route", "run cargo test --test routes ## Compare footpaths\nwait"),
         ("Group nearby pins", "say Nearby stops now share one marker until you zoom in."),
         ("Validate the tile cache", "fail Two tiles are missing from the offline map."),
         ("Check the signal threshold", "say The alert now waits for three weak readings in a row."),
         ("Measure delivery time", "run cargo test --test delivery ## Measure delivery times\nwait"),
         ("Test retries on a slow link", "fail The final retry arrived after the connection closed."),
-        ("Quiet the arrival chime", "say Arrival sounds now respect Silent Mode."),
+        ("Quiet the arrival chime", "used 10080 39 5760\nsay Arrival sounds now respect Silent Mode."),
     ] {
         plays[prompt] = play.into();
     }

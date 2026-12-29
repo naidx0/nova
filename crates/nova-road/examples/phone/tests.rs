@@ -314,6 +314,7 @@ async fn one_phone_pairs_two_computers_with_twelve_sessions_in_three_projects() 
             .await.expect("partial answer");
         call(&addr, "POST /continue").await;
         studio.until(|w| w.desk.questions(lights).iter().any(|q| q.wants.is_some())).await.expect("second permission");
+        check_usage(&windows);
         call(&addr, "POST /quit").await;
         client.close().await;
     };
@@ -321,4 +322,34 @@ async fn one_phone_pairs_two_computers_with_twelve_sessions_in_three_projects() 
         let (result, _) = tokio::join!(serve(listener), walk);
         result.expect("host");
     }).await.expect("completed");
+}
+
+// The walk drives a separate window for each road. The phone combines the plans from both.
+fn check_usage(windows: &[Window]) {
+    use nova_model::{Down, Host, HostId, PROTOCOL, StartId, ThingId};
+
+    let mut desk = nova_desk::Desk::open([], windows[0].desk.now(), [9; 16]);
+    for w in windows {
+        let computer = &w.desk.computers()[0];
+        let road = computer.name;
+        let host = Host {
+            id: HostId::new(),
+            name: road.into(),
+            system: "test".into(),
+            laptop: computer.laptop,
+            version: "1".into(),
+        };
+        desk.link(road);
+        desk.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        desk.hear(road, Down::Plans(w.desk.plans_at(0)));
+    }
+    let plans = desk.plan_limits();
+    assert_eq!(plans.len(), 2, "each computer has a distinct plan");
+    for (computer, percent, nearly) in [("Studio", 94, true), ("Laptop", 39, false)] {
+        let plan = plans.iter().find(|p| p.computer.as_deref() == Some(computer)).expect("computer plan");
+        assert_eq!(plan.limits.len(), 1);
+        let week = &plan.limits[0];
+        assert_eq!((week.name.as_str(), week.percent, week.nearly), ("Week", percent, nearly));
+        assert!(!week.until.is_empty());
+    }
 }
