@@ -305,8 +305,10 @@ async fn serve(listener: TcpListener) -> Trial<()> {
             }
             "POST /resume" => {
                 if server.is_none() {
+                    // Nova can already deliver the queued turn over a fresh connection
+                    // while the home relay is backing off. Acknowledge the listener now.
+                    // The walk checks the reply and the selected route together.
                     server = Some(relay(address).await?);
-                    timeout(Duration::from_secs(15), device.wait_online()).await?;
                 }
                 json!(true)
             }

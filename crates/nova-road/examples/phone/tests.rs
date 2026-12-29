@@ -62,6 +62,44 @@ async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_turn_uses_the_restarted_relay_once_while_the_home_route_recovers() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
+    let addr = listener.local_addr().expect("port").to_string();
+    let walk = async {
+        let invite = call(&addr, "GET /invite").await;
+        let client = online(invite["relay"].as_str().expect("relay")).await.expect("phone");
+        let road = client.pair(invite["link"].as_str().expect("link"), invite["digits"].as_str().expect("digits"))
+            .await.expect("pair");
+        let mut phone = Window::new(road, Saved::new(), 64);
+        phone.until(|w| w.here() && w.agents && w.listed).await.expect("list");
+        let thread = phone.desk.threads()[0];
+        phone.open(thread).await.expect("session");
+        assert_eq!(call(&addr, "GET /proof").await["relay"], true);
+        call(&addr, "POST /pause").await;
+        phone.until(|w| !w.here()).await.expect("offline");
+        phone.say(thread, "Check again").expect("queue once");
+        // Reading, typing and saving the offline screenshot let the normal relay dial back off.
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        assert_eq!(call(&addr, "GET /proof").await["sent"], 0);
+        timeout(Duration::from_secs(3), call(&addr, "POST /resume")).await.expect("listener restarted");
+        timeout(Duration::from_secs(40), phone.until(|w| w.here() && w.has(thread, "The light is back.")))
+            .await.expect("reconnect").expect("reply");
+        let proof = call(&addr, "GET /proof").await;
+        assert_eq!(proof["paired"], 1);
+        assert_eq!(proof["sent"], 1);
+        assert_eq!(proof["relay"], true);
+        assert!(proof["up"].as_u64().is_some_and(|n| n > 0));
+        assert!(proof["down"].as_u64().is_some_and(|n| n > 0));
+        call(&addr, "POST /quit").await;
+        client.close().await;
+    };
+    timeout(Duration::from_secs(120), async {
+        let (result, _) = tokio::join!(serve(listener), walk);
+        result.expect("host");
+    }).await.expect("walk completed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_window_requests_permission_and_reports_failure_after_allow() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
     let addr = listener.local_addr().expect("port").to_string();
