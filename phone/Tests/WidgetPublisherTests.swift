@@ -1,10 +1,11 @@
-// swiftc -swift-version 6 phone/Shared/SessionCounts.swift phone/Tests/GlanceCheck.swift -o /tmp/glance-check
-import Foundation
+import XCTest
 import Synchronization
+@testable import Nova
 
-@main
-struct GlanceCheck {
-    static func main() async {
+@available(macOS 15.0, *)
+final class WidgetPublisherTests: XCTestCase {
+    @MainActor
+    func testCoalescingCancellationAndRefresh() async {
         let stored = Mutex<CountsSnapshot?>(nil)
         let reloads = Mutex(0)
         let publisher = CountsPublisher(
@@ -18,30 +19,30 @@ struct GlanceCheck {
                 group.addTask { await publisher.publish(counts) }
             }
         }
-        precondition(reloads.withLock { $0 } == 1)
+        XCTAssertTrue(reloads.withLock { $0 } == 1)
         stored.withLock { $0 = CountsSnapshot(counts: counts, date: Date(timeIntervalSinceNow: -901)) }
         await publisher.publish(counts)
-        precondition(reloads.withLock { $0 } == 2)
+        XCTAssertTrue(reloads.withLock { $0 } == 2)
         await Task {
             withUnsafeCurrentTask { $0?.cancel() }
             await publisher.publish(nil)
         }.value
-        precondition(stored.withLock { $0?.counts } == counts)
+        XCTAssertTrue(stored.withLock { $0?.counts } == counts)
         await publisher.publish(nil)
-        precondition(stored.withLock { $0 } == nil)
-        precondition(reloads.withLock { $0 } == 3)
+        XCTAssertTrue(stored.withLock { $0 } == nil)
+        XCTAssertTrue(reloads.withLock { $0 } == 3)
         let interrupted = CountsPublisher(
             read: {
                 withUnsafeCurrentTask { $0?.cancel() }
                 return nil
             },
-            save: { _ in preconditionFailure("The publication was cancelled during the read") },
-            reload: { preconditionFailure("No write took place") }
+            save: { _ in XCTFail("The publication was cancelled during the read") },
+            reload: { XCTFail("No write took place") }
         )
         await Task { await interrupted.publish(counts) }.value
         let unavailable = CountsPublisher(
             read: { nil }, save: { _ in throw CocoaError(.fileWriteNoPermission) },
-            reload: { preconditionFailure("A failed write cannot refresh the widget") }
+            reload: { XCTFail("A failed write cannot refresh the widget") }
         )
         await unavailable.publish(counts)
     }

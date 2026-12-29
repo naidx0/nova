@@ -6,6 +6,7 @@ place="$(mktemp -d)"
 trap 'rm -rf "$place"' EXIT
 mkdir -p "$place/Sources/Nova" "$place/Tests/NovaTests"
 if [ -d App/Desk ]; then cp App/Desk/*.swift App/Invitation.swift "$place/Sources/Nova/"; fi
+cp Shared/SessionCounts.swift "$place/Sources/Nova/"
 cp Tests/*Tests.swift "$place/Tests/NovaTests/"
 cat > "$place/Package.swift" <<'SWIFT'
 // swift-tools-version: 6.0
