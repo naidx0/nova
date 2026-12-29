@@ -137,6 +137,8 @@ struct HostWalk {
         try await wait(desk, for: .newSession) {
             desk.current != nil && desk.current != thread && desk.reading && !desk.locked
         }
+        guard desk.places != nil, desk.rows.isEmpty, !desk.older else { throw Failure.newSession }
+        print("New chat opened with a destination and no previous messages.")
         let tide = desk.current
         desk.edit("Check the tide")
         desk.send()
