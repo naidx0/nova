@@ -9,6 +9,7 @@ final class FrameProbe: NSObject {
     private struct Report: Encodable {
         var build = Bundle.main.object(forInfoDictionaryKey: "NovaBuildConfiguration") as? String
         var stagesMS: [String: Double] = [:]
+        var swiftEntryToProbeMS = 0.0
         var emptyFrameMS: Double?
         var firstFrameRatio: Double?
         var firstFrameMS: Double?
@@ -18,6 +19,9 @@ final class FrameProbe: NSObject {
         var finishedRowRedraws = 0
         var closedBlockRedraws = 0
         var closedBlocksRendered = 0
+        var finishBlockBodies = 0
+        var finishBlockRedraws = 0
+        var finishRowRedraws = 0
         var stream: FrameGaps?
         var idle: FrameGaps?
         var control: FrameGaps?
@@ -27,7 +31,7 @@ final class FrameProbe: NSObject {
     private static var active: FrameProbe?
     private let startTime = CACurrentMediaTime()
     private let output: URL = {
-        let samples = ["empty-1", "empty-2", "empty-3", "paired-1", "paired-2", "paired-3"]
+        let samples = ["empty-0", "empty-1", "empty-2", "empty-3", "paired-1", "paired-2", "paired-3"]
         let name = ProcessInfo.processInfo.environment["NOVA_START_SAMPLE"] ?? ""
         return URL.documentsDirectory.appending(path: samples.contains(name) ? name + ".json" : "frame-probe.json")
     }()
@@ -56,9 +60,10 @@ final class FrameProbe: NSObject {
     private let sampleMS = 16_000.0
     private var tailFrames = 0
 
-    static func start() {
+    static func start(entry: Double) {
         guard active == nil, ProcessInfo.processInfo.environment["NOVA_METRICS"] == "1" else { return }
         let probe = FrameProbe()
+        probe.report.swiftEntryToProbeMS = (probe.startTime - entry) * 1000
         active = probe
         if let value = ProcessInfo.processInfo.environment["NOVA_EMPTY_FRAME_MS"],
            let milliseconds = Double(value), milliseconds.isFinite && milliseconds > 0 {
@@ -84,22 +89,19 @@ final class FrameProbe: NSObject {
     // Count SwiftUI body evaluations, independently of the display-link clock.
     // IDs stay in memory. Only the aggregate counters are exported.
     private var finished = Set<String>()
-    private var closed = Set<Int>()
+    private var blocks = StreamBlockCounts()
 
     static func rendered(_ row: TalkRow) {
-        guard let probe = active, row.live != true, probe.tailFrames == 0, probe.report.stream == nil else { return }
+        guard let probe = active, row.live != true, probe.report.stream == nil else { return }
         if !probe.finished.insert(row.id).inserted && probe.rowID != nil {
             probe.report.finishedRowRedraws += 1
+            if probe.tailFrames > 0 { probe.report.finishRowRedraws += 1 }
         }
     }
 
-    static func renderedBlock(_ id: String, _ index: Int, closed: Bool) {
-        guard let probe = active, closed, probe.rowID == id, probe.tailFrames == 0 else { return }
-        if probe.closed.insert(index).inserted {
-            probe.report.closedBlocksRendered += 1
-        } else {
-            probe.report.closedBlockRedraws += 1
-        }
+    static func renderedBlock(_ id: String, _ index: Int) {
+        guard let probe = active, probe.rowID == id, probe.report.stream == nil else { return }
+        probe.blocks.render(index)
     }
 
     static func measure<T>(_ work: FrameGaps.Work, _ operation: () -> T) -> T {
@@ -124,7 +126,7 @@ final class FrameProbe: NSObject {
                 if probe.rowID != row.id {
                     probe.rowID = row.id
                     probe.report.liveUpdates = 0
-                    probe.closed.removeAll()
+                    probe.blocks = StreamBlockCounts()
                     probe.report.closedBlocksRendered = 0
                     probe.report.finishedRowRedraws = 0
                     probe.report.closedBlockRedraws = 0
@@ -133,12 +135,14 @@ final class FrameProbe: NSObject {
                         probe.stream.tick(at: time, next: next)
                     }
                 }
+                probe.blocks.receive(row.paragraphs ?? [])
                 probe.report.liveUpdates += 1
             } else if row.live == false, probe.rowID == row.id {
                 // Count once, after streaming has ended. A cached completed answer
                 // with no live updates never qualifies as the streaming test.
                 let count = row.text.map(FrameGaps.wordCount) ?? 0
                 if count >= 10_000 {
+                    probe.blocks.receive(row.paragraphs ?? [], finished: true)
                     probe.report.words = count
                     probe.tailFrames = 2
                     return
@@ -200,6 +204,10 @@ final class FrameProbe: NSObject {
                 tailFrames = 1
             } else if stream.elapsedMS >= sampleMS {
                 // Never truncate a slow stream to fit the comparison window.
+                report.closedBlocksRendered = blocks.seen
+                report.closedBlockRedraws = blocks.redraws
+                report.finishBlockBodies = blocks.finishBodies
+                report.finishBlockRedraws = blocks.finishRedraws
                 report.stream = stream
                 idle.tick(at: time, next: next)
             }

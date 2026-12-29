@@ -1,4 +1,40 @@
 #if DEBUG || (NOVA_WALK && targetEnvironment(simulator))
+/// Count only the blocks that actually reached SwiftUI. The last live
+/// paragraph may close without its text view being evaluated a second time.
+/// Keep this transient state out of the measurement file.
+struct StreamBlockCounts {
+    private var closed = Set<Int>()
+    private var current = [String]()
+    private var lastOpen: (index: Int, text: String)?
+    private var finished = false
+    private(set) var redraws = 0
+    private(set) var finishBodies = 0
+    private(set) var finishRedraws = 0
+    var seen: Int { closed.count }
+
+    mutating func receive(_ lines: [String], finished: Bool = false) {
+        self.finished = finished
+        current = lines
+        if let lastOpen, finished || lastOpen.index < lines.count - 1 {
+            if lines.indices.contains(lastOpen.index), lines[lastOpen.index] == lastOpen.text {
+                closed.insert(lastOpen.index)
+            }
+            self.lastOpen = nil
+        }
+    }
+
+    mutating func render(_ index: Int) {
+        guard current.indices.contains(index) else { return }
+        if finished { finishBodies += 1 }
+        if !finished, index == current.count - 1 {
+            lastOpen = (index, current[index])
+        } else if !closed.insert(index).inserted {
+            redraws += 1
+            if finished { finishRedraws += 1 }
+        }
+    }
+}
+
 /// Display-link timestamp gaps, not GPU presentation times. Measure against the
 /// previous callback's scheduled cadence, without assuming 60 or 120 Hz.
 struct FrameGaps: Encodable {
@@ -44,7 +80,7 @@ struct FrameGaps: Encodable {
 
     // Only instrumented main-actor spans are named. These are durations on
     // the wall clock, which can include preemption by the simulator host.
-    enum Work: String { case deskUpdate, finishAnswer, readBlocks, inlineText, followTail }
+    enum Work: String { case deskUpdate, finishAnswer, readBlocks, inlineText, followTail, glance }
     private var spans: [(work: Work, start: Double, end: Double)] = []
 
     mutating func record(_ work: Work, from start: Double, to end: Double) {

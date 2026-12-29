@@ -3,6 +3,38 @@ import XCTest
 @testable import Nova
 
 final class FrameGapTests: XCTestCase {
+    func testClosingAnUnchangedLineDoesNotRequireAnotherBodyEvaluation() {
+        var blocks = StreamBlockCounts()
+        blocks.receive(["A"])
+        blocks.render(0)
+        blocks.receive(["A", "B"])
+        XCTAssertEqual(blocks.seen, 1)
+        XCTAssertEqual(blocks.redraws, 0)
+        blocks.render(1)
+        blocks.receive(["A", "B grows", "C"])
+        XCTAssertEqual(blocks.seen, 1)
+        blocks.render(1)
+        XCTAssertEqual(blocks.seen, 2)
+        XCTAssertEqual(blocks.redraws, 0)
+        blocks.render(2)
+        blocks.receive(["A", "B grows", "C", "End"], finished: true)
+        XCTAssertEqual(blocks.seen, 3)
+        blocks.render(3)
+        blocks.render(2)
+        XCTAssertEqual(blocks.seen, 4)
+        XCTAssertEqual(blocks.redraws, 1)
+        XCTAssertEqual(blocks.finishBodies, 2)
+        XCTAssertEqual(blocks.finishRedraws, 1)
+    }
+
+    func testEachRecordedWidgetIntervalIsInTheGapBreakdown() {
+        var gaps = FrameGaps()
+        gaps.tick(at: 0, next: 0.01)
+        gaps.record(.glance, from: 0.014, to: 0.022)
+        gaps.tick(at: 0.04, next: 0.05)
+        XCTAssertEqual(gaps.longestGapWorkMS["glance"] ?? 0, 8, accuracy: 0.001)
+    }
+
     func testStreamCountsSpacesAndUnicodeWithoutSplittingEveryWord() {
         let texts = ["", "  ", "A\r\n\tB", " cafe\u{301} \u{a0}🌱　Hello", "  1  2\n3   ",
                      String(repeating: "one two three four five\n\n", count: 2000)]
