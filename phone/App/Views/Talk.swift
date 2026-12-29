@@ -19,7 +19,7 @@ struct Talk: View {
         } else if session?.state == "working" {
             state = "Working"
         } else {
-            state = desk.places == nil ? "Resting" : "New session"
+            state = desk.places == nil ? "Resting" : ""
         }
         guard let computer = session?.computer ?? desk.places?.computer else { return Text(state) }
         let machine = Image(systemName: "desktopcomputer")
@@ -30,6 +30,26 @@ struct Talk: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if offline || desk.saved {
+                Text(offline ? "Offline" : "Saved messages")
+                    .font(.footnote).foregroundStyle(Ink.quiet)
+                    .padding(.vertical, 6)
+            }
+            transcript
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            Composer(desk: desk)
+                .padding(.top, 6)
+                .layoutPriority(1)
+        }
+        .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
+        .navigationTitle(desk.places == nil ? desk.session?.name ?? "Nova" : "New session")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationSubtitle(subtitle)
+    }
+
+    private var transcript: some View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
@@ -76,21 +96,6 @@ struct Talk: View {
                 }
             }
         }
-        .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
-        .safeAreaInset(edge: .top) {
-            if offline || desk.saved {
-                Text(offline ? "Offline" : "Saved messages")
-                    .font(.footnote)
-                    .foregroundStyle(Ink.quiet)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity)
-                    .background(ultra ? Ink.ultra : Ink.page)
-            }
-        }
-        .safeAreaInset(edge: .bottom) { Composer(desk: desk) }
-        .navigationTitle(desk.session?.name ?? "Nova")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(subtitle)
     }
 }
 

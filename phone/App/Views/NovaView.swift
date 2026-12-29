@@ -114,7 +114,7 @@ struct NovaView: View {
                                 Question(row: need.row, ask: ask, choices: need.row.choices ?? [],
                                          desk: desk, homeThread: need.thread)
                                 if need.row.choices?.isEmpty != false {
-                                    Button("Write an answer") { desk.open(need.thread) }.buttonStyle(.glass)
+                                    Button("Write an answer") { desk.open(need.thread) }.buttonStyle(.plain)
                                 }
                             }
                             .padding(.bottom, 12)
@@ -135,6 +135,7 @@ struct NovaView: View {
         }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
+        .contentMargins(.bottom, 86, for: .scrollContent)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay {
