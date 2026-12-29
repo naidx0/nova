@@ -1,0 +1,562 @@
+//! Another model or another program is chosen while one is at work.
+#![allow(clippy::unwrap_used)]
+
+use crate::desk;
+
+use desk::{puppet::*, *};
+use nova_agents::{Event, Tell};
+use nova_model::plans::{By, DoPlan, Set, State};
+use nova_model::*;
+use std::time::Duration;
+
+const NONE: Duration = Duration::ZERO;
+
+fn of(agent: &str, model: &str) -> Pick {
+    Pick { agent: agent.into(), model: Some(model.into()), effort: None }
+}
+
+fn say_as(thing: ThingId, text: &str, pick: &Pick, how: How) -> (ItemId, Act) {
+    let item = ItemId::new();
+    (item, Act::Say { thing, item, text: text.into(), files: vec![], pick: Some(pick.clone()), how })
+}
+
+/// The next prompt: its key, its words and who is to answer.
+async fn prompt(p: &mut Program) -> (String, String, Pick) {
+    let told = p.hear().await;
+    let Tell::Say { key, text, pick, .. } = told else { panic!("not a message: {told:?}") };
+    p.tell(Event::Began(Some(key.clone()))).await;
+    (key, text, pick)
+}
+
+/// The old model would answer it, under the name of the new one.
+#[tokio::test]
+async fn words_for_another_model_never_go_into_the_turn_of_this_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("a", "opus")).await;
+    w.say(thing, "first").await;
+    let mut p = programs.next().await;
+    let (first, ..) = prompt(&mut p).await;
+    p.words("w", "I look.").await;
+    let (second, act) = say_as(thing, "second", &of("a", "sonnet"), How::Now);
+    w.ok(act).await;
+    w.wait(200).await;
+    // What it would call the talk it is asked with the first message.
+    let told = std::iter::from_fn(|| p.told.try_recv().ok()).find(|it| !matches!(it, Tell::Name(_)));
+    assert_eq!(told, None, "the old model got it");
+    assert_eq!(w.sent(second), Some(Sent::Waiting));
+    p.end(first, Why::Done).await;
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, pick), ("second", of("a", "sonnet")));
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert!(programs.none(), "the same program goes on, so the talk stays in its memory");
+}
+
+fn speaks(w: &Window, thing: ThingId) -> Vec<&Pick> {
+    w.all(thing).filter_map(|i| if let Body::Speaks(who) = &i.body { Some(who) } else { None }).collect()
+}
+
+fn chosen(w: &Window, thing: ThingId) -> Pick {
+    let Kind::Thread { pick: Some(pick) } = &w.thing(thing).kind else { panic!("nobody") };
+    pick.clone()
+}
+
+/// What of a turn stands in the talk that ended for somebody else.
+fn handed_on(w: &Window, thing: ThingId) -> usize {
+    w.all(thing).filter(|i| matches!(&i.body, Body::Ended(it) if it.goes_on.is_some())).count()
+}
+
+struct Two {
+    _folder: tempfile::TempDir,
+    _host: Here,
+    w: Window,
+    thing: ThingId,
+    a: Program,
+    of_a: Programs,
+    of_b: Programs,
+    b: std::sync::Arc<Puppet>,
+    first: String,
+}
+
+/// `a` is at work on "build it" and said something.
+async fn at_work() -> Two {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("a", "opus")).await;
+    w.say(thing, "build it").await;
+    let mut p = of_a.next().await;
+    let (first, ..) = prompt(&mut p).await;
+    p.words("w", "I begin with the door.").await;
+    let ran = Call { tool: Tool::Run, target: "npm test".into(), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "c".into(), call: ran }).await;
+    w.until("its words", |w| !w.words(thing).is_empty() && w.all(thing).any(|i| matches!(i.body, Body::Call(_)))).await;
+    Two { _folder: folder, _host: host, w, thing, a: p, of_a, of_b, b, first }
+}
+
+#[tokio::test]
+async fn another_one_goes_on_with_the_task_and_nothing_looks_stopped() {
+    let mut t = at_work().await;
+    let (w, thing, b) = (&mut t.w, t.thing, of("b", "sonnet"));
+    assert_eq!(w.thing(thing).at_it, Some(of("a", "opus")));
+    w.ok(Act::Switch { thing, pick: b.clone() }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    let mut p = t.of_b.next().await;
+    for had in ["Person: build it", "Agent: I begin with the door.", "Agent did: Ran npm test"] {
+        assert!(p.about.contains(had), "{had}: {}", p.about);
+    }
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, &pick), (TAKES_OVER, &b));
+    w.until("who has it", |w| w.thing(thing).at_it == Some(b.clone())).await;
+    assert!(w.busy(thing));
+    assert!(speaks(w, thing).is_empty(), "it said nothing yet");
+    p.words("w", "Now the window.").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!((handed_on(w, thing), chosen(w, thing), speaks(w, thing)), (1, b.clone(), vec![&b]));
+    assert_eq!(w.thing(thing).at_it, None);
+    let all: Vec<_> = w.all(thing).map(|i| &i.body).collect();
+    let at = all.iter().position(|it| matches!(it, Body::Speaks(_))).unwrap();
+    assert!(matches!(all[at + 1], Body::Words { text, .. } if text == "Now the window."), "{all:?}");
+}
+
+/// Its program stays, and the talk in its memory.
+#[tokio::test]
+async fn another_model_of_the_same_program_goes_on_in_that_program() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Switch { thing, pick: of("a", "sonnet") }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    let (key, text, pick) = prompt(&mut t.a).await;
+    assert_eq!((&*text, pick), (TAKES_OVER, of("a", "sonnet")));
+    t.a.words("x", "On I go.").await;
+    t.a.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!(speaks(w, thing), [&of("a", "sonnet")]);
+    assert!(t.of_a.none());
+}
+
+/// Before it began nothing can be ended, so it is chosen back without a trace.
+#[tokio::test]
+async fn chosen_back_in_time_nothing_happened() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("a", "opus")).await;
+    w.say(thing, "build it").await;
+    let mut p = of_a.next().await;
+    let Tell::Say { key, .. } = p.hear().await else { panic!() };
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    let (more, act) = say_as(thing, "and the roof", &of("b", "sonnet"), How::Next);
+    w.ok(act).await;
+    w.ok(Act::Pick { id: thing, pick: of("a", "opus") }).await;
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.words("w", "Done.").await;
+    p.end(key, Why::Done).await;
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, pick), ("and the roof", of("a", "opus")));
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!((w.ends(thing), w.sent(more)), (vec![Why::Done, Why::Done], Some(Sent::Taken)));
+    assert!(speaks(&w, thing).is_empty() && of_b.none());
+}
+
+#[tokio::test]
+async fn a_message_for_another_one_sent_now_ends_the_turn_cleanly() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    let (item, act) = say_as(thing, "do the roof", &of("b", "sonnet"), How::Now);
+    w.ok(act).await;
+    w.wait(100).await;
+    assert_eq!(w.sent(item), Some(Sent::Waiting), "it waits for the end, and says for whom");
+    w.ok(Act::SendNow { item }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    let mut p = t.of_b.next().await;
+    let (key, text, _) = prompt(&mut p).await;
+    assert_eq!(text, "do the roof");
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!((w.sent(item), handed_on(w, thing)), (Some(Sent::Taken), 1));
+}
+
+#[tokio::test]
+async fn one_that_cannot_start_leaves_the_task_and_the_choice_with_the_one_before() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    t.b.broken.store(true, std::sync::atomic::Ordering::SeqCst);
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    let mut p = t.of_a.next().await;
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, pick), (TAKES_OVER, of("a", "opus")));
+    w.until("why, and who it is", |w| w.notes(thing) == ["Not signed in."] && chosen(w, thing) == of("a", "opus"))
+        .await;
+    p.words("x", "On.").await;
+    p.end(key, Why::Done).await;
+    w.until("rest", |w| !w.busy(thing)).await;
+    assert!(speaks(w, thing).is_empty(), "nobody else said a word");
+    // A message is not lost either, and goes to the one that is chosen now.
+    let (item, act) = say_as(thing, "the roof", &of("b", "sonnet"), How::Next);
+    w.ok(act).await;
+    let back = |w: &Window| !w.busy(thing) && chosen(w, thing) == of("a", "opus");
+    w.until("not sent", |w| w.sent(item) == Some(Sent::NotSent) && back(w)).await;
+    w.ok(Act::SendAgain { item }).await;
+    let mut p = t.of_a.next().await;
+    assert_eq!(prompt(&mut p).await.1, "the roof");
+}
+
+#[tokio::test]
+async fn sending_again_with_a_choice_overrides_the_fallback_only_for_a_valid_retry() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    t.a.end(t.first, Why::Done).await;
+    w.ended(thing, 1).await;
+    t.b.broken.store(true, std::sync::atomic::Ordering::SeqCst);
+    let pick = Pick { effort: Some("high".into()), ..of("b", "sonnet") };
+    let (item, act) = say_as(thing, "the roof", &pick, How::Next);
+    w.ok(act).await;
+    w.until("fallback", |w| {
+        w.sent(item) == Some(Sent::NotSent) && !w.busy(thing) && chosen(w, thing) == of("a", "opus")
+    })
+    .await;
+    let bad = Act::SendAgainWith { item, pick: of("missing", "opus") };
+    assert_eq!(w.no(bad).await, NoCode::Invalid);
+    assert_eq!((w.sent(item), chosen(w, thing)), (Some(Sent::NotSent), of("a", "opus")));
+    t.b.broken.store(false, std::sync::atomic::Ordering::SeqCst);
+    w.ok(Act::SendAgainWith { item, pick: pick.clone() }).await;
+    let mut p = t.of_b.next().await;
+    let (key, text, got) = prompt(&mut p).await;
+    assert!(text.ends_with("the roof"), "{text}");
+    assert_eq!(got, pick);
+    p.end(key, Why::Done).await;
+    w.until("answered", |w| !w.busy(thing) && w.sent(item) == Some(Sent::Taken)).await;
+    assert_eq!(w.no(Act::SendAgainWith { item, pick: of("a", "opus") }).await, NoCode::Late);
+    assert_eq!(chosen(w, thing), pick);
+    assert!(t.of_a.none() && t.of_b.none());
+}
+
+/// It is there and signed in, but its plan is used up: it takes the message and says so.
+#[tokio::test]
+async fn one_at_its_limit_leaves_the_task_with_the_one_before() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    let mut p = t.of_b.next().await;
+    let (key, ..) = prompt(&mut p).await;
+    p.end(key, Why::Limit { until: None }).await;
+    let mut p = t.of_a.next().await;
+    let (key, _, pick) = prompt(&mut p).await;
+    assert_eq!(pick, of("a", "opus"));
+    // The same again is no reason to go round and round.
+    p.end(key, Why::Limit { until: None }).await;
+    w.until("rest", |w| !w.busy(thing)).await;
+    assert_eq!(chosen(w, thing), of("a", "opus"));
+    assert!(t.of_b.none() && t.of_a.none());
+}
+
+/// Its row and the talk say in one moment that work goes on: nobody sees a limit and work together.
+#[tokio::test]
+async fn at_its_limit_another_one_goes_on_with_the_task() {
+    let mut t = at_work().await;
+    let (w, thing, b) = (&mut t.w, t.thing, of("b", "sonnet"));
+    t.a.end(t.first, Why::Limit { until: None }).await;
+    w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
+    assert_eq!(w.thing(thing).at_it, Some(of("a", "opus")), "who stands there");
+    w.send(Up::Do(Do { id: ActId::new(), act: Act::Switch { thing, pick: b.clone() } }));
+    w.until("work", |w| {
+        let it = w.thing(thing);
+        assert!(!it.busy() || it.limit.is_none(), "{it:?}");
+        it.at_it == Some(b.clone())
+    })
+    .await;
+    let mut p = t.of_b.next().await;
+    assert!(p.about.contains("Person: build it") && p.about.contains("Agent did: Ran npm test"), "{}", p.about);
+    let (key, text, pick) = prompt(&mut p).await;
+    assert_eq!((&*text, &pick), (TAKES_OVER, &b));
+    p.words("w", "Now the window.").await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!((handed_on(w, thing), speaks(w, thing)), (1, vec![&b]));
+    assert_eq!((w.thing(thing).at_it.clone(), w.thing(thing).limit), (None, None));
+    assert!(t.of_b.none() && t.of_a.none());
+}
+
+#[tokio::test]
+async fn a_failed_start_of_a_withdrawn_handover_cannot_discard_the_next_message() {
+    use crate::said::start_stop::{delayed, no_more};
+    use tokio::time::timeout;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (b, mut of_b) = Puppet::new("b", NONE);
+    let (_host, go, mut of_a) = delayed(folder.path(), Some(b));
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("b")).await;
+    w.say(thing, "build it").await;
+    let mut first = of_b.next().await;
+    let key = first.begin().await;
+    first.words("w", "I begin with the door.").await;
+    let limit = Why::Limit { until: None };
+    first.end(key, limit.clone()).await;
+    w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
+    w.ok(Act::Switch { thing, pick: pick_of("a") }).await;
+    let mut old = timeout(LONG_ENOUGH, of_a.recv()).await.unwrap().unwrap();
+    first.gone().await;
+    let hands_over = |i: &&Item| matches!(&i.body, Body::Said(s) if s.takes_over(thing));
+    let handover = w.all(thing).find(hands_over).unwrap().id;
+    assert_eq!(w.sent(handover), Some(Sent::Waiting));
+    w.ok(Act::Stop { thing }).await;
+    assert_eq!((w.sent(handover), w.busy(thing)), (Some(Sent::TakenBack), false));
+    let q = w.say(thing, "Q").await;
+    assert_eq!(w.sent(q), Some(Sent::Waiting));
+    old.events.try_send(Event::Gone(Why::Failed("Handover failed.".into()))).unwrap();
+    go.send(()).unwrap();
+    old.gone().await;
+
+    w.until("Q claimed or withdrawn", |w| w.sent(q) != Some(Sent::Waiting)).await;
+    assert_eq!(w.sent(q), Some(Sent::Starting));
+    assert_eq!(w.ends(thing), std::slice::from_ref(&limit));
+    let mut fresh = of_a.try_recv().unwrap();
+    let (key, text, pick) = prompt(&mut fresh).await;
+    assert_eq!((text.as_str(), pick), ("Q", pick_of("a")));
+    fresh.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!((w.sent(handover), w.sent(q)), (Some(Sent::TakenBack), Some(Sent::Taken)));
+    assert_eq!(w.ends(thing), [limit, Why::Done]);
+    assert!(of_a.is_empty() && of_b.none());
+    no_more(&mut fresh);
+}
+
+#[tokio::test]
+async fn stop_is_stop_also_when_another_one_was_to_go_on() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    w.ok(Act::Stop { thing }).await;
+    w.wait(100).await;
+    t.a.end(t.first, Why::Stopped).await;
+    w.ended(thing, 1).await;
+    w.wait(200).await;
+    assert_eq!((w.ends(thing), handed_on(w, thing), w.busy(thing)), (vec![Why::Stopped], 0, false));
+    assert!(t.of_b.none());
+}
+
+/// The first step has a helper. The second needs its result.
+async fn switching_step() -> (Two, ThingId, StepId) {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let (home, step) = (w.thread_with(pick_of("a")).await, StepId::new());
+    let set = |step, set| Act::Plan(DoPlan::Step { thing: home, step, set });
+    w.ok(set(step, Set::New { words: "Build".into(), after: None })).await;
+    w.ok(set(step, Set::By(By::Helper(None)))).await;
+    w.ok(set(StepId::new(), Set::New { words: "Check".into(), after: Some(step) })).await;
+    let plan = PlanId::of(home);
+    w.until("both steps", |w| w.plans.get(&plan).is_some_and(|it| it.steps.len() == 2)).await;
+    w.ok(Act::Plan(w.plans[&plan].start())).await;
+    w.until("the helper", |w| w.plans[&plan].steps[0].thing.is_some()).await;
+    let thing = w.plans[&plan].steps[0].thing.unwrap();
+    w.look_at(thing).await;
+    let mut a = of_a.next().await;
+    let first = a.begin().await;
+    a.words("w", "I began.").await;
+    w.until("the first agent", |w| !w.words(thing).is_empty()).await;
+    w.ok(Act::Switch { thing, pick: pick_of("b") }).await;
+    assert!(matches!(a.hear().await, Tell::Stop));
+    (Two { _folder: folder, _host: host, w, thing, a, of_a, of_b, b, first }, home, step)
+}
+
+async fn step_stopped(w: &mut Window, home: ThingId) {
+    let plan = PlanId::of(home);
+    w.until("the step ended", |w| !w.plans[&plan].steps[0].at_work()).await;
+    let steps = &w.plans[&plan].steps;
+    assert_eq!(steps[0].state, State::Stopped("You stopped it.".into()));
+    assert_eq!((&steps[1].state, steps[1].thing), (&State::Todo, None));
+}
+
+#[tokio::test]
+async fn stopping_the_plan_cancels_a_switch_while_the_first_agent_stops() {
+    let (mut t, home, _) = switching_step().await;
+    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: None })).await;
+    t.w.until("the switch was withdrawn", |w| {
+        w.all(t.thing).any(|i| matches!(&i.body, Body::Said(s) if s.takes_over(t.thing) && s.sent == Sent::TakenBack))
+    })
+    .await;
+    t.a.end(t.first, Why::Stopped).await;
+    t.w.ended(t.thing, 1).await;
+    step_stopped(&mut t.w, home).await;
+    assert_eq!(handed_on(&t.w, t.thing), 0);
+    assert!(t.of_b.none());
+}
+
+#[tokio::test]
+async fn stopping_a_switched_step_wins_even_if_the_new_agent_finishes() {
+    let (mut t, home, step) = switching_step().await;
+    t.a.end(t.first, Why::Stopped).await;
+    let mut b = t.of_b.next().await;
+    let key = b.begin().await;
+    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: Some(step) })).await;
+    assert!(matches!(b.hear().await, Tell::Stop));
+    b.end(key, Why::Done).await;
+    t.w.ended(t.thing, 2).await;
+    step_stopped(&mut t.w, home).await;
+}
+
+#[tokio::test]
+async fn running_a_switched_step_again_stops_the_new_agent_first() {
+    let (mut t, home, step) = switching_step().await;
+    t.a.end(t.first, Why::Stopped).await;
+    let mut b = t.of_b.next().await;
+    let key = b.begin().await;
+    t.w.ok(Act::Plan(DoPlan::Again { thing: home, step, times: 0 })).await;
+    assert!(matches!(b.hear().await, Tell::Stop));
+    assert!(t.of_a.none());
+    b.end(key, Why::Stopped).await;
+    let mut again = t.of_a.next().await;
+    again.begin().await;
+    let plan = PlanId::of(home);
+    t.w.until("another helper", |w| w.plans[&plan].steps[0].thing.is_some_and(|it| it != t.thing)).await;
+    let steps = &t.w.plans[&plan].steps;
+    assert_eq!(steps[0].before.len(), 1);
+    assert_eq!((steps[0].before[0].thing, &*steps[0].before[0].came), (Some(t.thing), "You stopped it."));
+    assert_eq!((&steps[1].state, steps[1].thing), (&State::Todo, None));
+}
+
+/// The command belongs to the session. It goes on, stays in sight, can be stopped, and says how it ended.
+#[tokio::test]
+async fn what_runs_on_stays_when_somebody_else_goes_on() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    let server = Call {
+        tool: Tool::Run,
+        target: "npm start".into(),
+        behind: true,
+        state: CallState::Running,
+        ..Call::default()
+    };
+    t.a.tell(Event::Call { part: "s".into(), call: server.clone() }).await;
+    t.a.tell(Event::Left(1, vec!["npm start".into()])).await;
+    w.until("it runs on", |w| w.thing(thing).background.is_some()).await;
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    assert!(matches!(t.a.hear().await, Tell::Stop));
+    t.a.end(t.first, Why::Stopped).await;
+    let mut p = t.of_b.next().await;
+    let (key, ..) = prompt(&mut p).await;
+    p.words("w", "I see it runs.").await;
+    let run = |w: &Window| {
+        w.all(thing)
+            .find_map(|i| {
+                if let Body::Call(c) = &i.body { (c.target == "npm start").then_some((i.id, c.state)) } else { None }
+            })
+            .unwrap()
+    };
+    w.until("its words", |w| w.words(thing).len() == 2).await;
+    assert!(!t.a.is_gone());
+    assert_eq!((run(w).1, w.thing(thing).background.as_ref().unwrap().count), (CallState::Running, 1));
+    let call = run(w).0;
+    w.ok(Act::StopCall { thing, call }).await;
+    assert!(matches!(t.a.hear().await, Tell::StopCall(part) if part == "s"));
+    t.a.tell(Event::Call { part: "s".into(), call: Call { state: CallState::Done, ..server } }).await;
+    t.a.tell(Event::Left(0, vec![])).await;
+    w.until("it ended", |w| run(w).1 == CallState::Done && w.thing(thing).background.is_none()).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    t.a.gone().await;
+    assert!(!t.w.notes(thing).iter().any(|it| it.contains("has ended")), "nothing was cut off");
+}
+
+/// While something runs on in its program that one takes the next message, and hears what it missed.
+#[tokio::test]
+async fn back_with_the_one_before_its_program_hears_what_was_said_meanwhile() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    t.a.tell(Event::Left(1, vec!["npm start".into()])).await;
+    t.a.end(t.first, Why::Done).await;
+    w.ended(thing, 1).await;
+    let (_, act) = say_as(thing, "paint it blue", &of("b", "sonnet"), How::Next);
+    w.ok(act).await;
+    t.of_b.next().await.answer("Blue it is.").await;
+    w.ended(thing, 2).await;
+    let (_, act) = say_as(thing, "and now?", &of("a", "opus"), How::Next);
+    w.ok(act).await;
+    let (key, text, _) = prompt(&mut t.a).await;
+    assert!(text.contains("paint it blue") && text.contains("Blue it is.") && text.ends_with("and now?"), "{text}");
+    assert!(!text.contains("I begin with the door."), "it knows that: {text}");
+    t.a.end(key, Why::Done).await;
+    w.ended(thing, 3).await;
+    assert!(t.of_a.none());
+}
+
+/// The old one is dead or alive, the engine is killed at any moment: the task goes on once, and no message is lost.
+#[tokio::test]
+async fn a_storm_of_choices_and_dead_engines_loses_nothing_and_answers_nothing_twice() {
+    let folder = tempfile::tempdir().unwrap();
+    let other = r#"[{"name": "other", "label": "Other", "version": "1", "signed_in": true}]"#;
+    std::fs::write(folder.path().join("agents.json"), other).unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let who = [of("pretend", "fine"), of("pretend", "lost"), of("other", "fine")];
+    let thing = w.thread_with(who[0].clone()).await;
+    let mut luck = std::env::var("STORM").map_or(7, |it| it.parse::<u64>().unwrap());
+    let mut dice = |n: u64| {
+        luck = luck.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (luck >> 33) % n
+    };
+    let (mut all, mut switches) = (vec![], 0);
+    for round in 0..80 {
+        let pick = who[dice(3) as usize].clone();
+        let act = match dice(5) {
+            0 | 1 => {
+                let text = format!("say round {round}.");
+                let how = if dice(2) == 0 { How::Now } else { How::Next };
+                let (item, act) = say_as(thing, &format!("{text}\ntype 20\nran make\nsay over"), &pick, how);
+                all.push((item, text));
+                act
+            }
+            2 => Act::Pick { id: thing, pick },
+            3 => {
+                switches += 1;
+                Act::Switch { thing, pick }
+            }
+            _ => match all.last() {
+                Some((item, _)) => Act::SendNow { item: *item },
+                None => continue,
+            },
+        };
+        w.send(Up::Do(Do { id: ActId::new(), act }));
+        w.wait(dice(150)).await;
+        if round % 16 == 15 {
+            host.kill_and_start();
+        }
+    }
+    let open = |w: &Window, item| w.sent(item).is_none_or(|sent| matches!(sent, Sent::Waiting | Sent::Starting));
+    w.until("rest", |w| !w.busy(thing) && all.iter().all(|(item, _)| !open(w, *item))).await;
+    w.assert_closed(thing);
+    let mut ways = std::collections::BTreeMap::new();
+    for (item, text) in &all {
+        let into = |line: &String| line.starts_with(&format!("steer {text}"));
+        let steered = told(folder.path()).iter().filter(|line| into(line)).count();
+        let (sent, times) = (w.sent(*item).unwrap(), times_told(folder.path(), text) + steered);
+        *ways.entry(format!("{sent:?}, told {times}")).or_insert(0) += 1;
+        assert!(if sent == Sent::Taken { times == 1 } else { times <= 1 }, "{text} {sent:?} was told {times} times");
+        assert!(sent != Sent::NotSent || times == 0, "{text}");
+    }
+    let took = w
+        .all(thing)
+        .filter(|i| matches!(&i.body, Body::Said(it) if it.takes_over(thing) && it.sent == Sent::Taken))
+        .count();
+    println!("{ways:?}, {switches} pressed, {took} took over, {} spoke", speaks(&w, thing).len());
+    assert!(took > 0 && took <= switches, "{took} of {switches}");
+}
