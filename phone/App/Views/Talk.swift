@@ -54,6 +54,14 @@ struct Talk: View {
         .navigationSubtitle(subtitle)
     }
 
+    private func followTail(_ reader: ScrollViewProxy) {
+        #if DEBUG && targetEnvironment(simulator)
+        FrameProbe.measure(.followTail) { reader.scrollTo("talk.bottom", anchor: .bottom) }
+        #else
+        reader.scrollTo("talk.bottom", anchor: .bottom)
+        #endif
+    }
+
     private var transcript: some View {
         ScrollViewReader { reader in
             ScrollView {
@@ -101,12 +109,12 @@ struct Talk: View {
                 }
             }
             .onChange(of: desk.revision) { _, _ in
-                if follows && !reading { reader.scrollTo("talk.bottom", anchor: .bottom) }
+                if follows && !reading { followTail(reader) }
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.visibleRect.maxY > 2
             } action: { _, below in
-                if below && follows && !reading { reader.scrollTo("talk.bottom", anchor: .bottom) }
+                if below && follows && !reading { followTail(reader) }
             }
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottomTrailing) {
@@ -114,7 +122,7 @@ struct Talk: View {
                     Button("Latest message", systemImage: "arrow.down") {
                         follows = true
                         withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
-                            reader.scrollTo("talk.bottom", anchor: .bottom)
+                            followTail(reader)
                         }
                     }
                     .labelStyle(.iconOnly).buttonStyle(.glass)

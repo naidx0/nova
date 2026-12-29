@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if DEBUG && targetEnvironment(simulator)
+import QuartzCore
+#endif
 
 @MainActor @Observable final class PhoneDesk {
     enum Page: Hashable {
@@ -61,6 +64,13 @@ import Observation
     func apply(_ frame: DeskFrame) throws {
         guard frame.ack >= ack else { return }
         let change = frame.view
+        #if DEBUG && targetEnvironment(simulator)
+        let started = CACurrentMediaTime()
+        defer {
+            let finished = change.rows?.fresh.contains { $0.md == true && $0.live == false } == true
+            FrameProbe.record(finished ? .finishAnswer : .deskUpdate, since: started)
+        }
+        #endif
         if let splice = change.rows {
             let range = try splice.range(in: frame.full == true ? 0 : rows.count)
             if frame.full == true { growing = nil }

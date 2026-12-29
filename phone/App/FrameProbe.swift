@@ -18,12 +18,18 @@ final class FrameProbe: NSObject {
         var closedBlockRedraws = 0
         var closedBlocksRendered = 0
         var stream: FrameGaps?
+        var idle: FrameGaps?
         var control: FrameGaps?
+        var answerFinishedMS: Double?
     }
 
     private static var active: FrameProbe?
     private let startTime = CACurrentMediaTime()
-    private let output = URL.documentsDirectory.appending(path: "frame-probe.json")
+    private let output: URL = {
+        let samples = ["empty-1", "empty-2", "empty-3", "paired-1", "paired-2", "paired-3"]
+        let name = ProcessInfo.processInfo.environment["NOVA_START_SAMPLE"] ?? ""
+        return URL.documentsDirectory.appending(path: samples.contains(name) ? name + ".json" : "frame-probe.json")
+    }()
     private var visibleAt: Double?
     private var baselineReady: ((Double) -> Void)?
 
@@ -43,7 +49,9 @@ final class FrameProbe: NSObject {
     private var report = Report()
     private var rowID: String?
     private var stream = FrameGaps()
+    private var idle = FrameGaps()
     private var control = FrameGaps()
+    private let sampleMS = 16_000.0
     private var tailFrames = 0
 
     static func start() {
@@ -89,6 +97,21 @@ final class FrameProbe: NSObject {
             probe.report.closedBlocksRendered += 1
         } else {
             probe.report.closedBlockRedraws += 1
+        }
+    }
+
+    static func measure<T>(_ work: FrameGaps.Work, _ operation: () -> T) -> T {
+        let start = CACurrentMediaTime()
+        defer { record(work, since: start) }
+        return operation()
+    }
+
+    static func record(_ work: FrameGaps.Work, since start: Double) {
+        guard let probe = active, probe.rowID != nil else { return }
+        if probe.report.stream == nil {
+            probe.stream.record(work, from: start, to: CACurrentMediaTime())
+        } else if probe.report.idle == nil {
+            probe.idle.record(work, from: start, to: CACurrentMediaTime())
         }
     }
 
@@ -149,7 +172,7 @@ final class FrameProbe: NSObject {
             }
         }
 
-        if report.stream != nil {
+        if report.idle != nil {
             control.tick(at: time, next: next)
             if control.frames == 1 {
                 // Deliberately miss multiple display callbacks after the measured run.
@@ -160,14 +183,23 @@ final class FrameProbe: NSObject {
                 link.invalidate()
                 Self.active = nil
             }
+        } else if report.stream != nil {
+            // Same screen and cadence, with no stream or injected stall.
+            idle.tick(at: time, next: next)
+            if idle.elapsedMS >= sampleMS {
+                report.idle = idle
+                control.tick(at: time, next: next)
+            }
         } else if rowID != nil {
             stream.tick(at: time, next: next)
-            if tailFrames > 0 {
-                tailFrames -= 1
-                if tailFrames == 0 {
-                    report.stream = stream
-                    control.tick(at: time, next: next)
-                }
+            guard tailFrames > 0 else { return }
+            if tailFrames == 2 {
+                report.answerFinishedMS = stream.elapsedMS
+                tailFrames = 1
+            } else if stream.elapsedMS >= sampleMS {
+                // Never truncate a slow stream to fit the comparison window.
+                report.stream = stream
+                idle.tick(at: time, next: next)
             }
         }
     }

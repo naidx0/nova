@@ -4,14 +4,28 @@
 struct FrameGaps: Encodable {
     private(set) var frames = 0
     private(set) var missed = 0
+    private(set) var missedPerSecond = [Int]()
     private(set) var longestGapMS = 0.0
+    private(set) var longestGapStartMS = 0.0
+    private(set) var longestGapWorkMS = [String: Double]()
+    private(set) var longestGapUnattributedMS = 0.0
     private(set) var elapsedMS = 0.0
     private(set) var cadenceHz = 0.0
     private var previous: Double?
     private var period = 0.0
 
     private enum CodingKeys: CodingKey {
-        case frames, missed, longestGapMS, elapsedMS, cadenceHz
+        case frames, missed, missedPerSecond, longestGapMS, elapsedMS, cadenceHz
+        case longestGapStartMS, longestGapWorkMS, longestGapUnattributedMS
+    }
+
+    // Only instrumented main-actor spans are named. These are durations on
+    // the wall clock, which can include preemption by the simulator host.
+    enum Work: String { case deskUpdate, finishAnswer, readBlocks, inlineText, followTail }
+    private var spans: [(work: Work, start: Double, end: Double)] = []
+
+    mutating func record(_ work: Work, from start: Double, to end: Double) {
+        if end > start { spans.append((work, start, end)) }
     }
 
     mutating func tick(at time: Double, next: Double) {
@@ -20,12 +34,40 @@ struct FrameGaps: Encodable {
             let gap = time - previous
             guard gap > 0 else { return }
             frames += 1
-            missed += max(0, Int((gap / period).rounded()) - 1)
-            longestGapMS = max(longestGapMS, gap * 1000)
+            let lost = max(0, Int((gap / period).rounded()) - 1)
+            missed += lost
+            // Assign each missed callback to its scheduled time, including
+            // gaps that cross a second. Keep zeroes and a final partial second.
+            let elapsed = elapsedMS / 1000
+            while Double(missedPerSecond.count) < elapsed + gap - 1e-9 {
+                missedPerSecond.append(0)
+            }
+            for offset in 0..<lost {
+                let second = Int(elapsed + Double(offset + 1) * period + 1e-9)
+                missedPerSecond[second] += 1
+            }
+            if gap * 1000 > longestGapMS {
+                longestGapMS = gap * 1000
+                longestGapStartMS = elapsedMS
+                longestGapWorkMS.removeAll(keepingCapacity: true)
+                longestGapUnattributedMS = longestGapMS
+                // Count nested calls once. Inner spans finish first.
+                var coveredUntil = previous
+                for span in spans {
+                    let start = max(coveredUntil, span.start)
+                    let end = min(time, span.end)
+                    guard end > start else { continue }
+                    let overlap = (end - start) * 1000
+                    longestGapWorkMS[span.work.rawValue, default: 0] += overlap
+                    longestGapUnattributedMS = max(0, longestGapUnattributedMS - overlap)
+                    coveredUntil = end
+                }
+            }
             elapsedMS += gap * 1000
         } else {
             cadenceHz = 1 / (next - time)
         }
+        spans.removeAll { $0.end <= time }
         previous = time
         period = next - time
     }

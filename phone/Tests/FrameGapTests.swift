@@ -18,6 +18,42 @@ final class FrameGapTests: XCTestCase {
         }
     }
 
+    func testMissesLandInTheirScheduledSecondIncludingAcrossBoundaries() {
+        var stream = FrameGaps()
+        stream.tick(at: 10, next: 10.25)
+        stream.tick(at: 10.5, next: 10.75)
+        stream.tick(at: 12.25, next: 12.5)
+        // 0.25, 0.75, 1.00, 1.25, 1.50, 1.75, 2.00
+        XCTAssertEqual(stream.missedPerSecond, [2, 4, 1])
+        XCTAssertEqual(stream.missedPerSecond.reduce(0, +), stream.missed)
+        XCTAssertEqual(stream.longestGapStartMS, 500)
+        XCTAssertEqual(stream.longestGapMS, 1750)
+    }
+
+    func testCleanSecondsAreKeptAndLongerStreamsAreNotTruncated() {
+        var stream = FrameGaps()
+        for index in 0...64 {
+            let time = 10 + Double(index) * 0.25
+            stream.tick(at: time, next: time + 0.25)
+        }
+        XCTAssertEqual(stream.missedPerSecond, Array(repeating: 0, count: 16))
+        stream.tick(at: 26.5, next: 26.75)
+        XCTAssertEqual(stream.missed, 1)
+        XCTAssertEqual(stream.missedPerSecond.last, 1)
+    }
+
+    func testLongestGapOverlapsOnlyMeasuredWorkInsideItsBounds() {
+        var stream = FrameGaps()
+        stream.tick(at: 10, next: 10.01)
+        stream.record(.deskUpdate, from: 10.01, to: 10.05)
+        stream.tick(at: 10.03, next: 10.04)
+        stream.record(.readBlocks, from: 10.06, to: 10.12)
+        stream.tick(at: 10.10, next: 10.11)
+        XCTAssertEqual(stream.longestGapWorkMS["deskUpdate"] ?? -1, 20, accuracy: 0.001)
+        XCTAssertEqual(stream.longestGapWorkMS["readBlocks"] ?? -1, 40, accuracy: 0.001)
+        XCTAssertEqual(stream.longestGapUnattributedMS, 10, accuracy: 0.001)
+    }
+
     func testControlDoesNotChangeStreamTotals() throws {
         var stream = FrameGaps()
         stream.tick(at: 10, next: 10.01)

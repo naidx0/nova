@@ -7,6 +7,14 @@ struct AnswerText: View {
     let live: Bool?
     let paragraphs: [String]?
 
+    private var readingBlocks: [ReadingBlock] {
+        #if DEBUG && targetEnvironment(simulator)
+        FrameProbe.measure(.readBlocks) { ReadingBlock.parse(text) }
+        #else
+        ReadingBlock.parse(text)
+        #endif
+    }
+
     var body: some View {
         // Completed paragraphs keep their layout as the last one grows.
         if live == true, let blocks = paragraphs, blocks.count > 1 {
@@ -19,7 +27,7 @@ struct AnswerText: View {
             .accessibilityIdentifier("words." + rowID)
         } else if markdown && live == false && text.contains("\n") {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(ReadingBlock.parse(text).enumerated()), id: \.offset) { _, block in
+                ForEach(Array(readingBlocks.enumerated()), id: \.offset) { _, block in
                     switch block {
                     case .words(let words): InlineWords(text: words)
                     case .heading(let heading):
@@ -61,6 +69,14 @@ private struct InlineWords: View {
     let text: String
 
     var body: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        FrameProbe.measure(.inlineText) { formatted }
+        #else
+        formatted
+        #endif
+    }
+
+    @ViewBuilder private var formatted: some View {
         if text.contains(where: { #"*_`[<~\"#.contains($0) }) {
             Text(attributed)
         } else {
