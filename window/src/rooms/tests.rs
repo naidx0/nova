@@ -1,0 +1,430 @@
+//! Two windows, each with its own engine, on this computer only: one invites, the other comes in.
+
+use std::time::{Duration, Instant};
+
+use iroh::address_lookup::memory::MemoryLookup;
+use nova_desk::{Is, words};
+use nova_model::rooms::{Share, Shared};
+use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
+
+use super::*;
+use crate::devices::tests::{joins_with, screen as window};
+use crate::terminal::tests as shells;
+use crate::tests::Screen;
+use crate::windows::tests as lent;
+
+struct Two {
+    a: Screen,
+    b: Screen,
+    thing: ThingId,
+}
+
+impl Two {
+    /// The first window has a thread in which something was said already.
+    fn new() -> Self {
+        let book = MemoryLookup::new();
+        let (mut a, b) = (window("Desk", &book), window("Laptop", &book));
+        a.say("say Before anybody came");
+        a.until("the answer", |s| s.says(".answer").contains("Before anybody came"));
+        let thing = a.window.nova.here().unwrap();
+        a.until("its end", |s| s.window.nova.desk.running().is_empty());
+        Self { a, b, thing }
+    }
+
+    /// As far as the link and the digits. `choose`: what is pressed on the way.
+    fn offer(&mut self, choose: &[&str]) -> (String, String) {
+        let (a, thing) = (&mut self.a, self.thing);
+        a.window.nova.shut();
+        a.run(300.0);
+        let pane = a.window.nova.desk.tab().unwrap().at;
+        a.press(&format!("#more-{pane}"));
+        if of(&a.window.nova, thing).is_some() {
+            a.choose("People in it");
+            a.press("#room-invite");
+        } else {
+            a.choose("Invite somebody");
+        }
+        a.run(200.0);
+        choose.iter().for_each(|key| a.press(key));
+        a.press("#room-make");
+        a.until("the digits", |s| !s.all("#room-digits").is_empty());
+        let Step::Offer { made: Some(it), .. } = &a.window.nova.see::<Rooms>().step else { panic!("no digits") };
+        (it.link().into(), it.digits().into())
+    }
+
+    fn comes(&mut self, choose: &[&str], name: &str) {
+        let (link, digits) = self.offer(choose);
+        joins_with(&mut self.b, &link, &digits);
+        self.there("it asks for a name", |s| !s.all("#room-named").is_empty());
+        self.b.run(200.0);
+        self.b.say(name);
+        self.here("the sheet says who came", |s| s.says(".room-person").contains(name));
+    }
+
+    /// Until it is so, in one of them. Both go on: what a window says waits for its disk, and then for its next turn.
+    fn go(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !so(self) {
+            assert!(Instant::now() < end, "never: {what}\n{}\nThere:\n{}", self.a.text(), self.b.text());
+            self.a.frame();
+            self.b.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.a.run(48.0);
+        self.b.run(48.0);
+    }
+
+    fn here(&mut self, what: &str, so: impl Fn(&Screen) -> bool) {
+        self.go(what, |two| so(&two.a));
+    }
+
+    fn there(&mut self, what: &str, so: impl Fn(&Screen) -> bool) {
+        self.go(what, |two| so(&two.b));
+    }
+
+    fn guest(&self) -> PersonId {
+        self.a.window.nova.desk.room(self.thing).unwrap().guests[0].who.id
+    }
+
+    /// Who is in it, in the window of its owner.
+    fn people(&mut self) {
+        if !self.a.window.nova.is_open(NAME) {
+            self.a.press(&format!("#people-{}", self.thing));
+            self.a.run(200.0);
+        }
+    }
+}
+
+fn escape(s: &mut Screen) {
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+}
+
+/// The hint of the box, and whether one can write in it.
+fn field(s: &Screen, thing: ThingId) -> (String, bool) {
+    let node = s.one(&format!("#box-{thing}"));
+    let hint = s.window.ui.attr(node, "placeholder").and_then(|it| it.text()).unwrap_or_default().into_owned();
+    // The box begins it with a space, so that it stands clear of the caret.
+    (hint.trim_start().into(), s.window.ui.attr(node, "disabled").is_none())
+}
+
+fn card(s: &Screen, thing: ThingId) -> Option<Shared> {
+    let rows = (0..s.window.nova.desk.rows(thing)).filter_map(|at| s.window.nova.desk.row(thing, at));
+    rows.filter_map(|row| if let Is::Shared(it) = row.is { Some(it.clone()) } else { None }).last()
+}
+
+#[test]
+fn somebody_is_invited_writes_asks_the_agent_and_is_let_go_with_one_press() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    let thing = two.thing;
+    assert!(two.a.says(".room-person").contains("BenCan write and ask the agent"), "{}", two.a.says(".room-sheet"));
+    // What was there before is not theirs, nor is anything else of that computer.
+    assert_eq!(two.b.window.nova.here(), Some(thing), "the room is in front");
+    assert!(!two.b.text().contains("Before anybody"), "{}", two.b.text());
+    assert_eq!(two.b.says(&format!("#people-{thing}")), "Owner");
+    assert_eq!(two.b.all(&format!("#model-{thing}, #plus-{thing}")), [], "whose plan it is chooses the model");
+    assert!(two.b.window.nova.desk.projects().is_empty(), "nothing can be started there");
+
+    escape(&mut two.a);
+    assert_eq!(two.a.says(&format!("#people-{thing}")), "Ben");
+    two.b.say("Hello from the train");
+    two.here("their words", |s| s.says(".said").contains("Hello from the train"));
+    assert!(two.a.says(".said .from").contains("Ben"), "and whose they are: {}", two.a.says(".said"));
+    assert!(!two.a.log().contains("Hello from the train"), "nobody called the agent");
+    two.b.say("@agent say Done for both\nwait");
+    two.there("the answer there", |s| s.says(".answer").contains("Done for both"));
+    two.here("the answer here", |s| s.says(".answer").contains("Done for both"));
+    assert!(!two.b.log().contains("Done for both"), "the agent is that of the room");
+
+    // In the middle of its turn.
+    two.people();
+    let guest = two.guest();
+    two.a.press(&format!("#end-{guest}"));
+    two.here("they are gone", |s| of(&s.window.nova, thing).is_none());
+    two.there("it says so", |s| shut(&s.window.nova, thing));
+    assert_eq!(field(&two.b, thing), (ENDED.to_owned(), false), "nothing gets there");
+    assert_eq!(two.b.all(".send"), []);
+    two.b.press(&format!("#people-{thing}"));
+    assert!(two.b.says(".room-sheet").contains("Its owner ended it for you"), "{}", two.b.says(".room-sheet"));
+    two.b.press("#room-leave");
+    two.there("nothing of it stays", |s| s.window.nova.desk.thing(thing).is_none() && s.window.nova.roads() == [HERE]);
+    assert_eq!(two.b.window.nova.desk.computers().len(), 1);
+    let b = two.b.again();
+    assert!(b.window.nova.desk.thing(thing).is_none(), "also not the next time");
+}
+
+#[test]
+fn what_nobody_chose_is_the_smallest_and_it_can_be_changed_while_they_are_there() {
+    let mut two = Two::new();
+    two.comes(&[], "Ben");
+    let (thing, guest) = (two.thing, two.guest());
+    let room = two.a.window.nova.desk.room(thing).unwrap();
+    assert!(!room.guests[0].workspace);
+    assert_eq!((room.guests[0].may, room.guests[0].see), (May::Read, See::FromNow));
+    assert_eq!(field(&two.b, thing), (words::ONLY_READ.to_owned(), false));
+    two.a.press(&format!("#change-{guest}"));
+    two.a.press("#let-write");
+    two.there("a box", |s| field(s, thing).1);
+    two.b.window.nova.focus_box();
+    two.b.run(48.0);
+    two.b.say("Now I can");
+    two.here("their words", |s| s.says(".said").contains("Now I can"));
+    two.b.press(&format!("#people-{thing}"));
+    two.b.press("#room-rename");
+    let name = two.b.one("#room-name");
+    assert_eq!(two.b.window.ui.input_value(name), "Ben", "it begins with the name one has");
+    two.b.say("jamin");
+    two.here("the other name", |s| s.says(&format!("#people-{thing}")) == "Benjamin");
+    // Another one can come with the same sheet, and one press leaves.
+    two.b.run(300.0);
+    two.b.press(&format!("#people-{thing}"));
+    two.b.press("#room-leave");
+    two.there("it is gone there", |s| s.window.nova.desk.thing(thing).is_none());
+    two.here("and here", |s| of(&s.window.nova, thing).is_none());
+    two.comes(&["#may-write", "#see-all"], "Ben again");
+    two.there("all of it", |s| s.says(".answer").contains("Before anybody came"));
+}
+
+/// Their agent is somebody else's, and what one is signed in to in one's own Chrome is not for it.
+#[test]
+fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
+    let mut two = Two::new();
+    let thing = two.thing;
+    two.comes(&[], "Ada");
+    two.there("they are in it", |s| s.window.nova.here() == Some(thing));
+    let said = lent::tab(&mut two.b, 1, "Till");
+    assert!(lent::ended(&said) && two.b.all(".tab-line").is_empty(), "{}", two.b.text());
+    assert!(two.b.says(".note").contains("not yours"), "and Nova says why");
+    // In the room of one's own it is one's own agent.
+    let said = lent::tab(&mut two.a, 1, "Till");
+    assert!(!lent::ended(&said) && two.a.says(".tab-line").contains("May use Till"));
+}
+
+#[test]
+fn an_invitation_goes_with_its_sheet() {
+    let mut two = Two::new();
+    let ways: [fn(&mut Screen); 2] = [escape, |s| s.press("#room-cancel")];
+    for way in ways {
+        let (link, digits) = two.offer(&["#may-ask"]);
+        way(&mut two.a);
+        assert_eq!(two.a.all("#room-digits"), []);
+        assert!(matches!(two.a.window.nova.see::<Rooms>().step, Step::People));
+        joins_with(&mut two.b, &link, &digits);
+        two.there("a no", |s| !s.all(".device-trouble").is_empty());
+        two.b.press("#device-cancel");
+    }
+    assert!(of(&two.a.window.nova, two.thing).is_none());
+    assert_eq!(two.b.window.nova.roads(), [HERE]);
+}
+
+#[test]
+fn a_file_that_goes_with_a_message_is_read_by_everybody_until_it_is_ended() {
+    let mut two = Two::new();
+    two.comes(&[], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let file = two.a.window.nova.data.join("prices.txt");
+    std::fs::write(&file, "Coffee 3\nTea 2").unwrap();
+    two.a.window.nova.act(|d| d.attach(thing, vec![file.display().to_string()]));
+    two.a.window.nova.focus_box();
+    two.a.run(48.0);
+    let chip = two.a.one(".chip");
+    let heard = two.a.window.ui.attr(chip, "aria-label").and_then(|it| it.text()).unwrap().into_owned();
+    assert_eq!(heard, "prices.txt, for everybody here, take away");
+    two.a.say("Our prices");
+    two.here("its card", |s| card(s, thing).is_some());
+    two.there("the card", |s| s.says(".room-card").contains("prices.txtA file, as it was when shared"));
+    let id = card(&two.b, thing).unwrap().id;
+    two.b.press(&format!("#card-{id}"));
+    two.there("its words", |s| s.says(".room-reads").contains("Coffee 3") && s.says(".room-reads").contains("Tea 2"));
+    two.b.run(300.0);
+    let [copy, sheet] = ["#room-copy", ".sheet"].map(|it| {
+        let node = two.b.one(it);
+        let r = two.b.rect(node);
+        r[0] + r[2]
+    });
+    assert!(copy < sheet, "Copy ends at {copy}, the sheet at {sheet}");
+    two.people();
+    two.a.press(&format!("#unshare-{id}"));
+    two.there("it goes from the screen", |s| s.says(".room-reads").contains("This is not shared any more."));
+    assert!(!two.b.text().contains("Coffee 3"), "{}", two.b.text());
+    two.here("and says so here", |s| s.says(".room-card").contains("prices.txtNot shared any more"));
+}
+
+#[test]
+fn of_a_long_file_that_goes_with_a_message_only_the_lines_in_sight_are_made() {
+    let mut two = Two::new();
+    two.comes(&[], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let file = two.a.window.nova.data.join("prices.txt");
+    std::fs::write(&file, (0..2_000).map(|n| format!("Coffee {n}\n")).collect::<String>()).unwrap();
+    two.a.window.nova.act(|d| d.attach(thing, vec![file.display().to_string()]));
+    two.a.window.nova.focus_box();
+    two.a.run(48.0);
+    two.a.say("Our prices");
+    two.there("the card", |s| card(s, thing).is_some());
+    let id = card(&two.b, thing).unwrap().id;
+    two.b.press(&format!("#card-{id}"));
+    two.there("its words", |s| s.says(".room-reads").contains("Coffee 3"));
+    two.b.run(300.0);
+    two.b.makes_few_rows(".room-text", ".room-code-lines");
+}
+
+#[test]
+fn a_terminal_goes_in_with_a_drag_or_one_key_and_is_only_looked_at() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let terminal = shells::shell(&mut two.a);
+    two.a.window.nova.act(|d| d.go(View::Thing(thing)));
+    two.a.run(64.0);
+    // A terminal stands among the tabs and never in the list, which has sessions only. So it is dragged from there.
+    let tab = two.a.window.nova.desk.tabs().iter().find(|t| t.main == View::Thing(terminal)).unwrap().id;
+    let nodes = [two.a.one(&format!("#tab-{tab}")), two.a.one(&format!("#paper-{thing}"))];
+    let [from, onto] = nodes.map(|node| two.a.middle(node));
+    two.a.carries(from, onto);
+    assert_eq!(two.a.says(".lands"), "Let go to share it with Ben");
+    let ((x, y), pointer, mods) = (onto, Pointer::default(), Modifiers::default());
+    two.a.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
+    two.a.run(64.0);
+    two.here("its card", |s| card(s, thing).is_some_and(|it| it.open));
+    let id = card(&two.a, thing).unwrap().id;
+    two.there("the card", |s| card(s, thing).is_some() && s.window.nova.desk.thing(terminal).is_some());
+    two.b.press(&format!("#card-{id}"));
+    assert_eq!(two.b.window.nova.desk.front(), View::Thing(terminal));
+    two.a.window.nova.act(|d| d.go(View::Thing(terminal)));
+    two.a.window.nova.focus_box();
+    two.a.run(48.0);
+    two.a.say("echo seen-$((20+3))");
+    two.there("what the owner does", |s| shells::screen(s, terminal).contains("seen-23"));
+    two.b.window.nova.focus_box();
+    two.b.run(48.0);
+    two.b.say("echo by-the-guest");
+
+    // Its sign stands on it, and leads to where it ends.
+    assert_eq!(two.a.says("#head-with"), "Ben");
+    two.a.press("#head-with");
+    two.a.run(200.0);
+    two.a.press(&format!("#unshare-{id}"));
+    two.there("it is gone there", |s| s.window.nova.desk.thing(terminal).is_none());
+    assert!(!shells::screen(&two.a, terminal).contains("by-the-guest"));
+    // And back with one key.
+    escape(&mut two.a);
+    two.a.window.nova.act(|d| d.go(View::Thing(terminal)));
+    two.a.window.nova.focus_box();
+    two.a.run(48.0);
+    two.a.key(Key::Char('s'), Modifiers { primary: true, shift: true, ..Modifiers::default() });
+    two.there("it is there again", |s| s.window.nova.desk.thing(terminal).is_some());
+}
+
+/// Not a check of looks: it leaves pictures for somebody to look at.
+#[test]
+#[ignore = "for a person to look at"]
+fn pictures() {
+    let shoot = |s: &mut Screen, name: &str| s.shots(name, &[(700.0, 900.0), (1440.0, 900.0)], 400.0);
+    let mut two = Two::new();
+    let thing = two.thing;
+    two.offer(&["#may-ask"]);
+    shoot(&mut two.a, "offer");
+    two.a.press("#room-cancel");
+    two.comes(&["#may-ask"], "Ben");
+    two.b.say("The refund page still says 14 days. Can we make that 30?");
+    two.b.say("@agent say I changed **14 days** to **30 days** on the refund page.");
+    two.here("the answer", |s| s.says(".answer").contains("refund page."));
+    escape(&mut two.a);
+    let file = two.a.window.nova.data.join("refund.md");
+    std::fs::write(&file, "# Refunds\n\nYou have 30 days to send it back.\nWe pay the way.\n").unwrap();
+    two.a.window.nova.act(|d| d.put_in(thing, Share::File { path: file.display().to_string() }));
+    two.there("the card", |s| card(s, thing).is_some());
+    shoot(&mut two.a, "talk");
+    two.people();
+    shoot(&mut two.a, "people");
+    let guest = two.guest();
+    two.a.press(&format!("#change-{guest}"));
+    shoot(&mut two.a, "change");
+    two.a.press("#room-invite");
+    shoot(&mut two.a, "choose");
+    shoot(&mut two.b, "guest");
+    let id = card(&two.b, thing).unwrap().id;
+    two.b.press(&format!("#card-{id}"));
+    two.there("its words", |s| s.says(".room-reads").contains("Refunds"));
+    shoot(&mut two.b, "reads");
+    escape(&mut two.b);
+    two.b.press(&format!("#people-{thing}"));
+    shoot(&mut two.b, "theirs");
+    two.b.press("#room-rename");
+    shoot(&mut two.b, "name");
+}
+
+#[test]
+fn workspace_scope_is_opt_in_and_independent_of_permission() {
+    let mut two = Two::new();
+    two.comes(&["#scope-workspace", "#may-write", "#see-all"], "Green");
+    let guest = &two.a.window.nova.desk.room(two.thing).unwrap().guests[0];
+    assert!(guest.workspace);
+    assert_eq!((guest.may, guest.see), (May::Write, See::All));
+    assert!(two.a.says(".room-person").contains("in this workspace"));
+    let thing = two.thing;
+    two.there("owner group", |s| s.window.nova.desk.thing(thing).is_some_and(|t| t.group.is_some()));
+}
+
+#[test]
+#[ignore = "offscreen invitation pictures"]
+fn workspace_pictures() {
+    let mut two = Two::new();
+    let a = &mut two.a;
+    let pane = a.window.nova.desk.tab().unwrap().at;
+    a.press(&format!("#more-{pane}"));
+    a.choose("Invite somebody");
+    a.run(200.0);
+    for (name, choice) in [("session", "#scope-session"), ("workspace", "#scope-workspace")] {
+        a.press(choice);
+        a.shots(name, &[(900.0, 900.0), (1440.0, 900.0)], 400.0);
+    }
+    a.press("#room-cancel");
+    two.comes(&["#scope-workspace", "#see-all"], "Green");
+    let thing = two.thing;
+    two.a.window.nova.act(|d| {
+        d.start_beside(thing, nova_model::Kind::Thread { pick: None }, "Release notes");
+    });
+    two.there("both sessions in the owner's group", |s| {
+        let d = &s.window.nova.desk;
+        d.group_of(thing).is_some()
+            && d.things().any(|t| t.name == "Release notes" && d.group_of(t.id) == d.group_of(thing))
+    });
+    two.b.window.nova.act(|d| d.unfold_to(thing));
+    for wide in [900.0, 1440.0] {
+        two.b.window.ui.set_viewport(wide, 900.0, 2.0);
+        two.b.run(400.0);
+        two.b.shot(&format!("guest-{wide}"));
+    }
+}
+
+/// The words that are pressed say it, and no sentence under them.
+#[test]
+fn the_choices_of_an_invitation_say_themselves_what_they_give() {
+    let mut two = Two::new();
+    let a = &mut two.a;
+    let pane = a.window.nova.desk.tab().unwrap().at;
+    a.press(&format!("#more-{pane}"));
+    a.choose("Invite somebody");
+    a.run(200.0);
+    for (what, says) in [
+        ("#scope-workspace", "This workspace, with its new sessions"),
+        ("#may-ask", "Write and ask the agent, on your plan"),
+        ("#see-now", "Only what is said from now on"),
+        ("#see-all", "All messages, also those from before"),
+    ] {
+        a.press(what);
+        assert_eq!(a.says(what), says);
+        assert_eq!(a.all(".room-sheet .room-more").len(), 0);
+    }
+    // What the agent does for them is no part of those words, so it is said once somebody chooses that.
+    assert_eq!(a.says("#may-means"), "It changes files, and asks before commands");
+    a.press("#may-write");
+    assert!(a.all("#may-means").is_empty());
+    assert_eq!(a.sees(".room-in .head"), ["Share", "They can", "They see", "Your name, as they see it"]);
+}

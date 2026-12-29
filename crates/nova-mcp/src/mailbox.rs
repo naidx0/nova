@@ -1,0 +1,814 @@
+//! `nova mcp mailbox <address> <imap> <smtp>`: the mailbox of a person as a server like any other, so that nothing else has
+//! to be put on the computer for it. The password for apps is in `PASSWORD`, from the key store of the system.
+//!
+//! It looks with `EXAMINE` and `BODY.PEEK`, so nothing is ever marked, moved or deleted. An answer goes to the one who
+//! wrote and to nobody else. Everything but a computer's own address is spoken to through TLS only.
+
+use crate::{KNOWN, LINE, PROTOCOL, came, tell};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use mail_parser::{DateTime, Message, MessageParser};
+use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName};
+use rustls_platform_verifier::BuilderVerifierExt;
+use serde_json::{Value, json};
+use std::{
+    fmt::Write as _,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{TcpStream, ToSocketAddrs},
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+/// The word before the address, in place of a folder.
+pub const MAILBOX: &str = "mailbox";
+pub use nova_model::servers::{MAIL_PASSWORD as PASSWORD, is_address};
+/// The newest of what is not read yet, and how much of each is fetched for a list and for reading it.
+const MOST: usize = 20;
+/// So many at most when somebody looks for some, and so many when they do not say.
+const FOUND: u64 = 50;
+const SOME: u64 = 10;
+/// Among so many the newest are looked for.
+const LOOKED: usize = 2_000;
+const PART: usize = 32 << 10;
+const WHOLE: usize = 1 << 20;
+const FIRST: usize = 240;
+/// So much of all of them together, when they are few: then nobody has to read them one by one.
+const TOGETHER: usize = 4_000;
+/// A line or a piece that is longer is no answer of a mail server.
+const TOO_LONG: usize = 4 << 20;
+const PATIENCE: Duration = Duration::from_secs(20);
+/// Nova itself brings letters into its inbox with this. No list of tools has it, so no agent finds it.
+pub const BRINGS: &str = "bring_mail";
+/// So many letters at once, and so far back the first time.
+const PACK: usize = 50;
+const DAYS: i64 = 90;
+/// So many of those to whom one letter went.
+const TOS: usize = 20;
+
+trait Both: Read + Write {}
+impl<T: Read + Write> Both for T {}
+type Wire = BufReader<Box<dyn Both>>;
+
+/// Why it did not work. `Lost`: the connection went, so nobody knows how far it came.
+#[derive(Debug)]
+enum Fault {
+    No(String),
+    Lost(String),
+}
+
+impl From<io::Error> for Fault {
+    fn from(why: io::Error) -> Self {
+        Self::Lost(match why.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "It said nothing for 20 seconds.".into(),
+            _ => "The connection was lost.".into(),
+        })
+    }
+}
+
+impl Fault {
+    fn words(self) -> String {
+        let (Self::No(words) | Self::Lost(words)) = self;
+        words
+    }
+}
+
+type Came<T> = Result<T, Fault>;
+
+fn no<T>(words: impl Into<String>) -> Came<T> {
+    Err(Fault::No(words.into()))
+}
+
+struct Mailbox {
+    address: String,
+    imap: String,
+    smtp: String,
+    password: String,
+    open: Option<Imap>,
+}
+
+fn host(of: &str) -> &str {
+    of.rsplit_once(':').map_or(of, |(host, _)| host)
+}
+
+/// This computer itself, where a helper for mail can listen without TLS.
+pub(crate) fn own(host: &str) -> bool {
+    let host = host.trim_matches(['[', ']']);
+    host == "localhost" || host.parse().is_ok_and(|ip: std::net::IpAddr| ip.is_loopback())
+}
+
+fn dial(to: &str) -> Came<TcpStream> {
+    let silent = || Fault::No(format!("Nothing answers at {to}."));
+    let mut all = to.to_socket_addrs().map_err(|_| silent())?;
+    let wire = all.find_map(|at| TcpStream::connect_timeout(&at, PATIENCE / 2).ok()).ok_or_else(silent)?;
+    wire.set_read_timeout(Some(PATIENCE))?;
+    wire.set_write_timeout(Some(PATIENCE))?;
+    Ok(wire)
+}
+
+fn sealed(wire: TcpStream, host: &str) -> Came<Box<dyn Both>> {
+    let wrong = |_| Fault::No(format!("{host} cannot be reached in a safe way."));
+    #[allow(deprecated, reason = "the same one as for addresses")]
+    let ring = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ClientConfig::builder_with_provider(ring).with_safe_default_protocol_versions().map_err(wrong)?;
+    let config = config.with_platform_verifier().map_err(wrong)?.with_no_client_auth();
+    let name = ServerName::try_from(host.to_owned()).map_err(|_| Fault::No(format!("{host} is no computer.")))?;
+    let mut wire = StreamOwned::new(ClientConnection::new(Arc::new(config), name).map_err(wrong)?, wire);
+    // Now, and not with the first word: who is not the one we want is told nothing.
+    while wire.conn.is_handshaking() {
+        wire.conn.complete_io(&mut wire.sock).map_err(|_| Fault::No(format!("{host} does not prove who it is.")))?;
+    }
+    Ok(Box::new(wire))
+}
+
+fn line(wire: &mut Wire) -> Came<Vec<u8>> {
+    let mut line = vec![];
+    wire.by_ref().take(TOO_LONG as u64).read_until(b'\n', &mut line)?;
+    if line.last() != Some(&b'\n') {
+        return Err(Fault::Lost("The connection was lost.".into()));
+    }
+    line.truncate(line.trim_ascii_end().len());
+    Ok(line)
+}
+
+/// One answer: its words, and the pieces that came whole.
+#[derive(Default)]
+struct Said {
+    words: String,
+    pieces: Vec<Vec<u8>>,
+}
+
+struct Imap {
+    wire: Wire,
+    count: u32,
+    /// It is Gmail, which says more of a letter. Nothing: nobody has asked it.
+    gmail: Option<bool>,
+}
+
+impl Imap {
+    fn open(of: &Mailbox) -> Came<Self> {
+        let (name, wire) = (host(&of.imap), dial(&of.imap)?);
+        let wire = if own(name) { Box::new(wire) } else { sealed(wire, name)? };
+        let mut me = Self { wire: BufReader::new(wire), count: 0, gmail: None };
+        line(&mut me.wire)?;
+        let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+        me.ask(&format!("LOGIN {} {}", quoted(&of.address), quoted(&of.password))).map_err(|fault| match fault {
+            // What the server says about it can hold the address, and helps nobody.
+            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(
+                "Google did not take this password. Make a new one while you are signed in with this same address."
+                    .into(),
+            ),
+            Fault::No(_) => Fault::No("The address or the password is wrong.".into()),
+            lost @ Fault::Lost(_) => lost,
+        })?;
+        Ok(me)
+    }
+
+    fn said(&mut self) -> Came<Said> {
+        let mut said = Said::default();
+        loop {
+            let line = line(&mut self.wire)?;
+            let words = String::from_utf8_lossy(&line);
+            said.words += &words;
+            // `{12}` at the end: twelve bytes follow, and then the line goes on.
+            let long = words.strip_suffix('}').and_then(|it| it.rsplit_once('{')).and_then(|(_, n)| n.parse().ok());
+            let Some(long) = long.filter(|long: &usize| *long <= TOO_LONG) else { return Ok(said) };
+            let mut piece = vec![0; long];
+            self.wire.read_exact(&mut piece)?;
+            said.pieces.push(piece);
+        }
+    }
+
+    fn begin(&mut self, what: &str) -> Came<String> {
+        self.count += 1;
+        let tag = format!("n{}", self.count);
+        write!(self.wire.get_mut(), "{tag} {what}\r\n")?;
+        self.wire.get_mut().flush()?;
+        Ok(tag)
+    }
+
+    fn end(&mut self, tag: &str) -> Came<Vec<Said>> {
+        let mut all = vec![];
+        loop {
+            let said = self.said()?;
+            match said.words.strip_prefix(tag) {
+                Some(rest) if rest.trim_start().to_uppercase().starts_with("OK") => return Ok(all),
+                Some(_) => return no("The mail server says no."),
+                None => all.push(said),
+            }
+        }
+    }
+
+    fn ask(&mut self, what: &str) -> Came<Vec<Said>> {
+        let tag = self.begin(what)?;
+        self.end(&tag)
+    }
+
+    /// The inbox, only to look at it. A number of a letter means the same only while this one stays.
+    fn inbox(&mut self) -> Came<String> {
+        Ok(era(&self.ask("EXAMINE INBOX")?))
+    }
+
+    /// The inbox, or where that lies which the person sent. Only to look at it. Nothing when nobody says where that is.
+    fn folder(&mut self, sent: bool) -> Came<Option<String>> {
+        if !sent {
+            return self.inbox().map(Some);
+        }
+        let Some(name) = self.sent()? else { return Ok(None) };
+        let all = self.ask(&format!("EXAMINE \"{name}\""))?;
+        Ok(Some(era(&all)))
+    }
+
+    fn sent(&mut self) -> Came<Option<String>> {
+        self.called("\\sent")
+    }
+
+    /// The folder that the server says is for this.
+    fn called(&mut self, what: &str) -> Came<Option<String>> {
+        let all = self.ask("LIST \"\" \"*\"")?;
+        let is = |said: &&Said| {
+            let marks = said.words.split(')').next().unwrap_or_default().to_lowercase();
+            marks.split([' ', '(']).any(|it| it == what)
+        };
+        let name = all.iter().find(is).and_then(|said| {
+            let words = said.words.trim_end();
+            if words.ends_with('"') { words.rsplit('"').nth(1) } else { words.rsplit(' ').next() }
+        });
+        Ok(name.map(str::to_owned))
+    }
+
+    fn is_gmail(&mut self) -> Came<bool> {
+        if let Some(is) = self.gmail {
+            return Ok(is);
+        }
+        let is = match self.ask("CAPABILITY") {
+            Ok(all) => all.iter().any(|it| it.words.to_uppercase().contains("X-GM-EXT-1")),
+            // One that does not know the question is none.
+            Err(Fault::No(_)) => false,
+            Err(lost) => return Err(lost),
+        };
+        self.gmail = Some(is);
+        Ok(is)
+    }
+
+    /// The numbers of those that this finds, the oldest first.
+    fn search(&mut self, what: &str) -> Came<Vec<u32>> {
+        let found = self.ask(&format!("UID SEARCH {what}"))?;
+        Ok(Self::numbers(&found))
+    }
+
+    /// The same with words of somebody else in it. In no way can these say anything but what is looked for.
+    fn search_for(&mut self, what: &[(&str, String)]) -> Came<Vec<u32>> {
+        let plain = what.iter().all(|(_, words)| words.is_ascii());
+        let mut line = if plain { "UID SEARCH ALL".to_owned() } else { "UID SEARCH CHARSET UTF-8 ALL".to_owned() };
+        let mut tag = None;
+        for (name, words) in what {
+            let words = flat(words);
+            line += &format!(" {name}");
+            if words.is_empty() {
+                continue;
+            }
+            if words.is_ascii() {
+                line += &format!(" \"{}\"", words.replace('\\', "\\\\").replace('"', "\\\""));
+                continue;
+            }
+            // Other letters go by themselves, once the server has said that it waits for them.
+            line += &format!(" {{{}}}", words.len());
+            match &tag {
+                None => tag = Some(self.begin(&line)?),
+                Some(_) => write!(self.wire.get_mut(), "{line}\r\n")?,
+            }
+            self.wire.get_mut().flush()?;
+            if !self.said()?.words.starts_with('+') {
+                return no("This mail server looks only for plain letters.");
+            }
+            line = words;
+        }
+        let tag = match tag {
+            None => self.begin(&line)?,
+            Some(tag) => {
+                write!(self.wire.get_mut(), "{line}\r\n")?;
+                self.wire.get_mut().flush()?;
+                tag
+            }
+        };
+        let found = self.end(&tag)?;
+        Ok(Self::numbers(&found))
+    }
+
+    fn numbers(found: &[Said]) -> Vec<u32> {
+        let numbers = found.iter().filter_map(|said| said.words.strip_prefix("* SEARCH"));
+        let mut all: Vec<u32> = numbers.flat_map(str::split_whitespace).filter_map(|n| n.parse().ok()).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// Of these so many that came last.
+    fn newest(&mut self, all: &[u32], most: usize) -> Came<Vec<u32>> {
+        let which = all.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let said = self.ask(&format!("UID FETCH {which} (UID INTERNALDATE)"))?;
+        let one = |said: &Said| {
+            let number = said.words.split_once("UID ")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+            let at = said.words.split_once("INTERNALDATE \"")?.1.split('"').next()?.trim();
+            let at = format!("Date: {}\n\n", at.replacen('-', " ", 2));
+            let at = read(at.as_bytes())?.date()?.to_timestamp();
+            Some((at, number))
+        };
+        let mut came: Vec<(i64, u32)> = said.iter().filter_map(one).collect();
+        came.sort_unstable();
+        Ok(came.into_iter().rev().take(most).map(|it| it.1).collect())
+    }
+
+    fn letters(&mut self, which: &str, most: usize) -> Came<Vec<(u32, Vec<u8>)>> {
+        let all = self.ask(&format!("UID FETCH {which} (UID BODY.PEEK[]<0.{most}>)"))?;
+        let one = |mut said: Said| {
+            let number = said.words.split_once("UID ")?.1;
+            let number = number.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+            Some((number, said.pieces.pop()?))
+        };
+        Ok(all.into_iter().filter_map(one).collect())
+    }
+
+    /// Puts what was sent where the person looks for it. Some do that by themselves.
+    fn keep(&mut self, letter: &str) -> Came<()> {
+        let Some(name) = self.sent()? else { return Ok(()) };
+        let tag = self.begin(&format!("APPEND \"{name}\" (\\Seen) {{{}}}", letter.len()))?;
+        if !self.said()?.words.starts_with('+') {
+            return no("It does not take it.");
+        }
+        write!(self.wire.get_mut(), "{letter}\r\n")?;
+        self.wire.get_mut().flush()?;
+        self.end(&tag).map(|_| ())
+    }
+}
+
+/// The numbers of the letters of which this is said.
+fn having(all: &[Said], what: &str) -> Vec<u32> {
+    let one = |said: &Said| {
+        let number = said.words.split_once("UID ")?.1;
+        number.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    };
+    all.iter().filter(|said| said.words.to_lowercase().contains(what)).filter_map(one).collect()
+}
+
+/// While this stays, a number means the same letter.
+fn era(all: &[Said]) -> String {
+    let one = |said: &Said| Some(said.words.split_once("UIDVALIDITY ")?.1.split(']').next()?.trim().to_owned());
+    all.iter().find_map(one).unwrap_or_else(|| "0".into())
+}
+
+/// A day as mail servers write it.
+fn on(day: u8, month: u8, year: u16) -> String {
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{day}-{}-{year}", months[usize::from(month.clamp(1, 12)) - 1])
+}
+
+fn day_of(text: &str) -> Option<String> {
+    let mut all = text.split('T').next()?.splitn(3, '-');
+    let (year, month, day) = (all.next()?.parse().ok()?, all.next()?.parse().ok()?, all.next()?.parse().ok()?);
+    ((1..=12).contains(&month) && (1..=31).contains(&day)).then(|| on(day, month, year))
+}
+
+fn read(letter: &[u8]) -> Option<Message<'_>> {
+    MessageParser::default().parse(letter)
+}
+
+fn from(letter: &Message<'_>) -> (String, String) {
+    let who = letter.from().and_then(|all| all.first());
+    let text = |it: Option<&str>| it.unwrap_or_default().trim().to_owned();
+    (text(who.and_then(|who| who.name())), text(who.and_then(|who| who.address())))
+}
+
+/// Nothing that could begin another line of the head.
+fn flat(text: &str) -> String {
+    text.split(|c: char| c.is_control()).collect::<Vec<_>>().join(" ").trim().to_owned()
+}
+
+fn encoded(text: &str) -> String {
+    if text.is_ascii() && text.len() < 900 {
+        return text.into();
+    }
+    let mut all = vec![String::new()];
+    for c in text.chars() {
+        // One word is at most 75 long.
+        if all.last().is_some_and(|last| last.len() + c.len_utf8() > 42) {
+            all.push(String::new());
+        }
+        if let Some(last) = all.last_mut() {
+            last.push(c);
+        }
+    }
+    let one = |word: &String| format!("=?UTF-8?B?{}?=", STANDARD.encode(word));
+    all.iter().map(one).collect::<Vec<_>>().join("\r\n ")
+}
+
+/// The answer to `to`, as it goes over the wire.
+fn answer(address: &str, to: &str, letter: &Message<'_>, words: &str) -> String {
+    let subject = flat(letter.subject().unwrap_or_default());
+    let again = subject.to_lowercase().starts_with("re:");
+    let subject = if again { subject } else { format!("Re: {subject}") };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let place = address.rsplit('@').next().unwrap_or_default();
+    let mut all = format!("From: <{address}>\r\nTo: <{to}>\r\nSubject: {}\r\n", encoded(&subject));
+    _ = write!(all, "Date: {}\r\n", DateTime::from_timestamp(now.cast_signed()).to_rfc822());
+    _ = write!(all, "Message-ID: <{}@{place}>\r\n", Uuid::now_v7());
+    if let Some(id) = letter.message_id().map(flat) {
+        let before: Vec<String> = letter.references().into_iter().flat_map(|all| all.iter()).map(flat).collect();
+        let before: String = before.iter().rev().take(20).rev().map(|id| format!("<{id}>\r\n ")).collect();
+        _ = write!(all, "In-Reply-To: <{id}>\r\nReferences: {before}<{id}>\r\n");
+    }
+    all += "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+    let body = STANDARD.encode(words.replace("\r\n", "\n").replace('\n', "\r\n"));
+    for part in body.as_bytes().chunks(76) {
+        all += &String::from_utf8_lossy(part);
+        all += "\r\n";
+    }
+    all
+}
+
+struct Smtp(Wire);
+
+impl Smtp {
+    /// Its number, when it is one of those that say yes.
+    fn heard(&mut self) -> Came<()> {
+        loop {
+            let line = line(&mut self.0)?;
+            // `250-` goes on, `250 ` is the last one.
+            if line.get(3) == Some(&b'-') {
+                continue;
+            }
+            return match line.first() {
+                Some(b'2' | b'3') => Ok(()),
+                _ => no(format!("It was not sent. The mail server says: {}", flat(&String::from_utf8_lossy(&line)))),
+            };
+        }
+    }
+
+    fn say(&mut self, words: &str) -> Came<()> {
+        self.0.get_mut().write_all(words.as_bytes())?;
+        self.0.get_mut().write_all(b"\r\n")?;
+        self.0.get_mut().flush()?;
+        self.heard()
+    }
+
+    fn open(of: &Mailbox) -> Came<Self> {
+        let (name, mut wire) = (host(&of.smtp), dial(&of.smtp)?);
+        let mut me = if own(name) {
+            Self(BufReader::new(Box::new(wire)))
+        } else if of.smtp.ends_with(":465") {
+            Self(BufReader::new(sealed(wire, name)?))
+        } else {
+            let mut plain = Self(BufReader::new(Box::new(wire.try_clone()?)));
+            plain.heard()?;
+            plain.say("EHLO nova")?;
+            plain.say("STARTTLS")?;
+            // What somebody slipped in before the seal is not listened to.
+            if !plain.0.buffer().is_empty() {
+                return no(format!("{name} cannot be reached in a safe way."));
+            }
+            wire.flush()?;
+            let mut me = Self(BufReader::new(sealed(wire, name)?));
+            me.say("EHLO nova")?;
+            return me.known(of);
+        };
+        me.heard()?;
+        me.say("EHLO nova")?;
+        me.known(of)
+    }
+
+    fn known(mut self, of: &Mailbox) -> Came<Self> {
+        let who = STANDARD.encode(format!("\0{}\0{}", of.address, of.password));
+        match self.say(&format!("AUTH PLAIN {who}")) {
+            Err(Fault::No(_)) => no("It was not sent. The mail server does not take this password for sending."),
+            other => other.map(|()| self),
+        }
+    }
+}
+
+impl Mailbox {
+    /// With the connection that is there, or once more with a new one: they do not last for ever.
+    fn with<T>(&mut self, does: impl Fn(&mut Imap) -> Came<T>) -> Came<T> {
+        if let Some(mut imap) = self.open.take()
+            && let Ok(came) = does(&mut imap)
+        {
+            self.open = Some(imap);
+            return Ok(came);
+        }
+        let mut imap = Imap::open(self)?;
+        let came = does(&mut imap)?;
+        self.open = Some(imap);
+        Ok(came)
+    }
+
+    fn unread(&mut self) -> Came<Value> {
+        self.with(|imap| {
+            let era = imap.inbox()?;
+            let mut all = imap.search("UNSEEN")?;
+            let newest = all.split_off(all.len().saturating_sub(MOST));
+            if newest.is_empty() {
+                return Ok(json!([]));
+            }
+            let which = newest.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let mut all = imap.letters(&which, PART)?;
+            all.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
+            let most = FIRST.max(TOGETHER / all.len().max(1));
+            let one = |(number, letter): &(u32, Vec<u8>)| {
+                let cut = letter.len() >= PART;
+                let letter = read(letter)?;
+                let (name, at) = from(&letter);
+                let who = if name.is_empty() { at } else { format!("{name} <{at}>") };
+                let first = letter.body_preview(most).unwrap_or_default();
+                let subject = letter.subject().unwrap_or_default();
+                let whole = !cut && letter.body_text(0).is_none_or(|all| all.len() <= most);
+                let ext = letter.message_id().map_or_else(|| format!("{era}-{number}"), flat);
+                Some(json!({"id": format!("{era}-{number}"), "ext": ext, "from": who, "subject": subject, "snippet": first, "whole": whole}))
+            };
+            Ok(all.iter().filter_map(one).collect())
+        })
+    }
+
+    /// The newest letters of which all of this is so: read or not, in the inbox or put away.
+    fn finds(&mut self, asks: &Value) -> Came<Value> {
+        let said = |name: &str| asks[name].as_str().map(flat).filter(|it| !it.is_empty());
+        let mut what = vec![];
+        for (name, word) in [("since", "SINCE"), ("before", "BEFORE")] {
+            if let Some(day) = said(name) {
+                let Some(day) = day_of(&day) else { return no(format!("{name}: a day like 2026-12-28.")) };
+                what.push((format!("{word} {day}"), String::new()));
+            }
+        }
+        what.extend(said("from").map(|it| ("FROM".to_owned(), it)));
+        what.extend(said("words").map(|it| ("TEXT".to_owned(), it)));
+        if asks["unread"] == true {
+            what.push(("UNSEEN".into(), String::new()));
+        }
+        // Where all of it lies in one place, there is also what the person wrote.
+        if said("from").is_none() {
+            what.push(("NOT FROM".into(), self.address.clone()));
+        }
+        let most = asks["count"].as_u64().unwrap_or(SOME).clamp(1, FOUND) as usize;
+        self.with(|imap| {
+            let what: Vec<_> = what.iter().map(|(name, words)| (&**name, words.clone())).collect();
+            let all = imap.called("\\all")?;
+            let folders = match all {
+                Some(all) => vec![("all-", Some(all))],
+                None => vec![("", None), ("archive-", imap.called("\\archive")?)],
+            };
+            let (mut found, mut many) = (vec![], 0);
+            for (place, name) in folders {
+                let era = match &name {
+                    Some(name) => era(&imap.ask(&format!("EXAMINE \"{name}\""))?),
+                    None if place.is_empty() => imap.inbox()?,
+                    None => continue,
+                };
+                let mut numbers = imap.search_for(&what)?;
+                many += numbers.len();
+                // Where mail is put away its numbers say when that was, and not when it came.
+                let numbers = numbers.split_off(numbers.len().saturating_sub(LOOKED));
+                if numbers.is_empty() {
+                    continue;
+                }
+                let numbers = imap.newest(&numbers, most)?;
+                let which = numbers.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+                let flags = imap.ask(&format!("UID FETCH {which} (UID FLAGS)"))?;
+                let seen = having(&flags, "\\seen");
+                for (number, letter) in imap.letters(&which, PART)? {
+                    let Some(letter) = read(&letter) else { continue };
+                    let (name, at) = from(&letter);
+                    let day = letter.date();
+                    found.push((
+                        day.map_or(0, |it| it.to_timestamp()),
+                        number,
+                        json!({
+                            "id": format!("{place}{era}-{number}"),
+                            "from": if name.is_empty() { at } else { format!("{name} <{at}>") },
+                            "subject": letter.subject().unwrap_or_default(),
+                            "at": day.map(|it| it.to_rfc3339()),
+                            "unread": !seen.contains(&number),
+                            "snippet": letter.body_preview(FIRST).unwrap_or_default(),
+                        }),
+                    ));
+                }
+            }
+            found.sort_by_key(|(at, number, _)| std::cmp::Reverse((*at, *number)));
+            found.truncate(most);
+            let mail: Vec<_> = found.into_iter().map(|it| it.2).collect();
+            Ok(json!({"found": many, "mail": mail}))
+        })
+    }
+
+    /// The next letters after the one with this number, read or not, with all that tells which talk they belong to. When
+    /// the numbers of the folder mean others than in `era`, it begins anew.
+    fn brings(&mut self, sent: bool, was: &str, after: u32) -> Came<Value> {
+        let own = self.address.to_lowercase();
+        self.with(|imap| {
+            let Some(era) = imap.folder(sent)? else {
+                return Ok(json!({"era": "", "last": 0, "more": false, "mail": []}));
+            };
+            let after = if era == was { after } else { 0 };
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs().cast_signed();
+            let mut all = if after == 0 {
+                let day = DateTime::from_timestamp(now - DAYS * 86_400);
+                imap.search(&format!("SINCE {}", on(day.day, day.month, day.year)))?
+            } else {
+                // The last one always answers to `n:*`, also when it is older.
+                imap.search(&format!("UID {}:*", after + 1))?
+            };
+            all.retain(|number| *number > after);
+            let more = all.len() > PACK;
+            all.truncate(PACK);
+            let Some(last) = all.last().copied() else {
+                return Ok(json!({"era": era, "last": after, "more": false, "mail": []}));
+            };
+            let which = all.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let flags = imap.ask(&format!("UID FETCH {which} (UID FLAGS)"))?;
+            let seen = having(&flags, "\\seen");
+            // Its own mark, and what it put with the adverts, networks and forums. It may be read with the same password.
+            let (mut important, mut aside) = (None, vec![]);
+            if !sent && imap.is_gmail()? {
+                important = Some(having(&imap.ask(&format!("UID FETCH {which} (UID X-GM-LABELS)"))?, "\\important"));
+                for name in ["promotions", "social", "forums"] {
+                    aside.extend(imap.search(&format!("UID {which} X-GM-RAW \"category:{name}\""))?);
+                }
+            }
+            let one = |(number, letter): (u32, Vec<u8>)| {
+                let letter = read(&letter)?;
+                let (name, at) = from(&letter);
+                // Each folder counts for itself: the first one that was sent is not the first one that came.
+                let folder = if sent { "sent-" } else { "" };
+                let id = letter.message_id().map_or_else(|| format!("{folder}{era}-{number}"), flat);
+                let first = |all: Option<mail_parser::TextList<'_>>| all.and_then(|all| all.first()).map(flat);
+                let root = first(letter.references()).or_else(|| first(letter.in_reply_to()));
+                let to = letter.to().and_then(|all| all.first()).map(|it| {
+                    let text = |it: Option<&str>| it.unwrap_or_default().trim().to_owned();
+                    json!({"name": text(it.name()), "at": text(it.address())})
+                });
+                let tos = letter.to().into_iter().chain(letter.cc()).flat_map(|all| all.mailboxes());
+                let tos: Vec<_> = tos.filter_map(|it| it.address()).map(flat).take(TOS).collect();
+                let heads = letter.headers();
+                let says = |name: &str| heads.value(name).and_then(|it| it.as_text()).unwrap_or_default().trim().to_lowercase();
+                let many = heads.list_unsubscribe().is_some()
+                    || heads.list_id().is_some()
+                    || ["bulk", "list", "junk"].contains(&&*says("Precedence"));
+                let auto = !["", "no"].contains(&&*says("Auto-Submitted"));
+                Some(json!({
+                    "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
+                    "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
+                    "at": letter.date().map(|it| it.to_timestamp() * 1000), "seen": sent || seen.contains(&number),
+                    "mine": sent || at.to_lowercase() == own, "bulk": many, "auto": auto,
+                    "important": important.as_ref().map(|all| all.contains(&number)), "aside": aside.contains(&number),
+                }))
+            };
+            let mail: Vec<Value> = imap.letters(&which, PART)?.into_iter().filter_map(one).collect();
+            Ok(json!({"era": era, "last": last, "more": more, "mail": mail}))
+        })
+    }
+
+    fn letter(&mut self, id: &str) -> Came<Vec<u8>> {
+        let gone = || Fault::No("This mail is not there any more.".into());
+        // One that was found somewhere else than in the inbox says so.
+        let places = [("all-", "\\all"), ("archive-", "\\archive")];
+        let place = places.into_iter().find_map(|(place, what)| Some((id.strip_prefix(place)?, what)));
+        let (id, place) = place.map_or((id, None), |(id, what)| (id, Some(what)));
+        let (era_then, number) = id.split_once('-').ok_or_else(gone)?;
+        let number: u32 = number.parse().map_err(|_| gone())?;
+        self.with(|imap| {
+            let now = match place {
+                None => imap.inbox()?,
+                Some(what) => {
+                    let name = imap.called(what)?.ok_or_else(gone)?;
+                    era(&imap.ask(&format!("EXAMINE \"{name}\""))?)
+                }
+            };
+            if now != era_then {
+                return Err(gone());
+            }
+            imap.letters(&number.to_string(), WHOLE)?.pop().map(|(_, letter)| letter).ok_or_else(gone)
+        })
+    }
+
+    fn whole(&mut self, id: &str) -> Came<Value> {
+        let letter = self.letter(id)?;
+        let Some(letter) = read(&letter) else { return no("This mail cannot be read.") };
+        let (name, at) = from(&letter);
+        let text = letter.body_text(0).unwrap_or_default();
+        Ok(json!({
+            "id": id, "from": format!("{name} <{at}>"), "subject": letter.subject().unwrap_or_default(), "text": text,
+        }))
+    }
+
+    /// `Lost` only when it may have left.
+    fn reply(&mut self, id: &str, words: &str) -> Came<Value> {
+        let letter = self.letter(id).map_err(|fault| Fault::No(fault.words()))?;
+        let Some(letter) = read(&letter) else { return no("This mail cannot be read.") };
+        let (_, to) = from(&letter);
+        if !is_address(&to) {
+            return no("Nobody can be answered there.");
+        }
+        let all = answer(&self.address, &to, &letter, words);
+        let before = |fault: Fault| Fault::No(fault.words());
+        let mut smtp = Smtp::open(self).map_err(before)?;
+        smtp.say(&format!("MAIL FROM:<{}>", self.address)).map_err(before)?;
+        smtp.say(&format!("RCPT TO:<{to}>")).map_err(before)?;
+        smtp.say("DATA").map_err(before)?;
+        // Nothing in it begins with a dot: the head is ours, and the body is base64.
+        smtp.say(&format!("{all}."))?;
+        _ = smtp.say("QUIT");
+        if !self.imap.contains(".gmail.") {
+            _ = self.with(|imap| imap.keep(&all));
+        }
+        Ok(json!("It was sent."))
+    }
+}
+
+fn tools() -> Value {
+    let id = json!({"type": "string", "description": "The id of the mail, as list_unread_mail or find_mail gives it"});
+    let text = |says: &str| json!({"type": "string", "description": says});
+    json!([
+        {"name": "list_unread_mail", "description": "The newest unread mail in the person's inbox. whole: its snippet is all of it. Marks nothing as read. What they have read already is only in find_mail.",
+         "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
+        {"name": "find_mail", "description": "The newest mail that came, read, unread and archived, or of it only what fits all that you give. With nothing given: the newest. found: how many there are. Marks nothing as read.",
+         "inputSchema": {"type": "object", "properties": {
+            "from": text("A name or an address, or a part of it"), "words": text("Somewhere in the mail"),
+            "since": text("2026-12-28, from this day on"), "before": text("2026-12-28, before this day"),
+            "unread": {"type": "boolean", "description": "Only what is not read"},
+            "count": {"type": "integer", "description": "At most 50, else 10"}}},
+         "annotations": {"readOnlyHint": true}},
+        {"name": "read_mail", "description": "All of one mail. Does not mark it as read.",
+         "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]},
+         "annotations": {"readOnlyHint": true}},
+        {"name": "reply_to_mail", "description": "Answers the one who wrote this mail. Only the person sends it.",
+         "inputSchema": {"type": "object", "properties": {"id": id, "body": {"type": "string"}}, "required": ["id", "body"]},
+         "annotations": {"readOnlyHint": false}},
+    ])
+}
+
+/// Runs until who started it closes its end.
+pub fn program(args: &[String]) -> ExitCode {
+    let [address, imap, smtp] = args else {
+        eprintln!("mcp mailbox <address> <imap> <smtp>");
+        return ExitCode::FAILURE;
+    };
+    let password = std::env::var(PASSWORD).unwrap_or_default();
+    let mut mailbox =
+        Mailbox { address: address.clone(), imap: imap.clone(), smtp: smtp.clone(), password, open: None };
+    for line in io::stdin().lock().split(b'\n') {
+        let Ok(line) = line else { break };
+        let Ok(line) = serde_json::from_slice::<Value>(&line[..line.len().min(LINE)]) else { continue };
+        let Some(id) = line.get("id").filter(|id| !id.is_null()) else { continue };
+        let (method, params) = (line["method"].as_str().unwrap_or_default(), &line["params"]);
+        let give = |result: Value| json!({"jsonrpc": "2.0", "id": id, "result": result});
+        let wrong = |words: String| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": words}});
+        let answer = match method {
+            // Who gives a wrong password hears it now, and not with the first look.
+            "initialize" => match check(&mut mailbox) {
+                Ok(()) => {
+                    let version = params["protocolVersion"].as_str().filter(|v| KNOWN.contains(v)).unwrap_or(PROTOCOL);
+                    let me = json!({"name": "mailbox", "version": env!("CARGO_PKG_VERSION")});
+                    give(json!({"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": me}))
+                }
+                Err(fault) => wrong(fault.words()),
+            },
+            "ping" => give(json!({})),
+            "tools/list" => give(json!({"tools": tools()})),
+            "tools/call" => {
+                let told = |name: &str| params["arguments"][name].as_str().unwrap_or_default();
+                let done = match params["name"].as_str().unwrap_or_default() {
+                    "list_unread_mail" => mailbox.unread(),
+                    "find_mail" => mailbox.finds(&params["arguments"]),
+                    "read_mail" => mailbox.whole(told("id")),
+                    BRINGS => {
+                        let after =
+                            params["arguments"]["after"].as_u64().and_then(|it| it.try_into().ok()).unwrap_or(0);
+                        mailbox.brings(params["arguments"]["sent"] == true, told("era"), after)
+                    }
+                    "reply_to_mail" => match mailbox.reply(told("id"), told("body")) {
+                        // Nobody knows whether it left. To say nothing and end is how one says that here.
+                        Err(Fault::Lost(_)) => return ExitCode::FAILURE,
+                        done => done,
+                    },
+                    _ => no("There is no such tool."),
+                };
+                match done {
+                    Ok(value) => came(id, &value.to_string(), false),
+                    Err(fault) => came(id, &fault.words(), true),
+                }
+            }
+            _ => wrong("Nova does not do this.".into()),
+        };
+        if tell(&answer).is_err() {
+            break;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn check(mailbox: &mut Mailbox) -> Came<()> {
+    if !is_address(&mailbox.address) {
+        return no("This is no mail address.");
+    }
+    if mailbox.password.is_empty() || !mailbox.password.chars().all(|c| c.is_ascii_graphic()) {
+        return no("This is no password for apps.");
+    }
+    mailbox.with(|imap| imap.inbox().map(|_| ()))
+}
