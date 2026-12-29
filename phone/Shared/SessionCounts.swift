@@ -53,3 +53,36 @@ struct CountsSnapshot: Codable, Hashable, Sendable {
     }
     #endif
 }
+
+#if !NOVA_WIDGET
+/// One uninterrupted transaction per publication. Only counts cross from the app.
+actor CountsPublisher {
+    private let read: @Sendable () -> CountsSnapshot?
+    private let save: @Sendable (CountsSnapshot?) throws -> Void
+    private let reload: @Sendable () -> Void
+
+    init(read: @escaping @Sendable () -> CountsSnapshot?,
+         save: @escaping @Sendable (CountsSnapshot?) throws -> Void,
+         reload: @escaping @Sendable () -> Void) {
+        self.read = read
+        self.save = save
+        self.reload = reload
+    }
+
+    func publish(_ current: SessionCounts?) {
+        guard !Task.isCancelled else { return }
+        let previous = read()
+        let now = Date()
+        guard !Task.isCancelled,
+              previous?.counts != current || previous.map({ now.timeIntervalSince($0.date) > 900 }) == true
+        else { return }
+        do {
+            try save(current.map { CountsSnapshot(counts: $0, date: now) })
+            // Once committed, a duplicate publication will skip both write and reload.
+            reload()
+        } catch {
+            // A locked or unavailable group cannot block a live activity.
+        }
+    }
+}
+#endif
