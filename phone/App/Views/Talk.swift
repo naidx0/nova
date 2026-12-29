@@ -126,10 +126,14 @@ struct Talk: View {
                         reading = false
                     }
                 }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    distanceToEnd(geometry) > 2
-                } action: { _, below in
-                    if below && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
+                // A lazy stack can refine its measured height after the first
+                // scroll. Retry only for a new target while the tail is offscreen.
+                .onScrollGeometryChange(for: CGFloat?.self) { geometry in
+                    guard distanceToEnd(geometry) > 2 else { return nil }
+                    return (geometry.contentSize.height + geometry.contentInsets.bottom
+                            - geometry.containerSize.height).rounded()
+                } action: { _, target in
+                    if target != nil && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .scrollEdgeEffectStyle(.hard, for: .top)
@@ -137,6 +141,7 @@ struct Talk: View {
                 VStack(alignment: .trailing, spacing: 8) {
                     if !follows {
                         Button("Latest message", systemImage: "arrow.down") {
+                            reading = false
                             follows = true
                             withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
                                 followTail(reader)
