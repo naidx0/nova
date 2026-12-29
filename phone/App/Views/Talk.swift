@@ -10,6 +10,8 @@ struct Talk: View {
 
     private var offline: Bool { desk.session?.reach == "Away" || desk.reach == "Away" }
 
+    private var title: String { desk.places == nil ? desk.session?.name ?? "Nova" : "New session" }
+
     private var subtitle: Text {
         let session = desk.session
         let state: String
@@ -49,7 +51,7 @@ struct Talk: View {
             Composer(desk: desk)
         }
         .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
-        .navigationTitle(desk.places == nil ? desk.session?.name ?? "Nova" : "New session")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(subtitle)
     }
@@ -68,7 +70,7 @@ struct Talk: View {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if typeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(desk.session?.name ?? "Nova").font(.headline)
+                            Text(title).font(.headline)
                             subtitle.font(.subheadline).foregroundStyle(Ink.words)
                         }
                         .accessibilityElement(children: .combine)
@@ -94,11 +96,11 @@ struct Talk: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(desk.rows.isEmpty ? .top : .bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
             // Only a gesture changes the reader's intent. A large burst of text can put the
             // bottom hundreds of points away without the person ever moving their finger.
-            .defaultScrollAnchor(follows && !reading ? .bottom : nil, for: .sizeChanges)
+            .defaultScrollAnchor(!desk.rows.isEmpty && follows && !reading ? .bottom : nil, for: .sizeChanges)
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting {
                     reading = true
@@ -109,12 +111,12 @@ struct Talk: View {
                 }
             }
             .onChange(of: desk.revision) { _, _ in
-                if follows && !reading { followTail(reader) }
+                if !desk.rows.isEmpty && follows && !reading { followTail(reader) }
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.visibleRect.maxY > 2
             } action: { _, below in
-                if below && follows && !reading { followTail(reader) }
+                if below && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
             }
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottomTrailing) {
@@ -253,7 +255,10 @@ struct Question: View {
             }
             if let why = row.why, !why.isEmpty { Text(why) }
             if let wants = row.wants, !wants.isEmpty {
-                Text(wants).font(.body.monospaced()).textSelection(.enabled)
+                Text(wants).font(.body.monospaced())
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
             if row.wants != nil && choices.count == 2 {
                 let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) :
@@ -264,6 +269,7 @@ struct Question: View {
                             Text(choices[index])
                                 .font(.body.weight(.medium))
                                 .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(index == 0 ? Color.black : Ink.words)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)

@@ -80,6 +80,21 @@ final class PhoneWalk: XCTestCase {
         return try JSONDecoder().decode(Witness.self, from: body)
     }
 
+    // Connections can briefly have no selected path after the relay restarts.
+    // Require a current path and verify that no action repeated while waiting.
+    private func reconnectedWitness(_ base: URL) async throws -> Witness {
+        let first = try await witness(base)
+        if first.relay { return first }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        repeat {
+            try await Task.sleep(for: .milliseconds(200))
+            let next = try await witness(base)
+            try require(next.sent == first.sent && next.allowed == first.allowed && next.paired == first.paired)
+            if next.relay { return next }
+        } while ContinuousClock.now < deadline
+        throw FailedStep(description: "No active relay at " + step)
+    }
+
     private func post(_ action: String, on base: URL) async throws {
         var request = URLRequest(url: base.appending(path: action))
         request.httpMethod = "POST"
@@ -158,6 +173,42 @@ final class PhoneWalk: XCTestCase {
         }
     }
 
+    private func firstPictures(base: URL, session: XCUIElement) async throws {
+        step = "Sessions"
+        try await post("day", on: base)
+        let home = app.buttons["home.allow"]
+        try require(home.waitForExistence(timeout: 20))
+        try require(home.isHittable)
+        try picture("15 Sessions")
+        step = "Inbox"
+        app.buttons["inbox"].tap()
+        let card = app.buttons["inbox.row"].firstMatch
+        try require(card.waitForExistence(timeout: 20))
+        if card.value as? String == "Collapsed" { card.tap() }
+        try require(app.buttons["inbox.action"].firstMatch.waitForExistence(timeout: 12))
+        try picture("13 Inbox")
+        step = "Stream"
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        try require(session.waitForExistence(timeout: 10))
+        session.tap()
+        let editor = app.descendants(matching: .any)["message"]
+        try require(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        editor.typeText("Check the beacon")
+        try require(app.buttons["send"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["send"].tap()
+        try require(words("The beacon", live: true).waitForExistence(timeout: 20))
+        try picture("05 Stream")
+        step = "Permission"
+        try await post("continue", on: base)
+        let allow = app.buttons["Allow"]
+        try require(allow.waitForExistence(timeout: 20))
+        try require(allow.isHittable)
+        try picture("06 Permission")
+        let proof = try await witness(base)
+        try require(proof.paired == 1 && proof.relay && proof.up > 0 && proof.down > 0)
+    }
+
     private func walk() async throws {
         let environment = ProcessInfo.processInfo.environment
         let control = try XCTUnwrap(environment["NOVA_WALK_URL"])
@@ -231,6 +282,10 @@ final class PhoneWalk: XCTestCase {
         if scan {
             let proof = try await witness(base)
             try require(proof.paired == 1 && proof.sent == 0 && proof.relay)
+            return
+        }
+        if environment["NOVA_CASE"] == "pictures" {
+            try await firstPictures(base: base, session: session)
             return
         }
         step = "Computers"
@@ -330,7 +385,7 @@ final class PhoneWalk: XCTestCase {
         try require(lastReply.frame.maxY <= field.frame.minY)
         try require(lastReply.isHittable)
         try picture("10 Reconnected")
-        let ended = try await witness(base)
+        let ended = try await reconnectedWitness(base)
         try require(ended.sent == 3)
         try require(ended.paired == 1)
         try require(ended.relay)
@@ -392,7 +447,7 @@ final class PhoneWalk: XCTestCase {
         try require(card.waitForNonExistence(timeout: 15))
         try require(app.buttons["Undo"].waitForExistence(timeout: 10))
         try picture("14 Cleared")
-        let final = try await witness(base)
+        let final = try await reconnectedWitness(base)
         try require(final.allowed == 2)
         try require(final.sent == 5)
         try require(final.paired == 1)
