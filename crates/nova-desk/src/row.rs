@@ -63,6 +63,18 @@ pub enum Is<'a> {
         about: &'a str,
         open: bool,
     },
+    /// The head of the work that goes on, and what that changed so far. Its newest steps follow, and once it is open all.
+    Run {
+        changes: Option<Changes>,
+        reads: Vec<Shot<'a>>,
+        open: bool,
+    },
+    /// How many lines came before those, one of each kind for its sign, and what they came to. A press opens the head.
+    Older {
+        steps: usize,
+        kinds: Vec<Line<'a>>,
+        about: &'a str,
+    },
     /// What it did next, by the agent's own words for it. A press opens it: its steps follow as rows of their own.
     Chapter {
         name: &'a str,
@@ -371,7 +383,10 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
         Body::Call(call) => Is::Work(Line {
             result: if call.state == CallState::CutOff && !was_stopped(call) {
                 words::CUT_OFF
-            } else if call.is_in_nova() || call.changes.is_some() && words::lines_of(call).is_none() {
+            } else if call.is_in_nova()
+                || call.changes.is_some() && words::lines_of(call).is_none()
+                || call.result == WELL
+            {
                 ""
             } else {
                 &call.result
@@ -467,16 +482,20 @@ fn together<'a>(line: &mut Line<'a>, all: &[&'a Item]) {
                 line.changes = line.changes.into_iter().chain(words::lines_of(call)).reduce(sum);
                 (call.took, &call.out)
             }
-            Body::Thought { took, .. } => {
-                line.took = took.and_then(words::took);
-                return;
-            }
+            Body::Thought { text, took } => (*took, text),
             _ => continue,
         };
         took += long.unwrap_or(0);
         out.push(&**said);
     }
     line.took = words::took(took);
+    if line.thought {
+        // Its name is in the line, so of one alone only the rest stands under it.
+        if line.open && all.len() > 1 {
+            line.out = out.iter().map(|it| it.trim()).collect::<Vec<_>>().join("\n\n").into();
+        }
+        return;
+    }
     if line.open && all.len() > 1 {
         line.out = out.join("\n").into();
     }
@@ -485,6 +504,9 @@ fn together<'a>(line: &mut Line<'a>, all: &[&'a Item]) {
     }
 }
 
+/// Some programs say this of a command that went well. That it did its place says.
+const WELL: &str = "exit 0";
+
 /// So many lines of a command that failed say why.
 const LAST: usize = 3;
 
@@ -492,10 +514,6 @@ const LAST: usize = 3;
 fn in_story<'a>(line: &mut Line<'a>, item: &'a Item, over: bool) {
     // It is over, so none of them is the one in front of it now.
     line.looks = None;
-    // That it went well its place says.
-    if line.result == "exit 0" {
-        line.result = "";
-    }
     match &item.body {
         // Its program did not say how it ended. The turn did not wait for more.
         Body::Call(call) if over && call.state == CallState::CutOff && call.tool != Tool::Agent => {
@@ -585,6 +603,19 @@ impl Chat {
         }
     }
 
+    /// Of the steps at these places only what their signs need. What they say may change without this line.
+    fn signs(&self, kinds: &[u64], wall: Wall) -> Vec<Line<'_>> {
+        let line = |n: &u64| match is(self.at(*n)?, self.thing, false, wall) {
+            Is::Work(Line { tool, did, to, looks, whole, .. }) => {
+                // What is not there has the sign of what its words lead to.
+                let whole = if did.is_some() && to.is_none() { whole } else { "" };
+                Some(Line { tool, did, to, looks, whole, ..Line::default() })
+            }
+            _ => None,
+        };
+        kinds.iter().filter_map(line).collect()
+    }
+
     fn shots(&self, places: &[u64]) -> Vec<Shot<'_>> {
         places.iter().filter_map(|n| shot(self.at(*n)?)).collect()
     }
@@ -596,19 +627,15 @@ impl Chat {
         let mut is = match self.made(slot.id) {
             Some(Made::Fold { took, about, open }) => Is::Fold { took: *took, about, open: *open },
             Some(Made::Rest { steps, kinds, reads, about, open }) => {
-                let line = |n: &u64| match is(self.at(*n)?, self.thing, false, wall) {
-                    // Only what its sign needs. What it says may change without this line.
-                    Is::Work(Line { tool, did, to, looks, whole, .. }) => {
-                        // What is not there has the sign of what its words lead to.
-                        let whole = if did.is_some() && to.is_none() { whole } else { "" };
-                        Some(Line { tool, did, to, looks, whole, ..Line::default() })
-                    }
-                    _ => None,
-                };
-                let kinds = kinds.iter().filter_map(line).collect();
                 // Open it leaves them to the lines under it.
                 let reads = if *open { vec![] } else { self.shots(reads) };
-                Is::Rest { steps: *steps, kinds, reads, about, open: *open }
+                Is::Rest { steps: *steps, kinds: self.signs(kinds, wall), reads, about, open: *open }
+            }
+            Some(Made::Run { changes, reads, open }) => {
+                Is::Run { changes: *changes, reads: self.shots(reads), open: *open }
+            }
+            Some(Made::Older { steps, kinds, about }) => {
+                Is::Older { steps: *steps, kinds: self.signs(kinds, wall), about }
             }
             Some(Made::Files(files)) => Is::Files(files),
             Some(Made::Chapter { name, wrong, figure, changes, open }) => {

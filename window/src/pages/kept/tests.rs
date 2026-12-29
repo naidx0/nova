@@ -169,7 +169,7 @@ fn find_has_the_bookmarks_by_that_word_and_by_their_folder() {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_bookmarks() {
-    for frame in ["gray", "black"] {
+    for frame in ["night", "ultra"] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 1.0);
         s.window.nova.act(|d| _ = d.set("frame", frame));

@@ -30,6 +30,9 @@ fn real(path: Option<&std::path::Path>) -> std::path::PathBuf {
 }
 
 fn main() -> ExitCode {
+    let lean = std::env::var("MallocSpaceEfficient").ok();
+    // SAFETY: nothing else runs yet. The real one does so too, and what it starts has to be told anew.
+    unsafe { nova_first::heard() };
     assert!(Places::is_try());
     let me = std::env::current_exe().expect("me");
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -75,7 +78,7 @@ fn main() -> ExitCode {
     let watched = home.is_watched(&me);
     let only = Lock(folder.join("window.lock"), RefCell::default());
     match home.begin(&me, version, &args, &only) {
-        Ok(Start::Here) => {}
+        Ok(Start::Here) => log(&format!("lean {lean:?}")),
         Ok(Start::Gone) => {
             return if home.is_home(&me).unwrap_or(false) { ExitCode::from(HANDED) } else { ExitCode::SUCCESS };
         }

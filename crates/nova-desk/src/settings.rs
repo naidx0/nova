@@ -1,6 +1,6 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
-use crate::{Desk, Fact, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
+use crate::{Desk, Fact, Ground, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
 use nova_model::{Browser, PageAnswer, Rights, ThingId, tools::Set};
 
 const LINES: [(Lines, &str, &str); 3] =
@@ -105,8 +105,8 @@ impl Setting {
 }
 
 impl Desk {
-    pub fn black_frame(&self) -> bool {
-        self.taste.black_frame
+    pub fn ground(&self) -> Ground {
+        self.taste.ground.with(self.taste.black_frame)
     }
 
     /// The bookmarks stand under the address of a page.
@@ -167,11 +167,11 @@ impl Desk {
             one(
                 "frame",
                 "Look",
-                "Window frame",
+                "Look",
                 "",
                 Way::Several,
-                [("gray", "Night"), ("black", "Ultra dark")].map(|(k, v)| (k.to_owned(), v.to_owned())).into(),
-                if self.black_frame() { "black" } else { "gray" }.into(),
+                Ground::ALL.map(|it| (it.key().to_owned(), it.name().to_owned())).into(),
+                self.ground().key().into(),
             ),
             one("lines", "Look", "Lines per session", "", Way::Several, lines, now.into()),
             switch("slim", "Look", "Slim list", "", self.slim()),
@@ -296,7 +296,8 @@ impl Desk {
             "size" => to.parse().into_iter().for_each(|to| self.show_size(to)),
             "lines" => LINES.iter().filter(|it| it.1 == to).for_each(|it| self.show_lines(it.0)),
             "frame" => {
-                self.taste.black_frame = to == "black";
+                self.taste.ground = Ground::ALL.into_iter().find(|it| it.key() == to).unwrap_or_default();
+                self.taste.black_frame = self.taste.ground.is_black();
                 self.stale = true;
                 self.show(crate::Show::Control);
             }

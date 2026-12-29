@@ -132,7 +132,7 @@ fn leads(nova: &mut Nova, does: impl FnOnce(&mut Desk)) {
 }
 
 fn go(nova: &mut Nova, id: ThingId) {
-    leads(nova, |d| d.go(View::Thing(id)));
+    leads(nova, |d| d.visit(View::Thing(id)));
 }
 
 impl Area for Left {
@@ -478,7 +478,7 @@ pub fn begin(nova: &mut Nova, project: Option<WorkspaceId>, group: Option<String
 
 /// Behind the name of a group: whether what is in it shows.
 fn arrow(doc: &mut Document, at: NodeId, open: bool) -> NodeId {
-    ui!(retain doc, at => <i:{if open { Icon::ChevronDown12 } else { Icon::ChevronRight12 }}/>)
+    ui!(retain doc, at => <i class="turns-open" class:open={open}><i:{Icon::ChevronRight12}/></i>)
 }
 
 /// Of a closed group in the slim list, whose number stands where a session has its sign.
@@ -636,11 +636,20 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let same = entry.line.trim().trim_end_matches('.') == entry.name.trim().trim_end_matches('.');
     let does = if same || entry.line == state { "" } else { &*entry.line };
     let waits = nova.desk.waits_for(id);
+    // The person's turn: the sign says how it stands, and the thing itself has the second line.
+    let turn = !tile && !settled && matches!(sign, Sign::NeedsYou | Sign::New | Sign::Stopped);
+    let wants = waits.map_or(does, |it| if it.wants.is_empty() { it.text } else { it.wants });
+    let wants = nova_model::first_line(wants).trim();
+    let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
+    let stands = if turn { "" } else { stands };
     let stays = if pinned { "Pinned" } else { "" };
     // In the order it is read, and what the line leaves out.
     let helpers = nova.desk.who_helps(id);
     // How many help never gives way to a long name of the project.
     let counts = !settled && !helpers.is_empty();
+    // The head of its folder says that name for all in it, and to be in no project is nothing to say.
+    let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
+    let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
@@ -684,7 +693,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 on:click={move |doc: &mut Document, ev: &mut Event| {
                     // Twice: another name.
                     let twice = own && ev.clicks == 2;
-                    open(doc, move |n| if twice { change::name(n, Named::Session(id)) } else { go(n, id) });
+                    open(doc, move |n| if twice {
+                        n.act(|d| d.keep_tab(View::Thing(id)));
+                        change::name(n, Named::Session(id));
+                    } else {
+                        go(n, id);
+                    });
                 }}
                 on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
                     if held && ev.button == PointerButton::Primary {
@@ -701,9 +715,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     else {
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
-                        <span class="end" class:digits={stands.is_empty()}>
+                        <span class="end" class:digits={!turn && stands.is_empty()}>
                             if let Some(it) = picture { {|doc: &mut Document, at| marks::picture(doc, at, it)} }
                             if sign == Sign::Limit && entry.until.is_some() { {|doc: &mut Document, at| pages::End::of(&entry).draw(doc, at)} }
+                            else if turn {}
                             else if !stands.is_empty() { {stands} }
                             else if let Some(since) = entry.since { {|doc: &mut Document, at| clock::short(doc, at, since)} }
                             else { {|doc: &mut Document, at| clock::brief(doc, at, entry.touched)} }
@@ -713,13 +728,14 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 if lines != Lines::One {
                     <span class="works-in">
                         <span class="grows where-it-works">
-                            if !counts || entry.project != nova_desk::words::NO_PROJECT { <span class="fades">{entry.project}</span> }
+                            if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
+                            else if let Some(name) = project { <span class="fades">{name}</span> }
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span>
                         <span class="far"><i:{marks::computer(entry.laptop)}/>{&entry.nick}</span>
                     </span>
                 }
-                if lines == Lines::Three { <span class="does fades">if let Some(seen) = entry.seen { {|doc: &mut Document, at| marks::away(doc, at, seen)} } else { {says} }</span> }
+                if lines == Lines::Three { <span class="does fades">if let Some(seen) = entry.seen { {|doc: &mut Document, at| marks::away(doc, at, seen)} } else if wants.is_some() { {project.unwrap_or_default()} } else { {says} }</span> }
                 }
             </button>
             if pages::listens(nova, Some(id)) { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(id))} }

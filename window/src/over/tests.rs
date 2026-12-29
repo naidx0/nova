@@ -1318,8 +1318,8 @@ fn beside_each_other() -> [Screen; 2] {
                 s.says(".pane.on .answer").contains(words) && s.window.nova.desk.running().is_empty()
             });
         }
-        let empty = s.window.nova.desk.tabs()[0].id;
-        s.window.nova.act(|d| d.close_tab(empty));
+        // The empty tab that each began with went when it was left.
+        assert_eq!(s.window.nova.desk.tabs().len(), 2);
         s.run(300.0);
     }
     both(|b| {

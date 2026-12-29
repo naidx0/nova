@@ -366,7 +366,7 @@ impl Chat {
 /// Behind the head, a chapter, a rest and all that a rest opens into, which begin with it.
 pub(crate) const ITEM: u32 = 1 << 30;
 
-fn changes<'a>(items: impl Iterator<Item = &'a Item>) -> Option<Changes> {
+pub(crate) fn changes<'a>(items: impl Iterator<Item = &'a Item>) -> Option<Changes> {
     let sum = |a: Changes, b: Changes| Changes { added: a.added + b.added, removed: a.removed + b.removed, ..a };
     items.filter_map(|i| crate::words::lines_of(call(i)?)).reduce(sum)
 }

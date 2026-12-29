@@ -5,9 +5,9 @@ use crate::world::*;
 use nova_desk::*;
 
 const TYPED: &[(&str, &str)] = &[
-    ("dark", "Window frame"),
-    ("dark mode", "Window frame"),
-    ("theme", "Window frame"),
+    ("dark", "Look"),
+    ("dark mode", "Look"),
+    ("theme", "Look"),
     ("memory", "Memory"),
     ("rules", "Memory"),
     ("sign in github", "Connections"),
@@ -107,9 +107,13 @@ fn every_setting_and_every_command_is_found_by_its_own_name() {
 #[test]
 fn a_choice_of_the_frame_and_of_the_search_is_taken_by_its_own_name() {
     let mut app = app();
-    for (words, key, to) in
-        [("ultra dark", "frame", "black"), ("Night", "frame", "gray"), ("bing", "search-with", "Bing")]
-    {
+    for (words, key, to) in [
+        ("ultra dark", "frame", "ultra"),
+        ("Night", "frame", "night"),
+        ("Black", "frame", "black"),
+        ("dusk", "frame", "dusk"),
+        ("bing", "search-with", "Bing"),
+    ] {
         let does = app.desk.can_do(words)[0].does;
         let Doable::Take(_, at) = does else { panic!("{words}: {does:?}") };
         assert_eq!(does, Doable::Take(app.desk.setting(key).unwrap().key, at), "{words}");

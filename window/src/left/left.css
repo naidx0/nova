@@ -134,11 +134,12 @@
 .wrong .end { color: var(--stopped); }
 .works-in { height: 17px; font: var(--row-second); color: var(--project); }
 /* Which computer it is on, in one column with how it stands. It ends where the time does. */
-.far { flex: none; display: flex; align-items: center; gap: 5px; color: var(--quiet); }
+.far { flex: none; display: flex; align-items: center; gap: 5px; }
 .far .ico { width: 14px; height: 14px; }
 .works-in .grows { margin-right: 0; }
 .where-it-works { display: flex; gap: 6px; min-width: 0; }
 .how-many { flex: none; }
+.wants { color: var(--words); }
 .session .does { display: block; height: 17px; font: var(--row-second); color: var(--quiet); }
 
 /* Under the pointer what one can do comes over the end of a session, and all its lines have faded away before that. */

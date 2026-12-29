@@ -466,7 +466,7 @@ fn pictures_of_very_much() {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_frame() {
     fn all(s: &mut Screen, name: &str) {
-        for frame in ["gray", "black"] {
+        for frame in ["night", "ultra"] {
             s.window.nova.act(|d| _ = d.set("frame", frame));
             for wide in [1440.0, 900.0, 480.0] {
                 s.window.ui.set_viewport(wide, 800.0, 2.0);

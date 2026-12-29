@@ -28,6 +28,7 @@ mod zip;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 pub use log::Doing;
@@ -55,6 +56,18 @@ pub fn fills_the_screen(address: &str) -> String {
 pub use win::TOLD;
 #[cfg(windows)]
 pub use win::{Pages, Was, extends, hello_goes, hello_there};
+
+/// What lies behind a page before it draws, and where it has not grown as fast as its room: one grey, as the window has it.
+static GROUND: AtomicU8 = AtomicU8::new(17);
+
+/// For all pages that open from now on. Those that are there get it with `Pages::has_ground`.
+pub fn ground_is(grey: u8) {
+    GROUND.store(grey, Ordering::Relaxed);
+}
+
+pub fn ground() -> u8 {
+    GROUND.load(Ordering::Relaxed)
+}
 
 /// The picture in `News::Seen`.
 pub fn bytes(jpeg: &str) -> Vec<u8> {

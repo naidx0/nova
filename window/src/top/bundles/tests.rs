@@ -269,7 +269,7 @@ fn a_group_is_reached_and_folded_with_the_keys() {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_groups_of_tabs() {
-    for frame in ["gray", "black"] {
+    for frame in ["night", "ultra"] {
         let mut s = pages(&["Hotel Avenida", "Flights to Lisbon", "Alfama walks", "Mail", "Invoices", "Bank", "News"]);
         s.window.nova.act(|d| _ = d.set("frame", frame));
         group(&mut s, "Lisbon", 3, &["Hotel Avenida", "Flights to Lisbon", "Alfama walks"]);

@@ -539,7 +539,7 @@ fn pictures_of_one_that_did_not_install_and_nobody_knows_why() {
 
 fn not_installed(reason: &str, says: &str, name: &str) {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
-    for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
         nova_desk::known::pretend(&format!("echo '{reason}'; echo bye {{agent}}"));
         let mut s = Screen::with(|data| agents(data, &json!([{"name": "codex", "label": "Codex"}])));
         s.window.nova.act(|d| _ = d.set("frame", ground));
@@ -898,11 +898,11 @@ fn pictures() {
         agents(data, &codex(false));
     };
     let shows = |s: &mut Screen, name: &str| {
-        for dark in ["gray", "black"] {
+        for dark in ["night", "ultra"] {
             s.window.nova.act(|d| d.set("frame", dark));
             s.shots(&format!("first-{name}-{dark}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 800.0)], 400.0);
         }
-        s.window.nova.act(|d| d.set("frame", "gray"));
+        s.window.nova.act(|d| d.set("frame", "night"));
     };
     let mut s = Screen::with(|data| {
         nobody(data);
@@ -941,7 +941,7 @@ fn pictures_of_one_on_its_way() {
     let line = "echo 'curl: (6) Could not resolve host: example.test' for {agent}";
     nova_desk::known::pretend(&format!("{line}; until [ -f '{}' ]; do sleep 0.1; done", go.display()));
     let shows = |s: &mut Screen, name: &str| {
-        for dark in ["gray", "black"] {
+        for dark in ["night", "ultra"] {
             s.window.nova.act(|d| d.set("frame", dark));
             s.shots(&format!("way-{name}-{dark}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)], 400.0);
         }
@@ -966,11 +966,11 @@ fn pictures_of_one_on_its_way() {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_first_ten_minutes() {
     let shows = |s: &mut Screen, name: &str| {
-        for dark in ["gray", "black"] {
+        for dark in ["night", "ultra"] {
             s.window.nova.act(|d| d.set("frame", dark));
             s.shots(&format!("ten-{name}-{dark}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)], 500.0);
         }
-        s.window.nova.act(|d| d.set("frame", "gray"));
+        s.window.nova.act(|d| d.set("frame", "night"));
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.run(300.0);
     };

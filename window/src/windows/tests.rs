@@ -177,7 +177,7 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     assert_eq!(s.says(".question .pill"), "Let it press\nNot now");
     assert_eq!(s.says(".lent-pill"), "Needs your mouseLet it press");
     s.run(250.0);
-    assert_eq!(s.says(".session .end"), "Needs you");
+    assert_eq!(s.all(".session.asks").len(), 1);
     assert_eq!(did(&mut s), Vec::<&str>::new());
     s.press(".question .pill.main");
     s.until("the mouse is lent", |s| seen(&s.window.nova).did == ["mouse"]);
@@ -629,7 +629,7 @@ fn what_a_window_waits_for_is_asked_and_answered_on_another_computer_too() {
     };
     news(&mut s, News::Held(Holder::Agent(Uuid::now_v7())));
     news(&mut s, News::Mouse(Some("to press \"Save\"".into())));
-    both(&mut s, &mut b, "it needs me there", &|_, b| b.says(".session .end") == "Needs you");
+    both(&mut s, &mut b, "it needs me there", &|_, b| !b.all(".session.asks").is_empty());
     b.press(".session .what");
     b.until("the question", |b| b.says(".asked").contains("May I use your mouse"));
     let _ = did(&mut s);
@@ -642,7 +642,7 @@ fn what_a_window_waits_for_is_asked_and_answered_on_another_computer_too() {
     news(&mut s, News::YourTurn("Type your name, then I go on.".into()));
     s.window.nova.act(|d| d.stop(thing));
     both(&mut s, &mut b, "my turn", &|_, b| {
-        b.says(".session .end") == "Needs you" && b.says(".asked").contains("Type your name")
+        !b.all(".session.asks").is_empty() && b.says(".asked").contains("Type your name")
     });
     let _ = did(&mut s);
     b.run(1100.0);
@@ -1233,21 +1233,16 @@ fn a_tab_is_lent_to_an_agent_or_not_at_all() {
 
 /// Nobody could take it back there any more.
 #[test]
-fn what_was_lent_in_a_new_tab_ends_when_that_closes_unused() {
+fn what_was_lent_in_a_new_tab_ends_when_that_is_left_unused() {
     let (mut s, thing) = start();
     s.press("#new-tab");
     s.run(100.0);
-    let new = s.window.nova.here().unwrap();
-    assert_ne!(new, thing);
+    assert_ne!(s.window.nova.here(), Some(thing));
     let said = tab(&mut s, 1, "Till");
     assert_eq!(s.says(".tab-line"), "May use TillStop lending", "one sees it before the first word");
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     s.run(100.0);
-    assert!(!ended(&said), "the tab is still there to come back to");
-    s.window.nova.act(|d| d.go(View::New(new)));
-    s.key(Key::Char('w'), Modifiers { primary: true, ..Modifiers::default() });
-    s.run(100.0);
-    assert!(ended(&said));
+    assert!(ended(&said), "an empty tab goes when it is left, and what it had is given back");
 }
 
 #[test]

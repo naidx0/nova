@@ -106,10 +106,11 @@ fn act_kind(act: &Act) -> usize {
         Act::RightsHere { .. } => 61,
         Act::DropLasting(_) => 62,
         Act::Browses { .. } => 63,
+        Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
     }
 }
-const ACTS: usize = 65;
+const ACTS: usize = 66;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -132,6 +133,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             Act::Say { thing, item: ItemId::new(), text: format!("@agent\n{}", text()), files, pick: None, how }
         }
         11 => Act::TakeBack { item: ItemId(id) },
+        65 => Act::Waiting {
+            thing,
+            does: DoWaiting::Hold { item: ItemId(id), by: Uuid::nil(), draft: Default::default() },
+        },
         12 => Act::SendAgain { item: ItemId(id) },
         54 => Act::SendNow { item: ItemId(id) },
         13 => Act::Stop { thing },

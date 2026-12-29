@@ -3,8 +3,9 @@ use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use iroh::address_lookup::memory::MemoryLookup;
-use nova_desk::{Fact, View, load_words};
-use nova_model::health::{Load, Span, Used};
+use nova_desk::{Fact, Out, View, load_words};
+use nova_model::health::{By, Load, Span, Takes, Used};
+use nova_model::{Down, Get, Got, Up};
 use stencil_effects::glyph::DocumentGlyphEffects;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 use stencil_window::Doc;
@@ -544,6 +545,51 @@ fn the_disk_says_what_there_is_to_clear_and_one_press_clears_it() {
     let says = s.says("#activity");
     let left = says.split("Sessions and files").nth(1).and_then(|it| it.split(" MB").next()?.parse::<u32>().ok());
     assert!(left.is_some_and(|it| (80..=82).contains(&it)), "{says}");
+}
+
+/// From the second start on it is as high in its first picture as when the computer has answered.
+#[test]
+fn the_card_of_the_disk_keeps_the_height_that_it_had() {
+    let mut s = Screen::with(|data| {
+        for file in ["copies/one", "previews/ab12/state.glb"] {
+            std::fs::create_dir_all(data.join(file).parent().unwrap()).unwrap();
+            std::fs::write(data.join(file), vec![0; 40_000_000]).unwrap();
+        }
+    });
+    let looks = |s: &mut Screen| {
+        let number = s.one("#says-disk");
+        s.over(number);
+        s.until("the card", |s| !s.all(".foot-card").is_empty());
+    };
+    let high = |s: &Screen| s.window.ui.box_size(s.one(".foot-card")).h;
+    s.until("the computer was looked at", |s| !s.all("#says-disk").is_empty());
+    looks(&mut s);
+    s.until("its numbers", |s| s.says(".foot-card").contains("40 MB"));
+    let (first, own) = (high(&s), s.says(".foot-card").contains("Sessions and files"));
+    s.run(300.0);
+    let mut s = s.again();
+    s.until("the computer was looked at", |s| !s.all("#says-disk").is_empty());
+    // The question does not reach the computer: a small folder is counted before the card is there.
+    let held = s.window.nova.act(|d| {
+        d.ask_takes(nova_desk::HERE, true);
+        d.take().into_iter().find_map(|it| match it {
+            Out::Say { up: Up::Get { id, get: Get::Takes { disk: true } }, .. } => Some(id),
+            _ => None,
+        })
+    });
+    looks(&mut s);
+    s.run(300.0);
+    assert!(!s.says(".foot-card").contains("40 MB"), "nobody answered yet: {}", s.says(".foot-card"));
+    let before = high(&s);
+    let takes = |by, size| Takes { by, busy: 0.0, size };
+    let mut all = vec![takes(By::Copies, 0.04), takes(By::Previews, 0.04)];
+    // Its own store is said only from half a megabyte on.
+    all.extend(own.then(|| takes(By::Nova, 0.001)));
+    let id = held.expect("the question");
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Got { id, got: Ok(Got::Takes(all)) }));
+    s.run(300.0);
+    assert!(s.says(".foot-card").contains("40 MB"), "{}", s.says(".foot-card"));
+    assert_eq!([before, high(&s)], [first; 2], "{}", s.says(".foot-card"));
 }
 
 /// The names of what else runs on a computer stay on its own screen.
@@ -1232,10 +1278,10 @@ fn pictures_of_the_cards_and_the_list() {
     };
     s.window.nova.desk.hear(nova_desk::HERE, nova_model::Down::Plans(vec![plan]));
     for (w, h, frame, named) in [
-        (860.0, 900.0, "gray", "night"),
-        (860.0, 900.0, "black", "ultra"),
-        (1440.0, 900.0, "gray", "night"),
-        (1440.0, 900.0, "black", "ultra"),
+        (860.0, 900.0, "night", "night"),
+        (860.0, 900.0, "ultra", "ultra"),
+        (1440.0, 900.0, "night", "night"),
+        (1440.0, 900.0, "ultra", "ultra"),
     ] {
         s.window.nova.act(|d| _ = d.set("frame", frame));
         s.window.ui.set_viewport(w, h, 2.0);

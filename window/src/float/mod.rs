@@ -522,6 +522,10 @@ impl Float {
     }
 
     fn open(&mut self, doc: &mut Document, nova: &Nova, open: Open, top: bool) {
+        // The one before is drawn until it has faded. It can be the same one, and whoever looks for a name means this one.
+        for it in doc.query_all(".sheet.bye [id]").unwrap_or_default() {
+            doc.remove_attr(it, "id");
+        }
         let node = doc.create(Tag::Div);
         doc.add_class(node, "sheet");
         doc.add_class(node, "glass");

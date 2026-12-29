@@ -120,6 +120,7 @@ pub const SEND_AGAIN: &str = "Send again";
 /// The same on the card, where the message does not stand.
 pub const SEND_IT_AGAIN: &str = nova_model::SEND_IT_AGAIN;
 pub const SEND_NOW: &str = "Send now";
+pub const STOPS_NEXT: &str = "Esc again to stop";
 /// Beside a command that could not be ended by itself.
 pub const STOP_TURN: &str = "Stop the turn";
 /// What an agent hears when the person is done with a page it had.
@@ -448,6 +449,8 @@ pub const WAITS: &str = "Waiting for the model";
 pub const LOOKS: &str = "Looking at the project";
 /// It has answered, and says of this moment neither what it thinks nor what it does.
 pub const AT_WORK: &str = "At work";
+/// Over the steps of the work that goes on.
+pub const WORKING: &str = "Working";
 /// As the engine says it.
 pub const SHORTENS: &str = "Shortening its memory";
 pub const WRITES: &str = "Writing the answer";
@@ -867,6 +870,20 @@ pub fn reads_after(command: &str) -> String {
 pub const READS_DONE: &str = "Reads it when it is done";
 /// Somebody wanted a message back a moment too late.
 pub const HAS_READ: &str = "It has read this already.";
+/// It was read while the person changed it, and the changed words stand in the box.
+pub const WAS_READ: &str = "It was read already. Your changed words are in the box.";
+/// The same when that window is gone: they stand in the list of what waits.
+pub const CHANGED_LATE: &str = "Changed, not sent";
+pub const WAS_REMOVED: &str = "It was removed elsewhere. Your changed words are in the box.";
+pub const NOT_KEPT: &str = "It is being changed elsewhere. Your words are in the box.";
+pub const ONE_AT_A_TIME: &str = "Another waiting message is still being changed.";
+pub const NOT_READ_YET: &str = "Sent, not read yet";
+pub const WAITS_FOR_YOU: &str = "Waits until you are done";
+pub const CHANGED_ELSEWHERE: &str = "Being changed on another computer";
+/// In a window that was closed, or a computer that went to sleep.
+pub const WERE_CHANGING: &str = "You were changing this";
+/// Its agent can neither give a message back nor leave it out.
+pub const TOO_LATE: &str = "Sent, too late to change";
 
 /// The person wanted a message back that this one had and could not give back.
 pub fn left_out(name: &str) -> String {
@@ -1073,7 +1090,8 @@ pub fn helped(ends: Ends, took: Ms) -> String {
     std::iter::once(ends.helped()).chain(ends.rest()).chain(took_them(took)).collect::<Vec<_>>().join(", ")
 }
 
-pub(crate) fn took_them(took: Ms) -> Option<String> {
+/// The same as `took`, at the end of a line.
+pub fn took_them(took: Ms) -> Option<String> {
     (took >= 1000).then(|| clock(took))
 }
 
@@ -1321,6 +1339,11 @@ pub fn run_took(it: &Run) -> String {
         .flatten()
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// At a sign, where two digits would cover what they stand on.
+pub fn few(count: usize) -> String {
+    if count > 9 { "9+".into() } else { count.to_string() }
 }
 
 /// How long something took. Under a second nobody waited, so nothing is said.

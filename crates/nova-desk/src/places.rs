@@ -675,6 +675,8 @@ pub(crate) struct Places {
     pub now: Option<TabId>,
     /// Every open tab, the last used one first, and the command centre among them.
     used: Vec<TabId>,
+    /// The tab of a session that was only looked at, and how much stood in it then. The next one takes its place.
+    pub visited: Option<(TabId, usize)>,
     /// The last closed at the end, with the place it had.
     closed: Vec<(usize, Tab)>,
     /// The groups that are open at the left, by their names, and whether the first one is not.
@@ -829,6 +831,16 @@ impl Places {
         };
         self.tabs.insert(here.unwrap_or(self.tabs.len()), tab);
         self.go(id);
+    }
+
+    /// The empty tab in front is a new one again, in its place.
+    pub fn afresh(&mut self, view: View, project: Option<WorkspaceId>) {
+        self.walk = None;
+        let at = self.id();
+        if let Some(tab) = self.here_mut() {
+            tab.tree = Tree::Pane { id: at, view, tabs: vec![], hidden: false, of: None };
+            (tab.at, tab.full, tab.project) = (at, None, project);
+        }
     }
 
     /// The tab in front was made while they stood in this group.
@@ -1064,6 +1076,21 @@ impl Places {
         }
     }
 
+    /// The tab in front stands where this one stood, which can be opened again.
+    pub fn replaces(&mut self, old: TabId, now: Ms) {
+        let next = self.tabs.iter().position(|it| it.id == old).and_then(|at| self.tabs.get(at + 1)).map(|it| it.id);
+        let new = self.now;
+        self.close(old, Some(now));
+        if let Some(new) = new {
+            self.reorder(new, next);
+        }
+    }
+
+    /// Whether the person is on their way through the tabs with Ctrl held.
+    pub fn walks(&self) -> bool {
+        self.walk.is_some()
+    }
+
     fn closes(&mut self, at: usize, mut tab: Tab) {
         // With its sign-in it is over.
         if tab.tree.any(&is_allow) && !tab.cut(&|_, view| is_allow(view)) {
@@ -1145,7 +1172,7 @@ impl Places {
     }
 
     /// The same for this one. Nothing: all that was in it is open by now.
-    pub fn reopen_this(&mut self, id: TabId) -> Option<Option<(ThingId, View)>> {
+    fn reopen_this(&mut self, id: TabId) -> Option<Option<(ThingId, View)>> {
         self.walk = None;
         let (at, mut tab) = self.closed.remove(self.closed.iter().rposition(|it| it.1.id == id)?);
         if !self.is_left(&mut tab) {
@@ -1161,6 +1188,7 @@ impl Places {
     }
 
     /// The last closed one first.
+    #[cfg(test)]
     pub fn closed(&self) -> impl Iterator<Item = &Tab> {
         self.closed.iter().rev().map(|it| &it.1)
     }

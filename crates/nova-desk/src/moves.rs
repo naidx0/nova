@@ -189,6 +189,7 @@ mod tests {
     fn a_tab_lands_in_another_window_with_its_words_and_leaves_none_behind() {
         let (mut one, mut other) = (window(1), window(2));
         let stays = one.new_tab(Strip::Agent);
+        one.typed(stays, "Another one");
         let goes = one.new_tab(Strip::Agent);
         one.typed(goes, "Half a thought");
         one.take();

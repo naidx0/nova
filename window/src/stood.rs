@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nova_desk::Ground;
 use serde::{Deserialize, Serialize};
 use stencil_window::{Host, Rect, Size, Vec2};
 
@@ -28,14 +29,16 @@ pub struct Stood {
     pub high: f32,
     #[serde(default)]
     pub full: bool,
-    /// The frame is black, so that the window has that colour before its first picture.
+    /// The look, so that the window has its colour before its first picture. `black` says it to an older Nova.
     #[serde(default)]
     pub black: bool,
+    #[serde(default)]
+    pub ground: Ground,
 }
 
 impl Stood {
-    pub fn opens(self) -> (Size, Option<Vec2>, bool) {
-        (Size::new(self.wide, self.high), Some(Vec2::new(self.x, self.y)), self.black)
+    pub fn opens(self) -> (Size, Option<Vec2>, Ground) {
+        (Size::new(self.wide, self.high), Some(Vec2::new(self.x, self.y)), self.ground.with(self.black))
     }
 
     /// A little below and to the right, and smaller where the screen ends there.
@@ -81,14 +84,15 @@ fn read(folder: &Path) -> Option<Stood> {
 }
 
 /// How large it opens and where. Nothing says where the first time: the system puts it in the middle.
-pub fn opens(folder: Option<PathBuf>) -> (Size, Option<Vec2>, bool) {
-    folder.and_then(|it| read(&it)).map_or((COMES, None, false), Stood::opens)
+pub fn opens(folder: Option<PathBuf>) -> (Size, Option<Vec2>, Ground) {
+    folder.and_then(|it| read(&it)).map_or((COMES, None, Ground::default()), Stood::opens)
 }
 
 /// Where another window opens that comes out of this one.
-pub fn beside(host: &Host, black: bool) -> Stood {
+pub fn beside(host: &Host, ground: Ground) -> Stood {
     let (frame, inside) = (host.window().frame(), host.size());
-    let it = Stood { x: frame.x, y: frame.y, wide: inside.w, high: inside.h, full: false, black };
+    let it =
+        Stood { x: frame.x, y: frame.y, wide: inside.w, high: inside.h, full: false, black: ground.is_black(), ground };
     let screens: Vec<Rect> = host.displays().iter().map(|it| it.work_area).collect();
     let middle = (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
     let on = |it: &&Rect| (it.x..it.x + it.w).contains(&middle.0) && (it.y..it.y + it.h).contains(&middle.1);
@@ -96,10 +100,11 @@ pub fn beside(host: &Host, black: bool) -> Stood {
 }
 
 /// Where one opens that was pulled out of this one, and let go at this place of it.
-pub fn under(host: &Host, black: bool, at: (f32, f32)) -> Stood {
+pub fn under(host: &Host, ground: Ground, at: (f32, f32)) -> Stood {
     let screens: Vec<Rect> = host.displays().iter().map(|it| it.work_area).collect();
     let (frame, inside) = (host.window().frame(), host.size());
-    Stood { x: frame.x, y: frame.y, wide: inside.w, high: inside.h, full: false, black }.at(at, &screens)
+    Stood { x: frame.x, y: frame.y, wide: inside.w, high: inside.h, full: false, black: ground.is_black(), ground }
+        .at(at, &screens)
 }
 
 /// Follows the window while it is open.
@@ -110,7 +115,7 @@ pub struct Stands {
     now: Option<Stood>,
     kept: Option<Stood>,
     /// The window and its inside, as they were seen last.
-    seen: Option<(Rect, Size, bool)>,
+    seen: Option<(Rect, Size, Ground)>,
 }
 
 impl Stands {
@@ -135,7 +140,7 @@ impl Stands {
         }
     }
 
-    pub fn sees(&mut self, host: &Host, black: bool) {
+    pub fn sees(&mut self, host: &Host, ground: Ground) {
         let window = host.window();
         // Neither where it hides nor the whole screen is a place to come back to.
         if self.folder.is_none() || !window.is_visible() || host.is_fullscreen() {
@@ -143,12 +148,20 @@ impl Stands {
         }
         // Whether it fills the screen takes the system long to say, and it cannot change without the place.
         let (frame, inside) = (window.frame(), host.size());
-        if self.seen.replace((frame, inside, black)) == Some((frame, inside, black)) {
+        if self.seen.replace((frame, inside, ground)) == Some((frame, inside, ground)) {
             return;
         }
         let back = host.restored_place();
         let (size, at) = back.unwrap_or((inside, frame.origin()));
-        self.now = Some(Stood { x: at.x, y: at.y, wide: size.w, high: size.h, full: back.is_some(), black });
+        self.now = Some(Stood {
+            x: at.x,
+            y: at.y,
+            wide: size.w,
+            high: size.h,
+            full: back.is_some(),
+            black: ground.is_black(),
+            ground,
+        });
     }
 
     /// When somebody goes to another program, and when it closes. Whole, or the old one stays.
@@ -171,7 +184,7 @@ mod tests {
     const TWO: Rect = Rect::new(-1280.0, 0.0, 1280.0, 984.0);
 
     fn at(x: f32, y: f32, wide: f32, high: f32) -> Stood {
-        Stood { x, y, wide, high, full: false, black: false }
+        Stood { x, y, wide, high, full: false, black: false, ground: Ground::Night }
     }
 
     #[test]
@@ -205,24 +218,34 @@ mod tests {
     fn it_is_kept_between_two_starts_and_what_makes_no_sense_is_not_used() {
         let folder = tempfile::tempdir().unwrap();
         let open = || opens(Some(folder.path().into()));
-        assert_eq!(open(), (COMES, None, false), "the first time");
+        assert_eq!(open(), (COMES, None, Ground::Night), "the first time");
         let mut it = Stands::of(folder.path());
-        it.now = Some(Stood { full: true, black: true, ..at(-900.0, 40.0, 1000.0, 640.0) });
+        it.now = Some(Stood { full: true, black: true, ground: Ground::Black, ..at(-900.0, 40.0, 1000.0, 640.0) });
         it.keep();
-        assert_eq!(open(), (Size::new(1000.0, 640.0), Some(Vec2::new(-900.0, 40.0)), true));
+        assert_eq!(open(), (Size::new(1000.0, 640.0), Some(Vec2::new(-900.0, 40.0)), Ground::Black));
         assert!(Stands::of(folder.path()).kept.unwrap().full);
         // The colour of the window before there is a sheet is the one that the sheet has.
-        let tokens = include_str!("tokens.css");
-        for (name, black) in [("navigation", false), ("black-frame", true)] {
-            let hex = format!("{:02x}", crate::start::first_ground(black)).repeat(3);
-            assert!(tokens.contains(&format!("--{name}: #{hex};")), "{name} is #{hex}");
+        let (tokens, looks) = (include_str!("tokens.css"), include_str!("looks.css"));
+        let of =
+            |ground: Ground| looks.split('}').find(|it| it.contains(&format!(":root.{}, ", ground.key()))).unwrap();
+        for ground in Ground::ALL {
+            let (sheet, name) = match ground {
+                Ground::Night => (tokens, "navigation"),
+                Ground::Ultra => (tokens, "black-frame"),
+                own => (of(own), "navigation"),
+            };
+            let hex = format!("{:02x}", crate::start::first_ground(ground)).repeat(3);
+            assert!(sheet.contains(&format!("--{name}: #{hex};")), "{name} of {ground:?} is #{hex}");
         }
         // One that was kept before there was a choice.
         fs::write(folder.path().join(FILE), r#"{"x":0,"y":0,"wide":900,"high":900}"#).unwrap();
-        assert!(!open().2);
+        assert_eq!(open().2, Ground::Night);
+        // And one from while there were two of them.
+        fs::write(folder.path().join(FILE), r#"{"x":0,"y":0,"wide":900,"high":900,"black":true}"#).unwrap();
+        assert_eq!(open().2, Ground::Ultra);
         for bad in ["", "{", r#"{"x":0,"y":0,"wide":3,"high":3}"#, r#"{"x":1e30,"y":0,"wide":900,"high":900}"#] {
             fs::write(folder.path().join(FILE), bad).unwrap();
-            assert_eq!(open(), (COMES, None, false), "{bad}");
+            assert_eq!(open(), (COMES, None, Ground::Night), "{bad}");
         }
     }
 

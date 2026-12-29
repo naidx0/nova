@@ -472,7 +472,7 @@
 .centre-run.wrong .fades { color: var(--stopped); }
 .does-head { display: flex; align-items: center; gap: 12px; min-height: 36px; font: var(--row-second); color: var(--words3); }
 .does-was { flex: 1; min-width: 0; justify-content: flex-start; gap: 6px; margin-left: -10px; font: inherit; color: inherit; }
-.does-was .arrow { display: grid; place-items: center; transition: transform var(--comes) var(--lands); }
+.does-was .arrow { display: grid; place-items: center; transition: transform var(--unrolls) var(--lands); }
 .does-was .arrow.down { transform: rotate(90deg); }
 .does-gone { padding-bottom: 6px; }
 .does-gone p { display: flex; justify-content: space-between; gap: 12px; height: 28px; align-items: center; font: var(--row-second); color: var(--words3); }

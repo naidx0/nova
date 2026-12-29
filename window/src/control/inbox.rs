@@ -31,7 +31,9 @@ fn is_here(page: &Page, at: At) -> bool {
 fn picture(nova: &Nova, at: At) -> Result<Icon, Sign> {
     let id = match at {
         At::Need(Need::Decision(id)) | At::Away(Need::Decision(id)) | At::Many(id) => id,
-        At::Need(Need::Typed(_)) | At::Away(Need::Typed(_)) => return Ok(Icon::MessageSquare),
+        At::Need(Need::Typed(_) | Need::Waits(_)) | At::Away(Need::Typed(_) | Need::Waits(_)) => {
+            return Ok(Icon::MessageSquare);
+        }
         _ => return Err(Sign::NeedsYou),
     };
     match nova.desk.decision(id).map(|it| &*it.source) {
@@ -69,7 +71,7 @@ pub fn answered(doc: &mut Document, at: NodeId, through: &Through, id: u64) -> N
 pub fn id_of(at: At) -> String {
     match at {
         At::Need(Need::Decision(id)) => format!("need-{id}"),
-        At::Need(Need::Asks(id) | Need::Typed(id)) => format!("need-{id}"),
+        At::Need(Need::Asks(id) | Need::Typed(id) | Need::Waits(id)) => format!("need-{id}"),
         At::Need(Need::Errand(id)) => format!("need-{id}"),
         At::Away(need) => format!("away-{}", id_of(At::Need(need))),
         At::Many(id) => format!("many-{id}"),
@@ -131,6 +133,13 @@ pub fn key_of(does: &Press, nth: usize) -> String {
         Press::Check(_) => "check",
         Press::Nova(_) => "answer",
         Press::Rescue(_) => "rescue",
+        Press::Changed(_, with) => {
+            if *with {
+                "changed"
+            } else {
+                "unchanged"
+            }
+        }
         Press::ThrowAway(_) => "throw",
         Press::Answer(..) | Press::Tick(..) => return format!("choice-{nth}"),
         Press::Decide(_, n) => return format!("choice-{n}"),
@@ -163,7 +172,7 @@ pub fn replies(nova: &mut Nova, of: About, leads: View, it: &Reply) {
 /// To where all of it stands.
 pub fn opens(nova: &mut Nova, of: About, leads: View) {
     let there = nova.desk.front() == leads;
-    nova.act_then_type(|d| d.go(leads));
+    nova.act_then_type(|d| d.visit(leads));
     let About::Talk(id) = of else { return };
     if there {
         super::came::comes_to(nova, id);

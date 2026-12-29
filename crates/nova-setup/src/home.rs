@@ -455,7 +455,7 @@ impl Home {
         // Not where the file was opened: that may be a stick that somebody wants to pull out.
         run.args(args).current_dir(&self.places.root);
         run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        nova_first::alone(|| run.spawn())
+        nova_first::alone(|| nova_first::lean(&mut run).spawn())
     }
 
     /// The window of this version is there. From now on it is the one that ran well, and everything around it follows:

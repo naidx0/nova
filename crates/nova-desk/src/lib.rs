@@ -64,6 +64,7 @@ pub mod settings;
 mod short;
 pub mod skills;
 pub mod sorts;
+mod steers;
 mod story;
 mod swap;
 pub mod table;
@@ -72,6 +73,7 @@ mod taste;
 pub mod there;
 pub mod through;
 mod usage;
+mod waits;
 pub mod went;
 pub mod words;
 
@@ -88,7 +90,7 @@ pub use eight::Leaves;
 pub use find::Hit;
 pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
-pub use holds::{Closed, GoesOn};
+pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Trace};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, load_meters, load_words, percent, size, speed};
@@ -102,9 +104,11 @@ pub use plans::{Doing, Far, Under, far, goes, plan_says};
 pub use row::{Is, Line, Message, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
+pub use steers::BOX_KEYS;
 pub use swap::{Speaker, Swap};
 pub use takes::{Taker, memory};
 pub use usage::{Even, Extra, Limit, Model as ModelUse, Much, Other, Plan as PlanUse, Series};
+pub use waits::Waits;
 
 use acts::Slip;
 use chat::Chat;
@@ -126,7 +130,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{SHARED, SignIns};
+pub use taste::{Ground, SHARED, SignIns};
 use uuid::Uuid;
 
 /// Items a thread opens with, and how many a page before them has.
@@ -500,6 +504,15 @@ pub struct Desk {
     answered: BTreeSet<Uuid>,
     /// Messages that the person wants back and that their agent may have read. What it says comes with the message.
     wants_back: BTreeSet<ItemId>,
+    /// The messages that wait and are being changed here.
+    edits: BTreeMap<ThingId, waits::Edit>,
+    /// Escape was pressed in its box, and when.
+    escaped: Option<(ThingId, Ms)>,
+    /// Which of the person's own words the arrow brought into the box.
+    recalled: Option<(ThingId, ItemId)>,
+    /// What was removed of those that wait, the last one last, and whether it is to come back once its agent has given it
+    /// back.
+    removed: Vec<(ThingId, ItemId, waits::Undo)>,
     chats: Vec<Chat>,
     /// The files of projects, or of the folder in which one works for them, and when they were asked for.
     names: HashMap<(WorkspaceId, Option<String>), (Ms, Arc<Files>)>,
@@ -706,7 +719,10 @@ impl Desk {
         }
         // Those that know their computer first: the others only know the road to it.
         slips.sort_by_key(|(_, kept)| kept.host.is_none());
-        for (about, kept) in slips {
+        for (about, mut kept) in slips {
+            let edit = kept.slip.edit.as_ref().map(|it| &it.words);
+            let named = edit.map(|it| desk.names_in(&it.text, &it.files)).unwrap_or_default();
+            kept.slip.edit_in_box(&named);
             // Where it was seen last counts more than where it was meant to go.
             let h = desk.host_of(about).unwrap_or_else(|| desk.host_at(kept.host, kept.road));
             desk.seq = kept.slip.acts.iter().map(|s| s.seq).fold(desk.seq, u64::max);
@@ -798,6 +814,8 @@ impl Desk {
     pub fn time(&mut self, now: Ms) {
         self.now = now;
         self.comes_back();
+        self.tell_edits();
+        self.escape_over(None);
         // A plan that opens again is something that the person can go on with.
         if self.groups.opens.take_if(|at| *at <= now).is_some() {
             self.stale = true;
@@ -1236,7 +1254,8 @@ impl Desk {
                 self.stale |= order
                     || place
                     || stands(&a) != stands(&b)
-                    || (a.times.later, a.without) != (b.times.later, b.without);
+                    || (a.times.later, a.without) != (b.times.later, b.without)
+                    || a.waiting.held != b.waiting.held;
                 self.hosts[h].makes |= a.busy() && !b.busy();
                 if b.settled && !a.settled {
                     self.show(Show::Over(thing));
@@ -1483,6 +1502,13 @@ impl Desk {
             // One from before this has nothing to say.
             (Asked::Takes(disk), got) => {
                 let all = if let Ok(Got::Takes(all)) = got { all } else { vec![] };
+                if let Some(host) = self.hosts[h].id.filter(|_| disk && !all.is_empty()) {
+                    let kinds: Vec<_> = all.iter().filter(|it| takes::is_said(it)).map(|it| it.by.clone()).collect();
+                    if self.taste.folders.get(&host) != Some(&kinds) {
+                        self.taste.folders.insert(host, kinds);
+                        self.stale = true;
+                    }
+                }
                 *self.hosts[h].takes.of(disk) = Some((self.now, all));
                 self.show(Show::Takes);
             }
@@ -1745,6 +1771,49 @@ impl Desk {
         } else if !self.places.restore(view) {
             self.places.open(view, self.strip(view), None, false);
         }
+    }
+
+    /// The person looks at something. A session that has no tab takes the place of the last one that was only looked at.
+    pub fn visit(&mut self, view: View) {
+        let one = |id: ThingId| self.thing(id).is_some_and(Thing::is_thread) && !self.is_nova(id);
+        let new = view.thing().filter(|id| view == View::Thing(*id) && one(*id));
+        let new = new.filter(|id| self.carrier(*id).is_none() && !self.places.behind.contains(id));
+        if new.is_none() || self.apart.is_some() || self.places.tab_of(view).is_some() {
+            return self.go(view);
+        }
+        let old = self.only_looked_at();
+        self.go(view);
+        let Some(tab) = self.places.here().filter(|it| it.parent() == view) else { return };
+        self.places.visited = Some((tab.id, tab.views().len()));
+        if let Some(old) = old {
+            self.places.replaces(old, self.now);
+        }
+    }
+
+    /// Unless something was put beside it, it is in a group, or something waits in its box.
+    fn only_looked_at(&self) -> Option<TabId> {
+        let (id, stood) = self.places.visited?;
+        let tab = self.places.tab(id)?;
+        let has = |it: ThingId| self.has_draft(it) || self.slips.get(&it.0).is_some_and(Slip::has_words);
+        let words = tab.views().into_iter().filter_map(View::thing).any(has);
+        (tab.views().len() <= stood && tab.group.is_none() && !words).then_some(id)
+    }
+
+    /// The tab of this session stays: the person did something with it.
+    pub fn keep_tab(&mut self, view: View) {
+        if self.places.tab_of(view).is_some_and(|it| self.places.visited.is_some_and(|(id, _)| id == it.id)) {
+            self.places.visited = None;
+        }
+    }
+
+    /// An empty new tab goes when the person has left it. From the Inbox, from Nova and from Usage they come back to it.
+    fn leaves_blank(&mut self) {
+        let left = |it: &&Tab| it.front() != View::Usage && !self.is_novas(it) && !self.places.walks();
+        let Some(here) = self.places.here().filter(left) else { return };
+        let here = here.id;
+        let left = self.places.tabs.iter().filter(|it| it.id != here && self.is_blank(it)).map(|it| it.id);
+        let left: Vec<_> = left.collect();
+        left.into_iter().for_each(|id| self.places.close(id, None));
     }
 
     /// Opens something: goes to where it is, or makes a tab for it. An empty new tab becomes that one.
@@ -2201,8 +2270,13 @@ impl Desk {
         let thing = ThingId(self.luck.id(self.now));
         let project = self.front().thing().and_then(|t| self.project_of(t));
         let group = self.group_here();
-        self.places.open(View::New(thing), strip, project, false);
-        self.places.stood_in(group);
+        // An empty one goes when it is left, so a second press moves nothing in the row.
+        if self.places.here().is_some_and(|it| it.strip == strip && it.group == group && self.is_blank(it)) {
+            self.places.afresh(View::New(thing), project);
+        } else {
+            self.places.open(View::New(thing), strip, project, false);
+            self.places.stood_in(group);
+        }
         thing
     }
 
@@ -2384,6 +2458,12 @@ impl Desk {
         if view.thing().is_some_and(|t| view == View::Thing(t) && self.is_nova(t)) {
             return;
         }
+        // What is pulled is kept, and so is what something is put beside.
+        let onto_tab = match (held, onto) {
+            (_, Onto::Tab(id)) | (Hold::Tab(id), _) => self.places.tab(id).map(Tab::front),
+            _ => None,
+        };
+        [Some(view), onto_tab].into_iter().flatten().for_each(|it| self.keep_tab(it));
         if let Some((tool, talk)) = self.into_side(held, onto) {
             self.places.take_out(&[tool], false);
             self.stand_beside(talk, View::Thing(tool), true);
@@ -2642,8 +2722,7 @@ impl Desk {
             row::Reads::Comes => can.steer && !matches!(it.by, nova_model::Who::Person(_)),
             row::Reads::Later => false,
         };
-        let after = chat.hears.after.filter(|_| soon).and_then(|id| chat.item(id));
-        let after = after.and_then(|it| if let nova_model::Body::Call(call) = &it.body { Some(call) } else { None });
+        let after = chat.keeps_waiting().filter(|_| soon);
         it.note = Some(match after {
             _ if soon && can.unseen => words::SENT.into(),
             Some(call) => words::reads_after(&words::short(&call.tool, &call.target)),
@@ -2666,7 +2745,12 @@ impl Desk {
             chat.holds_up(works, self.now);
             let after = chat.held.filter(|(_, since)| since + MOVES <= self.now).map(|it| it.0);
             chat.hears(chat::Hears { can, after });
+            let waiting = self.thing(self.chats[at].thing).map(|it| it.waiting.clone()).unwrap_or_default();
+            if self.chats[at].waits(&waiting) {
+                self.show(Show::Box(self.chats[at].thing));
+            }
         }
+        self.read_meanwhile();
     }
 
     /// When a command has not made way for what was said, and that says so.
@@ -3343,8 +3427,10 @@ impl Desk {
     pub(crate) fn keep_slip(&mut self, about: Uuid, now: bool) {
         self.typing.remove(&about);
         let slip = self.slips.get(&about).cloned();
+        let edit = self.untold(ThingId(about)).cloned();
         let kept = slip.and_then(|mut slip| {
             slip.acts.retain(|s| !s.done && !acts::passes(&s.act));
+            slip.edit = edit;
             let (host, road) = (self.hosts.get(slip.h)?.id, self.hosts[slip.h].road.clone());
             let empty = Slip { h: slip.h, ..Slip::default() } == slip;
             (!empty).then_some(Kept { host, road, slip })
@@ -3425,6 +3511,7 @@ impl Desk {
         self.stopped.retain(|it, _| still.contains(it));
         self.told |= self.stale;
         if std::mem::take(&mut self.stale) {
+            self.leaves_blank();
             self.follow_nova();
             self.two_sides();
             self.relist();

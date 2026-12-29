@@ -583,7 +583,7 @@ fn heard(nova: &Nova, thing: ThingId, i: usize) -> Option<&str> {
 
 /// Which row this is, and whether it is the line of work that stands together.
 pub fn line_of(doc: &Document, node: NodeId) -> Option<(RowId, bool)> {
-    doc.state::<Shown>(node).map(|it| (it.id, it.kind == "row-rest"))
+    doc.state::<Shown>(node).map(|it| (it.id, matches!(it.kind, "row-rest" | "row-run")))
 }
 
 /// This row is a thought that is over.
@@ -615,7 +615,10 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             some(&[&job.name, &job.says()])
         }
         Is::Fold { took, .. } => words::worked(*took),
-        Is::Rest { about, .. } => (*about).into(),
+        Is::Rest { about, .. } | Is::Older { about, .. } => (*about).into(),
+        Is::Run { changes, .. } => {
+            some(&[words::WORKING, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
+        }
         Is::Chapter { name, figure, changes, .. } => {
             some(&[name, figure, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
         }
@@ -683,6 +686,8 @@ fn kind(is: &Is) -> &'static str {
         Is::Job { .. } => "row-job",
         Is::Fold { .. } => "row-fold",
         Is::Rest { .. } => "row-rest",
+        Is::Run { .. } => "row-run",
+        Is::Older { .. } => "row-older",
         Is::Chapter { .. } => "row-chapter",
         Is::Kind { .. } => "row-kind",
         Is::Made(_) => "row-made",
@@ -790,6 +795,8 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         }
         Is::Fold { took, about, open } => _ = fold(doc, node, thing, id, &words::worked(took), about, open),
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
+        Is::Run { changes, open, .. } => _ = run(doc, node, (thing, id), changes, open),
+        Is::Older { steps, kinds, about } => _ = older(doc, node, nova, (thing, id), &kinds, steps, about),
         Is::Made(it) => {
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
                 crate::files::card(doc, at, nova, thing, id.item, it)
@@ -1190,9 +1197,9 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
                         for (i, file) in others, key = i {
                             <span class="given">
                                 if let Some(along) = Along::of(file) {
-                                    <button class="file along" title="Show on the drawing" on:click={press::opens(move |n| crate::plugs::shows(n, thing, &along))}><i:{given::icon(file)}/><span class="fades">{nova.desk.is_called(file)}</span></button>
+                                    <button class="file along" title="Show on the drawing" on:click={press::opens(move |n| crate::plugs::shows(n, thing, &along))}><i:{given::of(nova, file)}/><span class="fades">{nova.desk.is_called(file)}</span></button>
                                 } else {
-                                    <span class="file"><i:{given::icon(file)}/><span class="fades">{nova.desk.is_called(file)}</span></span>
+                                    <span class="file"><i:{given::of(nova, file)}/><span class="fades">{nova.desk.is_called(file)}</span></span>
                                 }
                             </span>
                         }
@@ -1325,18 +1332,60 @@ fn rest(
             </button>
         );
     }
-    let mut signs: Vec<Icon> = vec![];
-    for sign in kinds.iter().map(|it| picture(nova, it)) {
-        if !signs.contains(&sign) {
-            signs.push(sign);
-        }
-    }
+    let signs = signs(nova, kinds);
     ui!(retain doc, node =>
         <button class="work-line steps-more" aria-expanded={open.to_string()}
             on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
             <span class="steps-signs">for (i, it) in signs.iter().enumerate(), key = i { <i:{*it}/> }</span>
             <span class="digits fades steps-many">{|doc: &mut Document, at| crate::count::bare(doc, at, about)}</span>
             <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+        </button>
+    )
+}
+
+/// Each picture once.
+fn signs(nova: &Nova, kinds: &[Line]) -> Vec<Icon> {
+    let mut signs: Vec<Icon> = vec![];
+    for sign in kinds.iter().map(|it| picture(nova, it)) {
+        if !signs.contains(&sign) {
+            signs.push(sign);
+        }
+    }
+    signs
+}
+
+/// Over the work that goes on. It has the look of the line that this becomes once the turn is over.
+fn run(
+    doc: &mut Document,
+    node: NodeId,
+    (thing, id): (ThingId, RowId),
+    changes: Option<Changes>,
+    open: bool,
+) -> NodeId {
+    ui!(retain doc, node =>
+        <button class="took digits" class:open={open} aria-expanded={open.to_string()}
+            on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
+            {words::WORKING}if let Some(c) = changes { <span class="run-lines">{|doc: &mut Document, at| lines(doc, at, c.added, c.removed)}</span> }<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+        </button>
+    )
+}
+
+/// What came before the steps that one sees of it. Under the pointer it says what that was.
+fn older(
+    doc: &mut Document,
+    node: NodeId,
+    nova: &Nova,
+    (thing, id): (ThingId, RowId),
+    kinds: &[Line],
+    steps: usize,
+    about: &str,
+) -> NodeId {
+    let signs = signs(nova, kinds);
+    ui!(retain doc, node =>
+        <button class="work-line steps-more" title={about} aria-label={about} aria-expanded="false"
+            on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
+            <span class="steps-signs">for (i, it) in signs.iter().enumerate(), key = i { <i:{*it}/> }</span>
+            <span class="digits steps-many">{format!("+{steps}")}</span>
         </button>
     )
 }

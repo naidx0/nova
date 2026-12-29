@@ -428,7 +428,7 @@ pub fn sorts(doc: &mut Document, at: NodeId, nova: &Nova, it: &Sorting) -> NodeI
     let says = format!("{} {}", it.many, it.to);
     ui!(retain doc, at => <div class="came-sorted" role="group" aria-label={format!("{who}, {says}")}>
         <i:{Icon::Inbox}/>
-        <button class="act bare fades" title={format!("Open {who}")} on:click={press::opens(move |n| n.act_then_type(|d| d.go(View::Thing(by))))}>{who}</button>
+        <button class="act bare fades" title={format!("Open {who}")} on:click={press::opens(move |n| n.act_then_type(|d| d.visit(View::Thing(by))))}>{who}</button>
         <span class="fades digits">{&says}</span>
         <span class="mail-since digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span>
         <button class="act bare came-back-to" aria-label={format!("{UNDO} {says}")} on:click={press(move |n| n.act(|d| d.undo_sorted(by, batch)))}>{UNDO}</button>

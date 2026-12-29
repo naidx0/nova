@@ -45,7 +45,7 @@
 .pl-done { display: grid; padding: 6px 0 4px; font: var(--second); color: var(--words3); }
 .pl-done > div { min-width: 0; font: var(--interface); line-height: 20px; color: var(--words2); }
 .icon.pl-fold { width: 24px; height: 24px; margin-right: -6px; color: var(--words3); }
-.pl-fold .arrow { display: grid; transition: transform var(--comes) var(--lands); }
+.pl-fold .arrow { display: grid; transition: transform var(--unrolls) var(--lands); }
 .pl-fold[aria-expanded="true"] .arrow { transform: rotate(90deg); }
 
 /* What is new under a step. From Start on each has the place of this line. */

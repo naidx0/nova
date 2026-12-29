@@ -340,7 +340,7 @@ pub fn leads(nova: &mut Nova, to: View, of: Option<notice::About>, reply: Option
     match (of, reply) {
         (Some(of), Some(it)) => inbox::replies(nova, of, to, it),
         (Some(of), None) => inbox::opens(nova, of, to),
-        _ => nova.act_then_type(|d| d.go(to)),
+        _ => nova.act_then_type(|d| d.visit(to)),
     }
 }
 
@@ -637,7 +637,7 @@ mod tests {
         settings(&mut s);
         s.until("its line", |s| s.all("#calls-allow").len() == 1);
         if std::env::var_os("NOVA_PICTURES").is_some() {
-            for (frame, name) in [("gray", "night"), ("black", "ultra")] {
+            for (frame, name) in [("night", "night"), ("ultra", "ultra")] {
                 s.window.nova.act(|d| _ = d.set("frame", frame));
                 s.run(600.0);
                 s.shot(&format!("messages-off-{name}"));

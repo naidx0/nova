@@ -12,7 +12,7 @@ use nova_model::{
 use std::{
     fs,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering::SeqCst},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     time::Duration,
 };
 use tokio::time::sleep;
@@ -74,7 +74,9 @@ async fn what_breaks_again_and_again_is_said_until_it_is_well() {
 #[tokio::test]
 async fn a_helper_that_got_its_place_as_nova_broke_begins_once() {
     static FREE: AtomicBool = AtomicBool::new(false);
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
     fn helpers(_: &mut Room, _: usize) -> Option<usize> {
+        ASKED.fetch_add(1, SeqCst);
         Some(usize::from(FREE.load(SeqCst)))
     }
     let folder = tempfile::tempdir().unwrap();
@@ -86,31 +88,53 @@ async fn a_helper_that_got_its_place_as_nova_broke_begins_once() {
     w.say(boss, "Many things to do").await;
     let mut p = programs.next().await;
     p.begin().await;
-    for name in ["One", "Two", "Three"] {
-        let want = Want::Start {
-            words: format!("Do {name}."),
-            name: Some(name.into()),
-            agent: Some("a".into()),
-            model: None,
-            effort: None,
-            project: None,
-            alone: false,
-            copy: false,
-            part: Some(name.into()),
-        };
+    let want = |name: &str| Want::Start {
+        words: format!("Do {name}."),
+        name: Some(name.into()),
+        agent: Some("a".into()),
+        model: None,
+        effort: None,
+        project: None,
+        alone: false,
+        copy: false,
+        part: Some(name.into()),
+    };
+    let asks = |name: &str| Up::Get {
+        id: 0,
+        get: Get::Use(Use { proof: p.proof.clone(), id: uuid::Uuid::now_v7(), want: want(name) }),
+    };
+    for name in ["One", "Two"] {
         let had = w.got.len();
-        w.send(Up::Get { id: 0, get: Get::Use(Use { proof: p.proof.clone(), id: uuid::Uuid::now_v7(), want }) });
+        w.send(asks(name));
         w.until("it is started", |w| w.got.len() > had).await;
     }
     let (_one, _two) = (programs.next().await, programs.next().await);
-    w.until("the third waits", |w| w.things.values().any(|it| it.waits)).await;
-    let third = w.things.values().find(|it| it.waits).unwrap().id;
     breaks(folder.path(), "helpers", 1);
-    FREE.store(true, SeqCst);
-    let mut third_program = programs.next().await;
-    let key = third_program.begin().await;
-    third_program.tell(Event::Ended(Some(key), Why::Done)).await;
-    w.until("it is done", |w| !w.thing(third).waits && !w.busy(third)).await;
+    // Who says that it waits asks once more by itself. Until that is over there is no room, or it would have its place from
+    // that and nothing would break. Should one ask later still, the next one tries.
+    let broke = || fs::read_to_string(folder.path().join("breaks-helpers")).ok().as_deref() != Some("1");
+    let mut all = vec![];
+    for n in 3.. {
+        assert!(n < 8, "nothing broke for any of them");
+        FREE.store(false, SeqCst);
+        w.send(asks(&format!("Number {n}")));
+        w.until("it waits", |w| w.things.values().any(|it| it.waits)).await;
+        let last = w.things.values().find(|it| it.waits).unwrap().id;
+        let mut asked = 0;
+        while asked != ASKED.load(SeqCst) {
+            asked = ASKED.load(SeqCst);
+            w.wait(300).await;
+        }
+        FREE.store(true, SeqCst);
+        let mut program = programs.next().await;
+        let key = program.begin().await;
+        program.tell(Event::Ended(Some(key), Why::Done)).await;
+        w.until("it is done", |w| !w.thing(last).waits && !w.busy(last)).await;
+        assert!(programs.none(), "it was started twice");
+        all.push(program);
+        if broke() {
+            break;
+        }
+    }
     assert!(folder.path().join("again-helpers").exists());
-    assert!(programs.none(), "it was started twice");
 }

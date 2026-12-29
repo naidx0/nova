@@ -63,6 +63,14 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
     nova.sheet(under, NAME, move |_, at, _| Box::new(Models { charts, short: false, ..Models::new(at) }));
 }
 
+/// The same for the message that is being changed at the box.
+pub fn open_waiting(nova: &mut Nova, thing: ThingId) {
+    nova.act(|d| d.choose_model_of(thing, true));
+    nova.my::<chart::Over>().0 = None;
+    let under = Under::Above { place: format!("paper-{thing}"), pressed: format!("waits-model-{thing}"), wide: WIDE };
+    nova.sheet(under, NAME, move |_, at, _| Box::new(Models::new(at)));
+}
+
 /// The talk whose message waits for a press in the list.
 #[derive(Default)]
 struct Asks(Option<ThingId>);

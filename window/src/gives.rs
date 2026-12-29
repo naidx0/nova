@@ -8,16 +8,18 @@ use std::rc::Rc;
 use nova_desk::notice::About;
 use nova_desk::{Hold, Onto, Show, Side, View};
 use nova_model::brain::Kind as Came;
-use nova_model::{Kind, Letter, MAIL, Ms, PersonId, ThingId, rooms::May};
+use nova_model::{How, Kind, Letter, MAIL, Ms, PersonId, ThingId, rooms::May};
 use stencil_kit::MenuItem;
+use stencil_math::Vec2;
 use stencil_ui::{Document, NodeId, ui};
 
 use crate::areas::Area;
 use crate::control::came;
 use crate::find;
 use crate::float::Under;
+use crate::glide;
 use crate::left::{self, change::guest};
-use crate::moving::Box4;
+use crate::moving::{self, Box4};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::pages;
@@ -133,6 +135,33 @@ pub fn takes(nova: &Nova, thing: ThingId) -> bool {
     talk && !guest(nova, thing) && nova.desk.room(thing).is_none_or(|room| room.may() != May::Read)
 }
 
+/// It can go while one holds something over it, also at another computer. A new tab is no session yet.
+fn is_there(nova: &Nova, thing: ThingId) -> bool {
+    let new = |tab: &nova_desk::Tab| tab.panes().iter().any(|it| it.view == View::New(thing));
+    nova.desk.thing(thing).is_some() || nova.desk.nova() == Some(thing) || nova.desk.tab().is_some_and(new)
+}
+
+/// A tab, a pane or a session over the box of a talk: it lies there as a chip, and stays where it is.
+pub fn names(nova: &Nova, hold: Hold, thing: ThingId) -> Option<String> {
+    let it = moving::view(nova, hold)?.thing()?;
+    // In a room it is shared, with a question of its own.
+    let may = rooms::of(nova, thing).is_none() && takes(nova, thing) && nova.desk.chip_of(thing, it).is_some();
+    may.then(|| says(nova, thing))
+}
+
+pub fn onto_box(nova: &mut Nova, hold: Hold, thing: ThingId, plate: Vec2) {
+    let Some(it) = moving::view(nova, hold).and_then(View::thing) else { return };
+    let had = nova.desk.paper(thing).files.len();
+    nova.act(|d| d.add_chip(thing, it));
+    let new = nova.desk.paper(thing).files.iter().skip(had).cloned().collect();
+    arrives(nova, thing, new, Some(plate));
+    if nova.desk.nova() == Some(thing) {
+        nova.focus_on(crate::nova::box_id(thing), Some(usize::MAX));
+    } else {
+        nova.focus_box();
+    }
+}
+
 fn says(nova: &Nova, thing: ThingId) -> String {
     if nova.desk.nova() == Some(thing) {
         return "Give to Nova".into();
@@ -179,9 +208,9 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
     };
     let since = was.filter(|it| it.to == to).map_or(nova.clock, |it| it.since);
     let like = match at {
-        Below::Box(..) => "lands in-give",
-        Below::Pane(..) => "lands in-pane",
-        _ => "lands over-row",
+        Below::Box(..) => "lands gives-light in-give",
+        Below::Pane(..) => "lands gives-light in-pane",
+        _ => "lands gives-light over-row",
     };
     Some(Over { to, says, light, like, since })
 }
@@ -189,15 +218,31 @@ pub fn over(nova: &Nova, given: &Given, at: &Below, was: Option<&Over>) -> Optio
 /// Held still over a session it opens, and one goes on pulling there. Gives when, or that it did.
 pub fn opens(nova: &mut Nova, over: &Over) -> Result<(), f64> {
     let To::Line(thing) = over.to else { return Err(f64::MAX) };
+    if !is_there(nova, thing) {
+        return Err(f64::MAX);
+    }
     let at = over.since + OPENS;
     if nova.clock < at {
         return Err(at);
     }
-    nova.act(|d| d.go(View::Thing(thing)));
+    nova.act(|d| d.visit(View::Thing(thing)));
     Ok(())
 }
 
-/// It was let go there.
+/// It was let go there, with its plate here. False when there is nobody to take it any more.
+pub fn lets_go(nova: &mut Nova, given: &Rc<Given>, to: To, plate: Vec2) -> bool {
+    if let To::Box(thing) | To::Line(thing) = to
+        && !is_there(nova, thing)
+    {
+        nova.tell("That session is not there any more.");
+        return false;
+    }
+    nova.my::<Plate>().0 = Some(plate);
+    lands(nova, given, to);
+    nova.my::<Plate>().0 = None;
+    true
+}
+
 pub fn lands(nova: &mut Nova, given: &Rc<Given>, to: To) {
     match to {
         To::Box(thing) => into(nova, given, thing, true),
@@ -224,6 +269,31 @@ pub fn lands(nova: &mut Nova, given: &Rc<Given>, to: To) {
             });
         }
     }
+}
+
+/// Where the plate of it was when it was let go, for the chip that it becomes.
+#[derive(Default)]
+struct Plate(Option<Vec2>);
+
+/// The name of this chip in the box of this talk.
+pub fn lies(thing: ThingId, file: &str) -> String {
+    let what = Letter::of(file).map_or_else(|| file.to_owned(), |it| it.about);
+    format!("lies-{thing}-{what}")
+}
+
+/// What was let go is the chip now: that comes from there to its place.
+fn arrives(nova: &mut Nova, thing: ThingId, files: Vec<String>, from: Option<Vec2>) {
+    let Some(from) = from else { return };
+    nova.later(move |doc, _| {
+        if doc.reduced_motion {
+            return;
+        }
+        for file in files {
+            let Some(it) = doc.get_element_by_id(&lies(thing, &file)) else { continue };
+            let r = doc.rect(it).raw();
+            glide::goes(doc, it, from - Vec2::new(r.x, r.y), glide::SLIDES);
+        }
+    });
 }
 
 /// To whom the person said that they may see what lies in a box, by the box and what it is. Not kept: after a new start it is
@@ -253,8 +323,8 @@ fn into(nova: &mut Nova, given: &Rc<Given>, thing: ThingId, goes: bool) {
 }
 
 /// Somebody is in this talk now who was not when a letter was put into its box, so it is asked before that goes. True when
-/// it does not go yet.
-pub fn holds(nova: &mut Nova, thing: ThingId) -> bool {
+/// it does not go yet. `how`: as it was to go.
+pub fn holds(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     let now = others(nova, thing);
     let shown = &nova.see::<Shown>().0;
     let knows =
@@ -265,7 +335,7 @@ pub fn holds(nova: &mut Nova, thing: ThingId) -> bool {
     let name = if more > 0 { format!("{} and {more} more", first.says) } else { first.says };
     asks(nova, thing, name, move |n| {
         says_yes(n, thing);
-        crate::talk::send(n, thing, None);
+        crate::talk::send_as(n, thing, None, how);
     });
     true
 }
@@ -285,8 +355,14 @@ fn says_yes(nova: &mut Nova, thing: ThingId) {
 }
 
 fn puts(nova: &mut Nova, given: &Given, thing: ThingId, goes: bool) {
+    let had = nova.desk.paper(thing).files.len();
     nova.act(|d| d.add_letters(thing, &given.letters));
     says_yes(nova, thing);
+    if goes {
+        let new = nova.desk.paper(thing).files.iter().skip(had).cloned().collect();
+        let from = nova.see::<Plate>().0;
+        arrives(nova, thing, new, from);
+    }
     if goes && nova.desk.nova() == Some(thing) {
         reach::show(nova);
         nova.focus_on(crate::nova::box_id(thing), Some(usize::MAX));

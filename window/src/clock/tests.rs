@@ -387,7 +387,7 @@ fn the_words_of_a_talk_make_room_for_its_time_once() {
 fn pictures_of_the_time_over_the_box() {
     let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) else { return };
     std::fs::create_dir_all(&folder).unwrap();
-    for look in ["gray", "black"] {
+    for look in ["night", "ultra"] {
         for ago in [5, 65] {
             let mut s = at_work(ago * 1_000);
             s.window.nova.act(|d| _ = d.set("frame", look));

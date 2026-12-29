@@ -61,6 +61,19 @@ fn arrives(s: &Screen) -> Vec<String> {
     s.each(".row-mine .arrives")
 }
 
+/// What nobody has read stands at the box since one can change it there, and no longer in the talk with "Take back" under it.
+/// Each with what stands at its end.
+fn waits(s: &Screen) -> Vec<String> {
+    s.all(".waits-line")
+        .into_iter()
+        .map(|line| {
+            let within = |what| s.window.ui.query_all_in(line, what).unwrap_or_default();
+            let of = |what| within(what).into_iter().map(|it| s.window.ui.text_content(it)).collect::<String>();
+            [of(".waits-says"), of(".waits-note")].join(" / ")
+        })
+        .collect()
+}
+
 /// The whole way of words to one that works: written, sent, there, wanted back, and read.
 #[test]
 fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
@@ -75,20 +88,24 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
     assert!(s.all(".reads-late").is_empty());
     pictures(&mut s, "1-typed");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is there", |s| arrives(s) == ["Reads it after this stepTake back"]);
+    s.until("it is there", |s| waits(s) == ["And buy the bread / Sent, not read yet"]);
+    assert!(!s.says(".talk-scroll").contains("And buy the bread"), "it is in one place");
     pictures(&mut s, "2-there");
-    s.press(".row-mine .arrives .act:last-child");
-    s.until("it is in the box again", |s| s.typed(".box .field") == "And buy the bread");
-    s.until("and nobody hears it", |s| arrives(s) == ["Taken back"] && s.log().contains("took it back"));
-    pictures(&mut s, "3-back");
+    s.press(".waits-says");
+    s.until("one writes in it", |s| {
+        !s.all(".waits-field").is_empty() && s.typed(".waits-field") == "And buy the bread"
+    });
+    s.until("and nobody hears it", |s| s.log().contains("took it back"));
+    pictures(&mut s, "3-changed");
     s.types(" and the milk");
+    assert_eq!(s.typed(".box .field"), "", "the box is another place");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is there again", |s| arrives(s) == ["Taken back", "Reads it after this stepTake back"]);
+    s.until("it is there again", |s| waits(s) == ["And buy the bread and the milk / Sent, not read yet"]);
     // The window says so before the program has it, and one that is done by then reads it as its next turn.
     s.until("its program has it", |s| s.log().contains("has And buy the bread and the milk"));
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it was read", |s| s.says(".talk").contains("And: And buy the bread and the milk"));
-    s.until("it says what it did", |s| arrives(s) == ["Taken back", "Steered"]);
+    s.until("it says what it did", |s| arrives(s) == ["Steered"] && waits(s).is_empty());
     pictures(&mut s, "4-read");
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
     let all = s.says(".talk");
@@ -101,7 +118,7 @@ fn words_into_the_work_stand_there_at_once_and_where_they_were_read() {
 }
 
 /// Most programs cannot give back what they have. Each of several is taken back by itself, and the line says no more than what
-/// is so. With an empty box the up arrow takes the last one.
+/// is so. With an empty box the up arrow goes to the last one, and what is emptied there is removed.
 #[test]
 fn an_agent_that_has_the_words_is_told_to_leave_them_out() {
     let mut s = Screen::with(|folder| std::fs::write(folder.join("leaves-out"), "").unwrap());
@@ -114,24 +131,26 @@ fn an_agent_that_has_the_words_is_told_to_leave_them_out() {
     };
     for (at, text) in ["And buy the bread", "And the milk", "And the eggs"].into_iter().enumerate() {
         s.say(text);
-        s.until("it is there", |s| {
-            arrives(s).iter().filter(|it| *it == "Reads it after this stepTake back").count() == at + 1
-        });
+        s.until("it is there", |s| waits(s).iter().filter(|it| it.ends_with("Sent, not read yet")).count() == at + 1);
     }
     pictures(&mut s, "7-three-unread");
-    let first = s.all(".row-mine .arrives .act")[0];
+    let line = s.all(".waits-says")[0];
+    s.over(line);
+    let first = s.all(".waits-away")[0];
     s.press_with(first, PointerButton::Primary);
     s.until("the first is wanted back", |s| s.log().matches("told to leave it out").count() == 1);
     s.key(Key::Up, Modifiers::default());
     s.until("and the last one", |s| s.log().matches("told to leave it out").count() == 2);
+    s.key(Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
+    s.key(Key::Backspace, Modifiers::default());
+    s.key(Key::Enter, Modifiers::default());
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("only the second counts", |s| {
         arrives(s) == ["Pretend was told to leave it out", "Steered", "Pretend was told to leave it out"]
     });
-    s.until("both are in the box", |s| {
-        let words = s.typed(".box .field");
-        words.contains("And buy the bread") && words.contains("And the eggs") && !words.contains("milk")
-    });
+    // What was left out waits as a message of its own until its engine has heard that it was emptied.
+    s.until("nothing waits", |s| waits(s).is_empty());
+    assert_eq!(s.typed(".box .field"), "", "removed is not in the box");
     pictures(&mut s, "8-left-out");
     let said = s.says(".talk");
     assert!(said.contains("And: And the milk") && !said.contains("And: And buy"), "{said}");
@@ -144,7 +163,7 @@ fn whoever_reads_further_up_sees_nothing_move_when_words_are_read() {
     let mut s = talk(&format!("between\nsay {}\nhold\ntype 60\nsay Done.", lines.join("\\n\\n")));
     s.until("it works", |s| s.says(".answer").contains("Line 79"));
     s.say("And the milk");
-    s.until("it is there", |s| arrives(s) == ["Reads it after this stepTake back"]);
+    s.until("it is there", |s| waits(s) == ["And the milk / Sent, not read yet"]);
     s.run(600.0);
     s.wheel(".talk-scroll", -900.0);
     s.run(900.0);
@@ -152,7 +171,8 @@ fn whoever_reads_further_up_sees_nothing_move_when_words_are_read() {
     let was = top(&mut s, first);
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it was read", |s| s.says(".talk").contains("And: And the milk"));
-    s.until("it wrote on", |s| s.says(".talk").contains("Done."));
+    // What it wrote is further down than anything that is drawn there.
+    s.until("it wrote on", |s| s.window.nova.desk.running().is_empty());
     s.run(600.0);
     let now = top(&mut s, first);
     assert!((was - now).abs() < 1.0, "from {was} to {now}");
@@ -170,12 +190,17 @@ fn before_the_press_the_box_says_that_it_reads_only_when_it_is_done() {
         s.still_at(&format!("steer-5-late-typed-{wide}"), wide, high);
     }
     s.key(Key::Enter, Modifiers::default());
-    s.until("it waits", |s| arrives(s) == ["Reads it when it is doneSend nowTake back"]);
+    s.until("it waits", |s| waits(s) == ["say The milk / "] && !s.all(".waits-now").is_empty());
     for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
         s.still_at(&format!("steer-6-late-waits-{wide}"), wide, high);
     }
-    let now = s.all(".row-mine .arrives .act").into_iter().find(|it| s.window.ui.text_content(*it) == "Send now");
-    s.press_with(now.expect("Send now"), PointerButton::Primary);
+    // For the pictures it was made narrow, and there the menu has this.
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.run(300.0);
+    let line = s.one(".waits-says");
+    s.over(line);
+    let now = s.one(".waits-now");
+    s.press_with(now, PointerButton::Primary);
     s.until("it was stopped for it", |s| s.says(".talk").contains("The milk") && arrives(s) == ["Steered"]);
     s.until("and answers", |s| s.each(".answer").last().is_some_and(|it| it.contains("The milk")));
     assert!(!s.says(".talk").contains("You stopped it."), "nobody did");
@@ -1158,8 +1183,8 @@ fn a_search_without_a_result_is_one_line_that_says_so() {
     assert!(s.all(".gave").is_empty(), "{}", s.says(".gave"));
 }
 
-/// Enter, and in the very next picture the words stand in the talk, all of them in sight: in a new tab, in one that goes
-/// on, while the agent works, further up in a long one, and in Nova's own.
+/// Enter, and in the very next picture the words stand there, all of them in sight: in a new tab, in one that goes on,
+/// further up in a long one, and in Nova's own they stand in the talk, and while the agent works in the list at the box.
 #[test]
 fn what_was_sent_stands_there_in_the_picture_of_enter() {
     let there = |s: &mut Screen, words: &str| {
@@ -1172,7 +1197,7 @@ fn what_was_sent_stands_there_in_the_picture_of_enter() {
             physical: Default::default(),
         });
         s.frame();
-        let last = s.all(".row-mine .bubble").last().copied();
+        let last = s.all(".row-mine .bubble, .waits-says").last().copied();
         let last = last.unwrap_or_else(|| panic!("nothing stands there: {}", s.text()));
         assert_eq!(s.window.ui.text_content(last), words);
         let (it, paper) = (s.rect(last), s.rect(s.one(".box")));
@@ -1194,22 +1219,28 @@ fn what_was_sent_stands_there_in_the_picture_of_enter() {
     );
     s.until("it works", |s| s.window.nova.desk.button(thing(s)) != Round::Rests);
     let first = there(&mut s, "say And this");
-    // It keeps its place when the engine has it: it goes up with what comes, and never down or to another side.
+    // It keeps its place in the list when the engine has it. Read it is in the talk, goes up with what comes, and never comes
+    // down, moves to another side or goes back.
     let end = std::time::Instant::now() + std::time::Duration::from_millis(500);
-    let mut before = vec![];
+    let mut read: Option<[f32; 4]> = None;
     while std::time::Instant::now() < end {
         s.frame();
-        let now = s.rect(*s.all(".row-mine .bubble").last().unwrap());
-        let stands: Vec<_> = s
-            .all(".talk-row, .talk-now, .dock-in")
-            .into_iter()
-            .map(|it| (s.rect(it), s.window.ui.text_content(it)))
-            .collect();
-        assert!(
-            now[1] <= first[1] + 0.6 && (now[0] - first[0]).abs() < 0.6,
-            "{first:?}, then {now:?}: {stands:#?}\nbefore: {before:#?}"
-        );
-        before = stands;
+        let says = |s: &mut Screen, what: &str| {
+            s.all(what).into_iter().rfind(|it| s.window.ui.text_content(*it) == "say And this").map(|it| s.rect(it))
+        };
+        match (says(&mut s, ".row-mine .bubble"), says(&mut s, ".waits-box:not(.waits-goes) .waits-says")) {
+            (Some(now), None) => {
+                if let Some(was) = read {
+                    assert!(now[1] <= was[1] + 0.6 && (now[0] - was[0]).abs() < 0.6, "{was:?}, then {now:?}");
+                }
+                read = Some(now);
+            }
+            (None, Some(now)) => {
+                assert!(read.is_none(), "it went back");
+                assert!((now[1] - first[1]).abs() < 0.6 && (now[0] - first[0]).abs() < 0.6, "{first:?}, then {now:?}");
+            }
+            both => panic!("in one place: {both:?}, {}", s.text()),
+        }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let mut s = messenger();
@@ -1342,7 +1373,8 @@ fn growing_the_last_answer_does_not_read_the_keys_of_the_earlier_rows() {
     let thing = thing(&s);
     let item = s.window.nova.desk.row(thing, 199).unwrap().id.item;
     SYNCED.set(0);
-    s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: 8, text: " is here".into() }]);
+    let grows = Down::Grow { thing, item, at: 8, text: " is here".into() };
+    s.window.nova.hear(nova_desk::HERE, vec![Down::Waits(vec![]), grows]);
     s.until("the end", |s| s.says(".answer").contains("Part 199 is here"));
     assert_eq!(SYNCED.get(), 0);
 }
@@ -1388,7 +1420,11 @@ fn growing_the_answer_leaves_the_box_alone() {
     let before = s.says(".answer");
     super::DRAWS.set(0);
     crate::press::LOOKED.set(0);
-    for _ in 0..120 {
+    for n in 0..120 {
+        // The engine says who waits after each letter, also when nobody does and nobody did.
+        if n == 40 {
+            s.window.nova.hear(nova_desk::HERE, vec![Down::Waits(vec![])]);
+        }
         next(&mut s);
     }
     // Each look goes through all that is drawn, and an answer gets long.
@@ -1852,6 +1888,7 @@ fn a_talk_of_many_long_messages_opens_as_quickly_as_one_with_few() {
             s.until("the answer", |s| s.each(".answer").iter().any(|it| it.starts_with(&format!("Part {n}"))));
         }
         s.press("#new-tab");
+        s.types("Half a sentence");
         s.press(".tab:not(.on)");
         // The engine can say something meanwhile, which is more work.
         let opens = |_: usize| {
@@ -1881,7 +1918,13 @@ fn what_is_said_while_words_stream_never_goes_away_again() {
     s.say("say And this");
     let end = std::time::Instant::now() + std::time::Duration::from_millis(600);
     while std::time::Instant::now() < end {
-        assert!(s.each(".row-mine .bubble").iter().any(|it| it == "say And this"), "{}", s.text());
+        // At the box until it is read, and from then on in the talk. The list that is empty goes into the box meanwhile.
+        let there = s
+            .each(".row-mine .bubble, .waits-box:not(.waits-goes) .waits-says")
+            .iter()
+            .filter(|it| *it == "say And this")
+            .count();
+        assert_eq!(there, 1, "{}", s.text());
         s.frame();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -2839,11 +2882,12 @@ fn thoughts_are_one_quiet_line_that_opens() {
     }
 }
 
-/// The count at the end of a row is whole at every width. It stands behind the words, and they fade before it.
+/// The count at the end of a row is whole at every width. It stands behind the words, and they fade before it. The step has
+/// a count of its own: of one that only went well ("exit 0") the row says nothing.
 #[test]
 fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     let mut s = talk(
-        "ran find . -name a-file-with-a-very-long-name-that-nobody-reads-to-its-end-in-a-narrow-window -print -exec wc -l => 1\nhold",
+        "ran find . -name a-file-with-a-very-long-name-that-nobody-reads-to-its-end-in-a-narrow-window -print -exec wc -l => 1 passed\nhold",
     );
     s.until("the step", |s| !s.all(".work-line .result").is_empty());
     let mut wide = vec![];
@@ -3217,7 +3261,7 @@ fn pictures_of_the_stack() {
         }
         std::thread::sleep(std::time::Duration::from_millis(4));
     }
-    assert!(s.window.nova.act(|d| d.set("frame", "black")));
+    assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
     s.shots("stack-black", &[(860.0, 500.0), (1440.0, 500.0)], 500.0);
     // The one with the tick goes, and the others close up, in pictures 16 ms apart.
     let mut s = talk(&format!("{}run npm test\nsleep 900\nhelp h1 done Fine.\nwait", many(3).1));
@@ -4131,8 +4175,15 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     let files = s.one(".changed");
     let before = [first, answer, files].map(|it| s.rect(it));
     assert_eq!([old, told].map(|it| seen(&s, it)), [0.0, 1.0]);
+    // Who only passes brings no line.
     s.over(first);
-    s.run(200.0);
+    s.run(150.0);
+    assert_eq!([old, told].map(|it| seen(&s, it)), [0.0, 1.0]);
+    s.over_nothing();
+    s.run(300.0);
+    assert_eq!([old, told].map(|it| seen(&s, it)), [0.0, 1.0]);
+    s.over(first);
+    s.run(300.0);
     assert_eq!([old, told].map(|it| seen(&s, it)), [1.0, 1.0]);
     assert_eq!([first, answer, files].map(|it| s.rect(it)), before);
     let says: Vec<_> = s.window.ui.children(told).to_vec().into_iter().map(|it| s.window.ui.text_content(it)).collect();
@@ -5997,7 +6048,7 @@ fn words_to_a_helper_that_are_taken_back_go_into_its_box() {
 #[test]
 fn who_was_stopped_is_not_counted_as_done() {
     // Within the program of the session.
-    let mut s = talk(&format!("{}hold\nhelp h1 done Fine.\nwait", many(2).1));
+    let mut s = talk(&format!("{}hold\nhelp h1 done Fine.\nsay So far.\nwait", many(2).1));
     s.watch();
     s.until("two work", |s| s.all(".helper-stop").len() == 2);
     s.run(300.0);
@@ -6537,6 +6588,7 @@ fn a_hover_over_helpers_forgets_the_steps_when_the_tab_goes() {
     let mut s = waiting_helpers();
     let home = thing(&s);
     s.press("#new-tab");
+    s.types("Half a sentence");
     tab_by_number(&mut s, '1');
     s.over(s.one(".crew-switch"));
     s.run(900.0);
@@ -6715,7 +6767,10 @@ fn one_that_failed_says_why_and_how_long_it_took() {
     assert_eq!(s.says(".over-sign.broke"), "1 failed");
     let hint =
         s.window.ui.attr(s.one(".broke .helper"), "title").and_then(|it| it.text()).unwrap_or_default().into_owned();
-    assert!(hint.contains("Took ") && hint.contains("The shop is shut."), "{hint}");
+    // Under a second nobody waited.
+    let at = thing(&s);
+    let took = s.window.nova.desk.helpers_of(at).iter().find(|it| it.failed).and_then(|it| it.took).unwrap();
+    assert!(hint.contains("Took ") == (took >= 1_000) && hint.contains("The shop is shut."), "{hint}");
 }
 
 /// Of a swarm the line says how many still run and the glass how far it is, with the field of all over the lines, never higher
@@ -6826,7 +6881,7 @@ fn a_helper_that_asks_has_the_sign_of_all_that_ask() {
 #[test]
 fn a_helper_that_broke_does_not_look_done() {
     let mut s = talk(&format!(
-        "{}help a fail The till is shut.\nhelp b done All is well.\nwait",
+        "{}help a fail The till is shut.\nhelp b done All is well.\nsay So far.\nwait",
         asks(&["a Explore | Read the till | x", "b Explore | Check the prices | x"])
     ));
     s.until("both are done", |s| s.says(".helpers-done").starts_with("1 of 2 helpers done, 1 failed"));
@@ -6842,7 +6897,8 @@ fn many_helpers_that_are_done_fold_into_one_line() {
     let names = ["a", "b", "c", "d", "e", "f", "g"];
     let asked = asks(&names.map(|it| format!("{it} Explore | Look at {it}.rs | x")).each_ref().map(|it| it.as_str()));
     let done: String = names.iter().map(|it| format!("help {it} done Fine.\n")).collect();
-    let mut s = talk(&format!("{asked}{done}wait"));
+    // While it goes on each is a step of its work. Once it speaks they have one line.
+    let mut s = talk(&format!("{asked}{done}say So far.\nwait"));
     s.until("one line", |s| s.says(".helpers-done").starts_with("7 helpers done"));
     assert!(s.all(".helpers-done").len() == 1 && s.all(".helped").is_empty());
     s.press(".helpers-done");
@@ -6908,7 +6964,8 @@ fn work_goes_into_its_line_and_nothing_over_it_moves() {
     s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test -- all => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before."));
     s.until("it is red", |s| s.says(".under-work").contains("1 failed"));
     s.run(1500.0);
-    let high = |s: &mut Screen| s.rect(*s.all(".steps-more").last().unwrap())[1];
+    // While it goes on it has a head, and that is the line which all of it goes into.
+    let high = |s: &mut Screen| s.rect(*s.all(".row-run, .row-rest").last().unwrap())[1];
     let stood = high(&mut s);
     std::fs::write(s.folder().join("go"), "").unwrap();
     let mut way = vec![];
@@ -7200,10 +7257,10 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
         "plan Read the code, Mend it, Run the checks\nread src/pay.ts\nran npm test => 12 passed\nrun npm run pay\nwait",
     );
     s.until("it runs", |s| s.says(".talk-does").contains("Running npm run pay"));
-    let lines: Vec<_> = s.all(".work-line").into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    assert_eq!(lines, ["Read 1 file, ran 1 command"]);
+    // Each has its own line under one head, since work reads as one story. The sum of them stands there when it is over.
+    assert_eq!(s.each(".work-line"), ["Readpay.ts9 lines", "Rannpm test12 passed"]);
     assert_eq!(s.says(".step-now"), "2 of 3Mend it");
-    assert!(s.all(".took").is_empty());
+    assert_eq!(s.each(".took"), ["Working"]);
     // The list of the agent opens from there, by pointer and by key.
     s.press(".step-now");
     s.until("the list", |s| s.text().contains("Mend it"));
@@ -7532,7 +7589,9 @@ fn a_message_that_waits_says_for_what_and_offers_two_ways() {
         .nova
         .act(|d| d.hear(nova_desk::HERE, Down::Items { thing, rev: 50, items, older: Some(false), anew: true }));
     s.run(400.0);
-    assert_eq!(s.says(".under"), "Reads it after npm testSend nowTake back");
+    // The list has no line above it that says for what, so the first one says it.
+    assert_eq!(waits(&s), ["And the docs / Waits for npm test"]);
+    assert!(!s.all(".waits-now").is_empty());
 }
 
 #[test]
@@ -7547,7 +7606,7 @@ fn pictures_of_what_runs_and_what_waits() {
         s.types("And write it down in the docs");
         let it = thing(&s);
         s.window.nova.act(|d| d.send(it, None));
-        s.until("it waits", |s| s.says(".under").contains("Reads it after npm test"));
+        s.until("it waits", |s| s.says(".waits-note").contains("Reads it after npm test"));
         s.run(600.0);
         s.still(&format!("waits-{wide}"));
         let mut s = talk("say I start the server and try it.\nwait");
@@ -7672,6 +7731,33 @@ fn a_step_on_a_page_has_the_picture_of_a_page() {
     assert_eq!(signs.map(shows).collect::<Vec<_>>(), [Some(Icon::Globe.any()); 2]);
 }
 
+/// In a narrow window the buttons of a talk without a head lie over its upper corner, and the line is read as it goes by there.
+#[test]
+fn the_line_of_all_work_ends_before_the_buttons_in_the_corner() {
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let tools = [Tool::Read, Tool::Search, Tool::Write, Tool::Run, Tool::Web];
+    let did = tools.map(|tool| {
+        Body::Call(Call { tool, target: "a.ts".into(), state: nova_model::CallState::Done, ..Call::default() })
+    });
+    hears(&mut s, did.into_iter().chain([Body::Words { text: "Done".into(), done: true }]));
+    for (wide, cut) in [(480.0, true), (1440.0, false)] {
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        s.run(400.0);
+        let (line, says) = (s.one(".row-rest .steps-more"), s.one(".row-rest .steps-many"));
+        assert_eq!(
+            s.window.ui.max_scroll(says).x > 1.0,
+            cut,
+            "{wide}: long enough to reach there: {}",
+            s.says(".row-rest")
+        );
+        if cut {
+            let ([x, _, w, _], [buttons, ..]) = (s.rect(line), s.rect(s.one(".pane.on .head-floats > .pane-head")));
+            assert!(x + w <= buttons, "{wide}: it ends at {} and the buttons begin at {buttons}", x + w);
+        }
+    }
+}
+
 /// Six pages, a file, a command and two that did not open, as an agent leaves them.
 fn opened() -> Screen {
     let mut s = talk("say Good");
@@ -7702,6 +7788,8 @@ fn opened() -> Screen {
     all.extend(["shop.example/prices", "shop.example/docs", "shop.example/terms"].map(|it| did(it, None)));
     all.push(did("https://realtimeagents.org/skydive-index/", Some(FULL)));
     all.push(did("https://realtimeagents.org/blog/introducing-realtime-bench-1-5/", Some(FULL)));
+    // It speaks, so its work is one line. While it goes on the last steps have a line each.
+    all.push(Body::Words { text: "Three of them are open.".into(), done: true });
     hears(&mut s, all);
     s
 }
@@ -7770,9 +7858,9 @@ fn a_press_on_a_page_that_was_put_away_brings_it_back() {
 #[ignore = "pictures to look at"]
 fn pictures_of_what_was_opened() {
     let mut s = opened();
-    for frame in ["night", "black"] {
-        if frame == "black" {
-            assert!(s.window.nova.act(|d| d.set("frame", "black")));
+    for frame in ["night", "ultra"] {
+        if frame == "ultra" {
+            assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
         }
         s.shots(&format!("opened-{frame}"), &[(860.0, 600.0), (1440.0, 600.0)], 500.0);
         if frame == "night" {
@@ -7865,9 +7953,9 @@ fn pictures_of_the_heads_that_fold() {
         s.until("its switch", |s| !s.all(press).is_empty());
         s.press(press);
         s.until("it is open", |s| !s.all(".over-view.open .over-fold").is_empty());
-        for frame in ["night", "black"] {
-            if frame == "black" {
-                assert!(s.window.nova.act(|d| d.set("frame", "black")));
+        for frame in ["night", "ultra"] {
+            if frame == "ultra" {
+                assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
             }
             s.window.ui.set_viewport(860.0, 600.0, 2.0);
             s.run(500.0);
@@ -9374,8 +9462,9 @@ fn a_message_that_was_not_sent_has_one_button_for_that() {
     });
     s.run(300.0);
     s.shots("not-sent", &[(900.0, 700.0), (1440.0, 900.0)], 400.0);
+    // Its row in the list says what is wrong, and is no button for that.
     let all = s
-        .all("button")
+        .all("button:not(.what)")
         .into_iter()
         .map(|it| s.window.ui.text_content(it))
         .filter(|it| it.contains("again"))

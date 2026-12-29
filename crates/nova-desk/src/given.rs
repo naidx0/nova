@@ -53,7 +53,8 @@ impl Desk {
     }
 
     fn give_on(&mut self, id: Uuid) {
-        let Some(it) = self.gifts.get(&id) else { return };
+        // `gives_again` sends it once the line is up.
+        let Some(it) = self.gifts.get(&id).filter(|it| self.hosts[it.h].listed()) else { return };
         let end = (it.at + PIECE).min(it.data.len());
         let (piece, last) = (BASE64_STANDARD.encode(&it.data[it.at..end]), end == it.data.len());
         let (h, get) = (it.h, Get::Bring { id, name: it.name.clone(), at: it.at as u64, piece, last });

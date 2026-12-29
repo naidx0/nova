@@ -514,7 +514,7 @@ fn film_of_what_an_agent_saw_on_another_computer() {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_what_an_agent_saw_on_another_computer() {
-    for frame in ["gray", "black"] {
+    for frame in ["night", "ultra"] {
         let mut a = read(5);
         a.s.window.nova.act(|d| _ = d.set("frame", frame));
         let shoots = |s: &mut Screen, name: &str| {

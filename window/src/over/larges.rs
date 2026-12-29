@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use nova_desk::{Desk, Moved, SHARED, TabId, View};
+use nova_desk::{Desk, Ground, Moved, SHARED, TabId, View};
 use nova_model::ThingId;
 use stencil_window::Host;
 
@@ -62,15 +62,15 @@ pub fn part(nova: &mut Nova, id: TabId) {
 /// The same for one that was pulled out of this window: the new one is under the hand, with its first tab where this one
 /// was let go, so far right and down of the corner of this one.
 pub fn part_at(nova: &mut Nova, id: TabId, at: (f32, f32)) {
-    comes(nova, id, move |host, black| stood::under(host, black, at));
+    comes(nova, id, move |host, ground| stood::under(host, ground, at));
 }
 
-fn comes(nova: &mut Nova, id: TabId, stands: impl FnOnce(&Host, bool) -> stood::Stood + 'static) {
+fn comes(nova: &mut Nova, id: TabId, stands: impl FnOnce(&Host, Ground) -> stood::Stood + 'static) {
     match parts(nova, id) {
         Ok(Some(new)) => {
-            let black = nova.desk.black_frame();
+            let ground = nova.desk.ground();
             nova.system(move |host| {
-                let stood = stands(host, black);
+                let stood = stands(host, ground);
                 opens(host, new, Some(stood));
             });
         }

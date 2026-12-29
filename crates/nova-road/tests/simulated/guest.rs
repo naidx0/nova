@@ -237,8 +237,10 @@ async fn the_computer_of_the_room_sleeps_for_an_hour_while_three_write() {
             let words = if ask { "@agent\nsay only once".into() } else { format!("{n} wrote {round}") };
             guest.say(shared, &words).expect("into the outbox");
             // What has not left is there for the one who wrote it, under what was there before. A window that was closed
-            // meanwhile has kept their own words, but not the talk.
-            let view = guest.view(shared);
+            // meanwhile has kept their own words, but not the talk. The first stands in the talk, and those behind it at the
+            // box, since what nobody has read yet stands there.
+            let mut view = guest.view(shared);
+            view.extend(guest.desk.said_waiting(shared).into_iter().map(|it| (true, it.text.to_owned())));
             let whole = n == 1 && round > 10 || view.starts_with(&last);
             assert!(whole && view.last().is_some_and(|(_, text)| *text == words), "{view:?}");
             assert!(guest.desk.paper(shared).away);

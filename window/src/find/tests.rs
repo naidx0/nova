@@ -178,7 +178,11 @@ fn a_found_session_opens_behind_the_search_and_shift_brings_it_in_front_from_the
     let row = s.one(&format!("#side-{}", there.thing().unwrap()));
     s.press_modified(row, PointerButton::Auxiliary, Modifiers { shift: true, ..Modifiers::default() });
     s.run(300.0);
-    assert_eq!((s.window.nova.desk.front(), s.window.nova.desk.tabs().len()), (there, count + 1));
+    assert_eq!(
+        (s.window.nova.desk.front(), s.window.nova.desk.tabs().len()),
+        (there, count),
+        "the empty tab went when it was left"
+    );
 }
 
 /// It said Ctrl on a Mac, and called the Inbox by a name that stands nowhere else.
@@ -215,12 +219,12 @@ fn finds(s: &mut Screen, words: &str) {
 #[test]
 fn enter_on_ultra_dark_makes_the_frame_ultra_dark() {
     let mut s = Screen::new();
-    assert!(!s.window.nova.desk.black_frame());
+    assert!(s.window.nova.desk.ground() == nova_desk::Ground::Night);
     finds(&mut s, "ultra dark");
-    assert_eq!(s.says(".hit.on .name"), "Window frame: Ultra dark");
+    assert_eq!(s.says(".hit.on .name"), "Look: Ultra dark");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
-    assert!(s.window.nova.desk.black_frame() && s.all(".find").is_empty());
+    assert!(s.window.nova.desk.ground() == nova_desk::Ground::Ultra && s.all(".find").is_empty());
 }
 
 /// A key opens it under a pointer that lies there, and the line under that was lit beside the one the keys are at. The same
@@ -276,9 +280,7 @@ fn a_pointer_that_lies_still_lights_nothing_in_what_a_key_opens() {
 #[test]
 fn a_setting_is_found_by_the_word_one_would_type_and_enter_goes_there() {
     let mut s = Screen::new();
-    for (words, name, at) in
-        [("dark", "Window frame", "frame-gray"), ("spelling", "Put clear slips right", "help-slips")]
-    {
+    for (words, name, at) in [("dark", "Look", "frame-night"), ("spelling", "Put clear slips right", "help-slips")] {
         finds(&mut s, words);
         assert!(s.says(".hit.on").starts_with(name), "{words}: {}", s.says(".hits"));
         s.key(Key::Enter, Modifiers::default());
@@ -295,12 +297,36 @@ fn a_setting_is_found_by_the_word_one_would_type_and_enter_goes_there() {
     assert!(!s.all(".plug-head").is_empty(), "the services stand there");
 }
 
+/// Before one types: the last five sessions, and three things to do with their keys.
+#[test]
+fn an_empty_find_has_five_sessions_and_three_commands_with_their_keys() {
+    let mut s = Screen::new();
+    for n in 0..7 {
+        s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+        s.say(&format!("say Number {n}"));
+        s.until("an answer", |s| s.says(".answer").contains(&format!("Number {n}")));
+    }
+    finds(&mut s, "");
+    assert_eq!(s.each(".find h3"), ["Last used", "Do"]);
+    let names = s.each(".hit .name");
+    assert_eq!(names.len(), 8, "{names:?}");
+    assert_eq!(names[5..], ["New tab", nova_desk::words::CONTROL, "Settings"]);
+    let hits = s.all(".hit");
+    for (hit, keys) in hits[5..].iter().zip(["Ctrl+T", "Ctrl+0", "Ctrl+,"]) {
+        let says = s.window.ui.text_content(*hit);
+        assert!(says.ends_with(&crate::keys::here(keys)), "{says}");
+    }
+    let (list, last) = (s.one(".hits"), *hits.last().unwrap());
+    let (list, last) = (s.rect(list), s.rect(last));
+    assert!(last[1] + last[3] <= list[1] + list[3], "all of it is in sight: {last:?} in {list:?}");
+}
+
 /// Where nothing is there yet, nobody asked for anything either.
 #[test]
 fn nothing_is_missing_before_something_is_typed() {
     let mut s = Screen::new();
     finds(&mut s, "");
-    assert!(s.all(".hit").is_empty() && s.all(".none").is_empty(), "{}", s.says(".find"));
+    assert_eq!((s.each(".find h3"), s.all(".none").len()), (vec!["Do".to_owned()], 0), "{}", s.says(".find"));
     s.types("zebra");
     s.until("all was looked through", |s| !s.window.nova.desk.searching());
     s.run(100.0);

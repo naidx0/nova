@@ -28,7 +28,7 @@ use crate::{marks, pages, plugs, signs, terminal};
 pub const SHEET: Sheet = sheet!("find.css");
 pub const NAME: &str = "Find";
 /// Before something is typed.
-const LAST: usize = 8;
+const LAST: usize = 5;
 /// Nine lines fit. So many are drawn with a letter, and as many again when one comes near their end.
 const DRAWN: usize = 14;
 const LETTERS: usize = 2;
@@ -242,7 +242,8 @@ fn everything(nova: &Nova, words: &str) -> Vec<Hit> {
     if words.is_empty() {
         // Enter goes back to the one before. Nobody looks for the one they are in.
         let here = desk.front().thing();
-        return last().filter(|it| Some(it.id) != here).take(LAST).map(|it| Hit::Thing(it.id, None)).collect();
+        let last = last().filter(|it| Some(it.id) != here).take(LAST).map(|it| Hit::Thing(it.id, None));
+        return last.chain(desk.does_first().into_iter().map(Hit::Do)).collect();
     }
     let fits = |name: &str| words.split_whitespace().all(|word| place(name, word).is_some());
     let named = |id| {

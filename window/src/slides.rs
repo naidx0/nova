@@ -459,13 +459,14 @@ fn a_line_goes_over_another_on_a_ground_of_its_own() {
 }
 
 /// What slides by `glide.rs`, or by an animation of its own: so many calls in this file, and what they are for.
-const SLIDES: [(&str, usize, &str); 15] = [
+const SLIDES: [(&str, usize, &str); 18] = [
     ("calls.rs", 1, "a card of a call: transform"),
     ("canvas/bar.rs", 1, "the bar of the canvas goes to the side with the least under it: goes"),
     ("chart/mod.rs", 1, "the line of the chart: transform"),
     ("count.rs", 1, "the digits: transform"),
     ("float/mod.rs", 1, "a menu holds its size while it goes"),
     ("foot/ground.rs", 1, "the cards over the foot: the measure of all this"),
+    ("gives.rs", 1, "what was let go over a box is a chip in it: goes"),
     ("glide.rs", 6, "the pieces themselves"),
     (
         "helpers/mod.rs",
@@ -473,15 +474,17 @@ const SLIDES: [(&str, usize, &str); 15] = [
         "a line of the list takes another place, and the ground goes to the one that is looked at: goes",
     ),
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
+    ("moving.rs", 1, "what nobody took goes back to its line: goes"),
     ("pages/view.rs", 1, "a page is told its size once"),
     ("panes/mod.rs", 5, "a half opens and closes, the list gets slim, whole or goes: shapes, covered, goes"),
     ("rove.rs", 1, "the plate under one of several: transform"),
     ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),
     (
         "talk/mod.rs",
-        5,
-        "what stands under something that opens, and under a thought that goes into its work: along, goes",
+        7,
+        "what stands under something that opens, under a thought that goes into its work, and over the first steps as they get a head: along, goes, rises",
     ),
+    ("talk/waits.rs", 2, "what waits comes out of the box, and a line goes to its place in it: goes, uncovers"),
     (
         "top/mod.rs",
         5,

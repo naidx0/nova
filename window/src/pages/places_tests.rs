@@ -291,7 +291,7 @@ fn many_bookmarks_leave_room_for_the_last_sites() {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_row_of_sites() {
     let mut s = lively();
-    for ground in ["gray", "black"] {
+    for ground in ["night", "ultra"] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high, part) in
             [(480.0, 800.0, 2.0), (860.0, 800.0, 2.0), (1440.0, 900.0, 2.0), (3600.0, 2182.0, 1.0)]

@@ -420,7 +420,7 @@ impl Window {
         std::mem::take(&mut self.windows).iter().for_each(|it| says(it.id, "This window is empty."));
         std::mem::take(&mut self.heres).iter().for_each(|it| says(it.id, "Done."));
         // As a window lists them.
-        let all = "may: What agents may do = Bypass (Ask before commands, Auto, Bypass)\nframe: Window frame = Night (Night, Ultra dark)";
+        let all = "may: What agents may do = Bypass (Ask before commands, Auto, Bypass)\nframe: Look = Night (Dusk, Night, Ultra dark, Black)";
         std::mem::take(&mut self.sets).iter().for_each(|it| says(it.id, all));
         let open = |it: &Item| match &it.body {
             Body::Ask(ask) if ask.state == AskState::Open => Some((ask.id, ask.kind.clone())),

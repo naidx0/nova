@@ -162,7 +162,7 @@ fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
         let mut s = if nova { novas(false) } else { middle(then) };
         let (wide, high) = (s.window.ui.viewport.w, s.window.ui.viewport.h);
         s.window.ui.set_viewport(wide, high, 2.0);
-        for look in ["gray", "black"] {
+        for look in ["night", "ultra"] {
             s.window.ui.add_sheet("bare", "");
             s.window.nova.act(|d| _ = d.set("frame", look));
             s.run(600.0);
@@ -206,14 +206,15 @@ fn the_way_back_to_the_end_stands_right_over_the_box() {
 
 #[test]
 fn what_stands_at_the_box_is_read_over_a_white_picture() {
-    for then in ["", "\nhold"] {
+    for (then, look) in [("", "night"), ("\nhold", "night"), ("\nhold", "dusk"), ("\nhold", "black")] {
         let mut s = middle(then);
+        assert!(s.window.nova.act(|d| d.set("frame", look)));
         white(&mut s);
         let line = [".talk-says", ".talk-since"].into_iter().filter(|_| !then.is_empty());
         for what in [".foot-under-box .fades", ".foot-under-box", ".box .model", ".box .effort"].into_iter().chain(line)
         {
             let is = read(&mut s, what);
-            assert!(is >= 4.5, "{then} {what}: {is}");
+            assert!(is >= 4.5, "{look} {then} {what}: {is}");
         }
     }
 }

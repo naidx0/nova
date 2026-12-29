@@ -834,10 +834,10 @@ impl Desk {
             self.pairs_came();
             let waits: HashSet<_> = self.waiting().map(|it| it.id).collect();
             self.came.tells.retain(|it, _| waits.contains(it));
+            self.show(Show::Control);
         }
-        // It says so after everything that was done there, also when nobody waits with it.
+        // It says so after everything that was done there, also when nobody waits with it. An open list asks by its clock.
         self.came_stirs(h);
-        self.show(Show::Control);
     }
 
     /// The list there is another one now. Who looks at it asks for it at once.
@@ -1133,7 +1133,7 @@ impl Desk {
         let on = || {
             let about = match need? {
                 Need::Decision(id) => id.0,
-                Need::Asks(id) | Need::Typed(id) => id.0,
+                Need::Asks(id) | Need::Typed(id) | Need::Waits(id) => id.0,
                 Need::Errand(id) => id.0,
             };
             self.host_of(about).and_then(|h| self.hosts[h].id)

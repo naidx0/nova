@@ -57,6 +57,8 @@ mod lately;
 mod left;
 #[cfg(windows)]
 mod letters;
+#[cfg(test)]
+mod looks_tests;
 mod lost;
 mod marks;
 #[cfg(test)]

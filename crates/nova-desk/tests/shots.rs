@@ -29,12 +29,17 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
     w.rest();
 
     let rows = w.rows(t);
-    let [Is::Rest { reads, about, open: false, .. }] = &rows[..] else { panic!("{rows:?}") };
-    assert_eq!(
-        (kept(reads), *about),
-        (three.map(String::from).to_vec(), "Read 3 files"),
-        "a line, and no look at a page"
-    );
+    // While it works they stand at the head of that, and no step under it shows its own once more.
+    let [Is::Run { reads, open: false, .. }, steps @ ..] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!(kept(reads), three, "no look at a page");
+    let own = |it: &Is| matches!(it, Is::Work(it) if !it.reads.is_empty() && !it.shown);
+    assert!(steps.len() == 3 && !steps.iter().any(own), "{steps:?}");
+    let word = w.all[0].item(t, run, Body::Words { text: "I see.".into(), done: true });
+    w.all[0].write(vec![], vec![word]);
+    w.rest();
+    let rows = w.rows(t);
+    let [Is::Rest { reads, about, open: false, .. }, Is::Words { .. }] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!((kept(reads), *about), (three.map(String::from).to_vec(), "Read 3 files"), "one line once it speaks");
     let id = w.app.desk.row_ids(t).next().unwrap().0;
     w.app.desk.unfold(t, id);
     w.rest();

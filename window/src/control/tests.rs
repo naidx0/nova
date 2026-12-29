@@ -222,6 +222,32 @@ fn the_inbox_is_whole_in_its_first_picture() {
     assert_eq!(seen, 1.0);
 }
 
+/// "100" lay over the whole envelope. A reader hears how many they are.
+#[test]
+fn the_number_at_the_inbox_never_covers_its_sign() {
+    use nova_model::{Down, Kind, Mark, Row, Thing, Workspace, WorkspaceId};
+    let mut s = Screen::new();
+    let now = s.window.nova.desk.now();
+    let space = Workspace::new(WorkspaceId::new(), "Shop".into(), None, now);
+    let mut wide = vec![];
+    for (rev, all, says) in [(1, 9, "9"), (2, 12, "9+"), (3, 100, "9+")] {
+        let one = |n: usize| {
+            let mut it = Thing::new(ThingId::new(), space.id, Kind::Thread { pick: None }, format!("Part {n}"), now);
+            (it.rev, it.mark) = (rev, Mark::Asks);
+            Row::Thing(it)
+        };
+        let mut rows = vec![Row::Workspace(Workspace { rev, ..space.clone() })];
+        rows.extend((s.window.nova.desk.needs_me()..all).map(one));
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows, anew: false }));
+        s.run(300.0);
+        assert_eq!((s.window.nova.desk.needs_me(), s.says("#control .many")), (all, says.into()));
+        let heard = s.window.ui.attr(s.one("#control"), "aria-label").and_then(|it| it.text()).unwrap_or_default();
+        assert!(heard.contains(&all.to_string()), "{heard}");
+        wide.push(s.rect(s.one("#control .many"))[2]);
+    }
+    assert!(wide.iter().all(|it| *it <= 24.0), "{wide:?}");
+}
+
 #[test]
 fn a_press_on_a_line_reads_it_beside_the_table_and_its_button_answers_it() {
     let mut s = Screen::new();
@@ -786,11 +812,11 @@ fn the_frame_choice_is_immediate_and_survives_a_restart() {
     let mut s = Screen::new();
     s.press("#settings");
     s.run(400.0);
-    assert_eq!(s.says("#frame-gray.on"), "Night");
+    assert_eq!(s.says("#frame-night.on"), "Night");
     s.shot("frame-choice");
-    s.press("#frame-black");
+    s.press("#frame-ultra");
     s.run(400.0);
-    assert_eq!(s.says("#frame-black.on"), "Ultra dark");
+    assert_eq!(s.says("#frame-ultra.on"), "Ultra dark");
     s.press("#settings");
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [7; 3]);
@@ -798,7 +824,7 @@ fn the_frame_choice_is_immediate_and_survives_a_restart() {
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [7; 3]);
     s.press("#settings");
-    s.press("#frame-gray");
+    s.press("#frame-night");
     s.run(400.0);
     assert_eq!(s.image().pixel(2, 2).rgb().0, [26; 3]);
 }
@@ -1482,7 +1508,7 @@ fn an_agent_that_waits_to_be_added_says_so_and_one_press_adds_it() {
     s.until("it can be added", |s| hears(s, "OpenCode, on this computer, not added to Nova"));
     s.run(400.0);
     s.shot("agents-not-added");
-    s.window.nova.act(|d| d.set("frame", "black"));
+    s.window.nova.act(|d| d.set("frame", "ultra"));
     s.run(400.0);
     s.shot("agents-not-added-black");
     let added = json!([{"name": "devin", "label": "Devin", "version": "1.0.0", "says_who": false, "talks": true},
@@ -1594,7 +1620,7 @@ fn pictures_of_the_six_in_the_connections() {
     s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
     s.press("#add-agent");
     s.until("who is not here", |s| hears(s, "Grok Build, not on this computer, goes with a SuperGrok plan"));
-    for dark in ["gray", "black"] {
+    for dark in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", dark));
         s.shots(&format!("six-connections-{dark}"), &[(480.0, 800.0), (860.0, 1100.0), (1440.0, 1100.0)], 400.0);
         for name in ["general", "keys"] {
@@ -2623,7 +2649,7 @@ fn the_name_of_a_group_stands_apart_from_what_is_above_it() {
 #[ignore = "pictures to look at"]
 fn pictures_of_every_list_of_the_settings() {
     let mut s = Screen::new();
-    for (frame, name) in [("gray", "night"), ("black", "ultra")] {
+    for (frame, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", frame));
         for (wide, size) in [(860.0, 100), (1440.0, 100), (1440.0, 150)] {
             s.window.ui.set_viewport(wide, 900.0, 2.0);
@@ -4440,7 +4466,7 @@ fn many_known(s: &mut Screen) {
 fn pictures_of_many_memories() {
     let mut s = Screen::new();
     many_known(&mut s);
-    for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (480.0, 900.0)] {
             s.window.ui.set_viewport(wide, high, 1.0);
@@ -4532,7 +4558,7 @@ fn pictures_of_no_telemetry() {
     s.press("#settings");
     s.run(400.0);
     let line = s.one("#tells-nobody");
-    for ground in ["gray", "black"] {
+    for ground in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", ground));
         for (wide, high) in [(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)] {
             // The page is longer in a narrow window.

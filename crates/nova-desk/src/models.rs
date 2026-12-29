@@ -81,6 +81,8 @@ pub enum Move {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choosing {
     pub thing: ThingId,
+    /// For the message that is being changed there, and not for what comes.
+    pub waits: bool,
     /// Why the person is asked, when it was not they who opened it.
     pub asks: Option<String>,
     pub all: Vec<Model>,
@@ -466,7 +468,16 @@ impl Desk {
 
     /// The model and its effort, as the box says them.
     pub fn pick_words(&self, thing: ThingId) -> (String, String) {
-        let Some(pick) = self.pick_of(thing) else { return (words::CHOOSE_MODEL.into(), String::new()) };
+        self.pick_said(thing, self.pick_of(thing))
+    }
+
+    /// The same of a message that waits: its own, or the one that its session has.
+    pub fn pick_words_of(&self, thing: ThingId, own: Option<&Pick>) -> (String, String) {
+        self.pick_said(thing, own.cloned().or_else(|| self.pick_of(thing)))
+    }
+
+    fn pick_said(&self, thing: ThingId, pick: Option<Pick>) -> (String, String) {
+        let Some(pick) = pick else { return (words::CHOOSE_MODEL.into(), String::new()) };
         let (name, effort) = self.pick_name(thing, &pick);
         let Some(real) = self.really(thing, &pick) else { return (name, effort) };
         (self.model_called(thing, real), effort)
@@ -574,8 +585,14 @@ impl Desk {
 
     /// Opens the models inside the box. What is typed stays.
     pub fn choose_model(&mut self, thing: ThingId) {
+        self.choose_model_of(thing, false);
+    }
+
+    /// `waits`: of the message that is being changed.
+    pub fn choose_model_of(&mut self, thing: ThingId, waits: bool) {
         let (all, h) = (self.offered_in(thing), self.host_for(thing));
-        let pick = self.pick_of(thing);
+        let own = self.edits(thing).filter(|_| waits).and_then(|(_, it)| it.pick.clone());
+        let pick = own.or_else(|| self.pick_of(thing));
         let is = |m: &Model| m.computer == h && pick.as_ref().is_some_and(|p| p.agent == m.agent && p.model == m.id);
         let near = all.iter().take_while(|m| m.computer == h).count();
         let real = || pick.as_ref().and_then(|p| Named::find(&all[..near], &p.agent, self.really(thing, p)?));
@@ -612,6 +629,7 @@ impl Desk {
         }
         let mut new = Choosing {
             thing,
+            waits,
             asks,
             all,
             chosen,
@@ -635,7 +653,7 @@ impl Desk {
         let all = self.choosing.as_ref().map(|c| (self.offered_in(c.thing), self.providers_in(c.thing)));
         let new = |c: &mut Choosing| all.is_some_and(|(all, providers)| c.all != all || c.providers != providers);
         let Some(was) = self.choosing.take_if(|c| c.asks.is_some() || new(c)) else { return };
-        self.choose_model(was.thing);
+        self.choose_model_of(was.thing, was.waits);
         self.find_model(&was.find);
         let Some(c) = &mut self.choosing else { return };
         let group = |old: &usize| c.groups.all.iter().position(|it| it.head == was.head(*old));
@@ -738,7 +756,10 @@ impl Desk {
         }
         self.with_choice(|c| c.choose(i));
         // Its session stands still because it has none that answers: with this one the engine goes on.
-        let Some((id, pick)) = self.choosing.as_ref().and_then(|c| Some((c.thing, c.pick()?))) else { return };
+        let Some((id, pick)) = self.choosing.as_ref().filter(|c| !c.waits).and_then(|c| Some((c.thing, c.pick()?)))
+        else {
+            return;
+        };
         let asks = |it: &Need| {
             matches!(it, Need::Decision(it) if self.decision(*it).is_some_and(|it| {
                 it.about.is_some_and(|about| about.0 == id) && it.choices.iter().any(|way| way.does == Does::Model)
@@ -757,7 +778,9 @@ impl Desk {
     fn with_choice(&mut self, change: impl FnOnce(&mut Choosing)) {
         let Some(c) = &mut self.choosing else { return };
         change(c);
-        if let (thing, Some(pick)) = (c.thing, c.pick()) {
+        if let (true, thing, Some(pick)) = (c.waits, c.thing, c.pick()) {
+            self.edited(thing, |it| it.pick = Some(pick));
+        } else if let (thing, Some(pick)) = (c.thing, c.pick()) {
             self.pick(thing, pick);
             // A message may have waited for this press.
             self.agents_in(self.host_for(thing));

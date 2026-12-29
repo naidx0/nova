@@ -201,7 +201,7 @@ pub fn goes(nova: &mut Nova, thing: ThingId) -> bool {
         Some(Way::Page(hit)) => pages::takes(nova, thing, hit),
         Some(Way::Talk(id)) => {
             nova.act(|d| d.typed(thing, ""));
-            nova.act_then_type(|d| d.go(View::Thing(id)));
+            nova.act_then_type(|d| d.visit(View::Thing(id)));
         }
         Some(Way::Folder(path)) => {
             nova.act(|d| d.typed(thing, ""));
@@ -545,7 +545,7 @@ fn last(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, meant: bool, k
         picture,
         [it.name, second],
         end,
-        opens(move |n| n.act_then_type(|d| d.go(View::Thing(id)))),
+        opens(move |n| n.act_then_type(|d| d.visit(View::Thing(id)))),
     )
 }
 

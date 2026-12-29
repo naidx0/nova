@@ -2,7 +2,7 @@
 
 use nova_desk::went::{Lies, about_of};
 use nova_desk::{Round, Shape, View, words};
-use nova_model::{Along, Answer, AskId, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
+use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
@@ -10,7 +10,7 @@ use stencil_window::system::OpenDialog;
 
 use super::ask::{self, Asked};
 use super::crew::{self, Crew};
-use super::{given, goal, going::Going, helps, names, prints, sees, swap, voice};
+use super::{given, goal, going::Going, helps, names, prints, sees, swap, voice, waits};
 use crate::float::Under;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
@@ -66,6 +66,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let along = if asked.open() { vec![] } else { along(nova, thing) };
     let kept = plugs::kept(nova, thing, &along).filter(|_| own && !asked.open());
     let plate = said_routine(paper.files);
+    let (works, recalled) = (paper.works, nova.desk.recalled(thing).map(str::to_owned));
     // In the list of those who help the box says whom it speaks to.
     let among = helpers::of(doc, dock);
     let to = among.filter(|_| answers.is_none() && !reads && paper.text.is_empty());
@@ -111,7 +112,10 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if !asked.open() { <div>{|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}</div> }
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
         if says { <p class="now-ready" role="status">if let Some(ready) = &ready { <span>{ready}</span> }</p> }
-        <div class:over-box={!said}>{|doc: &mut Document, at| { place = asked.draw(doc, at, nova, thing); place }}</div>
+        <div ref={&mut place} class:over-box={!said}>
+            {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
+            {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
+        </div>
         <div id={format!("paper-{thing}")} class="box" class:box-asks={(asked.open() || plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
@@ -122,7 +126,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             if !paper.files.is_empty() || nova.desk.gives(thing).next().is_some() || !along.is_empty() || kept.is_some() {
                 <div class="taken">
                     for (i, path) in paper.files.iter().enumerate(), key = path.clone() {
-                        <span class="given">
+                        <span class="given" id={gives::lies(thing, path)}>
                             if let Some(it) = Letter::of(path) {
                                 {|doc: &mut Document, at| letter(doc, at, nova, thing, i, &it)}
                             } else if path == ROUTINE {
@@ -132,8 +136,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                                 {|doc: &mut Document, at| given::picture(doc, at, nova, thing, format!("given-{thing}-{path}"), path)}
                                 <button class="icon given-away" title="Take away" aria-label={away(nova, path, with_all)} on:click={press(move |n| takes_away(n, thing, i))}><i:{Icon::X12} class="small"/></button>
                             } else {
-                                <button class="act chip" title={Along::of(path).map_or_else(|| path.clone(), |it| it.tells)} aria-label={away(nova, path, with_all)}
-                                    on:click={press(move |n| takes_away(n, thing, i))}><i:{if with_all { Icon::Users } else { given::icon(path) }}/><span class="fades">{nova.desk.is_called(path)}</span><i:{Icon::X12} class="small"/></button>
+                                <button class="act chip" title={given::title(nova, path)} aria-label={away(nova, path, with_all)}
+                                    on:click={press(move |n| takes_away(n, thing, i))}><i:{if with_all { Icon::Users } else { given::of(nova, path) }}/><span class="fades">{nova.desk.is_called(path)}</span><i:{Icon::X12} class="small"/></button>
                             }
                         </span>
                     }
@@ -204,9 +208,19 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     if ev.key == Some(Key::Backspace) && alone && helps::takes_back(doc, ev.current) {
                         ev.prevent();
                     }
-                    // Out of an empty box it takes back what nobody has read yet, the last one first.
-                    if ev.key == Some(Key::Up) && alone && !new && doc.input_value(ev.current).is_empty() {
-                        hand(doc, move |n| n.act_then_type(|d| _ = d.take_last_back(thing)));
+                    // Out of an empty box it changes what nobody has read yet, the last one first. When all is read it brings what
+                    // the person said before, and goes on through that while it stands there untouched.
+                    if let Some(Key::Down | Key::Up) = ev.key && alone && !new {
+                        let (down, text) = (ev.key == Some(Key::Down), doc.input_value(ev.current));
+                        let end = if down { text.len() } else { 0 };
+                        let stands = recalled.as_deref() == Some(text) && (!text.contains('\n') || doc.node(ev.current).input().caret() == end);
+                        if stands || text.is_empty() && !down {
+                            ev.prevent();
+                            hand(doc, move |n| waits::from_box(n, thing, down));
+                        }
+                    }
+                    if ev.key == Some(Key::Escape) && alone && !new {
+                        crate::keys::escapes(doc, thing);
                     }
                     // In a new tab they go through what Enter could do, and out of an empty box to what is under it.
                     if let Some(Key::Down | Key::Up) = ev.key && alone && new {
@@ -235,7 +249,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
                         ev.prevent();
                         let own = doc.state::<Answers>(ev.current).and_then(|it| it.own);
-                        open(doc, move |n| send(n, thing, own));
+                        if works && ev.mods.primary {
+                            hand(doc, move |n| send_as(n, thing, own, Some(How::Next)));
+                        } else {
+                            open(doc, move |n| send(n, thing, own));
+                        }
                     }
                 }}></textarea>
                 <div ref={&mut quiet}></div>
@@ -339,7 +357,14 @@ fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Opt
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
 fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> NodeId {
     if asked.open() || plans::stands(nova, thing).is_some() {
-        return ui!(retain doc, at => <div class="box-above"></div>);
+        // What stands there says enough of its own, but not what a second Escape does.
+        return ui!(retain doc, at =>
+            <div class="box-above">
+                if nova.desk.asks_stop(thing) {
+                    <div class="talk-now"><div class="talk-does" role="status"><span class="fades">{words::STOPS_NEXT}</span></div></div>
+                }
+            </div>
+        );
     }
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
@@ -379,6 +404,12 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         .thing(thing)
         .and_then(|it| it.again)
         .filter(|_| now.as_ref().is_some_and(|(_, says)| words::tries(says)));
+    // It says so for the moment in which a second one stops it, also where else no line stands.
+    let now = if nova.desk.asks_stop(thing) {
+        Some((now.map_or(crate::nova::now(), |it| it.0), words::STOPS_NEXT.to_owned()))
+    } else {
+        now
+    };
     let away = nova.desk.gone_from(thing).filter(|_| nova.desk.thing(thing).is_some_and(|it| it.busy()));
     let there =
         away.is_some() || now.is_some() || doing.is_some() || goal.is_some() || crew.is_some() || !going.is_empty();
@@ -585,13 +616,18 @@ fn takes_away(nova: &mut Nova, thing: ThingId, i: usize) {
 
 /// Files were on their way when one pressed Enter, and now they are there.
 pub fn turn(nova: &mut Nova) {
-    if let Some(thing) = given::turn(nova) {
-        send(nova, thing, None);
+    if let Some((thing, how)) = given::turn(nova) {
+        send_as(nova, thing, None, how);
     }
 }
 
 /// Sends what is typed, or gives it as the answer to the question that stands there.
 pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
+    send_as(nova, thing, own, None);
+}
+
+/// `how`: with Enter into the work, and with Ctrl for when it is done.
+pub fn send_as(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>, how: Option<How>) {
     voice::leaves(nova);
     if own.is_none() && names::acts(nova, thing) {
         return;
@@ -608,10 +644,10 @@ pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
     if !paper.text.trim().is_empty() && crate::first::holds(nova, thing) {
         return;
     }
-    if fresh::goes(nova, thing) || over::takes_along(nova, thing) || !given::are_there(nova, thing) {
+    if fresh::goes(nova, thing) || over::takes_along(nova, thing, how) || !given::are_there(nova, thing, how) {
         return;
     }
-    if gives::holds(nova, thing) {
+    if gives::holds(nova, thing, how) {
         return;
     }
     rooms::share_files(nova, thing);
@@ -620,7 +656,7 @@ pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
     if !all.is_empty() {
         plugs::takes_along(nova, thing, &all);
     }
-    nova.act(|d| d.send(thing, None));
+    nova.act(|d| d.send(thing, how));
     sent(nova, thing);
 }
 

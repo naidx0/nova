@@ -363,8 +363,11 @@ fn grows(s: &mut Screen, down: bool) {
     let sheet = s.one(".sheet:not(.bye)");
     assert!(seen(s, sheet) >= 0.3, "{}", seen(s, sheet));
     let began = s.window.ui.rect_now(sheet).raw();
+    // It is as long on its way as all that comes, 160 ms, and one sees it whole long before.
     s.run(96.0);
-    assert_eq!(seen(s, sheet), 1.0, "it is whole after 112 ms");
+    assert!(seen(s, sheet) > 0.99, "{} after 112 ms", seen(s, sheet));
+    s.run(64.0);
+    assert_eq!(seen(s, sheet), 1.0);
     let whole = s.rect(sheet);
     let beside = if down { whole[1] >= y } else { whole[1] + whole[3] <= y };
     assert!(beside && (0.0..=whole[2]).contains(&(x - whole[0])), "{whole:?} at {x} {y}");
@@ -496,7 +499,8 @@ fn a_menu_is_whole_as_soon_as_a_sheet() {
     s.frame();
     let menu = s.one(".pop");
     assert!((0.3..1.0).contains(&seen(&s, menu)), "{}", seen(&s, menu));
-    s.run(96.0);
+    // Since 28 December as long as the cards over the foot: 160 ms, it was 90.
+    s.run(176.0);
     assert_eq!((seen(&s, menu), s.rect(menu)[2] >= 260.0), (1.0, true));
 }
 
@@ -671,4 +675,68 @@ fn it_stands_in_the_middle_and_whole_at_every_width() {
         s.run(200.0);
         assert_eq!((s.says(".yes-done"), s.rect(sheet)), ("Done".into(), [x, y, w, h]));
     }
+}
+
+/// A menu and a sheet are as long on their way as the cards over the foot, and by key they stand there at once.
+#[test]
+fn a_menu_and_a_sheet_move_as_the_cards_over_the_foot() {
+    let mut s = Screen::new();
+    s.until("a model", |s| !s.all(".model").is_empty());
+    let thing = s.window.nova.here().unwrap();
+    for (opens, what) in [(format!("#plus-{thing}"), ".pop"), (format!("#model-{thing}"), ".sheet:has(.models)")] {
+        s.tap(&opens);
+        let mut way = vec![];
+        let began = s.window.ui.now;
+        for _ in 0..15 {
+            s.frame();
+            if let Some(it) = s.all(what).first() {
+                let style = s.window.ui.node(*it).style();
+                way.push((
+                    s.window.ui.now - began,
+                    style.computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0),
+                ));
+            }
+        }
+        // Its last thousandth is there a little before the 160 ms are over.
+        let lands = way.iter().rfind(|it| it.1 < 0.999).map_or(0.0, |it| it.0);
+        assert!((100.0..=165.0).contains(&lands), "{what} is on its way for {lands} ms: {way:?}");
+        // Over an open one the next would be there whole at once.
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        assert!(s.all(".pop, .sheet").is_empty());
+    }
+}
+
+/// It is drawn until it has faded, and takes no press: neither its lines do what they say, nor does it come back.
+#[test]
+fn a_sheet_on_its_way_out_takes_no_press() {
+    let mut s = Screen::new();
+    s.press("#settings");
+    s.run(400.0);
+    let line = s.one("#list-connected");
+    s.window.nova.shut();
+    s.frame();
+    assert!(s.window.ui.contains(line) && !s.all(".sheet.bye").is_empty(), "it is still drawn");
+    let (x, y) = s.middle(line);
+    let hit = s.window.ui.hit_test(x, y);
+    assert!(hit.is_none_or(|it| s.window.ui.closest(it, ".sheet").is_none()), "what lies under it is hit");
+    s.press_with(line, PointerButton::Primary);
+    s.run(400.0);
+    assert!(s.all(".sheet").is_empty(), "{}", s.text());
+}
+
+/// Closed and opened again at once, for a moment it is drawn twice. Every name in it is that of the new one.
+#[test]
+fn a_sheet_opened_again_at_once_has_its_names_for_itself() {
+    let mut s = Screen::new();
+    s.press("#settings");
+    s.run(400.0);
+    let before = s.one("#list-connected");
+    s.window.nova.shut();
+    s.frame();
+    s.press("#settings");
+    assert!(s.window.ui.contains(before) && s.all(".sheet").len() == 2, "the one before is still drawn");
+    let new = s.one("#list-connected");
+    assert_ne!(new, before);
+    assert_eq!(s.window.ui.get_element_by_id("list-connected"), Some(new));
 }

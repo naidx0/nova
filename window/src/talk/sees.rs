@@ -375,7 +375,7 @@ pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
 fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
     match is {
         Is::Work(it) if !it.shown => &it.reads,
-        Is::Kind { reads, .. } | Is::Rest { reads, .. } => reads,
+        Is::Kind { reads, .. } | Is::Rest { reads, .. } | Is::Run { reads, .. } => reads,
         _ => &[],
     }
 }
@@ -401,7 +401,7 @@ pub fn read_here<'a>(nova: &Nova, thing: ThingId, is: &Is<'a>) -> (Vec<Shot<'a>>
     let all = if nova.desk.is_here(thing) || far::sends(nova, thing) { of(is) } else { &[] };
     let there: Vec<_> = all.iter().filter(|it| is_small(nova, thing, it)).cloned().collect();
     let gone = all.iter().filter(|it| !is_there(nova, thing, it)).count();
-    (there, gone, matches!(is, Is::Rest { .. }))
+    (there, gone, matches!(is, Is::Rest { .. } | Is::Run { .. }))
 }
 
 /// Where the picture of a place lies, and its copy.

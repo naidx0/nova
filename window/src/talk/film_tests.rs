@@ -9,7 +9,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use nova_model::{
-    Body, Call, CallState, Down, Ended, Item, ItemId, Kind, Mark, Ms, Row, Said, Sent, Thing, ThingId, Tool, Who, Work,
+    Body, Call, CallState, Changes, Down, Ended, Item, ItemId, Kind, Mark, Ms, Row, Said, Sent, Thing, ThingId, Tool,
+    Who, Work,
 };
 use serde_json::json;
 use stencil_ui::Document;
@@ -293,6 +294,130 @@ fn thoughts(s: &mut Screen, codex: bool) -> Reel {
         "Both call one function now, and the receipts of last week are right when somebody prints them anew.",
     );
     reel
+}
+
+/// Who works in the story, by what each sends beside a step: OMP a sentence for every one, Claude one for its commands, and
+/// Codex a headline for what it thinks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    Omp,
+    Claude,
+    Codex,
+}
+
+impl Reel {
+    fn step(&mut self, tool: Tool, target: &str, why: &str, changed: Option<(u32, u32)>, ms: f64) {
+        self.works(if tool == Tool::Read { Work::Read } else { Work::Run });
+        let (id, n) = self.next();
+        let (target, why) = (target.into(), why.into());
+        let mut call = Call { tool, target, why, state: CallState::Running, ..Call::default() };
+        self.item("step begins", id, n, Body::Call(call.clone()));
+        self.at += ms;
+        call.changes = changed.map(|(added, removed)| Changes { files: 1, added, removed });
+        (call.state, call.took) = (CallState::Done, Some(ms as Ms));
+        self.item("step ends", id, n, Body::Call(call));
+        self.at += 350.0;
+    }
+}
+
+/// One turn with many steps in a row, two sentences and an answer. `half`: only until the middle of the work.
+fn story(s: &mut Screen, by: By, half: bool) -> Reel {
+    let mut reel = begins(s);
+    let thinks = |reel: &mut Reel, name: &str, text: &str| {
+        let text = if by == By::Codex { format!("**{name}**\n\n{text}") } else { text.to_owned() };
+        reel.thinks(&text);
+        reel.at += 250.0;
+    };
+    let says = |tool: &Tool, why: &str| match by {
+        By::Omp => why.to_owned(),
+        By::Claude if *tool == Tool::Run => why.to_owned(),
+        _ => String::new(),
+    };
+    let first: [(Tool, &str, &str, Option<(u32, u32)>, f64); 12] = [
+        (Tool::Search, "roundCents", "Finding who rounds", None, 400.0),
+        (Tool::Read, "src/pay/till.ts", "Reading how the till adds", None, 300.0),
+        (Tool::Read, "src/pay/receipt.ts", "Reading how the receipt adds", None, 300.0),
+        (Tool::Run, "git log --oneline -5 -- src/pay/receipt.ts", "Checking when it began", None, 700.0),
+        (Tool::Read, "src/pay/basket.ts", "Reading the basket", None, 300.0),
+        (Tool::Read, "tests/basket.test.ts", "Reading the tests of the basket", None, 300.0),
+        (Tool::Run, "npm test -- pay", "Running the tests of the till", None, 1600.0),
+        (Tool::Write, "src/pay/money.ts", "Writing one place that rounds", Some((14, 0)), 500.0),
+        (Tool::Write, "src/pay/till.ts", "Using it in the till", Some((3, 5)), 400.0),
+        (Tool::Write, "src/pay/receipt.ts", "Using it in the receipt", Some((4, 9)), 400.0),
+        (Tool::Run, "npm run lint", "Checking the style", None, 900.0),
+        (Tool::Run, "npm test", "Running all tests", None, 1500.0),
+    ];
+    for (n, (tool, target, why, changed, ms)) in first.into_iter().enumerate() {
+        match n {
+            0 => thinks(&mut reel, "Looking for who rounds", "The till and the receipt differ by one cent."),
+            4 => {
+                thinks(&mut reel, "Comparing both places", "The till rounds once, and the receipt rounds each line.");
+                thinks(&mut reel, "Choosing the smallest change", "One function for both is enough.");
+            }
+            6 => reel.helps("Who else rounds", 1400.0),
+            10 if half => return reel,
+            _ => {}
+        }
+        let why = says(&tool, why);
+        reel.step(tool, target, &why, changed, ms);
+    }
+    reel.writes("line", "Both places round the same way now. I look at the old receipts as well.");
+    reel.at += 500.0;
+    for (target, why) in [("docs/rounding.md", "Reading the notes"), ("tests/old.test.ts", "Reading the old receipts")]
+    {
+        reel.step(Tool::Read, target, &says(&Tool::Read, why), None, 500.0);
+    }
+    reel.works(Work::Write);
+    reel.writes(
+        "answer",
+        "Both call one function now, and the receipts of last week are right when somebody prints them anew.",
+    );
+    reel.at += 120.0;
+    let (id, n) = reel.next();
+    let took = reel.at as Ms;
+    reel.item("turn ends", id, n, Body::Ended(Ended { took, ..Ended::default() }));
+    reel.thing.mark = Mark::Seen;
+    reel.marks(&reel.thing.clone());
+    reel
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_story_omp() {
+    film_of("story-omp", 1100.0, 760.0, true, |s| story(s, By::Omp, false));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_story_claude() {
+    film_of("story-claude", 1100.0, 760.0, true, |s| story(s, By::Claude, false));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_story_codex() {
+    film_of("story-codex", 1100.0, 760.0, true, |s| story(s, By::Codex, false));
+}
+
+/// The middle of the work, and the same once a press showed all of it.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_story() {
+    for by in [By::Omp, By::Claude, By::Codex] {
+        let mut s = Screen::new();
+        let reel = story(&mut s, by, true);
+        let ends = reel.at;
+        WALL.set(Some(reel.wall + ends as Ms));
+        let all = reel.all.into_iter().map(|it| it.2).collect();
+        s.window.nova.hear(nova_desk::HERE, all);
+        s.pictures.invalidate();
+        s.run(1500.0);
+        let sizes = [(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)];
+        for look in ["night", "ultra"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.shots(&format!("story-{by:?}-{look}").to_lowercase(), &sizes, 600.0);
+        }
+    }
 }
 
 /// Where all words of the talk stand now.

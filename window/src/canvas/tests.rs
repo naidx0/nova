@@ -611,11 +611,11 @@ fn an_agent_draws_with_its_hand_and_nothing_of_it_waits_for_the_hand() {
     // All of it in sight, as after opening it.
     s.key(Key::Char('1'), Modifiers { shift: true, ..NONE });
     s.run(800.0);
-    for ground in ["gray", "black"] {
+    for ground in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", ground));
         s.shots(&format!("canvas-shop-{ground}"), &[(1440.0, 900.0)], 400.0);
     }
-    s.window.nova.act(|d| d.set("frame", "gray"));
+    s.window.nova.act(|d| d.set("frame", "night"));
     let next = s.folder().join("next.stx");
     let made = more(&mut s, &file);
     std::fs::write(&next, made).unwrap();
@@ -1171,7 +1171,7 @@ fn the_file_follows_the_name_that_the_person_gives() {
 #[test]
 fn how_an_empty_one_looks() {
     let (mut s, _) = begun();
-    for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| d.set("frame", ground));
         s.shots(&format!("canvas-empty-{name}"), &[(1440.0, 900.0), (900.0, 660.0)], 400.0);
     }
@@ -1755,7 +1755,7 @@ fn the_bubble_has_only_the_words_of_the_person() {
 #[test]
 fn how_a_frame_and_the_keys_look() {
     const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (860.0, 660.0)];
-    for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
         let (mut s, _) = begun();
         s.window.nova.act(|d| d.set("frame", ground));
         framed(&mut s);
@@ -1922,7 +1922,7 @@ fn what_is_said_of_a_drop_stands_over_the_drawing() {
 /// Its handles were as dark as the ground and looked like gaps in its line.
 #[test]
 fn the_handles_of_what_is_chosen_are_seen_on_the_ground_and_on_a_line() {
-    for ground in ["gray", "black"] {
+    for ground in ["night", "ultra"] {
         let (mut s, _) = begun();
         s.window.nova.act(|d| d.set("frame", ground));
         draws(&mut s, "Box", (300.0, 250.0), (500.0, 400.0));
@@ -2028,7 +2028,7 @@ fn an_agent_points_at_what_it_talks_about() {
 #[test]
 fn how_pointing_and_a_refused_file_look() {
     const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (860.0, 660.0)];
-    for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
         let (mut s, work) = begun();
         s.window.nova.act(|d| d.set("frame", ground));
         framed(&mut s);
@@ -2249,7 +2249,7 @@ fn an_agent_hears_what_became_of_its_change() {
 /// Pictures of a change that is proposed, in both grounds.
 #[test]
 fn how_a_proposed_change_looks() {
-    for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
         let (mut s, work) = begun();
         s.window.nova.act(|d| d.set("frame", ground));
         framed(&mut s);
@@ -4029,6 +4029,10 @@ fn what_a_second_window_could_not_save_goes_to_the_one_that_stays() {
     assert_eq!([of("window"), of("window-2")], [1, 0]);
     // In a test nobody says that it is gone.
     larges::there_are(&[&one.window.nova]);
+    // Only an empty tab is left there, and the only tab of a window goes nowhere: with words in it another one can stand
+    // beside it.
+    let left = here(&one);
+    one.window.nova.act(|d| d.typed(left, "What the shop needs"));
     let next = parts(&mut one);
     assert_eq!(next.window.nova.no, 2);
     assert!(super::aside::all(&next.window.nova).is_empty(), "a new one under this number knows nothing of it");

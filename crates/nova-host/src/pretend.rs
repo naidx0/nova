@@ -463,7 +463,8 @@ impl Pretend {
         AgentInfo {
             name: "pretend".into(),
             label: "Pretend".into(),
-            version: (!is("absent")).then(|| "1".into()),
+            // As a real one: who was taken out of Nova is not found.
+            version: self.program().filter(|it| !nova_agents::process::is_out(it)).map(|_| "1".into()),
             signed_in: Some(!is("signed-out")),
             models: if is("absent") { vec![] } else { ["fine", "broken", "lost", "slow"].map(model).into() },
             can: Can {

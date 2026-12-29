@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nova_desk::{Command, Key as DeskKey};
+use nova_model::ThingId;
 use stencil_ui::{Document, EventKind, Key, Modifiers};
 
 use crate::left::change::{self, Named};
@@ -20,6 +21,14 @@ mod tests;
 /// came to the front, counts as let go after this many ms.
 const HELD: f64 = 1200.0;
 
+/// The box of this talk had the Escape that comes to the window now.
+struct Escapes(ThingId);
+
+/// From the box: once nothing is left that it closes, Escape is for the agent there.
+pub fn escapes(doc: &mut Document, thing: ThingId) {
+    doc.set_state(doc.root(), Escapes(thing));
+}
+
 pub fn listen(doc: &mut Document) {
     let root = doc.root();
     // Before anything hears the key: a menu closes itself, and is gone when the same Escape comes here.
@@ -31,6 +40,7 @@ pub fn listen(doc: &mut Document) {
     doc.on(root, EventKind::KeyDown, move |doc, ev| {
         let was = down.replace(ev.key.map(|key| (key, doc.now)));
         let held = was.is_some_and(|(key, at)| Some(key) == ev.key && doc.now - at < HELD);
+        let from = doc.take_state::<Escapes>(doc.root()).filter(|_| !held);
         // What lies over the window closes first, and the kit does that.
         if ev.key == Some(Key::Escape) && over.get() {
             return;
@@ -76,7 +86,11 @@ pub fn listen(doc: &mut Document) {
                 if key.name == "escape" && windows::escape(n) {
                     return;
                 }
+                let stops = from.filter(|_| !n.desk.escape_closes());
                 does(n, key);
+                if let Some(Escapes(thing)) = stops {
+                    n.act(|d| d.escape_in_box(thing));
+                }
             });
         }
         #[cfg(target_os = "macos")]

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use nova_desk::{Aside, Show};
+use nova_desk::{Aside, Ground, Show};
 use stencil_kit::{FontFace, Theme, ThemePack};
 use stencil_ui::color::Rgba;
 use stencil_ui::{Clipboard, Document, NodeId, Sheet, sheet, ui};
@@ -30,6 +30,7 @@ mod icons {
 pub use icons::Icon;
 
 pub(crate) const LOOK: Sheet = sheet!("look.css", effects);
+pub(crate) const LOOKS: Sheet = sheet!("looks.css", effects);
 pub const FACES: [FontFace; 3] = [
     FontFace {
         family: "Geist",
@@ -89,6 +90,10 @@ pub struct Window {
     pub rate: Rate,
     /// Where it stands on the screen.
     stands: Stands,
+    /// The look that is drawn.
+    ground: Option<Ground>,
+    /// The grounds go over into another look until then.
+    changes_look: Option<f64>,
     /// The last picture was for nobody.
     away: bool,
     /// When the last picture was.
@@ -106,9 +111,34 @@ pub struct Window {
     meter: Option<crate::meter::Meter>,
 }
 
-/// As `--navigation` and `--black-frame`, before there is a sheet.
-pub fn first_ground(black: bool) -> u8 {
-    if black { 7 } else { 26 }
+/// As `--navigation` of each look, before there is a sheet.
+pub fn first_ground(ground: Ground) -> u8 {
+    match ground {
+        Ground::Dusk => 43,
+        Ground::Night => 26,
+        Ground::Ultra => 7,
+        Ground::Black => 11,
+    }
+}
+
+/// As `--page` of each look, for what the system draws behind a page.
+pub fn page_ground(ground: Ground) -> u8 {
+    match ground {
+        Ground::Dusk => 33,
+        Ground::Night | Ground::Ultra => 17,
+        Ground::Black => 4,
+    }
+}
+
+/// A document of Nova's in the colours of this look.
+pub fn stands_on(ui: &mut Document, ground: Ground) {
+    let (root, body) = (ui.root(), ui.body());
+    for own in [Ground::Dusk, Ground::Black] {
+        ui.toggle_class(root, own.key(), own == ground);
+    }
+    ui.toggle_class(body, "ultra-dark", ground == Ground::Ultra);
+    #[cfg(windows)]
+    crate::letters::colours(ui, ground);
 }
 
 pub fn options() -> WindowOptions {
@@ -121,9 +151,10 @@ pub fn options() -> WindowOptions {
     options_of(stood::opens(work(&std::env::args().collect::<Vec<_>>())))
 }
 
-pub fn options_of((size, position, black): (Size, Option<Vec2>, bool)) -> WindowOptions {
+pub fn options_of((size, position, ground): (Size, Option<Vec2>, Ground)) -> WindowOptions {
     // Match the frame before the first pane is drawn.
-    let frame = f32::from(first_ground(black)) / 255.0;
+    let frame = f32::from(first_ground(ground)) / 255.0;
+    nova_pages::ground_is(page_ground(ground));
     WindowOptions {
         title: "Nova".into(),
         size,
@@ -283,6 +314,7 @@ pub fn paper() -> Document {
     Theme::Dark.apply(&mut ui);
     stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
     ui.add_style(LOOK);
+    ui.add_style(LOOKS);
     plugs::PLUGS.iter().flat_map(|it| it.kit).for_each(|sheet| _ = ui.add_compiled(sheet));
     areas::sheets().for_each(|sheet| ui.add_style(sheet));
     #[cfg(windows)]
@@ -346,6 +378,8 @@ impl Window {
             drawing: false,
             rate: Rate::default(),
             stands: Stands::default(),
+            ground: None,
+            changes_look: None,
             away: false,
             shown: None,
             #[cfg(windows)]
@@ -362,6 +396,27 @@ impl Window {
     /// not always the same number: one that came by a hair too early would be asked for again and again.
     fn wake(&mut self, at: f64) {
         self.ui.wake_at((at + LATER) * 1000.0);
+    }
+
+    /// Puts on the look that was chosen. The first one is there at once, and any other comes over the one before.
+    fn stands_on(&mut self, now: f64) {
+        let (ground, root) = (self.nova.desk.ground(), self.ui.root());
+        if self.ground != Some(ground) {
+            if self.ground.replace(ground).is_some() {
+                self.ui.toggle_class(root, "changes-look", true);
+                self.changes_look = Some(now + crate::rove::SLIDES / 1000.0);
+            }
+            stands_on(&mut self.ui, ground);
+            crate::pages::stands_on(&self.nova, page_ground(ground));
+        }
+        match self.changes_look {
+            Some(until) if now >= until => {
+                self.ui.toggle_class(root, "changes-look", false);
+                self.changes_look = None;
+            }
+            Some(until) => self.wake(until),
+            None => {}
+        }
     }
 
     /// Does what was pressed. True when there was something.
@@ -551,7 +606,7 @@ impl Doc for Window {
         let larger = f32::from(size) / 100.0;
         let points = self.ui.scale * larger;
         let left = (self.nova.left_wide(), reach::panel(&self.nova));
-        self.ui.toggle_class(self.ui.body(), "ultra-dark", self.nova.desk.black_frame());
+        self.stands_on(self.nova.clock);
         self.ui.toggle_class(self.root, "slimmed", self.nova.slim());
         self.ui.toggle_class(self.root, "screen", self.nova.screen && self.nova.large());
         if (self.points, self.left) != (points, left) {
@@ -635,7 +690,7 @@ impl Doc for Window {
     }
 
     fn sync(&mut self, host: &mut Host) {
-        self.stands.sees(host, self.nova.desk.black_frame());
+        self.stands.sees(host, self.nova.desk.ground());
         self.rate.sees(host);
         over::has_window(&self.nova, host);
         self.nova.window = self.nova.window.or_else(|| window_of(host));

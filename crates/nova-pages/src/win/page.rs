@@ -25,7 +25,11 @@ use crate::times::{FIRST_SEEN, Worked};
 use crate::{Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of};
 
 /// The background of a page before it has drawn, so a new page never flashes white.
-const BEFORE_FIRST_PAINT: COREWEBVIEW2_COLOR = COREWEBVIEW2_COLOR { A: 255, R: 9, G: 9, B: 9 };
+fn before_first_paint() -> COREWEBVIEW2_COLOR {
+    let grey = crate::ground();
+    COREWEBVIEW2_COLOR { A: 255, R: grey, G: grey, B: grey }
+}
+
 /// What a site counts on when it says nothing about its background.
 const PAPER: COREWEBVIEW2_COLOR = COREWEBVIEW2_COLOR { A: 255, R: 255, G: 255, B: 255 };
 
@@ -188,7 +192,7 @@ impl Page {
                     return Err(windows::core::Error::new(E_FAIL, NOT_SHUT));
                 }
             }
-            controller.SetDefaultBackgroundColor(BEFORE_FIRST_PAINT)?;
+            controller.SetDefaultBackgroundColor(before_first_paint())?;
             controller.SetShouldDetectMonitorScaleChanges(false)?;
             controller.SetBoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS)?;
             let settings: ICoreWebView2Settings3 = view.Settings()?.cast()?;
@@ -1064,6 +1068,14 @@ impl Page {
             && let Some(reply) = reply.take()
         {
             reply(Err(why(&refused, no)));
+        }
+    }
+
+    /// Only the one that waits for its first address has drawn nothing yet.
+    pub fn has_ground(&self) {
+        if self.address.borrow().is_none() {
+            // SAFETY: the control lives on this thread.
+            self.with(|c| drop(unsafe { c.controller.SetDefaultBackgroundColor(before_first_paint()) }));
         }
     }
 

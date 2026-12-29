@@ -40,6 +40,16 @@ enum Went {
     Cleared(u64),
 }
 
+/// A session that begins together with its first words: one without them would be nothing, and its letter would say that an
+/// agent has it.
+#[derive(Debug)]
+struct New {
+    pick: Pick,
+    h: usize,
+    make: Act,
+    of: Vec<About>,
+}
+
 /// The whole of a talk was asked for, and goes to this session when it is there.
 #[derive(Debug)]
 struct Sends {
@@ -47,7 +57,7 @@ struct Sends {
     id: Id,
     to: ThingId,
     /// Nothing: into the box, where the person says something to it first.
-    pick: Option<Pick>,
+    new: Option<New>,
     head: String,
     line: String,
     /// Its computer is an older one and gives only what it has.
@@ -60,6 +70,8 @@ pub(crate) struct Given {
     sends: Vec<Sends>,
     /// The words of what lies in a box, by its name.
     texts: HashMap<String, Text>,
+    /// How many were in its talk when they were asked for, and when the last one came.
+    then: HashMap<String, (u32, Ms)>,
     /// It was sent, and not all of its letters have their words yet.
     goes: Option<Goes>,
 }
@@ -102,6 +114,7 @@ fn key(of: About) -> String {
         About::Talk(id) => format!("talk-{id}"),
         About::Need(Need::Asks(id)) => format!("asks-{id}"),
         About::Need(Need::Typed(id)) => format!("typed-{id}"),
+        About::Need(Need::Waits(id)) => format!("waits-{id}"),
         About::Need(Need::Decision(id)) => format!("card-{id}"),
         About::Need(Need::Errand(id)) => format!("errand-{id}"),
         About::Done(id) => format!("done-{id}"),
@@ -116,6 +129,7 @@ pub fn about_of(key: &str) -> Option<About> {
         "talk" => About::Talk(id.parse().ok()?),
         "asks" => About::Need(Need::Asks(ThingId(uuid()?))),
         "typed" => About::Need(Need::Typed(ThingId(uuid()?))),
+        "waits" => About::Need(Need::Waits(ThingId(uuid()?))),
         "card" => About::Need(Need::Decision(DecisionId(uuid()?))),
         "errand" => About::Need(Need::Errand(ErrandId(uuid()?))),
         "done" => About::Done(ThingId(uuid()?)),
@@ -174,6 +188,9 @@ impl Desk {
 
     /// How that session stands, for the line of what it has.
     pub fn stands_with(&self, of: About) -> Option<State> {
+        if self.goes_to_new(of) {
+            return Some(State::WithAgent);
+        }
         Some(match self.entry(self.is_with(of)?)?.sign {
             Sign::NeedsYou => State::AgentAsks,
             Sign::New | Sign::Seen => State::AgentDone,
@@ -182,12 +199,21 @@ impl Desk {
         })
     }
 
+    /// A session begins with it as soon as its words are here.
+    fn goes_to_new(&self, of: About) -> bool {
+        self.to_agents.sends.iter().any(|it| it.new.is_some() && About::Talk(it.id) == of)
+    }
+
     /// What it says now: with other words it is there again.
     fn says_now(&self, need: Need) -> u64 {
         let mut hash = DefaultHasher::new();
         self.title_of(need).hash(&mut hash);
         if let Need::Typed(id) = need {
             self.paper(id).text.hash(&mut hash);
+        }
+        if let Need::Waits(id) = need {
+            let held = self.thing(id).and_then(|it| it.waiting.held.as_ref());
+            held.map(|it| &it.draft.text).hash(&mut hash);
         }
         hash.finish()
     }
@@ -202,7 +228,7 @@ impl Desk {
     pub fn clear_need(&mut self, need: Need, on: bool) {
         match need {
             Need::Asks(_) | Need::Decision(_) => self.put_need_off(need, on.then_some(CLEARED)),
-            Need::Errand(_) | Need::Typed(_) => {
+            Need::Errand(_) | Need::Typed(_) | Need::Waits(_) => {
                 let says = Went::Cleared(self.says_now(need));
                 self.notes_went(&[About::Need(need)], on.then_some(&says));
             }
@@ -261,6 +287,9 @@ impl Desk {
     /// A session of its own begins with this, and the person stays where they are. `pick`: another agent than the usual one.
     /// False: no agent is here that could do it, so it lies in the box of a new tab.
     pub fn send_to_agent(&mut self, of: &[About], pick: Option<Pick>) -> bool {
+        if matches!(of, [one] if self.goes_to_new(*one)) {
+            return true;
+        }
         let to = ThingId(self.luck.id(self.now));
         let Some(pick) = pick.or_else(|| self.pick_of(to)) else {
             self.say_with(of);
@@ -272,9 +301,8 @@ impl Desk {
         let more = if all.len() > 1 { format!(" and {} more", all.len() - 1) } else { String::new() };
         let name = plain(title, NAME) + &more;
         let kind = Kind::Thread { pick: Some(pick.clone()) };
-        self.act_on(h, to.0, Act::Make { id: to, workspace, kind, name: Some(name).filter(|it| !it.is_empty()) });
-        self.notes_went(of, Some(&Went::To(to)));
-        self.gives_all(of, all, to, Some(pick));
+        let make = Act::Make { id: to, workspace, kind, name: Some(name).filter(|it| !it.is_empty()) };
+        self.gives_all(of, all, to, Some(New { pick, h, make, of: of.to_vec() }));
         true
     }
 
@@ -287,22 +315,26 @@ impl Desk {
         }
     }
 
-    fn gives_all(&mut self, of: &[About], all: Vec<(String, String, String)>, to: ThingId, pick: Option<Pick>) {
+    fn gives_all(&mut self, of: &[About], all: Vec<(String, String, String)>, to: ThingId, new: Option<New>) {
         // Of one talk all that was said in it goes along, and of several what each is about.
         if let ([About::Talk(id)], [(_, head, line)]) = (of, &all[..]) {
             let (id, head, line) = (*id, head.clone(), line.clone());
             // One that is away would answer when it is back, and what is kept of it here goes at once.
             let here = self.came_at(id.on).is_some_and(|h| self.hosts[h].reach == Reach::Here);
             match here.then(|| self.ask_came(id.on, Of::Sends, AskBrain::Whole(id.n))).flatten() {
-                Some(ask) => return self.to_agents.sends.push(Sends { ask, id, to, pick, head, line, old: false }),
+                Some(ask) => {
+                    self.to_agents.sends.push(Sends { ask, id, to, new, head, line, old: false });
+                    self.stale = true;
+                    return self.show(Show::Control);
+                }
                 None => {
                     let body = said(&self.copied_of(id));
-                    return self.goes_out(to, pick, &quoted(&head, if body.is_empty() { &line } else { &body }));
+                    return self.goes_out(to, new, &quoted(&head, if body.is_empty() { &line } else { &body }));
                 }
             }
         }
         let each: Vec<_> = all.iter().map(|(_, head, line)| format!("{head}\n{}", plain(line, 600))).collect();
-        self.goes_out(to, pick, &quoted("", &each.join("\n\n")));
+        self.goes_out(to, new, &quoted("", &each.join("\n\n")));
     }
 
     /// The talk is there, or nobody can give it: then what is known of it here goes.
@@ -318,7 +350,7 @@ impl Desk {
         let it = self.to_agents.sends.remove(n);
         let kept = if entries.is_empty() { self.copied_of(it.id) } else { vec![] };
         let body = said(if entries.is_empty() { &kept } else { entries });
-        self.goes_out(it.to, it.pick, &quoted(&it.head, if body.is_empty() { &it.line } else { &body }));
+        self.goes_out(it.to, it.new, &quoted(&it.head, if body.is_empty() { &it.line } else { &body }));
     }
 
     /// Its computer went before it could give them.
@@ -331,12 +363,13 @@ impl Desk {
         lost.into_iter().for_each(|ask| _ = self.letter_came(ask, &[], false));
     }
 
-    fn goes_out(&mut self, thing: ThingId, pick: Option<Pick>, quote: &str) {
-        let Some(pick) = pick else {
+    fn goes_out(&mut self, thing: ThingId, new: Option<New>, quote: &str) {
+        let Some(New { pick, h, make, of }) = new else {
             self.lays_into(thing, &format!("{quote}\n"));
             return self.show(Show::Box(thing));
         };
-        let h = self.slips.get(&thing.0).map_or_else(|| self.host_for(thing), |it| it.h);
+        self.act_on(h, thing.0, make);
+        self.notes_went(&of, Some(&Went::To(thing)));
         let item = ItemId(self.luck.id(self.now));
         let text = format!("{ORDER}\n\n{}", quote.trim_end());
         self.act_on(h, thing.0, Act::Say { thing, item, text, files: vec![], pick: Some(pick), how: How::Now });
@@ -347,6 +380,13 @@ impl Desk {
     /// What one reads on it while it is held. Nothing: it is not there any more, or nobody can be given that.
     pub fn letter_of(&self, of: About) -> Option<Letter> {
         let (says, head, _) = self.about_it(of)?;
+        // "May I run this?" is what every agent asks.
+        let says = match of {
+            About::Need(need) if let Some(Shows::Command(it)) = self.card(need, None).map(|it| it.shows) => {
+                plain(&it, 300).replace('\n', " ")
+            }
+            _ => says,
+        };
         Some(Letter { about: key(of), says: plain(&says, NAME), feed: self.feed_of(of), head })
     }
 
@@ -374,13 +414,28 @@ impl Desk {
         self.show(Show::Box(thing));
     }
 
-    /// Its words, if they are not here yet and somebody can give them.
+    /// Its words, if they are not here yet and somebody can give them. Those from before something new came are not all.
     fn looks_up(&mut self, it: &Letter) {
         let about = &*it.about;
-        if self.to_agents.texts.contains_key(about) {
-            return;
-        }
         let Some(of) = about_of(about) else { return };
+        let now = if let About::Talk(id) = of {
+            self.came().of(id).or_else(|| self.waiting_one(id)).map(|it| (it.many, it.at))
+        } else {
+            None
+        };
+        let then = self.to_agents.then.get(about).copied();
+        match self.to_agents.texts.get(about) {
+            Some(Text::Here { .. }) if now.is_some() && then.is_some() && now != then => {
+                self.to_agents.texts.remove(about);
+            }
+            Some(_) => return,
+            None => {}
+        }
+        if let Some(now) = now {
+            self.to_agents.then.insert(about.into(), now);
+        } else {
+            self.to_agents.then.remove(about);
+        }
         let About::Talk(id) = of else {
             let Some((_, head, line)) = self.about_it(of) else { return };
             let cut = line.chars().count() > MOST;
@@ -450,6 +505,7 @@ impl Desk {
         for file in files {
             let Some(it) = Letter::of(file) else { continue };
             let Some(Text::Here { head, body, .. }) = self.to_agents.texts.remove(&it.about) else { continue };
+            self.to_agents.then.remove(&it.about);
             went.extend(about_of(&it.about));
             let (from, says, tells) = (ThingId(Uuid::nil()), it.says.clone(), quoted(&head, &body));
             let letter = Some(Box::new(it));
@@ -516,7 +572,7 @@ impl Desk {
     /// Whoever sent it goes there with one press.
     pub fn go_with(&mut self, of: About) {
         if let Some(id) = self.is_with(of) {
-            self.go(View::Thing(id));
+            self.visit(View::Thing(id));
         }
     }
 }

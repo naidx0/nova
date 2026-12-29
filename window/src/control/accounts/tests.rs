@@ -236,7 +236,7 @@ fn pictures_of_an_account_without_a_plan() {
     s.press("#new-tab");
     s.say("fail Your account does not have access to Pretend. Subscribe at https://example.test/upgrade.");
     s.until("the ways on", |s| s.all(".goes-on button").len() == 2);
-    for ground in ["gray", "black"] {
+    for ground in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", ground));
         s.shots(&format!("minute-no-plan-{ground}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)], 400.0);
     }

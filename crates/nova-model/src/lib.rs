@@ -33,6 +33,7 @@ mod thing;
 pub mod times;
 pub mod tools;
 pub mod used;
+pub mod waiting;
 mod windows;
 
 pub use accounts::*;
@@ -57,6 +58,7 @@ pub use skills::{Skill, SkillId, SkillLink, SkillNotice, SkillSource};
 pub use thing::*;
 pub use times::Times;
 pub use tools::{Came, Did, Memory, ROLE, ROLE_LETTERS, Sending, Use, WANTS, WANTS_LETTERS, Want, What};
+pub use waiting::{DoWaiting, Held, Waiting};
 pub use windows::*;
 
 /// Taken from one counter per host that only goes up. Every write gives the rows it touched the next one.

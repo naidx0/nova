@@ -943,7 +943,7 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
                 lay_out(n, thing, |pane| turn_fold(pane, &path));
                 n.focus_box();
             })}>
-                if shut { <i:{Icon::ChevronRight12} class="caret"/> } else { <i:{Icon::ChevronDown12} class="caret"/> }
+                <i class="turns-open" class:open={!shut}><i:{Icon::ChevronRight12} class="caret"/></i>
                 <span class="ch-name fades">{name}</span>
                 if !folder.is_empty() { <span class="ch-folder fades">{folder}</span> }
                 if let Some(state) = &state { <span class="ch-folder fades">{state}</span> }

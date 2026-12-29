@@ -83,6 +83,8 @@ pub(crate) struct Groups {
     waits: HashSet<ThingId>,
     /// Those that stand in a folder, not in Default and in no group of the person.
     old: HashSet<ThingId>,
+    /// What is done and unread, and the one in front as long as the person looks at it.
+    results: HashSet<ThingId>,
     /// How many sessions stand in Default when all of them show.
     default: u32,
     /// Where the end begins that tells a name from another one, see `differ`.
@@ -95,6 +97,8 @@ pub(crate) struct Groups {
 
 /// So many that work show at once. Whoever has more of them at work sees the rest with "12 more".
 const AT_WORK: usize = 20;
+/// So many results that nobody has read stand over what works. Older ones come behind it, or they would hide it.
+const RESULTS: usize = 5;
 
 /// So many letters show of a name in any row. Whose names are the same for longer look the same.
 const ALIKE: usize = 16;
@@ -421,18 +425,29 @@ impl Desk {
             .flat_map(|until| [until - words::SOON, until])
             .filter(|it| *it > self.now)
             .min();
+        // What is done is the person's turn, what works is not. Looking at a result does not move it, leaving it does.
+        let front = self.front().thing();
+        let reads = |id: ThingId| front == Some(id) && self.groups.results.contains(&id);
+        let mut results: Vec<_> = all.iter().filter(|(t, sign)| *sign == Sign::New || reads(t.id)).collect();
+        results.sort_unstable_by_key(|(t, _)| Reverse((t.touched, t.id)));
+        let mut n = 0;
+        let results: HashSet<ThingId> = results
+            .into_iter()
+            .filter(|(t, _)| t.pinned || t.group.is_some() || (n += 1, n <= RESULTS).1)
+            .map(|(t, _)| t.id)
+            .collect();
         let rank = |thing: &Thing, sign: Sign| match sign {
             _ if waits.contains(&thing.id) => 0,
             Sign::Stopped if stuck.contains(&thing.id) => 1,
             Sign::Limit if out.contains(&thing.id) => 1,
             Sign::Stopped => 2,
-            Sign::Works(_) => 3,
-            Sign::New => 4,
-            Sign::Waits => 5,
-            Sign::Limit => 6,
-            // Looking at one that ended does not move it.
-            _ if open.contains(&thing.id) => 4,
-            _ => 7,
+            Sign::Works(_) => 4,
+            Sign::Waits => 6,
+            Sign::Limit => 7,
+            _ if results.contains(&thing.id) => 3,
+            Sign::New => 5,
+            _ if open.contains(&thing.id) => 5,
+            _ => 8,
         };
         // While the pointer is over it, everything stays where it is.
         let hold = self.list.hold;
@@ -465,9 +480,9 @@ impl Desk {
             all.iter().filter(|(t, _)| t.group.is_none()).partition(|(t, _)| stays(t));
         let asks = loose.iter().filter(|(t, _)| waits.contains(&t.id)).count();
         let of = |most: u8| loose.iter().filter(|(t, s)| rank(t, *s) <= most).count();
-        let few = FEW.max(of(1) + (of(3) - of(1)).min(AT_WORK));
+        let few = FEW.max(of(1) + (of(4) - of(1)).min(AT_WORK));
         // What works in no folder has no other place to be found.
-        let (many, mut n) = (few.max(of(6)), 0);
+        let (many, mut n) = (few.max(of(7)), 0);
         let (loose, rest): (Vec<Stands<'_>>, Vec<Stands<'_>>) = loose.iter().partition(|(t, _)| {
             n += 1;
             n <= many || !in_folder(t)
@@ -544,6 +559,8 @@ impl Desk {
             new.letters = crate::letters::of(all.into_iter().map(|it| (it.id, &*it.name)), &self.groups.letters);
         }
         self.groups.opens = opens;
+        self.groups.results.clone_from(&results);
+        new.results = results;
         new.opens = opens;
         if (&new.all, &new.lines, &new.waits, new.default, &new.ends, &new.letters)
             != (

@@ -193,9 +193,12 @@ fn the_name_of_a_helper_stands_apart_from_its_kind() {
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(300.0);
     s.watch();
-    let [name, kind] = [".broke .helper-name .fades", ".broke .helper-role"].map(|it| s.rect(s.one(it)));
-    // The last 14 of a name are the room in which it would fade.
-    assert!(kind[2] > 0.0 && kind[0] - name[0] - (name[2] - 14.0) >= 7.0, "{name:?} and {kind:?}");
+    // In its card over the box, and in the talk, where one that ended is a step of the work.
+    for at in [".helps.broke", ".helped.broke"] {
+        let [name, kind] = [".helper-name .fades", ".helper-role"].map(|it| s.rect(s.one(&format!("{at} {it}"))));
+        // The last 14 of a name are the room in which it would fade.
+        assert!(kind[2] > 0.0 && kind[0] - name[0] - (name[2] - 14.0) >= 7.0, "{at}: {name:?} and {kind:?}");
+    }
 }
 
 /// Its buttons came under the pointer in the moment one pressed the card to read why, and the helper was dropped. Now they stand
@@ -230,6 +233,7 @@ fn that_helpers_were_sent_has_no_second_sign_of_work() {
         (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who").len()),
         ("Sent helpers", 0, 1)
     );
+    s.shot("helpers-two-ended");
 }
 
 /// In a narrow pane "Running npm run build" was an R, and the words of the step stood beside it.
@@ -335,7 +339,8 @@ fn in_a_narrow_pane_the_name_in_a_card_goes_before_its_time() {
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     s.run(300.0);
     s.watch();
-    let name = s.all(".helper-name .fades")[1];
+    // The second card. Who has ended is a step of the talk as well, with a name of its own there.
+    let name = s.all(".helps .helper-name .fades")[1];
     assert_eq!(s.window.ui.text_content(name), "Check the prices");
     assert!(s.window.ui.max_scroll(name).x < 1.0, "{:?}", s.rect(name));
 }

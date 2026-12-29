@@ -263,7 +263,7 @@ fn where_an_admin_has_to_allow_it_the_row_waits_and_i_go_on_later() {
 fn pictures_of_slack_through_my_own_app() {
     let (at, _) = slack();
     nova_desk::services::pretend("Slack", &at);
-    for (theme, name) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, name) in [("night", "night"), ("ultra", "ultra")] {
         let mut s = Screen::new();
         s.until("the engine", |s| s.window.nova.desk.nova().is_some());
         super::web(&mut s.window.nova).allows.pretends = Some(100);

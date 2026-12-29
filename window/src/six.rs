@@ -127,7 +127,7 @@ fn pictures_of_what_the_six_ask_and_of_their_memory() {
 #[test]
 #[ignore = "pictures"]
 fn pictures_of_an_agent_that_uses_novas_browser() {
-    for look in ["gray", "black"] {
+    for look in ["night", "ultra"] {
         let mut s = with("claude");
         let plays = json!({"What does the big box cost?":
             "say I look at the prices.\nreaches https://example.com/prices\nsay The big box costs 24 euros, with delivery."});

@@ -41,6 +41,25 @@ struct Way {
     from: Vec2,
 }
 
+/// Until then something slides.
+struct Slides(f64);
+
+/// A picture that came late holds it up a little.
+const LATE: f64 = 100.0;
+
+fn sets_off(doc: &mut Document, long: f64) {
+    let until = doc.now + long + LATE;
+    let root = doc.root();
+    if doc.state::<Slides>(root).is_none_or(|it| it.0 < until) {
+        doc.set_state(root, Slides(until));
+    }
+}
+
+/// Whether anything is on its way. Then each picture of the screen shows it a step further.
+pub fn under_way(doc: &Document) -> bool {
+    doc.state::<Slides>(doc.root()).is_some_and(|it| doc.now < it.0)
+}
+
 /// How much of its way what draws it has gone. Its clock alone knows that: it can stand while a picture takes long.
 fn gone(doc: &Document, held: AnimId) -> f32 {
     let (at, long) = (doc.anim_current_time(held), doc.anim_duration(held));
@@ -138,6 +157,7 @@ pub fn ends(doc: &mut Document, node: NodeId, [from, to]: [f32; 2], long: f64) {
         Keyframe::new().text(Property::ClipPath, &format!("inset(0 {by}px 0 0 round {round})"))
     };
     let timing = || Timing { duration: long, easing: LANDS, ..Timing::default() };
+    sets_off(doc, long);
     let held = [vec![hold(), hold()], vec![cut(from), cut(to)]].map(|it| doc.animate(node, it, timing()));
     doc.set_state(node, Ends { held: held.into(), from, to });
 }
@@ -235,6 +255,7 @@ fn edges(doc: &mut Document, node: NodeId, mut shape: Shape) {
         Keyframe::new().text(Property::ClipPath, &format!("inset({by} round var(--r-pane))"))
     };
     let timing = Timing { duration: shape.long, easing: LANDS, ..Timing::default() };
+    sets_off(doc, shape.long);
     shape.held.push(doc.animate(node, shape.cut.map(edge).into(), timing));
     doc.set_state(node, shape);
 }
@@ -567,11 +588,12 @@ pub fn opens(doc: &mut Document, node: NodeId, by: f32) {
             .text(Property::MaskSize, &format!("100% {}px", high / zoom))
     };
     let frames = vec![frame(high - by), frame(high)];
+    sets_off(doc, UNROLLS);
     doc.animate(node, frames, Timing { duration: UNROLLS, easing: LANDS, ..Timing::default() });
 }
 
 /// `over`: how far its upper edge is under the one that goes down, at first and at the end.
-fn uncovers(doc: &mut Document, node: NodeId, over: [f32; 2], long: f64) {
+pub fn uncovers(doc: &mut Document, node: NodeId, over: [f32; 2], long: f64) {
     let (high, zoom) = (doc.box_size(node).h, doc.current_zoom(node));
     let [from, to] = over.map(|it| format!("inset(0 0 {}px 0)", (it + high) / zoom));
     runs(doc, node, Property::ClipPath, &from, &to, long);
@@ -582,6 +604,11 @@ pub fn rises(doc: &mut Document, node: NodeId, from: f32) {
     runs(doc, node, Property::Translate, &format!("0px {from}px"), "0px 0px", COMES);
 }
 
+/// It is new between others that make room for it.
+pub fn shows(doc: &mut Document, node: NodeId) {
+    runs(doc, node, Property::Opacity, "0", "1", COMES);
+}
+
 /// It goes, and its lower edge goes up until so much of it is left.
 pub fn rolls_up(doc: &mut Document, node: NodeId, left: f32) {
     let up = (doc.box_size(node).h - left).max(0.0) / doc.current_zoom(node);
@@ -590,6 +617,7 @@ pub fn rolls_up(doc: &mut Document, node: NodeId, left: f32) {
 
 fn runs(doc: &mut Document, node: NodeId, what: Property, from: &str, to: &str, long: f64) -> AnimId {
     let frames = vec![Keyframe::new().text(what, from), Keyframe::new().text(what, to)];
+    sets_off(doc, long);
     doc.animate(node, frames, Timing { duration: long, easing: LANDS, ..Timing::default() })
 }
 

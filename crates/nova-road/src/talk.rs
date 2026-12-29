@@ -101,6 +101,10 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
         Is::Kind { says, failed, changes, open, .. } => {
             json!({"line":says, "result":failed, "wrong":failed.is_some(), "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
+        Is::Run { changes, open, .. } => {
+            json!({"line":words::WORKING, "folds":true, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
+        }
+        Is::Older { steps, about, .. } => json!({"line":format!("+{steps}"), "about":about, "open":false}),
         Is::Rest { about, open, .. } => json!({"line":about, "folds":true, "open":open}),
         Is::Shared(it) => json!({"shared":it.id, "name":it.name, "kind":it.is, "open":it.open}),
         Is::End(words) => json!({"note":words}),
@@ -114,6 +118,16 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
         }
     }
     Some(shown)
+}
+
+/// What nobody has read stands under the talk, as a message with its way back into the box.
+pub fn waits(desk: &Desk, thread: ThingId) -> Vec<Value> {
+    let one = |it: nova_desk::Waits| {
+        let id = RowId { item: it.item, part: nova_desk::Part::Item };
+        json!({"id":name(id), "text":it.text, "by":"you", "note":it.note.as_deref().unwrap_or(words::READS_DONE), "again":false,
+            "back":it.changes, "backs":words::TAKE_BACK, "now":it.now, "files":it.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
+    };
+    desk.said_waiting(thread).into_iter().map(one).collect()
 }
 
 fn work(desk: &Desk, it: &Line) -> Value {

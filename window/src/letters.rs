@@ -5,6 +5,7 @@
 //! And below 20 dots the kit fits letters without instructions of their own to the screen itself, which joined the dot of an i
 //! with its stem. So both files of Geist say (`maxSizeOfInstructions` in `maxp`: 1) that they have some, and Windows draws them.
 
+use nova_desk::Ground;
 use stencil_ui::gfx::{BlendMode, Rect};
 use stencil_ui::{Document, PaintCx, Painted};
 
@@ -21,8 +22,15 @@ impl Painted for Grey {
 
 pub fn alike(doc: &mut Document) {
     doc.set_painted(doc.body(), Grey);
+    colours(doc, Ground::default());
+}
+
+/// They stand at the root itself, where no sheet reaches them: so another look says its own here, too.
+pub fn colours(doc: &mut Document, ground: Ground) {
     let root = doc.root();
-    for line in include_str!("tokens.css").split(';') {
+    let looks = include_str!("looks.css").split('}');
+    let own = looks.filter(|it| it.contains(&format!(":root.{}, ", ground.key())));
+    for line in include_str!("tokens.css").split(';').chain(own.flat_map(|it| it.split(';'))) {
         if let Some((name, colour)) = line.rsplit_once("--").and_then(|(_, it)| it.split_once(": #")) {
             doc.style(root).var(&format!("--{name}"), format!("rgb(from #{colour} r g b / 99.7%)").as_str());
         }

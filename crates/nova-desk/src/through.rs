@@ -597,6 +597,7 @@ impl Through {
                 d.rescue(thing);
                 return Then::Goes;
             }
+            Press::Changed(thing, with) => d.goes_changed(thing, with),
             Press::ThrowAway(thing) => d.throw_away(thing),
         }
         Then::Nothing

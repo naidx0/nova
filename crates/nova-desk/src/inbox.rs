@@ -52,7 +52,7 @@ impl Desk {
             self.thing(thing).and_then(|it| self.space(it.workspace)).map(|(space, _)| space.name.clone())
         };
         match need {
-            Need::Asks(thing) => project(thing).unwrap_or_default(),
+            Need::Asks(thing) | Need::Waits(thing) => project(thing).unwrap_or_default(),
             Need::Errand(_) => "Nova".into(),
             Need::Typed(_) => "Saved draft".into(),
             Need::Decision(id) => match self.decision(id) {
@@ -93,7 +93,7 @@ impl Desk {
                     self.act(decision.0, Act::Control(DoControl::Later { decision, until }));
                 }
             }
-            Need::Errand(_) | Need::Typed(_) => {}
+            Need::Errand(_) | Need::Typed(_) | Need::Waits(_) => {}
         }
     }
 }

@@ -143,7 +143,8 @@ fn person(app: &mut App, rng: &mut Rng, sent: &mut Vec<String>, drafts: &mut usi
         arrange(desk, rng, &tabs, thread);
     }
     match (rng.to(17), thread, front) {
-        (0..5, Some(t), _) => desk.go(View::Thing(t)),
+        (0..3, Some(t), _) => desk.go(View::Thing(t)),
+        (3..5, Some(t), _) => desk.visit(View::Thing(t)),
         (5..9, _, Some(t)) => {
             let is_page = |desk: &Desk| matches!(desk.thing(t).map(|t| &t.kind), Some(Kind::Page { .. }));
             // Nobody can say anything to a page.
@@ -327,7 +328,7 @@ fn end(mut app: App, mut computers: Vec<Engine>, sent: &[String], rng: &mut Rng,
     let needs = |d: &Desk| {
         let theirs = |n: &&Need| match n {
             Need::Decision(id) => computers.iter().any(|c| c.file.rows.contains_key(&id.0)),
-            Need::Asks(id) => things.contains(id),
+            Need::Asks(id) | Need::Waits(id) => things.contains(id),
             Need::Errand(id) => computers.iter().any(|c| c.file.rows.contains_key(&id.0)),
             Need::Typed(_) => false,
         };
@@ -403,6 +404,14 @@ fn end(mut app: App, mut computers: Vec<Engine>, sent: &[String], rng: &mut Rng,
     for thing in all {
         assert_eq!(app.desk.plan(thing), fresh.desk.plan(thing), "its plan");
         let mine = shown(&mut app, &mut computers, rng, thing);
-        assert_eq!(mine, shown(&mut fresh, &mut computers, rng, thing), "what stands in a session");
+        let theirs = shown(&mut fresh, &mut computers, rng, thing);
+        // What never left a window is known to nobody else.
+        let known: BTreeSet<_> = computers.iter().flat_map(|c| c.file.items.values().flatten()).map(|i| i.id).collect();
+        let waits = |d: &Desk| {
+            let all = d.said_waiting(thing).into_iter().filter(|it| known.contains(&it.item));
+            all.map(|it| (it.item, it.text.to_owned())).collect::<Vec<_>>()
+        };
+        assert_eq!(waits(&app.desk), waits(&fresh.desk), "what waits at the box");
+        assert_eq!(mine, theirs, "what stands in a session");
     }
 }

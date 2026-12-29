@@ -468,8 +468,9 @@ mod tests {
         /// is typed beside a talk and goes into its box.
         const ONLY_BESIDE: [&str; 4] =
             ["View::Changes(", "View::Windows(", "n.choose(", "(doc, move |n| n.act(|d| d.go(View::Thing(thing)))"];
-        const GOES: [&str; 13] = [
+        const GOES: [&str; 14] = [
             "d.go(",
+            "d.visit(",
             "d.go_to(",
             "d.follow(",
             ".look_beside(",
@@ -621,7 +622,7 @@ mod tests {
         let row = s.one(&format!("#side-{other}"));
         s.press_modified(row, PointerButton::Primary, Modifiers { shift: true, ..cmd });
         assert_eq!(s.window.nova.here(), Some(other));
-        assert_eq!(s.window.nova.desk.tabs().len(), 2);
+        assert_eq!(s.window.nova.desk.tabs().len(), 1, "the empty tab went when it was left");
         s.still("in-front");
     }
 

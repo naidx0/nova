@@ -81,7 +81,7 @@ mod tests {
         ("talk/head.rs", 1, "a menu"),
         ("talk/models.rs", 2, "rolls, and a sheet"),
         ("talk/passed.rs", 2, "rolls"),
-        ("talk/rows.rs", 10, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/rows.rs", 12, "rolls, and rows that come: Talk::unfolds"),
         ("talk/sees.rs", 2, "rolls"),
         ("top/bundles.rs", 1, "the tabs"),
         ("usage/mod.rs", 2, "rolls"),

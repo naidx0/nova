@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DraftId, Get, How, ItemId, Kind, Lent,
-    LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon, ThingId, Up, Use,
-    Want, Yours,
+    Act, ActId, AskId, Browser, DecisionId, Do, DoAccount, DoControl, DoDraft, DoWaiting, DraftId, Get, How, ItemId,
+    Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, Soon,
+    ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -23,6 +23,7 @@ use nova_model::{
     servers::{self, AskServer, DoServer},
     terminal::{Size, Spot, TerminalUp},
     tools::{Deed, Shape, When},
+    waiting::Words,
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
 use serde_json::json;
@@ -211,6 +212,20 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             desk.send_again(thread(), item());
         }
         SendNow => desk.send_now(thread(), item()),
+        // Nobody holds it yet, it did not go away, and it is not joined with itself.
+        WaitingHold | WaitingKeep | WaitingLetGo | WaitingTooLate | WaitingOrder | WaitingJoin | WaitingBack => {
+            let (item, by, words) = (item(), Uuid::now_v7(), Words { text: "say Changed".into(), ..Words::default() });
+            let (does, no) = match verb {
+                WaitingHold => (DoWaiting::Hold { item, by, draft: words }, None),
+                WaitingKeep => (DoWaiting::Keep { item, by, words }, late),
+                WaitingLetGo => (DoWaiting::LetGo { item, by }, late),
+                WaitingTooLate => (DoWaiting::TooLate { item, goes: true }, late),
+                WaitingOrder => (DoWaiting::Order { items: vec![item] }, None),
+                WaitingJoin => (DoWaiting::Join { item, with: item }, late),
+                _ => (DoWaiting::Back { item }, late),
+            };
+            return send(act(Act::Waiting { thing: thread(), does }), no);
+        }
         Stop => desk.stop(thread()),
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.

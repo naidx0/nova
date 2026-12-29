@@ -148,6 +148,22 @@ fn a_file_goes_to_the_computer_where_the_agent_works_and_then_the_message() {
     assert_eq!(two.laptop.window.nova.desk.paper(thing).text, "");
 }
 
+/// The line to the computer of the talk is being made, and the picture waits for it.
+#[test]
+fn a_picture_that_is_pasted_in_the_first_second_is_not_refused() {
+    let mut two = Two::new();
+    let file = two.laptop.folder().join("Order.png");
+    stencil_image::write_png(&file, 2, 2, &[Default::default(); 4]).unwrap();
+    let road = two.laptop.window.nova.desk.road_of(two.thing).unwrap().to_owned();
+    // Nothing is said on this road any more, so it stays as in that second.
+    two.laptop.window.nova.act(|d| d.link(&road));
+    let copied = stencil_ui::ClipboardData { files: vec![file], ..Default::default() };
+    assert!(stencil_window::Doc::paste(&mut two.laptop.window, &copied));
+    let thing = two.thing;
+    two.go("it waits at the box", |two| two.laptop.window.nova.desk.gives(thing).next().is_some());
+    assert_eq!(two.laptop.window.nova.note(), None);
+}
+
 /// The way back to the one it was sent from is known only while that window is open.
 #[test]
 fn a_picture_that_went_to_another_computer_is_seen_in_the_next_window_too() {

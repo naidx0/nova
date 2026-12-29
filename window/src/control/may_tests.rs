@@ -121,7 +121,7 @@ fn who_lets_agents_only_read_sees_that_until_they_choose_another() {
     let mut s = screen();
     s.window.nova.act(|d| d.let_agents(0, Rights::Reads));
     begins(&mut s, "claude");
-    assert_eq!(sign(&s), "Reads");
+    assert_eq!((sign(&s), word(&s)), ("Only read".into(), String::new()));
     opens(&mut s);
     assert_eq!(s.all(".may-one").len(), 4);
     assert!(s.says(".may-one.on").starts_with("Only read"));
@@ -134,8 +134,15 @@ fn who_lets_agents_only_read_sees_that_until_they_choose_another() {
     assert!(!s.text().contains("Only read"), "{}", s.text());
 }
 
-/// What the session at hand says beside its box.
+/// What holds in the session at hand, as its sign at the box tells a reader.
 fn sign(s: &Screen) -> String {
+    let heard = s.window.ui.attr(s.one(".pane.on [id^='may-here-']"), "aria-label").and_then(|it| it.text());
+    let heard = heard.unwrap_or_default().into_owned();
+    heard.trim_start_matches("What agents may do: ").trim_end_matches(", just in this session").into()
+}
+
+/// The word that stands there. None where the session follows the rule: its sign says enough.
+fn word(s: &Screen) -> String {
     s.says(".pane.on [id^='may-here-']")
 }
 
@@ -144,7 +151,7 @@ fn sign(s: &Screen) -> String {
 fn one_session_may_less_than_the_others_and_says_so_at_its_box() {
     let mut s = screen();
     let new = begins(&mut s, "claude");
-    assert_eq!(sign(&s), "Bypass");
+    assert_eq!((sign(&s), word(&s)), ("Bypass".into(), String::new()), "as everywhere, so the sign says enough");
     let its = s.one(".pane.on [id^='may-here-']");
     for _ in 0..40 {
         if s.window.ui.focused() == Some(its) {
@@ -158,20 +165,21 @@ fn one_session_may_less_than_the_others_and_says_so_at_its_box() {
     s.run(300.0);
     s.shot("may-here-menu");
     chooses(&mut s, "Ask before commands");
-    s.until("it says so", |s| sign(s) == "Asks");
+    s.until("it says so", |s| word(s) == "Asks");
+    assert_eq!(sign(&s), "Ask before commands");
     s.press(".pane.on textarea");
     s.say("say Hello");
     s.until("an answer", |s| s.says(".row-answer").contains("Hello"));
     assert_eq!(told(&s, "Asks"), 1);
     assert_eq!(s.window.nova.desk.rights_at(0), Some(Rights::All));
     begins(&mut s, "codex");
-    assert_eq!(sign(&s), "Bypass", "no other one");
+    assert_eq!((sign(&s), word(&s)), ("Bypass".into(), String::new()), "no other one");
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(new)));
     s.run(300.0);
     s.press(".pane.on [id^='may-here-']");
     s.run(300.0);
     chooses(&mut s, "Bypass");
-    s.until("it follows its computer again", |s| sign(s) == "Bypass");
+    s.until("it follows its computer again", |s| sign(s) == "Bypass" && word(s).is_empty());
     assert_eq!(s.window.nova.desk.own_rights(new), None);
 }
 
@@ -223,9 +231,10 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
     s.window.nova.act(|d| _ = d.let_agent("codex", Some(Rights::Asks)));
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
-    for (agent, says) in [("claude", "Auto"), ("codex", "Asks")] {
+    for (agent, says, named) in [("claude", "Auto", "Auto"), ("codex", "Asks", "Ask before commands")] {
         let new = begins(&mut s, agent);
-        assert_eq!((sign(&s).as_str(), s.window.nova.desk.own_rights(new)), (says, None), "{agent}");
+        assert_eq!((sign(&s).as_str(), s.window.nova.desk.own_rights(new)), (named, None), "{agent}");
+        assert_eq!(word(&s), "", "{agent}: it is the rule for this agent, so its sign says enough");
         let before = told(&s, says);
         s.say("say Hello");
         s.until("an answer", |s| s.says(".pane.on .row-answer").contains("Hello"));
@@ -240,7 +249,9 @@ fn one_without_a_mode_of_its_own_says_at_its_box_that_it_asks() {
     s.window.nova.act(|d| d.let_agents(0, Rights::Auto));
     for (agent, _, auto) in SIX {
         begins(&mut s, agent);
-        assert_eq!(sign(&s), if auto { "Auto" } else { "Asks" }, "{agent}");
+        // Who follows the rule needs no word. One that has no such mode does something else than the rule says.
+        let says = if auto { ("Auto", "") } else { ("Ask before commands", "Asks") };
+        assert_eq!((&*sign(&s), &*word(&s)), says, "{agent}");
         let (rights, before) = (if auto { "Auto" } else { "Asks" }, [told(&s, "Auto"), told(&s, "Asks")]);
         s.say("say Hello");
         s.until("an answer", |s| s.says(".pane.on .row-answer").contains("Hello"));
@@ -367,7 +378,7 @@ fn from_the_first_start_on_a_new_session_begins_with_the_model_that_was_picked_l
 fn pictures_of_what_agents_may_do() {
     let mut s = screen();
     s.window.nova.act(|d| d.let_agents(0, Rights::Asks));
-    for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);
@@ -391,7 +402,7 @@ fn pictures_of_what_agents_may_do() {
 #[ignore = "pictures to look at"]
 fn pictures_of_the_first_page() {
     let mut s = begins_here(&six());
-    for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         s.shots(&format!("minute-ready-{look}"), &[(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)], 400.0);
     }

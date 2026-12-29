@@ -792,6 +792,27 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
     assert_eq!(shop.s.window.ui.focused(), Some(shop.s.one(&format!("#{}", box_id(home)))));
 }
 
+/// The agent goes on after it wrote the plan. The first Escape says what a second one does, also over the plan.
+#[test]
+fn escape_says_that_one_more_stops_also_while_a_plan_stands_at_the_box() {
+    let mut s = Screen::new();
+    s.say(&format!("tool plan {}\nhold", sundays()));
+    s.until("the plan", |s| !s.all(".plan-comes").is_empty());
+    let home = s.window.nova.here().unwrap();
+    assert!(s.window.nova.desk.paper(home).works);
+    s.window.nova.focus_box();
+    s.run(100.0);
+    let none = Modifiers { alt: false, alt_right: false, shift: false, primary: false, secondary: false };
+    s.key(Key::Escape, none);
+    s.until("it asks", |s| s.says(".box-above").contains("Esc again to stop"));
+    s.run(400.0);
+    let ([_, y, _, h], [_, top, _, _]) = (s.rect(s.one(".talk-does .fades")), s.rect(s.one(".question-place")));
+    assert!(h > 0.0 && y + h <= top + 1.0, "{y} {h} over {top}");
+    assert!(s.window.nova.desk.paper(home).works && !s.all(".plan-comes").is_empty());
+    s.key(Key::Escape, none);
+    s.until("it stopped", |s| !s.window.nova.desk.paper(home).works);
+}
+
 /// "Getting rid of the plan is super hard and annoying and difficult."
 #[test]
 fn one_press_removes_a_plan_with_its_page_and_undo_brings_it_back() {

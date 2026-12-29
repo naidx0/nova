@@ -208,6 +208,7 @@ impl Guest {
                     }
                     (t.goal, t.call) = (None, None);
                     (t.allowed, t.forbidden) = (false, None);
+                    t.waiting = nova_model::Waiting::default();
                     if self.grant.cutoff(t.id) != Some(0) && !self.named.contains(&t.id) {
                         t.name = "Room".into();
                     }

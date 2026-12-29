@@ -334,7 +334,7 @@ fn one_types_in_its_page_and_it_asks_in_its_own_place() {
 #[ignore = "pictures to look at"]
 fn pictures_of_a_sign_in() {
     const WIDE: [(f32, f32); 3] = [(1440.0, 900.0), (860.0, 700.0), (480.0, 900.0)];
-    for look in ["gray", "black"] {
+    for look in ["night", "ultra"] {
         let site = Orchard::open();
         let mut s = Screen::new();
         s.window.nova.act(|d| _ = d.set("frame", look));

@@ -508,6 +508,16 @@ fn is_agents(nova: &Nova, thing: ThingId) -> bool {
     address_of(nova, thing).is_some_and(|(_, profile)| profile == Profile::Agents)
 }
 
+/// The window has another look: what lies behind its pages has the grey of that, `start::page_ground`.
+pub fn stands_on(nova: &Nova, grey: u8) {
+    nova_pages::ground_is(grey);
+    if let Some(pages) = &seen(nova).pages {
+        pages.has_ground();
+    }
+    #[cfg(windows)]
+    under::has_ground(nova.window.unwrap_or_default());
+}
+
 /// The engine lives as long as the first page needs it. False when there is none.
 fn start(nova: &mut Nova) -> bool {
     if seen(nova).pages.is_some() {

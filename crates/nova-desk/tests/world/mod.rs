@@ -106,7 +106,7 @@ pub struct Engine {
     pub keeps: bool,
     /// It lets the window into a room and has no main agent for it.
     pub room: bool,
-    /// It is from before one computer heard of another what is known about the person.
+    /// It is from before one computer heard of another what is known about the person, and before one changed what waits.
     pub old: bool,
     /// Files that were given to its talks from elsewhere, as far as they are there.
     pub given: HashMap<Uuid, Vec<u8>>,
@@ -458,6 +458,14 @@ impl Engine {
         line.down.push_back(Down::Welcome { protocol: PROTOCOL, host: self.me.clone(), start: self.start, nova });
         self.lines.insert(self.lined, line);
         self.lined
+    }
+
+    /// Hears all that is on its way to it. Nobody hears what it says to that.
+    pub fn hears_all(&mut self) {
+        let mut rng = Rng(1);
+        for at in self.lines.keys().copied().collect::<Vec<_>>() {
+            while self.hear(at, &mut rng) {}
+        }
     }
 
     /// Reads the next thing a window said, if there is one.
@@ -938,12 +946,24 @@ impl Engine {
                         if let Body::Said(said) = &mut item.body {
                             said.sent = Sent::TakenBack;
                         }
-                        self.write(vec![], vec![item]);
+                        // As the engine does.
+                        let held = self.things().into_iter().find(|it| it.waiting.holds(item.id)).map(|mut it| {
+                            it.waiting.held = None;
+                            Fact::Thing(it)
+                        });
+                        self.write(held.into_iter().collect(), vec![item]);
                         Outcome::Ok
                     }
                     None => no(NoCode::Late),
                 }
             }
+            // As `rooms::allows` for a guest.
+            Act::Waiting { .. } if self.room => no(NoCode::Forbidden),
+            Act::Waiting { .. } if self.old => no(NoCode::Invalid),
+            Act::Waiting { thing: of, does } => match thing(&self.file, of) {
+                Some(it) => self.waiting(it, does),
+                None => no(NoCode::Missing),
+            },
             Act::SendNow { item } => {
                 let mut all = self.file.items.values().flatten();
                 let Some(mut item) = all.find(|i| i.id == item).cloned() else { return no(NoCode::Missing) };
@@ -1055,6 +1075,82 @@ impl Engine {
         };
         self.file.acts.insert(it.id, outcome.clone());
         outcome
+    }
+
+    /// As `waiting::perform` in `nova-host`, for an agent that hears nothing while it works.
+    fn waiting(&mut self, mut thing: Thing, does: DoWaiting) -> Outcome {
+        let no = |code| Outcome::No(No { code, words: "It cannot be done.".into() });
+        let is = |sent| move |it: &Item| matches!(&it.body, Body::Said(said) if said.sent == sent);
+        let find = |f: &File, id| f.items.get(&thing.id).into_iter().flatten().find(|it| it.id == id).cloned();
+        let mut items = vec![];
+        match does {
+            DoWaiting::Hold { item, by, draft } => {
+                let open = |held: &Held| {
+                    held.item != item && find(&self.file, held.item).is_some_and(|it| is(Sent::Waiting)(&it))
+                };
+                let elsewhere = |held: &Held| held.by != by && self.now - held.at < waiting::SILENT;
+                if !find(&self.file, item).is_some_and(|it| is(Sent::Waiting)(&it))
+                    || thing.waiting.held.as_deref().is_some_and(|held| elsewhere(held) || open(held))
+                {
+                    return no(NoCode::Late);
+                }
+                thing.waiting.held =
+                    Some(Box::new(Held { item, by, at: self.now, draft, done: false, read: false, was: None }));
+            }
+            DoWaiting::Keep { item, by, words } => {
+                let mine = thing.waiting.held.take_if(|it| it.item == item && it.by == by).is_some();
+                let Some(mut it) = find(&self.file, item).filter(|it| mine && is(Sent::Waiting)(it)) else {
+                    return no(NoCode::Late);
+                };
+                if let Body::Said(said) = &mut it.body {
+                    (said.text, said.files) = (words.text, words.files);
+                }
+                items.push(it);
+            }
+            DoWaiting::LetGo { item, .. } => {
+                if thing.waiting.held.take_if(|it| it.item == item).is_none() {
+                    return no(NoCode::Late);
+                }
+            }
+            DoWaiting::TooLate { item, goes } => {
+                let Some(held) = thing.waiting.held.take_if(|it| it.item == item && it.read) else {
+                    return no(NoCode::Late);
+                };
+                if goes {
+                    let new = Said {
+                        by: Who::Me,
+                        text: held.draft.text,
+                        files: held.draft.files,
+                        pick: held.draft.pick,
+                        sent: Sent::Waiting,
+                        answers: vec![],
+                        left_out: false,
+                    };
+                    items.push(self.item(thing.id, None, Body::Said(new)));
+                }
+            }
+            DoWaiting::Order { items } => thing.waiting.order = items,
+            DoWaiting::Join { item, with } => {
+                let both = find(&self.file, item).zip(find(&self.file, with));
+                let Some((mut it, mut to)) = both.filter(|(a, b)| is(Sent::Waiting)(a) && is(Sent::Waiting)(b)) else {
+                    return no(NoCode::Late);
+                };
+                if let (Body::Said(from), Body::Said(all)) = (&mut it.body, &mut to.body) {
+                    all.text += &format!("\n\n{}", from.text);
+                    from.sent = Sent::TakenBack;
+                }
+                items = vec![it, to];
+            }
+            DoWaiting::Back { item } => {
+                let Some(mut it) = find(&self.file, item).filter(is(Sent::TakenBack)) else { return no(NoCode::Late) };
+                if let Body::Said(said) = &mut it.body {
+                    said.sent = Sent::Waiting;
+                }
+                items.push(it);
+            }
+        }
+        self.write(vec![Fact::Thing(thing)], items);
+        Outcome::Ok
     }
 
     pub fn drafts(&self, thing: ThingId) -> Vec<Draft> {

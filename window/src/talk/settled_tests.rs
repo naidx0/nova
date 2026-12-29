@@ -24,6 +24,8 @@ fn a_settled_session_says_so_over_its_box_and_at_its_tab_and_comes_back_with_a_p
         let tab = s.one(".tab.on");
         let has = |what: &str| s.window.ui.query_all_in(tab, what).unwrap().len();
         assert_eq!((has(".mark .rests"), has(".who")), (1, 0), "{says} {}", s.window.ui.text_content(tab));
+        // Under a second nobody waited, and no time says zero.
+        assert!(!s.each(".helper-time").contains(&"0 s".into()), "{:?}", s.each(".helper-time"));
     }
     if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
         for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {

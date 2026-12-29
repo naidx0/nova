@@ -694,7 +694,7 @@ fn an_empty_page_and_the_window_behind_it_stay_the_color_of_the_pane() {
     let canvas = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
     let dark = |view: &NSView| {
         let layer = view.layer().expect("a layer under the page");
-        let level = 10.0 / 255.0;
+        let level = f64::from(nova_pages::ground()) / 255.0;
         let expected = NSColor::colorWithSRGBRed_green_blue_alpha(level, level, level, 1.0);
         // SAFETY: the layer owns this colour. Nothing changes it while we read.
         let fill = unsafe {
@@ -713,10 +713,16 @@ fn an_empty_page_and_the_window_behind_it_stay_the_color_of_the_pane() {
     let room = Room(root.subviews().firstObject().expect("the lower room"));
     assert_ne!(room.0, canvas.0);
     assert!(room.page().is_none());
-    assert!(dark(&room.0), "empty page is not opaque 10,10,10");
+    assert!(dark(&room.0), "the room of an empty page has not the ground of the window");
     assert!(dark(&root), "no wall behind the page");
     w.window.setContentSize(CGSize { width: 1080.0, height: 867.0 });
     assert!(dark(&room.0) && dark(&root));
+    for grey in [33, 4, 17] {
+        nova_pages::ground_is(grey);
+        assert!(!dark(&room.0), "{grey}: it finds one that did not go along");
+        w.pages.has_ground();
+        assert!(dark(&room.0) && dark(&root), "{grey}: another look, and it goes along");
+    }
     w.pages.close(page);
     assert_eq!(root.subviews().count(), 1);
     assert!(dark(&root), "no wall between pages");

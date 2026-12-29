@@ -147,16 +147,14 @@ fn info<'a>(d: &'a Desk, agent: &str) -> &'a nova_model::AgentInfo {
 /// What a program can say of itself, and where a screen offers that.
 const PLACES: [(&str, When, &str, Offered); 21] = [
     ("steer", When::Never, "one can always write; the row says when it is read", nowhere),
-    ("take_back", When::Works, "Take back, under what one said while it works", |s, thing, _| {
+    ("take_back", When::Works, "a press on what one said while it works, at the box, changes it", |s, thing, _| {
         s.types("say And the tea");
         s.key(Key::Enter, Modifiers::default());
         s.until("it is with the agent", |s| {
-            use nova_desk::{Is::Said, Reads::There};
-            let mut all = s.window.nova.desk.talk(thing);
-            all.any(|row| matches!(&row.is, Said(it) if it.text.contains("And the tea") && it.reads == Some(There)))
+            s.window.nova.desk.said_waiting(thing).iter().any(|it| it.text.contains("And the tea") && it.there)
         });
         s.run(300.0);
-        s.says(".pane.on .arrives").contains("Take back")
+        !s.all(".pane.on .waits-line:not(.waits-late)").is_empty()
     }),
     ("leaves_out", When::Never, "the same button: it is told to leave it out", nowhere),
     ("unseen", When::Never, "the row says Sent and not when", nowhere),
@@ -174,10 +172,11 @@ const PLACES: [(&str, When, &str, Offered); 21] = [
         |s, _, _| {
             s.window.nova.act(|d| d.let_agents(0, Rights::Auto));
             s.run(400.0);
-            let says = s.says(".pane.on .may-here");
+            let its = s.window.ui.attr(s.one(".pane.on .may-here"), "aria-label").and_then(|it| it.text());
+            let says = its.unwrap_or_default().trim_start_matches("What agents may do: ").to_owned();
             s.window.nova.act(|d| d.let_agents(0, Rights::All));
             s.run(200.0);
-            assert!(["Auto", "Asks"].contains(&&*says), "{says}");
+            assert!(["Auto", "Ask before commands"].contains(&&*says), "{says}");
             says == "Auto"
         },
     ),

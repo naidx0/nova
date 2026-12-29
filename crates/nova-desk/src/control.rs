@@ -280,6 +280,7 @@ impl Desk {
             Need::Asks(id) => self.open_asks(id).next().map(|(at, _)| at).or(Some(self.thing(id)?.touched)),
             Need::Decision(id) => Some(self.decision(id)?.made),
             Need::Errand(id) => Some(self.errand(id)?.touched),
+            Need::Waits(id) => self.thing(id)?.waiting.held.as_ref().map(|it| it.at),
             Need::Typed(_) => None,
         }
     }

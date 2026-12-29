@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nova_model::{HostId, Ms, Pick, ThingId, WorkspaceId};
+use nova_model::{HostId, Ms, Pick, ThingId, WorkspaceId, health::By};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -32,6 +32,57 @@ pub enum SignIns {
     Ask,
 }
 
+/// How light the window is, from the lightest to the darkest. `looks.css` in the window has the colours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ground {
+    Dusk,
+    /// Night with a frame that is almost black.
+    Ultra,
+    Black,
+    /// Also for what a later Nova wrote.
+    #[default]
+    #[serde(other)]
+    Night,
+}
+
+impl Ground {
+    pub const ALL: [Self; 4] = [Self::Dusk, Self::Night, Self::Ultra, Self::Black];
+
+    /// For the code, and as it is kept.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dusk => "dusk",
+            Self::Night => "night",
+            Self::Ultra => "ultra",
+            Self::Black => "black",
+        }
+    }
+
+    /// While there were two of them it was kept whether the frame is black. It still is, for who goes back to that Nova, and
+    /// what they choose there holds here.
+    pub fn with(self, black_frame: bool) -> Self {
+        match self {
+            _ if black_frame == self.is_black() => self,
+            _ if black_frame => Self::Ultra,
+            _ => Self::Night,
+        }
+    }
+
+    pub fn is_black(self) -> bool {
+        matches!(self, Self::Ultra | Self::Black)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dusk => "Dusk",
+            Self::Night => "Night",
+            Self::Ultra => "Ultra dark",
+            Self::Black => "Black",
+        }
+    }
+}
+
 /// Up to the first of these files all of it lay among the places, under the same names.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -46,6 +97,8 @@ pub(crate) struct Taste {
     /// What it shows only when it was asked for.
     pub also: BTreeSet<Fact>,
     pub no_disk: bool,
+    /// Which kinds of folders lay on the disk of a computer last time.
+    pub folders: BTreeMap<HostId, Vec<By>>,
     /// The line at the bottom from left to right, by the names of what it shows. Empty: as it comes.
     pub foot: Vec<String>,
     /// How the box does not help.
@@ -86,7 +139,9 @@ pub(crate) struct Taste {
     pub signed: BTreeMap<String, bool>,
     /// The bookmarks stand under the address of a page.
     pub marks_bar: bool,
+    /// `ground` in the words of an older Nova.
     pub black_frame: bool,
+    pub ground: Ground,
     /// How the person looks at the Inbox.
     pub table: crate::table::Table,
     /// When somebody last had Nova's talk in front of them.
@@ -263,6 +318,7 @@ mod tests {
         for (key, was) in old().as_object().unwrap() {
             assert_eq!(&has[key], was, "{key}");
         }
+        assert_eq!(desk.ground(), Ground::Ultra, "who had a black frame keeps it");
         // It is on the disk before the places are written without it.
         let all = kept(&mut desk);
         let at =
@@ -278,6 +334,30 @@ mod tests {
             let again = open(files);
             assert_eq!((&again.places, &again.taste), (&desk.places, &desk.taste));
         }
+    }
+
+    #[test]
+    fn each_ground_is_kept_and_an_older_nova_knows_which_of_its_two_that_is() {
+        let of = |taste: Value| {
+            let mut desk = open([]);
+            desk.taste = serde_json::from_value(taste).unwrap();
+            desk
+        };
+        for ground in Ground::ALL {
+            let mut desk = open([]);
+            desk.set("frame", ground.key());
+            assert_eq!(desk.ground(), ground);
+            let mut has = serde_json::to_value(&desk.taste).unwrap();
+            assert_eq!(has["black_frame"], matches!(ground, Ground::Ultra | Ground::Black));
+            assert_eq!(of(has.clone()).ground(), ground, "the next start");
+            // The older one knows only its own word, and the other one is chosen there.
+            has["black_frame"] = json!(!ground.is_black());
+            assert_eq!(of(has).ground(), if ground.is_black() { Ground::Night } else { Ground::Ultra });
+        }
+        assert_eq!(of(json!({ "black_frame": true })).ground(), Ground::Ultra);
+        assert_eq!(of(json!({})).ground(), Ground::Night);
+        let later = of(json!({ "ground": "paper", "silent": true }));
+        assert_eq!((later.ground(), later.taste.silent), (Ground::Night, true), "nothing else is lost with it");
     }
 
     #[test]

@@ -1726,8 +1726,31 @@ fn describe(call: &Value, desk: &Desk) -> Call {
         }
         _ => words::found(&said),
     };
+    let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, tool, target, result, state, changes, saw, ..Call::default() }
+    Call { out, tool, target, why, result, state, changes, saw, ..Call::default() }
+}
+
+/// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that
+/// only names the tool or repeats what it is used on says no more than Nova does.
+fn purpose(call: &Value, tool: &Tool, target: &str) -> String {
+    if !matches!(tool, Tool::Run | Tool::Read | Tool::Write | Tool::Search | Tool::Web) {
+        return String::new();
+    }
+    let beside = text(&call["rawInput"]["description"]);
+    if *tool == Tool::Run && !beside.is_empty() {
+        return words::one_line(beside, 120);
+    }
+    let title = text(&call["title"]).trim();
+    let begins = title.split(' ').take(2).collect::<Vec<_>>().join(" ");
+    let name = target.rsplit(['/', '\\']).next().unwrap_or(target);
+    let says = title.split_whitespace().count() > 2
+        && title.starts_with(char::is_alphabetic)
+        && !title.contains(['`', '/', '\\'])
+        && !target.is_empty()
+        && !title.contains(name)
+        && !target.contains(&begins);
+    if says { words::one_line(title, 120) } else { String::new() }
 }
 
 /// The exit code of a command, which every program puts somewhere else.
@@ -1767,6 +1790,33 @@ mod tests {
         // A title is no path.
         assert_eq!(describe(&json!({"title": "apply_patch", "kind": "edit"}), &desk).target, "");
     }
+    /// Grok has it beside the command, others have it for a title. What only names the tool and its target is no sentence.
+    #[test]
+    fn a_step_says_what_it_is_for_when_its_program_does() {
+        let desk = Desk::new(words::Folder::new(&env::temp_dir().join("work")));
+        let why = |title: &str, kind: &str, input: Value| {
+            describe(&json!({"title": title, "kind": kind, "rawInput": input}), &desk).why
+        };
+        let runs = json!({"command": "sleep 8; echo done", "description": "Wait, then say done"});
+        assert_eq!(why("Execute `sleep 8; echo done`", "execute", runs), "Wait, then say done");
+        let orders = || json!({"command": "npm run orders -- --open"});
+        assert_eq!(why("Count the open orders", "execute", orders()), "Count the open orders");
+        let file = || json!({"path": env::temp_dir().join("work").join("prices.rs")});
+        assert_eq!(why("Look for the rounding rule", "read", file()), "Look for the rounding rule");
+        for title in
+            ["", "Tool", "Run command", "npm run orders", "npm run orders -- --op...", "[bg] npm run orders (1)"]
+        {
+            assert_eq!(why(title, "execute", orders()), "", "{title}");
+        }
+        for title in
+            ["read", "Read file", "Read `prices.rs`", "Read lines 1 to 40 of prices.rs", "Viewing ...\\prices.rs"]
+        {
+            assert_eq!(why(title, "read", file()), "", "{title}");
+        }
+        let server = json!({"title": "Pour a cup of tea", "rawInput": {"description": "Tea"}, "_meta": {"cognition.ai/toolName": "mcp__cupshop__pour"}});
+        assert_eq!(describe(&server, &desk).why, "", "a server can choose its words");
+    }
+
     /// Whatever it says of its kind, and whatever else stands in it: a yes for it is never one for a command or a file.
     #[test]
     fn a_tool_of_a_server_is_never_a_command() {

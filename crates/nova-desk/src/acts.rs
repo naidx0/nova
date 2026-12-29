@@ -16,8 +16,8 @@ use crate::{
 };
 use nova_model::{
     ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId, Do,
-    DoControl, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode, Outcome, Pick,
-    Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
+    DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode,
+    Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
     changes::DoChanges,
     files,
     plans::DoPlan,
@@ -25,6 +25,8 @@ use nova_model::{
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use nova_model::waiting::Held;
 
 /// A thread was sent before anyone knew which workspaces there are.
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
@@ -65,6 +67,9 @@ pub(crate) struct Slip {
     pub rights: Option<Rights>,
     pub known: Known,
     pub acts: Vec<Sending>,
+    /// Only on the disk: what is typed in a message that waits while its computer does not hear of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<crate::waits::Edit>,
     /// Which computer it is for. Written down as its id, or as its road when it was never there yet.
     #[serde(skip)]
     pub h: usize,
@@ -88,6 +93,9 @@ pub(crate) struct Sending {
     /// The link has it. It says it again by itself after a break.
     #[serde(skip)]
     pub said: bool,
+    /// A link had it once, also one that is gone or that of a program that ended. So its computer may have it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
     /// The host did it. It shows from here until what the host says about it has come: see `settle_acts`.
     #[serde(skip)]
     pub done: bool,
@@ -151,17 +159,24 @@ impl Slip {
         self.waits().any(|s| !s.said && matches!(s.act, Act::Say { .. }))
     }
 
+    /// The program ended while a message was being changed that its computer did not know of. The words are in the box, and
+    /// one that never left goes nowhere without them.
+    pub(crate) fn edit_in_box(&mut self, named: &[String]) {
+        let Some(it) = self.edit.take() else { return };
+        self.acts.retain(|s| s.left || !matches!(s.act, Act::Say { item, .. } if item == it.item));
+        self.give_back(&it.words.text, &it.words.files, named);
+    }
+
     /// Puts words back into the box, before what is typed there now. What they name with `@` is none that was attached.
-    fn give_back(&mut self, text: &str, files: &[String]) {
+    fn give_back(&mut self, text: &str, files: &[String], named: &[String]) {
         let files: Vec<_> = files.iter().filter(|it| !it.starts_with(HELPER)).cloned().collect();
         if text.is_empty() && files.is_empty() {
             return;
         }
         let stands =
             |it: &str| it.match_indices(['/', '\\']).any(|(at, _)| text.contains(&format!("@{}", &it[at + 1..])));
-        let (named, files): (Vec<_>, Vec<_>) = files
-            .into_iter()
-            .partition(|it| it != ROUTINE && !it.starts_with(ALONG) && (it.starts_with(NAMED) || stands(it)));
+        let (named, files): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|it| if it.starts_with(NAMED) { named.contains(it) } else { stands(it) });
         self.named.extend(named);
         self.text = if self.text.trim().is_empty() { text.into() } else { format!("{text}\n\n{}", self.text) };
         self.files.splice(0..0, files);
@@ -306,6 +321,18 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
                 it.state = Decided::Chosen { choice, at };
             }
         }
+        (Act::Waiting { does, .. }, Row::Thing(it)) => match does {
+            DoWaiting::Order { items } => it.waiting.order.clone_from(items),
+            DoWaiting::Hold { item, by, draft } if it.waiting.held.as_ref().is_none_or(|it| it.by == *by) => {
+                let draft = draft.clone();
+                it.waiting.held =
+                    Some(Box::new(Held { item: *item, by: *by, at, draft, done: false, read: false, was: None }));
+            }
+            DoWaiting::Keep { item, by, .. } | DoWaiting::LetGo { item, by } => {
+                it.waiting.held.take_if(|it| it.item == *item && it.by == *by);
+            }
+            _ => {}
+        },
         (Act::Undo { .. }, Row::Decision(it)) if it.can_undo() => it.state = Decided::Open,
         _ => {}
     }
@@ -317,6 +344,7 @@ impl Desk {
 
     pub fn typed(&mut self, thing: ThingId, text: &str) {
         self.begins_to_type(thing);
+        self.escape_over(Some(thing));
         let new = self.thing(thing).is_none();
         let answers: Vec<_> =
             self.questions(thing).iter().flat_map(|q| q.choices).map(|it| it.label.to_lowercase()).collect();
@@ -423,6 +451,7 @@ impl Desk {
         if self.slips.get(&thing.0).is_none_or(Slip::is_empty) || !self.letters_ready(thing, how.clone()) {
             return;
         }
+        self.keep_tab(View::Thing(thing));
         let pick = self.message_pick(thing);
         if self.places.holds(View::New(thing)) && !self.rows.contains_key(&thing.0) {
             // Among the pages everything typed is for a page.
@@ -696,9 +725,8 @@ impl Desk {
 
     /// Takes a message back before it is answered. What never left here goes back into the box.
     pub fn take_back(&mut self, thing: ThingId, item: ItemId) {
-        let says = |s: &Sending| matches!(s.act, Act::Say { item: i, .. } if i == item) && (s.no.is_some() || !s.said);
-        let here = self.slips.get_mut(&thing.0).and_then(|slip| Some((slip.acts.iter().position(says)?, slip)));
-        let Some((at, slip)) = here else {
+        let here = self.never_said(thing, item);
+        let Some((at, slip)) = here.zip(self.slips.get_mut(&thing.0)) else {
             let back = self
                 .chat(thing)
                 .and_then(|c| c.item(item))
@@ -739,21 +767,17 @@ impl Desk {
         self.show(Show::Box(thing));
     }
 
-    /// The last message that nobody has read yet comes back into the empty box. False when there is none.
-    pub fn take_last_back(&mut self, thing: ThingId) -> bool {
-        if self.paper(thing).text.trim() != "" || !self.paper(thing).files.is_empty() {
-            return false;
-        }
-        let many = self.row_ids(thing).len();
-        let own = |at: usize| match self.row(thing, at)?.is {
-            Is::Said(it) if it.back && !matches!(it.by, Who::Agent(_)) => {
-                self.row_ids(thing).nth(at).map(|(id, _)| id.item)
-            }
-            _ => None,
-        };
-        let Some(item) = (0..many).rev().find_map(own) else { return false };
-        self.take_back(thing, item);
-        true
+    /// Its computer has not heard of it: which of the acts on its slip it is.
+    pub(crate) fn never_said(&self, thing: ThingId, item: ItemId) -> Option<usize> {
+        let says = |s: &Sending| matches!(s.act, Act::Say { item: i, .. } if i == item) && (s.no.is_some() || !s.left);
+        self.slips.get(&thing.0)?.acts.iter().position(says)
+    }
+
+    pub(crate) fn back_in_box(&mut self, thing: ThingId, text: &str, files: &[String]) {
+        let named = self.names_in(text, files);
+        self.slip(thing).give_back(text, files, &named);
+        self.keep_slip(thing.0, true);
+        self.show(Show::Box(thing));
     }
 
     /// These were wanted back while their agent had them. Now that one has said which of them it read.
@@ -779,6 +803,7 @@ impl Desk {
                     self.say_note(words::HAS_READ);
                 }
             }
+            Sent::TakenBack | Sent::Taken if self.is_removed(item.thing, item.id) => {}
             Sent::TakenBack | Sent::Taken => {
                 self.back_to(item.thing, &said.text, &said.files);
                 self.keep_slip(item.thing.0, true);
@@ -787,10 +812,18 @@ impl Desk {
         }
     }
 
+    /// Of these the ones that the words name with `@`. All others are chips.
+    pub(crate) fn names_in(&self, text: &str, files: &[String]) -> Vec<String> {
+        self.named_in(text, files.iter()).into_iter().map(|it| it.1).collect()
+    }
+
     /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
     /// where one tells several.
     fn back_to(&mut self, thing: ThingId, said: &str, files: &[String]) {
-        let Some((names, _)) = nova_model::to_helpers(said) else { return self.slip(thing).give_back(said, files) };
+        let Some((names, _)) = nova_model::to_helpers(said) else {
+            let named = self.names_in(said, files);
+            return self.slip(thing).give_back(said, files, &named);
+        };
         let text = nova_model::own_words(said);
         // A press on "Try again" has no words.
         if text.is_empty() {
@@ -803,7 +836,7 @@ impl Desk {
         match to[..] {
             _ if to.len() < names.len() => self.back_for(thing, &names, text),
             [one] => {
-                self.slip(one).give_back(text, &[]);
+                self.slip(one).give_back(text, &[], &[]);
                 self.keep_slip(one.0, true);
                 self.show(Show::Box(one));
                 if seen {
@@ -817,7 +850,7 @@ impl Desk {
 
     /// Where nobody can tell several they stand in the box of the session, with whom they are for.
     pub fn back_for(&mut self, thing: ThingId, names: &[&str], words: &str) {
-        self.slip(thing).give_back(&format!("To {}: {words}", names.join(", ")), &[]);
+        self.slip(thing).give_back(&format!("To {}: {words}", names.join(", ")), &[], &[]);
         self.keep_slip(thing.0, true);
         self.show(Show::Box(thing));
     }
@@ -850,7 +883,7 @@ impl Desk {
             *picked = false;
         }
         self.acts.remove(&it.id);
-        (it.id, it.seq, it.no, it.said) = (id, seq, None, false);
+        (it.id, it.seq, it.no, it.said, it.left) = (id, seq, None, false, false);
         self.acts.insert(id, thing.0);
         self.send_off(h, thing.0);
     }
@@ -870,6 +903,7 @@ impl Desk {
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
     pub fn send_now(&mut self, thing: ThingId, item: ItemId) {
         if self.stops_here(thing) {
+            self.sent_as_it_was(thing, item);
             self.act(thing.0, Act::SendNow { item });
         }
     }
@@ -899,10 +933,7 @@ impl Desk {
         }
         // One press is enough. It says so at once, however long the program takes.
         if !self.stopping(thing) {
-            // The last one first: each goes above what stands in the box.
-            for item in self.chat(thing).map(Chat::unread).unwrap_or_default() {
-                self.take_back(thing, item);
-            }
+            self.all_back(thing);
             let end = self.chat(thing).and_then(Chat::last_end);
             self.stopped.insert(thing, (end, self.now, false));
             self.act(thing.0, Act::Stop { thing });
@@ -1182,6 +1213,9 @@ impl Desk {
     pub fn pin(&mut self, id: ThingId, pinned: bool) {
         if !self.host_of(id.0).is_some_and(|h| self.hosts[h].room()) {
             self.act(id.0, Act::Pin { id, pinned });
+            if pinned {
+                self.keep_tab(View::Thing(id));
+            }
             self.stale = true;
         }
     }
@@ -1302,13 +1336,19 @@ impl Desk {
     pub fn rescue(&mut self, thing: ThingId) {
         let Some(slip) = self.slips.remove(&thing.0) else { return };
         let new = self.new_tab(Strip::Agent);
-        let to = self.slip(new);
-        to.give_back(&slip.text, &slip.files);
-        (to.notes, to.named) = (slip.notes, slip.named);
-        for sending in slip.acts.iter().rev() {
-            if let Act::Say { text, files, .. } = &sending.act {
-                to.give_back(nova_model::own_words(text), files);
+        let said = |it: &Sending| match &it.act {
+            Act::Say { text, files, .. } => {
+                let text = nova_model::own_words(text);
+                Some((text.to_owned(), files.clone(), self.names_in(text, files)))
             }
+            _ => None,
+        };
+        let said: Vec<_> = slip.acts.iter().rev().filter_map(said).collect();
+        let to = self.slip(new);
+        to.give_back(&slip.text, &slip.files, &[]);
+        (to.notes, to.named) = (slip.notes, slip.named);
+        for (text, files, named) in &said {
+            to.give_back(text, files, named);
         }
         // First the new place, then the old one goes.
         self.keep_slip(new.0, true);
@@ -1318,13 +1358,13 @@ impl Desk {
     /// A new thread in front with these words in its box. Nothing goes out: the person says what to do with it.
     pub fn hand(&mut self, words: &str) {
         let new = self.new_tab(Strip::Agent);
-        self.slip(new).give_back(words, &[]);
+        self.slip(new).give_back(words, &[], &[]);
         self.keep_slip(new.0, true);
     }
 
     /// Into this box, before what one has begun to write there.
     pub(crate) fn lays_into(&mut self, thing: ThingId, words: &str) {
-        self.slip(thing).give_back(words, &[]);
+        self.slip(thing).give_back(words, &[], &[]);
         self.keep_slip(thing.0, true);
     }
 
@@ -1405,24 +1445,37 @@ impl Desk {
         let slip = self.slips.entry(about).or_insert_with(|| Slip { h, ..Slip::default() });
         // Typed before the computer was known.
         slip.h = h;
-        slip.acts.push(Sending { seq, id, act, at: self.now, follows, no: None, back: None, said: false, done: false });
+        let at = self.now;
+        slip.acts.push(Sending {
+            seq,
+            id,
+            act,
+            at,
+            follows,
+            no: None,
+            back: None,
+            said: false,
+            left: false,
+            done: false,
+        });
         self.acts.insert(id, about);
     }
 
     /// Writes down what was noted, shows it, and hands it out.
     pub(crate) fn send_off(&mut self, h: usize, about: Uuid) {
+        self.overlay(about);
+        self.hand_over(h);
+        // What was handed over is written down already.
         if self.slips.get(&about).is_some_and(|s| s.acts.iter().any(|a| !a.said && !passes(&a.act))) {
             self.keep_slip(about, true);
         }
-        self.overlay(about);
-        self.hand_over(h);
         self.show(Show::Box(ThingId(about)));
     }
 
     /// Everything for this computer that the link does not have, in order.
     pub(crate) fn hand_over(&mut self, h: usize) {
         let Some(road) = self.hosts[h].road.clone().filter(|_| self.hosts[h].reach == Reach::Here) else { return };
-        let mut due = vec![];
+        let (mut due, mut leaves) = (vec![], vec![]);
         let (known, all) = (!self.waits_for_agents(h), self.all_known());
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
             // Perhaps it is on another computer: see what is on each of them first.
@@ -1444,12 +1497,24 @@ impl Desk {
                 !before
             };
             let due_now = slip.acts.iter_mut().take_while(|s| !early(s) && !homeless(s)).take_while(|s| settled(s));
-            for sending in due_now.filter(|s| s.no.is_none() && !s.said) {
-                sending.said = true;
+            // Words that somebody changes here before they ever left wait for that, and so do those behind them.
+            let edited = self.edits.get(&ThingId(*about)).map(|it| it.item);
+            let mut behind = false;
+            let mut stays = |s: &Sending| {
+                behind |= !s.left && matches!(s.act, Act::Say { item, .. } if Some(item) == edited);
+                behind && matches!(s.act, Act::Say { .. } | Act::Waiting { .. })
+            };
+            for sending in due_now.filter(|s| !stays(s) && s.no.is_none() && !s.said) {
+                if !sending.left && !passes(&sending.act) && !leaves.contains(about) {
+                    leaves.push(*about);
+                }
+                (sending.said, sending.left) = (true, true);
                 let about = (!for_host(&sending.act)).then_some(*about);
                 due.push((sending.seq, about, Do { id: sending.id, act: sending.act.clone() }));
             }
         }
+        // That it left is on the disk before it does.
+        leaves.into_iter().for_each(|about| self.keep_slip(about, true));
         due.sort_by_key(|(seq, ..)| *seq);
         for (_, about, it) in due {
             self.outs.push(Out::Say { road: road.clone(), up: Up::Do(it) });
@@ -1521,6 +1586,7 @@ impl Desk {
         let lets = matches!(slip.acts[at].act, Act::RightsHere { .. });
         // One that came too late says nothing: what was chosen after it counts.
         let strict = lets && matches!(&outcome, Outcome::No(no) if no.code != NoCode::Late);
+        let late = matches!(&outcome, Outcome::No(no) if no.code == NoCode::Late);
         let no = match outcome {
             Outcome::Ok => None,
             // The host has it already, by an act that was forgotten there or here. Nobody else makes these ids.
@@ -1560,14 +1626,54 @@ impl Desk {
                     slip.pick = Some(pick.clone());
                     slip.picked = true;
                 }
-                let lost = plans::words_in(&slip.acts.remove(at).act);
+                let act = slip.acts.remove(at).act;
+                let lost = plans::words_in(&act);
                 self.acts.remove(&id);
+                if let Act::Waiting { does, .. } = act {
+                    // What this window says beside that somebody writes is no news to them.
+                    match does {
+                        DoWaiting::Keep { item, words, .. } => {
+                            let waits = self.chat(thing).is_some_and(|it| it.listed().contains(&item));
+                            // A stop, or whoever removed it, has them already.
+                            if !self.removed.iter().any(|it| it.1 == item) {
+                                self.back_in_box(thing, &words.text, &words.files);
+                                self.say_note(match waits {
+                                    true if !late => why.as_str(),
+                                    true => words::NOT_KEPT,
+                                    false => words::WAS_READ,
+                                });
+                            }
+                            self.act(about, Act::Waiting { thing, does: DoWaiting::LetGo { item, by: self.me } });
+                        }
+                        DoWaiting::Hold { item, .. } => {
+                            self.overlay(about);
+                            self.hold_refused(thing, item, (!late).then_some(why.as_str()));
+                        }
+                        DoWaiting::LetGo { .. } => {}
+                        // Another window was quicker, and has them.
+                        DoWaiting::TooLate { .. } if late => {}
+                        // It cannot wait again there, so it is not gone.
+                        DoWaiting::Back { item } if !late => {
+                            let said = self.chat(thing).and_then(|it| it.item(item)).map(|it| &it.body);
+                            if let Some(Body::Said(said)) = said.cloned() {
+                                self.back_to(thing, &said.text, &said.files);
+                                self.keep_slip(about, true);
+                            }
+                            self.say_note(&why);
+                        }
+                        _ => self.say_note(&why),
+                    }
+                    self.typing.insert(about);
+                    self.overlay(about);
+                    self.show(Show::Box(thing));
+                    return;
+                }
                 match answered {
                     Some(ask) => self.answer_refused(thing, ask, &why),
                     None => self.say_note(&why),
                 }
                 if let Some((home, words)) = lost {
-                    self.slip(home).give_back(&words, &[]);
+                    self.slip(home).give_back(&words, &[], &[]);
                     self.keep_slip(home.0, true);
                     self.show(Show::Box(home));
                     self.say_note(words::BACK_IN_THE_BOX);
@@ -1603,7 +1709,7 @@ impl Desk {
                 self.answered.insert(about);
             }
         }
-        if let Some((said, files)) = back {
+        if let Some((said, files)) = back.filter(|_| item.is_none_or(|item| !self.is_removed(thing, item))) {
             self.back_to(thing, &said, &files);
             self.keep_slip(about, true);
         }

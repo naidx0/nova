@@ -177,7 +177,13 @@ impl Rate {
             // The same moment asked for in many pictures has to be one number.
             ui.wake_at(if left > 0.0 { (ui.now + left).round() } else { ui.now });
         }
-        let moves = light == Some(0.0) || crate::clock::crosses(ui) || crate::count::rolling(ui);
+        // Fewer pictures go by beats of the kit. Begun on the way, the last beat lay before the last picture, and what slid was
+        // seen to go back.
+        let slides = crate::glide::under_way(ui);
+        if slides {
+            ui.wake_at(ui.now);
+        }
+        let moves = slides || light == Some(0.0) || crate::clock::crosses(ui) || crate::count::rolling(ui);
         let calm = self.saves || even(self.screen) && !moves;
         let pace = if calm { Pace::Ambient } else { Pace::Full };
         ui.set_frame_policy(FramePolicy { pace, ..ui.frame_policy() });
@@ -211,6 +217,7 @@ impl Rate {
         let lights = !self.saves && crate::clock::shoots(ui);
         let moves = lights
             || self.moves(ui)
+            || crate::glide::under_way(ui)
             || ui.input().pressed().is_some()
             || self.hand.is_some_and(|at| ui.now - at < HANDS);
         (nth > 1.0 && !moves).then(|| (self.screen / nth - 0.02).ceil() as u32)
@@ -265,5 +272,49 @@ impl Rate {
     #[cfg(test)]
     pub fn at_work(&self) -> bool {
         self.work.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use stencil_ui::anim::FramePolicy;
+    use stencil_ui::gfx::Vec2;
+    use stencil_ui::{NodeId, ui};
+
+    use crate::glide::{SLIDES, goes};
+    use crate::tests::Screen;
+
+    /// For a while after a person did something each picture counts. A line that was on its way when that ended went back once.
+    #[test]
+    fn nothing_on_its_way_goes_back_when_fewer_pictures_are_enough() {
+        for after in 1..9 {
+            for beat in 0..4 {
+                let mut s = Screen::new();
+                s.window.rate.screen = 120.0;
+                s.run(1500.0);
+                let ui = &mut s.window.ui;
+                let (body, mut it) = (ui.body(), NodeId::default());
+                ui!(retain ui, body => <div ref={&mut it} style="position: fixed; left: 0; top: 0; width: 40px; height: 40px"></div>);
+                let mut last = f32::MAX;
+                let mut way = vec![];
+                for n in 0..24 {
+                    // As the kit does before each picture: for a while after a person did something all of them count.
+                    let policy = s.window.ui.frame_policy();
+                    s.window.ui.set_frame_policy(FramePolicy { interacting: n < after, ..policy });
+                    s.now += if n == 0 { 1000.0 / 120.0 * f64::from(beat) + 3.0 } else { 1000.0 / 120.0 };
+                    let now = s.now;
+                    s.frame_at(now);
+                    if n == 0 {
+                        goes(&mut s.window.ui, it, Vec2::new(0.0, 64.0), SLIDES);
+                        continue;
+                    }
+                    let y = s.rect(it)[1];
+                    way.push(y);
+                    assert!(y <= last + 0.01, "after {after} pictures, {beat}: {way:?}");
+                    last = y;
+                }
+                assert_eq!(last, 0.0, "{way:?}");
+            }
+        }
     }
 }

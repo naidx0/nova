@@ -3,11 +3,11 @@
 
 use crate::world;
 
-use nova_desk::HERE;
 use nova_desk::came::Id;
 use nova_desk::notice::About;
 use nova_desk::table::State;
 use nova_desk::went::Lies;
+use nova_desk::{HERE, Out, Show};
 use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, How, Kind, Moved, Same, Stand, Talk};
 use nova_model::servers::{Reach, Server, Works};
 use nova_model::{
@@ -190,6 +190,24 @@ fn who_waits_on_either_computer_needs_the_person() {
     assert_eq!(w.app.desk.waiting_one(laptop).map(|it| &*it.title), Some("Of the Laptop"));
     w.app.desk.do_talks(vec![laptop], DoTalk::Done, "Done");
     assert_eq!(w.app.desk.waiting().map(|it| &*it.title).collect::<Vec<_>>(), ["Of the Studio"]);
+}
+
+/// Its computer says so after each letter. All that shows a number of the Inbox was drawn anew then, and the box of a talk.
+#[test]
+fn that_the_same_ones_wait_still_draws_nothing_and_an_open_list_asks_anew() {
+    let mut w = World::new(1);
+    w.looks();
+    let here = w.app.road(0);
+    let one = || vec![Talk { waits: true, ..talk(1, "Of the Studio", 1) }];
+    for (all, draws) in [(vec![], false), (one(), true), (one(), false), (vec![], true), (vec![], false)] {
+        w.looks();
+        assert!(!w.due(), "nothing happened");
+        let says = format!("{} wait", all.len());
+        w.app.desk.hear(&here, Down::Waits(all));
+        let news = w.app.desk.take();
+        assert_eq!(news.contains(&Out::Show(Show::Control)), draws, "{says}");
+        assert!(w.due(), "{says}");
+    }
 }
 
 /// Two windows, one at each computer. No clock goes on in between.
@@ -878,6 +896,10 @@ fn a_letter_goes_to_an_agent_with_one_press_and_the_person_stays_where_they_are(
     assert!(matches!(&thing.kind, Of::Thread { pick: Some(it) } if it.agent == "second"), "{:?}", thing.kind);
     w.app.desk.go_with(About::Talk(second));
     assert_eq!(w.app.desk.front(), nova_desk::View::Thing(to));
+    // One goes from line to line and only looks, so there is one tab for it and not one for each.
+    let tabs = w.app.desk.tabs().len();
+    w.app.desk.go_with(About::Talk(letter));
+    assert_eq!((w.app.desk.front(), w.app.desk.tabs().len()), (nova_desk::View::Thing(all[0].id), tabs));
 }
 
 #[test]
@@ -967,6 +989,48 @@ fn a_letter_in_a_box_is_one_chip_and_goes_with_the_words_of_the_person_when_they
     assert!(others.contains("The plums are ripe."), "{others}");
     assert_eq!(w.app.desk.is_with(about), Some(it.id), "its line says who has it");
     assert!(in_box(&w, thing).is_empty());
+}
+
+/// What came in the same conversation while it lay there is a part of it.
+#[test]
+fn a_letter_in_a_box_goes_with_what_came_in_its_conversation_meanwhile() {
+    let mut w = World::with_agents();
+    w.say_plums();
+    let (letter, thing) = (w.id(0, 1), w.box_of_a_new_tab());
+    w.adds(thing, &[About::Talk(letter)]);
+    w.rest();
+    let more = Entry { id: 2, who: "Ada".into(), text: "Come before noon.".into(), ..Entry::default() };
+    w.all[0].came_said.push(more);
+    (w.all[0].came[0].many, w.all[0].came[0].at) = (2, w.all[0].came[0].at + 1);
+    w.looks();
+    w.app.desk.typed(thing, "And this?");
+    w.app.desk.send(thing, None);
+    w.rest();
+    let along = w.along(&w.sessions()[0]);
+    assert!(along[0].tells.contains("Come before noon."), "{}", along[0].tells);
+}
+
+/// A window can close before the words of the letter are there. Then there is no session without them, and no line says that
+/// an agent has it.
+#[test]
+fn a_window_that_closes_at_once_leaves_no_session_without_words() {
+    let mut w = World::with_agents();
+    let about = About::Talk(w.id(0, 1));
+    assert!(w.app.desk.send_to_agent(&[about], None));
+    assert_eq!(w.app.desk.stands_with(about), Some(State::WithAgent), "the line says it at once");
+    assert!(w.app.desk.send_to_agent(&[about], None), "a second press is the same one");
+    // What it said until here arrives, and no answer is heard any more.
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert!(w.sessions().iter().all(|it| !w.said_to(it).is_empty()), "none is empty");
+    assert_eq!(w.app.desk.stands_with(about).is_some(), w.sessions().len() == 1);
+    // And with the window open two presses are one session.
+    let mut w = World::with_agents();
+    let about = About::Talk(w.id(0, 1));
+    w.app.desk.send_to_agent(&[about], None);
+    w.app.desk.send_to_agent(&[about], None);
+    w.rest();
+    assert_eq!(w.sessions().len(), 1);
 }
 
 /// Never a message that silently lacks what stood in its box.

@@ -56,7 +56,10 @@ impl World {
             Is::End(it) => format!("end {it}"),
             _ => "else".into(),
         };
-        self.app.desk.talk(self.talk).map(row).collect()
+        // What waits stands under it, at the box.
+        let waits = self.app.desk.said_waiting(self.talk);
+        let waits = waits.into_iter().map(|it| format!("said {} {}", it.text, it.note.unwrap_or_default()));
+        self.app.desk.talk(self.talk).map(row).chain(waits).collect()
     }
 }
 

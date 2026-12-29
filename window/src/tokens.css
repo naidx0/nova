@@ -68,6 +68,8 @@
   --holds: 900ms;
   /* The chosen dot of the chart follows the slider: the eye goes along with it, and nothing waits for it. */
   --glides: 220ms;
+  /* So long the pointer rests on an answer before its line comes: who only passes brings none. */
+  --rests: 200ms;
   /* A button that comes under the pointer takes no press before one could see it. */
   --seen: 250ms;
 }

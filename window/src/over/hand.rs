@@ -93,8 +93,8 @@ fn card(nova: &Nova, tab: &Open) -> (Card, Size) {
     let larger = nova.larger();
     let mut ui = start::paper();
     crate::signs::knows(&mut ui, &nova.desk);
-    let (body, black) = (ui.body(), nova.desk.black_frame());
-    ui.toggle_class(body, "ultra-dark", black);
+    let body = ui.body();
+    start::stands_on(&mut ui, nova.desk.ground());
     ui!(retain &mut ui, body =>
         <div class="window alone" style={format!("zoom: {larger}")}>
             <div class="carried glass" style={format!("width: {WIDE}px; padding-left: 12px; transform: translate({AIR}px, {AIR}px)")}>

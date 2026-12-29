@@ -159,6 +159,10 @@ impl Page {
         self.control.borrow().as_ref().map(|c| c.view.clone())
     }
 
+    pub fn has_ground(&self) {
+        self.with(|view| super::pane::wall(view));
+    }
+
     pub fn ear(&self) -> Option<Retained<Ear>> {
         self.control.borrow().as_ref().map(|c| c.ear.clone())
     }

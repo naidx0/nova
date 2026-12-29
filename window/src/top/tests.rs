@@ -756,7 +756,8 @@ fn a_session_is_pulled_out_of_the_list_beside_the_talk_and_into_a_group() {
     let other = s.all(".session:not(.on) .what")[0];
     let (from, pane) = (s.middle(other), s.one(".pane"));
     let [x, y, w, h] = s.rect(pane);
-    s.pulls(from, (x + w / 2.0, y + h * 0.95));
+    // Over the box itself it would be a chip in that, so it is let go above the box.
+    s.pulls(from, (x + w / 2.0, y + h * 0.75));
     assert_eq!(s.all(".pane").len(), 2, "one over the other");
     s.window.nova.act(|d| d.make_group("Launch"));
     s.until("the group", |s| !s.all(".group").is_empty());
@@ -1338,6 +1339,8 @@ fn the_same_tabs_stand_in_the_row_while_one_goes_from_one_to_the_next() {
     }
     s.press("#new-tab");
     let way = films(&mut s, 14);
+    // An empty one would go when it is left.
+    s.types("Half a sentence");
     let third: Vec<_> = way.iter().map(|it| it[2]).collect();
     assert!(third.windows(2).all(|two| (two[1] - two[0]).abs() < 12.0) && third[10] == third[13], "{third:?}");
     s.run(200.0);
@@ -1400,7 +1403,7 @@ fn four_times_as_many_tabs_are_no_more_than_five_times_the_work() {
     let mut s = Screen::new();
     let mut told = vec![];
     for many in [40, 160] {
-        for n in s.window.nova.desk.tabs().len()..many {
+        for n in told.len() * 40..many {
             let kind = Kind::Page { url: format!("https://page-{n}.example/"), profile: Profile::Mine };
             s.window.nova.act(|d| {
                 let new = d.new_tab(Strip::Browser);
@@ -1765,10 +1768,10 @@ fn tap(s: &mut Screen, what: &str, button: PointerButton) -> bool {
     true
 }
 
-/// The row still slides when one presses again: the press counts, and what one types then has a box. In a row that is full "+"
+/// The row still slides when one presses again: an empty tab is there, so there is no second one, and what one types has a box. In a row that is full "+"
 /// stays where it is: so it was on Windows, where the buttons of the window take some of the room.
 #[test]
-fn new_tab_pressed_again_while_the_row_slides_opens_one_more_and_what_one_types_is_said() {
+fn new_tab_pressed_again_while_the_row_slides_is_still_one_and_what_one_types_is_said() {
     let stays = [1440.0, 900.0].map(presses_twice);
     assert_eq!(stays, [false, true], "it goes along in the one row and stays in the other");
 }
@@ -1791,9 +1794,7 @@ fn presses_twice(wide: f32) -> bool {
         stays = (now.0 - first.0).abs() < half;
         let (x, y) = if moves_with_it { now } else { first };
         s.press_at(x, y, PointerButton::Primary);
-        // Where it was the new tab is by now, or it is there still.
-        let more = if moves_with_it || stays { 2 } else { 1 };
-        assert_eq!(s.window.nova.desk.tabs().len(), many + more, "{wide}, {moves_with_it}: {first:?} {now:?}");
+        assert_eq!(s.window.nova.desk.tabs().len(), many + 1, "{wide}, {moves_with_it}: {first:?} {now:?}");
         s.say("say Two");
         s.until("an answer", |s| s.says(".pane.on .answer").contains("Two"));
     }

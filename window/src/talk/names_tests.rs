@@ -535,7 +535,7 @@ fn a_tool_in_a_message_leads_to_its_place_and_is_only_a_word_where_there_is_none
     s.until("it has answered", |s| {
         s.each(".answer").last().is_some_and(|it| it.ends_with("@parcels")) && s.window.nova.desk.running().is_empty()
     });
-    for (ground, name) in [("black", "ultra"), ("gray", "night")] {
+    for (ground, name) in [("ultra", "ultra"), ("night", "night")] {
         s.window.nova.act(|d| d.set("frame", ground));
         s.shots(&format!("sent-tools-{name}"), &[(900.0, 700.0), (1440.0, 900.0)], 300.0);
     }

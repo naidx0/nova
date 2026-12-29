@@ -107,7 +107,8 @@ impl Shop {
                         desk.typed(thing, "From the counter");
                     }
                 }
-                Delete | TakeBack | SendAgain | SendAgainWith | SendNow | PhoneNow | Stop | StopCall | Answer
+                Delete | TakeBack | SendAgain | SendAgainWith | SendNow | WaitingHold | WaitingKeep | WaitingLetGo
+                | WaitingTooLate | WaitingOrder | WaitingJoin | WaitingBack | PhoneNow | Stop | StopCall | Answer
                 | Decide | PhoneChoose | PhonePicks | PhoneLetter | PhoneOlderLetters | PhoneSteer | PhoneStop
                 | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneStopCall | PhonePrints | PhoneGoesOn | Later
                 | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt | ControlAskAgain
@@ -149,7 +150,20 @@ impl Shop {
                         desk.typed(t, text);
                         desk.send(t, Some(How::Next));
                     }
-                    if matches!(step.verb, TakeBack | SendNow | PhoneTakeBack | PhoneNow) {
+                    if matches!(
+                        step.verb,
+                        TakeBack
+                            | SendNow
+                            | WaitingHold
+                            | WaitingKeep
+                            | WaitingLetGo
+                            | WaitingTooLate
+                            | WaitingOrder
+                            | WaitingJoin
+                            | WaitingBack
+                            | PhoneTakeBack
+                            | PhoneNow
+                    ) {
                         desk.typed(t, "say Later");
                         desk.send(t, Some(How::Next));
                     }
@@ -264,7 +278,8 @@ impl Shop {
                     let behind = |i: &&nova_model::Item| i.thing == t && matches!(&i.body, Body::Call(it) if it.behind);
                     slot.item = book.items.iter().find(behind).map(|i| i.id);
                 }
-                TakeBack | SendAgain | SendAgainWith | SendNow | PhoneAgain | PhoneTakeBack | PhoneNow => {
+                TakeBack | SendAgain | SendAgainWith | SendNow | WaitingHold | WaitingKeep | WaitingLetGo
+                | WaitingTooLate | WaitingOrder | WaitingJoin | WaitingBack | PhoneAgain | PhoneTakeBack | PhoneNow => {
                     slot.item = Some(
                         book.items
                             .iter()

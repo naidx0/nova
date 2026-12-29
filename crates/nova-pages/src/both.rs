@@ -223,6 +223,14 @@ impl Pages {
         self.0.room.set(says);
     }
 
+    /// The window has another ground, and so have the pages that are there.
+    pub fn has_ground(&self) {
+        let pages = self.0.pages.borrow().clone();
+        safely(|| pages.iter().for_each(|page| page.has_ground()));
+        #[cfg(target_os = "macos")]
+        self.grounds();
+    }
+
     /// Whether nobody sees the window. Then the page in front sleeps too, after a while.
     pub fn covered(&self, on: bool) {
         if self.0.covered.replace(on) == on {

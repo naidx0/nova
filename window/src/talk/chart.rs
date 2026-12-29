@@ -1113,7 +1113,7 @@ mod tests {
     #[test]
     #[ignore = "leaves pictures for somebody to look at"]
     fn pictures_of_a_chart_that_fills_its_place() {
-        for ground in ["gray", "black"] {
+        for ground in ["night", "ultra"] {
             let mut s = with_table(|data| std::fs::write(data.join("agents.json"), crowd(REAL).to_string()).unwrap());
             s.until("a model", |s| !s.all(".model").is_empty());
             s.window.nova.act(|d| _ = d.set("frame", ground));

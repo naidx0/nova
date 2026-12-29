@@ -23,6 +23,7 @@ mod shots;
 mod skills;
 mod storm;
 mod swap;
+mod waits;
 
 #[test]
 fn every_file_is_in_it() {

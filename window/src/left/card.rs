@@ -6,6 +6,7 @@ use stencil_ui::{Document, NodeId, ui};
 
 use super::Mine;
 use crate::marks;
+use crate::moving;
 use crate::nova::Nova;
 use crate::press::soon;
 use crate::start::Icon;
@@ -29,6 +30,10 @@ pub struct Rests {
 }
 
 pub fn over(nova: &mut Nova, id: ThingId, line: String) {
+    // It would lie under what is held.
+    if moving::is_held(nova) {
+        return away(nova);
+    }
     let (clock, after, slim) = (nova.clock, after(nova), nova.slim());
     let it = nova.my::<Rests>();
     it.said = it.said && slim && (it.on.is_some() || clock - it.due < NEXT);

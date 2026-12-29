@@ -1043,9 +1043,9 @@ fn pictures_of_the_parts() {
             s.press_with(s.all(".part-hour")[1], PointerButton::Primary);
             s.over_nothing();
         }
-        for frame in ["night", "black"] {
-            if frame == "black" {
-                assert!(s.window.nova.act(|d| d.set("frame", "black")));
+        for frame in ["night", "ultra"] {
+            if frame == "ultra" {
+                assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
             }
             let high = if ["family", "both"].contains(&name) { 1300.0 } else { 620.0 };
             s.shots(&format!("part-{name}-{frame}"), &[(860.0, high), (1440.0, high)], 500.0);
@@ -1204,11 +1204,11 @@ fn a_picture_in_an_answer_comes_from_anywhere_on_this_computer_and_from_no_other
 fn pictures_of_pictures() {
     let mut s = answer(MOVE);
     s.run(300.0);
-    let files: Vec<_> = [("night", 1200.0), ("black", 1200.0), ("narrow", 700.0)]
+    let files: Vec<_> = [("night", 1200.0), ("ultra", 1200.0), ("narrow", 700.0)]
         .into_iter()
         .map(|(frame, wide)| {
-            if frame == "black" {
-                assert!(s.window.nova.act(|d| d.set("frame", "black")));
+            if frame == "ultra" {
+                assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
             }
             s.window.ui.set_viewport(wide, 700.0, 1.0);
             s.run(500.0);
@@ -1223,7 +1223,7 @@ fn pictures_of_pictures() {
     );
     hears(&mut s, [wrote(&text)]);
     s.until("they are there", |s| s.all(".part-open:not([disabled])").len() == 3);
-    for (frame, on) in [("night", "night"), ("black", "black")] {
+    for (frame, on) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| d.set("frame", on));
         s.shots(&format!("part-pictures-{frame}"), &[(860.0, 1000.0), (1440.0, 1000.0)], 500.0);
     }

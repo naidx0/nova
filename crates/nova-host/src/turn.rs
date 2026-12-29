@@ -8,7 +8,7 @@ use crate::{
     changes::{self, Diary},
     decisions, errands, foreign, goals, health, inside,
     inside::Inside,
-    jobs, library, made, memory, place, rooms, routines, skills, tools, whereabouts, windows, words,
+    jobs, library, made, memory, place, rooms, routines, skills, tools, waiting, whereabouts, windows, words,
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
@@ -1128,13 +1128,15 @@ impl Worker {
             let Some(thing) = w.thing(self.thing)? else { return Ok(None) };
             let folder = tools::works_in(&self.host, w, &thing)?;
             let waits = |item: Item| match &item.body {
-                Body::Said(said) if said.sent == Sent::Waiting => Some((said.clone(), item)),
+                Body::Said(said) => Some((said.clone(), item)),
                 _ => None,
             };
-            let mut all: Vec<_> = w.unfinished(self.thing)?.into_iter().filter_map(waits).collect();
+            let mut all: Vec<_> = waiting::in_order(w, self.thing)?.into_iter().filter_map(waits).collect();
             let first = all.iter().position(|(_, item)| Some(Attempt::of(item)) == self.first);
-            let at = first.or_else(|| all.iter().position(|(said, _)| said.takes_over(self.thing))).unwrap_or(0);
-            let mut next = if all.is_empty() { None } else { Some(all.swap_remove(at)) };
+            let at = first.or_else(|| all.iter().position(|(said, _)| said.takes_over(self.thing)));
+            // Somebody changes the one that is next, and those behind it wait for that.
+            let held = at.is_none() && all.first().is_some_and(|(_, item)| thing.waiting.holds(item.id));
+            let mut next = if all.is_empty() || held { None } else { Some(all.swap_remove(at.unwrap_or(0))) };
             // It was to be passed on to helpers that are all done by now.
             if let Some((said, item)) = next.as_mut().filter(|it| it.0.by == Who::Me) {
                 let helpers: Vec<_> = w.started_by(self.thing)?.into_iter().filter(|it| it.inside).collect();
@@ -1971,6 +1973,12 @@ impl Worker {
                                 let _ = host.write(Keep::Soon, |w| inside::stopping(w, call, send));
                             }
                         }
+                        // Somebody began to change it, or one before it, since it was put here.
+                        (Ok(_), Some((Tell::Steer { .. }, Some(attempt))))
+                            if host.write(Keep::Soon, |w| waiting::is_held(w, self.thing, attempt.id)).unwrap_or(false) =>
+                        {
+                            t.steers.push(attempt);
+                        }
                         (Ok(room), Some((tell, attempt)))
                             if host.may_go(
                                 self.thing,
@@ -2352,6 +2360,10 @@ impl Worker {
             Event::Began(None) => {}
             Event::Steered { key, taken } => {
                 self.steered(&key, Got::of(taken), replay, Some(t))?;
+                if taken {
+                    // What waited behind it, while its words were changed, waits for nobody now.
+                    self.steer(t);
+                }
             }
             Event::LeftOut(key) => {
                 self.steered(&key, Got::LeftOut, replay, Some(t))?;
@@ -2817,10 +2829,21 @@ impl Worker {
         }
         // Not known yet: it is being asked, and there is another look when it has said.
         let Some(can) = self.host.core().can.get(of_account(&t.agent).0).copied() else { return };
-        let steers = std::mem::take(&mut t.steers);
+        let mut steers = std::mem::take(&mut t.steers);
+        if steers.len() > 1 {
+            // One that was changed came in anew behind those that waited for it.
+            let all = self.host.write(Keep::Soon, |w| waiting::in_order(w, self.thing)).unwrap_or_default();
+            steers.sort_by_key(|it| all.iter().position(|item| item.id == it.id).unwrap_or(all.len()));
+        }
         let table = self.live.as_ref().and_then(|l| l.table);
         for attempt in steers.into_iter().filter(|_| can.steer) {
             let id = attempt.id;
+            // It goes with the next look, when nobody changes one before it any more.
+            let now = t.now.is_some_and(|it| it.0 == attempt);
+            if !now && self.host.write(Keep::Soon, |w| waiting::is_held(w, self.thing, id)).unwrap_or(false) {
+                t.steers.push(attempt);
+                continue;
+            }
             let front = self.host.seen_with(self.thing);
             let around = self.host.around(&runs_as(self.live.as_ref(), &t.agent));
             let look = |w: &mut Write| match w.item(id)? {
@@ -2916,7 +2939,7 @@ impl Worker {
         let Some(Steering { attempt, run, back, .. }) = self.live.as_mut().and_then(|l| l.steering.remove(key)) else {
             return Ok(false);
         };
-        let id = attempt.id;
+        let (id, mut then) = (attempt.id, None);
         let saved = self.host.write(Keep::Disk, |w| {
             // Ending the turn changes Starting to Unsure, but only another claim changes its run.
             let Some(mut item) = w.item(id)?.filter(|it| it.thing == self.thing && it.run == Some(run)) else {
@@ -2934,10 +2957,24 @@ impl Worker {
             if let Body::Said(said) = &mut item.body {
                 said.left_out = matches!(got, Got::LeftOut);
             }
+            let held = w.thing(self.thing)?.is_some_and(|it| it.waiting.holds(id));
+            let sent = if held && matches!(got, Got::Not) { Sent::Waiting } else { sent };
+            if held && matches!(got, Got::Read) {
+                waiting::was_read(w, self.thing, &item)?;
+            }
             crate::plans::receipt(w, item, sent, replay)?;
+            then = if held && !matches!(got, Got::Read) {
+                waiting::came_back(w, self.thing, id, matches!(got, Got::LeftOut))?
+            } else {
+                None
+            };
             Ok(w.item(id)?.filter(|it| it.rev != before))
         })?;
         let Some(saved) = saved else { return Ok(false) };
+        if let Some((thing, order)) = then {
+            let mut core = self.host.core();
+            self.host.order(&mut core, thing, order);
+        }
         if self.first == Some(attempt) {
             self.first = matches!(&saved.body, Body::Said(s) if s.sent == Sent::Waiting).then(|| Attempt::of(&saved));
             if let Some(t) = turn.filter(|t| t.run == run && t.now == Some((attempt, true))) {

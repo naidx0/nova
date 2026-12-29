@@ -153,7 +153,11 @@ fn a_new_tab_by_key_is_the_same_from_every_place_that_can_have_the_keyboard() {
                     format!("{name}, {kind:?}")
                 }
             };
-            let tabs = s.window.nova.desk.tabs().len();
+            // An empty one in front is the new one.
+            let desk = &s.window.nova.desk;
+            let empty = matches!(desk.front(), View::New(it) if desk.paper(it).text.is_empty());
+            let alone = desk.tab().is_some_and(|it| it.panes().len() == 1);
+            let tabs = desk.tabs().len() - usize::from(empty && alone);
             fresh(&mut s);
             is_fresh(&s, tabs, &wher);
             pressed += 1;
@@ -266,8 +270,8 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     s.run(200.0);
     assert_eq!(
         (s.window.nova.here(), s.window.nova.desk.tabs().len()),
-        (Some(asks), tabs + 1),
-        "the empty tab became it"
+        (Some(asks), tabs),
+        "it took the place of the one that was only looked at"
     );
 }
 
@@ -811,7 +815,7 @@ fn beside_a_talk_the_row_and_the_list_begin_with_the_words_of_the_box() {
 #[ignore = "pictures to look at"]
 fn pictures_of_a_new_tab_beside_a_talk() {
     let mut s = beside_a_talk();
-    for dark in ["gray", "black"] {
+    for dark in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", dark));
         s.shots(&format!("beside-{dark}"), &[(1440.0, 900.0), (1000.0, 800.0), (480.0, 800.0)], 500.0);
     }

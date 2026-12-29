@@ -17,19 +17,21 @@ use windows::Win32::Foundation::{HWND, POINT, S_OK};
 use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Texture2D};
 use windows::Win32::Graphics::DirectComposition::{
     DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, DCompositionCreateDevice, IDCompositionDevice,
-    IDCompositionTarget, IDCompositionTarget_Impl, IDCompositionVisual,
+    IDCompositionSurface, IDCompositionTarget, IDCompositionTarget_Impl, IDCompositionVisual,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
 use windows::core::{BOOL, HRESULT, Interface, Ref, Result, implement};
 
+use nova_desk::Ground;
+
+use crate::start::page_ground;
+
 type Make = unsafe extern "system" fn(*mut c_void, HWND, BOOL, *mut *mut c_void) -> HRESULT;
 
 type Commit = unsafe extern "system" fn(*mut c_void) -> HRESULT;
 
-/// `--page` of tokens.css, blue first.
-const WALL: [u8; 4] = [9, 9, 9, 255];
 /// No window is larger.
 const WIDEST: f32 = 32_768.0;
 
@@ -49,6 +51,7 @@ thread_local! {
 struct Lies {
     window: isize,
     room: Room,
+    wall: Wall,
     /// It lets through what lies under its picture.
     through: bool,
     /// It has another surface for its pictures, and so many have to go there first. What the kit hangs up is shown at once,
@@ -208,13 +211,13 @@ impl Tree {
             let (all, pages) = (device.CreateVisual()?, device.CreateVisual()?);
             // The kit made its device ready for this call, so nothing else draws on it now.
             let wall = wall(device)?;
-            all.AddVisual(&wall, true, None)?;
-            all.AddVisual(&pages, true, &wall)?;
+            all.AddVisual(&wall.is, true, None)?;
+            all.AddVisual(&pages, true, &wall.is)?;
             target.SetRoot(&all)?;
             let through = in_window(window, |it| it.through).unwrap_or(false);
             leaves(window);
             let room = Room { device: device.clone(), pages: pages.clone() };
-            ROOMS.with_borrow_mut(|all| all.push(Lies { window, room, through, held: 0 }));
+            ROOMS.with_borrow_mut(|all| all.push(Lies { window, room, wall, through, held: 0 }));
             Ok(Self { _target: target.clone(), all, pages, picture: RefCell::default() }.into())
         }
     }
@@ -238,11 +241,53 @@ impl IDCompositionTarget_Impl for Tree_Impl {
 
 /// Behind everything lies one colour, so that nobody ever sees through the window: not before its first picture, and not
 /// where a page has not grown as fast as its pane.
-unsafe fn wall(device: &IDCompositionDevice) -> Result<IDCompositionVisual> {
+struct Wall {
+    is: IDCompositionVisual,
+    /// One dot for the page of each look, made at once: later the kit may draw on the graphics card at any time.
+    dots: Vec<(u8, IDCompositionSurface)>,
+}
+
+impl Wall {
+    fn shows(&self, grey: u8) -> Result<()> {
+        // SAFETY: objects of this thread.
+        self.dots.iter().find(|it| it.0 == grey).map_or(Ok(()), |(_, dot)| unsafe { self.is.SetContent(dot) })
+    }
+}
+
+/// The window has another look, and so has what lies behind its pages.
+pub fn has_ground(window: isize) {
+    let device = in_window(window, |it| it.wall.shows(nova_pages::ground()).map(|()| it.room.device.clone()));
+    if let Some(Ok(device)) = device {
+        // SAFETY: the device of this thread. While something is held it goes out with that.
+        let _ = unsafe { device.Commit() };
+    }
+}
+
+unsafe fn wall(device: &IDCompositionDevice) -> Result<Wall> {
     // SAFETY: fresh objects of this device, drawn on while nobody else does.
     unsafe {
-        let (visual, dot) =
-            (device.CreateVisual()?, device.CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE)?);
+        let is = device.CreateVisual()?;
+        let mut dots = vec![];
+        for grey in Ground::ALL.map(page_ground) {
+            if dots.iter().all(|it: &(u8, _)| it.0 != grey) {
+                dots.push((grey, dot(device, grey)?));
+            }
+        }
+        is.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR)?;
+        let large = device.CreateScaleTransform()?;
+        large.SetScaleX2(WIDEST)?;
+        large.SetScaleY2(WIDEST)?;
+        is.SetTransform(&large)?;
+        let wall = Wall { is, dots };
+        wall.shows(nova_pages::ground())?;
+        Ok(wall)
+    }
+}
+
+unsafe fn dot(device: &IDCompositionDevice, grey: u8) -> Result<IDCompositionSurface> {
+    // SAFETY: as for the wall that it is for.
+    unsafe {
+        let dot = device.CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE)?;
         let mut at = POINT::default();
         let drawn: ID3D11Texture2D = dot.BeginDraw(None, &mut at)?;
         let gpu = drawn.GetDevice()?;
@@ -254,14 +299,9 @@ unsafe fn wall(device: &IDCompositionDevice) -> Result<IDCompositionVisual> {
             bottom: at.y as u32 + 1,
             back: 1,
         };
-        gpu.GetImmediateContext()?.UpdateSubresource(&drawn, 0, Some(&room), WALL.as_ptr().cast(), 4, 0);
+        let colour = [grey, grey, grey, 255];
+        gpu.GetImmediateContext()?.UpdateSubresource(&drawn, 0, Some(&room), colour.as_ptr().cast(), 4, 0);
         dot.EndDraw()?;
-        visual.SetContent(&dot)?;
-        visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR)?;
-        let large = device.CreateScaleTransform()?;
-        large.SetScaleX2(WIDEST)?;
-        large.SetScaleY2(WIDEST)?;
-        visual.SetTransform(&large)?;
-        Ok(visual)
+        Ok(dot)
     }
 }

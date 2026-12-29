@@ -175,7 +175,7 @@ impl Pointer {
 pub(super) fn wall(view: &NSView) {
     view.setWantsLayer(true);
     if let Some(layer) = view.layer() {
-        let level = 10.0 / 255.0;
+        let level = f64::from(crate::ground()) / 255.0;
         let color = NSColor::colorWithSRGBRed_green_blue_alpha(level, level, level, 1.0);
         // SAFETY: the view owns this layer, and the colour lives through the call.
         let _: () = unsafe { msg_send![&*layer, setBackgroundColor: &*color.CGColor()] };
@@ -343,6 +343,16 @@ impl Pages {
             wall(&root);
             _ = self.0.canvas.set(canvas);
         }
+    }
+
+    /// The window has another ground.
+    pub(super) fn grounds(&self) {
+        if self.0.canvas.get().is_some()
+            && let Some(root) = self.0.window.contentView()
+        {
+            wall(&root);
+        }
+        self.0.panes.borrow().values().filter_map(|it| it.0.ivars().as_ref()).for_each(|hit| wall(&hit.room));
     }
 
     /// All the glass that lies over pages now, from below to above. With `place_under`, in the transaction of the picture.

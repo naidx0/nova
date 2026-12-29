@@ -438,6 +438,9 @@ pub fn takes(desk: &mut Desk) -> Vec<Out> {
 
 /// Whether a message can be sent again, and whether it can be taken back.
 fn said(desk: &Desk, thread: ThingId, item: ItemId) -> Option<(bool, bool, bool)> {
+    if let Some(it) = desk.said_waiting(thread).into_iter().find(|it| it.item == item) {
+        return Some((false, it.changes, it.now));
+    }
     let all = desk.talk(thread).rev().filter(|row| row.id.item == item);
     all.filter_map(|row| if let Is::Said(m) = row.is { Some((m.again, m.back, m.now)) } else { None }).next()
 }
@@ -892,7 +895,10 @@ pub fn view(desk: &Desk) -> Value {
     let (around, helps) = (current.map(|id| desk.around(id)), current.and_then(|id| helping(desk, id)));
     let rows: Vec<_> = current
         .into_iter()
-        .flat_map(|id| (0..desk.rows(id)).filter_map(move |i| talk::row(desk, id, allowed, i)))
+        .flat_map(|id| {
+            let rows = (0..desk.rows(id)).filter_map(move |i| talk::row(desk, id, allowed, i));
+            rows.chain(talk::waits(desk, id))
+        })
         .collect();
     json!({
         "computer":computers.first().map(|c|c.name), "status":computers.first().map(|c|&c.words),

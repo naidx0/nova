@@ -309,7 +309,7 @@ fn a_model_that_is_gone_is_changed_for_the_next_one_with_one_press() {
     s.run(500.0);
     let line = ".pane.on [data-does=\"next\"]";
     assert!(s.says(".pane.on .talk-held").contains("GPT-6 Luna retired on 1 January"), "{}", s.says(".pane.on"));
-    for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         s.shots(&format!("retired-{look}"), &SIZES, 400.0);
     }
@@ -354,7 +354,7 @@ fn film_of_the_models() {
 #[ignore = "pictures and a count"]
 fn pictures_of_six_providers_and_eighty_models() {
     let mut s = screen(states);
-    for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in SIZES {
             s.window.ui.set_viewport(wide, high, 2.0);

@@ -372,7 +372,7 @@ fn two_hundred_pictures_weigh_as_much_as_the_few_that_are_seen() {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_what_an_agent_reads() {
-    for frame in ["gray", "black"] {
+    for frame in ["night", "ultra"] {
         let (mut s, mut told) = works();
         s.window.nova.act(|d| _ = d.set("frame", frame));
         let shoots = |s: &mut Screen, name: &str| {

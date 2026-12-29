@@ -674,7 +674,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let does = does(it, copy.as_deref());
     // Of a computer that is away the last thing known, too.
     let said = if it.away.is_some() { marks::listed(&[&does, &it.line]) } else { does.clone() };
-    let ran = it.took.map(|took| format!("Took {}", words::counts(took))).unwrap_or_default();
+    let ran = it.took.and_then(words::took).map(|took| format!("Took {took}")).unwrap_or_default();
     let whole = if it.whole.is_empty() { &it.does } else { &it.whole };
     let title = [marks::listed(&[whole, &it.role, &it.by, &steps, &ran]), said, told]
         .into_iter()
@@ -807,7 +807,7 @@ pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     if let Some(took) = it.took {
-        ui!(retain doc, at => <span class="digits clock">{words::clock(clock::seconds(it.since, it.since + took))}</span>)
+        ui!(retain doc, at => <span class="digits clock">{words::took_them(clock::seconds(it.since, it.since + took)).unwrap_or_default()}</span>)
     } else {
         // Of a computer that is away one knows since when, and not what goes on there.
         clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.1))

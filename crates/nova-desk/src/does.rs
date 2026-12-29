@@ -99,7 +99,7 @@ fn others(command: Command) -> &'static str {
 fn also(setting: &str) -> &'static str {
     match setting {
         "size" => "font text zoom bigger larger smaller scale letters",
-        "frame" => "dark black theme appearance colour color mode background",
+        "frame" => "frame dark darker black light lighter theme appearance colour color mode background",
         "lines" => "compact density rows sidebar",
         "slim" => "sidebar narrow collapse",
         "number" => "badge dock notifications count",
@@ -121,10 +121,20 @@ fn also(setting: &str) -> &'static str {
     }
 }
 
+fn by_key((keys, command, name): &(&str, Command, &str)) -> CanDo {
+    CanDo { does: Doable::Run(*command), name: (*name).into(), end: (*keys).into(), is_key: true }
+}
+
 impl Desk {
     /// The session one is in, or beside.
     pub fn session_here(&self) -> Option<ThingId> {
         self.talk_of(self.tab()?.at).filter(|it| self.thing(*it).is_some_and(Thing::is_thread))
+    }
+
+    /// What one does most from Find, before a word is typed: each with its keys.
+    pub fn does_first(&self) -> Vec<CanDo> {
+        let first = [Command::New(Strip::Agent), Command::Control, Command::Settings];
+        first.iter().filter_map(|it| KEYS.iter().find(|(_, does, _)| does == it)).map(by_key).collect()
     }
 
     /// What all these words fit: first where they are in its name.
@@ -150,10 +160,7 @@ impl Desk {
         };
         // What one is in the middle of has no place here, and tabs are found by their names.
         let does = |c: &Command| !matches!(c, Command::Find | Command::Escape | Command::Tab(_) | Command::Nova);
-        let key = |(keys, command, name): &(&str, Command, &str)| {
-            let can = CanDo { does: Doable::Run(*command), name: (*name).into(), end: (*keys).into(), is_key: true };
-            Some((fits(name, others(*command))?, can))
-        };
+        let key = |it: &(&str, Command, &str)| Some((fits(it.2, others(it.1))?, by_key(it)));
         let plain = |does, name: &str, other| {
             Some((fits(name, other)?, CanDo { does, name: name.into(), end: String::new(), is_key: false }))
         };

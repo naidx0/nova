@@ -41,6 +41,8 @@ pub(crate) struct List {
     needs: Vec<Need>,
     /// What was put away, the first that comes back first.
     away: Vec<(Ms, Need)>,
+    /// When the first of the messages that others change has heard nothing of them for too long.
+    changing: Option<Ms>,
     /// The pointer is over what needs the person: nothing moves away from under it.
     still: bool,
     running: Vec<ThingId>,
@@ -62,6 +64,8 @@ pub enum Need {
     Asks(ThingId),
     /// An errand of Nova that waits for an answer. The answer is said to Nova.
     Errand(ErrandId),
+    /// A message there waits because somebody was changing it, in a window that is gone.
+    Waits(ThingId),
     /// Words that were typed for a thread that is gone.
     Typed(ThingId),
 }
@@ -667,16 +671,20 @@ impl Desk {
         self.drafts_due()
             .into_iter()
             .chain(held)
+            .chain(self.edits_due())
+            .chain(self.escape_due())
             .chain(self.lets_go_next())
             .chain(self.list.away.first().map(|(until, _)| *until))
             .chain(asks)
             .chain(self.groups.opens)
+            .chain(self.list.changing)
             .min()
     }
 
     /// The time went on.
     pub(crate) fn comes_back(&mut self) {
-        self.stale |= self.list.away.first().is_some_and(|(until, _)| *until <= self.now);
+        self.stale |= self.list.away.first().is_some_and(|(until, _)| *until <= self.now)
+            || self.list.changing.is_some_and(|until| until <= self.now);
     }
 
     /// How many threads that this one started work now.
@@ -836,6 +844,13 @@ impl Desk {
         }
         things.sort_unstable_by_key(|(t, _)| (Reverse(t.touched), t.id));
         for (thing, away) in things {
+            if let Some(until) = self.is_changed_until(thing) {
+                if until <= self.now {
+                    needs.push((Reverse(0), until, Need::Waits(thing.id)));
+                } else {
+                    list.changing = Some(list.changing.map_or(until, |it| it.min(until)));
+                }
+            }
             let sign = self.sign(thing, away);
             match sign {
                 Sign::NeedsYou if thing.times.later.is_some_and(|until| until > self.now) => {

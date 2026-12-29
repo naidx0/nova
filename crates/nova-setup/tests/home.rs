@@ -221,6 +221,21 @@ fn opening_a_file_brings_nova_and_opening_it_again_changes_nothing() {
     assert!(t.children.last_mut().unwrap().try_wait().unwrap().is_none(), "the door is the window");
 }
 
+/// The system tells the program that somebody opened, by its description. That one only starts the version that counts.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_window_that_nova_starts_packs_its_memory_as_one_that_the_system_starts() {
+    let mut t = Try::new();
+    for (nth, says) in ["0.1.0", "0.2.0"].into_iter().enumerate() {
+        let file = t.file(says);
+        t.open(&file);
+        t.wait("a window", |t| t.log().matches("settled ").count() > nth);
+    }
+    let log = t.log();
+    let said: Vec<_> = log.lines().filter(|it| it.starts_with("lean ")).collect();
+    assert_eq!(said, [r#"lean Some("1")"#; 2], "{log}");
+}
+
 #[test]
 fn a_newer_file_takes_over_while_the_window_is_open_and_an_older_one_says_so() {
     let mut t = Try::new();

@@ -5,7 +5,7 @@ use crate::{
     servers,
     tools::{self, refuse},
     turn::{self, Order},
-    windows, words,
+    waiting, windows, words,
 };
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
@@ -17,7 +17,7 @@ use std::path::Path;
 use tokio::task::spawn_blocking;
 
 /// The longest message, in bytes. Longer things belong in a file.
-const LONG: usize = 1 << 20;
+pub const LONG: usize = 1 << 20;
 const NAME: usize = 200;
 /// The longest address, or program for a terminal. Each window gets it with every change of the row.
 const ADDRESS: usize = 8 << 10;
@@ -329,7 +329,19 @@ pub fn perform(
         }
         Act::TakeBack { item } => {
             let mut item = found(w.item(*item)?)?;
+            let now = waiting::now(w, item.thing, item.id)?;
+            if now != item.id {
+                item = found(w.item(now)?)?;
+            }
             let Body::Said(said) = &mut item.body else { return refuse(NoCode::Invalid, "This is not a message.") };
+            if said.by == Who::Me {
+                waiting::keeps_places(w, item.thing)?;
+            }
+            // Whoever takes it back while it is being changed wants neither the old words sent nor the new ones.
+            let held = w.thing(item.thing)?.is_some_and(|it| it.waiting.holds(item.id));
+            if held {
+                w.change_thing(item.thing, |it| it.waiting.held = None)?;
+            }
             // The agent has it and may not have read it. What becomes of that stands at the message.
             if said.sent == Sent::Starting && item.stands.is_some() && !matches!(said.by, Who::Agent(_)) {
                 return Ok(Some((item.thing, Order::TakeBack(item.id))));
@@ -347,6 +359,10 @@ pub fn perform(
                 .map_or(Ok(None), |(from, text)| tools::cancelled(w, thing, item.id, from, &text))?;
             if w.turn(thing)?.is_none() && w.unfinished(thing)?.is_empty() {
                 rests(w, thing)?;
+            } else if held {
+                // Those behind it waited for this one.
+                goes_on(w, thing)?;
+                return Ok(Some((thing, Order::Look)));
             }
             return Ok(then);
         }
@@ -382,6 +398,7 @@ pub fn perform(
                 return refuse(NoCode::Late, "This message does not wait any more.");
             }
             decisions::sent_by_hand(w, item.id)?;
+            waiting::sent_now(w, &item)?;
             return Ok(Some((item.thing, Order::Now(turn::Attempt::of(&item)))));
         }
         Act::Switch { thing, pick } => {
@@ -570,6 +587,7 @@ pub fn perform(
                 w.put_workspace(project)?;
             }
         }
+        Act::Waiting { thing, does } => return waiting::perform(w, *thing, does),
         Act::Plan(it) => return plans::perform(w, it, agent_is_here),
         Act::Draft(it) => drafts::perform(w, it)?,
         Act::Remember { id, text, at, .. } if [ROLE, WANTS].contains(id) => own::write(w, *id, text, *at)?,
@@ -773,7 +791,7 @@ pub fn withdraw(w: &mut Write, row: &Thing, mut item: Item, run: Option<RunId>) 
 }
 
 /// The person sends a message again, also one between agents.
-fn send_again(w: &mut Write, mut item: Item) -> Result<Then> {
+pub fn send_again(w: &mut Write, mut item: Item) -> Result<Then> {
     decisions::sent_by_hand(w, item.id)?;
     plans::resend(w, item.thing, item.id)?;
     if let Body::Said(said) = &mut item.body {

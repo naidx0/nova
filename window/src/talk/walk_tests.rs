@@ -186,6 +186,8 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
     s.say("Why?");
     let (it, began, start) = (thing(&s), Instant::now(), s.now);
     let (mut stood, mut opened) = (vec![], 0);
+    // Steps that got a head and since when. In a talk that does not fill its page they go down for it, once.
+    let (mut heads, mut came) = (0, f64::MIN);
     // The thought that is the newest, since when, and how long one was that at the most: the Mac may be busy.
     let (mut newest, mut longest) = (None, Duration::ZERO);
     let colour = |s: &Screen, it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
@@ -213,9 +215,15 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
                 assert_eq!(colour(&s, head), grey, "{agent}: only what is said to the person is bright");
             }
         }
+        let now = s.all(".row-run").len();
+        if now > std::mem::replace(&mut heads, now) && s.window.ui.node(s.one(".talk-scroll")).scroll.y == 0.0 {
+            came = s.now;
+        }
+        let gets_head = if s.now - came < 300.0 { s.all(".under-work .work-line") } else { vec![] };
         let lines: Vec<_> = s
             .all(".talk-scroll .row-answer p, .talk-scroll .work-line, .talk-scroll .row-said")
             .into_iter()
+            .filter(|it| !gets_head.contains(it))
             .map(|it| (s.window.ui.text_content(it), s.rect(it)[1]))
             .collect();
         assert!(fell(&stood, &lines).is_empty(), "{agent}: {:?}", fell(&stood, &lines));
@@ -278,7 +286,7 @@ fn pictures_of_a_walk_dark_and_narrow() {
         ("claude", "last week are right again", "over"),
     ] {
         let mut s = crate::six::with(agent);
-        assert!(s.window.nova.act(|d| d.set("frame", "black")));
+        assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
         s.window.ui.set_viewport(860.0, 900.0, 2.0);
         std::fs::write(s.folder().join("plays.json"), serde_json::json!({"Why?": turn(agent)}).to_string()).unwrap();
         s.say("Why?");

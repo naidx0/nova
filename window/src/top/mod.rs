@@ -407,7 +407,7 @@ pub fn places(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             <button id="control" class="place" class:on={nova.desk.front() == View::Control} title={control.clone()} aria-label={control}
                 on:click={press(|n| n.act(|d| d.go(View::Control)))}>
                 <i:inbox/>
-                if waits > 0 { <span class="many digits">{|doc: &mut Document, at| crate::count::draw(doc, at, &waits.to_string())}</span> }
+                if waits > 0 { <span class="many digits">{|doc: &mut Document, at| crate::count::draw(doc, at, &words::few(waits))}</span> }
             </button>
             if nova.narrow || nova.large() {
                 <button id="nova" class="place" class:on={reach::is_here(nova)} title="Nova" aria-label="Nova"
@@ -788,7 +788,7 @@ fn draw(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, wide: f32, says
     let naming = session.filter(|it| change::on_tab(nova, *it));
     let sound = tab.main.thing().and_then(|it| Some((it, pages::silent(nova, it)?)));
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
-    let called = tab.look.name.to_string();
+    let (called, main) = (tab.look.name.to_string(), tab.main);
     ui!(retain doc, at =>
         <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()}
             title={told(nova, tab)} aria-label={marks::heard(tab.look.name, state)}
@@ -798,8 +798,12 @@ fn draw(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, wide: f32, says
                     moving::grip(doc, ev, Hold::Tab(id), &called);
                     // Its cross and its sound are pressed by themselves, and who takes hold of it there carries it too.
                     if doc.closest(ev.target, "button").is_none() {
+                        let twice = ev.clicks == 2;
                         hand(doc, move |n| {
                             moving::comes(n, id);
+                            if twice {
+                                n.act(|d| d.keep_tab(main));
+                            }
                             n.act_then_type(|d| d.go_tab(id));
                         });
                     }

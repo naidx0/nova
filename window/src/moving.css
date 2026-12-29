@@ -10,6 +10,8 @@
 .carried .cross .ico { width: 14px; height: 14px; }
 .lands { position: absolute; left: 0; top: 0; border-radius: var(--r-strip); background: var(--soft); pointer-events: none; }
 .lands.in-pane { border-radius: var(--r-pane); }
+/* A hand that only passes the edge of a page on its way does not make half of it flash. */
+.gives-light.in-pane { animation: appears var(--comes) var(--lands) var(--comes) backwards; }
 .lands.in-room { display: grid; place-items: center; border-radius: var(--r-box); background: var(--pressed); font: var(--name); color: var(--words); }
 /* One goes on seeing who gets it. */
 .lands.in-give { border-radius: var(--r-box); }
@@ -18,3 +20,7 @@
 .carried.gives { height: auto; min-height: 44px; min-width: 180px; max-width: 320px; padding: 6px 14px 6px 12px; border-radius: var(--r-row); }
 .gives-what { min-width: 0; display: flex; flex-direction: column; }
 .gives-to { min-height: 16px; font: var(--second); color: var(--words3); }
+/* Its line keeps its place while it is in the hand. What nobody took goes back there and fades. */
+.lifted { opacity: 0.45; }
+.carried.returns { animation: goes-back var(--slides) var(--lands) forwards; }
+@keyframes goes-back { 0%, 40% { opacity: 1; } 100% { opacity: 0; } }

@@ -141,7 +141,7 @@ impl Area for Activity {
                     if let Some(plot) = &plot { <div class="foot-past">{|doc: &mut Document, at| crate::chart::draw(doc, at, plot)}</div> }
                     for (n, one) in lines.iter().enumerate(), key = n { <div>{|doc: &mut Document, at| meter(doc, at, one)}</div> }
                     if fact == Fact::Disk && let Some(size) = nova.desk.clears(road) {
-                        <button id="clears" class="act foot-clears" on:click={press(|n| { let road = front(n).to_owned(); n.act(|d| d.clear_disk(&road)); })}>{format!("Clear previews, {size}")}</button>
+                        <button id="clears" class="act foot-clears" disabled={size.is_empty()} on:click={press(|n| { let road = front(n).to_owned(); n.act(|d| d.clear_disk(&road)); })}>{if size.is_empty() { "Clear previews".into() } else { format!("Clear previews, {size}") }}</button>
                     }
                     for one in &runs, key = format!("{:?}", one.by) { <div>{|doc: &mut Document, at| { let open = (one.by == By::Pages).then_some((&open[..], pages)); run(doc, at, nova, one, others, open, capacity) }}</div> }
                 </div>

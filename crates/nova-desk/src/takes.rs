@@ -52,7 +52,18 @@ pub fn memory(it: f32) -> String {
     small(it, 1024.0)
 }
 
+/// A folder with less than half a megabyte has no line.
+pub(crate) fn is_said(it: &Takes) -> bool {
+    !small(it.size, 1000.0).starts_with("0 ")
+}
+
 impl Desk {
+    /// Which kinds of folders lay there last time: they have their places before the computer has answered.
+    fn last_folders(&self, road: &str) -> Option<&Vec<By>> {
+        let host = self.hosts.iter().find(|it| it.road.as_deref() == Some(road))?.id?;
+        self.taste.folders.get(&host)
+    }
+
     /// Somebody looks. One question at a time, and only to a computer that answers.
     pub fn ask_takes(&mut self, road: &str, disk: bool) {
         let Some(h) = self.hosts.iter().position(|it| it.road.as_deref() == Some(road)) else { return };
@@ -152,8 +163,9 @@ impl Desk {
                     (By::Copies, "Copies for helpers"),
                     (By::Previews, "Previews"),
                 ];
+                let stood = self.last_folders(road);
                 let one = |(by, name): (By, &str)| match takes {
-                    None => Some(line(name, "")),
+                    None => stood.is_none_or(|it| it.contains(&by)).then(|| line(name, "")),
                     Some(all) => all.iter().find(|it| it.by == by).map(|it| line(name, small(it.size, 1000.0))),
                 };
                 free.into_iter().chain(names.into_iter().filter_map(one)).collect()
@@ -190,8 +202,11 @@ impl Desk {
         Some(ours.fold([0.0; 2], |[busy, size], it| [busy + it.busy, size + it.size]))
     }
 
-    /// How much there is to clear. Nothing below a megabyte.
+    /// How much there is to clear. Nothing below a megabyte. Empty where there was something last time and nobody answered yet.
     pub fn clears(&self, road: &str) -> Option<String> {
+        if self.last_takes(road, true).is_none() {
+            return self.last_folders(road)?.contains(&By::Previews).then(String::new);
+        }
         let size = self.takes_at(road, true)?.iter().find(|it| it.by == By::Previews)?.size;
         (size >= 0.001 && self.hosts.iter().any(|it| it.road.as_deref() == Some(road) && it.takes.clears.is_none()))
             .then(|| small(size, 1000.0))

@@ -470,6 +470,22 @@ impl Desk {
         self.show(Show::Box(thing));
     }
 
+    /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.
+    pub fn chip_of(&self, thing: ThingId, it: ThingId) -> Option<String> {
+        let row = self.thing(it).filter(|_| it != thing && self.host_of(it.0) == Some(self.host_for(thing)))?;
+        Some(row.kind.file().unwrap_or_else(|| format!("{NAMED}{it}")))
+    }
+
+    /// Into the box of this talk, once. Nothing is sent.
+    pub fn add_chip(&mut self, thing: ThingId, it: ThingId) {
+        let Some(chip) = self.chip_of(thing, it) else { return };
+        let mut files = self.paper(thing).files.to_vec();
+        if !files.contains(&chip) {
+            files.push(chip);
+            self.attach(thing, files);
+        }
+    }
+
     /// What is typed to Nova is to be a routine, or only words again.
     pub fn plate(&mut self, on: bool) {
         let Some(nova) = self.nova() else { return };

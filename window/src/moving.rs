@@ -15,6 +15,7 @@ use stencil_ui::{Document, Event, EventKind, Key, NodeId, Sheet, sheet, ui};
 
 use crate::areas::Area;
 use crate::gives::{self, Given};
+use crate::glide;
 use crate::left::change;
 use crate::news::News;
 use crate::nova::Nova;
@@ -37,6 +38,10 @@ const WIDE: f32 = 160.0;
 const BESIDE: f32 = 48.0;
 /// So far outside the window a tab is let go beside it, and nearer than that somebody only went over the edge.
 const OUT: f32 = 24.0;
+/// So far beside the pointer what is given goes with it.
+const UNDER: Vec2 = Vec2::new(12.0, 8.0);
+/// And so far it stays away from the edges of the window.
+const FREE: f32 = 8.0;
 /// Behind every tab there can be.
 const FAR_RIGHT: f32 = 100_000.0;
 
@@ -63,6 +68,38 @@ struct Grip {
     /// Where in it the hand is.
     inside: (f32, f32),
     in_row: bool,
+    from: Took,
+}
+
+/// What was pressed, by its name when it has one, and where in it the hand was.
+#[derive(Clone)]
+struct Took {
+    node: NodeId,
+    id: Option<String>,
+    inside: Vec2,
+}
+
+impl Took {
+    fn new(doc: &mut Document, node: NodeId, at: Vec2) -> Self {
+        let r = doc.rect(node).raw();
+        Self { node, id: name_of(doc, node), inside: at - Vec2::new(r.x, r.y) }
+    }
+
+    /// Where the hand took it, wherever that is by now. Nothing when its line is gone or out of sight.
+    fn now(&self, doc: &mut Document) -> Option<(f32, f32)> {
+        if !doc.is_attached(self.node) || name_of(doc, self.node) != self.id {
+            return None;
+        }
+        let root = doc.root();
+        let (r, all) = (doc.rect(self.node).raw(), doc.rect(root).raw());
+        let at = Vec2::new(r.x, r.y) + self.inside;
+        let seen = r.w > 0.0 && at.x > all.x && at.y > all.y && at.x < all.x + all.w && at.y < all.y + all.h;
+        seen.then_some((at.x, at.y))
+    }
+}
+
+fn name_of(doc: &Document, node: NodeId) -> Option<String> {
+    Some(doc.attr(node, "id")?.text()?.into_owned())
 }
 
 /// What is under the pointer.
@@ -85,7 +122,7 @@ struct Held {
     in_row: bool,
     /// Where the light is, but in the row, where the gap says it.
     lands: Option<(Onto, Option<Box4>)>,
-    /// Over the box of a room, and who is in there: it is shared with them, and moves nowhere.
+    /// Over the box of a talk, and what happens there: it lies in it, or is shared with the others, and moves nowhere.
     room: Option<(ThingId, String, Box4)>,
     /// It is outside, where it gets a window of its own.
     out: Option<(f32, f32)>,
@@ -103,8 +140,16 @@ struct Mine(Option<Held>);
 /// What is given, while it is in the hand.
 struct Offers {
     given: Rc<Given>,
-    at: (f32, f32),
+    /// Where its plate is: beside the hand, and always in the window.
+    plate: Vec2,
     over: Option<gives::Over>,
+    back: Option<Back>,
+}
+
+/// It was let go where nobody takes it: it goes back to its line, and is no more from then on.
+enum Back {
+    Starts,
+    Until(f64),
 }
 
 #[derive(Default)]
@@ -145,6 +190,11 @@ pub fn gives(doc: &mut Document, ev: &Event, of: impl Fn(&Nova) -> Vec<About> + 
     takes(doc, ev, Holds::Gives(Rc::new(of)), "");
 }
 
+/// Whether anything is.
+pub fn is_held(nova: &Nova) -> bool {
+    nova.see::<Offered>().0.is_some() || nova.see::<Mine>().0.is_some()
+}
+
 /// Whether this is in the hand.
 pub fn has_in_hand(nova: &Nova, of: About) -> bool {
     nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.of.contains(&of))
@@ -154,7 +204,8 @@ fn takes(doc: &mut Document, ev: &Event, hold: Holds, name: &str) {
     let arm = Arm::new(Vec2::new(ev.x, ev.y), FAR, Axis::Both);
     let tab = doc.closest(ev.target, ".tab").map(|it| doc.rect(it).raw());
     let inside = tab.map_or(INSIDE, |r| (ev.x - r.x, ev.y - r.y));
-    let grip = Grip { hold, name: name.into(), arm, at: (ev.x, ev.y), inside, in_row: false };
+    let from = Took::new(doc, ev.current, Vec2::new(ev.x, ev.y));
+    let grip = Grip { hold, name: name.into(), arm, at: (ev.x, ev.y), inside, in_row: false, from };
     let root = doc.root();
     doc.set_state(root, Some(grip));
 }
@@ -169,18 +220,23 @@ pub fn listen(doc: &mut Document) {
             return;
         }
         grip.at = (ev.x, ev.y);
-        let (hold, name) = (grip.hold.clone(), grip.name.clone());
+        let (hold, name, line) = (grip.hold.clone(), grip.name.clone(), grip.from.node);
         if !was {
             doc.deny_click();
             // The line can go while it is held: a session opens in its place, or somebody else has done it.
             if matches!(hold, Holds::Gives(_)) {
+                // One of several that are chosen takes all of them along.
+                let all =
+                    doc.closest(line, ".mail-taken").and_then(|_| doc.query_all_in(root, ".mail-taken .mail-one").ok());
+                all.unwrap_or_default().into_iter().chain([line]).for_each(|it| doc.add_class(it, "lifted"));
                 doc.set_pointer_capture(root);
             }
             soon(doc, move |n| match hold {
                 Holds::Place(hold) => begin(n, hold, name),
                 Holds::Gives(of) => {
                     let given = Given::new(n, of(n)).map(Rc::new);
-                    n.my::<Offered>().0 = given.map(|given| Offers { given, at: (0.0, 0.0), over: None });
+                    n.my::<Offered>().0 =
+                        given.map(|given| Offers { given, plate: Vec2::ZERO, over: None, back: None });
                 }
             });
         }
@@ -208,10 +264,14 @@ fn ends(doc: &mut Document, lands: bool) {
     let root = doc.root();
     let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::take) else { return };
     if grip.arm.active() && matches!(grip.hold, Holds::Gives(_)) {
+        let line = grip.from.now(doc).filter(|_| !doc.reduced_motion);
+        let all = doc.query_all_in(root, ".lifted").unwrap_or_default();
+        all.into_iter().for_each(|it| doc.remove_class(it, "lifted"));
         return hand(doc, move |n| {
-            let Some(it) = n.my::<Offered>().0.take() else { return };
-            if let Some(over) = it.over.filter(|_| lands) {
-                gives::lands(n, &it.given, over.to);
+            let Some(mut it) = n.my::<Offered>().0.take() else { return };
+            let to = it.over.take().filter(|_| lands).map(|it| it.to);
+            if to.is_none_or(|to| !gives::lets_go(n, &it.given, to, it.plate)) {
+                goes_back(n, it, line);
             }
         });
     }
@@ -244,7 +304,8 @@ fn ends(doc: &mut Document, lands: bool) {
                 return larges::part_at(n, id, at);
             }
             match (held.room.filter(|_| lands), held.lands.filter(|_| lands)) {
-                (Some((room, ..)), _) => rooms::onto_box(n, held.hold, room),
+                (Some((room, ..)), _) if rooms::of(n, room).is_some() => rooms::onto_box(n, held.hold, room),
+                (Some((thing, ..)), _) => gives::onto_box(n, held.hold, thing, Vec2::new(held.at.0, held.at.1)),
                 (_, Some((onto, _))) => {
                     if held.in_row {
                         n.my::<Landed>().0 = Some(held.at);
@@ -258,6 +319,19 @@ fn ends(doc: &mut Document, lands: bool) {
             }
         });
     }
+}
+
+/// To where the hand took it, and there it fades. Without a line, and with less movement, it fades where it is.
+fn goes_back(nova: &mut Nova, mut it: Offers, line: Option<(f32, f32)>) {
+    let was = it.plate;
+    it.plate = line.map_or(was, |(x, y)| Vec2::new(x, y) + UNDER);
+    let by = was - it.plate;
+    it.back = Some(Back::Starts);
+    nova.my::<Offered>().0 = Some(it);
+    nova.later(move |doc, _| {
+        let plate = drawn_in(doc, doc.root(), ".carried.returns").filter(|_| by != Vec2::ZERO);
+        plate.into_iter().for_each(|it| glide::goes(doc, it, by, glide::SLIDES));
+    });
 }
 
 fn row(nova: &mut Nova, now: Row) {
@@ -317,14 +391,23 @@ fn over(doc: &mut Document, drawn: bool) {
         .is_some_and(|it| it.as_ref().is_some_and(|it| matches!(it.hold, Holds::Gives(_))))
     {
         let below = gives::under(doc, at);
+        let all = doc.viewport;
+        let held = doc.get_element_by_id("in-hand").map_or([0.0; 2], |it| [doc.rect(it).raw().w, doc.rect(it).raw().h]);
+        let inside = |at: f32, all: f32, held: f32| at.min(all - held - FREE).max(0.0);
+        let plate = Vec2::new(inside(at.0 + UNDER.x, all.w, held[0]), inside(at.1 + UNDER.y, all.h, held[1]));
         return soon(doc, move |n| {
             let over = n
                 .see::<Offered>()
                 .0
                 .as_ref()
                 .and_then(|it| gives::over(n, &it.given, below.as_ref()?, it.over.as_ref()));
-            if let Some(it) = n.my::<Offered>().0.as_mut() {
-                (it.at, it.over) = (at, over);
+            let Some(it) = n.my::<Offered>().0.as_mut() else { return };
+            let says = |over: &Option<gives::Over>| over.as_ref().map(|it| it.says.clone());
+            let wider = says(&it.over) != says(&over);
+            (it.plate, it.over) = (plate, over);
+            // With other words it is as wide as they are, and the hand may not move again.
+            if wider {
+                n.later(|doc, _| over_again(doc));
             }
         });
     }
@@ -393,8 +476,10 @@ fn over(doc: &mut Document, drawn: bool) {
         let lands = lands(n, &spot)
             .filter(|(onto, _)| back.is_none() && !same(n, hold, *onto))
             .map(|(onto, r)| (onto, in_side(n, &spot, hold, onto).unwrap_or(r)));
-        let room =
-            over_box.filter(|_| back.is_none()).and_then(|(room, r)| Some((room, rooms::goes_in(n, hold, room)?, r)));
+        let room = over_box.filter(|_| back.is_none()).and_then(|(thing, r)| {
+            let shares = rooms::goes_in(n, hold, thing).map(|names| format!("Let go to share it with {names}"));
+            Some((thing, shares.or_else(|| gives::names(n, hold, thing))?, r))
+        });
         row(n, Row { lifted, ..Row::default() });
         if let Some(held) = n.my::<Mine>().0.as_mut() {
             held.lands = lands.filter(|_| room.is_none()).map(|(onto, r)| (onto, Some(r)));
@@ -407,9 +492,23 @@ fn over(doc: &mut Document, drawn: bool) {
     });
 }
 
-/// Before each picture. Gives when what is held still over a session opens that.
+/// Before each picture. Gives when what is held still over a session opens that, or what goes back is there.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
-    let over = nova.see::<Offered>().0.as_ref()?.over.clone()?;
+    let it = nova.see::<Offered>().0.as_ref()?;
+    match it.back {
+        Some(Back::Starts) => {
+            let until = nova.clock + glide::SLIDES / 1000.0;
+            nova.quiet::<Offered>().0.as_mut()?.back = Some(Back::Until(until));
+            return Some(until);
+        }
+        Some(Back::Until(at)) if nova.clock < at => return Some(at),
+        Some(Back::Until(_)) => {
+            nova.my::<Offered>().0 = None;
+            return None;
+        }
+        None => {}
+    }
+    let over = it.over.clone()?;
     match gives::opens(nova, &over) {
         Err(at) => return Some(at).filter(|at| *at < f64::MAX),
         Ok(()) => {}
@@ -684,12 +783,12 @@ impl Area for Moving {
                 if let Some((onto, r)) = light {
                     <div class="lands" class:in-pane={matches!(onto, Onto::Pane(..))} style={place(r)}></div>
                 }
-                if let Some((_, names, r)) = held.and_then(|it| it.room.as_ref()) {
-                    <div class="lands in-room" style={place(*r)}>{format!("Let go to share it with {names}")}</div>
+                if let Some((_, says, r)) = held.and_then(|it| it.room.as_ref()) {
+                    <div class="lands in-room" style={place(*r)}>{says}</div>
                 }
                 if let Some(it) = over { <div class={it.like} style={place(it.light)}></div> }
                 if let Some(it) = offers {
-                    <div class="carried gives glass" style={format!("transform: translate({}px, {}px)", (it.at.0 + 12.0) / part, (it.at.1 + 8.0) / part)}>
+                    <div id="in-hand" class="carried gives glass" class:returns={it.back.is_some()} style={format!("transform: translate({}px, {}px)", it.plate.x / part, it.plate.y / part)}>
                         <span class="sign">{|doc: &mut Document, at| gives::sign(doc, at, nova, it.given.letters.first().map_or("", |it| &it.feed))}</span>
                         <span class="gives-what"><span class="fades">{&it.given.name}</span><span class="gives-to fades">{over.map_or("", |it| &it.says)}</span></span>
                     </div>

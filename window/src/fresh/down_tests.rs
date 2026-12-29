@@ -381,7 +381,7 @@ fn pictures_of_a_new_tab_that_scrolls() {
     let mut s = begins();
     has_closed_a_page(&mut s);
     hears(&mut s, 60);
-    for ground in ["gray", "black"] {
+    for ground in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", ground));
         for (wide, high) in [(480.0, 800.0), (900.0, 800.0), (1440.0, 900.0), (1440.0, 420.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);

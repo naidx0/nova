@@ -350,7 +350,7 @@ pub fn large(host: &mut Host, does: impl FnOnce(&mut Nova) + Send + 'static) {
 
 /// The same with this view, in the window in which it stands already, if there is one.
 pub fn leads(host: &mut Host, to: View) {
-    leads_and(host, to, move |n| n.act_then_type(|d| d.go(to)));
+    leads_and(host, to, move |n| n.act_then_type(|d| d.visit(to)));
 }
 
 pub fn leads_and(host: &mut Host, to: View, does: impl FnOnce(&mut Nova) + Send + 'static) {

@@ -114,6 +114,7 @@ fn turned_round_half_way_it_goes_on_from_there() {
 #[test]
 fn a_pane_alone_has_the_list_at_the_edge_and_all_of_it_comes_back() {
     let mut s = wide();
+    s.types("Half a sentence");
     s.press("#new-tab");
     s.say("say Good");
     s.until("an answer", |s| s.says(".answer").contains("Good"));

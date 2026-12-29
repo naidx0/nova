@@ -1,7 +1,7 @@
 //! What Nova sees from over a program: the window that was in front, by its name on a chip. It is pictured when the person
 //! sends, never before, and the picture stands in the talk under that name.
 
-use nova_model::ThingId;
+use nova_model::{How, ThingId};
 use nova_windows::Open;
 use stencil_ui::{Document, NodeId, ui};
 
@@ -58,7 +58,7 @@ pub fn along(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 /// Before the words go out. True: they go as soon as the picture is there.
-pub fn takes_along(nova: &mut Nova, thing: ThingId) -> bool {
+pub fn takes_along(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     if !nova.small || nova.desk.paper(thing).text.trim().is_empty() {
         return false;
     }
@@ -85,7 +85,7 @@ pub fn takes_along(nova: &mut Nova, thing: ThingId) -> bool {
                 Err(why) => n.tell(format!("Sent without a picture of {}. {why}", it.program)),
             }
             windows::lends(n, &it, thing);
-            talk::send(n, thing, None);
+            talk::send_as(n, thing, None, how);
         });
     });
     true

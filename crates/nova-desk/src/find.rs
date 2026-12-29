@@ -2,7 +2,10 @@
 
 use crate::{Asked, Command, Desk, Over, Reach, Show, View, words};
 use nova_model::{Found, Get, ItemId, Kind, Profile, Thing, ThingId, files, tools};
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 /// No more than one can look through.
 const MOST: usize = 50;
@@ -40,6 +43,7 @@ impl Desk {
         let text = text.trim();
         if self.finds != text {
             self.finds = text.into();
+            self.hits.clear();
             (0..self.hosts.len()).for_each(|h| self.look_on(h));
             self.gather();
         }
@@ -91,7 +95,9 @@ impl Desk {
             parts.iter().all(|part| text.contains(part))
         };
         let mut known: Vec<_> = self.things().filter(|_| !parts.is_empty()).collect();
-        known.sort_unstable_by_key(|t| (Reverse(t.touched), t.id));
+        // For the same words each stays where it stands: somebody reads the list, or aims at a line of it.
+        let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, at)).collect();
+        known.sort_unstable_by_key(|t| (stood.get(&t.id).map_or(MOST, |at| *at), Reverse(t.touched), t.id));
         let (named, rest): (Vec<_>, Vec<_>) = known.into_iter().partition(|t| has(&t.name));
         let (inside, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| has(self.folder_of(t)));
         let said = rest.into_iter().filter(|t| has(&t.line));
@@ -128,7 +134,7 @@ impl Desk {
 
     /// Opens a thread at this item. When the row is there, `Show::At` says which one it is.
     pub fn go_to(&mut self, thing: ThingId, item: Option<ItemId>) {
-        self.go(View::Thing(thing));
+        self.visit(View::Thing(thing));
         self.seek = item.map(|item| (thing, item));
     }
 

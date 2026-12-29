@@ -57,6 +57,8 @@ pub enum Press {
     /// Nova asked it, so that is where it is answered.
     Nova(ErrandId),
     Rescue(ThingId),
+    /// The message that somebody was changing goes, with the change or as it was.
+    Changed(ThingId, bool),
     ThrowAway(ThingId),
 }
 
@@ -262,6 +264,7 @@ impl Desk {
                 Some(Stands::Waits(asks)) => asks.clone(),
                 _ => String::new(),
             },
+            Need::Waits(_) => words::WERE_CHANGING.into(),
             Need::Typed(id) => first_line(self.paper(id).text).into(),
         }
     }
@@ -277,6 +280,7 @@ impl Desk {
             | Press::Look(_)
             | Press::Nova(_)
             | Press::Rescue(_)
+            | Press::Changed(..)
             | Press::Back(_)
             | Press::Give(_)
             | Press::Check(_) => true,
@@ -324,6 +328,16 @@ impl Desk {
                 card.reason.clone_from(&self.errand(id)?.what);
                 card.answers = vec![Button::main("Answer", Press::Nova(id))];
             }
+            Need::Waits(id) => {
+                let held = self.thing(id)?.waiting.held.as_ref()?;
+                card.shows = Shows::Words(held.draft.text.clone().into());
+                card.reason = "It waits, and so does what you said after it.".into();
+                card.answers = vec![
+                    Button::main("Send with my change", Press::Changed(id, true)),
+                    Button::new("Send as it was", Press::Changed(id, false)),
+                ];
+                card.opens = Some(Button::new("Open", Press::Open(id)));
+            }
             Need::Typed(id) => {
                 card.title = "You typed this for a session that is gone".into();
                 card.shows = Shows::Words(self.paper(id).text.into());
@@ -339,7 +353,7 @@ impl Desk {
     /// The session that asks or that stopped, when it is called by its name. "3 threads" are none.
     pub fn session_of(&self, need: Need) -> Option<Entry<'_>> {
         match need {
-            Need::Asks(id) => self.entry(id),
+            Need::Asks(id) | Need::Waits(id) => self.entry(id),
             Need::Decision(id) => {
                 let it = self.decision(id)?;
                 // "3 sessions" is no session, whatever the first of them is called.

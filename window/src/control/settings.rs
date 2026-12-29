@@ -3,7 +3,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, CALLS, SEARCH, Setting, TELLS_NOBODY, Way};
-use nova_desk::{Command, KEYS};
+use nova_desk::{BOX_KEYS, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
@@ -14,7 +14,7 @@ use crate::alerts::leave;
 use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{choice, press};
-use crate::rove::several;
+use crate::rove::{several, several_drawn};
 use crate::start::Icon;
 
 #[cfg(target_os = "macos")]
@@ -93,16 +93,27 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
                     let all = it.all.iter().enumerate().map(|(n, (to, says))| (format!("{id}-{to}"), says.clone(), n));
                     let choices: Vec<_> = it.all.iter().map(|it| it.0.clone()).collect();
                     let now = choices.iter().position(|to| *to == it.now).unwrap_or(usize::MAX);
-                    several(doc, at, name, if key == "size" { "several settings-size digits" } else { "several" }, all, now, move |n, at| {
+                    let does = move |n: &mut Nova, at: usize| {
                         let to = n.desk.setting(key).and_then(|it| Some(it.all.get(at)?.0.clone()));
                         to.into_iter().for_each(|to| _ = n.act(|d| d.set(key, &to)));
-                    })
+                    };
+                    match key {
+                        "size" => several(doc, at, name, "several settings-size digits", all, now, does),
+                        "frame" => several_drawn(doc, at, name, "several look-row", all, now, does, Some(sample)),
+                        _ => several(doc, at, name, "several", all, now, does),
+                    }
                 }}
             } else {
                 <button id={&id} class="act" aria-haspopup="menu" aria-label={format!("{name} {says}")} on:click={press({ let (id, on_page) = (id.clone(), within.is_empty()); move |n| choose(n, key, &id, on_page) })}>{&says}<i:{Icon::ChevronDown12} class="caret"/></button>
             }
         </div>
     )
+}
+
+/// The frame of a look, a pane on it, and a box in that.
+fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
+    let look = Ground::ALL[look].key();
+    ui!(retain doc, at => <span class={format!("look-of {look}")} aria-hidden="true"><i><i></i></i></span>)
 }
 
 fn choose(nova: &mut Nova, key: &'static str, under: &str, on_page: bool) {
@@ -165,6 +176,12 @@ pub fn keys(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             <div>{|doc: &mut Document, at| crate::over::line(doc, at, nova)}</div>
             <h3 class="head centre-head">"In Nova"</h3>
             for (keys, name) in all.iter().copied(), key = name {
+                <div class="settings-line"><span>{name}</span>
+                    <span class="settings-caps">for (i, key) in caps(keys).into_iter().enumerate(), key = i { <kbd class="settings-cap">{key}</kbd> }</span>
+                </div>
+            }
+            <h3 class="head centre-head">"In the box of a talk"</h3>
+            for (keys, name) in BOX_KEYS.iter().copied(), key = name {
                 <div class="settings-line"><span>{name}</span>
                     <span class="settings-caps">for (i, key) in caps(keys).into_iter().enumerate(), key = i { <kbd class="settings-cap">{key}</kbd> }</span>
                 </div>

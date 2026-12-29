@@ -643,17 +643,6 @@ fn everything_goes_away_and_comes_back_as_the_table_says() {
             "*[Shop !(>b.example a.example)]",
         ),
         (
-            "one of them, from Recently closed",
-            |s| {
-                link(s, "a.example");
-                link(s, "b.example");
-                tidies(s, 2);
-                let last = s.app.desk.closed_lately(Some(s.shop)).pop().unwrap();
-                s.desk().open_closed(last.tab);
-            },
-            "*[Shop !(>a.example)]",
-        ),
-        (
             "Cmd+Shift+T for a page of a session that is not in front",
             |s| {
                 link(s, "a.example");
@@ -765,10 +754,9 @@ fn everything_goes_away_and_comes_back_as_the_table_says() {
     ]);
 }
 
-/// A menu with open tabs, 36 things "put away" and a large button for all of it was confusing. The
-/// tabs beside a session are what stands there, and what one closed comes back from one list, each once.
+/// The tabs beside a session are what stands there, and what one closed comes back with the key, also after a restart.
 #[test]
-fn what_was_closed_lately_is_there_once_the_last_first_and_comes_back_as_it_was() {
+fn what_was_closed_comes_back_the_last_first_also_after_a_restart() {
     let mut s = stage();
     let shop = s.shop;
     for name in ["a.example", "b.example", "c.example"] {
@@ -777,39 +765,20 @@ fn what_was_closed_lately_is_there_once_the_last_first_and_comes_back_as_it_was(
     s.agent(shop, site("own.example"), "own.example", true);
     let tabs = |s: &Stage| s.app.desk.tabs_beside(shop).into_iter().map(|it| s.says(it)).collect::<Vec<_>>();
     assert_eq!(tabs(&s), ["a.example", "b.example", "c.example"], "what an agent works on by itself is no tab");
-    let lately = |s: &Stage, of| s.app.desk.closed_lately(of).iter().map(|it| s.says(it.view)).collect::<Vec<_>>();
-    // Closed twice, and opened by its address in between: another thing with the same page.
-    for name in ["a.example", "b.example"] {
-        let it = s.named(name);
+    let [a, b] = ["a.example", "b.example"].map(|name| s.named(name));
+    for it in [a, b] {
         s.desk().shut_tool(View::Thing(it));
         s.rest();
     }
-    assert_eq!(lately(&s, Some(shop)), ["b.example", "a.example"]);
-    link(&mut s, "a.example");
-    assert_eq!(lately(&s, Some(shop)), ["b.example"], "what is open is not closed");
-    s.desk().run(Command::Close);
-    s.rest();
-    assert_eq!(lately(&s, Some(shop)), ["a.example", "b.example"], "once, and it was the last");
-    let first = s.app.desk.closed_lately(Some(shop)).remove(0);
-    assert_eq!((first.beside, first.when.is_some()), (Some(shop), true));
-    assert_eq!((lately(&s, Some(s.taxes)), lately(&s, None)), (vec![], lately(&s, Some(shop))));
-    // It is there after a restart, and one press opens it beside its session.
     s.app.close_and_open(&mut s.pc);
     s.rest();
-    let taxes = s.taxes;
-    s.desk().go(View::Thing(taxes));
-    s.desk().open_closed(first.tab);
-    s.rest();
-    assert_eq!((tabs(&s), lately(&s, None)), (vec!["c.example".into(), "a.example".into()], vec!["b.example".into()]));
-    assert_eq!(s.app.desk.front(), first.view);
-    // Of many the last eight.
-    for n in 0..11 {
-        link(&mut s, &format!("{n}.example"));
-        s.desk().run(Command::Close);
+    for (it, now) in [(b, vec!["c.example", "b.example"]), (a, vec!["c.example", "b.example", "a.example"])] {
+        let taxes = s.taxes;
+        s.desk().go(View::Thing(taxes));
+        s.desk().run(Command::Reopen);
         s.rest();
+        assert_eq!((tabs(&s), s.app.desk.front()), (now.into_iter().map(String::from).collect(), View::Thing(it)));
     }
-    let all = lately(&s, None);
-    assert_eq!((all.len(), all[0].as_str(), all[7].as_str()), (8, "10.example", "3.example"));
 }
 
 #[test]
@@ -823,16 +792,15 @@ fn all_tabs_beside_a_session_close_with_one_press_and_undo_has_them_back() {
     assert_eq!(tabs(&s), ["a.example", "npm test"]);
     assert_eq!(s.desk().close_beside(shop, &[View::Thing(server)]), 1);
     s.rest();
-    assert_eq!((tabs(&s), s.app.desk.closed_lately(Some(shop)).len()), (vec!["npm test".to_owned()], 1));
+    assert_eq!(tabs(&s), ["npm test"]);
     assert_eq!(s.app.desk.behind(shop), [hidden], "what its agent works on by itself goes on");
     s.desk().undo_close();
     s.rest();
-    assert_eq!(
-        (tabs(&s), s.app.desk.closed_lately(Some(shop))),
-        (["a.example", "npm test"].map(String::from).to_vec(), vec![])
-    );
+    assert_eq!(tabs(&s), ["a.example", "npm test"]);
     s.desk().undo_close();
     assert_eq!(tabs(&s).len(), 2, "a second time it does nothing");
+    s.desk().run(Command::Reopen);
+    assert_eq!(tabs(&s), ["a.example", "npm test"], "nothing is left closed");
 }
 
 /// Closing never stops work without a word, and never leaves it without one.

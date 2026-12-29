@@ -57,7 +57,7 @@ fn the_surround_follows_both_axes_of_a_resizing_split() {
     }
 
     let mut s = Screen::new();
-    assert!(s.window.nova.act(|d| d.set("frame", "black")));
+    assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
     s.say("say Ready");
     s.until("a quiet talk", |s| s.says(".answer").contains("Ready") && s.window.nova.desk.running().is_empty());
     for side in [Side::Right, Side::Down] {
@@ -1054,7 +1054,10 @@ fn others_and_all_close_from_the_menu_of_a_tab_and_undo_has_them_back() {
         s.press("#note-undo");
         s.run(400.0);
         assert_eq!(stood(&s), before, "{does}");
-        assert!(s.window.nova.desk.closed_lately(None).is_empty() && s.all(".note:not(.bye)").is_empty(), "{does}");
+        assert!(s.all(".note:not(.bye)").is_empty(), "{does}");
+        s.window.nova.act(|d| d.run(nova_desk::Command::Reopen));
+        s.run(400.0);
+        assert_eq!(stood(&s), before, "{does}: nothing is left closed");
     }
     // A server runs in one more. It stays, and is told.
     // Its engine has to know it, or says of what one closes that it is not there.
@@ -1137,7 +1140,7 @@ fn nothing_a_person_reads_is_put_away() {
 fn pictures_of_the_tabs_beside_a_talk() {
     for many in [1, 3, 12] {
         let mut s = pages_beside(many);
-        for (look, name) in [("gray", "night"), ("black", "ultra")] {
+        for (look, name) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", look));
             for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (480.0, 700.0)] {
                 s.window.ui.set_viewport(wide, high, 2.0);

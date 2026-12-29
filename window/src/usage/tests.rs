@@ -238,12 +238,12 @@ fn a_card_repeats_no_other_and_never_cuts_the_stretch_that_tells_two_lines_apart
 fn pictures_of_the_pace() {
     let mut s = opened();
     agents(&mut s, &["omp", "grok"], "", false);
-    for (theme, dark) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         paced(&mut s, dark);
     }
     long_names(&mut s);
-    for (theme, dark) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         s.over_nothing();
         let sizes = [(1440.0, 1000.0), (860.0, 1000.0), (480.0, 1100.0)];
@@ -453,7 +453,7 @@ fn usage_holds_with_nothing_with_one_and_with_many() {
     assert!(s.all(".usage-total, .usage-counts > span").is_empty(), "one sentence and no zero");
     assert!(s.says(".usage-week").contains("No agent used any in the last 7 days."), "{}", s.says(".usage-week"));
     assert!(s.all(".usage-chart").is_empty());
-    for (theme, name) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         s.shots(&format!("usage-none-{name}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
     }
@@ -536,7 +536,7 @@ fn usage_holds_with_nothing_with_one_and_with_many() {
     s.over_nothing();
     s.run(200.0);
     s.press("#usage-more-providers");
-    for (theme, name) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         for range in ["week", "quarter"] {
             s.press(&format!("#usage-{range}"));
@@ -760,7 +760,7 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
     assert_eq!(s.each(".usage-nearly .usage-of"), ["92%"], "the one that needs a look");
     assert_eq!(s.all(".usage-uses").len(), 2, "of several accounts one sees which one works");
 
-    for (theme, name) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         for (wide, high) in [(1440.0, 900.0), (860.0, 1000.0), (480.0, 1300.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);
@@ -819,7 +819,7 @@ fn while_there_is_no_plan_the_page_offers_to_sign_in() {
     let offers = s.each(".usage-join");
     assert_eq!(offers.len(), 7, "{offers:?}");
     assert_eq!(offers[..2], ["Claude CodeWorkSign in", "CodexWorkSign in"], "of each the account that is in use");
-    for (theme, name) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         s.shots(&format!("usage-signs-in-{name}"), &[(480.0, 900.0), (860.0, 900.0), (1440.0, 900.0)], 400.0);
     }
@@ -1188,7 +1188,7 @@ fn token_history_across_models_and_both_frames() {
     }
     desk.hear(HERE, Down::Got { id, got: Ok(Got::Spent(rows)) });
     s.until("all three", |s| s.all(".usage-provider").len() == 3);
-    for (theme, width) in [("gray", 1440.0), ("black", 900.0), ("gray", 480.0)] {
+    for (theme, width) in [("night", 1440.0), ("ultra", 900.0), ("night", 480.0)] {
         s.window.nova.act(|d| {
             d.set("frame", theme);
         });
@@ -1691,7 +1691,7 @@ fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
 fn pictures_of_the_dots() {
     let mut s = opened();
     six(&mut s);
-    for (theme, dark) in [("gray", "night"), ("black", "ultra")] {
+    for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
         s.window.ui.set_viewport(1440.0, 1000.0, 2.0);
         s.run(300.0);
@@ -1763,6 +1763,8 @@ fn a_provider_that_is_removed_comes_back_with_one_press() {
     s.run(200.0);
     press_line(&mut s, "Remove Pretend from Nova");
     s.until("it can be undone", |s| s.window.nova.way().is_some() && s.all(".usage-limit").is_empty());
+    s.live(1_000.0, |_, _| ());
+    assert!(s.all(".usage-limit").is_empty(), "it stays away");
     let (says, undoes) = s.window.nova.way().unwrap();
     assert_eq!(says, nova_desk::words::UNDO);
     undoes(&mut s.window.nova);
@@ -1797,7 +1799,7 @@ fn pictures() {
     let mut s = opened();
     let now = s.window.nova.desk.now();
     let shots = |s: &mut Screen, name: &str| {
-        for (theme, dark) in [("gray", "night"), ("black", "ultra")] {
+        for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", theme));
             s.shots(&format!("usage-{name}-{dark}"), &[(1440.0, 1100.0), (860.0, 1100.0), (480.0, 1300.0)], 400.0);
         }

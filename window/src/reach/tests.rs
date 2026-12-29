@@ -991,7 +991,7 @@ fn pictures_of_routines() {
     replaced(&mut s);
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (480.0, 900.0)];
     let both = |s: &mut Screen, name: &str| {
-        for (theme, dark) in [("gray", "night"), ("black", "ultra")] {
+        for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", theme));
             s.over_nothing();
             s.shots(&format!("routines-{name}-{dark}"), &sizes, 400.0);

@@ -1703,7 +1703,7 @@ fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_one_yes_for_my_sign_ins() {
-    for (look, name) in [("gray", "night"), ("black", "ultra-dark")] {
+    for (look, name) in [("night", "night"), ("ultra", "ultra-dark")] {
         for wide in [1440.0, 480.0] {
             let mut s = Screen::new();
             s.window.ui.set_viewport(wide, 900.0, 2.0);
@@ -2336,7 +2336,7 @@ fn a_new_tab_offers_what_i_have_in_another_browser_until_it_came_or_i_close_the_
 #[test]
 #[ignore = "takes pictures"]
 fn pictures_of_what_comes_from_another_browser() {
-    for frame in ["gray", "black"] {
+    for frame in ["night", "ultra"] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.window.nova.act(|d| _ = d.set("frame", frame));
@@ -3186,7 +3186,7 @@ fn pictures_of_the_dots_of_an_icon() {
         ("two-dark", [90, 40, 120], Some([24, 28, 40])),
     ];
     const LARGE: usize = 8;
-    for look in ["gray", "black"] {
+    for look in ["night", "ultra"] {
         for (name, ink, ground) in kinds {
             let mut shots = vec![];
             for side in [16, 32] {
@@ -3940,7 +3940,7 @@ fn an_extension_has_its_own_sign_at_the_address_and_is_switched_off_for_one_site
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_extension_signs() {
-    for frame in ["gray", "black"] {
+    for frame in ["night", "ultra"] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 1.0);
         s.window.nova.act(|d| _ = d.set("frame", frame));
@@ -4049,7 +4049,7 @@ fn pictures_of_addresses_and_sign_ins() {
     s.shots("address", &WIDE, 400.0);
     s.key(Key::Escape, PLAIN);
     for black in [false, true] {
-        s.window.nova.act(|d| _ = d.set("frame", if black { "black" } else { "gray" }));
+        s.window.nova.act(|d| _ = d.set("frame", if black { "ultra" } else { "night" }));
         for (name, address) in [
             ("short", "https://x.io/://bank.com/login"),
             (
@@ -4060,13 +4060,13 @@ fn pictures_of_addresses_and_sign_ins() {
         ] {
             says(&mut s, News::Address(address.into()));
             s.shots(
-                &format!("line-{name}-{}", if black { "black" } else { "night" }),
+                &format!("line-{name}-{}", if black { "ultra" } else { "night" }),
                 &[(1440.0, 300.0), (600.0, 300.0)],
                 300.0,
             );
         }
     }
-    s.window.nova.act(|d| _ = d.set("frame", "gray"));
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     new_page(&mut s);
     s.types("br");

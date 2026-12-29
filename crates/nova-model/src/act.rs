@@ -1,6 +1,7 @@
 use crate::{
     ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, ThingId,
     WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::DoRoom, routines::DoRoutine, servers::DoServer,
+    waiting::DoWaiting,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -125,6 +126,11 @@ pub enum Act {
     /// stopped first and then it is sent, before all others that wait.
     SendNow {
         item: ItemId,
+    },
+    /// What waits to be read: its words, its order, and that somebody changes it.
+    Waiting {
+        thing: ThingId,
+        does: DoWaiting,
     },
     /// The one at work ends here, and this one goes on with the same task by itself. What waits is for this one, too.
     Switch {

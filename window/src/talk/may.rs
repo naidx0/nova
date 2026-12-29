@@ -17,6 +17,8 @@ fn id(thing: ThingId) -> String {
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let now = nova.desk.holds_here(thing);
     let own = nova.desk.own_rights(thing).is_some();
+    // What holds for this agent everywhere is known. The word is there for what holds only here, also when it can do no other.
+    let differs = nova.desk.usual_rights(thing) != now;
     ui!(retain doc, at =>
         <div class="may-place">
             if let Some(now) = now {
@@ -25,7 +27,7 @@ pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     aria-label={format!("What agents may do: {}{}", may(now).name, if own { ", just in this session" } else { "" })}
                     on:click={press(move |n| opens(n, thing))}>
                     <i:{match now { Rights::All => Icon::MayAll, Rights::Auto => Icon::MayAuto, Rights::Asks => Icon::MayAsks, Rights::Reads => Icon::MayReads }}/>
-                    <span class="fades">{may(now).word}</span>
+                    if differs { <span class="fades">{may(now).word}</span> }
                 </button>
             }
         </div>

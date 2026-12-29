@@ -595,7 +595,7 @@ fn pictures_of_a_batch() {
         s.until("the row", |s| !s.all(".made-one").is_empty());
         for dark in ["", "-black"] {
             if !dark.is_empty() {
-                assert!(s.window.nova.act(|d| d.set("frame", "black")));
+                assert!(s.window.nova.act(|d| d.set("frame", "ultra")));
             }
             s.shots(&format!("batch-{many}{dark}"), &[(1440.0, 700.0), (860.0, 700.0), (480.0, 700.0)], 900.0);
         }

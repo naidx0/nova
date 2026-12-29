@@ -567,7 +567,7 @@ fn only_what_cannot_go_on_without_me_comes_over_my_work() {
     goes(&mut s);
     s.until("it is done", |s| s.window.nova.desk.thing(done).is_some_and(|it| it.mark == nova_model::Mark::Fresh));
     s.run(500.0);
-    assert!(titles(&s).is_empty() && s.says(".left").contains("Done"));
+    assert!(titles(&s).is_empty() && !s.all(".session.ready").is_empty());
     // Who switches it on is not told what was there before.
     s.window.nova.act(nova_desk::Desk::call_for_all_or_not);
     s.run(500.0);
@@ -684,7 +684,7 @@ fn pictures_of_the_cards_that_come() {
     let shoots = |s: &mut Screen, where_: &str| {
         let first = s.all(".call:not(.bye)")[0];
         s.over(first);
-        for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+        for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", ground));
             for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 900.0)] {
                 s.still_at(&format!("calls-{where_}-{name}-{wide}"), wide, high);
@@ -801,7 +801,7 @@ fn pictures_of_an_answer_that_was_refused() {
     let card = s.one(".call:not(.bye)");
     s.over(card);
     let shoots = |s: &mut Screen, where_: &str| {
-        for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+        for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", ground));
             for wide in [1440.0, 480.0] {
                 s.still_at(&format!("refused-{where_}-{name}-{wide}"), wide, 900.0);

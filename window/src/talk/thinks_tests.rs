@@ -64,7 +64,7 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
 fn pictures_of_what_it_says_between_two_steps() {
     let steps = "say I look why an order is sent twice.\nread src/till/orders.ts, src/till/send.ts\nran npm test => 2 failed\nthink The rows come twice, so somebody asks for them twice. It is either the reader or whoever calls it.\nread src/till/orders.test.ts\nran npm run build => built in 4 s\n";
     let answer = "think They ask what we do. The build still runs, so I answer now, briefly, and go on with the check behind it.\nnotes We are on step 3 of 7: an order that is sent twice is now counted once. **14 of 16 tests pass**, and I look at the last two while the build runs.\nread src/till/prices.ts\nran npm test => 14 passed\nthink The two that are left ask for a price that nobody has set. I look at where it comes from.\n";
-    for dark in ["night", "black"] {
+    for dark in ["night", "ultra"] {
         let mut s = Screen::new();
         assert!(s.window.nova.act(|d| d.set("frame", dark)) || dark == "night");
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -209,7 +209,7 @@ fn a_step_stays_to_the_dot_when_a_thought_goes_in() {
             .collect()
         };
         let was = looks(&mut s);
-        assert!(was.len() == 7 && was[0].0.contains("exit 0"), "{was:?}");
+        assert!(was.len() == 6 && !was[0].0.contains("exit 0"), "that it went well is not said: {was:?}");
         std::fs::write(s.folder().join("go"), "").unwrap();
         s.until("something newer", |s| s.says(".talk-says").contains("npm test"));
         for _ in 0..40 {
@@ -414,7 +414,7 @@ fn what_was_thought_while_nobody_looked_does_not_run_through() {
 fn pictures_of_what_it_thinks() {
     let Ok(folder) = std::env::var("NOVA_PICTURES") else { return };
     let folder = std::path::PathBuf::from(folder);
-    for dark in ["", "black"] {
+    for dark in ["", "ultra"] {
         let mut s = Screen::new();
         if !dark.is_empty() {
             assert!(s.window.nova.act(|d| d.set("frame", dark)));
@@ -461,14 +461,14 @@ fn pictures_of_many_thoughts() {
         "say I look at each part.\n{}hold\nsay Three parts ask twice.",
         (0..40).map(step).collect::<String>()
     ));
-    s.until("all steps", |s| s.says(".steps-more").contains("Ran 14 commands"));
+    s.until("all steps", |s| s.says(".row-older").contains("+75"));
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (400.0, 900.0)];
     s.shots("many-now", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press(".steps-more");
+    s.press(".row-run .took");
     s.shots("many-now-open", &sizes, 500.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press(".steps-more");
+    s.press(".row-run .took");
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", ends);
     let it = thing(&s);

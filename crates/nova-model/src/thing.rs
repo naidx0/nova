@@ -1,5 +1,6 @@
 use crate::{
-    Along, Fill, Goal, HostId, Ms, Pick, Rev, RoutineId, ThingId, Times, Who, WorkspaceId, clip, first_name, plain_line,
+    Along, Fill, Goal, HostId, Ms, Pick, Rev, RoutineId, ThingId, Times, Waiting, Who, WorkspaceId, clip, first_name,
+    plain_line,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -212,6 +213,9 @@ pub struct Thing {
     /// Its agent works only on these frames of a drawing, until the person points at something else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Box<Along>>,
+    /// The messages in it that nobody has read, as the person put them, and the one that is being changed.
+    #[serde(default, skip_serializing_if = "Waiting::is_empty")]
+    pub waiting: Waiting,
 }
 
 /// Which browser an agent uses.
@@ -325,6 +329,7 @@ impl Thing {
             differs: vec![],
             before: vec![],
             only: None,
+            waiting: Waiting::default(),
         }
     }
 

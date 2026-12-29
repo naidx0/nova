@@ -55,6 +55,7 @@ mod tools;
 mod turn;
 mod updates;
 mod visits;
+mod waiting;
 mod whereabouts;
 mod windows;
 mod words;

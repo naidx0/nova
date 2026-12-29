@@ -5,6 +5,8 @@ use nova_desk::View;
 use std::path::Path;
 use stencil_ui::{Modifiers, PointerButton};
 
+mod pulled;
+
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {
     !d.came_in().is_empty() || d.came().feeds().iter().any(|it| it.kind != Kind::Agent)
@@ -1304,7 +1306,7 @@ fn pictures_of_the_table() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 8);
     s.run(1_200.0);
-    for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 900.0)] {
             s.still_at(&format!("table-{name}-{wide}"), wide, high);
@@ -1458,7 +1460,7 @@ fn film_of_a_line_that_opens() {
 }
 
 fn both_looks(s: &mut Screen, name: &str, sizes: &[(f32, f32)]) {
-    for (ground, look) in [("black", "ultra"), ("gray", "night")] {
+    for (ground, look) in [("ultra", "ultra"), ("night", "night")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         s.shots(&format!("{name}-{look}"), sizes, 400.0);
     }
@@ -1606,7 +1608,7 @@ fn pictures_of_two_computers() {
         if away {
             Beside::goes(&mut s);
         }
-        for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+        for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", ground));
             for (wide, high) in [(1440.0, 900.0), (480.0, 900.0)] {
                 let of = if away { "away" } else { "both" };
@@ -1665,7 +1667,7 @@ fn pictures_of_the_same_letter_from_both() {
         if of == "away" {
             Beside::goes(&mut s);
         }
-        for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+        for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", ground));
             for (wide, high) in [(1440.0, 900.0), (480.0, 900.0)] {
                 s.still_at(&format!("same-{of}-{name}-{wide}"), wide, high);
@@ -1879,7 +1881,7 @@ fn pictures_of_sending_and_clearing() {
     some(&mut s);
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 5);
-    for (ground, name) in [("gray", "night"), ("black", "ultra")] {
+    for (ground, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (860.0, 700.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);
@@ -1902,7 +1904,7 @@ fn pictures_of_sending_and_clearing() {
             s.run(500.0);
         }
     }
-    s.window.nova.act(|d| _ = d.set("frame", "gray"));
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(500.0);
     rests_and_presses(&mut s, ".mail-row:has(.mail-one) [data-does=\"agent\"]");
@@ -2063,7 +2065,7 @@ fn pictures_of_the_filters() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() > 5);
     let shots = |s: &mut Screen, name: &str| {
-        for (ground, look) in [("gray", "night"), ("black", "ultra")] {
+        for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
             s.window.nova.act(|d| _ = d.set("frame", ground));
             for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (480.0, 700.0)] {
                 s.window.ui.set_viewport(wide, high, 2.0);
@@ -2364,6 +2366,12 @@ fn beside_a_session() -> Screen {
     s
 }
 
+/// Whose line this is in the list of the window.
+fn thing_of(s: &Screen, line: stencil_ui::NodeId) -> ThingId {
+    let id = s.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.to_string())).unwrap();
+    id.split_once('-').unwrap().1.parse().unwrap()
+}
+
 /// It lies in the box as itself. Nothing is sent and nothing changes in the Inbox before the person sends.
 #[test]
 fn a_letter_is_pulled_into_a_session_and_goes_with_the_next_words() {
@@ -2389,6 +2397,197 @@ fn a_letter_is_pulled_into_a_session_and_goes_with_the_next_words() {
     s.until("its line says so", |s| {
         s.says(".mail-list").contains("With agent") || s.says(".mail-list").contains("Agent")
     });
+}
+
+/// What was in the hand is the chip then: it comes from where it was let go, and with less movement it is there at once.
+#[test]
+fn the_plate_becomes_the_chip() {
+    for less in [false, true] {
+        let mut s = beside_a_session();
+        s.window.ui.reduced_motion = less;
+        let (row, line) = (row_of(&s, "The boat"), s.one(".session .what"));
+        let (from, to) = (middle(&mut s, row), middle(&mut s, line));
+        s.carries(from, to);
+        s.run(700.0);
+        let paper = s.one(".pane.on .box");
+        let to = middle(&mut s, paper);
+        moves_to(&mut s, to);
+        let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+        s.does(stencil_ui::InputEvent::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary, pointer, mods });
+        s.until("the chip", |s| s.all(".taken .given").len() == 1);
+        let chip = s.one(".taken .given");
+        let far = |s: &Screen| crate::glide::off(&s.window.ui, chip).length();
+        assert_eq!(far(&s) > 8.0, !less, "{}", far(&s));
+        s.run(600.0);
+        assert!(far(&s) < 0.5);
+    }
+}
+
+/// Let go where nobody takes it, or with Escape, it goes back to its line, which was dimmer meanwhile. With less movement it
+/// only fades where it is, and so it does when its line is gone.
+#[test]
+fn what_nobody_takes_goes_back_to_its_line() {
+    for (escape, less, gone) in
+        [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
+    {
+        let mut s = beside_a_session();
+        s.window.ui.reduced_motion = less;
+        let row = row_of(&s, "Search finds nothing");
+        // All of the list stands before one takes something out of it.
+        s.run(900.0);
+        let from = middle(&mut s, row);
+        // Under the last line, where nothing is.
+        let to = (from.0, from.1 + 300.0);
+        s.carries(from, to);
+        assert!(s.window.ui.has_class(row, "lifted") && s.all(".lands").is_empty() && s.says(".gives-to").is_empty());
+        assert_eq!(middle(&mut s, row), from, "the list stands still while one pulls");
+        let plate = s.one(".carried.gives");
+        let held = s.rect(plate);
+        if gone {
+            s.window.nova.act(|d| d.look_for(|look| look.words = "boat".into()));
+            s.until("its line is gone", |s| !s.says(".mail-list").contains("Search finds nothing"));
+        }
+        if escape {
+            // Only down: with the time that a whole press takes it would be there already.
+            s.holds(Key::Escape, Modifiers::default(), false);
+        } else {
+            let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+            s.does(stencil_ui::InputEvent::PointerUp {
+                x: to.0,
+                y: to.1,
+                button: PointerButton::Primary,
+                pointer,
+                mods,
+            });
+        }
+        s.until("it goes back", |s| s.all(".carried.returns").len() == 1);
+        let plate = s.one(".carried.returns");
+        // It begins where the hand let it go, and ends where the hand took it.
+        let far = crate::glide::off(&s.window.ui, plate).length();
+        assert_eq!(far > 8.0, !less && !gone, "{escape} {less} {gone}: {far}");
+        s.run(80.0);
+        let left = crate::glide::off(&s.window.ui, plate).length();
+        assert!(left < far / 2.0 || far == 0.0, "it is on its way: {far}, and then {left}");
+        // Without its movement it stands where that ends.
+        crate::glide::rests(&mut s.window.ui, plate);
+        let now = s.rect(plate);
+        let line = if less || gone { to } else { from };
+        // It is a little beside the hand, always by as much.
+        let beside = |r: [f32; 4], hand: (f32, f32)| [(r[0] - hand.0).round(), (r[1] - hand.1).round()];
+        let both = [beside(held, to), beside(now, line)];
+        assert_eq!(both, [[12.0, 8.0]; 2], "{escape} {less} {gone}: {now:?} at {line:?}, from {held:?} at {to:?}");
+        s.run(300.0);
+        assert!(s.all(".carried").is_empty() && s.all(".lifted").is_empty(), "nothing stays in the air");
+        assert!(s.all(".mail-side").is_empty() && s.all(".chip-letter").is_empty(), "nothing happened");
+    }
+}
+
+/// Nobody hears that the button goes up when the window has the keyboard no more, and a session can go while one holds
+/// something over it. Then nothing happened.
+#[test]
+fn what_is_held_goes_nowhere_when_the_window_or_the_session_goes() {
+    for session in [false, true] {
+        let mut s = beside_a_session();
+        let (row, line) = (row_of(&s, "The boat"), s.one(".session .what"));
+        let (from, to) = (middle(&mut s, row), middle(&mut s, line));
+        s.carries(from, to);
+        let thing = thing_of(&s, line);
+        if session {
+            s.window.nova.act(|d| d.delete(thing));
+            s.until("it is gone", |s| s.all(".session").is_empty());
+        } else {
+            crate::moving::breaks(&mut s.window.ui);
+            s.run(32.0);
+            assert_eq!(s.all(".carried").len(), s.all(".carried.returns").len(), "it is in no hand");
+        }
+        lets_go(&mut s, to);
+        // It is on its way back to its line first.
+        s.run(300.0);
+        assert!(s.all(".carried").is_empty() && s.window.nova.desk.paper(thing).files.is_empty());
+        assert_eq!(s.window.nova.note().is_some_and(|it| it.contains("not there any more")), session);
+        assert_eq!(s.all(".mail-one").len(), 3, "all of it is still in the Inbox");
+    }
+}
+
+/// A ticket, a pull request, a message and a question of an agent are pulled like a letter. Nothing of it is answered by
+/// that, and the agent hears what each of them is.
+#[test]
+fn every_kind_of_line_is_pulled_into_a_session() {
+    let mut s = Screen::with(|data| {
+        boat(data);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        let now = crate::nova::now();
+        it.feed("slack", Kind::Message, "Slack", "").unwrap();
+        let (ext, talk, title) = ("m1".into(), "m1".into(), "Who opens on Monday".into());
+        let (name, text) = ("Cleo Marsh".into(), "I can be there at eight.".into());
+        let one = Came { ext, talk, title, name, text, at: now - HOUR, ..Came::default() };
+        it.put("slack", &[one], None, now).unwrap();
+    });
+    crate::control::tests::pulls(s.folder(), &["Faster start"], &[], &[]);
+    s.say("say The harbour is far");
+    s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
+    some(&mut s);
+    s.until("all of it", |s| {
+        let all = s.says(".mail-list");
+        ["Search finds nothing", "Faster start", "Who opens on Monday", "rm -r"].iter().all(|it| all.contains(it))
+    });
+    let needs = s.window.nova.desk.needs().len();
+    let session = |s: &Screen| {
+        let mut all = s.all(".session .what").into_iter();
+        all.find(|it| s.window.ui.text_content(*it).contains("harbour")).unwrap()
+    };
+    for (n, title) in ["Search finds nothing", "Faster start", "Who opens on Monday", "rm -r"].into_iter().enumerate() {
+        let row = s.all(".mail-row").into_iter().find(|it| s.window.ui.text_content(*it).contains(title)).unwrap();
+        let (line, to) = (s.part(row, ".mail-title"), session(&s));
+        let (from, to) = (middle(&mut s, line), middle(&mut s, to));
+        s.pulls(from, to);
+        s.run(100.0);
+        let line = session(&s);
+        let thing = thing_of(&s, line);
+        assert_eq!(s.window.nova.desk.paper(thing).files.len(), n + 1, "{title}");
+    }
+    assert_eq!(s.window.nova.desk.needs().len(), needs, "nothing is answered by it");
+    let it = session(&s);
+    s.press_with(it, PointerButton::Primary);
+    s.until("the chips", |s| s.all(".chip-letter").len() == 4);
+    s.say("What is left for me?");
+    s.until("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
+    let log = s.log();
+    for says in ["About: Search finds nothing", "Faster start\"?", "About: Who opens on Monday"] {
+        assert!(log.contains(says), "{says}\n{log}");
+    }
+    assert_eq!(log.matches("> About: ").count(), 4, "{log}");
+    assert_eq!(s.window.nova.desk.needs().len(), needs, "and nothing by sending it");
+}
+
+/// Any session, tab or page that is let go over the box of a talk lies in it by its name, and stays where it is.
+#[test]
+fn a_session_over_the_box_of_another_is_a_chip_in_it() {
+    let mut s = Screen::new();
+    s.say("say The harbour is far");
+    s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
+    s.press("#new-tab");
+    s.say("say The till is near");
+    s.until("another answer", |s| s.says(".answer").contains("The till is near"));
+    let harbour = s.all(".session .what").into_iter().find(|it| s.window.ui.text_content(*it).contains("harbour"));
+    let (from, paper) = (middle(&mut s, harbour.unwrap()), s.one(".pane.on .box"));
+    let to = middle(&mut s, paper);
+    let tabs = s.window.nova.desk.tabs().len();
+    s.carries(from, to);
+    assert!(s.says(".lands").starts_with("Add to \""), "{}", s.says(".carries"));
+    lets_go(&mut s, to);
+    assert_eq!((s.window.nova.desk.tabs().len(), s.all(".pane").len()), (tabs, 1), "it moved nowhere");
+    assert!(s.says(".taken .chip").contains("harbour"), "{}", s.says(".pane.on"));
+    // Once is enough.
+    s.pulls(from, to);
+    assert_eq!(s.all(".taken .chip").len(), 1);
+    s.say("What was said there?");
+    s.until("its agent hears of it", |s| s.log().contains("The person named these"));
+    // Over its own box a tab is no chip.
+    let (tab, own) = (s.one(".tab.on"), s.one(".pane.on .box"));
+    let (from, to) = (middle(&mut s, tab), middle(&mut s, own));
+    s.pulls(from, to);
+    assert!(s.all(".taken .chip").is_empty());
 }
 
 /// With the keyboard at a button of the window, or in the talk with Nova that lies over the page, the keys that take and
@@ -2473,6 +2672,7 @@ fn held_still_over_a_session_it_opens_and_one_goes_on_pulling() {
     assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".carries"));
     plain(&mut s, Key::Escape);
     lets_go(&mut s, to);
+    s.run(300.0);
     assert!(s.all(".carried").is_empty() && s.all(".chip-letter").is_empty());
 }
 

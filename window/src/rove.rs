@@ -54,6 +54,21 @@ pub fn several<T: Copy + PartialEq + 'static>(
     now: T,
     does: impl Fn(&mut Nova, T) + Copy + 'static,
 ) -> NodeId {
+    several_drawn(doc, at, name, class, all, now, does, None)
+}
+
+/// The same, and over each name what `draws` puts there.
+#[allow(clippy::too_many_arguments)]
+pub fn several_drawn<T: Copy + PartialEq + 'static>(
+    doc: &mut Document,
+    at: NodeId,
+    name: &str,
+    class: &str,
+    all: impl IntoIterator<Item = (String, String, T)>,
+    now: T,
+    does: impl Fn(&mut Nova, T) + Copy + 'static,
+    draws: Option<fn(&mut Document, NodeId, T) -> NodeId>,
+) -> NodeId {
     let all: Vec<_> = all.into_iter().collect();
     let on = all.iter().position(|it| it.2 == now);
     let (mut group, mut plate) = (NodeId::default(), NodeId::default());
@@ -62,7 +77,7 @@ pub fn several<T: Copy + PartialEq + 'static>(
             <i ref={&mut plate} class="plate" aria-hidden="true"></i>
             for (n, (key, says, it)) in all.into_iter().enumerate(), key = key.clone() {
                 <button id={key} class:on={on == Some(n)} role="radio" tabindex={stop(on.unwrap_or(0) == n)} aria-checked={(on == Some(n)).to_string()}
-                    on:click={press(move |n| does(n, it))}>{says}</button>
+                    on:click={press(move |n| does(n, it))}>if let Some(draws) = draws { {|doc: &mut Document, at| draws(doc, at, it)} }{says}</button>
             }
         </div>
     );

@@ -101,7 +101,8 @@ fn what_nova_does_by_itself_is_a_line_as_the_others() {
 
 #[test]
 fn no_line_has_the_name_of_a_tool_in_it() {
-    let mut s = shows(all_kinds(), false);
+    // While it works each step has its own line. Those of a kind stand together once it is over.
+    let mut s = shows(all_kinds(), true);
     for _ in 0..4 {
         for it in s.all(".work-line[aria-expanded=\"false\"]") {
             s.window.ui.click(it);
@@ -158,7 +159,7 @@ fn a_step_says_what_it_is_for() {
 #[ignore = "pictures to look at"]
 fn pictures_of_what_an_agent_did() {
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (480.0, 900.0)];
-    for look in ["gray", "black"] {
+    for look in ["night", "ultra"] {
         let mut works = shows(all_kinds(), false);
         works.window.nova.act(|d| d.set("frame", look));
         works.shots(&format!("did-{look}-at-work"), &sizes, 400.0);

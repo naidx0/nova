@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use nova_desk::Reach;
 use nova_model::files::{FileKind, file_url};
-use nova_model::{Along, ThingId};
+use nova_model::{Along, How, ThingId, tools::NAMED};
 use nova_pages::others::{Holds, archive_holds, holds};
 use stencil_image::Bitmap;
 use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, InputEvent, NodeId, ui};
@@ -34,9 +34,10 @@ enum Got {
 /// The largest file that goes to another computer.
 const LARGE: u64 = 32 << 20;
 
-/// A message that waits for its files to be on the other computer: whose it is, and how many there are to be.
+/// A message that waits for its files to be on the other computer: whose it is, how many there are to be, and when it is to be
+/// read.
 #[derive(Default)]
-pub struct Waits(Option<(ThingId, usize)>);
+pub struct Waits(Option<(ThingId, usize, Option<How>)>);
 
 /// How many archives are looked into for each talk. Nothing of them stands at the box before that is over.
 #[derive(Default)]
@@ -73,7 +74,13 @@ fn looks(nova: &mut Nova, thing: ThingId, path: PathBuf) {
     });
 }
 
-/// On their way: to the other computer, or while Nova looks what they hold.
+/// As if Nova still looked into so many.
+#[cfg(test)]
+pub fn looks_into(nova: &mut Nova, thing: ThingId, many: usize) {
+    nova.my::<Looks>().0.insert(thing, many);
+}
+
+/// On their way: to the other computer, also while the line to it is being made, or while Nova looks what they hold.
 fn coming(nova: &Nova, thing: ThingId) -> usize {
     nova.desk.gives(thing).count() + nova.see::<Looks>().0.get(&thing).copied().unwrap_or(0)
 }
@@ -84,7 +91,7 @@ fn lands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
         .desk
         .computer_for(thing)
         .filter(|_| nova.desk.is_far(thing))
-        .map(|it| (it.name.to_owned(), it.reach == Reach::Here));
+        .map(|it| (it.name.to_owned(), it.reach != Reach::Away));
     match far {
         None => {
             let mut files = nova.desk.paper(thing).files.to_vec();
@@ -114,7 +121,7 @@ fn goes(nova: &Nova, thing: ThingId, path: PathBuf) {
 }
 
 /// Whether all files of this message are where its agent works. Else they go there now, and the message right after them.
-pub fn are_there(nova: &mut Nova, thing: ThingId) -> bool {
+pub fn are_there(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     let files = nova.desk.paper(thing).files.to_vec();
     let astray = |path: &String| nova.desk.astray(thing, path).map(PathBuf::from).filter(|it| it.exists());
     let lost: Vec<_> = files.iter().filter_map(astray).collect();
@@ -123,7 +130,7 @@ pub fn are_there(nova: &mut Nova, thing: ThingId) -> bool {
         return true;
     }
     let stay: Vec<_> = files.iter().filter(|it| astray(it).is_none()).cloned().collect();
-    nova.my::<Waits>().0 = Some((thing, stay.len() + lost.len() + coming));
+    nova.my::<Waits>().0 = Some((thing, stay.len() + lost.len() + coming, how));
     nova.act(|d| d.attach(thing, stay));
     // These stood at the box already, so nobody looks into them again.
     lands(nova, thing, lost);
@@ -131,14 +138,14 @@ pub fn are_there(nova: &mut Nova, thing: ThingId) -> bool {
 }
 
 /// The message whose files are all there now. One that lost a file on the way stays, and a note has said why.
-pub fn turn(nova: &mut Nova) -> Option<ThingId> {
-    let (thing, many) = nova.see::<Waits>().0?;
+pub fn turn(nova: &mut Nova) -> Option<(ThingId, Option<How>)> {
+    let (thing, many, how) = nova.see::<Waits>().0?;
     let (there, coming) = (nova.desk.paper(thing).files.len(), coming(nova, thing));
     if there + coming == many && coming > 0 {
         return None;
     }
     nova.my::<Waits>().0 = None;
-    (there == many).then_some(thing)
+    (there == many).then_some((thing, how))
 }
 
 /// Where there is no plus, nobody gives anything: the talk is somebody else's, or it is over.
@@ -248,6 +255,20 @@ pub fn listen(doc: &mut Document, window: NodeId) {
             hand(doc, move |n| projects::tossed(n, files));
         }
     });
+}
+
+/// The sign of a file, or of what stands there by its name: a session, a page or a terminal.
+pub fn of(nova: &Nova, path: &str) -> Icon {
+    let named = path.strip_prefix(NAMED).and_then(|id| id.parse().ok()).map(ThingId);
+    named.map_or_else(|| icon(path), |id| crate::marks::of(nova, Some(id)))
+}
+
+/// What a chip says when one points at it: all of what goes along, the name of what was named, and of a file its path.
+pub fn title(nova: &Nova, path: &str) -> String {
+    if let Some(it) = Along::of(path) {
+        return it.tells;
+    }
+    if path.starts_with(NAMED) { nova.desk.is_called(path) } else { path.into() }
 }
 
 /// What plugs in has its own sign, also among the files of a message.
