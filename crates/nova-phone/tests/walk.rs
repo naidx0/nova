@@ -188,6 +188,46 @@ async fn picker_changes_apply_only_to_the_displayed_session() {
 }
 
 #[tokio::test]
+async fn activity_leaves_the_computer_to_its_own_label() {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let computer = tempfile::tempdir().unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let (desk, _host) = host(computer.path(), &url, "Studio", support::Memory::new()).await;
+    let keys = support::Memory::new();
+    let mut screen = Screen::open(phone.path(), &url, keys.clone());
+    let code = desk.invite().await.unwrap();
+    screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
+    screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
+    let second = tempfile::tempdir().unwrap();
+    let (laptop, _other) = host(second.path(), &url, "Laptop", support::Memory::new()).await;
+    let code = laptop.invite().await.unwrap();
+    screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
+    screen
+        .until("both computers", |v| {
+            v["computers"].as_array().is_some_and(|rows| rows.len() == 2 && rows.iter().all(|it| it["reach"] == "Here"))
+        })
+        .await;
+    screen.press(json!({"action":"new"}));
+    screen.until("new talk", |v| v["current"].is_string()).await;
+    let id = screen.view["current"].clone();
+
+    let text = "run cargo test --test routes ## Compare footpaths\nwait";
+    screen.press(json!({"action":"edit","thread":id,"text":text}));
+    screen.press(json!({"action":"send","thread":id,"text":text}));
+    screen
+        .until("running step", |v| {
+            v["threads"][0]["line"].as_str().is_some_and(|it| it.starts_with("Compare footpaths"))
+        })
+        .await;
+    let row = &screen.view["threads"][0];
+    assert!(matches!(row["computer"].as_str(), Some("Studio" | "Laptop")));
+    assert_eq!(row["line"], "Compare footpaths");
+}
+
+#[tokio::test]
 async fn home_receipt_waits_for_the_computer() {
     let mut config = ServerConfig::default();
     config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));

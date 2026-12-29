@@ -262,7 +262,7 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
                 && let Some(c) = desk.computer_for(id)
             {
                 if row["state"] == "working" {
-                    row["line"] = json!(desk.does_now(id));
+                    row["line"] = json!(desk.current_step(id).0);
                 }
                 row["agent"] = json!(desk.pick_of(id).map(|pick| pick.agent));
                 row["computer"] = json!(computer_name(c.name, c.road));

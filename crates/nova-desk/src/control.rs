@@ -131,13 +131,22 @@ impl Desk {
 
     /// What one of them does this moment, or that it has said nothing for long. For how long stands at the end.
     pub fn does_now(&self, id: ThingId) -> String {
-        let Some(it) = self.entry(id) else { return String::new() };
+        let (does, computer) = self.current_step(id);
+        match computer {
+            Some(on) => format!("{does}, on {on}"),
+            None => does,
+        }
+    }
+
+    /// For lists that already give the computer its own label.
+    pub fn current_step(&self, id: ThingId) -> (String, Option<&str>) {
+        let Some(it) = self.entry(id) else { return (String::new(), None) };
         let does: String = match self.still(id) {
             Some(_) => "nothing new".into(),
             None if it.line.is_empty() => words::sign(it.sign).into(),
             None => it.line.trim_end_matches('.').into(),
         };
-        it.computer.map_or(does.clone(), |on| format!("{does}, on {on}"))
+        (does, it.computer)
     }
 
     /// What was learned from the words of the person, the newest first, and before it what waits for their word.
