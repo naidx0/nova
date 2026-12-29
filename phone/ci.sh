@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 : "${OUT:?Set OUT to an empty absolute directory}"
 export CARGO_PROFILE_DEV_DEBUG=0
 began=$SECONDS
+group=${NOVA_GROUP:-all}
+record=${NOVA_FILM:-0}
 bash phone/test_schedule.sh
 xcodebuild -version | tee "$OUT/machine.txt"
 xcrun simctl list devices available | grep -E "^--|iPhone" >> "$OUT/machine.txt"
@@ -40,10 +42,8 @@ walk() (
             if [[ $step == PhoneWalk && -s "$tmp/walk.log" ]]; then
                 # Only publish a file and line, never arbitrary application output.
                 line=$(grep -Eo 'PhoneWalk[.]swift:[0-9]+' "$tmp/walk.log" | head -1 || true)
-                if [[ -n $line ]]; then
-                    previous=$(awk -v n="${line##*:}" -F'"' 'NR <= n && /picture\("[0-9]/ { photo=$2 } END { print photo }' "$root/phone/Walk/PhoneWalk.swift")
-                    step="$step ($line${previous:+ after $previous})"
-                fi
+                stage=$(awk '/^NOVA_STEP [A-Za-z]+$/ {stage=$2} END {print stage}' "$tmp/walk.log")
+                step="$step ${stage:-Launch}${line:+ ($line)}"
             fi
             failure "$NOVA_CASE" "$device" "$step"
         fi
@@ -130,14 +130,14 @@ print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=T
         widget=$(plutil -extract "$key" raw "$app/PlugIns/NovaWidget.appex/Info.plist")
         [[ -n $main && $main == "$widget" ]]
     done
-    if [[ $1 == scan ]]; then
+    if [[ $1 == pictures ]]; then
         step="NovaTests"
         # Preserve a failed unit result even if the separate QR walk succeeds.
         "${build[@]}" test-without-building -only-testing:NovaTests || {
             failure "$1" "$device" "$step"
             unit_status=1
         }
-    else
+    elif [[ $1 != scan && $record == 1 ]]; then
         step="recording setup"
         started=$(python3 -c 'import time; print(time.time())')
         echo "$started" > "$tmp/started"
@@ -168,10 +168,13 @@ PYTHON
     step="simulator cleanup"
     cleanup
     files=(01-Pair.png 02-Sessions.png 20-Camera.png)
-    if [[ $1 != scan ]]; then
+    if [[ $1 == pictures ]]; then
+        files+=(05-Stream.png 06-Permission.png 13-Inbox.png 15-Sessions.png 18-PairingLink.png)
+    elif [[ $1 != scan ]]; then
         files+=(03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png
                 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png
-                15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png "${films[@]}")
+                15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png)
+        if [[ $record == 1 ]]; then files+=("${films[@]}"); fi
     fi
     if [[ $1 == phone ]]; then
         files+=(17-Logbook.png)
@@ -190,19 +193,18 @@ PYTHON
 )
 status=0
 source phone/schedule.sh
-lanes=1
-if (( $(sysctl -n hw.logicalcpu) >= 4 && $(sysctl -n hw.memsize) >= 10737418240 )); then
-    lanes=2
+run_matrix "$group"
+if [[ $group == large || $group == all ]]; then
+    if [[ $record == 1 ]]; then
+        xcrun swift "$root/phone/Slow.swift" "$work/phone/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || {
+            failure phone "iPhone 17 Pro Max" "slow-motion export"
+            status=1
+        }
+    fi
+    python3 phone/metrics.py "$OUT" || {
+        failure phone "iPhone 17 Pro Max" "performance checks"
+        status=1
+    }
 fi
-echo "Accessibility simulator lanes $lanes" >> "$OUT/summary.md"
-run_matrix "$lanes"
-xcrun swift "$root/phone/Slow.swift" "$work/phone/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || {
-    failure phone "iPhone 17 Pro Max" "slow-motion export"
-    status=1
-}
-python3 phone/metrics.py "$OUT" || {
-    failure phone "iPhone 17 Pro Max" "performance checks"
-    status=1
-}
 echo "Total ci.sh time $((SECONDS-began)) seconds." >> "$OUT/summary.md"
 exit "$status"

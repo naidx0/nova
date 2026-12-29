@@ -1,5 +1,5 @@
 # Run each walk in its own errexit scope. Record failures without suppressing
-# commands in other walks. Two lanes never share a project or DerivedData.
+# steps inside other walks. Each Mac has one simulator active at a time.
 capture() {
     walk "$@" &
     local run=$!
@@ -7,21 +7,20 @@ capture() {
 }
 
 run_matrix() {
-    capture scan "iPhone 17 Pro Max" 0 0 primary
-    # Keep the timing comparison free of competing simulators.
-    capture phone "iPhone 17 Pro Max" 0 0 primary
-    local look dark secondary
-    for look in night ultra; do
-        dark=0
-        if [[ $look == ultra ]]; then dark=1; fi
-        if [[ $1 == 2 ]]; then
-            walk "small-$look" "iPhone 17e" "$dark" 1 secondary &
-            secondary=$!
-            capture "large-$look" "iPhone 17 Pro Max" "$dark" 1 primary
-            wait "$secondary" || status=1
-        else
-            capture "small-$look" "iPhone 17e" "$dark" 1 primary
-            capture "large-$look" "iPhone 17 Pro Max" "$dark" 1 primary
-        fi
-    done
+    case "$1" in
+        pictures) capture pictures "iPhone 17 Pro Max" 0 0 primary ;;
+        small)
+            capture scan "iPhone 17 Pro Max" 0 0 primary
+            capture small-night "iPhone 17e" 0 1 primary
+            capture small-ultra "iPhone 17e" 1 1 primary ;;
+        large)
+            capture phone "iPhone 17 Pro Max" 0 0 primary
+            capture large-night "iPhone 17 Pro Max" 0 1 primary
+            capture large-ultra "iPhone 17 Pro Max" 1 1 primary ;;
+        all)
+            run_matrix pictures
+            run_matrix small
+            run_matrix large ;;
+        *) echo "Unknown walk group" >&2; exit 2 ;;
+    esac
 }
