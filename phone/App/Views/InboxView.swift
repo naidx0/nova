@@ -2,6 +2,7 @@ import SwiftUI
 
 struct InboxView: View {
     let desk: PhoneDesk
+    @Binding var compact: Bool
     @AppStorage("ultraDark") private var ultra = false
 
     var body: some View {
@@ -33,7 +34,7 @@ struct InboxView: View {
                                        systemImage: "tray")
             }
         }
-        .modifier(ListTitle(title: "Inbox"))
+        .modifier(ListTitle(title: "Inbox", compact: $compact))
     }
 }
 

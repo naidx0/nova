@@ -27,6 +27,7 @@ private struct UsagePlan: Identifiable {
 
 struct UsageView: View {
     let desk: PhoneDesk
+    @Binding var compact: Bool
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("ultraDark") private var ultra = false
 
@@ -86,7 +87,7 @@ struct UsageView: View {
         .listSectionSpacing(16)
         .scrollContentBackground(.hidden)
         .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
-        .modifier(ListTitle(title: "Usage"))
+        .modifier(ListTitle(title: "Usage", compact: $compact))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Refresh usage", systemImage: "arrow.clockwise") { refresh() }
@@ -155,6 +156,7 @@ private struct ComputerStatus: View {
 
 struct SettingsView: View {
     let desk: PhoneDesk
+    @Binding var compact: Bool
     let pair: (PairMode) -> Void
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("liveDetails") private var liveDetails = false
@@ -224,6 +226,6 @@ struct SettingsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
-        .modifier(ListTitle(title: "Settings"))
+        .modifier(ListTitle(title: "Settings", compact: $compact))
     }
 }

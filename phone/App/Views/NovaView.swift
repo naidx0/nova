@@ -32,20 +32,20 @@ struct InputSurface: ViewModifier {
 /// current safe area so the search drawer does not set the initial title size.
 struct ListTitle: ViewModifier {
     let title: String
-    @State private var compact = false
+    @Binding var compact: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .navigationTitle(title)
             .toolbarTitleDisplayMode(compact ? .inline : .inlineLarge)
-            .onScrollGeometryChange(for: Int.self) { geometry in
-                let distance = geometry.contentOffset.y + geometry.contentInsets.top
-                return distance > 40 ? 1 : (distance < 8 ? -1 : 0)
-            } action: { _, zone in
-                guard zone != 0, compact != (zone > 0) else { return }
+            .onScrollGeometryChange(for: ListPosition.self) { geometry in
+                ListPosition(distance: geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, position in
+                let next = position.compact(previous: compact)
+                guard next != compact else { return }
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
-                    compact = zone > 0
+                    compact = next
                 }
             }
     }
@@ -176,7 +176,7 @@ struct NovaView: View {
         Group {
             switch desk.section {
             case .chats:
-                sessionList.modifier(ListTitle(title: "Chats"))
+                sessionList.modifier(ListTitle(title: "Chats", compact: $minimized))
                     .toolbar {
                         if let nova = desk.nova {
                             ToolbarItem(placement: .topBarTrailing) {
@@ -200,18 +200,12 @@ struct NovaView: View {
                         if searching { searchField }
                     }
             case .inbox:
-                InboxView(desk: desk)
+                InboxView(desk: desk, compact: $minimized)
             case .usage:
-                UsageView(desk: desk)
+                UsageView(desk: desk, compact: $minimized)
             case .settings:
-                SettingsView(desk: desk, pair: pair)
+                SettingsView(desk: desk, compact: $minimized, pair: pair)
             }
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
-        } action: { previous, offset in
-            if offset < 12 || offset < previous - 3 { minimized = false }
-            else if offset > 52 && offset > previous { minimized = true }
         }
     }
 

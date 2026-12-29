@@ -2,6 +2,15 @@ import XCTest
 @testable import Nova
 
 final class ChatScopeTests: XCTestCase {
+    func testListTitleAndDockStayTogetherThroughSmallScrollReversals() {
+        var compact = false
+        let widths = [0, 45, 43, 35, 9, 2, -30, 21].map { offset in
+            compact = ListPosition(distance: CGFloat(offset)).compact(previous: compact)
+            return compact
+        }
+        XCTAssertEqual(widths, [false, true, true, true, true, false, false, false])
+    }
+
     func testSearchAndProjectIntersectWithoutReorderingTheDesk() throws {
         let rows = try JSONDecoder().decode([Session].self, from: Data(#"""
         [

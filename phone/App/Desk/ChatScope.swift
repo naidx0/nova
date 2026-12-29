@@ -40,3 +40,17 @@ struct ChatScope: Equatable {
         }
     }
 }
+
+/// Keep the dock and title in the same state. Ignore tiny scroll reversals
+/// and the inset change while the navigation bar is resizing.
+enum ListPosition: Equatable {
+    case top, nearTop, scrolled
+
+    init(distance: CGFloat) {
+        self = distance < 8 ? .top : (distance > 40 ? .scrolled : .nearTop)
+    }
+
+    func compact(previous: Bool) -> Bool {
+        self == .nearTop ? previous : self == .scrolled
+    }
+}
