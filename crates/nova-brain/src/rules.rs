@@ -1,0 +1,291 @@
+//! Whether somebody waits for a word of the person, as far as that can be told without a model: a person whom they know
+//! asks them something. What a shop, a machine or a list writes never does, however it asks.
+
+use crate::{Came, Result, machine, talk_kind};
+use nova_model::brain::Kind;
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// With these begins what stands under every letter of a shop. Nobody means the person with it.
+const EVERYBODY: &[&str] = &[
+    "question",
+    "any question",
+    "have question",
+    "have a question",
+    "have any question",
+    "got question",
+    "got a question",
+    "do you have question",
+    "do you have any question",
+    "still have question",
+    "need help",
+    "need more help",
+    "need any help",
+    "need assistance",
+    "need support",
+    "problem",
+    "having trouble",
+    "trouble",
+    "not you",
+    "wasnt you",
+    "wasnt this you",
+    "didnt request",
+    "didnt ask",
+    "dont want",
+    "no longer want",
+    "want to unsubscribe",
+    "forgot your",
+    "cant see",
+    "cant read",
+    "was this helpful",
+    "was this email",
+    "how did we do",
+    "did you know",
+];
+
+/// The words of whoever wrote it: without what is quoted, and without what stands under their name.
+fn own(text: &str) -> String {
+    let ends = |line: &&str| {
+        let it = line.trim();
+        let low = it.to_lowercase();
+        let quotes =
+            it.ends_with(':') && ["wrote:", "schrieb:", "crit :", "crit:"].iter().any(|end| low.ends_with(end));
+        let passed_on = low.contains("original message") && it.starts_with('-') || low.contains("forwarded message");
+        !(quotes || passed_on || *line == "--" || *line == "-- " || it.starts_with("_____"))
+    };
+    let own = text.lines().take_while(ends).filter(|line| !line.trim_start().starts_with('>'));
+    own.collect::<Vec<_>>().join("\n")
+}
+
+/// What a text asks: whether there is a question in it to the person, and whether it ends with one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Asks {
+    any: bool,
+    last: bool,
+}
+
+/// After the question may stand so many words: "Thanks, Bo".
+const GOODBYE: usize = 8;
+
+fn asks(text: &str) -> Asks {
+    let own = own(text);
+    let (mut it, mut sentence, mut after) = (Asks::default(), vec![], 0);
+    for line in own.lines() {
+        for word in line.split_whitespace() {
+            after += 1;
+            // The mark in an address is no question.
+            let address = word.contains("://") || word.starts_with("www.");
+            sentence.push(word);
+            let bare = word.trim_end_matches([')', '"', '\'', '!', '*', '_', '\u{201d}', '\u{2019}']);
+            if !address && bare.ends_with('?') {
+                if !to_everybody(&sentence) {
+                    (it.any, after) = (true, 0);
+                }
+                sentence.clear();
+            } else if !address && bare.ends_with(['.', '!', ':']) {
+                sentence.clear();
+            }
+        }
+        // A head or a line of a list ends with its line. A sentence that was only broken goes on.
+        if line.trim().is_empty() {
+            sentence.clear();
+        }
+    }
+    it.last = it.any && after <= GOODBYE;
+    it
+}
+
+fn to_everybody(sentence: &[&str]) -> bool {
+    let plain = |word: &&str| word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let says = sentence.iter().map(plain).filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ");
+    says.is_empty() || EVERYBODY.iter().any(|it| says.starts_with(it))
+}
+
+/// The last of a talk, as whoever brought it knows it.
+pub(crate) struct Last<'a> {
+    pub talk: i64,
+    pub person: Option<i64>,
+    pub handle: &'a str,
+    pub text: &'a str,
+}
+
+/// Whether the last of this talk waits for the person. The caller has seen that it is not theirs, and went not to many.
+pub(crate) fn waits(w: &Connection, kind: Kind, it: &Last<'_>) -> Result<bool> {
+    // Agents have their own questions, and what was said in a meeting was said to all.
+    if matches!(kind, Kind::Agent | Kind::Meeting) || machine(it.handle) {
+        return Ok(false);
+    }
+    let asks = asks(it.text);
+    if !asks.any {
+        return Ok(false);
+    }
+    let took_part = took_part(w, it.talk)?;
+    if kind != Kind::Mail {
+        return Ok(took_part);
+    }
+    Ok(took_part && asks.last || wrote(w, it.person)?)
+}
+
+/// Whether a talk is worth the person's time, who says so, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Worth {
+    pub worth: bool,
+    pub said: u8,
+    pub why: &'static str,
+}
+
+/// The rules are not sure, so a model may say it.
+const OPEN: u8 = 0;
+const SURE: u8 = 1;
+const PERSON: u8 = 3;
+
+pub(crate) fn worth(w: &Connection, kind: Kind, it: &Last<'_>, came: &Came, robot: bool, waits: bool) -> Result<Worth> {
+    let says = |worth, said, why| Ok(Worth { worth, said, why });
+    if !came.mine
+        && let Some(worth) = told(w, it.person)?
+    {
+        return says(worth, PERSON, "");
+    }
+    // Agents, meetings and services bring only what is about the person.
+    if !matches!(kind, Kind::Mail | Kind::Message) || waits || came.mine {
+        return says(true, SURE, "");
+    }
+    if came.aside {
+        return says(false, SURE, "Your mailbox has it among adverts, networks and lists");
+    }
+    if came.important == Some(true) {
+        return says(true, SURE, "Your mailbox calls it important");
+    }
+    if came.bulk {
+        return says(false, SURE, "It went to many at once");
+    }
+    if kind == Kind::Message {
+        return says(!robot, SURE, "");
+    }
+    if !robot && (wrote(w, it.person)? || took_part(w, it.talk)?) {
+        return says(true, SURE, "You have written to them");
+    }
+    // A mailbox that marks what is important did not mark this one. Of any other only a machine is told from a person.
+    says(came.important.is_none() && !robot, OPEN, "")
+}
+
+/// What the person said of all that comes from there.
+fn told(w: &Connection, person: Option<i64>) -> Result<Option<bool>> {
+    let said = w
+        .prepare_cached("SELECT worth FROM people WHERE id = ?")?
+        .query_row([person], |r| r.get::<_, Option<bool>>(0))
+        .optional()?;
+    Ok(said.flatten())
+}
+
+fn took_part(w: &Connection, talk: i64) -> Result<bool> {
+    w.prepare_cached("SELECT EXISTS (SELECT 1 FROM entries WHERE talk = ? AND mine = 1)")?
+        .query_row([talk], |r| r.get(0))
+}
+
+fn wrote(w: &Connection, person: Option<i64>) -> Result<bool> {
+    w.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM people a JOIN people b ON coalesce(b.same, b.id) = coalesce(a.same, a.id)
+         WHERE a.id = ? AND b.wrote = 1)",
+    )?
+    .query_row([person], |r| r.get(0))
+}
+
+/// It matters while it happens, and a day later to nobody.
+pub(crate) fn brief(title: &str, text: &str) -> bool {
+    const NOW: &[&str] = &[
+        "boarding",
+        "check-in is open",
+        "check in now",
+        "time to check in",
+        "gate change",
+        "seat change",
+        "out for delivery",
+        "arriving today",
+        "starts in ",
+        "starting now",
+        "starting soon",
+        "happening now",
+        "is live now",
+        "verification code",
+        "security code",
+        "sign-in code",
+        "login code",
+        "one-time code",
+        "one-time password",
+        "ends today",
+        "ends tonight",
+        "today only",
+        "last chance",
+    ];
+    let low = format!("{title} {}", crate::cut(text, 400)).to_lowercase();
+    NOW.iter().any(|it| low.contains(it))
+}
+
+/// The person wrote to all who are in this talk, and by that knows them.
+pub(crate) fn knows(w: &Connection, talk: i64) -> Result<()> {
+    w.prepare_cached(
+        "UPDATE people SET wrote = 1 WHERE wrote = 0 AND id IN (SELECT person FROM entries WHERE talk = ? AND mine = 0)",
+    )?
+    .execute([talk])
+    .map(drop)
+}
+
+/// Of a file from before these rules: whom the person wrote to, and which of the open talks wait.
+pub(crate) fn begin(w: &Connection) -> Result<()> {
+    w.execute(
+        "UPDATE people SET wrote = 1 WHERE id IN (SELECT e.person FROM entries e JOIN feeds f ON f.key = e.feed AND f.kind <> 'agent'
+         WHERE e.mine = 0 AND EXISTS (SELECT 1 FROM entries m WHERE m.talk = e.talk AND m.mine = 1 AND m.at > e.at))",
+        [],
+    )?;
+    let mut all = w.prepare(
+        "SELECT t.id, f.kind, e.mine, e.person, coalesce(p.handle, ''), e.text FROM talks t JOIN feeds f ON f.key = t.feed
+         JOIN entries e ON e.id = (SELECT id FROM entries WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)
+         LEFT JOIN people p ON p.id = e.person WHERE t.stand < 3 AND t.bulk = 0 AND t.waits = 0",
+    )?;
+    let mut all = all.query([])?;
+    while let Some(row) = all.next()? {
+        let (talk, kinds, mine): (i64, String, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        let (person, handle, text): (Option<i64>, String, String) = (row.get(3)?, row.get(4)?, row.get(5)?);
+        if !mine && waits(w, talk_kind(&kinds), &Last { talk, person, handle: &handle, text: &text })? {
+            w.execute("UPDATE talks SET waits = 1 WHERE id = ?", params![talk])?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_is_one_to_the_person_and_not_what_stands_under_every_letter_of_a_shop() {
+        let of = |text: &str| {
+            let it = asks(text);
+            (it.any, it.last)
+        };
+        for text in [
+            "Your order has shipped. Questions? Please see our page.",
+            "Do you have any questions? Call us.",
+            "Need help?",
+            "Didn't request this? Ignore this mail.",
+            "It is at https://example.com/?q=a and www.example.com/?",
+            "Fine.\n\nOn Monday Ada wrote:\n> Is Thursday fine?",
+            "Thanks.\n-- \nBo\nWhat can we do for you?",
+            "See below.\n---------- Forwarded message ---------\nIs it ready?",
+            "Please let me know.",
+            "",
+        ] {
+            assert_eq!(of(text), (false, false), "{text}");
+        }
+        for text in [
+            "Is Thursday fine?",
+            "Hello,\n\nthe paper is out. Do you want\n350 g instead?\n\nThanks,\nBo",
+            "Kommst du am Freitag?",
+            "Questions? See our page. And you, are you coming on Friday?",
+        ] {
+            assert_eq!(of(text), (true, true), "{text}");
+        }
+        let long = "Is it fast? I tried it on two of them, and both took longer than the one that we had before.";
+        assert_eq!(of(long), (true, false));
+    }
+}
