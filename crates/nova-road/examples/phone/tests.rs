@@ -31,6 +31,7 @@ async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
         phone.open(thread).await.expect("read session");
         phone.say(thread, "say Back at the gate").expect("send");
         phone.until(|w| w.has(thread, "Back at the gate")).await.expect("agent answer");
+        assert_eq!(phone.desk.pick_words(thread), ("Nova Code".into(), "High".into()));
         let proof = call(&addr, "GET /proof").await;
         assert_eq!(proof["paired"], 1);
         assert_eq!(proof["relay"], true);

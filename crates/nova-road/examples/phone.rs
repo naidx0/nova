@@ -46,12 +46,20 @@ async fn online(url: &str) -> Trial<Device> {
     Ok(device)
 }
 
+// Pretend accepts custom model names. Keep its normal agent and effort.
+fn conversation(mut pick: Option<nova_model::Pick>) -> nova_model::Kind {
+    if let Some(it) = &mut pick {
+        it.model = Some("Nova Code".into());
+    }
+    nova_model::Kind::Thread { pick }
+}
+
 async fn session(folder: &Path) -> Trial<nova_model::ThingId> {
     let mut owner = Window::new(nova_link::Local::of(folder)?, Saved::new(), 31);
     owner.until(|w| w.listed && w.here() && w.agents).await.map_err(|_| "owner list")?;
     let id = owner.desk.new_tab(nova_desk::Strip::Agent);
     let pick = owner.desk.pick_of(id);
-    owner.desk.start(id, nova_model::Kind::Thread { pick }, "Harbour lights");
+    owner.desk.start(id, conversation(pick), "Harbour lights");
     owner
         .until(|w| w.desk.thing(id).is_some_and(|t| t.rev > 0 && t.name == "Harbour lights"))
         .await
@@ -81,7 +89,7 @@ async fn day(folder: &Path) -> Trial<()> {
     ] {
         let id = owner.desk.new_tab(nova_desk::Strip::Agent);
         let pick = owner.desk.pick_of(id);
-        owner.desk.start(id, nova_model::Kind::Thread { pick }, name);
+        owner.desk.start(id, conversation(pick), name);
         owner
             .until(|w| w.desk.thing(id).is_some_and(|t| t.rev > 0 && t.name == name))
             .await
