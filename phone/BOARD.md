@@ -4,8 +4,8 @@ APP: Linux x86_64, no local Xcode or simulator. Issue 650 accepts comments. Use 
 
 | Part | Owner | Try | Evidence and next step |
 |---|---|---|---|
-| 01 Road | Integration | 3 | 24bc47b on Mac built both Rust slices and compiled Swift. Link failed on three res_9 symbols in netdev. Add libresolv. No pictures yet. Linux nova-link wasm build passed. |
-| 02 Engine | Fixture | 3 | Both fixture tests pass on Linux and Mac, including the host witness for one reply on the private relay. Swift host walk pending. |
-| 03 Bridge | Core | 2 | 2685328 passed both locked Rust walk tests on Linux in 17.04 s. Paired, sent, received and reopened. Rejected splice recovered without replay. |
-| 04 App | Views | 2 | 3a27eae passed 12 Swift tests. Focus, replacement frames and typed question targeting each failed before the fix. Core typechecked on Linux. Await first Xcode build. |
-| 05 Review | Independent critic | 1 | Static findings on stale rows, stuck frames, free answers and incomplete evidence addressed. No pictures yet. Next inspect four attachments and film. Two independent visual passes still required. |
+| 01 Road | Integration | 4 | ee21cb526 linked with libresolv. Mac job 52482136693 passed 12 tests and the simulator walk, 1 pairing, 1 turn. [Film](https://raw.githubusercontent.com/naidx0/nova/phone-out/ee21cb526/walk.mp4#t=88). Fixture invitation. Camera, Face ID and device Keychain unverified. |
+| 02 Engine | Fixture | 4 | ee21cb526 passed the Swift host walk and all 18 road library tests. Extended the fixture to witness permission, steering, stopping and a real relay outage. |
+| 03 Bridge | Core | 3 | bde6fb6 passed all 3 Rust walks including uploading and removing a photo. Full frame recovery and encrypted reopening passed. Check live picture presentation. |
+| 04 App | Views | 3 | 15 host Swift tests passed. New composer uses PhotosPicker and the system keyboard with dictation. Verify the new walk on both phones and looks. |
+| 05 Review | Independent critic | 2 | [Before](https://raw.githubusercontent.com/naidx0/nova/phone-out/ee21cb526/02-Sessions.png). Dropped idle circles, repeated headings and redundant Here. [Session before](https://raw.githubusercontent.com/naidx0/nova/phone-out/ee21cb526/04-Reply.png). Review the next pictures and film. Performance, full GOAL walk and two clean reviews still open. |
