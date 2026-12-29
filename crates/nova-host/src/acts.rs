@@ -1,0 +1,812 @@
+//! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
+
+use crate::{
+    accounts, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms, routines,
+    servers,
+    tools::{self, refuse},
+    turn::{self, Order},
+    windows, words,
+};
+use nova_model::{
+    Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
+    Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tool, WANTS, Wants, Who, Work, Workspace,
+    tools::NAMED,
+};
+use nova_store::{Result, Write};
+use std::path::Path;
+use tokio::task::spawn_blocking;
+
+/// The longest message, in bytes. Longer things belong in a file.
+const LONG: usize = 1 << 20;
+const NAME: usize = 200;
+/// The longest address, or program for a terminal. Each window gets it with every change of the row.
+const ADDRESS: usize = 8 << 10;
+const NEWER: &str = "This was made with a newer Nova. Update Nova on this computer to use it.";
+/// To a newer window, maybe on another computer.
+pub const OLD: &str = "The Nova that does the work is too old for this. Update Nova on that computer.";
+/// Says nothing about the question: it may not be this window's to know.
+pub const OVER: &str = "This question is no longer open, so the answer was not used.";
+
+/// What is left to do once the change is kept.
+pub type Then = Option<(ThingId, Order)>;
+
+/// Whether the files or the folder that an act names are there. A disk can take long to say so, one that is away takes
+/// very long, so this is asked before the lock and beside everything else.
+pub async fn there(act: &Act) -> bool {
+    let (paths, is): (_, fn(&Path) -> bool) = match act {
+        Act::MakeWorkspace { folder: Some(folder), .. } => (vec![folder.clone()], Path::is_dir),
+        Act::Say { files, .. } => (files.iter().filter(|it| !it.starts_with(NAMED)).cloned().collect(), Path::exists),
+        Act::Program { file: Some(file), .. } if !file.is_empty() => (vec![file.clone()], Path::is_file),
+        _ => return true,
+    };
+    let look = move || paths.iter().map(Path::new).all(|p| p.is_absolute() && is(p));
+    spawn_blocking(look).await.unwrap_or(false)
+}
+
+pub fn perform(
+    w: &mut Write,
+    act: &Act,
+    by: Who,
+    nova: ThingId,
+    there: bool,
+    agent_is_here: impl Fn(&str) -> bool,
+) -> Result<Then> {
+    match act {
+        Act::Rename { id, .. }
+        | Act::Move { id, .. }
+        | Act::Group { id, .. }
+        | Act::Pin { id, .. }
+        | Act::Settle { id, .. }
+        | Act::Delete { id }
+            if *id == nova =>
+        {
+            return refuse(NoCode::Invalid, "This is Nova itself. It always stays where it is.");
+        }
+        Act::MakeWorkspace { id, name, folder } => {
+            free(w.row(id.0)?)?;
+            if !there {
+                return refuse(NoCode::Invalid, "This folder is not there. Choose another one.");
+            }
+            w.put_workspace(Workspace::new(*id, named(name)?, folder.clone(), w.now))?;
+        }
+        Act::Program { agent, file } => {
+            if !agent_is_here(agent) {
+                return refuse(NoCode::Missing, "Nova does not know this agent.");
+            }
+            if !there {
+                return refuse(NoCode::Invalid, "There is no such file. Choose another one.");
+            }
+            health::chose(w, agent, file.as_ref())?;
+        }
+        // What it does is not in the store.
+        Act::Clear => {}
+        // Done before it could come here: see `local`.
+        Act::Local(_) => return refuse(NoCode::Invalid, OLD),
+        Act::Rights(rights) => health::let_agents(w, *rights)?,
+        Act::DropLasting(it) => w.change_thing(nova, |row| row.lasting.retain(|one| one != it))?,
+        Act::RightsHere { thing, rights } => {
+            let it = thing_of(w, *thing)?;
+            if !it.is_thread() || it.inside {
+                return refuse(NoCode::Invalid, "Only a session with an agent of its own can be told that.");
+            }
+            health::let_here(w, *thing, *rights)?;
+        }
+        Act::Account(it) => {
+            if !agent_is_here(it.agent()) {
+                return refuse(NoCode::Missing, "Nova does not know this agent.");
+            }
+            return accounts::perform(w, it);
+        }
+        Act::RenameWorkspace { id, name } => {
+            w.put_workspace(Workspace { name: named(name)?, ..found(w.workspace(*id)?)? })?;
+        }
+        Act::CloseWorkspace { id, closed } => {
+            w.put_workspace(Workspace { closed: *closed, ..found(w.workspace(*id)?)? })?;
+        }
+        Act::Make { id, workspace, kind, name } => {
+            free(w.row(id.0)?)?;
+            found(w.workspace(*workspace)?)?;
+            match kind {
+                Kind::Thread { pick: Some(pick) } => here(&agent_is_here, pick)?,
+                Kind::Page { url: long, .. } | Kind::Terminal { shell: Some(long) } if long.len() > ADDRESS => {
+                    return refuse(NoCode::Invalid, "This address is too long.");
+                }
+                Kind::Unknown(_) => return refuse(NoCode::Failed, NEWER),
+                _ => {}
+            }
+            let name = match (name, kind) {
+                (Some(name), _) => named(name)?,
+                (None, Kind::Thread { .. }) => words::NEW.into(),
+                (None, Kind::Page { url, .. }) if !url.is_empty() => words::clip(url, NAME),
+                (None, Kind::Page { .. }) => "New page".into(),
+                (None, Kind::Terminal { .. }) => "Terminal".into(),
+                (None, Kind::Room) => "Room".into(),
+                (None, Kind::Unknown(_)) => "Something new".into(),
+            };
+            w.put_thing(Thing::new(*id, *workspace, kind.clone(), name, w.now))?;
+            if matches!(kind, Kind::Thread { .. }) {
+                rooms::placed(w, *id, Some(*workspace))?;
+            }
+        }
+        Act::Rename { id, name } => {
+            w.put_thing(Thing { name: named(name)?, ..thing_of(w, *id)? })?;
+            w.set_renamed(*id)?;
+            rooms::renamed(w, *id)?;
+        }
+        Act::NameAnew { id } => {
+            let it = thing_of(w, *id)?;
+            if !it.is_thread() || *id == nova {
+                return refuse(NoCode::Invalid, "Only a session can be named by its agent.");
+            }
+            if turn::first(w, *id)?.is_none() {
+                return refuse(NoCode::Late, "Nothing was said in it yet.");
+            }
+            return Ok(Some((*id, Order::Name)));
+        }
+        Act::Names { id, on } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            w.put_thing(Thing { unnamed: !on, ..thing_of(w, *id)? })?;
+        }
+        Act::Renews { id, on } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            w.put_thing(Thing { renews: *on, ..thing_of(w, *id)? })?;
+        }
+        Act::AgentMay { id, agent, rights } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            if !agent_is_here(agent) {
+                return refuse(NoCode::Missing, "Nova does not know this agent.");
+            }
+            health::let_agent(w, nova, agent, *rights)?;
+        }
+        Act::Group { id, group } => {
+            let group = group.as_deref().map(named).transpose()?;
+            w.put_thing(Thing { group, ..thing_of(w, *id)? })?;
+        }
+        Act::Nick { id, nick } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer has a short name.");
+            }
+            let nick: String =
+                nick.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(nova_model::NICK).collect();
+            let nick = nick.trim_end().to_owned();
+            w.put_thing(Thing { nick: (!nick.is_empty()).then_some(nick), ..thing_of(w, *id)? })?;
+        }
+        Act::Face { id, face } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has a face.");
+            }
+            if face.as_ref().is_some_and(|it| [&it.color, &it.shape].iter().any(|name| name.len() > 20)) {
+                return refuse(NoCode::Invalid, "Nova has no such face.");
+            }
+            let thing = thing_of(w, *id)?;
+            // One that was chosen earlier can come later, from a window that was away.
+            if face.as_ref().is_none_or(|new| thing.face.as_ref().is_none_or(|old| old.at <= new.at)) {
+                w.put_thing(Thing { face: face.clone(), ..thing })?;
+            }
+        }
+        Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
+        Act::Pick { id, pick } => {
+            here(&agent_is_here, pick)?;
+            let mut thing = thing_of(w, *id)?;
+            let Kind::Thread { pick: usual } = &mut thing.kind else {
+                return refuse(NoCode::Invalid, "Nobody answers here.");
+            };
+            let other = usual.as_ref().is_none_or(|was| (&was.agent, &was.model) != (&pick.agent, &pick.model));
+            *usual = Some(pick.clone());
+            // The one at work is chosen again: then it goes on, and nobody else gets what waits.
+            let stays = thing.at_it.as_ref() == Some(pick);
+            w.put_thing(thing)?;
+            if other {
+                decisions::chose(w, *id, &Does::Model)?;
+            }
+            if stays && turn::waits_for(w, *id, pick)? {
+                return Ok(Some((*id, Order::Look)));
+            }
+        }
+        Act::Went { id, url, title } => {
+            let mut thing = thing_of(w, *id)?;
+            let Kind::Page { url: at, .. } = &mut thing.kind else {
+                return refuse(NoCode::Invalid, "This is not a page.");
+            };
+            if url.is_empty() || url.len() > ADDRESS {
+                return refuse(NoCode::Invalid, "This address is too long.");
+            }
+            at.clone_from(url);
+            if !w.renamed(*id)? {
+                let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                thing.name = words::clip(if title.is_empty() { url } else { &title }, NAME);
+            }
+            w.put_thing(thing)?;
+        }
+        Act::Move { id, workspace } => {
+            let workspace = found(w.workspace(*workspace)?)?.id;
+            let t = thing_of(w, *id)?;
+            if t.is_thread() && !t.inside && t.routine.is_none() && t.workspace != workspace {
+                rooms::placed(w, *id, Some(workspace))?;
+            }
+            let other = t.workspace != workspace;
+            w.put_thing(Thing { workspace, ..t })?;
+            if other {
+                decisions::chose(w, *id, &Does::Folder)?;
+            }
+        }
+        Act::Settle { id, settled } => {
+            let mut row = thing_of(w, *id)?;
+            row.settle(*settled);
+            w.put_thing(row)?;
+            if *settled {
+                // Its helpers are away with it, so nothing of them is asked any more either.
+                for it in jobs::with_helpers(w, *id)? {
+                    decisions::helped(w, it)?;
+                    decisions::learn::settles(w, it)?;
+                }
+            }
+            if thing_of(w, *id)?.is_thread() {
+                jobs::settled(w, *id, *settled)?;
+            }
+        }
+        Act::Delete { id } => {
+            thing_of(w, *id)?;
+            decisions::helped(w, *id)?;
+            rooms::deleted(w, *id)?;
+            plans::deleted(w, *id)?;
+            drafts::deleted(w, *id)?;
+            decisions::copy_waits(w, &Thing { copy: None, ..thing_of(w, *id)? })?;
+            // What its helpers said goes with it, and what helpers of theirs did.
+            let mut all = vec![*id];
+            while let Some(id) = all.pop() {
+                turn::disallow(w, id)?;
+                foreign::forget(w, id)?;
+                all.extend(w.started_by(id)?.into_iter().filter(|it| it.inside).map(|it| it.id));
+                w.delete_thing(id)?;
+            }
+            return Ok(Some((*id, Order::Leave)));
+        }
+        Act::Seen { id } | Act::Unseen { id } => {
+            let mut thing = thing_of(w, *id)?;
+            match (act, &thing.mark) {
+                (Act::Seen { .. }, Mark::Fresh) => thing.mark = Mark::Seen,
+                (Act::Unseen { .. }, Mark::Idle | Mark::Seen) => thing.mark = Mark::Fresh,
+                _ => {}
+            }
+            w.put_thing(thing)?;
+        }
+        Act::With { id, to } => {
+            let mut thing = thing_of(w, *id)?;
+            let owner = to.filter(|to| to != id).map(|to| thing_of(w, to)).transpose()?;
+            let tool = |t: &Thing| matches!(t.kind, Kind::Page { .. } | Kind::Terminal { .. });
+            if !tool(&thing) || owner.as_ref().is_some_and(|it| !it.is_thread()) {
+                return refuse(NoCode::Invalid, "Only pages and terminals belong to a session.");
+            }
+            thing.with = *to;
+            w.put_thing(thing)?;
+        }
+        Act::Later { thing, until } => {
+            let mut thing = thing_of(w, *thing)?;
+            if thing.mark != Mark::Asks {
+                return refuse(NoCode::Late, "Nothing here waits for you any more.");
+            }
+            thing.times.later = *until;
+            w.put_thing(thing)?;
+        }
+        Act::Say { thing, item, text, files, pick, how } => {
+            if !there {
+                return refuse(NoCode::Invalid, "One of the files is not there any more.");
+            }
+            if *thing == nova && by == Who::Me {
+                errands::answered(w)?;
+            }
+            if by == Who::Me {
+                tools::typed(w, *item, text)?;
+                if how.uses_draft() {
+                    drafts::sent(w, *thing, text)?;
+                } else {
+                    w.keep_draft_for(*item)?;
+                }
+                // Who speaks to a helper of a settled session goes on with that session.
+                for id in jobs::whom_it_helps(w, *thing)? {
+                    w.change_thing(id, |it| it.settled = false)?;
+                }
+            }
+            return rooms::say(w, *thing, *item, text, files, pick.clone(), by, *how, None, agent_is_here);
+        }
+        Act::TakeBack { item } => {
+            let mut item = found(w.item(*item)?)?;
+            let Body::Said(said) = &mut item.body else { return refuse(NoCode::Invalid, "This is not a message.") };
+            // The agent has it and may not have read it. What becomes of that stands at the message.
+            if said.sent == Sent::Starting && item.stands.is_some() && !matches!(said.by, Who::Agent(_)) {
+                return Ok(Some((item.thing, Order::TakeBack(item.id))));
+            }
+            if said.sent != Sent::Waiting {
+                return refuse(NoCode::Late, "It is too late to take this back.");
+            }
+            said.sent = Sent::TakenBack;
+            let from = if let Who::Agent(from) = said.by { Some((from, said.text.clone())) } else { None };
+            let thing = item.thing;
+            w.put_item(item.clone())?;
+            // Before that one rests: whoever waits for it hears why, and not only that it is over.
+            let then = from
+                .filter(|it| it.0 != thing)
+                .map_or(Ok(None), |(from, text)| tools::cancelled(w, thing, item.id, from, &text))?;
+            if w.turn(thing)?.is_none() && w.unfinished(thing)?.is_empty() {
+                rests(w, thing)?;
+            }
+            return Ok(then);
+        }
+        Act::SendAgain { item } | Act::SendAgainWith { item, .. } => {
+            let mut item = found(w.item(*item)?)?;
+            let Body::Said(said) = &mut item.body else { return refuse(NoCode::Invalid, "This is not a message.") };
+            if !matches!(said.sent, Sent::Unsure | Sent::NotSent) {
+                return refuse(NoCode::Late, "This message does not need to be sent again.");
+            }
+            if let Act::SendAgainWith { pick, .. } = act {
+                here(&agent_is_here, pick)?;
+                let mut thread = thing_of(w, item.thing)?;
+                let Kind::Thread { pick: usual } = &mut thread.kind else {
+                    return refuse(NoCode::Invalid, "Nobody answers here.");
+                };
+                *usual = Some(pick.clone());
+                said.pick = Some(pick.clone());
+                w.put_thing(thread)?;
+            } else {
+                if let Some(Kind::Thread { pick: Some(chosen) }) = w.thing(item.thing)?.map(|it| it.kind) {
+                    said.pick = Some(chosen);
+                }
+                here(&agent_is_here, &found(said.pick.clone())?)?;
+            }
+            return send_again(w, item);
+        }
+        Act::SendNow { item } => {
+            let item = found(w.item(*item)?)?;
+            let Body::Said(said) = &item.body else { return refuse(NoCode::Invalid, "This is not a message.") };
+            // Its program may have it and not have read it: a command runs that takes long.
+            let there = said.sent == Sent::Starting && item.stands.is_some() && !matches!(said.by, Who::Agent(_));
+            if said.sent != Sent::Waiting && !there {
+                return refuse(NoCode::Late, "This message does not wait any more.");
+            }
+            decisions::sent_by_hand(w, item.id)?;
+            return Ok(Some((item.thing, Order::Now(turn::Attempt::of(&item)))));
+        }
+        Act::Switch { thing, pick } => {
+            here(&agent_is_here, pick)?;
+            return turn::hands_over(w, *thing, pick);
+        }
+        Act::Stop { thing } => {
+            let mut row = thing_of(w, *thing)?;
+            if !row.busy() {
+                return refuse(NoCode::Late, "Nothing is running here.");
+            }
+            turn::nobody_goes_on(w, *thing)?;
+            // Nobody has begun, and nobody will.
+            if row.waits {
+                crate::turn::never_sent(w, *thing, &nova_model::Why::Stopped)?;
+                return Ok(None);
+            }
+            if w.turn(*thing)?.is_none() {
+                if row.from.is_some() {
+                    tools::stop_recovery(w, *thing)?;
+                }
+                tools::let_go(w, *thing)?;
+                plans::stop(w, *thing)?;
+                // It never had a turn, its program only starts. That it was stopped is its end, as of one that waits its turn.
+                if row.from.is_some() && tools::latest_end(w, *thing)?.is_none() {
+                    turn::never_sent(w, *thing, &nova_model::Why::Stopped)?;
+                }
+                // No turn will end to withdraw the queue. A later message gets its own chance.
+                let open = w.unfinished(*thing)?;
+                let mut rest = open.is_empty();
+                for item in open {
+                    if matches!(&item.body, Body::Said(said) if said.sent == Sent::Waiting) {
+                        // A retry can still point at the previous attempt's end.
+                        withdraw(w, &row, item, None)?;
+                        rest = true;
+                    }
+                }
+                if rest {
+                    rests(w, *thing)?;
+                }
+                return Ok(Some((*thing, Order::Stop)));
+            }
+            turn::stops(w, *thing)?;
+            // A late answer would otherwise look like a new message after Stop.
+            for wait in w.waits_of(*thing)? {
+                if wait.upon.is_some() {
+                    w.end_wait(wait.id)?;
+                }
+            }
+            row.line = "Stopping".into();
+            w.put_thing(row)?;
+            return Ok(Some((*thing, Order::Stop)));
+        }
+        Act::StopCall { thing, call } => {
+            let item = found(w.item_in(*thing, *call)?)?;
+            let Body::Call(it) = &item.body else { return refuse(NoCode::Invalid, "This is not a command.") };
+            if it.state != CallState::Running {
+                return refuse(NoCode::Late, "It has ended already.");
+            }
+            if !it.behind && !matches!(it.tool, Tool::Run | Tool::Agent) {
+                return refuse(NoCode::Invalid, "This is not a command.");
+            }
+            if thing_of(w, *thing)?.inside {
+                return refuse(NoCode::Invalid, "It is a command of a helper. Stop the one who asked for it.");
+            }
+            return Ok(Some((*thing, Order::StopCall(*call))));
+        }
+        Act::Job { thing, .. } => {
+            thing_of(w, *thing)?;
+        }
+        Act::End { thing } => {
+            if !thing_of(w, *thing)?.busy() {
+                return refuse(NoCode::Late, "Nothing is running here.");
+            }
+            return Ok(Some((*thing, Order::End)));
+        }
+        Act::Shorten { thing } => {
+            let it = thing_of(w, *thing)?;
+            if it.busy() {
+                return refuse(NoCode::Late, "It is at work. Its memory can be shortened when it rests.");
+            }
+            if it.fill.is_none() {
+                return refuse(NoCode::Late, "There is nothing in its memory yet.");
+            }
+            turn::shortens(w, *thing)?;
+            return Ok(Some((*thing, Order::Shorten)));
+        }
+        Act::Copy { thing, take } => copies::wants(w, *thing, take.then_some(Who::Me))?,
+        Act::Goal { ask, command, turns, share } => {
+            goals::begins(w, *ask, command, *turns, *share)?;
+            let begin = Act::Answer { ask: *ask, answer: Answer::Picked(vec![0]) };
+            return perform(w, &begin, by, nova, there, agent_is_here);
+        }
+        Act::Disallow { thing } => {
+            thing_of(w, *thing)?;
+            turn::disallow(w, *thing)?;
+            return Ok(Some((*thing, Order::Disallow)));
+        }
+        Act::Answer { ask, answer } => {
+            // A question's item has the question's own id: an answer finds that one or none.
+            let Some(mut item) = w.item(ItemId(ask.0))? else { return refuse(NoCode::Late, OVER) };
+            // A run-scoped question cannot reach an agent whose turn has ended or is already stopping.
+            if let Some(run) = item.run
+                && (w.turn(item.thing)?.is_none_or(|t| t.run != run)
+                    || turn::stop_boundary(w, run)?.is_some_and(|last| item.n <= last))
+            {
+                return refuse(NoCode::Late, OVER);
+            }
+            let Body::Ask(asked) = &mut item.body else { return refuse(NoCode::Late, OVER) };
+            if asked.state != AskState::Open {
+                return refuse(NoCode::Late, OVER);
+            }
+            let long = matches!(answer, Answer::Words(words) if words.len() > LONG);
+            // Their own press at the page of that agent, which says less than any answer in the talk.
+            let just_this = asked.text == nova_model::SIGN_INS
+                && *answer == Answer::Words(nova_model::JUST_THIS.into())
+                && by == Who::Me;
+            if long || !just_this && !answer.fits(&asked.kind) {
+                return refuse(NoCode::Invalid, "This does not answer the question.");
+            }
+            // It moves the owner's own mouse, or says what they did themselves.
+            if asked.needs.is_some() && by != Who::Me {
+                return refuse(NoCode::Forbidden, "Only the person at this computer answers that.");
+            }
+            asked.state = AskState::Answered(answer.clone());
+            if asked.needs.is_some() {
+                let thing = item.thing;
+                w.put_item(item)?;
+                windows::goes_on(w, thing)?;
+                return Ok(None);
+            }
+            let refused = *answer == Answer::Deny && matches!(asked.kind, AskKind::Permission { .. });
+            if let AskKind::Permission { tool, target, .. } = &asked.kind
+                && refused
+            {
+                never_ran(w, item.thing, tool, target)?;
+            }
+            let mut heard = answer.clone();
+            if let (Answer::AllowAlways, AskKind::Permission { tool, target, .. }) = (answer, &asked.kind) {
+                if asked.wants == Wants::Outside && by == Who::Me {
+                    turn::allow_lasting(w, nova, item.thing, tool, target)?;
+                    // Its program keeps nothing, so that it can be taken back.
+                    heard = Answer::Allow;
+                } else {
+                    turn::allow(w, item.thing, tool, target, asked.wants)?;
+                }
+            }
+            let own = item.run.is_none().then(|| asked.clone());
+            let thing = item.thing;
+            w.put_item(item)?;
+            let said = match own {
+                Some(own) => tools::answered(w, thing, ItemId(ask.0), &own, answer, by)?,
+                None => None,
+            };
+            if !w.unfinished(thing)?.iter().any(|i| matches!(i.body, Body::Ask(_))) {
+                w.change_thing(thing, |it| it.mark = Mark::Working { work: Work::Think })?;
+            }
+            // Nobody sits there who could think of something else with it, so a no is the end.
+            if refused && routines::alone(w, thing)? {
+                turn::stops(w, thing)?;
+                return Ok(Some((thing, Order::Stop)));
+            }
+            return Ok(said.or(Some((thing, Order::Answer(*ask, heard)))));
+        }
+        Act::Decide { decision, choice, asked } => {
+            let choice = decisions::decide(w, *decision, choice, *asked)?;
+            let goes_on = w.decision(*decision)?.and_then(|it| tools::go_on(&it, choice));
+            if let Some(item) = goes_on.map_or(Ok(None), |item| w.item(item))?
+                && matches!(&item.body, Body::Said(said) if said.sent == Sent::NotSent)
+            {
+                return send_again(w, item);
+            }
+        }
+        Act::Undo { decision } => return decisions::undo(w, *decision),
+        Act::Room(it) => rooms::perform(w, it, nova)?,
+        Act::Control(it) => return decisions::control(w, it),
+        Act::Routine(it) => return routines::perform(w, it, nova),
+        Act::Server(it) => return servers::perform(w, it),
+        Act::SwitchSkill { workspace, skill, on } => {
+            if !crate::skills::valid(skill) {
+                return refuse(NoCode::Invalid, "Choose a skill in the list.");
+            }
+            let mut project = found(w.workspace(*workspace)?)?;
+            if project.switch_skill(skill, *on) {
+                crate::skills::changed(w, *workspace)?;
+                w.put_workspace(project)?;
+            }
+        }
+        Act::Plan(it) => return plans::perform(w, it, agent_is_here),
+        Act::Draft(it) => drafts::perform(w, it)?,
+        Act::Remember { id, text, at, .. } if [ROLE, WANTS].contains(id) => own::write(w, *id, text, *at)?,
+        Act::Remember { id, text, folder, at } => {
+            let before = match w.row(id.0)? {
+                None => None,
+                Some(Row::Memory(memory)) => Some(memory),
+                Some(_) => return refuse(NoCode::Clash, "This is already there."),
+            };
+            let (text, folder) = (memory::sentence(text)?, folder.as_deref().map(memory::folder));
+            let it = match before {
+                // Check before an approval can remove another sentence or start a comparison.
+                Some(before) if !before.accepts(*at, &text) => return Ok(None),
+                Some(before) => {
+                    // It waited for this press, and so did what it does to another one.
+                    let old =
+                        if let Came::Outside { instead: Some(old), .. } = before.came { w.memory(old)? } else { None };
+                    let it = Memory { text, folder, came: Came::Here, over: None, ..before };
+                    if let Some(old) = old { decisions::over(w, it, &old)? } else { it }
+                }
+                None => Memory::new(*id, text, folder, None, at.unwrap_or(w.now)),
+            };
+            decisions::keeps_at(w, it, *at)?;
+        }
+        Act::Forget { id, at } => w.delete_memory_at(*id, *at)?,
+        Act::Know(it) => decisions::knows(w, (**it).clone())?,
+        Act::Recall(it) => {
+            if w.memory(it.id)?.is_none() {
+                decisions::both(w, it)?;
+                // One for everything was never gone when only a project had it otherwise.
+                if !w.memories()?.iter().any(|one| one.text == it.text && one.folder == it.folder) {
+                    decisions::keeps(w, Memory { text: memory::sentence(&it.text)?, ..(**it).clone() })?;
+                }
+            }
+        }
+        // See `Host::act`, and `Host::do_changes`.
+        Act::Unknown(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
+    }
+    Ok(None)
+}
+
+/// Where the words go, when they can be said there.
+pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String]) -> Result<Thing> {
+    let to = thing_of(w, thing)?;
+    if to.inside {
+        let words = "This helper works within another agent's program. Write to the one that asked it.";
+        return refuse(NoCode::Invalid, words);
+    }
+    if w.item(item)?.is_some() {
+        return refuse(NoCode::Clash, "This message is already there.");
+    }
+    if text.trim().is_empty() && files.is_empty() {
+        return refuse(NoCode::Invalid, "There is nothing to send.");
+    }
+    if text.len() + words::files_size(files) > LONG {
+        return refuse(NoCode::Invalid, "This is too long to send. Put it in a file and send that.");
+    }
+    Ok(to)
+}
+
+/// Nova wrote these words in the person's name. They cannot settle a draft replayed later.
+pub fn generated(
+    w: &mut Write,
+    thing: ThingId,
+    item: ItemId,
+    text: &str,
+    how: How,
+    agent_is_here: impl Fn(&str) -> bool,
+) -> Result<Then> {
+    w.keep_draft_for(item)?;
+    say(w, thing, item, text, &[], None, Who::Me, how, agent_is_here)
+}
+
+/// Queue a follow-up from work already running in this thread.
+pub fn next(w: &mut Write, thing: ThingId, item: ItemId, text: &str, by: Who) -> Result<Then> {
+    say(w, thing, item, text, &[], None, by, How::Next, |_| true)
+}
+
+/// Words to a thread, from a person or from an agent.
+#[expect(clippy::too_many_arguments, reason = "it is what an `Act::Say` holds, and who says it")]
+pub fn say(
+    w: &mut Write,
+    thing: ThingId,
+    item: ItemId,
+    text: &str,
+    files: &[String],
+    pick: Option<Pick>,
+    by: Who,
+    how: How,
+    agent_is_here: impl Fn(&str) -> bool,
+) -> Result<Then> {
+    let mut to = fits(w, thing, item, text, files)?;
+    let (pick, sent) = match &mut to.kind {
+        Kind::Thread { pick: usual } => {
+            let Some(pick) = pick.or_else(|| usual.clone()) else {
+                return refuse(NoCode::Invalid, "Choose who should answer first.");
+            };
+            here(&agent_is_here, &pick)?;
+            *usual = Some(pick.clone());
+            (Some(pick), Sent::Waiting)
+        }
+        Kind::Room => (None, Sent::Taken),
+        _ => return refuse(NoCode::Invalid, "Nobody reads messages here."),
+    };
+    if to.name == words::NEW {
+        to.called_after(text, files);
+    }
+    to.settled = false;
+    to.touched = w.now;
+    let runs = sent == Sent::Waiting;
+    w.put_thing(to)?;
+    if by == Who::Me {
+        tools::person(w, thing)?;
+        tools::names_it(w, thing, files)?;
+        decisions::learn::hears(w, thing, text)?;
+    }
+    foreign::hears(w, thing, &by, text)?;
+    let mut added = w.add(
+        thing,
+        item,
+        None,
+        Body::Said(Said { by, text: text.into(), files: files.into(), pick, sent, answers: vec![], left_out: false }),
+    )?;
+    if !runs {
+        return Ok(None);
+    }
+    if how.is_next() {
+        added.stands = Some(added.n);
+        w.put_item(added.clone())?;
+    }
+    goes_on(w, thing)?;
+    let order = match how {
+        How::Now | How::KeepDraftNow => Order::Steer(turn::Attempt::of(&added)),
+        How::Next | How::KeepDraftNext => Order::Look,
+    };
+    Ok(Some((thing, order)))
+}
+
+fn found<T>(it: Option<T>) -> Result<T> {
+    it.map_or_else(|| refuse(NoCode::Missing, "This is not there any more."), Ok)
+}
+
+fn free(row: Option<Row>) -> Result<()> {
+    if row.is_some() { refuse(NoCode::Clash, "This is already there.") } else { Ok(()) }
+}
+
+fn named(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() { refuse(NoCode::Invalid, "It needs a name.") } else { Ok(words::clip(name, NAME)) }
+}
+
+fn here(is: &impl Fn(&str) -> bool, pick: &Pick) -> Result<()> {
+    if !is(&pick.agent) {
+        let words = nova_model::gone(&pick.agent).map(nova_model::no_longer);
+        return refuse(NoCode::Invalid, words.unwrap_or_else(|| "This agent is not on this computer.".into()));
+    }
+    if [&pick.model, &pick.effort].into_iter().flatten().any(|name| name.len() > NAME) {
+        return refuse(NoCode::Invalid, "There is no model with such a long name.");
+    }
+    Ok(())
+}
+
+fn thing_of(w: &Write, id: ThingId) -> Result<Thing> {
+    match w.row(id.0)? {
+        Some(Row::Thing(thing)) => Ok(thing),
+        Some(Row::Unknown(_)) => refuse(NoCode::Failed, NEWER),
+        _ => refuse(NoCode::Missing, "This is not there any more."),
+    }
+}
+
+/// A message that waits goes to nobody. `run`: the last that had it.
+pub fn withdraw(w: &mut Write, row: &Thing, mut item: Item, run: Option<RunId>) -> Result<()> {
+    if let Body::Said(said) = &mut item.body {
+        said.sent = Sent::NotSent;
+        if matches!(said.by, Who::Agent(_)) {
+            tools::withdrawn(w, row, item.id)?;
+        }
+    }
+    item.run = run;
+    w.put_item(item)
+}
+
+/// The person sends a message again, also one between agents.
+fn send_again(w: &mut Write, mut item: Item) -> Result<Then> {
+    decisions::sent_by_hand(w, item.id)?;
+    plans::resend(w, item.thing, item.id)?;
+    if let Body::Said(said) = &mut item.body {
+        said.sent = Sent::Waiting;
+    }
+    let thing = item.thing;
+    w.put_item(item)?;
+    tools::person(w, thing)?;
+    goes_on(w, thing)?;
+    Ok(Some((thing, Order::Look)))
+}
+
+/// The step that asked whether it may stands there as one that runs.
+fn never_ran(w: &mut Write, thing: ThingId, tool: &Tool, target: &str) -> Result<()> {
+    for mut item in w.unfinished(thing)? {
+        if let Body::Call(call) = &mut item.body
+            && (&call.tool, &*call.target) == (tool, target)
+        {
+            call.state = CallState::Refused;
+            w.put_item(item)?;
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// A message waits. If nothing runs, it is about to.
+pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
+    decisions::helped(w, thing)?;
+    let mut thing = thing_of(w, thing)?;
+    if !thing.busy() {
+        thing.mark = Mark::Working { work: Work::Think };
+        thing.line = words::STARTING.into();
+    }
+    // Its copy is gone, so it is back in the project.
+    if thing.goal.as_ref().is_some_and(Goal::over) && thing.copy.as_ref().is_none_or(|copy| !copy.counts()) {
+        (thing.goal, thing.copy) = (None, None);
+    }
+    thing.settled = false;
+    thing.touched = w.now;
+    w.put_thing(thing)
+}
+
+/// Nothing waits any more: back to what came of the last turn.
+pub fn rests(w: &mut Write, id: ThingId) -> Result<()> {
+    let mut thing = thing_of(w, id)?;
+    thing.waits = false;
+    let last = w.newest(id, 0, 100)?.into_iter().find_map(|i| match i.body {
+        Body::Ended(ended) => Some((i.run, ended)),
+        _ => None,
+    });
+    thing.limit = last.as_ref().and_then(|(_, ended)| words::limit(&ended.why));
+    (thing.mark, thing.line) = match last {
+        Some((run, ended)) => words::came_of(w, id, run, &ended)?,
+        None => (Mark::Idle, String::new()),
+    };
+    if thing.mark == Mark::Fresh {
+        thing.mark = Mark::Seen;
+    }
+    if thing.mark == Mark::Seen && thing.goal.as_ref().is_some_and(|goal| goal.is == Stage::Stopped) {
+        thing.line = STOPPED.into();
+    }
+    if let Some(waits) = tools::waiting(w, id)? {
+        (thing.mark, thing.line) = waits;
+    }
+    w.put_thing(thing)
+}
