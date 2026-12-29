@@ -36,15 +36,15 @@ async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
         phone.open(thread).await.expect("read session");
         phone.say(thread, "say Back at the gate").expect("send");
         phone.until(|w| w.has(thread, "Back at the gate")).await.expect("agent answer");
-        assert_eq!(phone.desk.pick_words(thread), ("GPT-5.4".into(), "High".into()));
+        assert_eq!(phone.desk.pick_words(thread), ("GPT-6.3 Astra".into(), "High".into()));
         phone.desk.choose_model(thread);
         let models = phone.desk.choosing().expect("model picker");
         assert_eq!(models.chosen, Some(0));
-        assert_eq!(models.all[0].name, "GPT-5.4");
-        assert_eq!(models.all[1].name, "GPT-5.4 mini");
+        assert_eq!(models.all[0].name, "GPT-6.3 Astra");
+        assert_eq!(models.all[1].name, "Opus 5.6");
         assert_eq!(models.efforts(), ["low", "high"]);
         phone.desk.take_effort(0);
-        assert_eq!(phone.desk.pick_words(thread), ("GPT-5.4".into(), "Low".into()));
+        assert_eq!(phone.desk.pick_words(thread), ("GPT-6.3 Astra".into(), "Low".into()));
         let proof = call(&addr, "GET /proof").await;
         assert_eq!(proof["paired"], 1);
         assert_eq!(proof["relay"], true);
@@ -282,6 +282,8 @@ async fn one_phone_pairs_two_computers_with_twelve_sessions_in_three_projects() 
             assert_eq!(w.desk.computers()[0].name, computer);
             assert_eq!(w.desk.computers()[0].laptop, laptop);
             for id in w.desk.threads() {
+                let model = if laptop { "Opus 5.6" } else { "GPT-6.3 Astra" };
+                assert_eq!(w.desk.pick_words(*id), (model.into(), "High".into()));
                 *counts.entry(w.desk.project_at(*id).expect("project").name.to_string()).or_insert(0) += 1;
                 let it = w.desk.thing(*id).expect("thread");
                 match it.mark {

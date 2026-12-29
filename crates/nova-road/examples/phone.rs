@@ -54,8 +54,12 @@ async fn online(url: &str) -> Trial<Device> {
 
 // Give the single pretend agent a list a person could actually choose from.
 // Use the desk's own default on this computer, as for a new chat on the phone.
-fn models(folder: &Path) -> Trial<()> {
-    std::fs::write(folder.join("pretend-models"), "GPT-5.4\nGPT-5.4 mini\nGPT-5.3 Codex")?;
+fn models(folder: &Path, laptop: bool) -> Trial<()> {
+    let mut choices = ["GPT-6.3 Astra", "Opus 5.6"];
+    if laptop {
+        choices.reverse();
+    }
+    std::fs::write(folder.join("pretend-models"), choices.join("\n"))?;
     Ok(())
 }
 
@@ -203,7 +207,7 @@ fn logbook() -> String {
 }
 
 fn computer(folder: &Path, name: &str, laptop: bool, device: &Device, plays: &Value) -> Trial<Within> {
-    models(folder)?;
+    models(folder, laptop)?;
     std::fs::write(folder.join("plays.json"), plays.to_string())?;
     let options = Options {
         folder: folder.into(),

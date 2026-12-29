@@ -72,7 +72,7 @@ struct HostWalk {
         guard desk.press(.init(action: .active, reading: true)) else { throw Failure.open }
         try await wait(desk, for: .open) { !desk.locked }
 
-        guard desk.model == ["GPT-5.4", "High"] else { throw Failure.model }
+        guard desk.model == ["GPT-6.3 Astra", "High"] else { throw Failure.model }
         let message = "say Back at the gate"
         desk.edit("say Back")
         desk.edit(message)
