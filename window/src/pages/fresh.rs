@@ -1,0 +1,292 @@
+//! What is offered for a new page under the box of a new tab: the sites used most, what runs on this computer, pages that were
+//! closed lately, and while one types what fits.
+
+use std::borrow::Cow;
+
+use nova_desk::{Entry, View, words};
+use nova_model::{Kind, Ms, Profile, ThingId};
+use stencil_ui::{Document, NodeId, ui};
+
+use super::hits::{self, Hit, Is};
+use super::icon::shows;
+use super::known::bare;
+use super::ports::Asked;
+use super::{Web, seen, web};
+use crate::clock;
+use crate::marks::listed;
+use crate::nova::{Nova, now};
+use crate::press::{Press, opens};
+use crate::start::Icon;
+
+pub const HINT: &str = "Address, or words to look for";
+/// Seconds until it looks again what runs here.
+const LOOKS: f64 = 3.0;
+/// So many pages are offered below the box of a new tab.
+const OFFERS: usize = 4;
+
+/// What runs here, and when that was looked at.
+#[derive(Default)]
+pub struct Here {
+    pub(super) all: Asked,
+    looks: bool,
+    next: f64,
+}
+
+/// Everything there is to choose, in the order in which it stands there.
+pub fn all(nova: &Nova, thing: ThingId) -> Vec<Hit> {
+    let web = seen(nova);
+    hits::hits(nova.desk.paper(thing).text, &web.known, &web.here.all, &nova.desk, now(), None)
+}
+
+pub fn takes(nova: &mut Nova, thing: ThingId, hit: Hit) {
+    let alone = nova.desk.tab().is_some_and(|t| t.views() == [View::New(thing)]);
+    match hit.is {
+        _ if nova.desk.in_a_tab().is_some() => {
+            nova.act(|d| d.typed(thing, ""));
+            nova_pages::opened(&hit.address);
+            if !super::opens_cut(nova, thing, &hit.address, &hit.name) {
+                nova.act(|d| d.page_as_tab(thing, Kind::Page { url: hit.address, profile: Profile::Mine }, &hit.name));
+            }
+        }
+        // The very page comes back, with its place among the sessions.
+        Is::Closed(page) if alone => nova.act(|d| d.go(View::Thing(page))),
+        Is::Open(page) => {
+            let empty = nova.desk.tab().map(|t| t.id).filter(|_| alone);
+            nova.act(|d| {
+                d.typed(thing, "");
+                d.go(View::Thing(page));
+                empty.into_iter().for_each(|tab| d.close_tab(tab));
+            });
+        }
+        _ => {
+            nova.act(|d| d.typed(thing, ""));
+            nova_pages::opened(&hit.address);
+            let url = nova_pages::written(&hit.address).to_owned();
+            if url != hit.address {
+                web(nova).whole.insert(thing, hit.address);
+            }
+            nova.act(|d| d.start(thing, Kind::Page { url, profile: Profile::Mine }, &hit.name));
+        }
+    }
+    nova.focus_box();
+}
+
+/// Looks again now and then what runs here, as long as somebody sees it.
+pub fn look_here(nova: &mut Nova) -> Option<f64> {
+    let here = &seen(nova).here;
+    if here.looks || nova.unseen || nova.window.is_none() {
+        return None;
+    }
+    if nova.clock < here.next {
+        return Some(here.next);
+    }
+    let (before, post) = (here.all.clone(), nova.post());
+    nova.quiet::<Web>().here.looks = true;
+    std::thread::spawn(move || {
+        let all = before.look();
+        post.send(move |n: &mut Nova| looked(n, all));
+    });
+    None
+}
+
+/// Only what runs since then, or no more, is drawn.
+fn looked(nova: &mut Nova, all: Asked) {
+    let next = nova.clock + LOOKS;
+    let same = seen(nova).here.all.all() == all.all();
+    let web = if same { nova.quiet() } else { web(nova) };
+    web.here = Here { all, looks: false, next };
+}
+
+/// The pages one could mean with what is typed for a new tab: one word that is an address or begins like something known.
+/// Words are for an agent, so nothing is offered for them.
+pub fn fits(nova: &Nova, thing: ThingId) -> Vec<Hit> {
+    let typed = nova.desk.paper(thing).text.trim();
+    if typed.chars().count() < 2 || typed.contains(char::is_whitespace) {
+        return vec![];
+    }
+    all(nova, thing).into_iter().filter(|hit| hit.is != Is::Look).take(OFFERS).collect()
+}
+
+/// What is typed there, looked for on the web.
+pub fn look(nova: &Nova, typed: &str) -> Option<Hit> {
+    nova.desk.search(typed).map(|(address, name)| Hit { is: Is::Look, address, name })
+}
+
+/// A line for one. `key`: what brings it, where that is said.
+pub fn offer(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    thing: ThingId,
+    hit: &Hit,
+    chosen: bool,
+    key: &str,
+) -> NodeId {
+    let to = hit.clone();
+    row(doc, at, nova, hit, chosen, key, opens(move |n| takes(n, thing, to.clone())))
+}
+
+/// The same line for whatever a press on it does.
+pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit, chosen: bool, key: &str, does: Press) -> NodeId {
+    let address = bare(&hit.address);
+    let with = nova.desk.searches().0;
+    let (first, second) = match hit.is {
+        Is::Look => (format!("Search {with}"), &*hit.name),
+        Is::Typed => (format!("Open {address}"), ""),
+        Is::Open(_) => (hit.name.clone(), "Go to that tab"),
+        _ => (hit.name.clone(), address),
+    };
+    // What says the same twice says it once.
+    let second = if second == first { "" } else { second };
+    leads(doc, at, chosen, |doc, at| picture(doc, at, nova, hit), [&first, second], End::says(key), does)
+}
+
+/// A line that leads somewhere: its picture, what it is, quiet behind that what else, and at its end a key or a time.
+pub fn leads(
+    doc: &mut Document,
+    at: NodeId,
+    lit: bool,
+    picture: impl FnOnce(&mut Document, NodeId) -> NodeId,
+    [first, second]: [&str; 2],
+    end: End,
+    does: Press,
+) -> NodeId {
+    let word = if let End::Says(it) = &end { Some(&**it) } else { None };
+    let (none, key) = (word == Some(""), matches!(word, Some("Enter" | "Tab" | "Down")));
+    ui!(retain doc, at =>
+        <button class="goes" class:at={lit} aria-label={listed(&[first, second])} on:click={Press::clone(&does)}>
+            {|doc: &mut Document, at| picture(doc, at)}
+            <span class="fades goes-first">{first}</span>
+            <span class="fades goes-second">{second}</span>
+            if !none { <span class="goes-when digits" class:goes-key={key}>{|doc: &mut Document, at| end.clone().draw(doc, at)}</span> }
+        </button>
+    )
+}
+
+/// What stands at the end of such a line.
+#[derive(Clone)]
+pub enum End<'a> {
+    /// A key, a word, or nothing.
+    Says(Cow<'a, str>),
+    /// How long ago that was.
+    Ago(Ms),
+    /// The words for it until then, and the word for its sign when that is over.
+    Until(Ms, String),
+}
+
+impl<'a> End<'a> {
+    pub fn says(it: impl Into<Cow<'a, str>>) -> Self {
+        Self::Says(it.into())
+    }
+
+    /// Of a session: until when it stands at its limit, that its computer is away, or when something came last.
+    pub fn of(it: &Entry) -> Self {
+        match (&it.until, &it.limit) {
+            (Some((until, says)), _) => Self::Until(*until, says.clone()),
+            (None, Some(limit)) => Self::says(limit.clone()),
+            _ if it.seen.is_some() => Self::says(words::AWAY),
+            _ => Self::Ago(it.touched),
+        }
+    }
+
+    pub fn draw(self, doc: &mut Document, at: NodeId) -> NodeId {
+        match self {
+            Self::Says(it) => ui!(retain doc, at => <span>{&*it}</span>),
+            Self::Ago(then) => clock::brief(doc, at, then),
+            Self::Until(then, says) => clock::tells(doc, at, then, move |ms| words::limit(ms, &says)),
+        }
+    }
+
+    /// What it says in this moment, for who hears it once.
+    pub fn once(self) -> String {
+        match self {
+            Self::Says(it) => it.into_owned(),
+            Self::Ago(then) => {
+                let ms = now() - then;
+                words::ago(ms)
+            }
+            Self::Until(then, says) => {
+                let ms = now() - then;
+                words::limit(ms, &says)
+            }
+        }
+    }
+
+    /// It is heard behind these words, and in the words that stand there.
+    pub fn names(self, doc: &mut Document, node: NodeId, before: String) {
+        let (then, says): (Ms, Box<dyn Fn(Ms) -> String>) = match self {
+            Self::Says(it) => return doc.set_attr(node, "aria-label", listed(&[&before, &it])),
+            Self::Ago(then) => (then, Box::new(words::ago)),
+            Self::Until(then, says) => (then, Box::new(move |ms| words::limit(ms, &says))),
+        };
+        clock::names(doc, node, "aria-label", then, move |ms| listed(&[&before, &says(ms)]));
+    }
+}
+
+/// The site's own picture, or one for its kind.
+fn picture(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit) -> NodeId {
+    let known = seen(nova).known.icon(&hit.address);
+    let (kind, icon) = match hit.is {
+        Is::Look => (Icon::Search, None),
+        Is::Runs => (Icon::Terminal, known),
+        _ => (Icon::Globe, known),
+    };
+    let mut place = NodeId::default();
+    let node = ui!(retain doc, at =>
+        <span class="goes-picture">
+            if icon.is_some() { <i ref={&mut place} class="site-icon"></i> } else { <i:{kind}/> }
+        </span>
+    );
+    if let Some(icon) = icon {
+        shows(doc, place, icon);
+    }
+    node
+}
+
+/// What stands before the name of an open page: the site's own picture, or the globe until it said one, and in their place
+/// that something in it needs the person.
+pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>, calls: bool) -> NodeId {
+    let open = thing.and_then(|it| super::page(nova, it));
+    // What a page asks in a tab that nobody looks at would never be seen.
+    let calls = calls || thing.is_some_and(|it| super::wishes::asks(nova, it));
+    // One that sleeps since the last time was not loaded yet, but its site is known.
+    let icon = match open {
+        Some(page) if !page.address.is_empty() => {
+            page.icon.as_ref().or_else(|| seen(nova).known.icon(&page.address).filter(|_| page.loading))
+        }
+        _ => thing
+            .and_then(|it| super::address_of(nova, it))
+            .filter(|(_, whose)| *whose == Profile::Mine)
+            .and_then(|(it, _)| seen(nova).known.icon(it)),
+    };
+    let Some(icon) = icon.filter(|_| !calls) else {
+        // Where a service asks for the Allow there is a page and no thing.
+        let kind = thing.map_or(Icon::Globe, |it| crate::marks::of(nova, Some(it)));
+        return crate::marks::what(doc, at, kind, calls);
+    };
+    let mut place = NodeId::default();
+    let node = ui!(retain doc, at =>
+        <span class="mark"><i ref={&mut place} class="site-mark"></i></span>
+    );
+    shows(doc, place, icon);
+    node
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::Screen;
+
+    #[test]
+    fn a_look_that_finds_nothing_new_draws_nothing() {
+        let mut s = Screen::new();
+        let n = &mut s.window.nova;
+        n.take_news();
+        looked(n, Asked::default());
+        assert!(n.take_news().is_empty(), "the same runs as before");
+        looked(n, Asked::with(4100, "Shop"));
+        assert!(!n.take_news().is_empty(), "it is offered");
+        looked(n, Asked::with(4100, "Shop"));
+        assert!(n.take_news().is_empty(), "it is offered already");
+    }
+}
