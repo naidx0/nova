@@ -40,7 +40,7 @@ struct NovaView: View {
     @Bindable var desk: PhoneDesk
     let pair: (PairMode) -> Void
     @State private var search = ""
-    @ScaledMetric(relativeTo: .body) private var toolbarClearance: CGFloat = 72
+    @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("liveDetails") private var liveDetails = false
@@ -160,22 +160,17 @@ struct NovaView: View {
     }
 
     private var sessions: some View {
-        VStack(spacing: 0) {
-            sessionList
-                // At accessibility sizes the list owns only the space above the
-                // controls, even halfway through a drag or a permission transition.
-                .clipped()
-            if size.isAccessibilitySize {
-                GlassEffectContainer {
-                    HStack(spacing: 10) { actions }
-                        .buttonStyle(.glass)
-                        .labelStyle(.iconOnly)
-                        .controlSize(.large)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .accessibilityShowsLargeContentViewer()
+        Group {
+            if size.isAccessibilitySize || solid {
+                // Keep even partially scrolled controls out of reach of the bar.
+                VStack(spacing: 0) {
+                    sessionList.clipped()
+                    bottomBar
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+            } else {
+                // The scroll view reserves the bar's measured height at its end.
+                // While scrolling, content remains visible through native glass.
+                sessionList.safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             }
         }
         .modifier(ListTitle(title: "Sessions"))
@@ -185,10 +180,31 @@ struct NovaView: View {
                     Label("Computers", systemImage: "desktopcomputer")
                 }
             }
-            if !size.isAccessibilitySize {
-                ToolbarItemGroup(placement: .bottomBar) { actions }
+        }
+    }
+
+    private var bottomBar: some View {
+        Group {
+            if solid {
+                HStack(spacing: 10) { actions }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Ink.raised)
+                    .foregroundStyle(Ink.words)
+                    .background((ultra ? Ink.ultra : Ink.night).ignoresSafeArea(edges: .bottom))
+            } else {
+                GlassEffectContainer(spacing: 12) {
+                    HStack(spacing: 10) { actions }
+                        .buttonStyle(.glass)
+                }
             }
         }
+        .buttonBorderShape(.circle)
+        .labelStyle(.iconOnly)
+        .controlSize(.large)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityShowsLargeContentViewer()
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder private var actions: some View {
@@ -247,10 +263,7 @@ struct NovaView: View {
         .animation(movement, value: desk.threads.map(\.id))
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
-        // Reserve scrollable space for the floating controls, including when
-        // the last computer and its status occupy separate lines at large type.
-        .safeAreaPadding(.bottom, size.isAccessibilitySize ? 8 : min(128, max(80, toolbarClearance)))
-        .toolbarBackground(.visible, for: .bottomBar)
+        .contentMargins(.bottom, 8, for: .scrollContent)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay {
@@ -293,7 +306,7 @@ struct NovaView: View {
         .padding(.top, 6)
         .padding(.bottom, 16)
         .background(ultra ? Ink.night : Ink.raised, in: .rect(cornerRadius: 20))
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
     }
 
     private struct QuestionName: LabelStyle {

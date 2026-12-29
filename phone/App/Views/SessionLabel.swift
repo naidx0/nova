@@ -1,5 +1,19 @@
 import SwiftUI
 
+enum SessionTime {
+    static func label(for date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "now" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) min" }
+        if calendar.isDate(date, inSameDayAs: now) { return "\(Int(seconds / 3600)) hr" }
+        if let week = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)),
+           date >= week {
+            return date.formatted(.dateTime.weekday(.abbreviated))
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
 struct SessionLabel: View {
     let session: Session
     @Environment(\.dynamicTypeSize) private var size
@@ -17,19 +31,28 @@ struct SessionLabel: View {
     }
 
     private var detail: String? {
-        if let line = session.line, !line.isEmpty, line != session.name { return line }
-        return session.helpers ?? session.project
-    }
-
-    private var time: String? {
-        guard let stamp = session.then, stamp > 0 else { return nil }
-        return Date(timeIntervalSince1970: Double(stamp) / 1000).formatted(.dateTime.hour().minute())
+        for case let value? in [session.line, session.helpers, session.project]
+            where !value.isEmpty && value != session.name && value != session.computer {
+            return value
+        }
+        return nil
     }
 
     var body: some View {
+        if let stamp = session.then, stamp > 0 {
+            let date = Date(timeIntervalSince1970: Double(stamp) / 1000)
+            TimelineView(.everyMinute) { tick in
+                row(time: SessionTime.label(for: date, now: tick.date))
+            }
+        } else {
+            row(time: nil)
+        }
+    }
+
+    private func row(time: String?) -> some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) :
             AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
-        VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 6) {
             layout {
                 Text(session.name)
                     .font(.headline)
@@ -64,7 +87,7 @@ struct SessionLabel: View {
         }
         .font(.subheadline)
         .foregroundStyle(Ink.words)
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([session.name, status.2, detail, session.computer,
@@ -81,7 +104,7 @@ struct SessionLabel: View {
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        Text(status.2).foregroundStyle(status.1)
+                        Text(status.2).foregroundStyle(Ink.quiet)
                         Text(detail).foregroundStyle(Ink.answer)
                     }
                     .fixedSize(horizontal: true, vertical: false)
@@ -89,7 +112,7 @@ struct SessionLabel: View {
                 }
             }
         } else {
-            Text(status.2).foregroundStyle(status.1)
+            Text(status.2).foregroundStyle(Ink.quiet)
         }
     }
 }
