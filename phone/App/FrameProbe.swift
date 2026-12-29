@@ -24,6 +24,7 @@ final class FrameProbe: NSObject {
         var finishRowRedraws = 0
         var stream: FrameGaps?
         var idle: FrameGaps?
+        var interactions = [String: InteractionFrames]()
         var control: FrameGaps?
         var answerFinishedMS: Double?
     }
@@ -84,6 +85,22 @@ final class FrameProbe: NSObject {
             link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
         }
         link.add(to: .main, forMode: .common)
+        if baselineReady == nil {
+            NotificationCenter.default.addObserver(probe, selector: #selector(keyboardWillShow(_:)),
+                                                   name: UIResponder.keyboardWillShowNotification, object: nil)
+        }
+    }
+
+    enum Interaction: String, CaseIterable { case keyboard, enterChat, leaveChat, finish }
+
+    @objc private func keyboardWillShow(_ notification: Notification) {
+        Self.begin(.keyboard)
+    }
+
+    static func begin(_ event: Interaction) {
+        guard let probe = active, probe.priorTick != nil, probe.report.stream == nil else { return }
+        probe.report.interactions[event.rawValue, default: InteractionFrames()]
+            .begin(at: CACurrentMediaTime(), prior: probe.priorTick)
     }
 
     // Count SwiftUI body evaluations, independently of the display-link clock.
@@ -144,6 +161,7 @@ final class FrameProbe: NSObject {
                 if count >= 10_000 {
                     probe.blocks.receive(row.paragraphs ?? [], finished: true)
                     probe.report.words = count
+                    begin(.finish)
                     probe.tailFrames = 2
                     return
                 }
@@ -156,6 +174,9 @@ final class FrameProbe: NSObject {
         let time = link.timestamp
         let next = link.targetTimestamp
         priorTick = (time, next)
+        for event in Interaction.allCases {
+            report.interactions[event.rawValue]?.tick(at: time, next: next)
+        }
         if report.firstFrameMS == nil, let visibleAt, time >= visibleAt {
             let now = CACurrentMediaTime()
             let milliseconds = (now - startTime) * 1000

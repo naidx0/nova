@@ -14,6 +14,14 @@ def failures(report):
         problems.append("Frame measurement has no usable control or sample.")
     if report["stream"]["missed"] != 0:
         problems.append(f'Missed {report["stream"]["missed"]} display callbacks during streaming.')
+    if not 0 < report["stream"].get("longestGapMS", 0) <= 33:
+        problems.append("Missing or over 33 ms gap during the stream.")
+    for name in ("keyboard", "enterChat", "leaveChat", "finish"):
+        window = report.get("interactions", {}).get(name, {})
+        if window.get("samples", 0) < 1 or window.get("frames", 0) < 2:
+            problems.append(f"Missing {name} display callbacks.")
+        elif not 0 < window.get("longestGapMS", 0) <= 33:
+            problems.append(f"{name} gap exceeded 33 ms.")
     if report["emptyFrameMS"] <= 0 or not 0 < report["firstFrameRatio"] <= 2:
         problems.append("Launch exceeded twice the empty SwiftUI control.")
     if report["firstFrameMS"] - report["emptyFrameMS"] > 300:
@@ -49,6 +57,8 @@ def launch_failures(empty, paired):
         problems.append("Live desk replaced the saved chats before display.")
     if paired["launchToFrameMS"] >= 1000:
         problems.append("Paired cold launch took at least one second.")
+    if paired["launchToFrameMS"] - empty["launchToFrameMS"] >= 500:
+        problems.append("Saved list launch delta reached 500 ms.")
     if paired["firstFrameMS"] - empty["firstFrameMS"] > 300:
         problems.append("Saved list took over 300 ms longer than the empty app.")
     return problems
@@ -92,6 +102,7 @@ def compare(summary, index, empty, run):
     print("Launch request to Swift entry", *(round(b - e) for b, e in zip(before, entries)), file=summary)
     print("Swift entry to probe", *map(round, entries), file=summary)
     print("Before app probe", *map(round, before), file=summary)
+    print("Launch less empty control, ms", round(run["launchToFrameMS"] - empty["launchToFrameMS"]), file=summary)
     if index:
         print("Paired probe to gate, gate to preview, preview to display", *launch_stages(run)[1:], file=summary)
     print(title.capitalize(), "stages in ms", {k: round(v) for k, v in run.get("stagesMS", {}).items()}, file=summary)
@@ -109,6 +120,7 @@ if __name__ == "__main__":
                 problems.append("The unpaired control differs from empty-0.json.")
         if report:
             try:
+                print("Interaction windows", report.get("interactions", {}), file=summary)
                 problems.extend(failures(report))
                 for name in ("stream", "idle"):
                     sample = report[name]

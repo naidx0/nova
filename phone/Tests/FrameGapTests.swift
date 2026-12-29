@@ -35,6 +35,23 @@ final class FrameGapTests: XCTestCase {
         XCTAssertEqual(gaps.longestGapWorkMS["glance"] ?? 0, 8, accuracy: 0.001)
     }
 
+    func testInputWindowsCaptureTheFirstGapAndExcludeIdleTime() {
+        var transitions = InteractionFrames()
+        transitions.begin(at: 1.01, prior: (1.0, 1.01))
+        transitions.tick(at: 1.06, next: 1.07)
+        transitions.tick(at: 1.08, next: 1.09)
+        transitions.tick(at: 2.02, next: 2.03)
+        transitions.tick(at: 8.0, next: 8.01)
+        XCTAssertEqual(transitions.longestGapMS, 940, accuracy: 0.001)
+        XCTAssertEqual(transitions.samples, 1)
+        XCTAssertEqual(transitions.frames, 3)
+        transitions.begin(at: 8.01, prior: (8, 8.01))
+        transitions.tick(at: 8.02, next: 8.03)
+        XCTAssertEqual(transitions.samples, 2)
+        XCTAssertEqual(transitions.frames, 4)
+        XCTAssertEqual(transitions.longestGapMS, 940, accuracy: 0.001)
+    }
+
     func testStreamCountsSpacesAndUnicodeWithoutSplittingEveryWord() {
         let texts = ["", "  ", "A\r\n\tB", " cafe\u{301} \u{a0}🌱　Hello", "  1  2\n3   ",
                      String(repeating: "one two three four five\n\n", count: 2000)]

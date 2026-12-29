@@ -16,7 +16,15 @@ import QuartzCore
     var unsaved: String?
     enum Destination: Hashable { case chats, inbox, usage, settings }
     var section: Destination = .chats
-    var path: [Page] = []
+    var path: [Page] = [] {
+        didSet {
+            #if NOVA_WALK && targetEnvironment(simulator)
+            if oldValue.isEmpty != path.isEmpty {
+                FrameProbe.begin(path.isEmpty ? .leaveChat : .enterChat)
+            }
+            #endif
+        }
+    }
     private(set) var current: String?
     private(set) var nova: String?
     private(set) var limits: [PlanLimit] = []

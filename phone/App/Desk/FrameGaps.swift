@@ -35,6 +35,31 @@ struct StreamBlockCounts {
     }
 }
 
+/// Include the callback immediately preceding each event and the first
+/// callback past one second. Gaps are never capped to the sample boundary.
+struct InteractionFrames: Encodable {
+    private(set) var samples = 0
+    private(set) var frames = 0
+    private(set) var longestGapMS = 0.0
+    private var previous: Double?
+    private var deadline = 0.0
+
+    private enum CodingKeys: CodingKey { case samples, frames, longestGapMS }
+
+    mutating func begin(at now: Double, prior: (Double, Double)?) {
+        samples += 1
+        if previous == nil { previous = prior?.0 }
+        deadline = now + 1
+    }
+
+    mutating func tick(at now: Double, next: Double) {
+        guard let then = previous, now > then, next > now else { return }
+        longestGapMS = max(longestGapMS, (now - then) * 1000)
+        frames += 1
+        previous = now < deadline ? now : nil
+    }
+}
+
 /// Display-link timestamp gaps, not GPU presentation times. Measure against the
 /// previous callback's scheduled cadence, without assuming 60 or 120 Hz.
 struct FrameGaps: Encodable {

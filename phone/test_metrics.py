@@ -13,7 +13,10 @@ class Metrics(unittest.TestCase):
         paired = dict(control, launchToFrameMS=999, firstFrameMS=750, swiftEntryToProbeMS=99,
                       stagesMS={"GateReady": 300, "PreviewLoaded": 650, "SavedRowAppeared": 690})
         stream = {"elapsedMS": 16000, "frames": 960, "missed": 0, "missedPerSecond": [0] * 16}
-        unpaired = dict(control, launchToFrameMS=900, firstFrameMS=600, swiftEntryToProbeMS=100,
+        interactions = {name: {"frames": 59, "samples": 1, "longestGapMS": 17}
+                        for name in ["keyboard", "enterChat", "leaveChat", "finish"]}
+        stream["longestGapMS"] = 17
+        unpaired = dict(control, interactions=interactions, launchToFrameMS=900, firstFrameMS=600, swiftEntryToProbeMS=100,
                         emptyFrameMS=450, firstFrameRatio=600/450, words=10000, liveUpdates=200,
                         stream=stream, idle=stream, control={"missed": 10}, finishedRowRedraws=0,
                         closedBlockRedraws=0, closedBlocksRendered=199)
@@ -47,6 +50,11 @@ class Metrics(unittest.TestCase):
             save("empty-2", control)
             save("paired-2", paired)
             self.assertEqual(check(True).count("launchToFrameMS 620 999"), 3)
+            save("frame-probe", dict(unpaired, interactions=dict(interactions, keyboard={"frames": 59, "samples": 1, "longestGapMS": 34})))
+            self.assertIn("keyboard", check(False))
+            save("frame-probe", dict(unpaired, interactions={}))
+            self.assertIn("enterChat", check(False))
+            save("frame-probe", unpaired)
             save("paired-2", dict(paired, launchToFrameMS=1000))
             self.assertIn("Paired cold launch took at least one second", check(False))
             save("paired-2", paired)
