@@ -7,7 +7,7 @@ from pathlib import Path
 source, out = map(Path, sys.argv[1:])
 pictures = ("Pair", "Sessions", "Message", "Reply", "Stream", "Permission",
             "Steer", "Stopped", "Offline", "Reconnected", "New", "Home", "Inbox",
-            "Cleared", "Sessions", "Changes", "Logbook", "PairingLink", "Computers")
+            "Cleared", "Sessions", "Changes", "Logbook", "PairingLink", "Computers", "PairFailure")
 for case in json.loads((source / "manifest.json").read_text()):
     for item in case["attachments"]:
         for number, title in enumerate(pictures, 1):

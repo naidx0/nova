@@ -154,8 +154,12 @@ final class PhoneWalk: XCTestCase {
         join.tap()
         let session = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@ AND NOT (label CONTAINS 'Connecting')",
                                                         "Harbour lights", "Studio")).firstMatch
-        XCTAssertTrue(session.waitForExistence(timeout: 40))
-        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        guard session.waitForExistence(timeout: 40),
+              session.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+            picture("20 PairFailure")
+            XCTFail("A connected session never appeared after scanning")
+            return
+        }
         picture("02 Sessions")
         app.buttons["Computers"].tap()
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 10))

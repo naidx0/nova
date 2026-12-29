@@ -78,6 +78,7 @@ struct PairSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .tint(Ink.words)
         .task(id: mode) {
             if mode == .scan && invitation == nil { await scan() }
         }
@@ -154,6 +155,7 @@ struct PairSheet: View {
                 }
             } catch {
                 guard !Task.isCancelled, mode == .scan, invitation == nil else { return }
+                unavailable()
                 problem = "Couldn’t scan the pairing code."
             }
             return
@@ -267,13 +269,27 @@ enum FixtureScanner {
         guard let code = generator.outputImage else { throw URLError(.cannotDecodeContentData) }
         let paper = CIImage(color: CIColor.white).cropped(to: code.extent.insetBy(dx: -4, dy: -4))
         let picture = code.composited(over: paper).transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        guard let image = CIContext().createCGImage(picture, from: picture.extent) else {
+        // The simulator VM has no neural accelerator. Render a crisp QR on
+        // the CPU and use the original Vision barcode detector revision.
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        guard let image = context.createCGImage(picture, from: picture.extent) else {
             throw URLError(.cannotDecodeContentData)
         }
         let request = VNDetectBarcodesRequest()
+        request.revision = VNDetectBarcodesRequestRevision1
+        request.usesCPUOnly = true
         request.symbologies = [.qr]
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        guard let decoded = request.results?.first?.payloadStringValue else {
+        let reader = VNImageRequestHandler(cgImage: image, options: [:])
+        if (try? reader.perform([request])) != nil,
+           let decoded = request.results?.first?.payloadStringValue {
+            return decoded
+        }
+        // Both readers must recover the text from pixels. Never substitute
+        // the generated payload when this host cannot run Vision.
+        let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: context,
+                                  options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+        let feature = detector?.features(in: CIImage(cgImage: image)).first as? CIQRCodeFeature
+        guard let decoded = feature?.messageString else {
             throw URLError(.cannotDecodeContentData)
         }
         return decoded
