@@ -29,3 +29,22 @@ final class FeedbackTests: XCTestCase {
         XCTAssertEqual(desk.doneFeedback, 1)
     }
 }
+
+extension FeedbackTests {
+    @MainActor
+    func testDockStaysOnTheChosenSectionAfterClosingAChat() async throws {
+        let desk = PhoneDesk { _ in nil }
+        try desk.apply(Data(#"{"ack":0,"paired":true,"pairing":false,"view":{"current":"a"}}"#.utf8))
+        XCTAssertEqual(desk.section, .chats)
+        desk.showInbox()
+        XCTAssertTrue(desk.path.isEmpty)
+        desk.open("a")
+        XCTAssertEqual(desk.path, [.talk])
+        desk.path.removeLast()
+        XCTAssertEqual(desk.section, .inbox)
+        desk.section = .usage
+        XCTAssertFalse(desk.reading)
+        desk.showChats()
+        XCTAssertEqual(desk.section, .chats)
+    }
+}

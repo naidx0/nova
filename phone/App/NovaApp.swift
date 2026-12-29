@@ -138,7 +138,7 @@ private struct Gate: View {
         if GlanceDestination.matches(incoming) {
             pairing = nil
             self.incoming = nil
-            core.desk.path = []
+            core.desk.showChats()
         } else if pairing == nil {
             pairing = .manual
         }

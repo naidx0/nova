@@ -60,7 +60,6 @@ struct NovaView: View {
                 switch page {
                 case .talk: Talk(desk: desk).id(desk.current)
                 case .computers: computers
-                case .inbox: InboxView(desk: desk)
                 }
             }
         }
@@ -159,72 +158,69 @@ struct NovaView: View {
         reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.23)
     }
 
+    @State private var minimized = false
+
     private var sessions: some View {
         Group {
             if size.isAccessibilitySize || solid {
-                // Keep even partially scrolled controls out of reach of the bar.
                 VStack(spacing: 0) {
-                    sessionList.clipped()
-                    bottomBar
+                    page.clipped()
+                    dock
                 }
             } else {
-                // The scroll view reserves the bar's measured height at its end.
-                // While scrolling, content remains visible through native glass.
-                sessionList.safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+                page.safeAreaInset(edge: .bottom, spacing: 0) { dock }
             }
         }
-        .modifier(ListTitle(title: "Sessions"))
+        .onChange(of: desk.section) { _, _ in minimized = false }
         .toolbar {
+            if let nova = desk.nova {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { desk.open(nova) } label: { NovaFace().frame(width: 28, height: 28) }
+                        .accessibilityLabel("Nova")
+                        .disabled(desk.locked)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: PhoneDesk.Page.computers) {
-                    Label("Computers", systemImage: "desktopcomputer")
+                    Label("Settings", systemImage: "gearshape")
                 }
+                .accessibilityIdentifier("settings")
             }
         }
     }
 
-    private var bottomBar: some View {
+    @ViewBuilder private var page: some View {
         Group {
-            if solid {
-                HStack(spacing: 10) { actions }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Ink.raised)
-                    .foregroundStyle(Ink.words)
-                    .background((ultra ? Ink.ultra : Ink.night).ignoresSafeArea(edges: .bottom))
-            } else {
-                GlassEffectContainer(spacing: 12) {
-                    HStack(spacing: 10) { actions }
-                        .buttonStyle(.glass)
+            switch desk.section {
+            case .chats:
+                sessionList.modifier(ListTitle(title: "Chats"))
+            case .inbox:
+                InboxView(desk: desk)
+            case .usage:
+                List {
+                    StatusRows(desk: desk)
+                    if desk.limits.isEmpty {
+                        Text("No plan limits reported").foregroundStyle(Ink.quiet)
+                            .listRowBackground(Color.clear)
+                    }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
+                .modifier(ListTitle(title: "Usage"))
+                .onAppear { _ = desk.press(.init(action: .refreshPlans)) }
             }
         }
-        .buttonBorderShape(.circle)
-        .labelStyle(.iconOnly)
-        .controlSize(.large)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityShowsLargeContentViewer()
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top
+        } action: { previous, offset in
+            if offset < 12 || offset < previous - 3 { minimized = false }
+            else if offset > 52 && offset > previous { minimized = true }
+        }
     }
 
-    @ViewBuilder private var actions: some View {
-        if let nova = desk.nova {
-            Button { desk.open(nova) } label: {
-                NovaFace().frame(width: 30, height: 30)
-            }
-            .accessibilityLabel("Nova")
-            .disabled(desk.locked)
-        }
-        if desk.inbox != nil {
-            Button("Inbox", systemImage: "tray") { desk.showInbox() }
-                .accessibilityIdentifier("inbox")
-        }
-        Spacer()
-        Button("New session", systemImage: "square.and.pencil") {
-            desk.press(.init(action: .new))
-        }
-        .accessibilityIdentifier("newSession")
-        .disabled(desk.locked)
+    private var dock: some View {
+        SessionDock(desk: desk, minimized: minimized)
     }
 
     private var sessionList: some View {
@@ -257,7 +253,7 @@ struct NovaView: View {
                 }
             }
             .listSectionSeparator(.hidden)
-            if search.isEmpty { StatusRows(desk: desk) }
+
         }
         .animation(movement, value: desk.needs.map(\.id))
         .animation(movement, value: desk.threads.map(\.id))
@@ -348,14 +344,16 @@ struct NovaView: View {
 
     private var computers: some View {
         List {
-            ForEach(desk.computers) { computer in
-                VStack(alignment: .leading) {
-                    Text(computer.name).font(.headline)
-                    Text(computer.reach == "Here" ? "Connected" : computer.reach)
-                        .font(.subheadline).foregroundStyle(Ink.quiet)
+            Section("Computers") {
+                ForEach(desk.computers) { computer in
+                    VStack(alignment: .leading) {
+                        Text(computer.name).font(.headline)
+                        Text(computer.reach == "Here" ? "Connected" : computer.reach)
+                            .font(.subheadline).foregroundStyle(Ink.quiet)
+                    }
                 }
+                Button("Pair a computer") { pair(.scan) }.disabled(desk.pairing)
             }
-            Button("Pair a computer") { pair(.scan) }.disabled(desk.pairing)
             Section {
                 Toggle("Session details and approvals", isOn: $liveDetails)
             } header: {
@@ -376,7 +374,7 @@ struct NovaView: View {
         }
         .scrollContentBackground(.hidden)
         .background((ultra ? Ink.ultra : Ink.night).ignoresSafeArea())
-        .navigationTitle("Computers")
+        .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
     }
 

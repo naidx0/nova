@@ -95,7 +95,7 @@ struct Composer: View {
                     }
                 }
             }
-            if !size.isAccessibilitySize && (focused || desk.asksWho || choosing) {
+            if !size.isAccessibilitySize {
                 NewWork(desk: desk, choosing: $choosing)
             }
         }

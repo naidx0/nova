@@ -188,7 +188,7 @@ final class PhoneWalk: XCTestCase {
         try require(app.buttons["inbox.action"].firstMatch.waitForExistence(timeout: 12))
         try picture("13 Inbox")
         step = "Stream"
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["chats"].tap()
         try require(session.waitForExistence(timeout: 10))
         session.tap()
         let editor = app.descendants(matching: .any)["message"]
@@ -288,9 +288,15 @@ final class PhoneWalk: XCTestCase {
             try await firstPictures(base: base, session: session)
             return
         }
+        step = "Usage"
+        app.buttons["usage"].tap()
+        try require(app.navigationBars["Usage"].waitForExistence(timeout: 10))
+        try picture("22 Usage")
+        app.buttons["chats"].tap()
+        try require(session.waitForExistence(timeout: 10))
         step = "Computers"
-        app.buttons["Computers"].tap()
-        try require(app.navigationBars["Computers"].waitForExistence(timeout: 10))
+        app.buttons["settings"].tap()
+        try require(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         let computer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Studio")).firstMatch
         try require(computer.waitForExistence(timeout: 10))
         try picture("19 Computers")
@@ -454,7 +460,7 @@ final class PhoneWalk: XCTestCase {
         try require(final.relay)
 
         step = "Sessions"
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["chats"].tap()
         try require(newSession.waitForExistence(timeout: 10))
         try await post("day", on: base)
         try revealHome(homeAllow, towardTop: true)

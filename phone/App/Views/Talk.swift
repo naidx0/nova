@@ -10,7 +10,7 @@ struct Talk: View {
 
     private var offline: Bool { desk.session?.reach == "Away" || desk.reach == "Away" }
 
-    private var title: String { desk.places == nil ? desk.session?.name ?? "Nova" : "New session" }
+    private var title: String { desk.places == nil ? desk.session?.name ?? "Nova" : "New chat" }
 
     private var subtitle: Text {
         if let places = desk.places {
