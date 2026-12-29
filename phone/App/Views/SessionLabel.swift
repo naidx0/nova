@@ -80,7 +80,7 @@ struct SessionLabel: View {
                 layout {
                     if let computer = session.computer {
                         HStack(spacing: 5) {
-                            NovaGlyph(Computer.symbol(laptop: session.laptop), size: 15)
+                            DeviceSign(name: session.deviceSign)
                             if session.reach == "Away" { Image(systemName: "wifi.slash") }
                             if session.reach == "Connecting" { Image(systemName: "clock") }
                             Text(computer).lineLimit(size.isAccessibilitySize ? nil : 1)

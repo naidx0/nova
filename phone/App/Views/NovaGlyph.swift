@@ -54,3 +54,13 @@ struct AgentMark: View {
         }
     }
 }
+
+/// The desk supplies the asset name. A device line inherits its text tint.
+struct DeviceSign: View {
+    let name: String?
+    var row = false
+
+    var body: some View {
+        if let name { NovaGlyph(name, size: row ? 22 : 16) }
+    }
+}

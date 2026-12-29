@@ -9,11 +9,13 @@ final class WorkPlacesTests: XCTestCase {
         XCTAssertTrue(desk.press(.init(action: .new)))
         try desk.apply(Data(#"""
         {"ack":1,"paired":true,"pairing":false,"view":{"current":"fresh","model":["Small","Low"],
-          "places":{"computer":"Studio","project":"Port","computers":[[5,"Studio","Here",null],[7,"Other","Away",100]],
-          "projects":[{"id":"west","name":"Port","computer":"Studio"},{"id":"east","name":"Port","computer":"Other"}]}}}
+          "places":{"computer":"Studio","deviceSign":"studio","project":"Port","computers":[[5,"Studio","Here",null],[7,"Other","Away",100]],
+          "projects":[{"id":"west","name":"Port","computer":"Studio"},{"id":"east","name":"Port","computer":"Other","deviceSign":"server"}]}}}
         """#.utf8))
         XCTAssertTrue(desk.reading)
         let places = try XCTUnwrap(desk.places)
+        XCTAssertEqual(places.deviceSign, "studio")
+        XCTAssertEqual(places.projects[1].deviceSign, "server")
         XCTAssertEqual(places.computers.map(\.n), [5, 7])
         XCTAssertTrue(desk.press(places.computers[1].select(thread: "fresh")))
         let command = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sent[1].utf8)) as? [String:Any])

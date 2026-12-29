@@ -27,8 +27,12 @@ struct WorkDestination: View {
             Button {
                 desk.press(project.select(thread: thread))
             } label: {
-                Text(verbatim: project.name)
-                Text(verbatim: [project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
+                Label {
+                    Text(verbatim: project.name)
+                    Text(verbatim: [project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
+                } icon: {
+                    DeviceSign(name: project.deviceSign, row: true)
+                }
             }
             .accessibilityIdentifier("work.project")
         }
@@ -39,8 +43,12 @@ struct WorkDestination: View {
             Button {
                 desk.press(computer.select(thread: thread))
             } label: {
-                Text(verbatim: computer.name)
-                Text(verbatim: computer.words)
+                Label {
+                    Text(verbatim: computer.name)
+                    Text(verbatim: computer.words)
+                } icon: {
+                    DeviceSign(name: desk.computers.first { $0.n == computer.n }?.deviceSign, row: true)
+                }
             }
             .accessibilityIdentifier("work.computer")
         }
@@ -106,6 +114,7 @@ struct NewChatPrompt: View {
                 destination.computers
             } label: {
                 HStack(spacing: 6) {
+                    DeviceSign(name: places.deviceSign)
                     Text(verbatim: computer).fixedSize(horizontal: false, vertical: true)
                     if !places.computers.isEmpty {
                         Image(systemName: "chevron.down").font(.caption.weight(.semibold))

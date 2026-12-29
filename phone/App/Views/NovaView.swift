@@ -286,7 +286,9 @@ struct NovaView: View {
         .scrollContentBackground(.hidden)
         .overlay {
             if desk.threads.isEmpty && desk.computers.isEmpty {
-                ContentUnavailableView(desk.reach, systemImage: "desktopcomputer")
+                ContentUnavailableView {
+                    Label { Text(desk.reach) } icon: { DeviceSign(name: "desktop", row: true) }
+                }
             }
         }
     }
@@ -294,7 +296,8 @@ struct NovaView: View {
     private func card(_ need: HomeQuestion, session: Session, ask: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { desk.open(need.thread) } label: {
-                QuestionHeader(name: session.name, computer: session.computer, connection: session.connectionLabel)
+                QuestionHeader(name: session.name, computer: session.computer,
+                               deviceSign: session.deviceSign, connection: session.connectionLabel)
             }
             .buttonStyle(.plain)
             .disabled(desk.locked)

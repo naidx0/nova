@@ -16,7 +16,7 @@ struct QuestionCard: ViewModifier {
 
 struct QuestionHeader: View {
     let name: String
-    let computer: String?
+    let computer, deviceSign: String?
     let connection: String?
     var arrived: Date?
     @Environment(\.dynamicTypeSize) private var size
@@ -34,7 +34,12 @@ struct QuestionHeader: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if computer != nil || connection != nil {
                 VStack(alignment: size.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
-                    if let computer { Text(computer) }
+                    if let computer {
+                        HStack(spacing: 4) {
+                            DeviceSign(name: deviceSign)
+                            Text(computer)
+                        }
+                    }
                     if let connection { Text(connection).fontWeight(.medium) }
                 }
                 .font(.footnote)

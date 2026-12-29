@@ -1,7 +1,7 @@
 /// The shared tab projects these names and addresses together. Keep the address that
 /// was actually displayed even if other computers offer projects with the same name.
 struct WorkPlaces: Decodable, Sendable {
-    let computer: String?
+    let computer, deviceSign: String?
     let project: String
     let computers: [Machine]
     let projects: [Project]
@@ -24,7 +24,7 @@ struct WorkPlaces: Decodable, Sendable {
 
     struct Project: Decodable, Identifiable, Sendable {
         let id, name: String
-        let folder, computer: String?
+        let folder, computer, deviceSign: String?
 
         func select(thread: String) -> DeskCommand {
             .init(action: .project, thread: thread, project: id)

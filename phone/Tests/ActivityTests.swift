@@ -7,15 +7,15 @@ final class ActivityTests: XCTestCase {
         let desk = PhoneDesk { _ in nil }
         try desk.apply(Data(#"""
         {"ack":0,"paired":true,"pairing":false,"view":{
-            "computers":[{"n":0,"name":"A","laptop":false,"words":"","reach":"Here"},
-                         {"n":1,"name":"A","laptop":true,"words":"","reach":"Here"}],
-            "threads":[{"id":"1","name":"B","computer":"A","laptop":true,"state":"working"}],
-            "limits":[{"provider":"Demo","computer":"A","laptop":false,"name":"Week","percent":4,"until":""}]
+            "computers":[{"n":0,"name":"A","laptop":false,"deviceSign":"studio","words":"","reach":"Here"},
+                         {"n":1,"name":"A","laptop":true,"deviceSign":"macbook","words":"","reach":"Here"}],
+            "threads":[{"id":"1","name":"B","computer":"A","laptop":true,"deviceSign":"macbook","state":"working"}],
+            "limits":[{"provider":"Demo","computer":"A","laptop":false,"deviceSign":"studio","name":"Week","percent":4,"until":""}]
         }}
         """#.utf8))
-        XCTAssertEqual(desk.computers.map { Computer.symbol(laptop: $0.laptop) }, ["monitor", "computer"])
-        XCTAssertEqual(Computer.symbol(laptop: desk.threads[0].laptop), "computer")
-        XCTAssertEqual(Computer.symbol(laptop: desk.limits[0].laptop), "monitor")
+        XCTAssertEqual(desk.computers.map(\.deviceSign), ["studio", "macbook"])
+        XCTAssertEqual(desk.threads[0].deviceSign, "macbook")
+        XCTAssertEqual(desk.limits[0].deviceSign, "studio")
     }
 
     func testWorkingActivityIdentifiesTheComputerWithoutAStep() throws {

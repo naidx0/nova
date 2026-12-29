@@ -63,7 +63,11 @@ struct Talk: View {
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             Text(verbatim: title).font(.subheadline.weight(.semibold))
-                            subtitle.font(.caption2).foregroundStyle(Ink.quiet)
+                            HStack(spacing: 4) {
+                                DeviceSign(name: session.deviceSign)
+                                subtitle.font(.caption2)
+                            }
+                            .foregroundStyle(Ink.quiet)
                         }
                         .lineLimit(1)
                         .fixedSize(horizontal: false, vertical: true)

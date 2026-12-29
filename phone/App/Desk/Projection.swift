@@ -48,7 +48,8 @@ struct DeskChanges: Decodable, Sendable {
 struct Session: Decodable, Identifiable, Sendable {
     let id, name, state: String
     let computer, reach, line, project, helpers, stands, agent: String?
-    let new, pinned, settled, laptop, canManage: Bool?
+    let new, pinned, settled, canManage: Bool?
+    let deviceSign: String?
     let then, since: Int64?
 
     var settleAction: DeskCommand? {
@@ -68,11 +69,7 @@ struct Session: Decodable, Identifiable, Sendable {
 struct Computer: Decodable, Identifiable, Sendable {
     let n: Int
     let name, words, reach: String
-    let laptop: Bool?
-
-    static func symbol(laptop: Bool?) -> String {
-        laptop == true ? "computer" : "monitor"
-    }
+    let deviceSign: String?
 
     var id: Int { n }
 }
@@ -139,6 +136,6 @@ struct HomeQuestion: Decodable, Identifiable, Sendable {
 struct PlanLimit: Decodable, Sendable {
     let provider, name, until: String
     let computer: String?
-    let laptop: Bool?
+    let deviceSign: String?
     let percent: Int
 }

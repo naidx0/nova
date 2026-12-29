@@ -33,6 +33,7 @@ struct PairSheet: View {
     @Environment(\.scenePhase) private var phase
     @State private var fixtureAction: PairingScreen?
     #endif
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var screen: PairingScreen
     @State private var enteredLink = ""
     @FocusState private var typingLink: Bool
@@ -92,6 +93,15 @@ struct PairSheet: View {
             .navigationTitle("Pair a computer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if typeSize <= .xLarge {
+                    ToolbarItem(placement: .principal) {
+                        Label { Text("Pair a computer").font(.headline) } icon: {
+                            DeviceSign(name: "phone")
+                        }
+                        .labelStyle(.titleAndIcon)
+                        .accessibilityAddTraits(.isHeader)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }

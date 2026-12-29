@@ -6,7 +6,7 @@ private struct UsagePlan: Identifiable {
     struct Heading: Hashable {
         let provider: String
         let computer: String?
-        let laptop: Bool?
+        let deviceSign: String?
     }
     let id: Heading
     var limits: [PlanLimit]
@@ -14,7 +14,7 @@ private struct UsagePlan: Identifiable {
     static func cards(_ limits: [PlanLimit]) -> [Self] {
         var result: [Self] = []
         for limit in limits {
-            let heading = Heading(provider: limit.provider, computer: limit.computer, laptop: limit.laptop)
+            let heading = Heading(provider: limit.provider, computer: limit.computer, deviceSign: limit.deviceSign)
             if let index = result.firstIndex(where: { $0.id == heading }) {
                 result[index].limits.append(limit)
             } else {
@@ -61,7 +61,7 @@ struct UsageView: View {
                                 .font(.headline)
                                 .accessibilityAddTraits(.isHeader)
                             if let computer = plan.id.computer {
-                                Label { Text(computer) } icon: { NovaGlyph(Computer.symbol(laptop: plan.id.laptop), size: 18) }
+                                Label { Text(computer) } icon: { DeviceSign(name: plan.id.deviceSign) }
                                     .font(.subheadline)
                                     .foregroundStyle(Ink.quiet)
                             }
@@ -143,7 +143,7 @@ private struct ComputerStatus: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            Label { Text(computer.name) } icon: { NovaGlyph(Computer.symbol(laptop: computer.laptop), size: 23) }
+            Label { Text(computer.name) } icon: { DeviceSign(name: computer.deviceSign, row: true) }
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(computer.reach == "Here" ? "Connected" : computer.reach)
                 .font(.subheadline)
@@ -173,7 +173,7 @@ struct SettingsView: View {
                 Button {
                     pair(.scan)
                 } label: {
-                    Label("Pair a computer", systemImage: "qrcode.viewfinder")
+                    Label { Text("Pair a computer") } icon: { DeviceSign(name: "phone", row: true) }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
