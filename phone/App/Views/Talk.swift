@@ -305,7 +305,9 @@ struct Question: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label {
-                Text(row.text ?? "Needs you").font(.headline).foregroundStyle(Ink.words)
+                Text(row.text ?? "Needs you")
+                    .font(.headline).foregroundStyle(Ink.words)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             } icon: {
                 if homeThread == nil { Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.ask) }
             }
