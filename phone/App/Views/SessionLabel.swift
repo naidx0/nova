@@ -16,37 +16,79 @@ struct SessionLabel: View {
         }
     }
 
+    private var detail: String? {
+        if let line = session.line, !line.isEmpty, line != session.name { return line }
+        return session.helpers ?? session.project
+    }
+
+    private var time: String? {
+        guard let stamp = session.then, stamp > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(stamp) / 1000).formatted(.dateTime.hour().minute())
+    }
+
     var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
-            AnyLayout(HStackLayout(alignment: .firstTextBaseline))
-        VStack(alignment: .leading, spacing: 5) {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) :
+            AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+        VStack(alignment: .leading, spacing: 6) {
             layout {
-                Text(session.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                if let time = session.then, time > 0 {
-                    Text(Date(timeIntervalSince1970: Double(time) / 1000), format: .dateTime.hour().minute())
-                        .font(.footnote).foregroundStyle(Ink.quiet)
+                Text(session.name)
+                    .font(.headline)
+                    .lineLimit(size.isAccessibilitySize ? nil : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let time {
+                    Text(time).font(.footnote).foregroundStyle(Ink.quiet)
+                        .monospacedDigit().layoutPriority(1)
                 }
             }
-            Label(status.2, systemImage: status.0).foregroundStyle(status.1)
-            if let line = session.line, !line.isEmpty, line != session.project {
-                Text(line).lineLimit(size.isAccessibilitySize ? nil : 2).foregroundStyle(Ink.quiet)
-            }
             layout {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: status.0)
+                        .foregroundStyle(status.1)
+                        .frame(minWidth: 16)
+                    summary
+                        .lineLimit(size.isAccessibilitySize ? nil : 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let computer = session.computer {
-                    Label(computer, systemImage: "desktopcomputer")
+                    HStack(spacing: 4) {
+                        if session.reach == "Away" { Image(systemName: "wifi.slash") }
+                        Text(computer).lineLimit(size.isAccessibilitySize ? nil : 1)
+                    }
+                    .font(.footnote).foregroundStyle(Ink.quiet)
+                    .frame(maxWidth: size.isAccessibilitySize ? nil : 106, alignment: .trailing)
+                    .fixedSize(horizontal: !size.isAccessibilitySize, vertical: false)
+                    .layoutPriority(1)
                 }
-                if let project = session.project, !project.isEmpty {
-                    Label(project, systemImage: "folder")
-                }
-                if session.reach == "Away" { Text("Offline") }
             }
-            .font(.footnote).foregroundStyle(Ink.quiet)
         }
         .font(.subheadline)
         .foregroundStyle(Ink.words)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([session.name, status.2, detail, session.computer,
+                             session.reach == "Away" ? "Offline" : nil, time]
+            .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    @ViewBuilder
+    private var summary: some View {
+        if let detail, !detail.isEmpty {
+            if size.isAccessibilitySize {
+                Text(status.2 + ". " + detail)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(status.2).foregroundStyle(status.1)
+                        Text(detail).foregroundStyle(Ink.answer)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    Text(detail).foregroundStyle(Ink.answer)
+                }
+            }
+        } else {
+            Text(status.2).foregroundStyle(status.1)
+        }
     }
 }
 
@@ -63,8 +105,10 @@ struct StatusRows: View {
                         Label(computer.name, systemImage: "desktopcomputer")
                     }
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
+            .listSectionSeparator(.hidden)
         }
         if !desk.limits.isEmpty {
             Section("Plan limits") {
@@ -76,8 +120,10 @@ struct StatusRows: View {
                     }
                     .tint(Ink.quiet)
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
+            .listSectionSeparator(.hidden)
         }
     }
 }

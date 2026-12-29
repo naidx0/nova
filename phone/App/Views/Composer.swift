@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Composer: View {
     let desk: PhoneDesk
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var composing: ComposerTarget?
     @Environment(\.dynamicTypeSize) private var size
@@ -117,6 +118,8 @@ struct Composer: View {
                 .accessibilityIdentifier("send")
             }
         }
+        .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.22), value: desk.running)
+        .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.22), value: desk.text.isEmpty)
         .labelStyle(.iconOnly)
         .buttonStyle(.bordered)
         .buttonBorderShape(.circle)

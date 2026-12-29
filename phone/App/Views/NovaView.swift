@@ -17,6 +17,8 @@ struct NovaView: View {
     @Bindable var desk: PhoneDesk
     let pair: (PairMode) -> Void
     @State private var search = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var size
     @AppStorage("ultraDark") private var ultra = false
 
     var body: some View {
@@ -91,48 +93,79 @@ struct NovaView: View {
         }
     }
 
-    private var sessions: some View {
-        let visible = Set(desk.needs.map(\.thread))
-        let other = desk.threads.filter { session in
-            if search.isEmpty { return !visible.contains(session.id) }
-            return [session.name, session.computer, session.project, session.line]
-                .compactMap { $0 }.contains { $0.localizedStandardContains(search) }
+    private struct Entry: Identifiable {
+        enum ID: Hashable {
+            case session(String)
+            case additionalQuestion(String)
         }
+        let id: ID
+        let session: Session
+        let question: HomeQuestion?
+    }
+
+    // A session keeps its row identity when its question closes. Additional open
+    // questions on the same session still get distinct cards.
+    private var entries: [Entry] {
+        if !search.isEmpty {
+            return desk.threads.compactMap { session in
+                let terms = [session.name, session.computer, session.project, session.line]
+                guard terms.compactMap({ $0 }).contains(where: { $0.localizedStandardContains(search) }) else {
+                    return nil
+                }
+                return Entry(id: .session(session.id), session: session, question: nil)
+            }
+        }
+        var shown = Set<String>()
+        let cards: [Entry] = desk.needs.compactMap { question in
+            guard let session = desk.threads.first(where: { $0.id == question.thread }),
+                  question.row.ask != nil else { return nil }
+            let first = shown.insert(session.id).inserted
+            return Entry(id: first ? .session(session.id) : .additionalQuestion(question.id),
+                         session: session, question: question)
+        }
+        let others = desk.threads.filter { !shown.contains($0.id) }
+        let priority = ["asks", "working", "fresh"]
+        let ordered = priority.flatMap { state in others.filter { $0.state == state } }
+            + others.filter { !priority.contains($0.state) }
+        return cards + ordered.map { Entry(id: .session($0.id), session: $0, question: nil) }
+    }
+
+    private var movement: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.23)
+    }
+
+    private var sessions: some View {
+        let shown = entries
         return List {
-            if search.isEmpty && (!desk.needs.isEmpty || desk.waitingCount > 0) {
-                Section("Needs you") {
-                    ForEach(desk.needs) { need in
-                        if let session = desk.threads.first(where: { $0.id == need.thread }),
-                           let ask = need.row.ask {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Button { desk.open(need.thread) } label: {
-                                    Text([session.name, session.computer].compactMap { $0 }.joined(separator: ", "))
-                                        .foregroundStyle(Ink.quiet)
-                                        .frame(minHeight: 44, alignment: .leading)
-                                }
-                                .buttonStyle(.plain)
-                                Question(row: need.row, ask: ask, choices: need.row.choices ?? [],
-                                         desk: desk, homeThread: need.thread)
-                                if need.row.choices?.isEmpty != false {
-                                    Button("Write an answer") { desk.open(need.thread) }.buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.bottom, 12)
-                            .listRowBackground(Color.clear)
+            Section {
+                if search.isEmpty && (!desk.needs.isEmpty || desk.waitingCount > 0) {
+                    Text("Needs you")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Ink.quiet)
+                        .accessibilityAddTraits(.isHeader)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(shown) { entry in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let question = entry.question, let ask = question.row.ask {
+                            card(question, session: entry.session, ask: ask)
+                                .transition(reduceMotion ? AnyTransition.opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
+                        } else {
+                            sessionButton(entry.session)
+                                .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .bottom).combined(with: .opacity))
                         }
                     }
-                    rows(other.filter { $0.state == "asks" })
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-            } else if !search.isEmpty {
-                rows(other.filter { $0.state == "asks" })
             }
-            rows(other.filter { $0.state == "working" })
-            rows(other.filter { $0.state == "fresh" })
-            rows(other.filter { !["asks", "working", "fresh"].contains($0.state) })
-            if search.isEmpty {
-                StatusRows(desk: desk)
-            }
+            .listSectionSeparator(.hidden)
+            if search.isEmpty { StatusRows(desk: desk) }
         }
+        .animation(movement, value: desk.needs.map(\.id))
+        .animation(movement, value: desk.threads.map(\.id))
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
         .contentMargins(.bottom, 86, for: .scrollContent)
@@ -144,6 +177,7 @@ struct NovaView: View {
             }
         }
         .navigationTitle("Sessions")
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: PhoneDesk.Page.computers) {
@@ -156,7 +190,7 @@ struct NovaView: View {
                         NovaFace().frame(width: 30, height: 30)
                     }
                     .accessibilityLabel("Nova")
-                        .disabled(desk.locked)
+                    .disabled(desk.locked)
                 }
                 if desk.inbox != nil {
                     Button("Inbox", systemImage: "tray") { desk.showInbox() }
@@ -172,32 +206,75 @@ struct NovaView: View {
         }
     }
 
-    private func rows(_ items: [Session]) -> some View {
-        ForEach(items) { session in
-            Button { desk.open(session.id) } label: {
-                SessionLabel(session: session)
-            }
-            .disabled(desk.locked)
-            .listRowBackground(Color.clear)
-            .swipeActions(edge: .leading) {
-                if let nova = desk.nova {
-                    Button("Nova", systemImage: "waveform") { desk.open(nova) }
-                }
-            }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button("Settle", systemImage: "archivebox") {
-                    desk.press(.init(action: .settle, thread: session.id, settled: true))
-                }
-                if session.state == "working" {
-                    Button("Stop", systemImage: "stop.fill", role: .destructive) {
-                        desk.press(.init(action: .stopHome, thread: session.id))
+    private func card(_ need: HomeQuestion, session: Session, ask: String) -> some View {
+        let header = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
+            AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        return VStack(alignment: .leading, spacing: 10) {
+            Button { desk.open(need.thread) } label: {
+                header {
+                    Label(session.name, systemImage: "questionmark.circle.fill")
+                        .labelStyle(QuestionName())
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let computer = session.computer {
+                        Text(computer).font(.footnote).foregroundStyle(Ink.quiet)
                     }
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .contextMenu {
-                Button(session.pinned == true ? "Unpin" : "Pin", systemImage: "pin") {
-                    desk.press(.init(action: .pin, thread: session.id, pinned: session.pinned != true))
+            .buttonStyle(.plain)
+            .accessibilityLabel([session.name, session.computer].compactMap { $0 }.joined(separator: ", "))
+            .disabled(desk.locked)
+            Question(row: need.row, ask: ask, choices: need.row.choices ?? [], desk: desk, homeThread: need.thread)
+                .id(ask)
+            if need.row.choices?.isEmpty != false {
+                Button { desk.open(need.thread) } label: {
+                    Text("Write an answer").frame(minHeight: 44)
                 }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+        .background(ultra ? Ink.night : Ink.raised, in: .rect(cornerRadius: 20))
+        .padding(.vertical, 7)
+    }
+
+    private struct QuestionName: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                configuration.icon.foregroundStyle(Ink.ask)
+                configuration.title.foregroundStyle(Ink.words)
+            }
+        }
+    }
+
+    private func sessionButton(_ session: Session) -> some View {
+        Button { desk.open(session.id) } label: {
+            SessionLabel(session: session)
+        }
+        .buttonStyle(.plain)
+        .disabled(desk.locked)
+        .swipeActions(edge: .leading) {
+            if let nova = desk.nova {
+                Button("Nova", systemImage: "waveform") { desk.open(nova) }
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Settle", systemImage: "archivebox") {
+                desk.press(.init(action: .settle, thread: session.id, settled: true))
+            }
+            if session.state == "working" {
+                Button("Stop", systemImage: "stop.fill", role: .destructive) {
+                    desk.press(.init(action: .stopHome, thread: session.id))
+                }
+            }
+        }
+        .contextMenu {
+            Button(session.pinned == true ? "Unpin" : "Pin", systemImage: "pin") {
+                desk.press(.init(action: .pin, thread: session.id, pinned: session.pinned != true))
             }
         }
     }
@@ -207,15 +284,62 @@ struct NovaView: View {
             ForEach(desk.computers) { computer in
                 VStack(alignment: .leading) {
                     Text(computer.name).font(.headline)
-                    Text(computer.words).foregroundStyle(Ink.quiet)
-                    Text(computer.reach == "Here" ? "Connected" : computer.reach).font(.caption)
+                    Text(computer.reach == "Here" ? "Connected" : computer.reach)
+                        .font(.subheadline).foregroundStyle(Ink.quiet)
                 }
             }
             Button("Pair a computer") { pair(.scan) }.disabled(desk.pairing)
             Section("Appearance") {
-                Toggle("Ultra dark", isOn: $ultra)
+                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) :
+                    AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    appearance("Night", dark: false)
+                    appearance("Ultra dark", dark: true)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background((ultra ? Ink.ultra : Ink.night).ignoresSafeArea())
         .navigationTitle("Computers")
+        .navigationBarTitleDisplayMode(.large)
+    }
+
+    private func appearance(_ name: String, dark: Bool) -> some View {
+        let selected = dark == ultra
+        return Button {
+            withAnimation(movement) { ultra = dark }
+        } label: {
+            VStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
+                    NovaFace().frame(width: 24, height: 24)
+                    HStack {
+                        Image(systemName: "waveform")
+                        Capsule().frame(height: 6)
+                    }
+                    HStack {
+                        Image(systemName: "moon")
+                        Capsule().frame(height: 6).padding(.trailing, 22)
+                    }
+                    .foregroundStyle(Ink.quiet)
+                }
+                .font(.caption)
+                .padding(18)
+                .frame(maxWidth: .infinity)
+                .background(dark ? Ink.ultra : Ink.night, in: .rect(cornerRadius: 14))
+                .padding(6)
+                .background(dark ? Ink.night : Color(white: 0.22), in: .rect(cornerRadius: 20))
+                .accessibilityHidden(true)
+                Label(name, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.subheadline)
+                    .foregroundStyle(selected ? Ink.words : Ink.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

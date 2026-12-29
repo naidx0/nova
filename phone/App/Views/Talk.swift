@@ -65,10 +65,13 @@ struct Talk: View {
                     }
                     ForEach(readingOrder(desk.rows)) { row in
                         TalkItem(row: row, desk: desk).equatable()
+                            .transition(reduceMotion || row.by != "you" ? .opacity :
+                                .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
                     }
                     Color.clear.frame(height: 1).id("talk.bottom")
                         .accessibilityHidden(true)
                 }
+                .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.23), value: desk.sentFeedback)
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
             }
@@ -181,6 +184,7 @@ struct Question: View {
     let choices: [String]
     let desk: PhoneDesk
     var homeThread: String?
+    @Environment(\.dynamicTypeSize) private var size
     @State private var picks = Set<Int>()
 
     private func answer(_ indexes: [Int]) {
@@ -195,40 +199,66 @@ struct Question: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(row.text ?? "Needs you").font(.headline).foregroundStyle(Ink.ask)
+            Label {
+                Text(row.text ?? "Needs you").font(.headline).foregroundStyle(Ink.words)
+            } icon: {
+                if homeThread == nil { Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.ask) }
+            }
             if let why = row.why, !why.isEmpty { Text(why) }
             if let wants = row.wants, !wants.isEmpty {
                 Text(wants).font(.body.monospaced()).textSelection(.enabled)
             }
-            ForEach(choices.indices, id: \.self) { index in
-                Button {
-                    if row.many == true {
-                        if !picks.insert(index).inserted { picks.remove(index) }
-                    } else {
-                        answer([index])
-                    }
-                } label: {
-                    HStack {
-                        if row.many == true {
-                            Image(systemName: picks.contains(index) ? "checkmark.circle.fill" : "circle")
-                                .accessibilityHidden(true)
-                        }
-                        VStack(alignment: .leading) {
+            if row.wants != nil && choices.count == 2 {
+                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) :
+                    AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    ForEach(choices.indices, id: \.self) { index in
+                        Button { answer([index]) } label: {
                             Text(choices[index])
-                            if let notes = row.notes, notes.indices.contains(index), !notes[index].isEmpty {
-                                Text(notes[index]).font(.footnote)
-                            }
+                                .font(.body.weight(.medium))
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(index == 0 ? Color.black : Ink.words)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .background(index == 0 ? Ink.words : Color.white.opacity(0.08),
+                                            in: .rect(cornerRadius: 18))
+                                .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier(homeThread == nil ? choices[index] : "home." + choices[index].lowercased())
                     }
-                    .frame(minHeight: 44)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-                    .background(Ink.ask.opacity(0.12), in: .rect(cornerRadius: 14))
-                    .contentShape(Rectangle())
                 }
-                .accessibilityIdentifier(homeThread == nil ? choices[index] : "home." + choices[index].lowercased())
-                .accessibilityAddTraits(picks.contains(index) ? .isSelected : [])
+            } else {
+                ForEach(choices.indices, id: \.self) { index in
+                    Button {
+                        if row.many == true {
+                            if !picks.insert(index).inserted { picks.remove(index) }
+                        } else {
+                            answer([index])
+                        }
+                    } label: {
+                        HStack {
+                            if row.many == true {
+                                Image(systemName: picks.contains(index) ? "checkmark.circle.fill" : "circle")
+                                    .accessibilityHidden(true)
+                            }
+                            VStack(alignment: .leading) {
+                                Text(choices[index])
+                                if let notes = row.notes, notes.indices.contains(index), !notes[index].isEmpty {
+                                    Text(notes[index]).font(.footnote)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier(homeThread == nil ? choices[index] : "home." + choices[index].lowercased())
+                    .accessibilityAddTraits(picks.contains(index) ? .isSelected : [])
+                }
             }
             if row.many == true && !choices.isEmpty {
                 Button {
