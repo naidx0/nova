@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A subtle lift keeps the system material visible even against Ultra dark.
+/// A subtle lift keeps the system material visible even against Black.
 /// Use opaque Nova surfaces when the system asks for extra contrast.
 struct FloatingSurface<S: Shape>: ViewModifier {
     let shape: S

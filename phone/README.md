@@ -16,7 +16,7 @@ The script creates a static XCFramework for arm64 iPhones and simulators. The pr
 
 ## Native appearance
 
-New installs open in Ultra dark. The appearance menu also offers Night. The regular picture walk shows Ultra dark and the timed walk shows Night. Both sizes run both appearances at the largest type setting.
+New installs open in Black. The appearance menu also offers Night. The regular picture walk shows Black and the timed walk shows Night. Both sizes run both appearances at the largest type setting.
 
 The desktop `window/src/tokens.css` supplies colors and corner radii. SwiftUI supplies the type scale, materials, motion and platform controls. After changing the palette, run `python3 phone/tokens.py --write`. After a change to the desktop icons, run `python3 phone/check-assets.py --sync`. CI checks that both exports still match the desktop. The new-chat, computer and status signs are template vectors, so iOS can draw them at the requested size and contrast.
 

@@ -187,7 +187,7 @@ struct SettingsView: View {
                 Menu {
                     Picker("Appearance", selection: $ultra) {
                         Label("Night", systemImage: "moon").tag(false)
-                        Label("Ultra dark", systemImage: "moon.fill").tag(true)
+                        Label("Black", systemImage: "moon.fill").tag(true)
                     }
                 } label: {
                     let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) :
@@ -205,7 +205,7 @@ struct SettingsView: View {
                             if !size.isAccessibilitySize {
                                 Image(systemName: ultra ? "moon.fill" : "moon")
                             }
-                            Text(ultra ? "Ultra dark" : "Night")
+                            Text(ultra ? "Black" : "Night")
                                 .font(size.isAccessibilitySize ? .subheadline : .body)
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.footnote)
@@ -220,7 +220,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Appearance")
-                .accessibilityValue(ultra ? "Ultra dark" : "Night")
+                .accessibilityValue(ultra ? "Black" : "Night")
             }
             .listRowBackground(surface)
 

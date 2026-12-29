@@ -198,7 +198,7 @@ PYTHON
     fi
     step=NovaTests
     if [[ $unit_status != 0 ]]; then exit "$unit_status"; fi
-    printf '%s passed on %s. Ultra dark %s. Largest type %s.\n' "$1" "$2" "$3" "$4" >> "$OUT/summary.md"
+    printf '%s passed on %s. Black %s. Largest type %s.\n' "$1" "$2" "$3" "$4" >> "$OUT/summary.md"
 )
 status=0
 source phone/schedule.sh
