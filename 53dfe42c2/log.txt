@@ -1,0 +1,440 @@
+Xcode 26.6
+Build version 17F113
+..
+----------------------------------------------------------------------
+Ran 2 tests in 0.000s
+
+OK
+Building for debugging...
+[0/7] /private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.YAHIirFbt5/.build/arm64-apple-macosx/debug/NovaPackageTests.derived/runner.swift
+[1/7] Write sources
+[4/7] Write swift-version-7974D3F7F03D5E95.txt
+[6/18] Emitting module Nova
+[7/18] Compiling Nova ActivityDecision.swift
+[8/18] Compiling Nova ChangeLayout.swift
+[9/18] Compiling Nova ChatScope.swift
+[10/18] Compiling Nova Command.swift
+[11/18] Compiling Nova ComposerTarget.swift
+[12/18] Compiling Nova FrameGaps.swift
+[13/18] Compiling Nova GlanceDestination.swift
+[14/18] Compiling Nova Inbox.swift
+[15/18] Compiling Nova Invitation.swift
+[16/18] Compiling Nova PhoneDesk.swift
+[17/22] Compiling Nova Pictures.swift
+[18/22] Compiling Nova Projection.swift
+[19/22] Compiling Nova Reading.swift
+[20/22] Compiling Nova WorkPlaces.swift
+[21/31] Compiling NovaTests AccessTests.swift
+[22/31] Compiling NovaTests ActivityTests.swift
+[23/31] Compiling NovaTests ChangeLayoutTests.swift
+[24/31] Compiling NovaTests ChatScopeTests.swift
+[25/35] Compiling NovaTests FeedbackTests.swift
+[26/35] Compiling NovaTests FrameGapTests.swift
+[27/35] Compiling NovaTests InboxTests.swift
+[28/35] Compiling NovaTests PhoneDeskTests.swift
+[29/35] Emitting module NovaTests
+[30/35] Compiling NovaTests PictureTests.swift
+[31/35] Compiling NovaTests QuestionTests.swift
+[32/35] Compiling NovaTests ReadingTests.swift
+[33/35] Compiling NovaTests WorkPlacesTests.swift
+[34/37] Emitting module NovaPackageTests
+[35/37] Compiling NovaPackageTests runner.swift
+[35/37] Write Objects.LinkFileList
+[36/37] Linking NovaPackageTests
+Build complete! (22.82s)
+Test Suite 'All tests' started at 2026-12-29 16:39:31.585.
+Test Suite 'NovaPackageTests.xctest' started at 2026-12-29 16:39:31.590.
+Test Suite 'AccessTests' started at 2026-12-29 16:39:31.590.
+Test Case '-[NovaTests.AccessTests testBadPasteStaysOnLinkPage]' started.
+Test Case '-[NovaTests.AccessTests testBadPasteStaysOnLinkPage]' passed (0.002 seconds).
+Test Case '-[NovaTests.AccessTests testBusyCameraCanBeRetriedOrBypassed]' started.
+Test Case '-[NovaTests.AccessTests testBusyCameraCanBeRetriedOrBypassed]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testCodeIsExactlySixASCIIDigitsAndNeverPartOfTheLink]' started.
+Test Case '-[NovaTests.AccessTests testCodeIsExactlySixASCIIDigitsAndNeverPartOfTheLink]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testDeniedCameraGoesStraightToPaste]' started.
+Test Case '-[NovaTests.AccessTests testDeniedCameraGoesStraightToPaste]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testForeignCodeStopsScanningWithoutAnInvitation]' started.
+Test Case '-[NovaTests.AccessTests testForeignCodeStopsScanningWithoutAnInvitation]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testOnlyACompleteDeviceInvitationCanBeUsed]' started.
+Test Case '-[NovaTests.AccessTests testOnlyACompleteDeviceInvitationCanBeUsed]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testOpeningCameraIsSeparateFromScanning]' started.
+Test Case '-[NovaTests.AccessTests testOpeningCameraIsSeparateFromScanning]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testScanAndLinkAgreeAndDoNotContactTheWebPage]' started.
+Test Case '-[NovaTests.AccessTests testScanAndLinkAgreeAndDoNotContactTheWebPage]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testSimulatorUsesDesktopQRWithoutDigits]' started.
+Test Case '-[NovaTests.AccessTests testSimulatorUsesDesktopQRWithoutDigits]' passed (0.000 seconds).
+Test Case '-[NovaTests.AccessTests testWidgetOpensOnlyTheListAndNeverAnswers]' started.
+Test Case '-[NovaTests.AccessTests testWidgetOpensOnlyTheListAndNeverAnswers]' passed (0.000 seconds).
+Test Suite 'AccessTests' passed at 2026-12-29 16:39:31.597.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'ActivityTests' started at 2026-12-29 16:39:31.597.
+Test Case '-[NovaTests.ActivityTests testActivityAnswerCannotRepeatOrChangeQuestions]' started.
+Test Case '-[NovaTests.ActivityTests testActivityAnswerCannotRepeatOrChangeQuestions]' passed (0.002 seconds).
+Test Case '-[NovaTests.ActivityTests testWorkingActivityIdentifiesTheComputerWithoutAStep]' started.
+Test Case '-[NovaTests.ActivityTests testWorkingActivityIdentifiesTheComputerWithoutAStep]' passed (0.000 seconds).
+Test Suite 'ActivityTests' passed at 2026-12-29 16:39:31.599.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'ChangeLayoutTests' started at 2026-12-29 16:39:31.599.
+Test Case '-[NovaTests.ChangeLayoutTests testGuttersFollowBothSidesAcrossHunksAndFiles]' started.
+Test Case '-[NovaTests.ChangeLayoutTests testGuttersFollowBothSidesAcrossHunksAndFiles]' passed (0.001 seconds).
+Test Case '-[NovaTests.ChangeLayoutTests testHeaderLikeCodeAndInvalidRangesStayReadable]' started.
+Test Case '-[NovaTests.ChangeLayoutTests testHeaderLikeCodeAndInvalidRangesStayReadable]' passed (0.000 seconds).
+Test Case '-[NovaTests.ChangeLayoutTests testUnnumberedSnippetDoesNotInventASourceLocation]' started.
+Test Case '-[NovaTests.ChangeLayoutTests testUnnumberedSnippetDoesNotInventASourceLocation]' passed (0.000 seconds).
+Test Suite 'ChangeLayoutTests' passed at 2026-12-29 16:39:31.601.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'ChatScopeTests' started at 2026-12-29 16:39:31.601.
+Test Case '-[NovaTests.ChatScopeTests testSearchAndProjectIntersectWithoutReorderingTheDesk]' started.
+Test Case '-[NovaTests.ChatScopeTests testSearchAndProjectIntersectWithoutReorderingTheDesk]' passed (0.000 seconds).
+Test Case '-[NovaTests.ChatScopeTests testSettingsIsADockDestinationAndNewChatReturnsToIt]' started.
+Test Case '-[NovaTests.ChatScopeTests testSettingsIsADockDestinationAndNewChatReturnsToIt]' passed (0.001 seconds).
+Test Suite 'ChatScopeTests' passed at 2026-12-29 16:39:31.602.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'FeedbackTests' started at 2026-12-29 16:39:31.602.
+Test Case '-[NovaTests.FeedbackTests testDockStaysOnTheChosenSectionAfterClosingAChat]' started.
+Test Case '-[NovaTests.FeedbackTests testDockStaysOnTheChosenSectionAfterClosingAChat]' passed (0.000 seconds).
+Test Case '-[NovaTests.FeedbackTests testScrollbackAndEditingStaySilent]' started.
+Test Case '-[NovaTests.FeedbackTests testScrollbackAndEditingStaySilent]' passed (0.001 seconds).
+Test Suite 'FeedbackTests' passed at 2026-12-29 16:39:31.604.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'FrameGapTests' started at 2026-12-29 16:39:31.604.
+Test Case '-[NovaTests.FrameGapTests testCadenceAndMissesFollowTheDisplayLink]' started.
+Test Case '-[NovaTests.FrameGapTests testCadenceAndMissesFollowTheDisplayLink]' passed (0.000 seconds).
+Test Case '-[NovaTests.FrameGapTests testCleanSecondsAreKeptAndLongerStreamsAreNotTruncated]' started.
+Test Case '-[NovaTests.FrameGapTests testCleanSecondsAreKeptAndLongerStreamsAreNotTruncated]' passed (0.000 seconds).
+Test Case '-[NovaTests.FrameGapTests testControlDoesNotChangeStreamTotals]' started.
+Test Case '-[NovaTests.FrameGapTests testControlDoesNotChangeStreamTotals]' passed (0.000 seconds).
+Test Case '-[NovaTests.FrameGapTests testLongestGapOverlapsOnlyMeasuredWorkInsideItsBounds]' started.
+Test Case '-[NovaTests.FrameGapTests testLongestGapOverlapsOnlyMeasuredWorkInsideItsBounds]' passed (0.000 seconds).
+Test Case '-[NovaTests.FrameGapTests testMissesLandInTheirScheduledSecondIncludingAcrossBoundaries]' started.
+Test Case '-[NovaTests.FrameGapTests testMissesLandInTheirScheduledSecondIncludingAcrossBoundaries]' passed (0.000 seconds).
+Test Case '-[NovaTests.FrameGapTests testNestedWorkKeepsTheOuterPrefixAndCountsEachMillisecondOnce]' started.
+Test Case '-[NovaTests.FrameGapTests testNestedWorkKeepsTheOuterPrefixAndCountsEachMillisecondOnce]' passed (0.000 seconds).
+Test Suite 'FrameGapTests' passed at 2026-12-29 16:39:31.606.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'InboxTests' started at 2026-12-29 16:39:31.606.
+Test Case '-[NovaTests.InboxTests testConversationOpensWhileLettersStillExpand]' started.
+Test Case '-[NovaTests.InboxTests testConversationOpensWhileLettersStillExpand]' passed (0.001 seconds).
+Test Case '-[NovaTests.InboxTests testDenialIsShownBesideApprovalWithItsOriginalRevision]' started.
+Test Case '-[NovaTests.InboxTests testDenialIsShownBesideApprovalWithItsOriginalRevision]' passed (0.000 seconds).
+Test Case '-[NovaTests.InboxTests testMultipleChoicesStayVisibleAndOutOfTheMenu]' started.
+Test Case '-[NovaTests.InboxTests testMultipleChoicesStayVisibleAndOutOfTheMenu]' passed (0.000 seconds).
+Test Case '-[NovaTests.InboxTests testNoticeActionCanAddressTheUnderlyingTalk]' started.
+Test Case '-[NovaTests.InboxTests testNoticeActionCanAddressTheUnderlyingTalk]' passed (0.000 seconds).
+Test Case '-[NovaTests.InboxTests testOnlyOneMainButtonAndClearKeepsTheOriginalAddress]' started.
+Test Case '-[NovaTests.InboxTests testOnlyOneMainButtonAndClearKeepsTheOriginalAddress]' passed (0.000 seconds).
+Test Case '-[NovaTests.InboxTests testReplyAndConfirmationUseTheRevisionThatWasRead]' started.
+Test Case '-[NovaTests.InboxTests testReplyAndConfirmationUseTheRevisionThatWasRead]' passed (0.000 seconds).
+Test Suite 'InboxTests' passed at 2026-12-29 16:39:31.609.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'PhoneDeskTests' started at 2026-12-29 16:39:31.610.
+Test Case '-[NovaTests.PhoneDeskTests testDeletedSessionCannotSendItsWordsIntoAnother]' started.
+Test Case '-[NovaTests.PhoneDeskTests testDeletedSessionCannotSendItsWordsIntoAnother]' passed (0.001 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testFocusWhileSendingDoesNotDropOrDelayTyping]' started.
+Test Case '-[NovaTests.PhoneDeskTests testFocusWhileSendingDoesNotDropOrDelayTyping]' passed (0.000 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testFullFrameDiscardsOldTailAfterCorruptDelta]' started.
+Test Case '-[NovaTests.PhoneDeskTests testFullFrameDiscardsOldTailAfterCorruptDelta]' passed (0.000 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testOnlyTheChangedRowsMoveAndNullClearsASelection]' started.
+Test Case '-[NovaTests.PhoneDeskTests testOnlyTheChangedRowsMoveAndNullClearsASelection]' passed (0.001 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testPlainAnswerKeepsItsParagraphsWhenItFinishes]' started.
+Test Case '-[NovaTests.PhoneDeskTests testPlainAnswerKeepsItsParagraphsWhenItFinishes]' passed (0.001 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testRejectsABrokenSpliceWithoutShowingHalfAFrame]' started.
+Test Case '-[NovaTests.PhoneDeskTests testRejectsABrokenSpliceWithoutShowingHalfAFrame]' passed (0.000 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testSendUsesExactlyWhatWasOnScreenBehindSlowEdits]' started.
+Test Case '-[NovaTests.PhoneDeskTests testSendUsesExactlyWhatWasOnScreenBehindSlowEdits]' passed (0.000 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testTheBridgeRefusingAnEditNeverClearsTheBox]' started.
+Test Case '-[NovaTests.PhoneDeskTests testTheBridgeRefusingAnEditNeverClearsTheBox]' passed (0.001 seconds).
+Test Suite 'PhoneDeskTests' passed at 2026-12-29 16:39:31.615.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Test Suite 'PictureTests' started at 2026-12-29 16:39:31.615.
+Test Case '-[NovaTests.PictureTests testImageCannotCrossSessionsOrInterruptAnEdit]' started.
+Test Case '-[NovaTests.PictureTests testImageCannotCrossSessionsOrInterruptAnEdit]' passed (0.001 seconds).
+Test Case '-[NovaTests.PictureTests testPhotoCanBeSentWithoutACaption]' started.
+Test Case '-[NovaTests.PictureTests testPhotoCanBeSentWithoutACaption]' passed (0.001 seconds).
+Test Suite 'PictureTests' passed at 2026-12-29 16:39:31.617.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'QuestionTests' started at 2026-12-29 16:39:31.617.
+Test Case '-[NovaTests.QuestionTests testAQuestionDoesNotTakeOverExistingWords]' started.
+Test Case '-[NovaTests.QuestionTests testAQuestionDoesNotTakeOverExistingWords]' passed (0.001 seconds).
+Test Case '-[NovaTests.QuestionTests testFreeAnswerKeepsTheQuestionAtThePressEvenIfItClosesBeforeEditAck]' started.
+Test Case '-[NovaTests.QuestionTests testFreeAnswerKeepsTheQuestionAtThePressEvenIfItClosesBeforeEditAck]' passed (0.001 seconds).
+Test Suite 'QuestionTests' passed at 2026-12-29 16:39:31.620.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'ReadingTests' started at 2026-12-29 16:39:31.620.
+Test Case '-[NovaTests.ReadingTests testAppendOnlyReplacesLiveTailAndHandlesRewriting]' started.
+Test Case '-[NovaTests.ReadingTests testAppendOnlyReplacesLiveTailAndHandlesRewriting]' passed (0.002 seconds).
+Test Case '-[NovaTests.ReadingTests testDiffFencesAndTablesKeepTheirContents]' started.
+Test Case '-[NovaTests.ReadingTests testDiffFencesAndTablesKeepTheirContents]' passed (0.001 seconds).
+Test Case '-[NovaTests.ReadingTests testDurationAndStepsStayTogetherBeforeTheAnswer]' started.
+Test Case '-[NovaTests.ReadingTests testDurationAndStepsStayTogetherBeforeTheAnswer]' passed (0.001 seconds).
+Test Case '-[NovaTests.ReadingTests testMixedRowsRetainFilesAndAgentMessages]' started.
+Test Case '-[NovaTests.ReadingTests testMixedRowsRetainFilesAndAgentMessages]' passed (0.001 seconds).
+Test Case '-[NovaTests.ReadingTests testStreamingParagraphsKeepIdentityAndExactWords]' started.
+Test Case '-[NovaTests.ReadingTests testStreamingParagraphsKeepIdentityAndExactWords]' passed (0.000 seconds).
+Test Suite 'ReadingTests' passed at 2026-12-29 16:39:31.626.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'WorkPlacesTests' started at 2026-12-29 16:39:31.626.
+Test Case '-[NovaTests.WorkPlacesTests testNewSessionUsesTheNumbersAndProjectIDsShownByTheDesk]' started.
+Test Case '-[NovaTests.WorkPlacesTests testNewSessionUsesTheNumbersAndProjectIDsShownByTheDesk]' passed (0.001 seconds).
+Test Case '-[NovaTests.WorkPlacesTests testProviderExpansionAndChoiceKeepTheOriginalName]' started.
+Test Case '-[NovaTests.WorkPlacesTests testProviderExpansionAndChoiceKeepTheOriginalName]' passed (0.001 seconds).
+Test Suite 'WorkPlacesTests' passed at 2026-12-29 16:39:31.628.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'NovaPackageTests.xctest' passed at 2026-12-29 16:39:31.628.
+	 Executed 50 tests, with 0 failures (0 unexpected) in 0.029 (0.038) seconds
+Test Suite 'All tests' passed at 2026-12-29 16:39:31.628.
+	 Executed 50 tests, with 0 failures (0 unexpected) in 0.029 (0.043) seconds
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+info: syncing channel updates for 1.100.1-aarch64-apple-darwin
+info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
+info: downloading 5 components
+warn: the missing active toolchain `1.100.1-aarch64-apple-darwin` has been auto-installed
+warn: auto-installation is deprecated for most `rustup` commands
+warn: scripts relying on this behavior in `rustup` may stop working in the future
+warn: to install the active toolchain, use `rustup install` instead
+warn: see <https://github.com/rust-lang/rustup/issues/4836> for more info
+info: downloading 2 components
+   Compiling nova-model v0.0.4 (/Users/runner/work/nova/nova/crates/nova-model)
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+   Compiling nova-link v0.0.4 (/Users/runner/work/nova/nova/crates/nova-link)
+   Compiling nova-desk v0.0.4 (/Users/runner/work/nova/nova/crates/nova-desk)
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+warning: `nova-model` (lib) generated 1 warning
+warning: struct `Temporary` is never constructed
+  --> crates/nova-road/src/keys.rs:14:19
+   |
+14 | pub(crate) struct Temporary(std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>);
+   |                   ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-road` (lib) generated 1 warning
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+   Compiling nova-phone v0.0.4 (/Users/runner/work/nova/nova/crates/nova-phone)
+warning: unused variable: `d`
+   --> crates/nova-phone/src/../../nova-road/src/inbox.rs:325:9
+    |
+325 | fn said(d: &Desk, it: &Notice, answers: Vec<Value>) -> Value {
+    |         ^ help: if this is intentional, prefix it with an underscore: `_d`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-phone` (lib) generated 1 warning (run `cargo fix --lib -p nova-phone` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized] target(s) in 33.13s
+   Compiling nova-model v0.0.4 (/Users/runner/work/nova/nova/crates/nova-model)
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+   Compiling nova-link v0.0.4 (/Users/runner/work/nova/nova/crates/nova-link)
+   Compiling nova-desk v0.0.4 (/Users/runner/work/nova/nova/crates/nova-desk)
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+warning: `nova-model` (lib) generated 1 warning
+warning: struct `Temporary` is never constructed
+  --> crates/nova-road/src/keys.rs:14:19
+   |
+14 | pub(crate) struct Temporary(std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>);
+   |                   ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-road` (lib) generated 1 warning
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+   Compiling nova-phone v0.0.4 (/Users/runner/work/nova/nova/crates/nova-phone)
+warning: unused variable: `d`
+   --> crates/nova-phone/src/../../nova-road/src/inbox.rs:325:9
+    |
+325 | fn said(d: &Desk, it: &Notice, answers: Vec<Value>) -> Value {
+    |         ^ help: if this is intentional, prefix it with an underscore: `_d`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-phone` (lib) generated 1 warning (run `cargo fix --lib -p nova-phone` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized] target(s) in 30.20s
+xcframework successfully written out to: /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bXu6Z92M5t/NovaCore.xcframework
+   Compiling nova-model v0.0.4 (/Users/runner/work/nova/nova/crates/nova-model)
+   Compiling nova-first v0.0.4 (/Users/runner/work/nova/nova/crates/nova-first)
+   Compiling nova-keys v0.0.4 (/Users/runner/work/nova/nova/crates/nova-keys)
+   Compiling nova-small v0.0.4 (/Users/runner/work/nova/nova/crates/nova-small)
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+   Compiling nova-link v0.0.4 (/Users/runner/work/nova/nova/crates/nova-link)
+   Compiling nova-agents v0.0.4 (/Users/runner/work/nova/nova/crates/nova-agents)
+   Compiling nova-changes v0.0.4 (/Users/runner/work/nova/nova/crates/nova-changes)
+   Compiling nova-terminal v0.0.4 (/Users/runner/work/nova/nova/crates/nova-terminal)
+warning: `nova-model` (lib) generated 1 warning
+   Compiling nova-brain v0.0.4 (/Users/runner/work/nova/nova/crates/nova-brain)
+   Compiling nova-store v0.0.4 (/Users/runner/work/nova/nova/crates/nova-store)
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+   Compiling nova-desk v0.0.4 (/Users/runner/work/nova/nova/crates/nova-desk)
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling nova-mcp v0.0.4 (/Users/runner/work/nova/nova/crates/nova-mcp)
+   Compiling nova-host v0.0.4 (/Users/runner/work/nova/nova/crates/nova-host)
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 1m 08s
+     Running unittests examples/phone.rs (target/debug/build/nova-road/499ad3f1d13718dd/out/phone-499ad3f1d13718dd)
+
+running 7 tests
+test report::picture_turn_is_one_scrollable_answer_with_native_reading_blocks ... ok
+test tests::cancelling_an_invitation_does_not_end_the_walk ... ok
+test tests::one_answer_crosses_the_private_relay_and_the_witness_counts_it_once ... ok
+test tests::a_second_window_requests_permission_and_reports_failure_after_allow ... ok
+test window::tests::type_close_and_reopen_at_the_pretend_agents_last_word ... ok
+test tests::the_inbox_walk_brings_questions_trouble_letters_and_issues_across_the_road ... ok
+test tests::one_phone_pairs_two_computers_with_twelve_sessions_in_three_projects ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.80s
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+warning: `nova-model` (lib) generated 1 warning
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+   Compiling nova-phone v0.0.4 (/Users/runner/work/nova/nova/crates/nova-phone)
+warning: unused variable: `d`
+   --> crates/nova-phone/src/../../nova-road/src/inbox.rs:325:9
+    |
+325 | fn said(d: &Desk, it: &Notice, answers: Vec<Value>) -> Value {
+    |         ^ help: if this is intentional, prefix it with an underscore: `_d`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-phone` (lib) generated 1 warning (run `cargo fix --lib -p nova-phone` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 20.48s
+     Running tests/walk.rs (target/debug/build/nova-phone/ec6e76722f713059/out/walk-ec6e76722f713059)
+
+running 5 tests
+test a_rejected_frame_is_replaced_even_without_drawn ... ok
+test home_receipt_waits_for_the_computer ... FAILED
+test photo_reaches_the_computer_before_it_can_be_removed ... ok
+test a_message_crosses_the_road_and_returns_once ... ok
+test picker_changes_apply_only_to_the_displayed_session ... ok
+
+failures:
+
+---- home_receipt_waits_for_the_computer stdout ----
+
+thread 'home_receipt_waits_for_the_computer' (23412) panicked at crates/nova-phone/tests/walk.rs:218:10:
+Inbox permission
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    home_receipt_waits_for_the_computer
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.80s
+
+error: test failed, to rerun pass `-p nova-phone --test walk`
