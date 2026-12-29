@@ -1,6 +1,7 @@
 //! The phone has one desk. Each computer speaks to it over its own road.
 mod failure;
 mod ffi;
+mod frames;
 mod store;
 #[allow(dead_code, unused_imports)]
 #[path = "../../nova-road/src/tab.rs"]
@@ -142,6 +143,7 @@ impl Links {
 enum Local {
     Pair { link: String, digits: String },
     Active { reading: bool },
+    Resync,
 }
 
 fn reach(state: Reach) -> &'static str {
@@ -175,9 +177,8 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
             }
         }
     }
-    if let Some(c) = desk.front().thing().and_then(|id| desk.computer_for(id)) {
-        view["reach"] = json!(reach(c.reach));
-    }
+    let current = desk.front().thing().and_then(|id| desk.computer_for(id));
+    frames::status(&mut view, current.map(|c| reach(c.reach)));
     Ok(view)
 }
 
@@ -208,26 +209,30 @@ async fn run(
     }
     let mut ack = 0;
     let mut note = None;
-    let mut shown = Value::Null;
-    let mut waiting = false;
+    let mut frames = frames::Frames::default();
     let mut changed = true;
     let mut inbox = tab::Inbox::default();
     let mut draft = tab::Draft::default();
     loop {
         links.flush(&mut desk, root, &mut note)?;
         let until = inbox.turn(&desk);
-        if changed && !waiting {
+        if changed && !frames.waiting {
             draft.shown(&desk);
             let view = projection(&desk, root, &mut page, &inbox)?;
-            let changes = tab::changes(&mut shown, view);
-            show(&json!({"ack":ack,"paired":!links.up.is_empty(),"pairing":!joins.is_empty(),"note":note.take(),"view":changes}).to_string());
-            waiting = true;
+            let full = frames.full();
+            let changes = tab::changes(&mut frames.shown, view);
+            let envelope = json!({
+                "ack":ack, "paired":!links.up.is_empty(), "pairing":!joins.is_empty(),
+                "note":note.take(), "full":full, "view":changes
+            });
+            show(&envelope.to_string());
+            frames.waiting = true;
             changed = false;
         }
         let delay = desk.due().into_iter().chain(until).min().map_or(60000, |due| (due - now()).clamp(1, 60000));
         tokio::select! {
-            ()=drawn.notified(), if waiting => {
-                waiting=false;
+            ()=drawn.notified(), if frames.waiting => {
+                frames.waiting=false;
                 continue;
             }
             command=actions.recv()=>{
@@ -251,6 +256,7 @@ async fn run(
                         });
                     }
                     Ok(Local::Active{reading})=>desk.focus(reading),
+                    Ok(Local::Resync)=>frames.resync(),
                     _=>{
                         if !tab::act(&mut desk,&message) && !draft.finish(&mut desk,&message) && inbox.act(&mut desk,&message).is_none() {
                             note=Some(tab::declined(&message).into());

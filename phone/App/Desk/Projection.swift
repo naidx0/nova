@@ -18,6 +18,7 @@ extension KeyedDecodingContainer {
 
 struct DeskFrame: Decodable, Sendable {
     let ack: UInt64
+    let full: Bool?
     let paired, pairing: Bool
     let note: String?
     let view: DeskChanges
@@ -27,6 +28,7 @@ struct DeskChanges: Decodable, Sendable {
     let threads: [Session]?
     let computers: [Computer]?
     let reach: String?
+    let saved: Bool?
     let current, nova: Change<String>
     let model: Change<[String]>
     let running, older, owner: Bool?

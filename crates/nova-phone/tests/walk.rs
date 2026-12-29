@@ -104,3 +104,24 @@ async fn a_message_crosses_the_road_and_returns_once() {
     again.until("resume without a code", |v| v["reach"]=="Here" && replied(v)).await;
     assert_eq!(again.view["rows"].as_array().unwrap().iter().filter(|r| r["text"]==text).count(),1);
 }
+
+#[tokio::test]
+async fn a_rejected_frame_is_replaced_even_without_drawn() {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let phone = tempfile::tempdir().unwrap();
+    let mut screen = Screen::open(phone.path(), &url, support::Memory::new());
+    let initial = timeout(Duration::from_secs(10), screen.next.recv()).await.unwrap().unwrap();
+    assert_eq!(initial["full"], true);
+    // A decoding error loses this entire frame. Never acknowledge it as drawn.
+    screen.press(json!({"action":"resync"}));
+    let reset = timeout(Duration::from_secs(10), screen.next.recv()).await.unwrap().unwrap();
+    assert_eq!(reset["full"], true);
+    assert_eq!(reset["ack"], 1);
+    assert_eq!(reset["view"]["rows"]["from"], 0);
+    assert_eq!(reset["view"]["rows"]["gone"], 0);
+    assert_eq!(reset["view"]["saved"], false);
+    screen.app.drawn();
+}

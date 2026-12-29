@@ -3,6 +3,15 @@ import XCTest
 
 final class PhoneDeskTests: XCTestCase {
     @MainActor
+    func testFullFrameDiscardsOldTailAfterCorruptDelta() async throws {
+        let desk = PhoneDesk { _ in nil }
+        try desk.apply(frame(#"{"rows":{"from":0,"gone":0,"fresh":[{"id":"old"}]}}"#))
+        XCTAssertThrowsError(try desk.apply(frame(#"{"rows":{"from":3,"gone":0,"fresh":[]}}"#)))
+        let full = #"{"ack":1,"paired":true,"pairing":false,"full":true,"view":{"rows":{"from":0,"gone":0,"fresh":[{"id":"new"}]}}}"#
+        try desk.apply(Data(full.utf8))
+        XCTAssertEqual(desk.rows.map(\.id), ["new"])
+    }
+    @MainActor
     func testOnlyTheChangedRowsMoveAndNullClearsASelection() async throws {
         let desk = PhoneDesk { _ in nil }
         try desk.apply(frame(#"""
@@ -78,6 +87,21 @@ final class PhoneDeskTests: XCTestCase {
         try desk.apply(frame(#"{"reach":"Away"}"#))
         XCTAssertEqual(desk.text, "whole")
         XCTAssertNotNil(desk.note)
+    }
+
+    @MainActor
+    func testFocusWhileSendingDoesNotDropOrDelayTyping() async throws {
+        var sent: [String] = []
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(frame(#"{"current":"a","draft":"hi"}"#))
+        desk.send()
+        desk.press(.init(action: .active, reading: false))
+        XCTAssertEqual(sent.count, 2)
+        try desk.apply(frame(#"{"draft":""}"#, ack: 2))
+        desk.press(.init(action: .active, reading: true))
+        desk.edit("back")
+        XCTAssertEqual(desk.text, "back")
+        XCTAssertEqual(sent.count, 4)
     }
 
     private func command(_ text: String) throws -> [String:String] {

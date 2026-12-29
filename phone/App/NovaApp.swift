@@ -33,7 +33,7 @@ private struct Gate: View {
                 .sheet(isPresented: $pairing, onDismiss: { incoming = nil }) {
                     PairSheet(initial: incoming, submit: submit)
                 }
-                .onChange(of: core.desk.reading) { _, reading in
+                .onChange(of: core.desk.reading, initial: true) { _, reading in
                     core.desk.press(.init(action: .active, reading: reading))
                 }
             } else {

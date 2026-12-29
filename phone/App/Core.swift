@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 import NovaCore
 
 // The Rust worker serializes store access. The fixture never touches the user's keychain.
@@ -8,15 +10,19 @@ private final class Record {
     private var memory: Data?
     init(temporary: Bool) { self.temporary = temporary }
 
+    #if canImport(Security)
     private var item: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "app.nova.road",
          kSecAttrAccount as String: "phone"]
     }
 
+    #endif
+
     func read(_ buffer: UnsafeMutablePointer<UInt8>, capacity: Int) -> Int32 {
         var data = memory
         if !temporary {
+            #if canImport(Security)
             var query = item
             query[kSecReturnData as String] = true
             var result: CFTypeRef?
@@ -24,6 +30,9 @@ private final class Record {
             if status == errSecItemNotFound { return 0 }
             guard status == errSecSuccess, let value = result as? Data else { return -1 }
             data = value
+            #else
+            return -1
+            #endif
         }
         guard let data else { return 0 }
         guard !data.isEmpty, data.count <= capacity else { return -1 }
@@ -33,6 +42,7 @@ private final class Record {
 
     func replace(_ data: Data) -> Bool {
         if temporary { memory = data; return true }
+        #if canImport(Security)
         let fields: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -42,6 +52,9 @@ private final class Record {
             return SecItemAdd(item.merging(fields) { _, new in new } as CFDictionary, nil) == errSecSuccess
         }
         return status == errSecSuccess
+        #else
+        return false
+        #endif
     }
 }
 
@@ -86,6 +99,7 @@ private final class Handle: @unchecked Sendable {
 @MainActor
 final class Core {
     private var handle: Handle?
+    private var recovering = false
     private var serial: UInt64 = 0
     lazy var desk = PhoneDesk { [weak self] text in
         guard let self, let handle = self.handle, nova_press(handle.pointer, self.serial + 1, text) else { return nil }
@@ -95,6 +109,7 @@ final class Core {
 
     func start(relay: String?) throws {
         guard handle == nil else { return }
+        #if os(iOS)
         let base = relay == nil ? URL.applicationSupportDirectory : URL.temporaryDirectory
         var root = base.appending(path: relay == nil ? "Desk" : UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
@@ -102,13 +117,29 @@ final class Core {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try root.setResourceValues(values)
+        #else
+        // A host walk may only use a throwaway profile and an in-memory record.
+        guard relay != nil else { throw CocoaError(.fileReadNoPermission) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                               attributes: [.posixPermissions: 0o700])
+        #endif
         let receiver = Receiver(temporary: relay != nil) { [weak self] frame in
             guard let self, let handle = self.handle else { return }
             do {
                 guard let frame else { throw CocoaError(.coderReadCorrupt) }
+                if self.recovering && frame.full != true { throw CocoaError(.coderReadCorrupt) }
                 try self.desk.apply(frame)
+                self.recovering = false
                 nova_drawn(handle.pointer)
             } catch {
+                // Never acknowledge a splice we could not apply. Request one clean
+                // snapshot, with no replay of the action that produced the bad frame.
+                if !self.recovering, nova_press(handle.pointer, self.serial + 1, #"{"action":"resync"}"#) {
+                    self.serial += 1
+                    self.recovering = true
+                    return
+                }
                 self.desk.note = "Couldn’t read the desk. Reopen Nova."
             }
         }

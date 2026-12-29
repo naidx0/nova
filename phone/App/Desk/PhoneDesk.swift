@@ -15,6 +15,7 @@ import Observation
     private(set) var nova: String?
     private(set) var threads: [Session] = []
     private(set) var computers: [Computer] = []
+    private(set) var saved = false
     private(set) var reach = "Connecting"
     private(set) var owner = false
     private(set) var model: [String]?
@@ -48,8 +49,13 @@ import Observation
         guard frame.ack >= ack else { return }
         let change = frame.view
         if let splice = change.rows {
-            let range = try splice.range(in: rows.count)
-            rows.replaceSubrange(range, with: splice.fresh)
+            if frame.full == true {
+                _ = try splice.range(in: 0)
+                rows = splice.fresh
+            } else {
+                let range = try splice.range(in: rows.count)
+                rows.replaceSubrange(range, with: splice.fresh)
+            }
             revision &+= 1
         }
         ack = frame.ack
@@ -58,6 +64,7 @@ import Observation
         if let value = frame.note { note = value }
         if let value = change.threads { threads = value }
         if let value = change.computers { computers = value }
+        if let value = change.saved { saved = value }
         if let value = change.reach { reach = value }
         if let value = change.owner { owner = value }
         if let value = change.running { running = value }
@@ -104,6 +111,8 @@ import Observation
 
     @discardableResult
     func press(_ command: DeskCommand) -> Bool {
+        // Focus has no draft to reconcile. Its serial can pass a pending edit or send.
+        if command.action == .active { return issue(command) }
         guard !locked else { return false }
         if waiting != nil || dirty {
             next = command
@@ -120,7 +129,7 @@ import Observation
             note = "Nova is busy. Try again."
             return false
         }
-        waiting = (serial, command)
+        if command.action != .active { waiting = (serial, command) }
         return true
     }
 
