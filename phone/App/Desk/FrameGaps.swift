@@ -11,8 +11,10 @@ struct StreamBlockCounts {
     private(set) var finishBodies = 0
     private(set) var finishRedraws = 0
     var seen: Int { closed.count }
+    private(set) var closedDuringStream = 0
 
     mutating func receive(_ lines: [String], finished: Bool = false) {
+        if finished && !self.finished { closedDuringStream = closed.count }
         self.finished = finished
         current = lines
         if let lastOpen, finished || lastOpen.index < lines.count - 1 {
@@ -58,6 +60,39 @@ struct InteractionFrames: Encodable {
         frames += 1
         previous = now < deadline ? now : nil
     }
+}
+
+/// CPU time consumed by this thread between consecutive display-link
+/// callbacks. Wall intervals include the display refresh period and stalls.
+struct ScrollFrames {
+    private var work = [Double]()
+    private var intervals = [Double]()
+    private var previous: (time: Double, cpu: UInt64)?
+
+    var count: Int { work.count }
+    var workP95: Double { percentile(work) }
+    var intervalP95: Double { percentile(intervals) }
+    var maxInterval: Double { intervals.max() ?? 0 }
+
+    private func percentile(_ values: [Double]) -> Double {
+        guard !values.isEmpty else { return 0 }
+        return values.sorted()[(values.count * 95 - 1) / 100]
+    }
+
+    mutating func start(display: Double, cpu: UInt64) {
+        previous = (display, cpu)
+    }
+
+    mutating func tick(display: Double, cpu: UInt64) {
+        if let last = previous {
+            guard display > last.time, cpu >= last.cpu else { return }
+            intervals.append((display - last.time) * 1000)
+            work.append(Double(cpu - last.cpu) / 1_000_000)
+        }
+        previous = (display, cpu)
+    }
+
+    mutating func pause() { previous = nil }
 }
 
 /// Display-link timestamp gaps, not GPU presentation times. Measure against the

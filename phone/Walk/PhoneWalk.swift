@@ -184,6 +184,8 @@ final class PhoneWalk: XCTestCase {
 
     func testAtTheDesk() async throws {
         defer {
+            // Report every short target, even if the walk is also throwing.
+            continueAfterFailure = true
             for target in targets {
                 XCTAssertGreaterThanOrEqual(target.height, target.minimum, target.name)
             }
@@ -351,6 +353,34 @@ final class PhoneWalk: XCTestCase {
         try picture("19 Computers")
     }
 
+    private func scrollArchive(_ session: XCUIElement, base: URL) async throws {
+        step = "Archive"
+        session.tap()
+        let field = app.descendants(matching: .any)["message"]
+        try require(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText("Read the archive")
+        let send = app.buttons["send"]
+        try require(send.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        send.tap()
+        let end = words("End of archive.", live: false)
+        try require(end.waitForExistence(timeout: 180))
+        try require(app.buttons["stop"].waitForNonExistence(timeout: 15))
+        try require(end.isHittable && end.frame.maxY <= field.frame.minY)
+        let proof = try await witness(base)
+        try require(proof.sent == 1 && proof.relay)
+        try picture("28 Archive")
+        let list = app.scrollViews.firstMatch
+        for _ in 0..<3 { list.swipeDown(velocity: .fast) }
+        let latest = app.buttons["talk.latest"]
+        try require(latest.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        try require(!end.exists || !end.isHittable)
+        try picture("29 Scrolled")
+        latest.tap()
+        try require(end.waitForExistence(timeout: 15))
+        try require(end.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    }
+
     private func walk() async throws {
         let environment = ProcessInfo.processInfo.environment
         let control = try XCTUnwrap(environment["NOVA_WALK_URL"])
@@ -365,6 +395,7 @@ final class PhoneWalk: XCTestCase {
         if environment["NOVA_LARGE_TEXT"] == "1" {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
+        if environment["NOVA_CASE"] == "scan" { app.launchEnvironment["NOVA_SCROLL"] = "1" }
         let measure = environment["NOVA_CASE"] == "phone"
         if measure {
             app.launchEnvironment["NOVA_WALK_PROFILE"] = UUID().uuidString
@@ -426,6 +457,7 @@ final class PhoneWalk: XCTestCase {
         if scan {
             let proof = try await witness(base)
             try require(proof.paired == 1 && proof.sent == 0 && proof.relay)
+            try await scrollArchive(session, base: base)
             return
         }
         if environment["NOVA_CASE"] == "pictures" {

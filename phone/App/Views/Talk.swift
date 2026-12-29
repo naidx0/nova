@@ -165,8 +165,14 @@ struct Talk: View {
             .defaultScrollAnchor(!desk.rows.isEmpty && follows && !reading ? .bottom : nil, for: .sizeChanges)
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting {
+                    #if NOVA_WALK && targetEnvironment(simulator)
+                    ArchiveProbe.start(rows: desk.rows, offset: context.geometry.contentOffset.y)
+                    #endif
                     reading = true
                 } else if phase == .idle && reading {
+                    #if NOVA_WALK && targetEnvironment(simulator)
+                    ArchiveProbe.stop(rows: desk.rows, offset: context.geometry.contentOffset.y)
+                    #endif
                     let view = context.geometry
                     follows = distanceToEnd(view) < 28
                     reading = false

@@ -79,6 +79,11 @@ walk() (
                         fi
                     done
                 fi
+            elif [[ $NOVA_CASE == scan ]]; then
+                container=$(xcrun simctl get_app_container "$udid" app.nova.phone data) || container=""
+                if [[ -n $container && -s "$container/Documents/scroll.json" ]]; then
+                    cp "$container/Documents/scroll.json" "$evidence/scroll.json"
+                fi
             fi
             xcrun simctl shutdown "$udid" 2>/dev/null || true
             xcrun simctl delete "$udid"
@@ -196,7 +201,9 @@ PYTHON
     if [[ $1 == pictures ]]; then
         files+=(05-Stream.png 06-Permission.png 13-Inbox.png 15-Sessions.png 18-PairingLink.png 19-Computers.png 22-Usage.png 23-NewChat.png
                 24-Report.png 25-ReportStart.png 26-Mail.png 27-InboxActions.png)
-    elif [[ $1 != scan ]]; then
+    elif [[ $1 == scan ]]; then
+        files+=(28-Archive.png 29-Scrolled.png scroll.json)
+    else
         files+=(03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png
                 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png
                 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png 22-Usage.png 23-NewChat.png)
@@ -210,6 +217,10 @@ PYTHON
         [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
         [[ $(wc -c < "$evidence/$file") -le $limit ]] || { echo "$file is too large to publish"; exit 1; }
     done
+    if [[ $1 == scan ]]; then
+        step="archive scroll validation"
+        python3 "$root/phone/scroll_metrics.py" "$evidence/scroll.json" >> "$OUT/summary.md"
+    fi
     if [[ ${films[0]} == walk-1.mp4 ]]; then
         printf '%s recording split into %s and %s.\n' "$1" "${films[0]}" "${films[1]}" >> "$OUT/summary.md"
     fi

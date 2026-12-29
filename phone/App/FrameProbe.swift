@@ -19,6 +19,7 @@ final class FrameProbe: NSObject {
         var finishedRowRedraws = 0
         var closedBlockRedraws = 0
         var closedBlocksRendered = 0
+        var closedDuringStream = 0
         var finishBlockBodies = 0
         var finishBlockRedraws = 0
         var finishRowRedraws = 0
@@ -226,6 +227,7 @@ final class FrameProbe: NSObject {
             } else if stream.elapsedMS >= sampleMS {
                 // Never truncate a slow stream to fit the comparison window.
                 report.closedBlocksRendered = blocks.seen
+                report.closedDuringStream = blocks.closedDuringStream
                 report.closedBlockRedraws = blocks.redraws
                 report.finishBlockBodies = blocks.finishBodies
                 report.finishBlockRedraws = blocks.finishRedraws

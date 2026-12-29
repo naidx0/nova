@@ -27,6 +27,15 @@ final class FrameGapTests: XCTestCase {
         XCTAssertEqual(blocks.finishRedraws, 1)
     }
 
+    func testFinalRenderAloneCannotProveThatAStreamWasVisible() {
+        var blocks = StreamBlockCounts()
+        blocks.receive(["A", "B"])
+        blocks.receive(["A", "B"], finished: true)
+        blocks.render(0)
+        XCTAssertEqual(blocks.seen, 1)
+        XCTAssertEqual(blocks.closedDuringStream, 0)
+    }
+
     func testEachRecordedWidgetIntervalIsInTheGapBreakdown() {
         var gaps = FrameGaps()
         gaps.tick(at: 0, next: 0.01)
@@ -50,6 +59,34 @@ final class FrameGapTests: XCTestCase {
         XCTAssertEqual(transitions.samples, 2)
         XCTAssertEqual(transitions.frames, 4)
         XCTAssertEqual(transitions.longestGapMS, 940, accuracy: 0.001)
+    }
+
+    func testScrollCountsGestureStartWorkWithoutIdleTimeBetweenSwipes() {
+        var sample = ScrollFrames()
+        sample.start(display: 0, cpu: 0)
+        sample.tick(display: 0.06, cpu: 11_000_000)
+        sample.pause()
+        sample.start(display: 5, cpu: 300_000_000)
+        sample.tick(display: 5.02, cpu: 302_000_000)
+        XCTAssertEqual(sample.count, 2)
+        XCTAssertEqual(sample.workP95, 11)
+        XCTAssertEqual(sample.maxInterval, 60, accuracy: 0.001)
+    }
+
+    func testScrollPercentileUsesThreadWorkAndReportsCadenceSeparately() {
+        var sample = ScrollFrames()
+        sample.tick(display: 0, cpu: 0)
+        var cpu: UInt64 = 0
+        for frame in 1...20 {
+            cpu += frame == 7 ? 13_000_000 : 4_000_000
+            sample.tick(display: Double(frame) / 60, cpu: cpu)
+        }
+        XCTAssertEqual(sample.count, 20)
+        XCTAssertEqual(sample.workP95, 4)
+        XCTAssertEqual(sample.intervalP95, 1000 / 60, accuracy: 0.01)
+        sample.tick(display: 0.4, cpu: cpu + 8_000_000)
+        XCTAssertEqual(sample.workP95, 8)
+        XCTAssertEqual(sample.maxInterval, 1000 / 15, accuracy: 0.01)
     }
 
     func testStreamCountsSpacesAndUnicodeWithoutSplittingEveryWord() {

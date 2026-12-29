@@ -19,7 +19,7 @@ class Metrics(unittest.TestCase):
         unpaired = dict(control, interactions=interactions, launchToFrameMS=900, firstFrameMS=600, swiftEntryToProbeMS=100,
                         emptyFrameMS=450, firstFrameRatio=600/450, words=10000, liveUpdates=200,
                         stream=stream, idle=stream, control={"missed": 10}, finishedRowRedraws=0,
-                        closedBlockRedraws=0, closedBlocksRendered=199)
+                        closedBlockRedraws=0, closedBlocksRendered=199, closedDuringStream=198)
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
             def save(name, report):
@@ -52,6 +52,8 @@ class Metrics(unittest.TestCase):
             self.assertEqual(check(True).count("launchToFrameMS 620 999"), 3)
             save("frame-probe", dict(unpaired, interactions=dict(interactions, keyboard={"frames": 59, "samples": 1, "longestGapMS": 34})))
             self.assertIn("keyboard", check(False))
+            save("frame-probe", dict(unpaired, closedDuringStream=0))
+            self.assertIn("while still streaming", check(False))
             save("frame-probe", dict(unpaired, interactions={}))
             self.assertIn("enterChat", check(False))
             save("frame-probe", unpaired)
@@ -101,3 +103,24 @@ class Metrics(unittest.TestCase):
         self.assertFalse(sample_failures(sample))
         for change in [{"elapsedMS": 15999}, {"missed": 4}, {"missedPerSecond": [3]}]:
             self.assertTrue(sample_failures(sample | change))
+
+    def test_scroll_requires_real_motion_and_reports_cpu_apart_from_cadence(self):
+        good = {"messages": 2000, "frames": 120, "gestures": 3, "points": 2100,
+                "mainThreadCPUP95MS": 7.99, "displayIntervalP95MS": 16.67, "maxIntervalMS": 33}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scroll.json"
+            def verify(sample):
+                if sample is not None:
+                    path.write_text(json.dumps(sample))
+                return subprocess.run([sys.executable, str(Path(__file__).with_name("scroll_metrics.py")), path],
+                                      capture_output=True, text=True)
+            self.assertNotEqual(verify(None).returncode, 0)
+            result = verify(good)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("7.99", result.stdout)
+            self.assertIn("16.67", result.stdout)
+            for key, value in (("messages", 1999), ("frames", 19), ("gestures", 0), ("points", 0),
+                               ("mainThreadCPUP95MS", 8), ("maxIntervalMS", 16), ("displayIntervalP95MS", 0)):
+                failure = verify(good | {key: value})
+                self.assertNotEqual(failure.returncode, 0, key)
+                self.assertIn(key, failure.stdout)

@@ -11,6 +11,7 @@ pictures = ("Pair", "Sessions", "Message", "Reply", "Stream", "Permission",
             "Cleared", "Sessions", "Changes", "Logbook", "PairingLink", "Computers", "Camera")
 names = {f"{number:02} {title}" for number, title in enumerate(pictures, 1)}
 names.update(["22 Usage", "23 NewChat", "24 Report", "25 ReportStart", "26 Mail", "27 InboxActions", "21 ReportFailure", "21 UsageFailure"])
+names.update(["28 Archive", "29 Scrolled", "21 ArchiveFailure"])
 names.update(f"21 {step}Failure" for step in (*pictures, "Launch", "ColdStart", "Scan"))
 for case in json.loads((source / "manifest.json").read_text()):
     for item in case["attachments"]:

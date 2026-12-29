@@ -26,6 +26,8 @@ def failures(report):
         problems.append("Launch exceeded twice the empty SwiftUI control.")
     if report["firstFrameMS"] - report["emptyFrameMS"] > 300:
         problems.append("First content exceeded the empty SwiftUI control by more than 300 ms.")
+    if not 0 < report.get("closedDuringStream", 0) <= report["closedBlocksRendered"]:
+        problems.append("No completed paragraph appeared while still streaming.")
     if report["finishedRowRedraws"] or report["closedBlockRedraws"] or not report["closedBlocksRendered"]:
         problems.append("No proof of stable completed rows during streaming.")
     return problems
