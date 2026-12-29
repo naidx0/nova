@@ -54,6 +54,12 @@ print(next(d["udid"] for key in sorted(devices, reverse=True) if "iOS-26-" in ke
     xcrun simctl bootstatus "$udid" -b
     build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$work/Derived" -parallel-testing-enabled NO)
     "${build[@]}" build-for-testing
+    app="$work/Derived/Build/Products/Debug-iphonesimulator/Nova.app"
+    for key in CFBundleVersion CFBundleShortVersionString; do
+        main=$(plutil -extract "$key" raw "$app/Info.plist")
+        widget=$(plutil -extract "$key" raw "$app/PlugIns/NovaWidget.appex/Info.plist")
+        [[ -n $main && $main == "$widget" ]]
+    done
     if [[ $1 == phone ]]; then
         "${build[@]}" test-without-building -only-testing:NovaTests
     fi
