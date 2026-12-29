@@ -126,3 +126,28 @@ extension PhoneDeskTests {
         XCTAssertNil(desk.rows.first?.paragraphs)
     }
 }
+
+extension PhoneDeskTests {
+    @MainActor
+    func testReadingBackDoesNotLockTheComposerOrReplaceTheVisibleMessages() async throws {
+        var sent = [String]()
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(frame(#"""
+        {"current":"chat","older":true,"rows":{"from":0,"gone":0,"fresh":[
+            {"id":"row100","text":"At the pier.","md":true,"live":false},
+            {"id":"row101","text":"Ready.","md":true,"live":false}]}}
+        """#))
+        let visible = desk.rows
+        XCTAssertTrue(desk.press(.init(action: .older, thread: desk.current)))
+        XCTAssertFalse(desk.locked)
+        desk.edit("Check the marker")
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(try command(sent[0]), ["action":"older", "thread":"chat"])
+        try desk.apply(frame(#"""
+        {"older":false,"rows":{"from":0,"gone":0,"fresh":[{"id":"row99","text":"At the gate."}]}}
+        """#, ack: 1))
+        XCTAssertEqual(Array(desk.rows.suffix(2)), visible)
+        XCTAssertFalse(desk.older)
+        XCTAssertEqual(desk.text, "Check the marker")
+    }
+}

@@ -13,6 +13,14 @@ struct DeskCommand: Encodable, Sendable {
         case takeBack = "take_back"
     }
 
+    // Read-only requests and focus events have no draft to reconcile.
+    var waitsForDraft: Bool {
+        switch action {
+        case .active, .small, .look, .older: false
+        default: true
+        }
+    }
+
     let action: Action
     var thread: String?
     var link, digits: String?

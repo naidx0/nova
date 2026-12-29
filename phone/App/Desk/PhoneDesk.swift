@@ -267,8 +267,7 @@ import QuartzCore
 
     @discardableResult
     func press(_ command: DeskCommand) -> Bool {
-        // Focus has no draft to reconcile. Its serial can pass a pending edit or send.
-        if command.action == .active || command.action == .small || command.action == .look { return issue(command) }
+        if !command.waitsForDraft { return issue(command) }
         guard !locked, acceptsAttachments(for: command) else { return false }
         if waiting != nil || dirty {
             next = command
@@ -290,7 +289,7 @@ import QuartzCore
         case .project, .computer, .model, .effort: destinationChanged()
         default: break
         }
-        if command.action != .active && command.action != .small && command.action != .look { waiting = (serial, command) }
+        if command.waitsForDraft { waiting = (serial, command) }
         return true
     }
 

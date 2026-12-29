@@ -108,12 +108,20 @@ struct Talk: View {
         #endif
     }
 
+    private func earlier() {
+        guard desk.older, let thread = desk.current else { return }
+        if desk.press(.init(action: .older, thread: thread)) {
+            follows = false
+        }
+    }
+
     @ViewBuilder private var messageRows: some View {
         if desk.older {
-            Button("Earlier messages") {
-                desk.press(.init(action: .older, thread: desk.current))
+            // An explicit action also works with VoiceOver and as a retry.
+            Button(action: earlier) {
+                Text("Earlier messages").frame(maxWidth: .infinity, minHeight: 44)
             }
-            .disabled(desk.locked)
+            .accessibilityIdentifier("talk.earlier")
         }
         let transcript = Transcript(rows: desk.rows)
         let newest = transcript.newest
@@ -129,7 +137,10 @@ struct Talk: View {
         // the keyboard leaves. Older, paged-in history stays lazy.
         Group {
             if desk.rows.count > 32 {
+                // Stable item targets let ScrollPosition hold the visible row
+                // across a prepend without guessing the height of earlier text.
                 LazyVStack(alignment: .leading, spacing: 20) { messageRows }
+                    .scrollTargetLayout()
             } else {
                 VStack(alignment: .leading, spacing: 20) { messageRows }
             }
@@ -169,6 +180,14 @@ struct Talk: View {
                     follows = distanceToEnd(view) < 28
                     reading = false
                 }
+            }
+            // Only request history on a reader's approach to the top. A
+            // programmatic jump or the initial layout must not drain history.
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                let offset = geometry.contentOffset.y + geometry.contentInsets.top
+                return offset < geometry.containerSize.height * 0.75
+            } action: { _, nearStart in
+                if nearStart && reading { earlier() }
             }
             // Reaffirm the edge when a turn finishes and the composer, copy
             // control and final paragraphs change height in the same transaction.
