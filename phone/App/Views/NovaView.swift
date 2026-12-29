@@ -13,6 +13,21 @@ enum Ink {
     static let stopped = Color(red: 1, green: 107 / 255, blue: 87 / 255)
 }
 
+struct InputSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .contentShape(.capsule)
+            .background(solid ? Ink.raised : .clear, in: .capsule)
+            .glassEffect(solid ? .identity : .regular, in: .capsule)
+    }
+}
+
 /// Keep the title beside the navigation controls. Compare the offset with the
 /// current safe area so the search drawer does not set the initial title size.
 struct ListTitle: ViewModifier {
@@ -42,7 +57,6 @@ struct NovaView: View {
     @State private var scope = ChatScope()
     @State private var searching = false
     @FocusState private var searchFocus: Bool
-    @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("ultraDark") private var ultra = false
@@ -221,10 +235,7 @@ struct NovaView: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
         }
-        .frame(minHeight: 48)
-        .padding(.horizontal, 16)
-        .background(solid ? Ink.raised : .clear, in: .capsule)
-        .glassEffect(solid ? .identity : .regular, in: .capsule)
+        .modifier(InputSurface())
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }

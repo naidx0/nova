@@ -67,6 +67,8 @@ struct PairSheet: View {
                                 .textContentType(.oneTimeCode)
                                 .font(.title.monospacedDigit())
                                 .focused($enteringCode)
+                                .modifier(InputSurface())
+                                .onTapGesture { enteringCode = true }
                                 .accessibilityIdentifier("digits")
                                 .onAppear { enteringCode = true }
                             Button {
@@ -205,8 +207,9 @@ struct PairSheet: View {
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
                 .focused($typingLink)
+                .modifier(InputSurface())
+                .onTapGesture { typingLink = true }
                 .accessibilityIdentifier("pair.link")
                 .submitLabel(.next)
                 .onSubmit { receive(enteredLink) }
