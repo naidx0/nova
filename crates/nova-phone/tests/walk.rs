@@ -92,6 +92,7 @@ async fn a_message_crosses_the_road_and_returns_once() {
     screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
     screen.press(json!({"action":"new"}));
     screen.until("new talk", |v| v["current"].is_string()).await;
+    assert_eq!(screen.view["places"]["deviceSign"], "studio");
     let id = screen.view["current"].clone();
     screen.press(json!({"action":"edit","thread":id,"text":"say Low tide."}));
     screen.press(json!({"action":"send","thread":id,"text":"say Low tide."}));
@@ -105,6 +106,8 @@ async fn a_message_crosses_the_road_and_returns_once() {
     let replied = |v: &Value| v["rows"].as_array().unwrap().iter().any(|row| row["text"] == "The harbour is clear.");
     screen.until("pretend answer", replied).await;
     assert_eq!(screen.view["threads"][0]["computer"], "Studio");
+    assert_eq!(screen.view["computers"][0]["deviceSign"], "studio");
+    assert_eq!(screen.view["threads"][0]["deviceSign"], "studio");
     assert_eq!(screen.view["computers"][0]["laptop"], true);
     assert_eq!(screen.view["threads"][0]["laptop"], true);
     assert_eq!(screen.view["threads"][0]["agent"], "pretend");
@@ -124,6 +127,7 @@ async fn a_message_crosses_the_road_and_returns_once() {
     let preview = timeout(Duration::from_secs(5), again.next.recv()).await.unwrap().unwrap();
     assert_eq!(preview["preview"], true);
     assert_eq!(preview["view"]["threads"][0]["computer"], "Studio");
+    assert_eq!(preview["view"]["threads"][0]["deviceSign"], "studio");
     assert_eq!(preview["view"]["threads"][0]["laptop"], true);
     assert_eq!(preview["view"]["threads"][0]["agent"], "pretend");
     assert_eq!(ids(&preview["view"]), order);
@@ -227,6 +231,19 @@ async fn activity_leaves_the_computer_to_its_own_label() {
     screen.until("new talk", |v| v["current"].is_string()).await;
     let id = screen.view["current"].clone();
 
+    let target = screen.view["computers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] != screen.view["places"]["computer"])
+        .unwrap()
+        .clone();
+    let sign = if target["name"] == "Studio" { "studio" } else { "macbook" };
+    assert_eq!(target["deviceSign"], sign);
+    screen.press(json!({"action":"computer", "thread":id, "n":target["n"], "name":target["name"]}));
+    screen.until("selected destination", |v| v["places"]["computer"] == target["name"]).await;
+    assert_eq!(screen.view["places"]["deviceSign"], sign);
+
     let text = "run cargo test --test routes ## Compare footpaths\nwait";
     screen.press(json!({"action":"edit","thread":id,"text":text}));
     screen.press(json!({"action":"send","thread":id,"text":text}));
@@ -237,6 +254,7 @@ async fn activity_leaves_the_computer_to_its_own_label() {
         .await;
     let row = &screen.view["threads"][0];
     assert!(matches!(row["computer"].as_str(), Some("Studio" | "Laptop")));
+    assert_eq!(row["deviceSign"], sign);
     assert_eq!(row["line"], "Compare footpaths");
 }
 

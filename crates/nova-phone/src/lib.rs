@@ -4,6 +4,7 @@ mod ffi;
 mod frames;
 mod photos;
 mod preview;
+mod sign;
 mod store;
 #[allow(dead_code, unused_imports)]
 #[path = "../../nova-road/src/tab.rs"]
@@ -221,9 +222,10 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
         desk.plan_limits()
             .into_iter()
             .flat_map(|plan| {
+                let sign = plan.computer.as_deref().map(|name| sign::device(name, plan.laptop.unwrap_or_default()));
                 plan.limits.into_iter().map(move |limit| {
                     json!({
-                        "provider":plan.name, "computer":plan.computer, "laptop":plan.laptop, "name":limit.name,
+                        "provider":plan.name, "computer":plan.computer, "laptop":plan.laptop, "deviceSign":sign, "name":limit.name,
                         "percent":limit.percent, "until":limit.until
                     })
                 })
@@ -250,11 +252,30 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
             }
         }
     }
+    let computers = desk.own_computers();
+    let current = front.and_then(|id| desk.computer_for(id));
+    if let Some(places) = view["places"].as_object_mut() {
+        if let Some(c) = &current {
+            places.insert("deviceSign".into(), json!(sign::device(c.name, c.laptop)));
+        }
+        // Distinct computers may share a name. Resolve the workspace by its id.
+        if let Some(projects) = places.get_mut("projects").and_then(Value::as_array_mut) {
+            for project in projects {
+                if let Ok(id) = serde_json::from_value::<nova_model::WorkspaceId>(project["id"].clone())
+                    && let Some(host) = desk.host_of(id.0)
+                    && let Some((_, c)) = computers.iter().find(|(n, _)| *n == host)
+                {
+                    project["deviceSign"] = json!(sign::device(c.name, c.laptop));
+                }
+            }
+        }
+    }
     view["computers"] = Value::Array(
-        desk.own_computers()
+        computers
             .into_iter()
             .map(|(n, c)| {
-                json!({"n":n,"name":computer_name(c.name, c.road),"laptop":c.laptop,"words":c.words,"reach":reach(c.reach)})
+                json!({"n":n,"name":computer_name(c.name, c.road),"laptop":c.laptop,
+                    "deviceSign":sign::device(c.name,c.laptop),"words":c.words,"reach":reach(c.reach)})
             })
             .collect(),
     );
@@ -269,11 +290,11 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
                 row["agent"] = json!(desk.pick_of(id).map(|pick| pick.agent));
                 row["computer"] = json!(computer_name(c.name, c.road));
                 row["laptop"] = json!(c.laptop);
+                row["deviceSign"] = json!(sign::device(c.name, c.laptop));
                 row["reach"] = json!(reach(c.reach));
             }
         }
     }
-    let current = desk.front().thing().and_then(|id| desk.computer_for(id));
     frames::status(&mut view, current.map(|c| reach(c.reach)));
     Ok(view)
 }

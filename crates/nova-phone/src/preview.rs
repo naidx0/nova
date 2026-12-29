@@ -47,6 +47,7 @@ fn frame(desk: &Desk, granted: &HashSet<String>) -> Option<String> {
         row["agent"] = json!(desk.pick_of(id).map(|pick| pick.agent));
         row["computer"] = json!(super::computer_name(computer.name, computer.road));
         row["laptop"] = json!(computer.laptop);
+        row["deviceSign"] = json!(super::sign::device(computer.name, computer.laptop));
         row["reach"] = json!("Connecting");
         true
     });
@@ -78,6 +79,7 @@ fn preview_keeps_the_list_without_building_the_rest_of_the_page() {
         row["agent"] = json!(null);
         row["computer"] = json!("Computer");
         row["laptop"] = json!(false);
+        row["deviceSign"] = json!("desktop");
         row["reach"] = json!("Connecting");
     }
     let before = tab::FULL_VIEWS.get();
