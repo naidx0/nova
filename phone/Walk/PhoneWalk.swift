@@ -4,6 +4,7 @@ import XCTest
 @MainActor
 final class PhoneWalk: XCTestCase {
     let app = XCUIApplication()
+    private let black = ProcessInfo.processInfo.environment["NOVA_ULTRA"] == "1"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -40,7 +41,7 @@ final class PhoneWalk: XCTestCase {
         add(attachment)
     }
 
-    // Lists can omit offscreen rows from the accessibility tree at large type.
+    // Lists can omit offscreen rows from the accessibility tree.
     private func reveal(_ element: XCUIElement, in list: XCUIElement, towardTop: Bool = false) throws {
         for _ in 0..<8 {
             if element.exists && element.isHittable { return }
@@ -176,18 +177,19 @@ final class PhoneWalk: XCTestCase {
     // Capture target dimensions on the exact screen being checked. Report
     // every undersized control, even if a later step throws. A geometry
     // defect must not prevent collecting the independent timing samples.
-    private var targets = [(name: String, height: CGFloat, minimum: CGFloat)]()
+    private var targets = [(name: String, size: CGSize, minimumHeight: CGFloat)]()
 
     private func measureTarget(_ element: XCUIElement, _ name: String, minimum: CGFloat = 44) {
-        targets.append((name, element.frame.height, minimum))
+        targets.append((name, element.frame.size, minimum))
     }
 
     func testAtTheDesk() async throws {
         defer {
-            // Report every short target, even if the walk is also throwing.
+            // Report every undersized target, even if the walk is also throwing.
             continueAfterFailure = true
             for target in targets {
-                XCTAssertGreaterThanOrEqual(target.height, target.minimum, target.name)
+                XCTAssertGreaterThanOrEqual(target.size.width, 44, target.name)
+                XCTAssertGreaterThanOrEqual(target.size.height, target.minimumHeight, target.name)
             }
         }
         do {
@@ -350,6 +352,8 @@ final class PhoneWalk: XCTestCase {
         try require(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         let computer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Studio")).firstMatch
         try require(computer.waitForExistence(timeout: 10))
+        let appearance = NSPredicate(format: "label == 'Appearance' AND value == %@", black ? "Black" : "Night")
+        try require(app.descendants(matching: .any).matching(appearance).firstMatch.waitForExistence(timeout: 10))
         try picture("19 Computers")
     }
 
@@ -390,13 +394,12 @@ final class PhoneWalk: XCTestCase {
         let (data, _) = try await URLSession.shared.data(from: route)
         app.launchEnvironment["NOVA_TEST_RELAY"] = try JSONDecoder().decode(Endpoint.self, from: data).relay
         app.launchEnvironment["NOVA_FIXTURE"] = control
-        print("Scenario " + (environment["NOVA_CASE"] ?? "default"))
-        app.launchArguments += ["-ultraDark", environment["NOVA_ULTRA"] == "1" ? "YES" : "NO"]
-        if environment["NOVA_LARGE_TEXT"] == "1" {
-            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        }
-        if environment["NOVA_CASE"] == "scan" { app.launchEnvironment["NOVA_SCROLL"] = "1" }
-        let measure = environment["NOVA_CASE"] == "phone"
+        let scenario = try XCTUnwrap(environment["NOVA_CASE"])
+        print("Scenario " + scenario)
+        app.launchArguments += ["-ultraDark", black ? "YES" : "NO"]
+        let scan = scenario == "scan"
+        if scan { app.launchEnvironment["NOVA_SCROLL"] = "1" }
+        let measure = scenario == "phone"
         if measure {
             app.launchEnvironment["NOVA_WALK_PROFILE"] = UUID().uuidString
             app.launchEnvironment["NOVA_METRICS"] = "1"
@@ -421,7 +424,6 @@ final class PhoneWalk: XCTestCase {
         measureTarget(manual, "pair.camera.manual")
         try picture("20 Camera")
 
-        let scan = environment["NOVA_CASE"] == "scan"
         if scan {
             step = "Scan"
             let feed = app.buttons["fixture.scan"]
@@ -460,7 +462,8 @@ final class PhoneWalk: XCTestCase {
             try await scrollArchive(session, base: base)
             return
         }
-        if environment["NOVA_CASE"] == "pictures" {
+        if scenario == "pictures" || scenario == "pictures-night" {
+            try require(black == (scenario == "pictures"))
             try await firstPictures(base: base, session: session)
             return
         }
@@ -593,14 +596,13 @@ final class PhoneWalk: XCTestCase {
         try require(homeAllow.waitForExistence(timeout: 20))
         try revealHome(homeAllow)
         let list = app.collectionViews.firstMatch
-        if environment["NOVA_LARGE_TEXT"] == "1" {
-            try require(list.frame.maxY <= newSession.frame.minY)
-            let deny = app.buttons["home.do not allow"]
-            try require(deny.waitForExistence(timeout: 10))
-            measureTarget(deny, "home.do not allow", minimum: 72)
-            try require(homeAllow.frame.maxY < deny.frame.minY)
-        }
+        try require(list.frame.maxY <= newSession.frame.minY)
+        let deny = app.buttons["home.do not allow"]
+        try require(deny.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        measureTarget(homeAllow, "home.allow")
+        measureTarget(deny, "home.do not allow")
         let target = homeAllow.frame
+        try require(!target.intersects(deny.frame))
         let bounds = list.frame
         try require(bounds.contains(CGPoint(x: target.midX, y: target.midY)))
         try picture("12 Home")

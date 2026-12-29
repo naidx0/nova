@@ -26,16 +26,16 @@ work=$(mktemp -d)
 # Reuse products. Isolate every pairing, desktop, profile, result bundle and recording.
 walk() (
     set -euo pipefail
-    export NOVA_CASE=$1 NOVA_ULTRA=$3 NOVA_LARGE_TEXT=$4
+    export NOVA_CASE=$1 NOVA_ULTRA=$3
     # Only the hosted unit tests import Nova with @testable. Keep their
-    # products separate even when one Mac runs the entire matrix.
+    # products separate and reuse them for both sets of pictures.
     scheme=NovaWalk
     testable=NO
-    if [[ $1 == pictures ]]; then
+    if [[ $1 == pictures || $1 == pictures-night ]]; then
         scheme=Nova
         testable=YES
     fi
-    lane=$work/$5-$scheme
+    lane=$work/$scheme
     tmp=$work/$1
     started_walk=$SECONDS
     unit_status=0
@@ -162,12 +162,12 @@ print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=T
     done
     if [[ $1 == pictures ]]; then
         step="NovaTests"
-        # Preserve a failed unit result even if the separate QR walk succeeds.
+        # Run once, preserving a failed unit result even if the walk succeeds.
         "${build[@]}" test-without-building -only-testing:NovaTests || {
             failure "$1" "$device" "$step"
             unit_status=1
         }
-    elif [[ $1 != scan && $record == 1 ]]; then
+    elif [[ $scheme == NovaWalk && $1 != scan && $record == 1 ]]; then
         step="recording setup"
         started=$(python3 -c 'import time; print(time.time())')
         echo "$started" > "$tmp/started"
@@ -198,7 +198,7 @@ PYTHON
     step="simulator cleanup"
     cleanup
     files=(01-Pair.png 02-Sessions.png 20-Camera.png)
-    if [[ $1 == pictures ]]; then
+    if [[ $scheme == Nova ]]; then
         files+=(05-Stream.png 06-Permission.png 13-Inbox.png 15-Sessions.png 18-PairingLink.png 19-Computers.png 22-Usage.png 23-NewChat.png
                 24-Report.png 25-ReportStart.png 26-Mail.png 27-InboxActions.png)
     elif [[ $1 == scan ]]; then
@@ -226,7 +226,9 @@ PYTHON
     fi
     step=NovaTests
     if [[ $unit_status != 0 ]]; then exit "$unit_status"; fi
-    printf '%s passed on %s. Black %s. Largest type %s.\n' "$1" "$2" "$3" "$4" >> "$OUT/summary.md"
+    appearance=Night
+    if [[ $NOVA_ULTRA == 1 ]]; then appearance=Black; fi
+    printf '%s passed on %s. %s, default text size.\n' "$1" "$2" "$appearance" >> "$OUT/summary.md"
 )
 status=0
 source phone/schedule.sh

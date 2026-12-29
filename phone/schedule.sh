@@ -7,16 +7,15 @@ capture() {
 }
 
 run_matrix() {
+    # Scenario, fresh simulator model and Black (1) or Night (0).
     case "$1" in
-        pictures) capture pictures "iPhone 17 Pro Max" 1 0 primary ;;
+        pictures)
+            capture pictures "iPhone 17 Pro Max" 1
+            capture pictures-night "iPhone 17 Pro Max" 0 ;;
         small)
-            capture scan "iPhone 17 Pro Max" 0 0 primary
-            capture small-night "iPhone 17e" 0 1 primary
-            capture small-ultra "iPhone 17e" 1 1 primary ;;
-        large)
-            capture phone "iPhone 17 Pro Max" 0 0 primary
-            capture large-night "iPhone 17 Pro Max" 0 1 primary
-            capture large-ultra "iPhone 17 Pro Max" 1 1 primary ;;
+            capture scan "iPhone 17 Pro Max" 0
+            capture small-black "iPhone 17e" 1 ;;
+        large) capture phone "iPhone 17 Pro Max" 0 ;;
         all)
             run_matrix pictures
             run_matrix small

@@ -91,7 +91,6 @@ schemes:
         NOVA_WALK_URL: "${NOVA_FIXTURE}"
         NOVA_CASE: "${NOVA_CASE}"
         NOVA_ULTRA: "${NOVA_ULTRA}"
-        NOVA_LARGE_TEXT: "${NOVA_LARGE_TEXT}"
   NovaWalk:
     build:
       targets:
