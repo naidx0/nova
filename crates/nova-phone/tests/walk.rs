@@ -93,12 +93,22 @@ async fn a_message_crosses_the_road_and_returns_once() {
     screen.press(json!({"action":"new"}));
     screen.until("new talk", |v| v["current"].is_string()).await;
     let id = screen.view["current"].clone();
+    screen.press(json!({"action":"edit","thread":id,"text":"say Low tide."}));
+    screen.press(json!({"action":"send","thread":id,"text":"say Low tide."}));
+    screen.until("first answer", |v| v["rows"].as_array().unwrap().iter().any(|row| row["text"] == "Low tide.")).await;
+    screen.press(json!({"action":"new"}));
+    screen.until("second talk", |v| v["current"].is_string() && v["current"] != id).await;
+    let id = screen.view["current"].clone();
     let text = "say The harbour is clear.";
     screen.press(json!({"action":"edit", "thread":id, "text":text}));
     screen.press(json!({"action":"send", "thread":id, "text":text}));
     let replied = |v: &Value| v["rows"].as_array().unwrap().iter().any(|row| row["text"] == "The harbour is clear.");
     screen.until("pretend answer", replied).await;
     assert_eq!(screen.view["threads"][0]["computer"], "Studio");
+    let ids = |v: &Value| v["threads"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect::<Vec<_>>();
+    let order = ids(&screen.view);
+    assert!(order.len() >= 2);
+    assert!(order.contains(&id));
     drop(screen);
     keys.locked.store(true, std::sync::atomic::Ordering::Release);
     let mut locked = Screen::open(phone.path(), &url, keys.clone());
@@ -111,15 +121,55 @@ async fn a_message_crosses_the_road_and_returns_once() {
     let preview = timeout(Duration::from_secs(5), again.next.recv()).await.unwrap().unwrap();
     assert_eq!(preview["preview"], true);
     assert_eq!(preview["view"]["threads"][0]["computer"], "Studio");
-    assert_eq!(preview["view"]["threads"][0]["id"], id);
+    assert_eq!(ids(&preview["view"]), order);
     assert!(preview["view"]["draft"].is_null());
     assert!(preview["view"]["rows"].is_null());
     assert!(!again.app.press(1, json!({"action":"new"}).to_string()));
     // Gate reports its initial focus even though no user action is accepted yet.
     again.press(json!({"action":"active","reading":false}));
     again.app.drawn();
+    let connecting = timeout(Duration::from_secs(5), again.next.recv()).await.unwrap().unwrap();
+    assert_eq!(ids(&connecting["view"]), order);
+    assert_eq!(connecting["view"]["threads"][0]["reach"], "Connecting");
+    again.view = connecting["view"].clone();
+    again.view["rows"] = connecting["view"]["rows"]["fresh"].clone();
+    again.app.drawn();
     again.until("resume without a code", |v| v["reach"] == "Here" && replied(v)).await;
+    assert_eq!(ids(&again.view), order);
+    assert!(again.view["threads"].as_array().unwrap().iter().all(|r| r["reach"] == "Here"));
     assert_eq!(again.view["rows"].as_array().unwrap().iter().filter(|r| r["text"] == text).count(), 1);
+}
+
+#[tokio::test]
+async fn home_receipt_waits_for_the_computer() {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let computer = tempfile::tempdir().unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let (desk, _host) = host(computer.path(), &url, "Studio", support::Memory::new()).await;
+    let keys = support::Memory::new();
+    let mut screen = Screen::open(phone.path(), &url, keys.clone());
+    let code = desk.invite().await.unwrap();
+    screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
+    screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
+    screen.press(json!({"action":"new"}));
+    screen.until("new talk", |v| v["current"].is_string()).await;
+    let id = screen.view["current"].clone();
+
+    let text = "ask cargo test";
+    screen.press(json!({"action":"edit","thread":id,"text":text}));
+    screen.press(json!({"action":"send","thread":id,"text":text}));
+    screen.until("permission", |v| v["needs"][0]["row"]["ask"].is_string()).await;
+    let ask = screen.view["needs"][0]["row"]["ask"].clone();
+    screen.press(json!({"action":"active","reading":false}));
+    screen.until("background", |_| true).await;
+    screen.press(json!({"action":"answer_home","thread":id,"ask":ask,"picks":[1]}));
+    screen.until("queued", |_| true).await;
+    assert!(screen.view["permissionReceipt"].is_null());
+    screen.until("engine heard", |v| v["rows"].as_array().unwrap().iter().any(|r| r["text"] == "Heard Deny")).await;
+    assert_eq!(screen.view["permissionReceipt"], json!({"thread":id,"ask":ask,"index":1}));
 }
 
 #[tokio::test]

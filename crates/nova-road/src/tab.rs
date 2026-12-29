@@ -390,8 +390,12 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             desk.go_to_letter(work, place);
         }
         Action::OlderLetters { thread } if Some(thread) == current => desk.older_letters(desk.work_of(thread)),
-        Action::Choose { thread, ask, index } if Some(thread) == current => return answer(desk, thread, ask, &[index]),
-        Action::Picks { thread, ask, picks } if Some(thread) == current => return answer(desk, thread, ask, &picks),
+        Action::Choose { thread, ask, index } if Some(thread) == current => {
+            return answer(desk, thread, ask, &[index]).is_some();
+        }
+        Action::Picks { thread, ask, picks } if Some(thread) == current => {
+            return answer(desk, thread, ask, &picks).is_some();
+        }
         Action::Routine { text } => {
             return routines::read(&text).is_some_and(|(_, what)| what.len() <= 1000) && desk.add_routine(&text);
         }
@@ -491,12 +495,12 @@ pub(crate) fn stop_thread(desk: &mut Desk, thread: ThingId) -> bool {
     true
 }
 
-pub(crate) fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
+pub(crate) fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> Option<Answer> {
     if !answers(desk, thread, ask) {
-        return false;
+        return None;
     }
     let questions = desk.questions(thread);
-    let Some(q) = questions.iter().find(|q| q.id == ask) else { return false };
+    let q = questions.iter().find(|q| q.id == ask)?;
     let choice = match (&q.wants, picks) {
         (Some(_), [0]) => Answer::Allow,
         (Some(_), [1]) => Answer::Deny,
@@ -506,10 +510,10 @@ pub(crate) fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]
         {
             Answer::Picked(all.into())
         }
-        _ => return false,
+        _ => return None,
     };
-    desk.answer(thread, ask, choice);
-    true
+    desk.answer(thread, ask, choice.clone());
+    Some(choice)
 }
 
 /// Home can show the same actionable question without making its thread current.

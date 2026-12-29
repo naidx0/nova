@@ -11,7 +11,7 @@ mod tab;
 
 use iroh::{Endpoint, RelayMode, RelayUrl, endpoint::presets};
 use nova_desk::{Desk, Out, Reach, Show};
-use nova_model::{AskId, Down, HostId, ThingId, Up};
+use nova_model::{Answer, AskId, AskState, Down, HostId, ThingId, Up};
 use nova_road::{Device, Identity, KeyStore, Road};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -280,6 +280,8 @@ async fn run(
     let mut goes = false;
     let mut pictures = photos::Pictures::default();
     let mut frames = frames::Frames::default();
+    let mut permission: Option<(ThingId, AskId, u32, Answer)> = None;
+    let mut receipt = Value::Null;
     let mut changed = true;
     let mut inbox = tab::Inbox::default();
     let mut draft = tab::Draft::default();
@@ -289,7 +291,18 @@ async fn run(
         pictures.pump(&desk, &links, &frames.shown);
         if (changed || pictures.ready()) && !frames.waiting {
             draft.shown(&desk);
-            let view = projection(&desk, root, &mut page, &inbox)?;
+            let mut view = projection(&desk, root, &mut page, &inbox)?;
+            // A locally queued answer hides the question before the engine hears it.
+            // Only its replay counts, and a different answer from another window never counts.
+            if let Some((thread, ask, index, expected)) = &permission
+                && let Some(AskState::Answered(actual)) = desk.asked(*thread, *ask)
+            {
+                if actual == expected {
+                    receipt = json!({"thread":thread, "ask":ask, "index":index});
+                }
+                permission = None;
+            }
+            view["permissionReceipt"] = receipt.clone();
             let full = frames.full();
             let changes = tab::changes(&mut frames.shown, view);
             let envelope = json!({
@@ -328,8 +341,13 @@ async fn run(
                     }
                     Ok(Local::Active{reading})=>desk.focus(reading),
                     Ok(Local::AnswerHome{thread,ask,picks})=>{
-                        if !tab::answer(&mut desk,thread,ask,&picks) {
-                            note=Some("This question changed. Check it again.".into());
+                        match tab::answer(&mut desk,thread,ask,&picks) {
+                            Some(answer @ (Answer::Allow | Answer::AllowAlways | Answer::Deny)) => {
+                                receipt = Value::Null;
+                                permission = Some((thread, ask, picks[0], answer));
+                            }
+                            Some(_) => {}
+                            None => note=Some("This question changed. Check it again.".into()),
                         }
                     }
                     Ok(Local::RefreshPlans)=>desk.ask_plans(),

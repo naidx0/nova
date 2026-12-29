@@ -7,6 +7,7 @@ import Observation
     }
 
     private(set) var paired = false
+    private(set) var permissionReceipt: PermissionReceipt?
     private(set) var pairing = false
     var note: String?
     var unsaved: String?
@@ -93,6 +94,7 @@ import Observation
         if pairing != frame.pairing { pairing = frame.pairing }
         if let value = frame.note { note = value }
         if let value = change.limits { limits = value }
+        if case .set(let value) = change.permissionReceipt { permissionReceipt = value }
         if let value = change.needs { needs = value }
         if case .set(let value) = change.inbox { inbox = value }
         if case .set(let value) = change.places { places = value }

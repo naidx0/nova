@@ -153,6 +153,10 @@ struct HostWalk {
               desk.press(.init(action: .answerHome, thread: thread, ask: question.row.ask, picks: [index])) else {
             throw Failure.home
         }
+        try await wait(desk, for: .permission) {
+            guard let receipt = desk.permissionReceipt else { return false }
+            return receipt.thread == thread && receipt.ask == question.row.ask && receipt.index == index
+        }
         try await wait(desk, for: .inbox) {
             desk.needs.isEmpty && desk.inbox?.rows.contains { $0.seen != nil } == true && !desk.locked
         }

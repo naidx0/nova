@@ -26,6 +26,7 @@ struct DeskFrame: Decodable, Sendable {
 }
 
 struct DeskChanges: Decodable, Sendable {
+    let permissionReceipt: Change<PermissionReceipt>
     let threads: [Session]?
     let needs: [HomeQuestion]?
     let limits: [PlanLimit]?

@@ -15,7 +15,8 @@ pub fn list(root: &Path, identity: &Identity) -> io::Result<Option<String>> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-        if name.starts_with("host-") && entry.file_type()?.is_file() {
+        // The same open-tab order as the full desk avoids a jump on reconnect.
+        if (name.starts_with("host-") || name == "places") && entry.file_type()?.is_file() {
             lists.push((name, fs::read(entry.path())?));
         }
     }
