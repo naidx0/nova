@@ -1,0 +1,601 @@
+//! The list of who answers, for somebody with six providers and eighty models of them.
+
+use serde_json::{Value, json};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, ScrollPhase};
+
+use crate::tests::Screen;
+
+/// What of each: the name of its program, the ends of its models.
+const SIX: [(&str, &str, &str, &[&str]); 6] = [
+    ("claude", "Claude Code", "", &["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5", "Opus 5.5", "Sonnet 5.5"]),
+    (
+        "codex",
+        "Codex",
+        "GPT-6",
+        &[" Luna", ".1 Terra", ".2 Sol", ".3 Astra", ".3 Astra Mini", ".2 Sol Mini", ".1 Sol", ".1 Luna"],
+    ),
+    ("antigravity", "Antigravity", "Gemini 4 ", &["Neon", "Argon", "Carbon", "Xenon", "Helium", "Radon"]),
+    ("grok", "Grok Build", "Grok ", &["4.7", "4.7 Fast", "4.6", "4.6 Fast", "4.5", "Code 2"]),
+    (
+        "omp",
+        "OMP",
+        "",
+        &[
+            "Llama 5 Scout",
+            "Llama 5 Maverick",
+            "Qwen 4 Coder",
+            "Qwen 4 Max",
+            "Qwen 4 Small",
+            "Kimi K3",
+            "Kimi K3 Fast",
+            "GLM 5",
+            "GLM 5 Air",
+            "DeepSeek V4",
+            "DeepSeek R3",
+            "Mistral Large 4",
+            "Mistral Small 4",
+            "Codestral 3",
+            "Devstral 2",
+            "Nova Pro 2",
+            "Nova Lite 2",
+            "Command R4",
+            "Jamba 3",
+            "Phi 6",
+            "Gemma 5",
+            "Granite 5",
+            "MiniMax M3",
+            "Step 4",
+            "Hermes 5",
+            "Yi 3",
+            "Nemotron 5",
+            "Olmo 4",
+            "Seed 3",
+            "Ernie 6",
+            "Hunyuan 3",
+            "Falcon 4",
+            "Solar 3",
+            "Exaone 5",
+            "Palmyra 6",
+            "Sonar 3",
+            "Reka 3",
+            "Arcee 2",
+            "Inkling 2",
+            "Mercury 3",
+        ],
+    ),
+    (
+        "devin",
+        "Devin",
+        "SWE-",
+        &[
+            "2",
+            "2 Flash",
+            "2 Long",
+            "1.9",
+            "1.9 Flash",
+            "1.8",
+            "1.8 Flash",
+            "1.7",
+            "1.7 Flash",
+            "1.6",
+            "1.6 Flash",
+            "1.5",
+            "1.5 Flash",
+            "1",
+        ],
+    ),
+];
+/// In the middle of the last one.
+const FAR: &str = "SWE-1.9 Flash";
+pub const SIZES: [(f32, f32); 3] = [(1440.0, 900.0), (860.0, 700.0), (480.0, 900.0)];
+
+pub fn agents(change: impl Fn(&mut Value)) -> Value {
+    let one = |(name, label, starts, models): (&str, &str, &str, &[&str])| {
+        let models: Vec<_> = models
+            .iter()
+            .map(|it| json!({"name": format!("{starts}{it}"), "efforts": ["low", "medium", "high", "xhigh"]}))
+            .collect();
+        let mut it = json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models,
+            "accounts": matches!(name, "claude" | "codex")});
+        change(&mut it);
+        it
+    };
+    SIX.map(one).into()
+}
+
+pub fn screen(change: impl Fn(&mut Value)) -> Screen {
+    let agents = agents(change);
+    assert_eq!(SIX.iter().map(|it| it.3.len()).sum::<usize>(), 80);
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), agents.to_string()).unwrap();
+    });
+    s.until("who is here", |s| {
+        s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 5 && all.iter().all(|it| !it.silent()))
+    });
+    // Three of them have answered before.
+    s.window.nova.act(|d| d.begin_with(0, "claude"));
+    for name in ["Kimi K3", "GPT-6.2 Sol", "Opus 5.6"] {
+        s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+        s.run(300.0);
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| {
+            d.choose_model(thing);
+            let at = d.choosing().unwrap().all.iter().position(|it| it.name == name).unwrap();
+            d.take_model(at);
+            d.close_models();
+        });
+        s.say(&format!("say {name}"));
+        s.until("its session", |s| s.window.nova.desk.thing(thing).is_some());
+        // Not only that nobody works: it may not have begun.
+        let over = |it: &nova_model::Thing| matches!(it.mark, nova_model::Mark::Fresh | nova_model::Mark::Seen);
+        s.until("its answer", |s| s.window.nova.desk.thing(thing).is_some_and(over));
+    }
+    s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+    s.run(500.0);
+    s
+}
+
+/// The words of this one as they lie in the list, when all of it is in sight.
+fn in_sight(s: &mut Screen, what: &str, says: &str) -> Option<NodeId> {
+    let it = s.all(what).into_iter().find(|it| s.window.ui.text_content(*it).starts_with(says))?;
+    let ([_, y, _, h], [_, top, _, high]) = (s.rect(it), s.rect(s.one(".models-all")));
+    let sees = |top: f32, high: f32| h > 0.0 && y >= top - 0.5 && y + h <= top + high + 0.5;
+    // The line of the open one covers what is under it.
+    let part = s.window.ui.closest(it, ".models-its").and_then(|its| s.window.ui.closest(its, ".models-part"));
+    let line = part.map(|part| s.window.ui.children(part)[0]).map(|line| s.rect(line));
+    (sees(top, high) && line.is_none_or(|[_, line, _, high]| y >= line + high - 0.5)).then_some(it)
+}
+
+/// From the open box to a model of the last provider, as with a pointer: presses, turns of the wheel, and how long Nova takes
+/// for that until nothing moves any more.
+fn walks(s: &mut Screen) -> (usize, usize, f64) {
+    let began = s.now;
+    s.press(".model");
+    s.run(400.0);
+    let (mut presses, mut turns) = (1, 0);
+    let mut opened = false;
+    let mut did = vec![];
+    loop {
+        let open = s.each(".models-provider.open");
+        let its = s.all(".models-its").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+        did.push(format!("{} open {open:?} its {its:?} here {:?}", s.now, s.window.nova.here()));
+        assert!(
+            !s.all(".models-all").is_empty(),
+            "the list went away after {presses} presses and {turns} turns: {did:#?}"
+        );
+        if let Some(it) = in_sight(s, ".model-one", FAR) {
+            s.press_with(it, PointerButton::Primary);
+            return (presses + 1, turns, s.now - began);
+        }
+        let line = if opened { None } else { in_sight(s, ".models-provider", "Devin") };
+        // It is not one of the first four of its provider.
+        let more = s.each(".models-more").first().is_some_and(|it| it != "Show fewer");
+        let more = if opened && more { in_sight(s, ".models-more", "Show") } else { None };
+        if let Some(it) = line.or(more) {
+            did.push(format!("presses {} at {:?}", s.window.ui.text_content(it), s.rect(it)));
+            s.press_with(it, PointerButton::Primary);
+            (presses, opened) = (presses + 1, true);
+            s.run(400.0);
+        } else {
+            s.wheel(".models-all", 100.0);
+            turns += 1;
+            assert!(turns < 60, "never there: {}", s.says(".models"));
+        }
+    }
+}
+
+/// What there is to say of three of them: signed out, a newer one is there, which is nothing for here, and a model that goes.
+fn states(it: &mut Value) {
+    match it["name"].as_str() {
+        Some("grok") => it["signed_in"] = json!(false),
+        Some("antigravity") => it["newer"] = json!("1.2.0"),
+        Some("codex") => {
+            // 23 December 2127.
+            it["retires"] = json!([{"model": "GPT-6.1 Terra", "label": "GPT-6.1 Terra", "at": 4_985_236_800_000_i64, "then": "GPT-6.2 Sol"}]);
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn all_six_providers_are_seen_at_once_in_every_window() {
+    let mut s = screen(states);
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        let [x, y, w, h] = s.rect(s.one(".models"));
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= wide && y + h <= high, "{wide}: the sheet is at {x} {y} {w} {h}");
+        let lines = s.each(".models-provider");
+        assert_eq!(lines.len(), 6, "{wide}: {lines:?}");
+        for (_, label, _, _) in SIX {
+            assert!(in_sight(&mut s, ".models-provider", label).is_some(), "{wide}: {label} has to be looked for");
+        }
+        // It works, so that there is a newer one is nothing for here. That Nova needs one nobody can say.
+        assert_eq!(lines[2], format!("{}{}", SIX[2].1, SIX[2].3.len()), "{wide}: its name and how many it offers");
+        assert!(lines[3].contains("not signed in") && lines[3].contains("Sign in"), "{wide}: {}", lines[3]);
+        assert!(!s.says(".models").to_lowercase().contains("older"), "{wide}");
+        // What was used last stands on top.
+        let last = s.each(".models-all .model-one");
+        assert!(last[0].starts_with("Opus 5.6") && last[1..3] == ["GPT-6.2 Sol", "Kimi K3"], "{wide}: {last:?}");
+        // The last one opens and goes up, so that what it offers is there. The others go as it unrolls, and not at once.
+        let first = s.all(".models-provider")[0];
+        let mut stood = vec![s.rect(first)[1]];
+        s.tap(".models-part:last-child .models-opens");
+        for _ in 0..30 {
+            s.frame();
+            stood.push(s.rect(first)[1]);
+        }
+        let all = (stood[0] - stood[30]).abs();
+        assert!(
+            all < 8.0 || stood.windows(2).all(|two| (two[0] - two[1]).abs() < all * 0.7),
+            "{wide}: they jump: {stood:?}"
+        );
+        s.run(100.0);
+        assert!(
+            in_sight(&mut s, ".models-its .model-one", "SWE-2 Flash").is_some(),
+            "{wide}: what it offers is hidden"
+        );
+        let more = in_sight(&mut s, ".models-more", "Show 10 more");
+        s.press_with(more.expect("the way to the others is in sight"), PointerButton::Primary);
+        s.run(400.0);
+        assert!(s.each(".models-its .model-one").iter().any(|it| it.starts_with(FAR)), "{wide}: {}", s.says(".models"));
+        // It is one list: the wheel goes down to the last of them, and the line of the open one stays on top.
+        for _ in 0..12 {
+            s.wheel(".models-all", 100.0);
+        }
+        s.run(300.0);
+        let last = *s.all(".models-its .model-one").last().unwrap();
+        assert_eq!(s.window.ui.text_content(last).trim(), "SWE-1", "{wide}: the last of them is there");
+        let ([_, ly, _, lh], [_, ty, _, th]) = (s.rect(last), s.rect(s.one(".models-all")));
+        assert!(ly + lh <= ty + th + 0.5, "{wide}: the last model cannot be reached");
+        assert!(in_sight(&mut s, ".models-provider", "Devin").is_some(), "{wide}: whose models are these?");
+        // And back up to the others.
+        for _ in 0..12 {
+            s.wheel(".models-all", -100.0);
+        }
+        s.run(300.0);
+        assert!(in_sight(&mut s, ".models-provider", "Claude Code").is_some(), "{wide}");
+        let [_, y, _, h] = s.rect(s.one(".models .slider"));
+        assert!(y + h <= high - 8.0, "{wide}: the effort is out of sight");
+        // While one types it stands as it stood.
+        let (sheet, field) = (s.rect(s.one(".models")), s.rect(s.one(".models-field")));
+        s.types("flash");
+        s.run(300.0);
+        let flash = s.each(".models-its .model-one");
+        assert!(flash.len() == 6 && flash.iter().all(|it| it.contains("lash")), "{wide}: {flash:?}");
+        assert_eq!((s.rect(s.one(".models")), s.rect(s.one(".models-field"))), (sheet, field), "{wide}: it moves");
+        for _ in 0..5 {
+            s.backspace();
+        }
+        s.run(500.0);
+        s.window.nova.act(|d| d.open_provider(1));
+        s.run(500.0);
+        assert!(
+            s.says(".models-its").contains("retires 23 December, then GPT-6.2 Sol"),
+            "{wide}: {}",
+            s.says(".models")
+        );
+        // Enter never takes one that goes as long as another fits.
+        s.types("gpt");
+        s.run(300.0);
+        let on = s.each(".models-all .row.on");
+        assert!(on.len() == 1 && on[0].starts_with("GPT") && !on[0].contains("retires"), "{wide}: {on:?}");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
+#[test]
+fn a_model_that_is_gone_is_changed_for_the_next_one_with_one_press() {
+    let mut s = screen(|it| {
+        if it["name"] == "codex" {
+            it["retires"] =
+                json!([{"model": "GPT-6 Luna", "label": "GPT-6 Luna", "at": 43_200_000, "then": "GPT-6.2 Sol"}]);
+        }
+    });
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        d.choose_model(thing);
+        let at = d.choosing().unwrap().all.iter().position(|it| it.name == "GPT-6 Luna").unwrap();
+        d.take_model(at);
+        d.close_models();
+    });
+    s.run(500.0);
+    let line = ".pane.on [data-does=\"next\"]";
+    assert!(s.says(".pane.on .talk-held").contains("GPT-6 Luna retired on 1 January"), "{}", s.says(".pane.on"));
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
+        s.window.nova.act(|d| _ = d.set("frame", ground));
+        s.shots(&format!("retired-{look}"), &SIZES, 400.0);
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    s.press(line);
+    s.run(500.0);
+    assert!(s.says(".pane.on .model").contains("GPT-6.2 Sol"), "{}", s.says(".pane.on .model"));
+    assert!(s.all(line).is_empty(), "nothing is left to change");
+}
+
+/// Forty models of one agent. What one opened is on top, the keys go through all of them without one that hides behind the
+/// line of their agent, and to go on in a list never moves the field.
+#[test]
+fn a_long_list_is_one_that_scrolls_and_says_whose_models_these_are() {
+    let mut s = screen(|_| ());
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        assert!(s.all(".models-its").is_empty(), "{wide}: each is one line");
+        let field = s.rect(s.one(".models-field"));
+        let omp = in_sight(&mut s, ".models-provider", "OMP").unwrap();
+        let opens = s.part(omp, ".models-opens");
+        s.press_with(opens, PointerButton::Primary);
+        s.run(500.0);
+        let [_, top, _, room] = s.rect(s.one(".models-all"));
+        let line = |s: &mut Screen| s.rect(s.one(".models-provider.open"));
+        assert!(line(&mut s)[1] - top <= 40.0, "{wide}: {:?} in a list at {top}", line(&mut s));
+        assert!(in_sight(&mut s, ".models-its .model-one", "Llama 5 Scout").is_some(), "{wide}");
+        assert_eq!((s.all(".models-its .model-one").len(), s.says(".models-more")), (4, "Show 36 more".into()));
+        for n in 0..40 {
+            s.key(Key::Down, Modifiers::default());
+            s.run(32.0);
+            if n == 4 {
+                assert!(s.window.ui.has_class(s.one(".models-more"), "on"), "{wide}: the keys pass it by");
+                s.key(Key::Enter, Modifiers::default());
+                s.run(400.0);
+            }
+            let on = s.one(".model-row.on");
+            let ([_, y, _, h], held) = (s.rect(on), line(&mut s));
+            assert!(
+                y >= held[1] + held[3] - 0.5 && y + h <= top + room + 0.5,
+                "{wide}: number {n} at {y} is hidden: the line {held:?}, the list {top} {room}"
+            );
+        }
+        assert!((line(&mut s)[1] - top).abs() < 1.0, "{wide}: its line is on top");
+        // The bar of the list has the last 10 of it, and a star keeps 8 from that.
+        let star = s.part(s.one(".model-row.on"), ".model-star svg");
+        let ([x, _, w, _], star) = (s.rect(s.one(".models-all")), s.rect(star));
+        assert!(x + w - star[0] - star[2] >= 18.0, "{wide}: {star:?} in {x} {w}");
+        assert_eq!(s.rect(s.one(".models-field")), field, "{wide}: the field moves");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
+/// "We should only show so many models. Maybe four. Just make it obvious." As bright as a name, and the first that comes stands
+/// where one pressed.
+#[test]
+fn decided_an_opened_provider_shows_four_and_the_others_come_where_one_presses() {
+    let mut s = screen(|_| ());
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        let omp = in_sight(&mut s, ".models-provider", "OMP").unwrap();
+        let opens = s.part(omp, ".models-opens");
+        s.press_with(opens, PointerButton::Primary);
+        s.run(500.0);
+        let few = s.each(".models-its .model-one");
+        // The one that was used stands among them, in the order of its provider.
+        assert_eq!(few, ["Llama 5 Scout", "Llama 5 Maverick", "Qwen 4 Coder", "Kimi K3"], "{wide}");
+        let line = in_sight(&mut s, ".models-more", "Show 36 more").expect("it is in sight");
+        let name = s.part(s.all(".models-its .model-row")[0], ".models-name");
+        let color = |it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
+        assert_eq!(color(line), color(name), "{wide}: as bright as a name");
+        let stood = s.rect(line);
+        s.press_with(line, PointerButton::Primary);
+        s.run(500.0);
+        let all = s.all(".models-its .model-row");
+        assert_eq!((all.len(), s.says(".models-more").as_str()), (40, "Show fewer"), "{wide}");
+        let first = s.rect(all[4]);
+        assert!((first[1] - stood[1]).abs() < 1.0, "{wide}: {first:?}, and one pressed at {stood:?}");
+        // The way back is at their end, and stays in sight as they go.
+        for _ in 0..14 {
+            s.wheel(".models-all", 100.0);
+        }
+        s.run(300.0);
+        let line = in_sight(&mut s, ".models-more", "Show fewer").expect("after the last of them");
+        s.press_with(line, PointerButton::Primary);
+        s.run(500.0);
+        assert_eq!(s.each(".models-its .model-one"), few, "{wide}");
+        assert!(in_sight(&mut s, ".models-more", "Show 36 more").is_some(), "{wide}: it went out of sight");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
+/// What a turn of the wheel, a key and a letter cost in a list of forty models of one agent, each picture as a screen of 120
+/// a second has it. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "numbers to look at"]
+fn measures_of_a_long_list_of_models() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let mut s = screen(|_| ());
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.rate.screen = 120.0;
+    s.run(400.0);
+    s.press(".model");
+    s.run(500.0);
+    s.window.nova.act(|d| d.open_provider(4));
+    s.run(500.0);
+    s.press(".models-more");
+    s.run(500.0);
+    s.image();
+    let mut out = String::new();
+    let mut says = |name: &str, mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        let at = |part: f64| all[((all.len() - 1) as f64 * part) as usize];
+        out += &format!(
+            "{name}: {} pictures, p50 {:.2}, p95 {:.2}, most {:.2} ms\n",
+            all.len(),
+            at(0.5),
+            at(0.95),
+            at(1.0)
+        );
+    };
+    let list = s.one(".models-all");
+    let (x, y) = s.middle(list);
+    let mut all = vec![];
+    for n in 0..240 {
+        let dy = if n / 60 % 2 == 0 { 14.0 } else { -14.0 };
+        s.does(InputEvent::Wheel {
+            x,
+            y,
+            dx: 0.0,
+            dy,
+            precise: true,
+            phase: ScrollPhase::default(),
+            momentum: ScrollPhase::default(),
+            mods: Modifiers::default(),
+        });
+        let it = s.moment();
+        all.push(it.works + it.draws);
+    }
+    says("wheel", all);
+    let mut all = vec![];
+    for n in 0..120 {
+        if n % 3 == 0 {
+            let (key, mods) = (Key::Down, Modifiers::default());
+            s.does(InputEvent::KeyDown { key, mods, repeat: false, physical: stencil_ui::Physical::default() });
+        }
+        let it = s.moment();
+        all.push(it.works + it.draws);
+    }
+    says("keys", all);
+    let mut all = vec![];
+    for letter in ["k", "i", "m", "i", " ", "f", "a", "s", "t"] {
+        s.does(InputEvent::Text(letter.into()));
+        for _ in 0..4 {
+            let it = s.moment();
+            all.push(it.works + it.draws);
+        }
+    }
+    says("letters", all);
+    std::fs::write(folder.join("models-speed.txt"), out).unwrap();
+}
+
+/// Sixty pictures a second, in a folder: `ffmpeg` makes the film, as slow as one wants.
+#[test]
+#[ignore = "a film"]
+fn film_of_the_models() {
+    let mut s = screen(states);
+    s.window.ui.set_viewport(860.0, 700.0, 1.0);
+    s.run(400.0);
+    let mut n = 0;
+    let mut rolls = |s: &mut Screen, many: usize| {
+        for _ in 0..many {
+            // What moves is drawn anew, and not kept from the picture before.
+            s.pictures.invalidate();
+            s.frame_at(s.now + 1000.0 / 60.0);
+            s.shot(&format!("film-{n:03}"));
+            n += 1;
+        }
+    };
+    rolls(&mut s, 5);
+    // No picture is lost between the press and the first one.
+    s.tap(".model");
+    rolls(&mut s, 30);
+    s.tap(".models-part:last-child .models-opens");
+    rolls(&mut s, 30);
+    s.tap(".models-more");
+    rolls(&mut s, 30);
+    s.types("gpt");
+    rolls(&mut s, 30);
+    s.key(Key::Escape, Modifiers::default());
+    rolls(&mut s, 20);
+}
+
+#[test]
+#[ignore = "pictures and a count"]
+fn pictures_of_six_providers_and_eighty_models() {
+    let mut s = screen(states);
+    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
+        s.window.nova.act(|d| _ = d.set("frame", ground));
+        for (wide, high) in SIZES {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.press(".model");
+            s.run(500.0);
+            s.shot(&format!("models-{look}-{wide}-open"));
+            s.types("gpt");
+            s.run(400.0);
+            s.shot(&format!("models-{look}-{wide}-find"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
+    }
+    let mut walked = String::new();
+    for (wide, high) in SIZES {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        eprintln!("{wide} by {high}, tab {:?}", s.window.nova.here());
+        let (presses, turns, ms) = walks(&mut s);
+        walked += &format!("to {FAR} at {wide} by {high}: {presses} presses, {turns} turns of the wheel, {ms:.0} ms\n");
+        if !s.all(".models").is_empty() {
+            s.key(Key::Escape, Modifiers::default());
+        }
+        s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+        s.run(400.0);
+        s.window.nova.act(|d| d.begin_with(0, "claude"));
+    }
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        std::fs::write(std::path::Path::new(&folder).join("models-walk.txt"), walked).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_how_a_session_begins() {
+    let mut s = screen(states);
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.nova.act(|d| _ = d.set("frame", "gray"));
+    s.run(500.0);
+    s.shot("begins");
+    s.press(".pane.on .model");
+    s.run(600.0);
+    s.shot("begins-open");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    s.say("say The price changed from three to four.");
+    s.until("an answer", |s| s.says(".pane.on .answer").contains("price") && s.window.nova.desk.running().is_empty());
+    s.press(".pane.on .with-plus");
+    s.run(400.0);
+    s.shot("beside-plus");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    s.press(".pane.on [aria-label=More]");
+    s.run(400.0);
+    s.shot("beside-more");
+    s.choose("New session beside");
+    s.run(900.0);
+    s.shot("beside");
+}
+
+/// Who answers is the one thing to choose. It stands in the box with the sign of its agent, the one that was used last, and
+/// Enter alone begins with it. The list has the agents as its groups.
+#[test]
+fn a_session_begins_with_its_model_and_nothing_else_to_choose() {
+    let mut s = screen(states);
+    assert_eq!(s.each(".pane.on .kind"), ["Page", "Terminal", "Canvas", "Project"]);
+    assert_eq!(s.says(".pane.on .box .model-name"), "Opus 5.6");
+    assert_eq!(s.all(".pane.on .box .model .model-sign").len(), 1);
+    // The arrow stands 6 beside the last word.
+    let (word, arrow) = (s.one(".pane.on .model .effort"), s.one(".pane.on .model .model-opens"));
+    let (word, arrow) = (s.rect(word), s.rect(arrow));
+    assert!((arrow[0] - (word[0] + word[2] - 14.0) - 6.0).abs() < 0.6, "{word:?} {arrow:?}");
+    s.press(".pane.on .box .model");
+    s.run(500.0);
+    assert_eq!(s.each(".models-provider b"), SIX.map(|it| it.1));
+    assert_eq!(s.all(".models-provider .models-mark").len(), 6);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    s.press(".pane.on textarea");
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".pane.on .answer").contains("Hello"));
+    assert_eq!(s.says(".pane.on .box .model-name"), "Opus 5.6");
+    assert!(s.all(".pane.on .box .model-sign").is_empty(), "it was chosen");
+}
