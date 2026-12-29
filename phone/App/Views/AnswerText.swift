@@ -17,14 +17,14 @@ struct AnswerText: View {
 
     var body: some View {
         // Completed paragraphs keep their layout as the last one grows.
-        if live == true, let blocks = paragraphs, blocks.count > 1 {
+        if let blocks = paragraphs, blocks.count > 1 {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(blocks.indices, id: \.self) { index in
                     LiveParagraph(text: blocks[index], rowID: rowID, index: index, closed: index + 1 < blocks.count).equatable()
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("words." + rowID)
+            .accessibilityIdentifier((live == true ? "words." : "reply.") + rowID)
         } else if markdown && live == false && text.contains("\n") {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(readingBlocks.enumerated()), id: \.offset) { _, block in

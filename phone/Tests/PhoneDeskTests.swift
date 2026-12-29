@@ -112,3 +112,17 @@ final class PhoneDeskTests: XCTestCase {
         Data(#"{"ack":\#(ack),"paired":true,"pairing":false,"view":\#(view)}"#.utf8)
     }
 }
+
+extension PhoneDeskTests {
+    @MainActor
+    func testPlainAnswerKeepsItsParagraphsWhenItFinishes() async throws {
+        let desk = PhoneDesk { _ in nil }
+        try desk.apply(frame(#"{"rows":{"from":0,"gone":0,"fresh":[{"id":"a","md":true,"live":true,"text":"One.\n\nTwo"}]}}"#))
+        XCTAssertEqual(desk.rows.first?.paragraphs, ["One.", "Two"])
+        try desk.apply(frame(#"{"rows":{"from":0,"gone":1,"fresh":[{"id":"a","md":true,"live":false,"text":"One.\n\nTwo.\nLast."}]}}"#))
+        XCTAssertEqual(desk.rows.first?.paragraphs, ["One.", "Two.", "Last."])
+        try desk.apply(frame(#"{"rows":{"from":0,"gone":1,"fresh":[{"id":"b","md":true,"live":true,"text":"One.\n\nTwo"}]}}"#))
+        try desk.apply(frame(#"{"rows":{"from":0,"gone":1,"fresh":[{"id":"b","md":true,"live":false,"text":"One.\n\n**Two**"}]}}"#))
+        XCTAssertNil(desk.rows.first?.paragraphs)
+    }
+}

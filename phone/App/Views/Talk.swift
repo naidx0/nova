@@ -200,7 +200,7 @@ private struct TalkItem: View, Equatable {
             let content = AnswerText(text: text, rowID: row.id, markdown: row.md == true,
                                      live: row.live, paragraphs: row.paragraphs)
                 .foregroundStyle(Ink.answer)
-            if row.md == true && row.live == false {
+            if row.md == true {
                 content
                     .contextMenu {
                         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
@@ -217,7 +217,7 @@ private struct TalkItem: View, Equatable {
                             .toolbar { Button("Done") { selecting = false } }
                         }
                     }
-                if newest { CopyAnswer(text: text) }
+                if newest && row.live == false { CopyAnswer(text: text) }
             } else {
                 content.textSelection(.enabled)
             }

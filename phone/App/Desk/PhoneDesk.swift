@@ -57,6 +57,8 @@ import QuartzCore
         sendCommand = send
     }
 
+    private static let markup = CharacterSet(charactersIn: "#*-_`[<~|\\\r")
+
     func apply(_ envelope: Data) throws {
         try apply(JSONDecoder().decode(DeskFrame.self, from: envelope))
     }
@@ -81,7 +83,15 @@ import QuartzCore
                     if growing?.id != id { growing = (id, ParagraphStream()) }
                     growing?.stream.accept(text)
                     fresh[i].paragraphs = growing?.stream.blocks
-                } else if growing?.id == id { growing = nil }
+                } else if growing?.id == id {
+                    // Reuse the streaming layout for prose. A single newline in
+                    // the final paragraph still creates a separate readable line.
+                    if fresh[i].md == true, fresh[i].live == false, let text = fresh[i].text,
+                       text.contains("\n"), text.rangeOfCharacter(from: Self.markup) == nil {
+                        fresh[i].paragraphs = text.split(separator: "\n").map(String.init)
+                    }
+                    growing = nil
+                }
             }
             if frame.full == true {
                 rows = fresh
