@@ -7,6 +7,7 @@ began=$SECONDS
 group=${NOVA_GROUP:-all}
 record=${NOVA_FILM:-0}
 bash phone/test_schedule.sh
+python3 phone/tokens.py
 xcodebuild -version | tee "$OUT/machine.txt"
 xcrun simctl list devices available | grep -E "^--|iPhone" >> "$OUT/machine.txt"
 (cd phone && python3 -B -m unittest test_metrics)

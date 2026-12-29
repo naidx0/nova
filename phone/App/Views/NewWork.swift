@@ -14,9 +14,9 @@ struct WorkDestination: View {
             }
             Section("Computer") { computers }
         } label: {
-            Label("Project and computer", systemImage: "folder")
-                .labelStyle(.iconOnly)
+            NovaGlyph("folder", size: 23)
         }
+        .accessibilityLabel("Project and computer")
         .accessibilityValue([places.computer, places.project].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("work.destination")
         .disabled(desk.destinationLocked)
@@ -89,7 +89,7 @@ struct NewChatPrompt: View {
                 destination.projects
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "folder")
+                    NovaGlyph("folder", size: 19)
                     Text(verbatim: places.project).fixedSize(horizontal: false, vertical: true)
                     Image(systemName: "chevron.down").font(.caption.weight(.semibold))
                 }

@@ -200,7 +200,7 @@ private struct Gate: View {
 private struct SavedChats: View {
     let rows: [Session]
     let appeared: () -> Void
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
 
     var body: some View {
         ScrollView {

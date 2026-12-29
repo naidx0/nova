@@ -3,7 +3,7 @@ import SwiftUI
 struct InboxView: View {
     let desk: PhoneDesk
     @Binding var compact: Bool
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
 
     var body: some View {
         List {

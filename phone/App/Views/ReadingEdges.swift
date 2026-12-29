@@ -3,7 +3,7 @@ import SwiftUI
 /// Keep the last few points of moving text out of the glass controls.
 /// A small overlay lets the scrolling content keep its native rendering path.
 struct ReadingEdges: ViewModifier {
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     func body(content: Content) -> some View {

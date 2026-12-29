@@ -1,18 +1,5 @@
 import SwiftUI
 
-enum Ink {
-    static let night = Color(white: 26 / 255)
-    static let ultra = Color(white: 7 / 255)
-    static let page = Color(white: 17 / 255)
-    static let raised = Color(white: 36 / 255)
-    static let words = Color(white: 245 / 255)
-    static let quiet = Color(white: 180 / 255)
-    static let answer = Color(white: 237 / 255)
-    static let ask = Color(red: 110 / 255, green: 164 / 255, blue: 1)
-    static let working = Color(red: 31 / 255, green: 184 / 255, blue: 92 / 255)
-    static let stopped = Color(red: 1, green: 107 / 255, blue: 87 / 255)
-}
-
 struct InputSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var solid
 
@@ -59,7 +46,7 @@ struct NovaView: View {
     @FocusState private var searchFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
 
     var body: some View {
         NavigationStack(path: $desk.path) {

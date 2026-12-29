@@ -13,9 +13,9 @@ final class ActivityTests: XCTestCase {
             "limits":[{"provider":"Demo","computer":"A","laptop":false,"name":"Week","percent":4,"until":""}]
         }}
         """#.utf8))
-        XCTAssertEqual(desk.computers.map { Computer.symbol(laptop: $0.laptop) }, ["desktopcomputer", "laptopcomputer"])
-        XCTAssertEqual(Computer.symbol(laptop: desk.threads[0].laptop), "laptopcomputer")
-        XCTAssertEqual(Computer.symbol(laptop: desk.limits[0].laptop), "desktopcomputer")
+        XCTAssertEqual(desk.computers.map { Computer.symbol(laptop: $0.laptop) }, ["monitor", "computer"])
+        XCTAssertEqual(Computer.symbol(laptop: desk.threads[0].laptop), "computer")
+        XCTAssertEqual(Computer.symbol(laptop: desk.limits[0].laptop), "monitor")
     }
 
     func testWorkingActivityIdentifiesTheComputerWithoutAStep() throws {

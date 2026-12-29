@@ -30,33 +30,6 @@ struct SessionLabel: View {
         }
     }
 
-    // Use the same vector marks as the desktop. A custom agent and the
-    // isolated test engine have no maker artwork.
-    @ViewBuilder private var mark: some View {
-        if let agent = session.agent?.lowercased(), let color = ink(for: agent) {
-            Image("agent-" + agent)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(color)
-        } else {
-            Image(systemName: "terminal")
-                .font(.body.weight(.medium))
-                .foregroundStyle(Ink.quiet)
-        }
-    }
-
-    private func ink(for agent: String) -> Color? {
-        switch agent {
-        case "claude": Color(red: 0.96, green: 0.55, blue: 0.38)
-        case "codex", "grok": Ink.words
-        case "antigravity": .mint
-        case "omp": .yellow
-        case "devin": .purple
-        default: nil
-        }
-    }
-
     private var detail: String? {
         for case let value? in [session.line, session.helpers, session.project]
             where !value.isEmpty && value != session.name && value != session.computer {
@@ -81,18 +54,21 @@ struct SessionLabel: View {
             AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
         return HStack(alignment: .top, spacing: 10) {
             if !size.isAccessibilitySize {
-                mark
-                    .frame(width: 20, height: 22)
+                AgentMark(agent: session.agent)
+                    .frame(width: 21, height: 21)
+                    .padding(5)
+                    .background(Ink.words.opacity(0.06), in: .rect(cornerRadius: Ink.rowRadius))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 5) {
                 layout {
                     Text(session.name)
                         .font(.body.weight(.medium))
+                        .foregroundStyle(session.state == "working" ? Ink.navWorking : Ink.navName)
                         .lineLimit(size.isAccessibilitySize ? nil : 1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let time {
-                        Text(time).font(.footnote).foregroundStyle(Ink.quiet)
+                        Text(time).font(.footnote).foregroundStyle(Ink.step)
                             .monospacedDigit().layoutPriority(1)
                     }
                 }
@@ -104,7 +80,7 @@ struct SessionLabel: View {
                 layout {
                     if let computer = session.computer {
                         HStack(spacing: 5) {
-                            Image(systemName: Computer.symbol(laptop: session.laptop))
+                            NovaGlyph(Computer.symbol(laptop: session.laptop), size: 15)
                             if session.reach == "Away" { Image(systemName: "wifi.slash") }
                             if session.reach == "Connecting" { Image(systemName: "clock") }
                             Text(computer).lineLimit(size.isAccessibilitySize ? nil : 1)
@@ -112,14 +88,19 @@ struct SessionLabel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     HStack(spacing: 4) {
-                        Image(systemName: status.symbol)
+                        switch session.state {
+                        case "asks": NovaGlyph("cell-asks", size: 14)
+                        case "stopped": NovaGlyph("cell-error", size: 14).foregroundStyle(Ink.stopped)
+                        case "fresh": NovaGlyph("cell-done", size: 14)
+                        default: Image(systemName: status.symbol)
+                        }
                         Text(status.label)
                     }
                     .foregroundStyle(session.state == "asks" ? Ink.ask : Ink.quiet)
                     .layoutPriority(1)
                 }
                 .font(.footnote)
-                .foregroundStyle(Ink.quiet)
+                .foregroundStyle(Ink.navQuiet)
             }
         }
         .foregroundStyle(Ink.words)

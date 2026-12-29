@@ -29,7 +29,7 @@ struct UsageView: View {
     let desk: PhoneDesk
     @Binding var compact: Bool
     @Environment(\.dynamicTypeSize) private var size
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
 
     var body: some View {
         List {
@@ -61,7 +61,7 @@ struct UsageView: View {
                                 .font(.headline)
                                 .accessibilityAddTraits(.isHeader)
                             if let computer = plan.id.computer {
-                                Label(computer, systemImage: Computer.symbol(laptop: plan.id.laptop))
+                                Label { Text(computer) } icon: { NovaGlyph(Computer.symbol(laptop: plan.id.laptop), size: 18) }
                                     .font(.subheadline)
                                     .foregroundStyle(Ink.quiet)
                             }
@@ -98,7 +98,7 @@ struct UsageView: View {
         .onAppear { refresh() }
     }
 
-    private var surface: Color { ultra ? Ink.night : Ink.raised }
+    private var surface: Color { ultra ? Ink.blackRaised : Ink.raised }
 
     private func refresh() {
         desk.press(.init(action: .refreshPlans))
@@ -143,7 +143,7 @@ private struct ComputerStatus: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            Label(computer.name, systemImage: Computer.symbol(laptop: computer.laptop))
+            Label { Text(computer.name) } icon: { NovaGlyph(Computer.symbol(laptop: computer.laptop), size: 23) }
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(computer.reach == "Here" ? "Connected" : computer.reach)
                 .font(.subheadline)
@@ -160,9 +160,9 @@ struct SettingsView: View {
     let pair: (PairMode) -> Void
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("liveDetails") private var liveDetails = false
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
 
-    private var surface: Color { ultra ? Ink.night : Ink.raised }
+    private var surface: Color { ultra ? Ink.blackRaised : Ink.raised }
 
     var body: some View {
         List {

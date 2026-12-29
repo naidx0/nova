@@ -71,7 +71,7 @@ struct Computer: Decodable, Identifiable, Sendable {
     let laptop: Bool?
 
     static func symbol(laptop: Bool?) -> String {
-        laptop == true ? "laptopcomputer" : "desktopcomputer"
+        laptop == true ? "computer" : "monitor"
     }
 
     var id: Int { n }

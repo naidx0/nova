@@ -131,7 +131,7 @@ private struct AnswerTable: View {
             }
             .padding(14)
         }
-        .background(Ink.raised, in: .rect(cornerRadius: 14))
+        .background(Ink.raised, in: .rect(cornerRadius: Ink.paneRadius))
     }
 }
 
@@ -145,7 +145,7 @@ struct CodeText: View {
                 .textSelection(.enabled)
                 .padding(14)
         }
-        .background(Ink.raised, in: .rect(cornerRadius: 14))
+        .background(Ink.raised, in: .rect(cornerRadius: Ink.paneRadius))
     }
 }
 

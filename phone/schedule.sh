@@ -8,7 +8,7 @@ capture() {
 
 run_matrix() {
     case "$1" in
-        pictures) capture pictures "iPhone 17 Pro Max" 0 0 primary ;;
+        pictures) capture pictures "iPhone 17 Pro Max" 1 0 primary ;;
         small)
             capture scan "iPhone 17 Pro Max" 0 0 primary
             capture small-night "iPhone 17e" 0 1 primary

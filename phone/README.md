@@ -14,6 +14,12 @@ open phone/Nova.xcodeproj
 
 The script creates a static XCFramework for arm64 iPhones and simulators. The project, framework and Info.plist are generated. Regenerate after changes to the Rust library, headers or project spec. Use the Nova scheme. For local work with the pretend computer, use the walk below. Never connect personal accounts in a test.
 
+## Native appearance
+
+New installs open in Ultra dark. The appearance menu also offers Night. The regular picture walk shows Ultra dark and the timed walk shows Night. Both sizes run both appearances at the largest type setting.
+
+The desktop `window/src/tokens.css` supplies colors and corner radii. SwiftUI supplies the type scale, materials, motion and platform controls. After changing the palette, run `python3 phone/tokens.py --write`. After a change to the desktop icons, run `python3 phone/check-assets.py --sync`. CI checks that both exports still match the desktop. The new-chat, computer and status signs are template vectors, so iOS can draw them at the requested size and contrast.
+
 ## Run the checks
 
 Run commands from the repository root. A Linux computer can run the first four checks with Swift 6, Rust from rust-toolchain.toml and a C toolchain.

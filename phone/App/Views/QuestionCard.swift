@@ -2,14 +2,14 @@ import SwiftUI
 
 /// Chats and Inbox use one card, with separate routes for opening and answering.
 struct QuestionCard: ViewModifier {
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .padding(.bottom, 16)
-            .background(ultra ? Ink.night : Ink.raised, in: .rect(cornerRadius: 20))
+            .background(ultra ? Ink.blackRaised : Ink.raised, in: .rect(cornerRadius: Ink.paneRadius))
             .padding(.vertical, 6)
     }
 }
@@ -26,7 +26,7 @@ struct QuestionHeader: View {
             AnyLayout(HStackLayout(alignment: .firstTextBaseline))
         layout {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "questionmark.circle.fill")
+                NovaGlyph("cell-asks", size: 20)
                     .foregroundStyle(Ink.ask)
                 Text(name).foregroundStyle(Ink.words)
             }

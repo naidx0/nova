@@ -6,7 +6,7 @@ struct Talk: View {
     @State private var follows = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reading = false
-    @AppStorage("ultraDark") private var ultra = false
+    @AppStorage("ultraDark") private var ultra = true
 
     private var offline: Bool { desk.session?.reach == "Away" || desk.reach == "Away" }
 

@@ -61,8 +61,8 @@ private struct ServiceMark: View {
 
     private var ink: Color {
         switch service.key {
-        case "linear": Color(red: 0.49, green: 0.53, blue: 0.91)
-        case "sentry": Color(red: 0.60, green: 0.53, blue: 0.78)
+        case "linear": Ink.linear
+        case "sentry": Ink.sentry
         case "gmail": .red
         case "slack", "yahoo": .purple
         default: Ink.words
