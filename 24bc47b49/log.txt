@@ -1,0 +1,2536 @@
+Xcode 26.6
+Build version 17F113
+Building for debugging...
+[0/7] Write sources
+[0/7] /private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.0wAh1B1v3d/.build/arm64-apple-macosx/debug/NovaPackageTests.derived/runner.swift
+[0/7] Write sources
+[4/7] Write swift-version-7974D3F7F03D5E95.txt
+[6/10] Emitting module Nova
+[7/11] Compiling Nova Projection.swift
+[8/11] Compiling Nova PhoneDesk.swift
+[9/11] Compiling Nova Command.swift
+[10/13] Emitting module NovaTests
+[11/13] Compiling NovaTests PhoneDeskTests.swift
+[12/15] Emitting module NovaPackageTests
+[13/15] Compiling NovaPackageTests runner.swift
+[13/15] Write Objects.LinkFileList
+[14/15] Linking NovaPackageTests
+Build complete! (31.66s)
+Test Suite 'All tests' started at 2026-12-29 08:17:50.999.
+Test Suite 'NovaPackageTests.xctest' started at 2026-12-29 08:17:51.006.
+Test Suite 'PhoneDeskTests' started at 2026-12-29 08:17:51.006.
+Test Case '-[NovaTests.PhoneDeskTests testDeletedSessionCannotSendItsWordsIntoAnother]' started.
+Test Case '-[NovaTests.PhoneDeskTests testDeletedSessionCannotSendItsWordsIntoAnother]' passed (0.005 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testOnlyTheChangedRowsMoveAndNullClearsASelection]' started.
+Test Case '-[NovaTests.PhoneDeskTests testOnlyTheChangedRowsMoveAndNullClearsASelection]' passed (0.001 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testRejectsABrokenSpliceWithoutShowingHalfAFrame]' started.
+Test Case '-[NovaTests.PhoneDeskTests testRejectsABrokenSpliceWithoutShowingHalfAFrame]' passed (0.001 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testSendUsesExactlyWhatWasOnScreenBehindSlowEdits]' started.
+Test Case '-[NovaTests.PhoneDeskTests testSendUsesExactlyWhatWasOnScreenBehindSlowEdits]' passed (0.001 seconds).
+Test Case '-[NovaTests.PhoneDeskTests testTheBridgeRefusingAnEditNeverClearsTheBox]' started.
+Test Case '-[NovaTests.PhoneDeskTests testTheBridgeRefusingAnEditNeverClearsTheBox]' passed (0.001 seconds).
+Test Suite 'PhoneDeskTests' passed at 2026-12-29 08:17:51.016.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.009 (0.010) seconds
+Test Suite 'NovaPackageTests.xctest' passed at 2026-12-29 08:17:51.016.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.009 (0.010) seconds
+Test Suite 'All tests' passed at 2026-12-29 08:17:51.016.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.009 (0.017) seconds
+◇ Test run started.
+↳ Testing Library Version: 1902
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+info: syncing channel updates for 1.100.1-aarch64-apple-darwin
+info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
+info: downloading 5 components
+warn: the missing active toolchain `1.100.1-aarch64-apple-darwin` has been auto-installed
+warn: auto-installation is deprecated for most `rustup` commands
+warn: scripts relying on this behavior in `rustup` may stop working in the future
+warn: to install the active toolchain, use `rustup install` instead
+warn: see <https://github.com/rust-lang/rustup/issues/4836> for more info
+info: downloading 2 components
+    Updating crates.io index
+    Updating git repository `https://github.com/anomalyco/rune`
+ Downloading crates ...
+  Downloaded asn1-rs-derive v0.6.0
+  Downloaded aes v0.9.4
+  Downloaded arrayvec v0.7.9
+  Downloaded aead v0.6.1
+  Downloaded block-buffer v0.12.3
+  Downloaded anstyle-query v1.1.6
+  Downloaded cfg_aliases v0.2.2
+  Downloaded futures-core v0.3.34
+  Downloaded apple-native-keyring-store v1.0.3
+  Downloaded asn1-rs-impl v0.2.0
+  Downloaded atomic-waker v1.1.2
+  Downloaded base16ct v1.0.0
+  Downloaded base64ct v1.8.3
+  Downloaded bit-vec v0.9.1
+  Downloaded block-padding v0.4.2
+  Downloaded cfg-if v1.0.5
+  Downloaded colorchoice v1.0.6
+  Downloaded constant_time_eq v0.6.2
+  Downloaded cpufeatures v0.3.2
+  Downloaded ctr v0.10.1
+  Downloaded data-encoding v2.11.1
+  Downloaded data-encoding-macro v0.1.21
+  Downloaded data-encoding-macro-internal v0.1.19
+  Downloaded deranged v0.5.9
+  Downloaded digest v0.11.3
+  Downloaded ed25519 v3.0.0
+  Downloaded embedded-io v0.4.0
+  Downloaded embedded-io v0.6.1
+  Downloaded equivalent v1.0.3
+  Downloaded errno v0.3.15
+  Downloaded ff v0.14.0
+  Downloaded fnv v1.0.7
+  Downloaded form_urlencoded v1.2.3
+  Downloaded futures-io v0.3.34
+  Downloaded futures-macro v0.3.34
+  Downloaded futures-sink v0.3.34
+  Downloaded ghash v0.6.0
+  Downloaded group v0.14.0
+  Downloaded proc-macro-crate v3.5.0
+  Downloaded anstream v1.0.1
+  Downloaded anstyle v1.0.15
+  Downloaded anstyle-parse v1.0.1
+  Downloaded autocfg v1.5.2
+  Downloaded bitflags v2.13.2
+  Downloaded blake3 v1.8.9
+  Downloaded block2 v0.6.2
+  Downloaded chacha20 v0.10.2
+  Downloaded cipher v0.5.3
+  Downloaded clap v4.6.10
+  Downloaded clap_derive v4.6.9
+  Downloaded clap_lex v1.1.2
+  Downloaded cmov v0.5.4
+  Downloaded cobs v0.3.0
+  Downloaded convert_case v0.10.0
+  Downloaded core-foundation v0.10.1
+  Downloaded core-foundation-sys v0.8.7
+  Downloaded cpubits v0.1.1
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded crypto-common v0.2.2
+  Downloaded ctutils v0.4.9
+  Downloaded dashmap v6.2.1
+  Downloaded derive-where v1.7.0
+  Downloaded diatomic-waker v0.2.3
+  Downloaded dispatch2 v0.3.1
+  Downloaded displaydoc v0.2.7
+  Downloaded enum-assoc v1.5.0
+  Downloaded fastrand v2.5.0
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded fixedbitset v0.5.9
+  Downloaded foldhash v0.2.0
+  Downloaded futures-channel v0.3.34
+  Downloaded futures-lite v2.7.0
+  Downloaded futures-task v0.3.34
+  Downloaded getrandom v0.2.17
+  Downloaded reloadable-state v0.1.0
+  Downloaded rustc_version v0.4.1
+  Downloaded num-conv v0.2.2
+  Downloaded num-integer v0.1.47
+  Downloaded parking v2.2.1
+  Downloaded aes-gcm v0.11.1
+  Downloaded arc-swap v1.9.5
+  Downloaded argon2 v0.6.0
+  Downloaded asn1-rs v0.7.2
+  Downloaded async-trait v0.1.92
+  Downloaded backon v1.7.1
+  Downloaded base64 v0.22.1
+  Downloaded base64 v0.23.1
+  Downloaded blake2 v0.11.0
+  Downloaded bytes v1.12.2
+  Downloaded cc v1.15.0
+  Downloaded clap_builder v4.6.10
+  Downloaded const-oid v0.10.3
+  Downloaded cordyceps v0.3.5
+  Downloaded der v0.8.3
+  Downloaded der-parser v10.0.0
+  Downloaded derive_more v2.1.1
+  Downloaded derive_more-impl v2.1.1
+  Downloaded ed25519-dalek v3.0.0
+  Downloaded elliptic-curve v0.14.3
+  Downloaded futures-buffered v0.2.14
+  Downloaded generic-array v1.4.5
+  Downloaded getrandom v0.4.4
+  Downloaded qrcodegen v1.8.0
+  Downloaded quote v1.0.47
+  Downloaded rand_pcg v0.10.3
+  Downloaded rcgen v0.14.12
+  Downloaded rustls-cert-file-reader v0.4.2
+  Downloaded rustls-cert-read v0.3.0
+  Downloaded scopeguard v1.2.0
+  Downloaded serde_bytes v0.11.19
+  Downloaded serde_spanned v1.1.3
+  Downloaded sha1 v0.11.0
+  Downloaded sha1_smol v1.0.1
+  Downloaded signature v3.0.0
+  Downloaded sync_wrapper v1.0.3
+  Downloaded tokio-macros v2.7.2
+  Downloaded phc v0.6.1
+  Downloaded pin-project v1.2.0
+  Downloaded pin-project-internal v1.2.0
+  Downloaded proc-macro-utils v0.10.0
+  Downloaded aho-corasick v1.1.5
+  Downloaded crypto-bigint v0.7.12
+  Downloaded curve25519-dalek v5.1.0
+  Downloaded futures-util v0.3.34
+  Downloaded reloadable-core v0.1.0
+  Downloaded spez v0.1.2
+  Downloaded sponge-cursor v0.1.0
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded strsim v0.11.1
+  Downloaded strum v0.28.0
+  Downloaded subtle v2.6.1
+  Downloaded system-configuration-sys v0.6.0
+  Downloaded thread_local v1.1.10
+  Downloaded time-core v0.1.9
+  Downloaded tower-layer v0.3.3
+  Downloaded tower-service v0.3.3
+  Downloaded objc2-security v0.3.2
+  Downloaded unicode-ident v1.0.27
+  Downloaded unicode-segmentation v1.14.0
+  Downloaded unicode-xid v0.2.6
+  Downloaded universal-hash v0.6.1
+  Downloaded untrusted v0.9.0
+  Downloaded url v2.5.9
+  Downloaded utf8_iter v1.1.0
+  Downloaded utf8parse v0.2.2
+  Downloaded utf_types v1.0.0
+  Downloaded uuid v1.29.3
+  Downloaded version_check v0.9.5
+  Downloaded voprf v0.6.0-pre.2
+  Downloaded want v0.3.2
+  Downloaded writeable v0.6.4
+  Downloaded x509-parser v0.18.1
+  Downloaded yasna v0.6.0
+  Downloaded yoke v0.8.4
+  Downloaded yoke-derive v0.8.4
+  Downloaded zerofrom v0.1.8
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded zeroize v1.9.2
+  Downloaded zeroize_derive v1.5.0
+  Downloaded zerotrie v0.2.5
+  Downloaded zerovec v0.11.9
+  Downloaded zerovec-derive v0.11.7
+  Downloaded zmij v1.0.23
+  Downloaded hash2curve v0.14.0
+  Downloaded rand_core v0.10.1
+  Downloaded rustc-hash v2.1.5
+  Downloaded rusticata-macros v4.1.0
+  Downloaded rustls-cert-reloadable-resolver v0.7.1
+  Downloaded rustversion v1.0.23
+  Downloaded sec1 v0.8.1
+  Downloaded security-framework-sys v2.17.0
+  Downloaded shlex v2.0.1
+  Downloaded simdutf8 v0.1.5
+  Downloaded slab v0.4.12
+  Downloaded synstructure v0.13.2
+  Downloaded synstructure v0.14.0
+  Downloaded thiserror v2.0.21
+  Downloaded thiserror-impl v2.0.21
+  Downloaded tinystr v0.8.5
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded tracing-attributes v0.1.32
+  Downloaded tracing-log v0.2.0
+  Downloaded webpki-roots v1.0.12
+  Downloaded winnow v1.0.5
+  Downloaded hashbrown v0.14.5
+  Downloaded postcard-derive v0.2.3
+  Downloaded potential_utf v0.1.6
+  Downloaded powerfmt v0.2.1
+  Downloaded proc-macro2 v1.0.107
+  Downloaded pulldown-cmark v0.13.6
+  Downloaded pulldown-cmark-escape v0.11.0
+  Downloaded tracing-subscriber v0.3.24
+  Downloaded try-lock v0.2.5
+  Downloaded typenum v1.20.1
+  Downloaded unicase v2.10.0
+  Downloaded hashbrown v0.17.2
+  Downloaded heck v0.5.0
+  Downloaded hkdf v0.13.0
+  Downloaded hmac v0.13.0
+  Downloaded http-body v1.1.0
+  Downloaded http-body-util v0.1.5
+  Downloaded httpdate v1.0.4
+  Downloaded hyper-rustls v0.27.11
+  Downloaded hyper-util v0.1.22
+  Downloaded icu_collections v2.4.0
+  Downloaded icu_normalizer_data v2.4.0
+  Downloaded identity-hash v0.1.0
+  Downloaded idna_adapter v1.2.2
+  Downloaded rustls-pki-types v1.16.0
+  Downloaded ryu v1.0.23
+  Downloaded seize v0.5.1
+  Downloaded semver v1.0.28
+  Downloaded serde_core v1.0.230
+  Downloaded serdect v0.4.3
+  Downloaded sha2 v0.11.3
+  Downloaded signal-hook-registry v1.4.9
+  Downloaded smallvec v1.16.7
+  Downloaded spin v0.10.1
+  Downloaded spki v0.8.1
+  Downloaded strum_macros v0.28.0
+  Downloaded system-configuration v0.8.0
+  Downloaded tempfile v3.27.0
+  Downloaded time-macros v0.2.32
+  Downloaded tinyvec v1.13.3
+  Downloaded tokio-rustls v0.26.6
+  Downloaded tokio-stream v0.1.19
+  Downloaded tracing-core v0.1.37
+  Downloaded http v1.6.0
+  Downloaded httparse v1.10.1
+  Downloaded hybrid-array v0.4.16
+  Downloaded icu_locale_core v2.4.0
+  Downloaded icu_properties v2.4.0
+  Downloaded icu_provider v2.4.0
+  Downloaded indexmap v2.15.0
+  Downloaded inout v0.2.6
+  Downloaded ipnet v2.12.3
+  Downloaded iroh-base v1.7.0
+  Downloaded rustls-platform-verifier v0.7.1
+  Downloaded serde v1.0.230
+  Downloaded serde_derive v1.0.230
+  Downloaded sharded-slab v0.1.7
+  Downloaded simple-dns v0.13.1
+  Downloaded slotmap v1.1.1
+  Downloaded socket2 v0.6.7
+  Downloaded tokio-rustls-acme v0.11.0
+  Downloaded toml v1.2.3+spec-1.1.0
+  Downloaded toml_edit v0.25.22+spec-1.1.0
+  Downloaded tracing v0.1.45
+  Downloaded hyper v1.13.1
+  Downloaded icu_properties_data v2.4.0
+  Downloaded idna v1.1.0
+  Downloaded iroh v1.7.0
+  Downloaded iroh-dns v1.7.0
+  Downloaded iroh-metrics-derive v1.0.1
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded itoa v1.0.19
+  Downloaded keyring-core v1.1.0
+  Downloaded lazy_static v1.5.1
+  Downloaded lru-slab v0.1.3
+  Downloaded rand v0.10.5
+  Downloaded rustls-webpki v0.103.17
+  Downloaded security-framework v3.7.0
+  Downloaded icu_normalizer v2.4.0
+  Downloaded iroh-metrics v1.0.3
+  Downloaded iroh-relay v1.7.0
+  Downloaded keccak v0.2.4
+  Downloaded kem v0.3.0
+  Downloaded keyring v4.2.0
+  Downloaded litemap v0.8.3
+  Downloaded log v0.4.35
+  Downloaded lru v0.18.5
+  Downloaded lru v0.19.2
+  Downloaded mac-addr v0.3.0
+  Downloaded matchers v0.2.0
+  Downloaded memchr v2.8.4
+  Downloaded minimal-lexical v0.2.1
+  Downloaded n0-error-macros v1.0.3
+  Downloaded tokio-util v0.7.20
+  Downloaded tower v0.5.3
+  Downloaded lock_api v0.4.14
+  Downloaded manyhow v0.14.1
+  Downloaded manyhow-macros v0.14.1
+  Downloaded mio v1.2.6
+  Downloaded ml-kem v0.3.8
+  Downloaded module-lattice v0.2.7
+  Downloaded n0-error v1.0.3
+  Downloaded n0-watcher v1.0.1
+  Downloaded serde_json v1.0.157
+  Downloaded tower-http v0.6.11
+  Downloaded n0-future v0.3.2
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded h2 v0.4.21
+  Downloaded libc v0.2.192
+  Downloaded n0-dns-resolver v0.1.2
+  Downloaded noq-udp v1.7.0
+  Downloaded num-traits v0.2.19
+  Downloaded reqwest v0.13.5
+  Downloaded sha3 v0.12.0
+  Downloaded netwatch v0.20.3
+  Downloaded objc2 v0.6.5
+  Downloaded objc2-encode v4.1.0
+  Downloaded password-hash v0.6.1
+  Downloaded quick-xml v0.42.0
+  Downloaded netdev v0.48.1
+  Downloaded num_enum v0.7.6
+  Downloaded objc2-core-foundation v0.3.2
+  Downloaded objc2-system-configuration v0.3.2
+  Downloaded once_cell v1.21.4
+  Downloaded papaya v0.2.5
+  Downloaded pem v4.0.1
+  Downloaded pem-rfc7468 v1.0.0
+  Downloaded percent-encoding v2.3.2
+  Downloaded nom v7.1.3
+  Downloaded num_enum_derive v0.7.6
+  Downloaded oid-registry v0.8.1
+  Downloaded parking_lot_core v0.9.12
+  Downloaded pkcs8 v0.11.0
+  Downloaded num-bigint v0.4.8
+  Downloaded opaque-ke v5.0.0-pre.0
+  Downloaded pin-project-lite v0.2.19
+  Downloaded time v0.3.55
+  Downloaded noq v1.7.0
+  Downloaded postcard v1.2.0
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.10
+  Downloaded portable-atomic v1.15.0
+  Downloaded regex-syntax v0.8.12
+  Downloaded shake v0.1.0
+  Downloaded tokio-websockets v0.13.4
+  Downloaded rustls v0.23.49
+  Downloaded plist v1.11.0
+  Downloaded polyval v0.7.3
+  Downloaded rustix v1.1.7
+  Downloaded regex-automata v0.4.19
+  Downloaded noq-proto v1.7.0
+  Downloaded tokio v1.55.0
+  Downloaded ring v0.17.14
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling serde v1.0.230
+   Compiling libc v0.2.192
+   Compiling subtle v2.6.1
+   Compiling rand_core v0.10.1
+   Compiling typenum v1.20.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling pin-project-lite v0.2.19
+   Compiling cfg-if v1.0.5
+   Compiling bytes v1.12.2
+   Compiling cmov v0.5.4
+   Compiling ctutils v0.4.9
+   Compiling futures-core v0.3.34
+   Compiling socket2 v0.6.7
+   Compiling cfg_aliases v0.2.2
+   Compiling mio v1.2.6
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling const-oid v0.10.3
+   Compiling cc v1.15.0
+   Compiling log v0.4.35
+   Compiling slab v0.4.12
+   Compiling stable_deref_trait v1.2.1
+   Compiling futures-task v0.3.34
+   Compiling itoa v1.0.19
+   Compiling futures-sink v0.3.34
+   Compiling cpufeatures v0.3.2
+   Compiling tracing-core v0.1.37
+   Compiling getrandom v0.4.4
+   Compiling ring v0.17.14
+   Compiling base64ct v1.8.3
+   Compiling synstructure v0.14.0
+   Compiling pem-rfc7468 v1.0.0
+   Compiling zeroize_derive v1.5.0
+   Compiling getrandom v0.2.17
+   Compiling smallvec v1.16.7
+   Compiling serde_derive v1.0.230
+   Compiling tokio-macros v2.7.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling tokio v1.55.0
+   Compiling zerofrom v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling yoke v0.8.4
+   Compiling futures-macro v0.3.34
+   Compiling displaydoc v0.2.7
+   Compiling futures-util v0.3.34
+   Compiling zeroize v1.9.2
+   Compiling hybrid-array v0.4.16
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.3
+   Compiling zerovec-derive v0.11.7
+   Compiling tracing-attributes v0.1.32
+   Compiling zerovec v0.11.9
+   Compiling tokio-util v0.7.20
+   Compiling tracing v0.1.45
+   Compiling digest v0.11.3
+   Compiling tinystr v0.8.5
+   Compiling rustls-pki-types v1.16.0
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling litemap v0.8.3
+   Compiling untrusted v0.9.0
+   Compiling bitflags v2.13.2
+   Compiling utf8_iter v1.1.0
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling der v0.8.3
+   Compiling zerotrie v0.2.5
+   Compiling http v1.6.0
+   Compiling cpubits v0.1.1
+   Compiling rustls v0.23.49
+   Compiling icu_normalizer_data v2.4.0
+   Compiling rustversion v1.0.23
+   Compiling icu_properties_data v2.4.0
+   Compiling unicode-segmentation v1.14.0
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.2
+   Compiling icu_provider v2.4.0
+   Compiling convert_case v0.10.0
+   Compiling icu_collections v2.4.0
+   Compiling base16ct v1.0.0
+   Compiling once_cell v1.21.4
+   Compiling unicode-xid v0.2.6
+   Compiling derive_more-impl v2.1.1
+   Compiling semver v1.0.28
+   Compiling rustls-webpki v0.103.17
+   Compiling percent-encoding v2.3.2
+   Compiling core-foundation-sys v0.8.7
+   Compiling httparse v1.10.1
+   Compiling equivalent v1.0.3
+   Compiling rustc_version v0.4.1
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling http-body v1.1.0
+   Compiling chacha20 v0.10.2
+   Compiling atomic-waker v1.1.2
+   Compiling rand v0.10.5
+   Compiling idna_adapter v1.2.2
+   Compiling curve25519-dalek v5.1.0
+   Compiling indexmap v2.15.0
+   Compiling inout v0.2.6
+   Compiling spez v0.1.2
+   Compiling derive_more v2.1.1
+   Compiling n0-error-macros v1.0.3
+   Compiling sync_wrapper v1.0.3
+   Compiling fastrand v2.5.0
+   Compiling fnv v1.0.7
+   Compiling tower-service v0.3.3
+   Compiling ipnet v2.12.3
+   Compiling try-lock v0.2.5
+   Compiling want v0.3.2
+   Compiling h2 v0.4.21
+   Compiling n0-error v1.0.3
+   Compiling idna v1.1.0
+   Compiling core-foundation v0.10.1
+   Compiling form_urlencoded v1.2.3
+   Compiling pin-project-internal v1.2.0
+   Compiling n0-future v0.3.2
+   Compiling futures-channel v0.3.34
+   Compiling diatomic-waker v0.2.3
+   Compiling thiserror v2.0.21
+   Compiling cordyceps v0.3.5
+   Compiling spin v0.10.1
+   Compiling httpdate v1.0.4
+   Compiling parking v2.2.1
+   Compiling fixedbitset v0.5.9
+   Compiling autocfg v1.5.2
+   Compiling futures-io v0.3.34
+   Compiling futures-lite v2.7.0
+   Compiling num-traits v0.2.19
+   Compiling futures-buffered v0.2.14
+   Compiling proc-macro-utils v0.10.0
+   Compiling pin-project v1.2.0
+   Compiling tokio-rustls v0.26.6
+   Compiling url v2.5.9
+   Compiling cipher v0.5.3
+   Compiling security-framework-sys v2.17.0
+   Compiling spki v0.8.1
+   Compiling sha2 v0.11.3
+   Compiling universal-hash v0.6.1
+   Compiling thiserror-impl v2.0.21
+   Compiling system-configuration-sys v0.6.0
+   Compiling hyper v1.13.1
+   Compiling winnow v1.0.5
+   Compiling objc2 v0.6.5
+   Compiling base64 v0.23.1
+   Compiling tower-layer v0.3.3
+   Compiling sha1_smol v1.0.1
+   Compiling heck v0.5.0
+   Compiling tower v0.5.3
+   Compiling polyval v0.7.3
+   Compiling pkcs8 v0.11.0
+   Compiling hyper-util v0.1.22
+   Compiling security-framework v3.7.0
+   Compiling manyhow-macros v0.14.1
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling serdect v0.4.3
+   Compiling noq-udp v1.7.0
+   Compiling signature v3.0.0
+   Compiling data-encoding v2.11.1
+   Compiling zmij v1.0.23
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling version_check v0.9.5
+   Compiling portable-atomic v1.15.0
+   Compiling rustc-hash v2.1.5
+   Compiling objc2-encode v4.1.0
+   Compiling data-encoding-macro-internal v0.1.19
+   Compiling slotmap v1.1.1
+   Compiling toml_edit v0.25.22+spec-1.1.0
+   Compiling hyper-rustls v0.27.11
+   Compiling ed25519 v3.0.0
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling manyhow v0.14.1
+   Compiling ghash v0.6.0
+   Compiling tower-http v0.6.11
+   Compiling ctr v0.10.1
+   Compiling aes v0.9.4
+   Compiling aead v0.6.1
+   Compiling http-body-util v0.1.5
+   Compiling constant_time_eq v0.6.2
+   Compiling ff v0.14.0
+   Compiling serde_json v1.0.157
+   Compiling memchr v2.8.4
+   Compiling n0-dns-resolver v0.1.2
+   Compiling group v0.14.0
+   Compiling reqwest v0.13.5
+   Compiling aes-gcm v0.11.1
+   Compiling data-encoding-macro v0.1.21
+   Compiling block2 v0.6.2
+   Compiling enum-assoc v1.5.0
+   Compiling system-configuration v0.8.0
+   Compiling crypto-bigint v0.7.12
+   Compiling proc-macro-crate v3.5.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling strum_macros v0.28.0
+   Compiling lru v0.18.5
+   Compiling sec1 v0.8.1
+   Compiling simple-dns v0.13.1
+   Compiling webpki-roots v1.0.12
+   Compiling blake3 v1.8.9
+   Compiling iroh-dns v1.7.0
+   Compiling noq v1.7.0
+   Compiling rand_pcg v0.10.3
+   Compiling tinyvec v1.13.3
+   Compiling base64 v0.22.1
+   Compiling netdev v0.48.1
+   Compiling lru-slab v0.1.3
+   Compiling identity-hash v0.1.0
+   Compiling noq-proto v1.7.0
+   Compiling strum v0.28.0
+   Compiling elliptic-curve v0.14.3
+   Compiling iroh-base v1.7.0
+   Compiling num_enum_derive v0.7.6
+   Compiling dispatch2 v0.3.1
+   Compiling cobs v0.3.0
+   Compiling uuid v1.29.3
+   Compiling arc-swap v1.9.5
+   Compiling tokio-stream v0.1.19
+   Compiling postcard-derive v0.2.3
+   Compiling iroh-relay v1.7.0
+   Compiling netwatch v0.20.3
+   Compiling arrayvec v0.7.9
+   Compiling simdutf8 v0.1.5
+   Compiling mac-addr v0.3.0
+   Compiling tokio-websockets v0.13.4
+   Compiling postcard v1.2.0
+   Compiling nova-model v0.0.4 (/Users/runner/work/nova/nova/crates/nova-model)
+   Compiling num_enum v0.7.6
+   Compiling n0-watcher v1.0.1
+   Compiling hash2curve v0.14.0
+   Compiling iroh-metrics-derive v1.0.1
+   Compiling lru v0.19.2
+   Compiling hmac v0.13.0
+   Compiling blake2 v0.11.0
+   Compiling derive-where v1.7.0
+   Compiling iroh v1.7.0
+   Compiling serde_bytes v0.11.19
+   Compiling seize v0.5.1
+   Compiling ryu v1.0.23
+   Compiling iroh-metrics v1.0.3
+   Compiling voprf v0.6.0-pre.2
+   Compiling papaya v0.2.5
+   Compiling argon2 v0.6.0
+   Compiling hkdf v0.13.0
+   Compiling backon v1.7.1
+   Compiling generic-array v1.4.5
+   Compiling pulldown-cmark v0.13.6
+   Compiling opaque-ke v5.0.0-pre.0
+   Compiling unicase v2.10.0
+   Compiling pulldown-cmark-escape v0.11.0
+   Compiling qrcodegen v1.8.0
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+   Compiling nova-link v0.0.4 (/Users/runner/work/nova/nova/crates/nova-link)
+   Compiling nova-desk v0.0.4 (/Users/runner/work/nova/nova/crates/nova-desk)
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-model` (lib) generated 1 warning
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+warning: struct `Temporary` is never constructed
+  --> crates/nova-road/src/keys.rs:14:19
+   |
+14 | pub(crate) struct Temporary(std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>);
+   |                   ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-road` (lib) generated 1 warning
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+   Compiling nova-phone v0.0.4 (/Users/runner/work/nova/nova/crates/nova-phone)
+warning: unused variable: `d`
+   --> crates/nova-phone/src/../../nova-road/src/inbox.rs:311:9
+    |
+311 | fn said(d: &Desk, it: &Notice, answers: Vec<Value>) -> Value {
+    |         ^ help: if this is intentional, prefix it with an underscore: `_d`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-phone` (lib) generated 1 warning (run `cargo fix --lib -p nova-phone` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized] target(s) in 2m 20s
+   Compiling serde_core v1.0.230
+   Compiling serde v1.0.230
+   Compiling libc v0.2.192
+   Compiling subtle v2.6.1
+   Compiling rand_core v0.10.1
+   Compiling typenum v1.20.1
+   Compiling pin-project-lite v0.2.19
+   Compiling cfg-if v1.0.5
+   Compiling bytes v1.12.2
+   Compiling cmov v0.5.4
+   Compiling ctutils v0.4.9
+   Compiling futures-core v0.3.34
+   Compiling socket2 v0.6.7
+   Compiling mio v1.2.6
+   Compiling const-oid v0.10.3
+   Compiling zerofrom v0.1.8
+   Compiling log v0.4.35
+   Compiling slab v0.4.12
+   Compiling tokio v1.55.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling futures-sink v0.3.34
+   Compiling yoke v0.8.4
+   Compiling futures-task v0.3.34
+   Compiling itoa v1.0.19
+   Compiling futures-util v0.3.34
+   Compiling zerovec v0.11.9
+   Compiling zeroize v1.9.2
+   Compiling base64ct v1.8.3
+   Compiling hybrid-array v0.4.16
+   Compiling tracing-core v0.1.37
+   Compiling cpufeatures v0.3.2
+   Compiling tracing v0.1.45
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.3
+   Compiling getrandom v0.4.4
+   Compiling ring v0.17.14
+   Compiling pem-rfc7468 v1.0.0
+   Compiling digest v0.11.3
+   Compiling rustls-pki-types v1.16.0
+   Compiling tinystr v0.8.5
+   Compiling getrandom v0.2.17
+   Compiling bitflags v2.13.2
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling litemap v0.8.3
+   Compiling untrusted v0.9.0
+   Compiling smallvec v1.16.7
+   Compiling utf8_iter v1.1.0
+   Compiling icu_locale_core v2.4.0
+   Compiling der v0.8.3
+   Compiling tokio-util v0.7.20
+   Compiling potential_utf v0.1.6
+   Compiling http v1.6.0
+   Compiling zerotrie v0.2.5
+   Compiling cpubits v0.1.1
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.2
+   Compiling icu_properties_data v2.4.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_provider v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling once_cell v1.21.4
+   Compiling base16ct v1.0.0
+   Compiling equivalent v1.0.3
+   Compiling percent-encoding v2.3.2
+   Compiling core-foundation-sys v0.8.7
+   Compiling httparse v1.10.1
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling derive_more v2.1.1
+   Compiling http-body v1.1.0
+   Compiling chacha20 v0.10.2
+   Compiling atomic-waker v1.1.2
+   Compiling rand v0.10.5
+   Compiling indexmap v2.15.0
+   Compiling inout v0.2.6
+   Compiling sync_wrapper v1.0.3
+   Compiling idna_adapter v1.2.2
+   Compiling fnv v1.0.7
+   Compiling tower-service v0.3.3
+   Compiling ipnet v2.12.3
+   Compiling try-lock v0.2.5
+   Compiling rustls v0.23.49
+   Compiling fastrand v2.5.0
+   Compiling want v0.3.2
+   Compiling n0-error v1.0.3
+   Compiling h2 v0.4.21
+   Compiling idna v1.1.0
+   Compiling curve25519-dalek v5.1.0
+   Compiling core-foundation v0.10.1
+   Compiling form_urlencoded v1.2.3
+   Compiling futures-channel v0.3.34
+   Compiling futures-io v0.3.34
+   Compiling diatomic-waker v0.2.3
+   Compiling cordyceps v0.3.5
+   Compiling spin v0.10.1
+   Compiling httpdate v1.0.4
+   Compiling parking v2.2.1
+   Compiling fixedbitset v0.5.9
+   Compiling futures-lite v2.7.0
+   Compiling futures-buffered v0.2.14
+   Compiling rustls-webpki v0.103.17
+   Compiling thiserror v2.0.21
+   Compiling pin-project v1.2.0
+   Compiling n0-future v0.3.2
+   Compiling url v2.5.9
+   Compiling cipher v0.5.3
+   Compiling security-framework-sys v2.17.0
+   Compiling spki v0.8.1
+   Compiling sha2 v0.11.3
+   Compiling universal-hash v0.6.1
+   Compiling base64 v0.23.1
+   Compiling sha1_smol v1.0.1
+   Compiling tower-layer v0.3.3
+   Compiling objc2 v0.6.5
+   Compiling system-configuration-sys v0.6.0
+   Compiling tower v0.5.3
+   Compiling polyval v0.7.3
+   Compiling pkcs8 v0.11.0
+   Compiling security-framework v3.7.0
+   Compiling num-traits v0.2.19
+   Compiling serdect v0.4.3
+   Compiling signature v3.0.0
+   Compiling objc2-encode v4.1.0
+   Compiling rustc-hash v2.1.5
+   Compiling hyper v1.13.1
+   Compiling portable-atomic v1.15.0
+   Compiling zmij v1.0.23
+   Compiling ed25519 v3.0.0
+   Compiling noq-udp v1.7.0
+   Compiling tower-http v0.6.11
+   Compiling hyper-util v0.1.22
+   Compiling ghash v0.6.0
+   Compiling ctr v0.10.1
+   Compiling aes v0.9.4
+   Compiling tokio-rustls v0.26.6
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling aead v0.6.1
+   Compiling http-body-util v0.1.5
+   Compiling ff v0.14.0
+   Compiling data-encoding v2.11.1
+   Compiling memchr v2.8.4
+   Compiling n0-dns-resolver v0.1.2
+   Compiling data-encoding-macro v0.1.21
+   Compiling serde_json v1.0.157
+   Compiling group v0.14.0
+   Compiling constant_time_eq v0.6.2
+   Compiling aes-gcm v0.11.1
+   Compiling system-configuration v0.8.0
+   Compiling crypto-bigint v0.7.12
+   Compiling block2 v0.6.2
+   Compiling ed25519-dalek v3.0.0
+   Compiling hyper-rustls v0.27.11
+   Compiling reqwest v0.13.5
+   Compiling slotmap v1.1.1
+   Compiling sec1 v0.8.1
+   Compiling lru v0.18.5
+   Compiling simple-dns v0.13.1
+   Compiling webpki-roots v1.0.12
+   Compiling rand_pcg v0.10.3
+   Compiling identity-hash v0.1.0
+   Compiling tinyvec v1.13.3
+   Compiling base64 v0.22.1
+   Compiling lru-slab v0.1.3
+   Compiling noq-proto v1.7.0
+   Compiling elliptic-curve v0.14.3
+   Compiling netdev v0.48.1
+   Compiling noq v1.7.0
+   Compiling iroh-dns v1.7.0
+   Compiling blake3 v1.8.9
+   Compiling strum v0.28.0
+   Compiling iroh-base v1.7.0
+   Compiling dispatch2 v0.3.1
+   Compiling cobs v0.3.0
+   Compiling uuid v1.29.3
+   Compiling arc-swap v1.9.5
+   Compiling tokio-stream v0.1.19
+   Compiling arrayvec v0.7.9
+   Compiling simdutf8 v0.1.5
+   Compiling mac-addr v0.3.0
+   Compiling tokio-websockets v0.13.4
+   Compiling nova-model v0.0.4 (/Users/runner/work/nova/nova/crates/nova-model)
+   Compiling postcard v1.2.0
+   Compiling netwatch v0.20.3
+   Compiling iroh-relay v1.7.0
+   Compiling num_enum v0.7.6
+   Compiling n0-watcher v1.0.1
+   Compiling hash2curve v0.14.0
+   Compiling lru v0.19.2
+   Compiling hmac v0.13.0
+   Compiling blake2 v0.11.0
+   Compiling serde_bytes v0.11.19
+   Compiling seize v0.5.1
+   Compiling ryu v1.0.23
+   Compiling iroh-metrics v1.0.3
+   Compiling papaya v0.2.5
+   Compiling voprf v0.6.0-pre.2
+   Compiling iroh v1.7.0
+   Compiling argon2 v0.6.0
+   Compiling hkdf v0.13.0
+   Compiling backon v1.7.1
+   Compiling generic-array v1.4.5
+   Compiling pulldown-cmark v0.13.6
+   Compiling opaque-ke v5.0.0-pre.0
+   Compiling unicase v2.10.0
+   Compiling pulldown-cmark-escape v0.11.0
+   Compiling qrcodegen v1.8.0
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+   Compiling nova-link v0.0.4 (/Users/runner/work/nova/nova/crates/nova-link)
+   Compiling nova-desk v0.0.4 (/Users/runner/work/nova/nova/crates/nova-desk)
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-model` (lib) generated 1 warning
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+warning: struct `Temporary` is never constructed
+  --> crates/nova-road/src/keys.rs:14:19
+   |
+14 | pub(crate) struct Temporary(std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>);
+   |                   ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-road` (lib) generated 1 warning
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+   Compiling nova-phone v0.0.4 (/Users/runner/work/nova/nova/crates/nova-phone)
+warning: unused variable: `d`
+   --> crates/nova-phone/src/../../nova-road/src/inbox.rs:311:9
+    |
+311 | fn said(d: &Desk, it: &Notice, answers: Vec<Value>) -> Value {
+    |         ^ help: if this is intentional, prefix it with an underscore: `_d`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-phone` (lib) generated 1 warning (run `cargo fix --lib -p nova-phone` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized] target(s) in 1m 35s
+xcframework successfully written out to: /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.xygylp8e6f/NovaCore.xcframework
+ Downloading crates ...
+  Downloaded byteorder-lite v0.1.0
+  Downloaded arraydeque v0.5.1
+  Downloaded bytemuck v1.25.2
+  Downloaded adler2 v2.0.1
+  Downloaded crc32fast v1.5.6
+  Downloaded cursor-icon v1.2.0
+  Downloaded chrono v0.4.46
+  Downloaded alacritty_terminal v0.26.0
+  Downloaded encodify v1.0.3
+  Downloaded encoding_rs v0.8.44
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded fallible-iterator v0.3.0
+  Downloaded fdeflate v0.3.7
+  Downloaded flate2 v1.1.11
+  Downloaded granit-parser v1.3.0
+  Downloaded hashlink v0.12.3
+  Downloaded home v0.5.12
+  Downloaded hashify v0.3.2
+  Downloaded iana-time-zone v0.1.65
+  Downloaded image v0.25.10
+  Downloaded image-webp v0.2.4
+  Downloaded libsqlite3-sys v0.41.0
+  Downloaded multiversion_no_op v1.0.0
+  Downloaded miniz_oxide v0.8.9
+  Downloaded miniz_oxide v0.9.1
+  Downloaded moxcms v0.8.1
+  Downloaded mail-parser v1.0.6
+  Downloaded num-derive v0.4.2
+  Downloaded objc2-foundation v0.3.2
+  Downloaded parking_lot v0.12.5
+  Downloaded pkg-config v0.3.34
+  Downloaded polling v3.12.0
+  Downloaded png v0.18.1
+  Downloaded quick-error v2.0.1
+  Downloaded quircs v0.10.3
+  Downloaded pxfm v0.1.30
+  Downloaded rusqlite v0.44.0
+  Downloaded rustix-openpty v0.2.0
+  Downloaded ruzstd v0.9.1
+  Downloaded signal-hook v0.4.6
+  Downloaded simd-adler32 v0.3.10
+  Downloaded unicode-width v0.2.3
+  Downloaded vcpkg v0.2.15
+  Downloaded vte v0.15.0
+  Downloaded zlib-rs v0.6.10
+  Downloaded zune-jpeg v0.5.15
+  Downloaded zune-core v0.5.3
+   Compiling libc v0.2.192
+   Compiling serde_core v1.0.230
+   Compiling serde v1.0.230
+   Compiling cfg-if v1.0.5
+   Compiling rand_core v0.10.1
+   Compiling subtle v2.6.1
+   Compiling getrandom v0.4.4
+   Compiling cmov v0.5.4
+   Compiling typenum v1.20.1
+   Compiling ctutils v0.4.9
+   Compiling bitflags v2.13.2
+   Compiling pin-project-lite v0.2.19
+   Compiling errno v0.3.15
+   Compiling memchr v2.8.4
+   Compiling bytes v1.12.2
+   Compiling signal-hook-registry v1.4.9
+   Compiling socket2 v0.6.7
+   Compiling mio v1.2.6
+   Compiling futures-core v0.3.34
+   Compiling log v0.4.35
+   Compiling tokio v1.55.0
+   Compiling const-oid v0.10.3
+   Compiling num-traits v0.2.19
+   Compiling itoa v1.0.19
+   Compiling smallvec v1.16.7
+   Compiling displaydoc v0.2.7
+   Compiling zeroize v1.9.2
+   Compiling hybrid-array v0.4.16
+   Compiling slab v0.4.12
+   Compiling zerofrom v0.1.8
+   Compiling stable_deref_trait v1.2.1
+   Compiling futures-task v0.3.34
+   Compiling foldhash v0.2.0
+   Compiling futures-sink v0.3.34
+   Compiling hashbrown v0.17.2
+   Compiling futures-util v0.3.34
+   Compiling yoke v0.8.4
+   Compiling cpufeatures v0.3.2
+   Compiling rustls-pki-types v1.16.0
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.3
+   Compiling ring v0.17.14
+   Compiling digest v0.11.3
+   Compiling once_cell v1.21.4
+   Compiling zerovec v0.11.9
+   Compiling core-foundation-sys v0.8.7
+   Compiling tracing-core v0.1.37
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.2.17
+   Compiling untrusted v0.9.0
+   Compiling tracing v0.1.45
+   Compiling serde_json v1.0.157
+   Compiling tinystr v0.8.5
+   Compiling litemap v0.8.3
+   Compiling utf_types v1.0.0
+   Compiling objc2 v0.6.5
+   Compiling tokio-util v0.7.20
+   Compiling writeable v0.6.4
+   Compiling icu_locale_core v2.4.0
+   Compiling utf8_iter v1.1.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling http v1.6.0
+   Compiling objc2-encode v4.1.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_provider v2.4.0
+   Compiling icu_properties_data v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling indexmap v2.15.0
+   Compiling rustls v0.23.49
+   Compiling base64 v0.23.1
+   Compiling base64ct v1.8.3
+   Compiling thiserror v2.0.21
+   Compiling cpubits v0.1.1
+   Compiling sha1_smol v1.0.1
+   Compiling percent-encoding v2.3.2
+   Compiling pem-rfc7468 v1.0.0
+   Compiling httparse v1.10.1
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling http-body v1.1.0
+   Compiling core-foundation v0.10.1
+   Compiling fastrand v2.5.0
+   Compiling num-conv v0.2.2
+   Compiling atomic-waker v1.1.2
+   Compiling rustix v1.1.7
+   Compiling time-core v0.1.9
+   Compiling time-macros v0.2.32
+   Compiling der v0.8.3
+   Compiling rustls-webpki v0.103.17
+   Compiling idna_adapter v1.2.2
+   Compiling security-framework-sys v2.17.0
+   Compiling sync_wrapper v1.0.3
+   Compiling tower-service v0.3.3
+   Compiling powerfmt v0.2.1
+   Compiling deranged v0.5.9
+   Compiling fnv v1.0.7
+   Compiling ipnet v2.12.3
+   Compiling try-lock v0.2.5
+   Compiling want v0.3.2
+   Compiling h2 v0.4.21
+   Compiling security-framework v3.7.0
+   Compiling time v0.3.55
+   Compiling idna v1.1.0
+   Compiling form_urlencoded v1.2.3
+   Compiling futures-channel v0.3.34
+   Compiling httpdate v1.0.4
+   Compiling base16ct v1.0.0
+   Compiling url v2.5.9
+   Compiling tokio-rustls v0.26.6
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling derive_more v2.1.1
+   Compiling hyper v1.13.1
+   Compiling uuid v1.29.3
+   Compiling inout v0.2.6
+   Compiling tower-layer v0.3.3
+   Compiling scopeguard v1.2.0
+   Compiling tower v0.5.3
+   Compiling curve25519-dalek v5.1.0
+   Compiling chacha20 v0.10.2
+   Compiling base64 v0.22.1
+   Compiling rand v0.10.5
+   Compiling tower-http v0.6.11
+   Compiling nova-model v0.0.4 (/Users/runner/work/nova/nova/crates/nova-model)
+   Compiling cipher v0.5.3
+   Compiling hyper-util v0.1.22
+   Compiling http-body-util v0.1.5
+   Compiling sha2 v0.11.3
+   Compiling universal-hash v0.6.1
+   Compiling cordyceps v0.3.5
+   Compiling spin v0.10.1
+   Compiling parking v2.2.1
+   Compiling parking_lot_core v0.9.12
+   Compiling diatomic-waker v0.2.3
+   Compiling minimal-lexical v0.2.1
+   Compiling fixedbitset v0.5.9
+   Compiling futures-io v0.3.34
+   Compiling futures-lite v2.7.0
+   Compiling futures-buffered v0.2.14
+   Compiling hyper-rustls v0.27.11
+   Compiling reqwest v0.13.5
+   Compiling nom v7.1.3
+   Compiling n0-error v1.0.3
+   Compiling pin-project v1.2.0
+   Compiling n0-future v0.3.2
+   Compiling polyval v0.7.3
+   Compiling dispatch2 v0.3.1
+   Compiling block2 v0.6.2
+   Compiling aho-corasick v1.1.5
+   Compiling synstructure v0.13.2
+   Compiling regex-syntax v0.8.12
+   Compiling simdutf8 v0.1.5
+   Compiling asn1-rs-derive v0.6.0
+   Compiling rusticata-macros v4.1.0
+   Compiling objc2-core-foundation v0.3.2
+   Compiling ghash v0.6.0
+   Compiling aes v0.9.4
+   Compiling regex-automata v0.4.19
+   Compiling ctr v0.10.1
+   Compiling lock_api v0.4.14
+   Compiling aead v0.6.1
+   Compiling spki v0.8.1
+   Compiling keccak v0.2.4
+   Compiling asn1-rs-impl v0.2.0
+   Compiling sponge-cursor v0.1.0
+   Compiling simd-adler32 v0.3.10
+   Compiling data-encoding v2.11.1
+   Compiling arrayvec v0.7.9
+   Compiling system-configuration-sys v0.6.0
+   Compiling asn1-rs v0.7.2
+   Compiling pkcs8 v0.11.0
+   Compiling aes-gcm v0.11.1
+   Compiling tempfile v3.27.0
+   Compiling serdect v0.4.3
+   Compiling num-integer v0.1.47
+   Compiling signature v3.0.0
+   Compiling pkg-config v0.3.34
+   Compiling lazy_static v1.5.1
+   Compiling adler2 v2.0.1
+   Compiling vcpkg v0.2.15
+   Compiling crc32fast v1.5.6
+   Compiling oid-registry v0.8.1
+   Compiling rustc-hash v2.1.5
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.1
+   Compiling portable-atomic v1.15.0
+   Compiling libsqlite3-sys v0.41.0
+   Compiling ed25519 v3.0.0
+   Compiling num-bigint v0.4.8
+   Compiling noq-udp v1.7.0
+   Compiling sha3 v0.12.0
+   Compiling shake v0.1.0
+   Compiling objc2-foundation v0.3.2
+   Compiling arc-swap v1.9.5
+   Compiling kem v0.3.0
+   Compiling webpki-roots v1.0.12
+   Compiling module-lattice v0.2.7
+   Compiling ff v0.14.0
+   Compiling crossbeam-utils v0.8.23
+   Compiling colorchoice v1.0.6
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.15
+   Compiling anstyle-query v1.1.6
+   Compiling n0-dns-resolver v0.1.2
+   Compiling der-parser v10.0.0
+   Compiling ml-kem v0.3.8
+   Compiling anstream v1.0.1
+   Compiling group v0.14.0
+   Compiling nova-first v0.0.4 (/Users/runner/work/nova/nova/crates/nova-first)
+   Compiling constant_time_eq v0.6.2
+   Compiling system-configuration v0.8.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling data-encoding-macro v0.1.21
+   Compiling slotmap v1.1.1
+   Compiling miniz_oxide v0.9.1
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+   Compiling sec1 v0.8.1
+   Compiling yasna v0.6.0
+   Compiling crypto-bigint v0.7.12
+   Compiling pem v4.0.1
+   Compiling encoding_rs v0.8.44
+   Compiling iana-time-zone v0.1.65
+   Compiling hmac v0.13.0
+   Compiling rustls-cert-read v0.3.0
+   Compiling lru v0.18.5
+   Compiling noq v1.7.0
+   Compiling quick-xml v0.42.0
+   Compiling simple-dns v0.13.1
+warning: `nova-model` (lib) generated 1 warning
+   Compiling rand_pcg v0.10.3
+   Compiling identity-hash v0.1.0
+   Compiling clap_lex v1.1.2
+   Compiling winnow v1.0.5
+   Compiling signal-hook v0.4.6
+   Compiling tinyvec v1.13.3
+   Compiling lru-slab v0.1.3
+   Compiling strsim v0.11.1
+   Compiling reloadable-core v0.1.0
+   Compiling encodify v1.0.3
+   Compiling reloadable-state v0.1.0
+   Compiling noq-proto v1.7.0
+   Compiling netdev v0.48.1
+   Compiling clap_builder v4.6.10
+   Compiling elliptic-curve v0.14.3
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling plist v1.11.0
+   Compiling blake3 v1.8.9
+   Compiling iroh-dns v1.7.0
+   Compiling hkdf v0.13.0
+   Compiling chrono v0.4.46
+   Compiling rcgen v0.14.12
+   Compiling flate2 v1.1.11
+   Compiling strum v0.28.0
+   Compiling x509-parser v0.18.1
+   Compiling iroh-base v1.7.0
+   Compiling matchers v0.2.0
+   Compiling miniz_oxide v0.8.9
+   Compiling sharded-slab v0.1.7
+   Compiling fdeflate v0.3.7
+   Compiling objc2-system-configuration v0.3.2
+   Compiling clap_derive v4.6.9
+   Compiling cobs v0.3.0
+   Compiling tokio-stream v0.1.19
+   Compiling tracing-log v0.2.0
+   Compiling hashlink v0.12.3
+   Compiling iroh-relay v1.7.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling thread_local v1.1.10
+   Compiling async-trait v0.1.92
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling byteorder-lite v0.1.0
+   Compiling hashbrown v0.14.5
+   Compiling nu-ansi-term v0.50.3
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling mac-addr v0.3.0
+   Compiling cursor-icon v1.2.0
+   Compiling multiversion_no_op v1.0.0
+   Compiling ryu v1.0.23
+   Compiling fallible-iterator v0.3.0
+   Compiling dashmap v6.2.1
+   Compiling rusqlite v0.44.0
+   Compiling iroh-metrics v1.0.3
+   Compiling vte v0.15.0
+   Compiling tracing-subscriber v0.3.24
+   Compiling tokio-rustls-acme v0.11.0
+   Compiling clap v4.6.10
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling postcard v1.2.0
+   Compiling netwatch v0.20.3
+   Compiling png v0.18.1
+   Compiling n0-watcher v1.0.1
+   Compiling num_enum v0.7.6
+   Compiling hash2curve v0.14.0
+   Compiling rustls-cert-reloadable-resolver v0.7.1
+   Compiling nova-link v0.0.4 (/Users/runner/work/nova/nova/crates/nova-link)
+   Compiling rustls-cert-file-reader v0.4.2
+   Compiling objc2-security v0.3.2
+   Compiling parking_lot v0.12.5
+   Compiling tokio-websockets v0.13.4
+   Compiling polling v3.12.0
+   Compiling rustix-openpty v0.2.0
+   Compiling sha1 v0.11.0
+   Compiling blake2 v0.11.0
+   Compiling lru v0.19.2
+   Compiling iroh v1.7.0
+   Compiling serde_bytes v0.11.19
+   Compiling hashify v0.3.2
+   Compiling seize v0.5.1
+   Compiling zune-core v0.5.3
+   Compiling unicode-width v0.2.3
+   Compiling quick-error v2.0.1
+   Compiling home v0.5.12
+   Compiling image-webp v0.2.4
+   Compiling alacritty_terminal v0.26.0
+   Compiling mail-parser v1.0.6
+   Compiling zune-jpeg v0.5.15
+   Compiling nova-keys v0.0.4 (/Users/runner/work/nova/nova/crates/nova-keys)
+   Compiling papaya v0.2.5
+   Compiling voprf v0.6.0-pre.2
+   Compiling argon2 v0.6.0
+   Compiling nova-agents v0.0.4 (/Users/runner/work/nova/nova/crates/nova-agents)
+   Compiling backon v1.7.1
+   Compiling generic-array v1.4.5
+   Compiling pxfm v0.1.30
+   Compiling arraydeque v0.5.1
+   Compiling pulldown-cmark v0.13.6
+   Compiling granit-parser v1.3.0
+   Compiling opaque-ke v5.0.0-pre.0
+   Compiling moxcms v0.8.1
+   Compiling nova-mcp v0.0.4 (/Users/runner/work/nova/nova/crates/nova-mcp)
+   Compiling nova-small v0.0.4 (/Users/runner/work/nova/nova/crates/nova-small)
+   Compiling nova-terminal v0.0.4 (/Users/runner/work/nova/nova/crates/nova-terminal)
+   Compiling nova-brain v0.0.4 (/Users/runner/work/nova/nova/crates/nova-brain)
+   Compiling nova-store v0.0.4 (/Users/runner/work/nova/nova/crates/nova-store)
+   Compiling nova-changes v0.0.4 (/Users/runner/work/nova/nova/crates/nova-changes)
+   Compiling num-derive v0.4.2
+   Compiling ruzstd v0.9.1
+   Compiling unicase v2.10.0
+   Compiling qrcodegen v1.8.0
+   Compiling bytemuck v1.25.2
+   Compiling pulldown-cmark-escape v0.11.0
+   Compiling image v0.25.10
+   Compiling nova-host v0.0.4 (/Users/runner/work/nova/nova/crates/nova-host)
+   Compiling quircs v0.10.3
+   Compiling nova-desk v0.0.4 (/Users/runner/work/nova/nova/crates/nova-desk)
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 2m 16s
+     Running unittests examples/phone.rs (target/debug/build/nova-road/499ad3f1d13718dd/out/phone-499ad3f1d13718dd)
+
+running 2 tests
+test window::tests::type_close_and_reopen_at_the_pretend_agents_last_word ... ok
+test tests::one_answer_crosses_the_private_relay_and_the_witness_counts_it_once ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+warning: `nova-model` (lib) generated 1 warning
+   Compiling iroh-base v1.7.0
+   Compiling iroh v1.7.0
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+   Compiling iroh-dns v1.7.0
+   Compiling iroh-relay v1.7.0
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+   Compiling nova-phone v0.0.4 (/Users/runner/work/nova/nova/crates/nova-phone)
+warning: unused variable: `d`
+   --> crates/nova-phone/src/../../nova-road/src/inbox.rs:311:9
+    |
+311 | fn said(d: &Desk, it: &Notice, answers: Vec<Value>) -> Value {
+    |         ^ help: if this is intentional, prefix it with an underscore: `_d`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-phone` (lib) generated 1 warning (run `cargo fix --lib -p nova-phone` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 25.04s
+     Running tests/walk.rs (target/debug/build/nova-phone/ec6e76722f713059/out/walk-ec6e76722f713059)
+
+running 1 test
+test a_message_crosses_the_road_and_returns_once ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> crates/nova-model/src/plugs.rs:29:5
+   |
+17 | #[derive(Debug, PartialEq, Eq, Hash)]
+   |                 --------- in this derive macro expansion
+...
+29 |     pub says: fn(&[u8]) -> Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+
+warning: `nova-model` (lib) generated 1 warning
+warning: unused import: `HashMap`
+ --> crates/nova-desk/src/models.rs:3:24
+  |
+3 | use std::collections::{HashMap, HashSet};
+  |                        ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `host`
+   --> crates/nova-desk/src/names.rs:307:13
+    |
+307 |         let host = self.hosts.get(self.host_for(thing)).filter(|it| !it.room())?;
+    |             ^^^^ help: if this is intentional, prefix it with an underscore: `_host`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `nova-desk` (lib) generated 2 warnings (run `cargo fix --lib -p nova-desk` to apply 2 suggestions)
+   Compiling nova-road v0.0.4 (/Users/runner/work/nova/nova/crates/nova-road)
+    Finished `dev` profile [unoptimized] target(s) in 5.86s
+[32m==>[0m [1mDownloading bottle manifests[0m
+✔︎ Bottle Manifest xcodegen (2.49.1)
+[32m==>[0m [1mFetching downloads for: [32mxcodegen[39m[0m
+✔︎ Bottle xcodegen (2.49.1)
+[34m==>[0m [1mPouring xcodegen--2.49.1.arm64_tahoe.bottle.tar.gz[0m
+🍺  /opt/homebrew/Cellar/xcodegen/2.49.1: 38 files, 10MB
+⚙️  Generating plists...
+⚙️  Generating project...
+⚙️  Writing project...
+Created project at /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+Monitoring boot status for iPhone 17 Pro Max (5BE88E82-DDE6-4997-8300-42700B0FD914).
+Booting device...
+[2026-12-29 08:25:12 +0000] Status=0, isTerminal=NO, Elapsed=00:00.
+	Booting
+
+[2026-12-29 08:25:18 +0000] Status=1, isTerminal=NO, Elapsed=00:06.
+	Waiting on BackBoard
+
+[2026-12-29 08:25:23 +0000] Status=2, isTerminal=NO, Elapsed=00:10.
+	Waiting on Data Migration
+		Reason:(null)
+		Migration Elapsed:00:03 seconds
+
+[2026-12-29 08:25:25 +0000] Status=2, isTerminal=NO, Elapsed=00:12.
+	Waiting on Data Migration
+		Reason:Gathering plugins
+		Migration Elapsed:00:04 seconds
+
+[2026-12-29 08:25:25 +0000] Status=2, isTerminal=NO, Elapsed=00:12.
+	Waiting on Data Migration
+		Reason:Gathering plugins
+		Migration Elapsed:00:05 seconds
+
+[2026-12-29 08:25:28 +0000] Status=2, isTerminal=NO, Elapsed=00:15.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.MobileContainerManager.ContainerMigrator (ContainerMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:06 seconds
+
+[2026-12-29 08:25:28 +0000] Status=2, isTerminal=NO, Elapsed=00:16.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:08 seconds
+
+[2026-12-29 08:25:29 +0000] Status=2, isTerminal=NO, Elapsed=00:17.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:08 seconds
+
+[2026-12-29 08:25:30 +0000] Status=2, isTerminal=NO, Elapsed=00:18.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:10 seconds
+
+[2026-12-29 08:25:31 +0000] Status=2, isTerminal=NO, Elapsed=00:19.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:10 seconds
+
+[2026-12-29 08:25:32 +0000] Status=2, isTerminal=NO, Elapsed=00:19.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:11 seconds
+
+[2026-12-29 08:25:35 +0000] Status=2, isTerminal=NO, Elapsed=00:22.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:13 seconds
+
+[2026-12-29 08:25:35 +0000] Status=2, isTerminal=NO, Elapsed=00:23.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:14 seconds
+
+[2026-12-29 08:25:35 +0000] Status=2, isTerminal=NO, Elapsed=00:23.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:15 seconds
+
+[2026-12-29 08:25:36 +0000] Status=2, isTerminal=NO, Elapsed=00:24.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:15 seconds
+
+[2026-12-29 08:25:37 +0000] Status=2, isTerminal=NO, Elapsed=00:25.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:16 seconds
+
+[2026-12-29 08:25:38 +0000] Status=2, isTerminal=NO, Elapsed=00:25.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:17 seconds
+
+[2026-12-29 08:25:39 +0000] Status=2, isTerminal=NO, Elapsed=00:26.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:19 seconds
+
+[2026-12-29 08:25:40 +0000] Status=2, isTerminal=NO, Elapsed=00:28.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:19 seconds
+
+[2026-12-29 08:25:41 +0000] Status=2, isTerminal=NO, Elapsed=00:28.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:20 seconds
+
+[2026-12-29 08:25:42 +0000] Status=2, isTerminal=NO, Elapsed=00:30.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:21 seconds
+
+[2026-12-29 08:25:43 +0000] Status=2, isTerminal=NO, Elapsed=00:30.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:22 seconds
+
+[2026-12-29 08:25:44 +0000] Status=2, isTerminal=NO, Elapsed=00:32.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:24 seconds
+
+[2026-12-29 08:25:45 +0000] Status=2, isTerminal=NO, Elapsed=00:32.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:24 seconds
+
+[2026-12-29 08:25:46 +0000] Status=2, isTerminal=NO, Elapsed=00:34.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:26 seconds
+
+[2026-12-29 08:25:47 +0000] Status=2, isTerminal=NO, Elapsed=00:34.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:26 seconds
+
+[2026-12-29 08:25:48 +0000] Status=2, isTerminal=NO, Elapsed=00:35.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:27 seconds
+
+[2026-12-29 08:25:49 +0000] Status=2, isTerminal=NO, Elapsed=00:36.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:28 seconds
+
+[2026-12-29 08:25:50 +0000] Status=2, isTerminal=NO, Elapsed=00:37.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:29 seconds
+
+[2026-12-29 08:25:51 +0000] Status=2, isTerminal=NO, Elapsed=00:38.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:31 seconds
+
+[2026-12-29 08:25:52 +0000] Status=2, isTerminal=NO, Elapsed=00:39.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:31 seconds
+
+[2026-12-29 08:25:53 +0000] Status=2, isTerminal=NO, Elapsed=00:40.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:32 seconds
+
+[2026-12-29 08:25:54 +0000] Status=2, isTerminal=NO, Elapsed=00:41.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:33 seconds
+
+[2026-12-29 08:25:55 +0000] Status=2, isTerminal=NO, Elapsed=00:42.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:35 seconds
+
+[2026-12-29 08:25:56 +0000] Status=2, isTerminal=NO, Elapsed=00:43.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:35 seconds
+
+[2026-12-29 08:25:57 +0000] Status=2, isTerminal=NO, Elapsed=00:44.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:37 seconds
+
+[2026-12-29 08:25:58 +0000] Status=2, isTerminal=NO, Elapsed=00:45.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:37 seconds
+
+[2026-12-29 08:25:59 +0000] Status=2, isTerminal=NO, Elapsed=00:46.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:38 seconds
+
+[2026-12-29 08:26:00 +0000] Status=2, isTerminal=NO, Elapsed=00:47.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:40 seconds
+
+[2026-12-29 08:26:01 +0000] Status=2, isTerminal=NO, Elapsed=00:48.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:41 seconds
+
+[2026-12-29 08:26:02 +0000] Status=2, isTerminal=NO, Elapsed=00:49.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:42 seconds
+
+[2026-12-29 08:26:03 +0000] Status=2, isTerminal=NO, Elapsed=00:50.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:42 seconds
+
+[2026-12-29 08:26:04 +0000] Status=2, isTerminal=NO, Elapsed=00:51.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:43 seconds
+
+[2026-12-29 08:26:05 +0000] Status=2, isTerminal=NO, Elapsed=00:52.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:44 seconds
+
+[2026-12-29 08:26:06 +0000] Status=2, isTerminal=NO, Elapsed=00:53.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:45 seconds
+
+[2026-12-29 08:26:07 +0000] Status=2, isTerminal=NO, Elapsed=00:54.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:47 seconds
+
+[2026-12-29 08:26:08 +0000] Status=2, isTerminal=NO, Elapsed=00:55.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:47 seconds
+
+[2026-12-29 08:26:09 +0000] Status=2, isTerminal=NO, Elapsed=00:56.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:48 seconds
+
+[2026-12-29 08:26:10 +0000] Status=2, isTerminal=NO, Elapsed=00:57.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:49 seconds
+
+[2026-12-29 08:26:11 +0000] Status=2, isTerminal=NO, Elapsed=00:58.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:51 seconds
+
+[2026-12-29 08:26:12 +0000] Status=2, isTerminal=NO, Elapsed=00:59.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:52 seconds
+
+[2026-12-29 08:26:13 +0000] Status=2, isTerminal=NO, Elapsed=01:00.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:52 seconds
+
+[2026-12-29 08:26:14 +0000] Status=2, isTerminal=NO, Elapsed=01:01.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:54 seconds
+
+[2026-12-29 08:26:15 +0000] Status=2, isTerminal=NO, Elapsed=01:03.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:55 seconds
+
+[2026-12-29 08:26:16 +0000] Status=2, isTerminal=NO, Elapsed=01:03.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:56 seconds
+
+[2026-12-29 08:26:17 +0000] Status=2, isTerminal=NO, Elapsed=01:04.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:56 seconds
+
+[2026-12-29 08:26:18 +0000] Status=2, isTerminal=NO, Elapsed=01:05.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.-0LaunchServicesMigrator (00LaunchServicesMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:57 seconds
+
+[2026-12-29 08:26:22 +0000] Status=2, isTerminal=NO, Elapsed=01:10.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.securityd.KeychainMigrator (KeychainMigrator.migrator, user-agnostic)
+		Migration Elapsed:00:59 seconds
+
+[2026-12-29 08:26:23 +0000] Status=2, isTerminal=NO, Elapsed=01:11.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.managedconfiguration.migrator (MCProfile.migrator, user-agnostic)
+		Migration Elapsed:01:02 seconds
+
+[2026-12-29 08:26:25 +0000] Status=2, isTerminal=NO, Elapsed=01:13.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.WebBookmarks.migrator (WebBookmarks.migrator)
+		Migration Elapsed:01:03 seconds
+
+[2026-12-29 08:26:28 +0000] Status=2, isTerminal=NO, Elapsed=01:15.
+	Waiting on Data Migration
+		Reason:Running plugin com.apple.PreferencesMigrator (PreferencesMigrator.migrator)
+		Migration Elapsed:01:05 seconds
+
+[2026-12-29 08:26:30 +0000] Status=4, isTerminal=NO, Elapsed=01:17.
+	Waiting on System App
+
+[2026-12-29 08:26:30 +0000] Status=4, isTerminal=NO, Elapsed=01:18.
+	Waiting on System App
+
+[2026-12-29 08:26:31 +0000] Status=4, isTerminal=NO, Elapsed=01:19.
+	Waiting on System App
+
+[2026-12-29 08:26:35 +0000] Status=4, isTerminal=NO, Elapsed=01:23.
+	Waiting on System App
+
+[2026-12-29 08:26:38 +0000] Status=4294967295, isTerminal=YES, Elapsed=01:25.
+	Finished
+
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=5BE88E82-DDE6-4997-8300-42700B0FD914" -derivedDataPath /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived -parallel-testing-enabled NO build-for-testing
+
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS Simulator, arch:arm64, id:5BE88E82-DDE6-4997-8300-42700B0FD914, OS:26.5, name:iPhone 17 Pro Max }
+{ platform:iOS Simulator, arch:x86_64, id:5BE88E82-DDE6-4997-8300-42700B0FD914, OS:26.5, name:iPhone 17 Pro Max }
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (3 targets)
+    Target 'PhoneWalk' in project 'Nova'
+        ➜ Explicit dependency on target 'Nova' in project 'Nova'
+    Target 'NovaTests' in project 'Nova'
+        ➜ Explicit dependency on target 'Nova' in project 'Nova'
+    Target 'Nova' in project 'Nova' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: 15ffd43c024902230c117a409a330322
+Build description path: /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/XCBuildData/15ffd43c024902230c117a409a330322.xcbuilddata
+ClangStatCache /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
+
+CreateBuildDirectory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    builtin-create-build-directory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products
+
+CreateBuildDirectory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    builtin-create-build-directory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex
+
+CreateBuildDirectory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    builtin-create-build-directory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova-32ca2a2dd4ceaa1690d8e977dc194bb9-VFS-iphonesimulator/all-product-headers.yaml
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova-32ca2a2dd4ceaa1690d8e977dc194bb9-VFS-iphonesimulator/all-product-headers.yaml
+
+CreateBuildDirectory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    builtin-create-build-directory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+
+CreateBuildDirectory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/ExplicitPrecompiledModules
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    builtin-create-build-directory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/ExplicitPrecompiledModules
+
+CreateBuildDirectory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    builtin-create-build-directory /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/ProductTypeInfoPlistAdditions.plist (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/ProductTypeInfoPlistAdditions.plist
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/empty-PhoneWalk.plist (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/empty-PhoneWalk.plist
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.hmap (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.DependencyStaticMetadataFileList (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.DependencyMetadataFileList (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.DependencyMetadataFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-project-headers.hmap (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-project-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-own-target-headers.hmap (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-own-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-generated-files.hmap (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-generated-files.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-all-target-headers.hmap (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-all-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-all-non-framework-target-headers.hmap (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-all-non-framework-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk_const_extract_protocols.json (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk_const_extract_protocols.json
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.SwiftFileList (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.SwiftFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.SwiftConstValuesFileList (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.LinkFileList (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.LinkFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-OutputFileMap.json (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-OutputFileMap.json
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources/Entitlements-Simulated.plist (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources/Entitlements-Simulated.plist
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/empty-NovaTests.plist (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/empty-NovaTests.plist
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests_const_extract_protocols.json (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests_const_extract_protocols.json
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.SwiftFileList (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.SwiftFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.SwiftConstValuesFileList (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.LinkFileList (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.LinkFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-OutputFileMap.json (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-OutputFileMap.json
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests.hmap (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests.DependencyStaticMetadataFileList (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests.DependencyMetadataFileList (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests.DependencyMetadataFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-project-headers.hmap (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-project-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-own-target-headers.hmap (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-own-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-generated-files.hmap (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-generated-files.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-all-target-headers.hmap (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-all-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-all-non-framework-target-headers.hmap (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-all-non-framework-target-headers.hmap
+
+MkDir /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk-Runner.app/PlugIns/PhoneWalk.xctest (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /bin/mkdir -p /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk-Runner.app/PlugIns/PhoneWalk.xctest
+
+MkDir /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/PlugIns/NovaTests.xctest (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /bin/mkdir -p /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/PlugIns/NovaTests.xctest
+
+ProcessXCFramework /Users/runner/work/nova/nova/phone/NovaCore.xcframework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/libnova_phone.a ios simulator
+    cd /Users/runner/work/nova/nova/phone/Nova.xcodeproj
+    builtin-process-xcframework --xcframework /Users/runner/work/nova/nova/phone/NovaCore.xcframework --platform ios --environment simulator --target-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.SwiftFileList (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.SwiftFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_const_extract_protocols.json (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_const_extract_protocols.json
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.SwiftConstValuesFileList (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.LinkFileList (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.LinkFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-OutputFileMap.json (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-OutputFileMap.json
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.hmap (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.DependencyStaticMetadataFileList (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.DependencyMetadataFileList (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.DependencyMetadataFileList
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-project-headers.hmap (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-project-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-own-target-headers.hmap (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-own-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-generated-files.hmap (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-generated-files.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-all-target-headers.hmap (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-all-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-all-non-framework-target-headers.hmap (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-all-non-framework-target-headers.hmap
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-DebugDylibPath-normal-arm64.txt (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-DebugDylibPath-normal-arm64.txt
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-DebugDylibInstallName-normal-arm64.txt (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-DebugDylibInstallName-normal-arm64.txt
+
+WriteAuxiliaryFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources/Entitlements-Simulated.plist (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    write-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources/Entitlements-Simulated.plist
+
+MkDir /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/PlugIns (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /bin/mkdir -p /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/PlugIns
+
+MkDir /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /bin/mkdir -p /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+MkDir /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /bin/mkdir -p /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app
+
+ProcessProductPackaging "" /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+    Entitlements:
+    
+    {
+    "application-identifier" = "FAKETEAMID.app.nova.phone";
+}
+    
+    builtin-productPackagingUtility -entitlements -format xml -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent
+
+ProcessProductPackagingDER /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent.der (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /usr/bin/derq query -f xml -i /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent.der --raw
+
+Ld /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/__preview.dylib normal (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios26.0-simulator -dynamiclib -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F. -install_name @rpath/Nova.debug.dylib -Xlinker -dead_strip -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_dependency_info.dat -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova.app-Simulated.xcent.der -Xlinker -no_adhoc_codesign -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/__preview.dylib
+
+ProcessInfoPlistFile /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Info.plist /Users/runner/work/nova/nova/phone/Info.plist (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-infoPlistUtility /Users/runner/work/nova/nova/phone/Info.plist -producttype com.apple.product-type.application -genpkginfo /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/PkgInfo -expandbuildsettings -format binary -platform iphonesimulator -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Info.plist
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/libXCTestSwiftSupport.dylib /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/libXCTestBundleInject.dylib /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestBundleInject.dylib (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestBundleInject.dylib /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/XCUnit.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCUnit.framework (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCUnit.framework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/XCUIAutomation.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCUIAutomation.framework (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCUIAutomation.framework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/XCTestSupport.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestSupport.framework (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestSupport.framework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/XCTestCore.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestCore.framework (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestCore.framework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/XCTest.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/XCTAutomationSupport.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks/Testing.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/Testing.framework (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/Testing.framework /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Frameworks
+
+SwiftDriver Nova normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-SwiftDriver -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name Nova -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.SwiftFileList -DDEBUG -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F . -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_stdarg-584AGOFB2U6WG4UWERUHGJWMT.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/ptrcheck-A3EO49W3CK8KI8GWFP50VFT3T.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_stdbool-B1CFK07P7M8JIHWNDLLK4S8EQ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/DeveloperToolsSupport-4FPKL329B2V2KLNTG177FJIWZ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/ptrauth-53JLXVYXTIW2BV0I9JXMUA6K8.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_AvailabilityInternal-AYWMBT3CLD3U5JTC5WGYP45HH.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_SwiftConcurrencyShims-7HO2KCX2ICKGNXODXJVATABN.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_float-98D5JQYWASZEMQH1BAWYZ51BH.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_DarwinFoundation1-7U4Z56D6DDQVHCUTJLWC4W7LU.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/SwiftShims-BUN51MWPV9D9L63U3F18IZTW3.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_stddef-8JAGE5A2NDKBYCIGWBDUI2SJ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_limits-5CCTRB1BW1Z3UOGTBUD2BZ74J.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_DarwinFoundation2-2DX919AAY98EBKSIB3GNJOMW1.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_tgmath-A6N674U66RU319ZIRZ4HN3D4W.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_stdint-4H0XSHE1V1XVKN76LG8LKY7PH.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/sys_types-DYM2K0VZP66FIKFI9OYRUOWR2.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/NovaCore-BC4NJ74YDRMD0C9ZVL8Y08WZN.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_DarwinFoundation3-595I5F3HPJ1XK780XIY5UQF9K.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_stdatomic-CK08O1MCQ0MNRJW75OMMTBRSM.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_intrinsics-69UYFT2256MS3C1YTTF85YII3.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/_Builtin_inttypes-7PB29UR5RIFB905BV0QHKNCEC.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Darwin-6O5C55T8BTCDBRXTLYS7A28ST.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/simd-5HD6WZSOJROJFDCI4J77WRAPF.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/ObjectiveC-58C9CM0O858V0AEL5BXNK96J4.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/MachO-9GIEGGARBYC2RG9QKTA85CBUW.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/os_object-7785BYHT2BPQMNDE2TQ8GFTMN.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/os_workgroup-6CYWKTPBR85LJLAKZZ56S7JSI.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Dispatch-DC2L1GLJUAG0ZYTNGCTWKFXX2.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Spatial-EG80K0FD7P4ZGUHGAWFJXOV8B.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreFoundation-89YZIC4YR1H7TG28KYUCFPWT3.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/dnssd-CM2UTXNA1R7RJFRR9VKDZHVW6.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/XPC-9G7IFHV0AGS1GL70P2OP7DF2K.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CFNetwork-839SC2W13LFJ7K8ZSYXKCY5EZ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Security-2A15K0U4ASXWZ8G6FH68CGYER.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/os-8QFQ8TSGLM768DGTJF8HXAMAZ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreGraphics-EG5P9R5QWOPYR6GQ9QNGCHPK.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreAudioTypes-9DDV3UT2DUAFEYT7FF5UY4HTQ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Foundation-5MKBI8E9NOSWZKGNP1F5ENXM5.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreAudio-B9CGYSITYLD5GFV31L7A38EWI.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/ImageIO-CNOSPPDECEVB0R6RHBCPUP12W.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreText-A3Y2OG57OPOWJ3P78PLJUW01Y.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/IOSurface-CCOZKYTU0RXPA96HP1I7BMT11.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/LocalAuthentication-3197KEPNYB40F0YOSKUJV7IZY.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/OSLog-30IB6LZAD2RYJKU5SUAO0SCTF.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreTransferable-8WLJ8FLD8WM4FPOTLEPYKZUE5.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Accessibility-AI6UTVXGTB7Q8QKDURXDRAK2.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/UIUtilities-7TCP3TVMKNB9W0HUXMV1IBUYD.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreMIDI-AI8E343C9NQKNGEA3PPGSLDUL.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Network-87FMWJX6WCX8MZ94W0RNRY227.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/FileProvider-3NV4R1G6P6SZS7QBY6BBJAVM6.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/UserNotifications-2HNZINPL9E2AHPUJQBAHE9XSM.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/AudioToolbox-FH8SGYNS41VRBRGY024778PI.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreData-ACOKNLHT6409BBD9NZDMUOE7V.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/AVRouting-1RD584AE79M10US701JYQBJ2E.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/DataDetection-9B006AYYU6QS7V1QEIZI9FSZO.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/UniformTypeIdentifiers-G11PYE2SRKQUKNJSYRE84EW5.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Metal-4IK7KDDJ5NE68TSAXWAFKZP3U.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/OpenGLES-E49TSYUFYHW434Y12V6RK9IJC.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Symbols-ULKXEPOMG962CGSCPL4JGOLA.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreVideo-AWY3WTZXNH7VSFAM7MBLMAWXA.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Accelerate-8ILKTIALZSNTI8XXHS1SUAIKZ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreML-EMGE7IWPFVLIBNA4DTK1MWCVD.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/QuartzCore-9HAND7ZH4411OX28ZDN4NHIJK.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreMedia-2CM7FVLLCZ95KN2035XB8QNV5.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/CoreImage-1VMYGJRF17EUA4B23Z1H33WXE.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/SwiftUICore-7QO9Z8QJKKPS6069FRPSB2NDJ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/UIKit-ATWTMS2FESB881BIKZFZV6H6N.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Vision-AV5ZK0VLGI70GV6J7QL4CD2QY.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/MediaToolbox-205UX4TZPC52V567VEXZM1O9H.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/AVFAudio-ERSJX8HSP09BD03EUFG45LJEZ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/AVFoundation-C63QKPVSBSLPK53GTW2BJIKJ3.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/SwiftUI-1Y2WE7SF590VIKWINYWVQT1OV.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/VisionKit-C51PUSUKSTX1DCOXM6ZORXLP7.pcm
+
+SwiftEmitModule normal arm64 Emitting\ module\ for\ Nova (in target 'Nova' from project 'Nova')
+
+EmitSwiftModule normal arm64 (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 Compiling\ Command.swift,\ Core.swift,\ Invitation.swift /Users/runner/work/nova/nova/phone/App/Desk/Command.swift /Users/runner/work/nova/nova/phone/App/Core.swift /Users/runner/work/nova/nova/phone/App/Invitation.swift (in target 'Nova' from project 'Nova')
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Desk/Command.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Core.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Invitation.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 Compiling\ PhoneDesk.swift,\ Projection.swift,\ Talk.swift /Users/runner/work/nova/nova/phone/App/Desk/PhoneDesk.swift /Users/runner/work/nova/nova/phone/App/Desk/Projection.swift /Users/runner/work/nova/nova/phone/App/Views/Talk.swift (in target 'Nova' from project 'Nova')
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Desk/PhoneDesk.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Desk/Projection.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Views/Talk.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 Compiling\ NovaApp.swift,\ NovaView.swift,\ PairSheet.swift /Users/runner/work/nova/nova/phone/App/NovaApp.swift /Users/runner/work/nova/nova/phone/App/Views/NovaView.swift /Users/runner/work/nova/nova/phone/App/Views/PairSheet.swift (in target 'Nova' from project 'Nova')
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/NovaApp.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Views/NovaView.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/App/Views/PairSheet.swift (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftDriverJobDiscovery normal arm64 Emitting module for Nova (in target 'Nova' from project 'Nova')
+
+SwiftDriver\ Compilation\ Requirements Nova normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name Nova -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.SwiftFileList -DDEBUG -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F . -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftDriverJobDiscovery normal arm64 Compiling Command.swift, Core.swift, Invitation.swift (in target 'Nova' from project 'Nova')
+
+SwiftMergeGeneratedHeaders /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources/Nova-Swift.h /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-Swift.h (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-swiftHeaderTool -arch arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-Swift.h -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources/Nova-Swift.h
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/arm64-apple-ios-simulator.swiftmodule /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftmodule (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftmodule /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/arm64-apple-ios-simulator.swiftmodule
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/arm64-apple-ios-simulator.swiftdoc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftdoc (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftdoc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/arm64-apple-ios-simulator.swiftdoc
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/arm64-apple-ios-simulator.abi.json /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.abi.json (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.abi.json /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/arm64-apple-ios-simulator.abi.json
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftsourceinfo (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftsourceinfo /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo
+
+ProcessProductPackaging "" /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.xctest-Simulated.xcent (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+    Entitlements:
+    
+    {
+    "application-identifier" = "FAKETEAMID.app.nova.phone.walk.xctrunner";
+    "keychain-access-groups" =     (
+        "FAKETEAMID.app.nova.phone.walk.xctrunner"
+    );
+}
+    
+    builtin-productPackagingUtility -entitlements -format xml -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.xctest-Simulated.xcent
+
+ProcessProductPackagingDER /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.xctest-Simulated.xcent /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.xctest-Simulated.xcent.der (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /usr/bin/derq query -f xml -i /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.xctest-Simulated.xcent -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk.xctest-Simulated.xcent.der --raw
+
+SwiftDriver PhoneWalk normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-SwiftDriver -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PhoneWalk -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.SwiftFileList -DDEBUG -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftDriver NovaTests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-SwiftDriver -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name NovaTests -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.SwiftFileList -DDEBUG -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCUIAutomation-8GLNSRSJTXEXVBOU1CTID19WO.pcm
+
+SwiftExplicitDependencyCompileModuleFromInterface arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCUIAutomation-2QYP32HXBKM96.swiftmodule
+
+SwiftExplicitDependencyGeneratePcm arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCTest-C2SXS3JQPQJ4FCO8OOXG83MHO.pcm
+
+SwiftDriverJobDiscovery normal arm64 Compiling PhoneDesk.swift, Projection.swift, Talk.swift (in target 'Nova' from project 'Nova')
+
+SwiftExplicitDependencyCompileModuleFromInterface arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCTest-189LLZSEK0L5H.swiftmodule
+
+SwiftEmitModule normal arm64 Emitting\ module\ for\ PhoneWalk (in target 'PhoneWalk' from project 'Nova')
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/Walk/PhoneWalk.swift (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftEmitModule normal arm64 Emitting\ module\ for\ NovaTests (in target 'NovaTests' from project 'Nova')
+
+EmitSwiftModule normal arm64 (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftCompile normal arm64 Compiling\ PhoneWalk.swift /Users/runner/work/nova/nova/phone/Walk/PhoneWalk.swift (in target 'PhoneWalk' from project 'Nova')
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/Walk/PhoneWalk.swift (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftDriverJobDiscovery normal arm64 Emitting module for PhoneWalk (in target 'PhoneWalk' from project 'Nova')
+
+SwiftDriver\ Compilation\ Requirements PhoneWalk normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PhoneWalk -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.SwiftFileList -DDEBUG -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftDriverJobDiscovery normal arm64 Emitting module for NovaTests (in target 'NovaTests' from project 'Nova')
+
+SwiftDriver\ Compilation\ Requirements NovaTests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name NovaTests -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.SwiftFileList -DDEBUG -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftMergeGeneratedHeaders /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources/PhoneWalk-Swift.h /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-Swift.h (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-swiftHeaderTool -arch arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-Swift.h -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources/PhoneWalk-Swift.h
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/arm64-apple-ios-simulator.swiftmodule /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftmodule (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftmodule /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/arm64-apple-ios-simulator.swiftmodule
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/arm64-apple-ios-simulator.swiftdoc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftdoc (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftdoc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/arm64-apple-ios-simulator.swiftdoc
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/arm64-apple-ios-simulator.abi.json /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.abi.json (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.abi.json /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/arm64-apple-ios-simulator.abi.json
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftsourceinfo (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftsourceinfo /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/PhoneWalk.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo
+
+SwiftMergeGeneratedHeaders /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources/NovaTests-Swift.h /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-Swift.h (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-swiftHeaderTool -arch arm64 /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-Swift.h -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources/NovaTests-Swift.h
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/arm64-apple-ios-simulator.swiftmodule /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftmodule (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftmodule /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/arm64-apple-ios-simulator.swiftmodule
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/arm64-apple-ios-simulator.swiftdoc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftdoc (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftdoc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/arm64-apple-ios-simulator.swiftdoc
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/arm64-apple-ios-simulator.abi.json /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.abi.json (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.abi.json /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/arm64-apple-ios-simulator.abi.json
+
+Copy /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftsourceinfo (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftsourceinfo /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/NovaTests.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo
+
+SwiftCompile normal arm64 Compiling\ PhoneDeskTests.swift /Users/runner/work/nova/nova/phone/Tests/PhoneDeskTests.swift (in target 'NovaTests' from project 'Nova')
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/Tests/PhoneDeskTests.swift (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftDriverJobDiscovery normal arm64 Compiling PhoneDeskTests.swift (in target 'NovaTests' from project 'Nova')
+
+SwiftCompile normal arm64 Compiling\ AccessTests.swift /Users/runner/work/nova/nova/phone/Tests/AccessTests.swift (in target 'NovaTests' from project 'Nova')
+
+SwiftCompile normal arm64 /Users/runner/work/nova/nova/phone/Tests/AccessTests.swift (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    
+
+SwiftDriverJobDiscovery normal arm64 Compiling PhoneWalk.swift (in target 'PhoneWalk' from project 'Nova')
+
+SwiftDriver\ Compilation PhoneWalk normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PhoneWalk' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PhoneWalk -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.SwiftFileList -DDEBUG -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/PhoneWalk-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/PhoneWalk.build/Objects-normal/arm64/PhoneWalk-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftDriverJobDiscovery normal arm64 Compiling AccessTests.swift (in target 'NovaTests' from project 'Nova')
+
+SwiftDriver\ Compilation NovaTests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'NovaTests' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name NovaTests -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.SwiftFileList -DDEBUG -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/NovaTests-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/NovaTests.build/Objects-normal/arm64/NovaTests-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+SwiftDriverJobDiscovery normal arm64 Compiling NovaApp.swift, NovaView.swift, PairSheet.swift (in target 'Nova' from project 'Nova')
+
+SwiftDriver\ Compilation Nova normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name Nova -Onone @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.SwiftFileList -DDEBUG -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F . -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -sdk-module-cache-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/ModuleCache.noindex/Session.modulevalidation -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_const_extract_protocols.json -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-generated-files.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-own-target-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-all-target-headers.hmap -Xcc -iquote -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Nova-project-headers.hmap -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/include -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources-normal/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources/arm64 -Xcc -I/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-Swift.h -working-directory /Users/runner/work/nova/nova/phone -experimental-emit-module-separately -disable-cmo
+
+Ld /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Nova.debug.dylib normal (in target 'Nova' from project 'Nova')
+    cd /Users/runner/work/nova/nova/phone
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios26.0-simulator -dynamiclib -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -L/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -F/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator -F. -filelist /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.LinkFileList -install_name @rpath/Nova.debug.dylib -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -Xlinker -object_path_lto -Xlinker /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_lto.o -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphonesimulator -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova.swiftmodule @/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Intermediates.noindex/Nova.build/Debug-iphonesimulator/Nova.build/Objects-normal/arm64/Nova-linker-args.resp -lc++ -lz -framework SystemConfiguration -framework Security -framework Network -Xlinker -alias -Xlinker _main -Xlinker ___debug_main_executable_dylib_entry_point -lnova_phone -Xlinker -no_adhoc_codesign -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Nova.debug.dylib
+/Users/runner/work/nova/nova/phone/Nova.xcodeproj: Nova: ld: warning: Could not find or use auto-linked framework 'CoreAudioTypes': framework 'CoreAudioTypes' not found
+/Users/runner/work/nova/nova/phone/Nova.xcodeproj: Nova: ld: warning: Could not find or use auto-linked framework 'UIUtilities': framework 'UIUtilities' not found
+/Users/runner/work/nova/nova/phone/Nova.xcodeproj: Nova: ld: warning: Could not parse or use implicit file '/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk/System/Library/Frameworks/SwiftUICore.framework/SwiftUICore.tbd': cannot link directly with 'SwiftUICore' because product being built is not an allowed client of it
+Undefined symbols for architecture arm64:
+  "_res_9_getservers", referenced from:
+      __RNvNtNtNtCsiKWMj5ImaZJ_6netdev2os3ios3dns19get_system_dns_conf in libnova_phone.a[153](netdev-fa1ac841d58475ed.netdev.da7a1dfbd1faaf4d-cgu.5.rcgu.o)
+  "_res_9_ndestroy", referenced from:
+      __RNvNtNtNtCsiKWMj5ImaZJ_6netdev2os3ios3dns19get_system_dns_conf in libnova_phone.a[153](netdev-fa1ac841d58475ed.netdev.da7a1dfbd1faaf4d-cgu.5.rcgu.o)
+  "_res_9_ninit", referenced from:
+      __RNvNtNtNtCsiKWMj5ImaZJ_6netdev2os3ios3dns19get_system_dns_conf in libnova_phone.a[153](netdev-fa1ac841d58475ed.netdev.da7a1dfbd1faaf4d-cgu.5.rcgu.o)
+ld: symbol(s) not found for architecture arm64
+/Users/runner/work/nova/nova/phone/Nova.xcodeproj: Nova: clang: error: linker command failed with exit code 1 (use -v to see invocation)
+
+** TEST BUILD FAILED **
+
+
+The following build commands failed:
+	Ld /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmp.bDjKUPie9b/Derived/Build/Products/Debug-iphonesimulator/Nova.app/Nova.debug.dylib normal (in target 'Nova' from project 'Nova')
+	Building project Nova for testing with scheme Nova
+(2 failures)
