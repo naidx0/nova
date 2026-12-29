@@ -158,9 +158,8 @@ struct PairSheet: View {
             case .manual:
                 EmptyView()
             }
-        }
-        .padding(.horizontal, 16)
-        .safeAreaInset(edge: .bottom, spacing: 4) {
+            // Reserve a separate row inside the sheet. The preview and
+            // the sheet's bottom gesture area must not own this tap.
             Button {
                 screen = .manual
                 #if NOVA_WALK && targetEnvironment(simulator)
@@ -174,7 +173,9 @@ struct PairSheet: View {
             .buttonStyle(.plain)
             .foregroundStyle(Ink.words)
             .accessibilityIdentifier("pair.camera.manual")
+            .layoutPriority(1)
         }
+        .padding(.horizontal, 16)
     }
 
     @ViewBuilder

@@ -206,11 +206,20 @@ final class PhoneWalk: XCTestCase {
         let pair = app.buttons["pair.more"]
         try require(pair.waitForExistence(timeout: 10))
         pair.tap()
+        // The fallback exists during both camera startup and scanning. Wait
+        // for the actual preview and verify the same transition on both sheets.
+        let preview = app.descendants(matching: .any)["camera.preview"]
         let manual = app.buttons["pair.camera.manual"]
-        try require(manual.waitForExistence(timeout: 12))
+        try require(preview.waitForExistence(timeout: 12))
+        try require(manual.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        measureTarget(manual, "pair.second.manual")
+        try require(manual.frame.minY >= preview.frame.maxY)
         manual.tap()
+        try require(preview.waitForNonExistence(timeout: 10))
+        try require(app.secureTextFields["pair.link"].waitForExistence(timeout: 10))
         let paste = app.buttons["fixture.paste"]
         try require(paste.waitForExistence(timeout: 10))
+        try require(paste.wait(for: \.isHittable, toEqual: true, timeout: 10))
         paste.tap()
         let laptop = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Laptop")).firstMatch
         try require(laptop.waitForExistence(timeout: 40))
