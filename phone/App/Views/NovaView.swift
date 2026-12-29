@@ -1,8 +1,6 @@
 import SwiftUI
 
 struct InputSurface: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var solid
-
     func body(content: Content) -> some View {
         content
             .textFieldStyle(.plain)
@@ -10,8 +8,7 @@ struct InputSurface: ViewModifier {
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(.capsule)
-            .background(solid ? Ink.raised : .clear, in: .capsule)
-            .glassEffect(solid ? .identity : .regular, in: .capsule)
+            .modifier(FloatingSurface(shape: Capsule()))
     }
 }
 
