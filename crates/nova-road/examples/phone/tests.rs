@@ -154,3 +154,81 @@ async fn the_inbox_walk_brings_questions_trouble_letters_and_issues_across_the_r
         result.expect("host");
     }).await.expect("completed");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_phone_pairs_two_computers_with_twelve_sessions_in_three_projects() {
+    use nova_model::Mark;
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
+    let addr = listener.local_addr().expect("port").to_string();
+    let walk = async {
+        let first = call(&addr, "GET /invite").await;
+        let client = online(first["relay"].as_str().expect("relay")).await.expect("phone");
+        let mut windows = Vec::new();
+        for invite in [first, call(&addr, "GET /invite2").await] {
+            let road = client.pair(invite["link"].as_str().expect("link"), invite["digits"].as_str().expect("digits"))
+                .await.expect("pair");
+            let mut phone = Window::new(road, Saved::new(), 72 + windows.len() as u128);
+            phone.until(|w| w.here() && w.agents && w.listed).await.expect("list");
+            windows.push(phone);
+        }
+        let proof = call(&addr, "GET /proof").await;
+        assert_eq!(proof["paired"], 1);
+        assert_eq!(proof["secondPaired"], 1);
+        call(&addr, "POST /projects").await;
+        let mut counts = std::collections::BTreeMap::new();
+        let mut states = [0_usize; 4];
+        for (w, (computer, n)) in windows.iter_mut().zip([("Studio", 8), ("Laptop", 4)]) {
+            w.until(|w| {
+                w.desk.threads().len() == n && w.desk.threads().iter().all(|id| {
+                    w.desk.project_at(*id).is_some_and(|p| p.folder.is_some())
+                        && w.desk.thing(*id).is_some_and(|it| match it.name.as_str() {
+                            "Harbour map" => it.mark == Mark::Asks && w.desk.questions(*id).iter().any(|q| q.wants.is_some()),
+                            "Offline tile cache" | "Retry delays" => it.mark == Mark::Stopped,
+                            "Delivery receipts" | "Departure board" | "Footpath routing" => matches!(it.mark, Mark::Working { .. }),
+                            _ => matches!(it.mark, Mark::Seen | Mark::Fresh),
+                        })
+                })
+            }).await.expect("all projects");
+            assert_eq!(w.desk.computers()[0].name, computer);
+            for id in w.desk.threads() {
+                *counts.entry(w.desk.project_at(*id).expect("project").name.to_string()).or_insert(0) += 1;
+                let it = w.desk.thing(*id).expect("thread");
+                match it.mark {
+                    Mark::Working { .. } => states[0] += 1,
+                    Mark::Stopped => states[1] += 1,
+                    Mark::Seen | Mark::Fresh => states[2] += 1,
+                    Mark::Asks => { assert_eq!(it.name, "Harbour map"); states[3] += 1; }
+                    Mark::Idle => panic!("idle"),
+                }
+            }
+        }
+        assert_eq!(counts.len(), 3);
+        for name in ["Harbour", "Atlas", "Signal"] {
+            assert_eq!(counts.get(name), Some(&4));
+        }
+        assert!(states[..3].iter().all(|n| *n > 0));
+        assert_eq!(states[3], 1);
+        assert_eq!(states, [3, 2, 6, 1]);
+        let studio = &mut windows[0];
+        let ferry = studio.desk.threads().iter().copied()
+            .find(|id| studio.desk.thing(*id).is_some_and(|it| it.name == report::TITLE)).expect("last ferry");
+        studio.open(ferry).await.expect("ferry report");
+        assert!(studio.view(ferry).iter().any(|(own, text)| !own && text.contains("\n~~~swift\n")
+            && text.contains("\n| --- | --- | --- |\n") && text.ends_with("All three checks passed.")));
+        let lights = studio.desk.threads().iter().copied()
+            .find(|id| studio.desk.thing(*id).is_some_and(|it| it.name == "Harbour lights")).expect("lights");
+        studio.open(lights).await.expect("read original session");
+        studio.say(lights, "Check the beacon").expect("resume original session");
+        studio.until(|w| w.view(lights).iter().any(|(own, text)| !own && text == "The beacon"))
+            .await.expect("partial answer");
+        call(&addr, "POST /continue").await;
+        studio.until(|w| w.desk.questions(lights).iter().any(|q| q.wants.is_some())).await.expect("second permission");
+        call(&addr, "POST /quit").await;
+        client.close().await;
+    };
+    timeout(Duration::from_secs(90), async {
+        let (result, _) = tokio::join!(serve(listener), walk);
+        result.expect("host");
+    }).await.expect("completed");
+}

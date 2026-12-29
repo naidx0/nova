@@ -3,6 +3,10 @@
 #![forbid(unsafe_code)]
 #[path = "phone/inbox.rs"]
 mod inbox;
+#[path = "phone/projects.rs"]
+mod projects;
+#[path = "phone/report.rs"]
+mod report;
 #[path = "../tests/support/mod.rs"]
 mod support;
 #[cfg(test)]
@@ -198,6 +202,21 @@ fn logbook() -> String {
     script
 }
 
+fn computer(folder: &Path, name: &str, device: &Device, plays: &Value) -> Trial<Within> {
+    models(folder)?;
+    std::fs::write(folder.join("plays.json"), plays.to_string())?;
+    let options = Options {
+        folder: folder.into(),
+        name: name.into(),
+        limits: Limits { mail: Duration::from_millis(350), ..Limits::default() },
+        agents: vec![Arc::new(Pretend { log: folder.join("turns") })],
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    Ok(Within::new(options, Some(Box::new(device.door()))))
+}
+
 async fn serve(listener: TcpListener) -> Trial<()> {
     let first = relay((Ipv4Addr::LOCALHOST, 0).into()).await?;
     let address = first.http_addr().ok_or("no relay")?;
@@ -227,18 +246,9 @@ async fn serve(listener: TcpListener) -> Trial<()> {
     for (_, prompt, play) in inbox::TURNS {
         plays[prompt] = play.into();
     }
-    models(&folder)?;
-    std::fs::write(folder.join("plays.json"), plays.to_string())?;
-    let options = Options {
-        folder: folder.clone(),
-        name: "Studio".into(),
-        limits: Limits { mail: Duration::from_millis(350), ..Limits::default() },
-        agents: vec![Arc::new(Pretend { log: turns.clone() })],
-        tools: None,
-        outside: vec![],
-        keys: None,
-    };
-    let _host = Within::new(options, Some(Box::new(device.door())));
+    projects::scripts(&mut plays);
+    let _host = computer(&folder, "Studio", &device, &plays)?;
+    let mut laptop = None;
     let harbour = timeout(Duration::from_secs(20), session(&folder)).await??;
     println!("http://{}", listener.local_addr()?);
     std::io::stdout().flush()?;
@@ -251,7 +261,26 @@ async fn serve(listener: TcpListener) -> Trial<()> {
                 let invite = device.invite().await?;
                 json!({"relay":url,"link":invite.link(),"digits":invite.digits()})
             }
-            "GET /proof" => proof(&device, &turns)?,
+            "GET /invite2" => {
+                if laptop.is_none() {
+                    laptop = Some(timeout(Duration::from_secs(20), projects::Laptop::new(&url, &plays)).await??);
+                }
+                let Some(second) = &laptop else { continue };
+                let invite = second.device.invite().await?;
+                json!({"relay":url,"link":invite.link(),"digits":invite.digits()})
+            }
+            "GET /proof" => {
+                let mut report = proof(&device, &turns)?;
+                if let Some(second) = &laptop {
+                    report["secondPaired"] = second.device.devices()?.len().into();
+                }
+                report
+            }
+            "POST /projects" => {
+                let Some(second) = &laptop else { continue };
+                timeout(Duration::from_secs(30), projects::fill(&folder, harbour, second)).await??;
+                json!(true)
+            }
             "POST /continue" => {
                 std::fs::write(folder.join("go"), [])?;
                 json!(true)
@@ -299,6 +328,9 @@ async fn serve(listener: TcpListener) -> Trial<()> {
         if action == "POST /quit" {
             break;
         }
+    }
+    if let Some(second) = laptop {
+        second.device.close().await;
     }
     device.close().await;
     if let Some(active) = server {
