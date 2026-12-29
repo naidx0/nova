@@ -69,7 +69,10 @@ private struct Gate: View {
     @State private var pairing: PairMode?
     @State private var resume = false
     @State private var incoming: URL?
-    @State private var fixture: Join?
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var fixture: URL?
+    @State private var requesting = false
+    #endif
     @State private var problem: String?
 
     var body: some View {
@@ -80,8 +83,13 @@ private struct Gate: View {
                 ProgressView("Opening Nova")
             } else if opened {
                 NovaView(desk: core.desk) { mode in
-                    if mode == .scan, let fixture { submit(fixture.link, fixture.digits) }
-                    else { pairing = mode }
+                    #if DEBUG && targetEnvironment(simulator)
+                    if mode == .scan, let fixture {
+                        Task { await scanFixture(fixture) }
+                        return
+                    }
+                    #endif
+                    pairing = mode
                 }
                 .disabled(core.previewing)
                 .novaGlance(core.desk)
@@ -147,21 +155,41 @@ private struct Gate: View {
         core.desk.press(.init(action: .pair, link: link, digits: digits))
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private func scanFixture(_ base: URL) async {
+        guard !requesting else { return }
+        requesting = true
+        defer { requesting = false }
+        do {
+            Startup.mark("FixtureRequested")
+            let (data, _) = try await URLSession.shared.data(from: base.appending(path: "invite"))
+            let join = try JSONDecoder().decode(Join.self, from: data)
+            Startup.mark("FixtureReceived")
+            guard opened, phase != .background else { return }
+            submit(join.link, join.digits)
+        } catch {
+            core.desk.note = "Couldn’t get the pairing code."
+        }
+    }
+    #endif
+
     private func unlock() async {
         guard !authenticating, !opened else { return }
         authenticating = true
         defer { authenticating = false }
         do {
+            var relay: String?
             #if DEBUG && targetEnvironment(simulator)
-            if let address = ProcessInfo.processInfo.environment["NOVA_FIXTURE"],
-               let base = URL(string: address), base.scheme == "http", base.host == "127.0.0.1" {
-                Startup.mark("FixtureRequested")
-                let (data, _) = try await URLSession.shared.data(from: base.appending(path: "invite"))
-                fixture = try JSONDecoder().decode(Join.self, from: data)
-                Startup.mark("FixtureReceived")
+            let environment = ProcessInfo.processInfo.environment
+            if let address = environment["NOVA_FIXTURE"],
+               let base = URL(string: address), base.scheme == "http", base.host == "127.0.0.1",
+               let route = environment["NOVA_TEST_RELAY"], let endpoint = URL(string: route),
+               endpoint.scheme == "http", endpoint.host == "127.0.0.1" {
+                fixture = base
+                relay = route
             }
             #endif
-            if fixture == nil {
+            if relay == nil {
                 Startup.mark("AuthenticationRequested")
                 let context = LAContext()
                 guard try await context.evaluatePolicy(.deviceOwnerAuthentication,
@@ -169,7 +197,7 @@ private struct Gate: View {
             }
             guard phase != .background else { return }
             Startup.mark("OpeningDesk")
-            try core.start(relay: fixture?.relay)
+            try core.start(relay: relay)
             Startup.mark("DeskStarted")
             opened = true
             navigate()

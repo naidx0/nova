@@ -26,6 +26,27 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(element.exists && element.isHittable)
     }
 
+    // A floating toolbar can leave a sliver hittable while covering the tap point.
+    private func revealHome(_ element: XCUIElement, towardTop: Bool = false) {
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<12 {
+            var down = towardTop
+            if element.exists {
+                let frame = element.frame
+                let top = app.navigationBars.firstMatch.frame.maxY + 8
+                let bottom = app.buttons["newSession"].frame.minY - 16
+                if frame.midY > top + 22 && frame.midY < bottom - 22 && element.isHittable {
+                    return
+                }
+                down = frame.midY < (top + bottom) / 2
+            }
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.32 : 0.68))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.68 : 0.32))
+            start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTFail("Home target obscured: " + element.debugDescription)
+    }
+
     private struct Witness: Decodable {
         let paired, sent, up, down: Int
         let relay: Bool
@@ -68,6 +89,10 @@ final class PhoneWalk: XCTestCase {
     func testAtTheDesk() async throws {
         let environment = ProcessInfo.processInfo.environment
         let control = try XCTUnwrap(environment["NOVA_WALK_URL"])
+        struct Endpoint: Decodable { let relay: String }
+        let route = try XCTUnwrap(URL(string: control)).appending(path: "relay")
+        let (data, _) = try await URLSession.shared.data(from: route)
+        app.launchEnvironment["NOVA_TEST_RELAY"] = try JSONDecoder().decode(Endpoint.self, from: data).relay
         app.launchEnvironment["NOVA_FIXTURE"] = control
         print("Scenario " + (environment["NOVA_CASE"] ?? "default"))
         app.launchArguments += ["-ultraDark", environment["NOVA_ULTRA"] == "1" ? "YES" : "NO"]
@@ -104,6 +129,7 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 12))
         field.tap()
         field.typeText("say Back at the gate")
+        XCTAssertTrue(app.buttons["send"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
         picture("03 Message")
         print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         app.buttons["send"].tap()
@@ -186,6 +212,7 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("Check the tide")
+        XCTAssertTrue(app.buttons["send"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
         picture("11 New")
         app.buttons["send"].tap()
         XCTAssertTrue(words("High tide at noon.", live: false).waitForExistence(timeout: 20))
@@ -196,7 +223,7 @@ final class PhoneWalk: XCTestCase {
         try await post("permission", on: base)
         let homeAllow = app.buttons["home.allow"]
         XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
-        reveal(homeAllow, in: app.collectionViews.firstMatch)
+        revealHome(homeAllow)
         picture("12 Home")
         print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         homeAllow.tap()
@@ -230,10 +257,11 @@ final class PhoneWalk: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(newSession.waitForExistence(timeout: 10))
         try await post("day", on: base)
+        revealHome(homeAllow, towardTop: true)
         XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
         picture("15 Sessions")
         let dock = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Dock colours")).firstMatch
-        reveal(dock, in: app.collectionViews.firstMatch)
+        revealHome(dock)
         dock.tap()
         let changes = app.buttons["Changes"]
         XCTAssertTrue(changes.waitForExistence(timeout: 15))

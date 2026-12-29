@@ -223,6 +223,7 @@ async fn serve(listener: TcpListener) -> Trial<()> {
         let (mut socket, _) = listener.accept().await?;
         let Ok(Ok(action)) = timeout(Duration::from_secs(3), request(&mut socket)).await else { continue };
         let body = match action.as_str() {
+            "GET /relay" => json!({"relay":url}),
             "GET /invite" => {
                 let invite = device.invite().await?;
                 json!({"relay":url,"link":invite.link(),"digits":invite.digits()})
