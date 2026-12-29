@@ -1,6 +1,9 @@
 import ActivityKit
 import SwiftUI
 import WidgetKit
+#if NOVA_WALK && targetEnvironment(simulator)
+import QuartzCore
+#endif
 
 private let widgetCounts = CountsPublisher(
     read: CountsSnapshot.read,
@@ -85,9 +88,18 @@ private struct Glance: ViewModifier {
         await widgetCounts.publish(value?.state.counts)
         guard !Task.isCancelled else { return }
 
-        let activities = measured { Activity<NovaActivity>.activities }
+        // Keep non-Sendable Activity instances local to this task. Only
+        // timestamps cross into the measurement helper.
+        #if NOVA_WALK && targetEnvironment(simulator)
+        let started = CACurrentMediaTime()
+        #endif
+        let activities = Activity<NovaActivity>.activities
         guard !Task.isCancelled else { return }
-        guard let content = measured({ activityContent(value) }) else {
+        let content = activityContent(value)
+        #if NOVA_WALK && targetEnvironment(simulator)
+        FrameProbe.record(.glance, since: started)
+        #endif
+        guard let content else {
             for activity in activities {
                 guard !Task.isCancelled else { return }
                 await activity.end(nil, dismissalPolicy: .immediate)
