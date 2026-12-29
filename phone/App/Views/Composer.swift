@@ -12,13 +12,12 @@ struct Composer: View {
         GlassEffectContainer(spacing: 4) {
             VStack(alignment: .leading, spacing: 8) {
                 if let session = desk.session, session.state == "working",
-                   session.reach == "Here", !desk.saved {
+                   session.reach == "Here", !desk.saved, !(size.isAccessibilitySize && focused) {
                     Label {
                         Text(verbatim: session.activityStep)
                             .lineLimit(size.isAccessibilitySize ? 2 : 1)
                     } icon: {
                         Image(systemName: "waveform")
-                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                             .accessibilityHidden(true)
                     }
                     .font(.footnote.weight(.medium))
@@ -29,7 +28,7 @@ struct Composer: View {
                     .glassEffect(solid ? .identity : .regular, in: .capsule)
                     .accessibilityIdentifier("talk.step")
                 }
-                input
+                input.fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 12)
@@ -111,7 +110,7 @@ struct Composer: View {
         }), prompt: Text(hint).foregroundColor(Ink.quiet), axis: .vertical)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .lineLimit(1...6)
+            .lineLimit(1...(size.isAccessibilitySize ? 2 : 6))
             .frame(maxHeight: size.isAccessibilitySize ? 145 : 185, alignment: .bottom)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12)

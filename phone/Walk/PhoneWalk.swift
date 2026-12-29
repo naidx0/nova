@@ -109,6 +109,7 @@ final class PhoneWalk: XCTestCase {
         let match = NSCompoundPredicate(orPredicateWithSubpredicates: prefixes.map {
             NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", $0, text)
         })
+        if live == true { return app.staticTexts.matching(match).firstMatch }
         return app.descendants(matching: .any).matching(match).firstMatch
     }
 
@@ -449,6 +450,7 @@ final class PhoneWalk: XCTestCase {
         try require(steer.waitForExistence(timeout: 10))
         try draft("Try the east pier")
         try require(steer.isHittable)
+        try require(field.frame.maxY <= steer.frame.minY + 1)
         try picture("07 Steer")
         step = "Stopped"
         steer.tap()

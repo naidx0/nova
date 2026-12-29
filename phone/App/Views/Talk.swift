@@ -6,6 +6,7 @@ struct Talk: View {
     @State private var follows = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reading = false
+    @State private var correctedRevision: UInt64?
     @AppStorage("ultraDark") private var ultra = true
 
     private var offline: Bool { desk.session?.reach == "Away" || desk.reach == "Away" }
@@ -126,14 +127,18 @@ struct Talk: View {
                         reading = false
                     }
                 }
-                // A lazy stack can refine its measured height after the first
-                // scroll. Retry only for a new target while the tail is offscreen.
+                // At the largest type the lazy stack can alternate between two
+                // height estimates. A geometry correction must never schedule
+                // its own next scroll. Keyboard changes use the size anchor.
                 .onScrollGeometryChange(for: CGFloat?.self) { geometry in
                     guard distanceToEnd(geometry) > 2 else { return nil }
                     return (geometry.contentSize.height + geometry.contentInsets.bottom
                             - geometry.containerSize.height).rounded()
                 } action: { _, target in
-                    if target != nil && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
+                    guard target != nil, !desk.rows.isEmpty, follows, !reading,
+                          correctedRevision != desk.transcriptRevision else { return }
+                    correctedRevision = desk.transcriptRevision
+                    followTail(reader)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .scrollEdgeEffectStyle(.hard, for: .top)
@@ -156,6 +161,7 @@ struct Talk: View {
                     }
                     Composer(desk: desk)
                 }
+                .layoutPriority(1)
             }
         }
     }

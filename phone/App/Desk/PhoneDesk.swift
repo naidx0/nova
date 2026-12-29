@@ -35,6 +35,7 @@ import QuartzCore
     private(set) var running = false
     private(set) var older = false
     @ObservationIgnored private var growing: (id: String, stream: ParagraphStream)?
+    @ObservationIgnored private(set) var transcriptRevision: UInt64 = 0
     private(set) var rows: [TalkRow] = []
     private(set) var firstQuestion: TalkRow?
     let pictures = PictureRequests()
@@ -86,6 +87,7 @@ import QuartzCore
         #endif
         if let splice = change.rows {
             let range = try splice.range(in: frame.full == true ? 0 : rows.count)
+            transcriptRevision &+= 1
             if frame.full == true { growing = nil }
             var fresh = splice.fresh
             for i in fresh.indices {
