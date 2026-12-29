@@ -23,7 +23,7 @@ def check(path):
         print(key, report[key])
     return (report["messages"] == 2000 and report["gestures"] >= 1 and report["frames"] >= 20
             and report["mainThreadCPUP95MS"] < 8
-            and report["maxIntervalMS"] >= report["displayIntervalP95MS"])
+            and report["displayIntervalP95MS"] <= report["maxIntervalMS"] <= 33)
 
 
 if __name__ == "__main__":

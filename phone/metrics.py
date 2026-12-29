@@ -104,6 +104,7 @@ def compare(summary, index, empty, run):
     print("Launch request to Swift entry", *(round(b - e) for b, e in zip(before, entries)), file=summary)
     print("Swift entry to probe", *map(round, entries), file=summary)
     print("Before app probe", *map(round, before), file=summary)
+    print("In process less empty control, ms", round(run["firstFrameMS"] - empty["firstFrameMS"]), file=summary)
     print("Launch less empty control, ms", round(run["launchToFrameMS"] - empty["launchToFrameMS"]), file=summary)
     if index:
         print("Paired probe to gate, gate to preview, preview to display", *launch_stages(run)[1:], file=summary)

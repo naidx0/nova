@@ -45,6 +45,9 @@ class Metrics(unittest.TestCase):
             self.assertIn("firstFrameMS 450 600", incomplete)
             self.assertIn("Launch request to Swift entry 110 200", incomplete)
             self.assertIn("Swift entry to probe 60 100", incomplete)
+            self.assertIn("In process less empty control, ms 150", incomplete)
+            self.assertIn("In process less empty control, ms 300", incomplete)
+            self.assertIn("Launch less empty control, ms 379", incomplete)
             self.assertIn("Missing paired-2.json", incomplete)
             self.assertIn("Start 3, empty and paired", incomplete)
             save("empty-2", control)
@@ -120,7 +123,7 @@ class Metrics(unittest.TestCase):
             self.assertIn("7.99", result.stdout)
             self.assertIn("16.67", result.stdout)
             for key, value in (("messages", 1999), ("frames", 19), ("gestures", 0), ("points", 0),
-                               ("mainThreadCPUP95MS", 8), ("maxIntervalMS", 16), ("displayIntervalP95MS", 0)):
+                               ("mainThreadCPUP95MS", 8), ("maxIntervalMS", 16), ("maxIntervalMS", 33.1), ("displayIntervalP95MS", 0)):
                 failure = verify(good | {key: value})
                 self.assertNotEqual(failure.returncode, 0, key)
                 self.assertIn(key, failure.stdout)
