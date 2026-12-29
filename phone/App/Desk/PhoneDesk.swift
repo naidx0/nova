@@ -38,6 +38,15 @@ import QuartzCore
     private(set) var rows: [TalkRow] = []
     private(set) var firstQuestion: TalkRow?
     let pictures = PictureRequests()
+    var preparation = AttachmentPreparation<AttachmentSource>()
+    private var destinationRevision: UInt64 = 0
+    var transferring: Bool { preparation.busy || !uploading.isEmpty }
+    var modelLocked: Bool { locked || transferring }
+    var destinationLocked: Bool { modelLocked || !attachments.isEmpty }
+    var attachmentDestination: AttachmentDestination? {
+        guard let current, ComposerTarget(self).ask == nil else { return nil }
+        return AttachmentDestination(thread: current, revision: destinationRevision)
+    }
     private(set) var attachments: [String] = []
     private(set) var uploading: [String] = []
     private(set) var text = ""
@@ -119,7 +128,10 @@ import QuartzCore
         if case .set(let value) = change.permissionReceipt { permissionReceipt = value }
         if let value = change.needs { needs = value }
         if case .set(let value) = change.inbox { inbox = value }
-        if case .set(let value) = change.places { places = value }
+        if case .set(let value) = change.places {
+            if places?.computer != value?.computer || places?.project != value?.project { destinationChanged() }
+            places = value
+        }
         if case .set(let value) = change.choosing { choosing = value }
         if let value = change.asksWho { asksWho = value }
         if let value = change.threads { threads = value }
@@ -130,13 +142,17 @@ import QuartzCore
         if let value = change.running { running = value }
         if let value = change.older { older = value }
         if let value = change.draft { draft = value }
-        if case .set(let value) = change.model { model = value }
+        if case .set(let value) = change.model, value != model {
+            destinationChanged()
+            model = value
+        }
         if case .set(let value) = change.nova { nova = value }
         if case .set(let value) = change.current, value != current {
             if (dirty || waiting?.command.action == .edit), !text.isEmpty { unsaved = text }
             dirty = false
             next = nil
             pictures.reset()
+            destinationChanged()
             current = value
             composing = nil
             if answerCard?.thread != current { answerCard = nil }
@@ -169,6 +185,19 @@ import QuartzCore
 
     func showInbox() { path = []; section = .inbox }
     func showChats() { path = []; section = .chats }
+
+    func prepare(_ source: AttachmentSource, at destination: AttachmentDestination?) {
+        guard !locked, let destination, destination == attachmentDestination else { return }
+        preparation.begin(source, for: destination.thread, current: current)
+    }
+
+    // Selections can share a display name. Invalidate an old picker even if
+    // a subsequent selection returns to the same computer, project or model.
+    private func destinationChanged() {
+        destinationRevision &+= 1
+        preparation.cancel()
+        if next?.action == .file || next?.action == .photo { next = nil }
+    }
 
     private func question(_ thread: String, _ ask: String) -> HomeQuestion? {
         let card = needs.first { $0.thread == thread && $0.row.ask == ask }
@@ -208,11 +237,26 @@ import QuartzCore
         press(.init(action: steer ? .steer : .send, thread: current, text: text, ask: ask))
     }
 
+    // Check both the press and dispatch. An edit can delay a command until
+    // after the desk has received a new question or attachment.
+    private func acceptsAttachments(for command: DeskCommand) -> Bool {
+        switch command.action {
+        case .project, .computer: return !destinationLocked
+        case .model, .effort, .models, .olderModels: return !modelLocked
+        case .photo, .file:
+            guard let destination = attachmentDestination else { return false }
+            return command.thread == destination.thread
+        case .send, .steer:
+            return !transferring && (command.ask == nil || attachments.isEmpty)
+        default: return true
+        }
+    }
+
     @discardableResult
     func press(_ command: DeskCommand) -> Bool {
         // Focus has no draft to reconcile. Its serial can pass a pending edit or send.
         if command.action == .active || command.action == .small || command.action == .look { return issue(command) }
-        guard !locked else { return false }
+        guard !locked, acceptsAttachments(for: command) else { return false }
         if waiting != nil || dirty {
             next = command
             flush()
@@ -223,10 +267,15 @@ import QuartzCore
 
     @discardableResult
     private func issue(_ command: DeskCommand) -> Bool {
+        guard acceptsAttachments(for: command) else { return false }
         guard let data = try? JSONEncoder().encode(command),
               let serial = sendCommand(String(decoding: data, as: UTF8.self)) else {
             note = "Nova is busy. Try again."
             return false
+        }
+        switch command.action {
+        case .project, .computer, .model, .effort: destinationChanged()
+        default: break
         }
         if command.action != .active && command.action != .small && command.action != .look { waiting = (serial, command) }
         return true

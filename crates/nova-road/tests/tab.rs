@@ -185,6 +185,12 @@ async fn own_words_answer_the_question_that_stands_over_the_box() {
     let days = open(&win.until("a question", |v| open(v).is_some()).await).unwrap();
     assert_eq!(days["own"], "Or say it in your own words");
     win.press(json!({"action":"edit","thread":thread,"text":"Fourteen"}));
+    let id = win.desk.front().thing().unwrap();
+    win.desk.attach(id, vec!["days.txt".into()]);
+    assert!(!win.takes(&json!({"action":"send","thread":id,"text":"Fourteen","ask":days["ask"]})));
+    assert_eq!(win.desk.paper(id).text, "Fourteen");
+    assert_eq!(win.desk.paper(id).files, ["days.txt"]);
+    win.desk.attach(id, vec![]);
     win.press(json!({"action":"send","thread":thread,"ask":days["ask"]}));
     let view = win.until("leave for a command", |v| open(v).is_some_and(|it| it["wants"] == "rm -r old")).await;
     assert!(view["rows"].as_array().unwrap().iter().any(|r| r["answer"] == "Fourteen"), "{}", view["rows"]);
@@ -201,6 +207,50 @@ async fn own_words_answer_the_question_that_stands_over_the_box() {
     );
     win.press(json!({"action":"send","thread":thread,"ask":leave["ask"]}));
     win.until("a no, and the words", |v| shows(v, "Move it") && open(v).is_none()).await;
+}
+
+#[tokio::test]
+async fn a_file_stays_on_the_computer_that_received_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.desk.link(nova_desk::HERE);
+    let thread = win.desk.new_tab(nova_desk::Strip::Agent);
+    let project = win.desk.make_project(0, "Print", None);
+    win.until("the project", |v| v["places"]["projects"].as_array().unwrap().iter().any(|p| p["id"] == json!(project)))
+        .await;
+    win.desk.typed(thread, "Print this");
+    let computer = json!({"action":"computer","thread":thread,"n":0,"name":"Workshop"});
+    let place = json!({"action":"project","thread":thread,"project":project});
+    win.desk.attach(thread, vec!["proof.txt".into()]);
+    assert!(win.desk.astray(thread, "proof.txt").is_none());
+    assert!(!win.takes(&computer));
+    assert!(!win.takes(&place));
+    // A draft that has already moved must keep its words and file until corrected.
+    win.desk.choose_project(thread, project);
+    assert!(win.desk.astray(thread, "proof.txt").is_some());
+    for action in ["send", "steer"] {
+        assert!(!win.takes(&json!({"action":action,"thread":thread,"text":"Print this"})));
+    }
+    assert_eq!(win.desk.paper(thread).text, "Print this");
+    assert_eq!(win.desk.paper(thread).files, ["proof.txt"]);
+    win.desk.attach(thread, vec![]);
+    assert!(win.takes(&computer));
+    assert!(win.takes(&place));
+    win.desk.give(thread, "proof.txt".into(), vec![1]);
+    assert!(!win.takes(&computer));
+    assert!(!win.takes(&place));
+    let send = json!({"action":"send","thread":thread,"text":"Print this"});
+    assert!(!win.takes(&send));
+    win.flush();
+    while win.desk.gives(thread).next().is_some() {
+        let down = timeout(Duration::from_secs(20), win.down.recv()).await.unwrap().unwrap();
+        win.desk.hear("web", down);
+    }
+    assert_eq!(win.desk.paper(thread).files.len(), 1);
+    assert!(win.takes(&send));
+    assert!(win.desk.paper(thread).files.is_empty());
 }
 
 /// Two pages of one person. What one says is heard while one waits for the other.
@@ -1106,6 +1156,9 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     win.until("list", |v| v["reach"] == "Here").await;
     win.press(json!({"action":"new"}));
     let thread = tab::view(&win.desk)["current"].clone();
+    let draft = tab::view(&win.desk);
+    let entry = draft["threads"].as_array().unwrap().iter().find(|row| row["id"] == thread).unwrap();
+    assert_eq!(entry["canManage"], false);
     win.press(json!({"action":"edit","thread":thread,"text":"say The ferry is here"}));
     win.press(json!({"action":"send","thread":thread}));
     win.until("a finished reply", |v| shows(v, "The ferry is here") && v["running"] == false).await;
@@ -1141,6 +1194,9 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
     assert_eq!(cold["threads"][0]["name"], live["threads"][0]["name"]);
     assert!(!changed && cold["saved"] == true && cold["reach"] != "Here");
     assert!(shows(&cold, "The ferry is here") && shows(&cold, "The bridge is open"));
+    let answer = cold["rows"].as_array().unwrap().iter().find(|row| row["md"] == true).unwrap();
+    assert_eq!(answer["live"], false, "saved answers still support formatted reading and copy");
+    assert_eq!(live["threads"][0]["canManage"], true);
     assert_eq!(cold["draft"], "Still writing");
     assert!(cold["rows"].as_array().unwrap().iter().all(|row| row["choices"].is_null()));
     let mut damaged = kept.clone();

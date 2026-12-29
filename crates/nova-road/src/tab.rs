@@ -217,6 +217,17 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
     let picker = |thread: Option<ThingId>| {
         desk.choosing().filter(|it| Some(it.thing) == current && thread.is_none_or(|id| id == it.thing))
     };
+    // An upload is already addressed. Choosing a project can change computers too.
+    let can_move = |thread| {
+        desk.front() == View::New(thread) && desk.gives(thread).next().is_none() && desk.paper(thread).files.is_empty()
+    };
+    // A restored draft may already have moved. Answers and helper messages take words alone.
+    let can_send = |thread, text: &str, words_only: bool| {
+        let paper = desk.paper(thread);
+        paper.text == text
+            && desk.gives(thread).next().is_none()
+            && paper.files.iter().all(|file| !words_only && desk.astray(thread, file).is_none())
+    };
     match action {
         Action::New if desk.nova().is_some() => {
             desk.new_tab(Strip::Agent);
@@ -284,13 +295,13 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::Send { thread, text, ask: None } | Action::Steer { thread, text }
             if Some(thread) == current && inside(desk, thread) =>
         {
-            if allowed != May::Ask || text.trim().is_empty() || desk.paper(thread).text != text {
+            if allowed != May::Ask || text.trim().is_empty() || !can_send(thread, &text, true) {
                 return false;
             }
             desk.tell_helper(thread);
         }
         Action::Send { thread, text, ask }
-            if Some(thread) == current && allowed >= May::Write && desk.paper(thread).text == text =>
+            if Some(thread) == current && allowed >= May::Write && can_send(thread, &text, ask.is_some()) =>
         {
             let Some(ask) = ask else {
                 desk.send(thread, Some(How::Next));
@@ -303,7 +314,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             desk.answer_in_words(thread, ask, text.trim());
         }
         Action::Steer { thread, text }
-            if Some(thread) == current && allowed == May::Ask && desk.paper(thread).text == text =>
+            if Some(thread) == current && allowed == May::Ask && can_send(thread, &text, false) =>
         {
             desk.send(thread, Some(How::Now));
         }
@@ -340,13 +351,12 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             desk.take_effort(step)
         }
         Action::Project { thread, project }
-            if desk.front() == View::New(thread) && desk.projects().iter().any(|it| it.id == project) =>
+            if can_move(thread) && desk.projects().iter().any(|it| it.id == project) =>
         {
             desk.choose_project(thread, project);
         }
         Action::Computer { thread, n, name }
-            if desk.front() == View::New(thread)
-                && desk.own_computers().iter().any(|it| it.0 == n && it.1.name == name) =>
+            if can_move(thread) && desk.own_computers().iter().any(|it| it.0 == n && it.1.name == name) =>
         {
             desk.choose_computer(thread, n);
         }
@@ -593,7 +603,7 @@ fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
     };
     Some(
         json!({"id":id, "name":look.name, "helpers":helpers, "state":state, "stands":stands, "new":matches!(view, View::New(_)),
-        "pinned":thing.is_some_and(|t|t.pinned), "settled":thing.is_some_and(|t|t.settled),
+        "canManage":owned(desk, id).is_some(), "pinned":thing.is_some_and(|t|t.pinned), "settled":thing.is_some_and(|t|t.settled),
         "in":thing.and_then(|t|t.group.as_ref()), "since":entry.as_ref().and_then(|r| r.since),
         "line":line, "project":entry.as_ref().map(|r| r.project).filter(|it| *it != words::NO_PROJECT),
         "then":entry.as_ref().map(|r| r.touched), "seen":entry.as_ref().and_then(|r| r.seen), "far":entry.as_ref().map(|r| &r.nick), "laptop":entry.as_ref().is_some_and(|r| r.laptop)}),
@@ -1063,7 +1073,7 @@ pub fn with_saved(desk: &Desk, saved: &mut Vec<u8>) -> (Value, bool) {
         // An outbox can already contain words, including a send that raced the previous shutdown.
         let known: std::collections::HashSet<_> = desk.talk(thread).map(|row| row.id.item).collect();
         let copy = lines.into_iter().filter(|(id, ..)| !known.contains(id)).map(|(id, mine, by, text)| {
-            json!({"id":id, "text":text, "by":mine.then_some("you"), "from":by, "md":!mine && by.is_none()})
+            json!({"id":id, "text":text, "by":mine.then_some("you"), "from":by, "md":!mine && by.is_none(), "live":false})
         });
         if let Some(rows) = screen["rows"].as_array_mut() {
             rows.splice(..0, copy);

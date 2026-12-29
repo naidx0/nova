@@ -3,28 +3,22 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 
-enum AttachmentSource {
-    case photo(PhotosPickerItem)
-    case file(URL)
-}
-
 struct PhotoButton: View {
     let desk: PhoneDesk
-    @Binding var preparation: AttachmentPreparation<AttachmentSource>
 
     @State private var pickingPhoto = false
     @State private var pickingFile = false
-    @State private var destination: String?
+    @State private var destination: AttachmentDestination?
 
     // Set the gate as soon as the selection lands, before the asynchronous
     // task starts. Dismissing either picker without selecting starts no work.
     private var selection: Binding<PhotosPickerItem?> {
         Binding(get: {
-            if case .photo(let item) = preparation.pending?.source { return item }
+            if case .photo(let item) = desk.preparation.pending?.source { return item }
             return nil
-        }, set: { item in
+        }, set: { [destination] item in
             if let item {
-                preparation.begin(.photo(item), for: destination, current: desk.current)
+                desk.prepare(.photo(item), at: destination)
             }
         })
     }
@@ -32,11 +26,11 @@ struct PhotoButton: View {
     var body: some View {
         Menu {
             Button("Photo", systemImage: "photo") {
-                destination = desk.current
+                destination = desk.attachmentDestination
                 pickingPhoto = true
             }
             Button("File", systemImage: "doc") {
-                destination = desk.current
+                destination = desk.attachmentDestination
                 pickingFile = true
             }
         } label: {
@@ -47,28 +41,31 @@ struct PhotoButton: View {
         .buttonStyle(.plain)
         .buttonBorderShape(.circle)
         .accessibilityIdentifier("attach")
-        .disabled(desk.locked || preparation.busy)
+        .disabled(desk.locked || desk.preparation.busy || desk.attachmentDestination == nil)
         .photosPicker(isPresented: $pickingPhoto, selection: selection, matching: .images)
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.data]) { [destination] result in
             Task { @MainActor in
-                guard let destination, destination == desk.current else { return }
+                guard let destination, destination == desk.attachmentDestination else { return }
                 switch result {
                 case .success(let url):
-                    preparation.begin(.file(url), for: destination, current: desk.current)
+                    desk.prepare(.file(url), at: destination)
                 case .failure: desk.note = "Couldn’t open this file."
                 }
             }
         }
-        .onChange(of: desk.current) { _, _ in
+        .onChange(of: desk.attachmentDestination) { _, _ in
             destination = nil
             pickingPhoto = false
             pickingFile = false
-            preparation.cancel()
+            if desk.attachmentDestination == nil { desk.preparation.cancel() }
         }
-        .onDisappear { preparation.cancel() }
-        .task(id: preparation.pending?.id) { [job = preparation.pending] in
+        .task(id: desk.preparation.pending?.id) { [job = desk.preparation.pending] in
             guard let job else { return }
-            defer { preparation.finish(job) }
+            // The view can be rebuilt while locked. Its replacement can resume
+            // this selection, unless the desk or the person cancelled it.
+            defer {
+                if !Task.isCancelled { desk.preparation.finish(job) }
+            }
             do {
                 let command: DeskCommand
                 switch job.source {
@@ -77,7 +74,7 @@ struct PhotoButton: View {
                         try Self.readDocument(url)
                     }.value
                     try Task.checkCancellation()
-                    guard preparation.accepts(job, current: desk.current) else { return }
+                    guard desk.preparation.accepts(job, current: desk.current) else { return }
                     guard let data else {
                         desk.note = "Choose a file up to 4 MB."
                         return
@@ -94,10 +91,10 @@ struct PhotoButton: View {
                     command = .init(action: .photo, thread: job.thread, data: photo)
                 }
                 try Task.checkCancellation()
-                guard preparation.accepts(job, current: desk.current) else { return }
+                guard desk.preparation.accepts(job, current: desk.current) else { return }
                 if !desk.press(command) { desk.note = "Couldn’t attach this item. Try again." }
             } catch {
-                if !Task.isCancelled, preparation.accepts(job, current: desk.current) {
+                if !Task.isCancelled, desk.preparation.accepts(job, current: desk.current) {
                     desk.note = "Couldn’t read this item."
                 }
             }

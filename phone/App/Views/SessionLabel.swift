@@ -127,8 +127,7 @@ struct SessionLabel: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([session.name, status.label, detail, session.computer, session.agent,
-                             session.reach == "Away" ? "Offline" : nil,
-                             session.reach == "Connecting" ? "Connecting" : nil, time]
+                             session.connectionLabel, time]
             .compactMap { $0 }.joined(separator: ", "))
     }
 }

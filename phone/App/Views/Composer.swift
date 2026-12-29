@@ -5,11 +5,8 @@ struct Composer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var choosing = false
-    @State private var preparation = AttachmentPreparation<AttachmentSource>()
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.accessibilityReduceTransparency) private var solid
-
-    private var transferring: Bool { preparation.busy || !desk.uploading.isEmpty }
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
@@ -43,15 +40,15 @@ struct Composer: View {
     private var input: some View {
         let address = ComposerTarget(desk)
         return VStack(alignment: .leading, spacing: 0) {
-            if !desk.attachments.isEmpty || transferring {
+            if !desk.attachments.isEmpty || desk.transferring {
                 ScrollView(.horizontal) {
                     HStack {
-                        if preparation.busy {
+                        if desk.preparation.busy {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
                                 Text("Preparing attachment").font(.footnote)
                                 Button {
-                                    preparation.cancel()
+                                    desk.preparation.cancel()
                                 } label: {
                                     Label("Cancel attachment", systemImage: "xmark.circle.fill")
                                         .labelStyle(.iconOnly)
@@ -78,6 +75,12 @@ struct Composer: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                if address.ask != nil && !desk.attachments.isEmpty {
+                    Text("Remove attachments to answer.")
+                        .font(.footnote)
+                        .foregroundStyle(Ink.quiet)
+                        .padding(.horizontal, 12)
+                }
             }
             if let prompt = address.prompt, focused && !desk.text.isEmpty {
                 Label(prompt, systemImage: "arrowshape.turn.up.left.fill")
@@ -86,7 +89,7 @@ struct Composer: View {
             }
             field(address)
             HStack(spacing: 6) {
-                PhotoButton(desk: desk, preparation: $preparation)
+                PhotoButton(desk: desk)
                     .font(.title3)
                     .layoutPriority(1)
                 NewWork(desk: desk, choosing: $choosing)
@@ -127,19 +130,20 @@ struct Composer: View {
                 .accessibilityIdentifier("stop")
             } else if desk.running && address.ask == nil {
                 Button("Steer", systemImage: "arrow.turn.up.right") {
-                    guard !transferring else { return }
+                    guard !desk.transferring else { return }
                     desk.send(steer: true)
                     focused = false
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.white)
                 .foregroundStyle(.black)
-                .disabled(transferring)
+                .disabled(desk.transferring)
                 .accessibilityIdentifier("steer")
             } else {
+                let blocked = desk.transferring || (address.ask != nil && !desk.attachments.isEmpty)
                 let empty = desk.text.isEmpty && (address.ask != nil || desk.attachments.isEmpty)
                 Button {
-                    guard !transferring else { return }
+                    guard !blocked else { return }
                     address.send(on: desk)
                     focused = false
                 } label: {
@@ -149,7 +153,7 @@ struct Composer: View {
                 .buttonStyle(.glassProminent)
                 .tint(empty ? Color.gray : Color.white)
                 .opacity(empty ? 0.42 : 1)
-                .disabled(empty || transferring)
+                .disabled(empty || blocked)
                 .accessibilityIdentifier("send")
             }
         }

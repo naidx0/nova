@@ -48,8 +48,21 @@ struct DeskChanges: Decodable, Sendable {
 struct Session: Decodable, Identifiable, Sendable {
     let id, name, state: String
     let computer, reach, line, project, helpers, stands, agent: String?
-    let new, pinned, settled, laptop: Bool?
+    let new, pinned, settled, laptop, canManage: Bool?
     let then, since: Int64?
+
+    var settleAction: DeskCommand? {
+        guard canManage == true, let settled else { return nil }
+        return .init(action: .settle, thread: id, settled: !settled)
+    }
+
+    var connectionLabel: String? {
+        switch reach {
+        case "Away": "Offline"
+        case "Connecting": "Connecting"
+        default: nil
+        }
+    }
 }
 
 struct Computer: Decodable, Identifiable, Sendable {

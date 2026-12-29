@@ -83,7 +83,8 @@ private struct InboxLine: View {
                     if let id = row.questionThread {
                         let session = desk.threads.first { $0.id == id }
                         QuestionHeader(name: session?.name ?? row.notice?.who ?? row.who ?? "Needs you",
-                                       computer: session?.computer, arrived: row.arrived)
+                                       computer: session?.computer, connection: session?.connectionLabel,
+                                       arrived: row.arrived)
                     } else {
                         InboxHeader(row: row)
                     }

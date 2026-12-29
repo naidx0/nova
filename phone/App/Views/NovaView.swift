@@ -299,7 +299,7 @@ struct NovaView: View {
     private func card(_ need: HomeQuestion, session: Session, ask: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { desk.open(need.thread) } label: {
-                QuestionHeader(name: session.name, computer: session.computer)
+                QuestionHeader(name: session.name, computer: session.computer, connection: session.connectionLabel)
             }
             .buttonStyle(.plain)
             .disabled(desk.locked)
@@ -329,8 +329,11 @@ struct NovaView: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Settle", systemImage: "archivebox") {
-                desk.press(.init(action: .settle, thread: session.id, settled: true))
+            if let action = session.settleAction {
+                Button(action.settled == true ? "Settle" : "Bring back",
+                       systemImage: action.settled == true ? "archivebox" : "tray.and.arrow.up") {
+                    desk.press(action)
+                }
             }
             if session.state == "working" {
                 Button("Stop", systemImage: "stop.fill", role: .destructive) {
@@ -339,8 +342,10 @@ struct NovaView: View {
             }
         }
         .contextMenu {
-            Button(session.pinned == true ? "Unpin" : "Pin", systemImage: "pin") {
-                desk.press(.init(action: .pin, thread: session.id, pinned: session.pinned != true))
+            if session.canManage == true {
+                Button(session.pinned == true ? "Unpin" : "Pin", systemImage: "pin") {
+                    desk.press(.init(action: .pin, thread: session.id, pinned: session.pinned != true))
+                }
             }
         }
     }

@@ -17,6 +17,7 @@ struct QuestionCard: ViewModifier {
 struct QuestionHeader: View {
     let name: String
     let computer: String?
+    let connection: String?
     var arrived: Date?
     @Environment(\.dynamicTypeSize) private var size
 
@@ -31,8 +32,13 @@ struct QuestionHeader: View {
             }
             .font(.headline)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let computer {
-                Text(computer).font(.footnote).foregroundStyle(Ink.quiet)
+            if computer != nil || connection != nil {
+                VStack(alignment: size.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                    if let computer { Text(computer) }
+                    if let connection { Text(connection).fontWeight(.medium) }
+                }
+                .font(.footnote)
+                .foregroundStyle(Ink.quiet)
             }
             if let arrived {
                 TimelineView(.everyMinute) { tick in
@@ -45,7 +51,7 @@ struct QuestionHeader: View {
         .frame(minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, computer, arrived?.formatted(date: .abbreviated, time: .shortened)]
+        .accessibilityLabel([name, computer, connection, arrived?.formatted(date: .abbreviated, time: .shortened)]
             .compactMap { $0 }.joined(separator: ", "))
     }
 }

@@ -19,7 +19,7 @@ struct WorkDestination: View {
         }
         .accessibilityValue([places.computer, places.project].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("work.destination")
-        .disabled(desk.locked)
+        .disabled(desk.destinationLocked)
     }
 
     fileprivate var projects: some View {
@@ -75,7 +75,7 @@ struct NewChatPrompt: View {
         .multilineTextAlignment(.center)
         .buttonStyle(.plain)
         .tint(Ink.words)
-        .disabled(desk.locked)
+        .disabled(desk.destinationLocked)
         .sensoryFeedback(.selection, trigger: [places.project, places.computer ?? ""])
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: places.project)
         .frame(maxWidth: .infinity)
@@ -151,7 +151,7 @@ struct NewWork: View {
             .accessibilityShowsLargeContentViewer {
                 Text(verbatim: (desk.model ?? [model]).joined(separator: ", "))
             }
-            .disabled(desk.locked)
+            .disabled(desk.modelLocked)
             .onChange(of: desk.asksWho, initial: true) { _, asks in
                 if asks && !choosing { showModels(thread) }
             }
@@ -213,7 +213,7 @@ private struct ModelSheet: View {
                     Text("No models available").foregroundStyle(Ink.quiet)
                 }
             }
-            .disabled(desk.locked)
+            .disabled(desk.modelLocked)
             .navigationTitle("Agent and model")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }

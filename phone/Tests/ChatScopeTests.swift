@@ -11,6 +11,22 @@ final class ChatScopeTests: XCTestCase {
         XCTAssertEqual(widths, [false, true, true, true, true, false, false, false])
     }
 
+    func testDraftHasNoArchiveAndASettledChatCanComeBack() throws {
+        let rows = try JSONDecoder().decode([Session].self, from: Data(#"""
+        [
+            {"id":"1","state":"idle","name":"New","new":true,"canManage":false,"settled":false},
+            {"id":"2","state":"idle","name":"Work","canManage":true,"settled":false},
+            {"id":"3","state":"idle","name":"Read","canManage":true,"settled":true,"reach":"Away"}
+        ]
+        """#.utf8))
+        XCTAssertNil(rows[0].settleAction)
+        XCTAssertEqual(rows[1].settleAction?.settled, true)
+        XCTAssertEqual(rows[2].settleAction?.settled, false)
+        XCTAssertEqual(rows[2].settleAction?.thread, "3")
+        XCTAssertEqual(rows[2].connectionLabel, "Offline")
+        XCTAssertNil(rows[1].connectionLabel)
+    }
+
     func testSearchAndProjectIntersectWithoutReorderingTheDesk() throws {
         let rows = try JSONDecoder().decode([Session].self, from: Data(#"""
         [

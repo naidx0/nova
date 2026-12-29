@@ -1,4 +1,19 @@
 import Foundation
+#if os(iOS)
+import PhotosUI
+#endif
+
+enum AttachmentSource {
+    #if os(iOS)
+    case photo(PhotosPickerItem)
+    #endif
+    case file(URL)
+}
+
+struct AttachmentDestination: Equatable, Sendable {
+    let thread: String
+    let revision: UInt64
+}
 
 /// A picker result belongs to the conversation that presented the picker.
 /// Retrying the very same URL or photo must still start a distinct operation.
