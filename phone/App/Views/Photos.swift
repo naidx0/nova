@@ -28,7 +28,7 @@ struct PhotoButton: View {
                 .labelStyle(.iconOnly)
                 .frame(minWidth: 44, minHeight: 44)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
         .buttonBorderShape(.circle)
         .accessibilityIdentifier("attach")
         .disabled(desk.locked || loading)

@@ -18,7 +18,7 @@ struct Composer: View {
                             } label: {
                                 Label(name, systemImage: "xmark.circle.fill").lineLimit(1)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.bordered)
                             .accessibilityLabel("Remove " + name)
                             .disabled(desk.locked)
                         }
@@ -34,7 +34,7 @@ struct Composer: View {
                     .font(.footnote).foregroundStyle(Ink.ask).lineLimit(2)
                     .padding(.horizontal, 12)
             }
-            GlassEffectContainer(spacing: 4) {
+            Group {
                 if size.isAccessibilitySize {
                     VStack(spacing: 6) {
                         field(address)
@@ -61,6 +61,8 @@ struct Composer: View {
         .onChange(of: desk.text.isEmpty) { _, empty in
             if empty { composing = nil }
         }
+        .padding(6)
+        .glassEffect(.regular, in: .rect(cornerRadius: 30))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .sensoryFeedback(.impact(weight: .light), trigger: desk.sentFeedback)
@@ -79,7 +81,6 @@ struct Composer: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(minHeight: 48)
-            .glassEffect(.regular, in: .rect(cornerRadius: 24))
             .focused($focused)
             .accessibilityIdentifier("message")
     }
@@ -96,7 +97,7 @@ struct Composer: View {
                     desk.send(steer: true)
                     focused = false
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .tint(.white)
                 .foregroundStyle(.black)
                 .disabled(!desk.uploading.isEmpty)
@@ -110,14 +111,14 @@ struct Composer: View {
                     Label(address.ask == nil ? "Send" : "Answer", systemImage: "arrow.up")
                         .foregroundStyle(empty ? Color.white : Color.black).fontWeight(.bold)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .tint(empty ? Color.gray : Color.white)
                 .disabled(empty || !desk.uploading.isEmpty)
                 .accessibilityIdentifier("send")
             }
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.glass)
+        .buttonStyle(.bordered)
         .buttonBorderShape(.circle)
         .controlSize(.large)
         .disabled(desk.locked)
