@@ -86,3 +86,25 @@ extension ReadingTests {
         }
     }
 }
+
+extension ReadingTests {
+    func testStreamingKeepsCompletedGroupsStableAcrossTenThousandWords() throws {
+        var paragraphs = [String]()
+        var previous = [ParagraphGroup]()
+        for index in 0..<200 {
+            paragraphs.append(String(repeating: "tide ", count: 49) + String(index))
+            let current = ParagraphGroup.partition(paragraphs)
+            XCTAssertEqual(current.flatMap(\.lines), paragraphs)
+            XCTAssertEqual(current.flatMap { $0.lines.indices }, Array(paragraphs.indices))
+            XCTAssertEqual(Array(current.prefix(max(0, previous.count - 1))), Array(previous.dropLast()))
+            XCTAssertTrue(current.dropLast().allSatisfy(\.closed))
+            XCTAssertEqual(current.last?.closed, false)
+            previous = current
+        }
+        XCTAssertLessThan(previous.count, 20)
+        paragraphs[1] = "Correction"
+        let corrected = ParagraphGroup.partition(paragraphs)
+        XCTAssertNotEqual(corrected.first, previous.first)
+        XCTAssertEqual(corrected.dropFirst(), previous.dropFirst())
+    }
+}

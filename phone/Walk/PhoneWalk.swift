@@ -580,6 +580,8 @@ final class PhoneWalk: XCTestCase {
         let end = app.staticTexts["All harbour checks are complete and the log is closed."]
         try require(end.waitForExistence(timeout: 45))
         try require(stop.waitForNonExistence(timeout: 10))
+        try require(end.isHittable)
+        try require(end.frame.maxY <= field.frame.minY)
         try picture("17 Logbook")
         step = "ColdStart"
         try await coldStarts(base)

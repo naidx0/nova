@@ -126,9 +126,6 @@ struct Talk: View {
                         reading = false
                     }
                 }
-                .onChange(of: desk.revision) { _, _ in
-                    if !desk.rows.isEmpty && follows && !reading { followTail(reader) }
-                }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     distanceToEnd(geometry) > 2
                 } action: { _, below in

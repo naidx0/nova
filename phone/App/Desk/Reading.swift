@@ -155,3 +155,19 @@ struct ParagraphStream {
         previous = text
     }
 }
+
+/// A stable group of text views can keep its layout while the last group grows.
+/// Slices preserve the original paragraph indices, including at group boundaries.
+struct ParagraphGroup: Identifiable, Equatable {
+    let lines: ArraySlice<String>
+    let closed: Bool
+    var id: Int { lines.startIndex }
+
+    static func partition(_ lines: [String]) -> [Self] {
+        let count = 16
+        return stride(from: 0, to: lines.count, by: count).map { start in
+            let end = min(start + count, lines.count)
+            return Self(lines: lines[start..<end], closed: end < lines.count)
+        }
+    }
+}

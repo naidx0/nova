@@ -40,7 +40,6 @@ import QuartzCore
     private(set) var attachments: [String] = []
     private(set) var uploading: [String] = []
     private(set) var text = ""
-    private(set) var revision: UInt64 = 0
     private(set) var sentFeedback: UInt64 = 0
     private(set) var doneFeedback: UInt64 = 0
     var session: Session? { threads.first { $0.id == current } }
@@ -110,7 +109,6 @@ import QuartzCore
             #if DEBUG && targetEnvironment(simulator)
             FrameProbe.receive(splice.fresh)
             #endif
-            revision &+= 1
         }
         ack = frame.ack
         if paired != frame.paired { paired = frame.paired }
