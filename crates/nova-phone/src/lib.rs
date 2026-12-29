@@ -3,6 +3,7 @@ mod failure;
 mod ffi;
 mod frames;
 mod photos;
+mod preview;
 mod store;
 #[allow(dead_code, unused_imports)]
 #[path = "../../nova-road/src/tab.rs"]
@@ -20,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -35,6 +36,7 @@ pub struct Phone {
     input: Option<mpsc::Sender<Command>>,
     drawn: Arc<Notify>,
     accepted: Arc<AtomicU64>,
+    previewing: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -52,9 +54,19 @@ impl Phone {
         let ready = drawn.clone();
         let accepted = Arc::new(AtomicU64::default());
         let latest = accepted.clone();
+        let previewing = Arc::new(AtomicBool::default());
+        let showing_preview = previewing.clone();
         let worker = thread::Builder::new().name("Nova desk".into()).spawn(move || {
             let result = runtime.block_on(async {
                 let identity = Identity::open(keys)?;
+                if let Some(frame) = preview::list(&root, &identity)? {
+                    showing_preview.store(true, Ordering::Release);
+                    show(&frame);
+                    ready.notified().await;
+                    if actions.is_closed() {
+                        return Ok(());
+                    }
+                }
                 let device = match custom {
                     Some(url) => {
                         let builder = Endpoint::builder(presets::Minimal).clear_ip_transports();
@@ -62,7 +74,11 @@ impl Phone {
                     }
                     None => identity.online(RelayMode::Default).await?,
                 };
-                let result = run(&root, &device, actions, ready, &show).await;
+                let live = |text: &str| {
+                    showing_preview.store(false, Ordering::Release);
+                    show(text);
+                };
+                let result = run(&root, &device, actions, ready, &live).await;
                 device.close().await;
                 result
             });
@@ -70,10 +86,19 @@ impl Phone {
                 show(&failure::terminal(latest.load(Ordering::Acquire)));
             }
         })?;
-        Ok(Self { input: Some(input), drawn, accepted, worker: Some(worker) })
+        Ok(Self { input: Some(input), drawn, accepted, previewing, worker: Some(worker) })
     }
 
     pub fn press(&self, serial: u64, message: String) -> bool {
+        // Lifecycle notifications are harmless. A decode failure must be able
+        // to discard the preview and request a complete live projection.
+        if self.previewing.load(Ordering::Acquire) {
+            match serde_json::from_str::<Local>(&message) {
+                Ok(Local::Active { .. }) => {}
+                Ok(Local::Resync) => self.drawn.notify_one(),
+                _ => return false,
+            }
+        }
         let Some(slot) = self.input.as_ref().and_then(|tx| tx.try_reserve().ok()) else { return false };
         self.accepted.store(serial, Ordering::Release);
         slot.send((serial, Zeroizing::new(message)));
@@ -88,6 +113,8 @@ impl Phone {
 impl Drop for Phone {
     fn drop(&mut self) {
         self.input.take();
+        // The UI may close without ever drawing its preview.
+        self.drawn.notify_one();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

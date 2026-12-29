@@ -100,7 +100,24 @@ async fn a_message_crosses_the_road_and_returns_once() {
     screen.until("pretend answer", replied).await;
     assert_eq!(screen.view["threads"][0]["computer"], "Studio");
     drop(screen);
+    keys.locked.store(true, std::sync::atomic::Ordering::Release);
+    let mut locked = Screen::open(phone.path(), &url, keys.clone());
+    let denied = timeout(Duration::from_secs(5), locked.next.recv()).await.unwrap().unwrap();
+    assert_eq!(denied["paired"], false);
+    assert!(denied["view"]["threads"].is_null());
+    drop(locked);
+    keys.locked.store(false, std::sync::atomic::Ordering::Release);
     let mut again = Screen::open(phone.path(), &url, keys);
+    let preview = timeout(Duration::from_secs(5), again.next.recv()).await.unwrap().unwrap();
+    assert_eq!(preview["preview"], true);
+    assert_eq!(preview["view"]["threads"][0]["computer"], "Studio");
+    assert_eq!(preview["view"]["threads"][0]["id"], id);
+    assert!(preview["view"]["draft"].is_null());
+    assert!(preview["view"]["rows"].is_null());
+    assert!(!again.app.press(1, json!({"action":"new"}).to_string()));
+    // Gate reports its initial focus even though no user action is accepted yet.
+    again.press(json!({"action":"active","reading":false}));
+    again.app.drawn();
     again.until("resume without a code", |v| v["reach"] == "Here" && replied(v)).await;
     assert_eq!(again.view["rows"].as_array().unwrap().iter().filter(|r| r["text"] == text).count(), 1);
 }

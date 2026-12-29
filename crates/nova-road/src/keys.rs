@@ -153,6 +153,11 @@ impl Identity {
         Ok(Self { store, record, removed: None })
     }
 
+    /// Computers granted to this identity, before its endpoint binds.
+    pub fn outgoing(&self) -> impl Iterator<Item = EndpointId> + '_ {
+        self.record.peers.iter().filter(|peer| peer.outgoing).map(|peer| peer.id)
+    }
+
     pub fn id(&self) -> EndpointId {
         self.record.key.public()
     }
