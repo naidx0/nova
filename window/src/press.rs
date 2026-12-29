@@ -1,0 +1,735 @@
+//! The one way back. A view never changes anything: it hands over what a press means, and that is done with the whole of
+//! Nova in hand before the next key or press is heard, so that nobody can type faster than the window follows.
+
+use std::panic::Location;
+use std::rc::Rc;
+
+use stencil_kit::MenuItem;
+use stencil_ui::input::FieldIdentity;
+use stencil_ui::{Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
+
+use crate::nova::Nova;
+use crate::start::Icon;
+
+pub type Job = Box<dyn FnOnce(&mut Nova)>;
+
+#[derive(Default)]
+struct Waiting {
+    jobs: Vec<Job>,
+    /// One of them does not wait for the next picture.
+    now: bool,
+}
+
+/// What a press means. The kit carries it up from where it was pressed.
+#[derive(Clone)]
+pub struct Press {
+    does: Rc<dyn Fn(&mut Nova)>,
+    /// It leads to something that can have a tab of its own.
+    opens: bool,
+    /// Where it leads with these keys, when that has a place of its own elsewhere. False: it has none.
+    there: Option<Rc<dyn Fn(&mut Nova) -> bool>>,
+}
+
+/// For `on:click` and the like: `on:click={press(move |n| n.act(|d| d.go_tab(id)))}`.
+#[track_caller]
+pub fn press(does: impl Fn(&mut Nova) + 'static) -> Press {
+    let at = Location::caller();
+    let does = Rc::new(move |nova: &mut Nova| {
+        said(at);
+        does(nova);
+    });
+    Press { does, opens: false, there: None }
+}
+
+/// For what opens something. With Cmd, or Ctrl on Windows, and with the middle button it opens in a tab behind this one,
+/// and with Shift in front. A test finds every opening that is said with `press`.
+#[track_caller]
+pub fn opens(does: impl Fn(&mut Nova) + 'static) -> Press {
+    Press { opens: true, ..press(does) }
+}
+
+/// The same from the middle of a handler of `on:click`.
+#[track_caller]
+pub fn open(doc: &mut Document, job: impl FnOnce(&mut Nova) + 'static) {
+    let apart = doc.state::<Held>(doc.root()).and_then(|it| it.apart);
+    said(Location::caller());
+    wait(doc, Box::new(move |nova| in_a_tab(nova, apart, job)), true);
+}
+
+/// A file name can also be a fold. Only a request for a tab takes precedence over the fold.
+pub fn wants_tab(doc: &Document) -> bool {
+    doc.state::<Held>(doc.root()).is_some_and(|it| it.apart.is_some())
+}
+
+pub fn in_a_tab(nova: &mut Nova, apart: Option<bool>, does: impl FnOnce(&mut Nova)) {
+    let Some(front) = apart else { return does(nova) };
+    let stands = nova.act(|d| d.opens_in_a_tab(front));
+    does(nova);
+    nova.act(|d| d.opened_in_a_tab(stands));
+    if !front && nova.desk.over() == nova_desk::Over::Nothing {
+        nova.focus_box();
+    }
+}
+
+/// What was held with the last press.
+struct Held {
+    /// A tab of its own, and whether it is in front.
+    apart: Option<bool>,
+    middle: bool,
+}
+
+/// Which line of ours was pressed, for `tests/quick.py`: so none is left out there.
+fn said(at: &Location) {
+    if cfg!(feature = "harness") {
+        println!("pressed {at}");
+    }
+}
+
+impl Press {
+    /// Together with something else that the same press does.
+    pub fn does(&self, nova: &mut Nova) {
+        (self.does)(nova);
+    }
+
+    /// The same press, and before it this.
+    #[track_caller]
+    pub fn after(self, first: impl Fn(&mut Nova) + 'static) -> Self {
+        Self {
+            opens: self.opens,
+            there: self.there.clone(),
+            ..press(move |nova| {
+                first(nova);
+                self.does(nova);
+            })
+        }
+    }
+
+    /// With Cmd, or Ctrl on Windows, and with the middle button one goes there instead. Without such a place it does with
+    /// these keys what it would have done.
+    pub fn or_there(self, there: impl Fn(&mut Nova) -> bool + 'static) -> Self {
+        Self { there: Some(Rc::new(there)), ..self }
+    }
+
+    pub fn now(&self, doc: &mut Document) {
+        let does = Rc::clone(&self.does);
+        if let Some(there) = self.there.clone().filter(|_| wants_tab(doc)) {
+            let apart = doc.state::<Held>(doc.root()).and_then(|it| it.apart).filter(|_| self.opens);
+            let job = move |nova: &mut Nova| {
+                if !there(nova) {
+                    in_a_tab(nova, apart, |n| does(n))
+                }
+            };
+            return wait(doc, Box::new(job), true);
+        }
+        if self.opens {
+            return open(doc, move |nova| does(nova));
+        }
+        hand(doc, move |nova| does(nova));
+    }
+}
+
+/// A line of a menu with its picture. The same thing has the same one in every menu.
+#[track_caller]
+pub fn item(icon: Icon, name: impl Into<String>, does: impl Fn(&mut Nova) + 'static) -> MenuItem {
+    let does = press(does);
+    MenuItem::new(name).lead(icon).on_click(move |doc| does.now(doc))
+}
+
+/// The lines of a menu that holds several kinds of things: a line between those kinds of which there is one.
+pub fn in_groups<const N: usize>(all: [Vec<Option<MenuItem>>; N]) -> Vec<MenuItem> {
+    let mut lines: Vec<MenuItem> = vec![];
+    for some in all.into_iter().map(|it| it.into_iter().flatten().collect::<Vec<_>>()).filter(|it| !it.is_empty()) {
+        if !lines.is_empty() {
+            lines.push(MenuItem::separator());
+        }
+        lines.extend(some);
+    }
+    lines
+}
+
+/// One of several. The one that is chosen has a tick where others have their picture.
+#[track_caller]
+pub fn choice(name: impl Into<String>, on: bool, does: impl Fn(&mut Nova) + 'static) -> MenuItem {
+    let does = press(does);
+    MenuItem::new(name).radio(on).on_click(move |doc| does.now(doc))
+}
+
+/// It was for this one, and nobody else hears it.
+pub fn taken(ev: &mut Event) {
+    ev.prevent();
+    ev.stop();
+}
+
+/// In `on:input` of a field: all that stands in it, after each letter. The kit hears only a closure that is written there,
+/// so this is called in one, like `ends`.
+pub fn typing(doc: &mut Document, ev: &Event, does: impl FnOnce(&mut Nova, String) + 'static) {
+    let text = doc.input_value(ev.current).to_owned();
+    // Nova has these words from now on. Else the kit takes the next empty field for the one before them.
+    doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
+    hand(doc, move |nova| does(nova, text));
+}
+
+/// In `on:keydown` of a field: Enter brings what stands in it, and Escape nothing. With Shift it is a new line where there
+/// can be several.
+pub fn ends(doc: &mut Document, ev: &mut Event, does: impl FnOnce(&mut Nova, Option<String>) + 'static) {
+    let text = match ev.key {
+        Some(Key::Enter) if !ev.mods.shift || doc.matches(ev.current, "input") => {
+            Some(doc.input_value(ev.current).to_owned())
+        }
+        Some(Key::Escape) => None,
+        _ => return,
+    };
+    taken(ev);
+    hand(doc, move |nova| does(nova, text));
+}
+
+/// The hand has a track.
+struct Pulls;
+
+/// In `on:pointerdown`, `on:pointermove` and `on:lostpointercapture` of a track: how far along it the hand is, from 0 to 1,
+/// for as long as it holds.
+pub fn along(doc: &mut Document, ev: &mut Event, does: impl FnOnce(&mut Nova, f32) + 'static) {
+    let track = ev.current;
+    if ev.kind == EventKind::PointerDown && ev.button == PointerButton::Primary {
+        doc.set_pointer_capture(track);
+        doc.set_state(track, Pulls);
+    } else if ev.kind == EventKind::LostPointerCapture {
+        doc.take_state::<Pulls>(track);
+    }
+    if doc.state::<Pulls>(track).is_some() {
+        let r = doc.rect(track).raw();
+        let to = ((ev.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+        soon(doc, move |nova| does(nova, to));
+    }
+}
+
+/// A field shows what is known of it, also when nobody typed that there.
+pub fn holds(doc: &mut Document, id: &str, words: &str) {
+    if let Some(field) = doc.get_element_by_id(id).filter(|it| doc.input_value(*it) != words) {
+        doc.set_input_value(field, words);
+    }
+}
+
+/// The keyboard goes to what has this name, if it is drawn.
+pub fn focus(doc: &mut Document, id: &str) -> bool {
+    doc.get_element_by_id(id).inspect(|it| doc.focus(*it)).is_some()
+}
+
+/// The first of these that is drawn.
+pub fn drawn(doc: &Document, what: &str) -> Option<NodeId> {
+    drawn_in(doc, doc.root(), what)
+}
+
+/// It goes through all that is drawn, so nothing asks this in every picture.
+pub fn drawn_in(doc: &Document, at: NodeId, what: &str) -> Option<NodeId> {
+    #[cfg(test)]
+    LOOKED.set(LOOKED.get() + 1);
+    doc.query_all_in(at, what).ok()?.first().copied()
+}
+
+#[cfg(test)]
+thread_local! { pub static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+/// A menu or a sheet that a key opens comes under a pointer that lies still, and that means nothing there: it lit a second
+/// line beside the one the keys are at. As if it were out of the window, until it moves.
+pub fn rests(doc: &mut Document) {
+    if doc.has_class(doc.root(), "by-key") {
+        doc.handle_input(InputEvent::PointerLeave);
+    }
+}
+
+/// Everything that is pressed anywhere comes here.
+pub fn listen(doc: &mut Document) {
+    let root = doc.root();
+    struct Middle(Option<NodeId>);
+    struct Released(stencil_ui::Modifiers);
+    const TARGET: &str = "button, [href], [data-href], [data-go], [data-tab-file], [data-tab-thing]";
+    doc.receive_action::<Press>(root, |doc, _, pressed| {
+        pressed.now(doc);
+        true
+    });
+    doc.on_capture_event(root, EventKind::PointerDown, |doc, ev| {
+        let first = ev.button == PointerButton::Primary && ev.pointer.kind == PointerType::Mouse;
+        // A screen reader presses what lies out of sight as well. No pointer is there, so none can miss it.
+        let button = doc.closest(ev.target, "button").filter(|it| first && lies_under(doc, *it, (ev.x, ev.y)));
+        let aim =
+            button.map(|button| Aim { button, part: ev.target, at: (ev.x, ev.y), same: same_button(doc, button) });
+        let root = doc.root();
+        doc.toggle_class(root, "by-key", false);
+        if ev.button == PointerButton::Auxiliary {
+            doc.set_state(root, Middle(doc.closest(ev.target, TARGET)));
+        }
+        doc.set_state(root, Aimed(aim));
+        let presses = ev.clicks;
+        soon(doc, move |n| {
+            (n.pressed, n.presses) = (n.clock, presses);
+            n.act(nova_desk::Desk::somebody_is_here);
+        });
+    });
+    doc.on_capture_event(root, EventKind::Click, |doc, ev| {
+        let root = doc.root();
+        if let Some(Released(mods)) = doc.take_state::<Released>(root) {
+            ev.mods = mods;
+        }
+        if doc.state::<Held>(root).is_none_or(|it| !it.middle) {
+            doc.set_state(root, Held { apart: ev.mods.primary.then_some(ev.mods.shift), middle: false });
+        }
+        // A sign inside a fold or a switch can name a session of its own.
+        if wants_tab(doc)
+            && let Some(at) = doc.closest(ev.target, "[data-tab-thing]")
+            && let Some(id) = doc.attr(at, "data-tab-thing").and_then(|it| it.text()?.parse().ok())
+        {
+            taken(ev);
+            open(doc, move |n| n.act_then_type(|d| d.go(nova_desk::View::Thing(id))));
+        }
+    });
+    doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
+        soon(doc, |n| {
+            n.presses = 1;
+            n.act(nova_desk::Desk::somebody_is_here);
+        });
+        let root = doc.root();
+        doc.set_state(root, Held { apart: ev.mods.primary.then_some(ev.mods.shift), middle: false });
+        doc.toggle_class(root, "by-key", true);
+        if ev.key == Some(Key::Tab) {
+            // Now the keyboard is there, and what comes into sight for it scrolls with the next picture.
+            soon(doc, |n| {
+                n.later(|doc, _| {
+                    if lies_under_nova(doc) {
+                        hand(doc, crate::nova::Nova::puts_away);
+                    }
+                });
+            });
+        }
+    });
+    doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
+        let root = doc.root();
+        soon(doc, |n| n.pressed = n.clock);
+        if ev.button == PointerButton::Auxiliary
+            && let Some(Middle(Some(it))) = doc.take_state::<Middle>(root)
+            && doc.hit_test(ev.x, ev.y).and_then(|at| doc.closest(at, TARGET)) == Some(it)
+            && doc.attr(it, "disabled").is_none()
+        {
+            doc.set_state(root, Held { apart: Some(ev.mods.shift), middle: true });
+            doc.click(it);
+            doc.set_state(root, Held { apart: None, middle: false });
+        }
+        let aim = doc.state_mut::<Aimed>(root).and_then(|it| it.0.take());
+        if let Some(target) =
+            aim.filter(|_| ev.button == PointerButton::Primary).and_then(|aim| aim.lost(doc, (ev.x, ev.y)))
+        {
+            // The kit takes the keys at release. Its programmatic click comes without them.
+            doc.set_state(root, Released(ev.mods));
+            doc.click(target);
+            doc.take_state::<Released>(root);
+            doc.take_state::<Held>(root);
+        }
+    });
+}
+
+/// What has the keyboard stands under Nova's talk, where nobody sees it.
+fn lies_under_nova(doc: &mut Document) -> bool {
+    let Some(at) = doc.focused() else { return false };
+    let it = doc.rect(at).raw();
+    let above = doc.hit_test(it.x + it.w / 2.0, it.y + it.h / 2.0);
+    doc.closest(at, ".reach-in").is_none() && above.is_some_and(|it| doc.closest(it, ".reach-in").is_some())
+}
+
+/// How far a hand that wants to press moves at most.
+const STILL: f32 = 4.0;
+
+/// The button that the pointer went down on.
+struct Aim {
+    button: NodeId,
+    /// What of it was under the pointer, like its sign.
+    part: NodeId,
+    at: (f32, f32),
+    /// Its selector and words, so a redraw that replaces its node does not lose the press.
+    same: Option<(String, String)>,
+}
+
+struct Aimed(Option<Aim>);
+
+fn same_button(doc: &Document, button: NodeId) -> Option<(String, String)> {
+    let words = doc.text_content(button);
+    let safe = |node, name| {
+        let s = doc.attr(node, name)?.text()?;
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+            .then(|| s.into_owned())
+    };
+    if let Some(id) = safe(button, "id") {
+        return Some((format!("#{id}"), words));
+    }
+    let does = safe(button, "data-does")?;
+    let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
+    Some((format!("#{host} [data-does=\"{does}\"]"), words))
+}
+
+fn lies_under(doc: &Document, button: NodeId, (x, y): (f32, f32)) -> bool {
+    doc.hit_test(x, y).is_some_and(|hit| doc.inclusive_ancestors(hit).any(|it| it == button))
+}
+
+impl Aim {
+    /// The kit counts a press where the pointer is let go. While agents work, a button moves in the meantime, gets
+    /// another sign, or is rebuilt with the same words, and a person who held still has pressed it all the same.
+    fn lost(&self, doc: &Document, (x, y): (f32, f32)) -> Option<NodeId> {
+        if (x - self.at.0).hypot(y - self.at.1) > STILL {
+            return None;
+        }
+        if doc.contains(self.button) {
+            let missed = doc.attr(self.button, "disabled").is_none()
+                && !(doc.contains(self.part) && lies_under(doc, self.button, (x, y)));
+            return missed.then_some(self.button);
+        }
+        let (selector, words) = self.same.as_ref()?;
+        let all = doc.query_all(selector).ok()?;
+        let [now] = all.as_slice() else { return None };
+        (doc.attr(*now, "disabled").is_none() && doc.text_content(*now) == *words).then_some(*now)
+    }
+}
+
+/// The same from the middle of a handler, when what it means is only known there: letters that were typed, what
+/// was chosen.
+#[track_caller]
+pub fn hand(doc: &mut Document, job: impl FnOnce(&mut Nova) + 'static) {
+    // Custom click handlers come here too. Only `open` takes a middle click.
+    if doc.state::<Held>(doc.root()).is_some_and(|it| it.middle) {
+        return;
+    }
+    said(Location::caller());
+    wait(doc, Box::new(job), true);
+}
+
+/// For what comes many times between two pictures, or while one is made: scrolling, pulling, a pointer that passes. It is
+/// done once before the next picture.
+pub fn soon(doc: &mut Document, job: impl FnOnce(&mut Nova) + 'static) {
+    wait(doc, Box::new(job), false);
+}
+
+fn wait(doc: &mut Document, job: Job, now: bool) {
+    let root = doc.root();
+    if doc.state::<Waiting>(root).is_none() {
+        doc.set_state(root, Waiting::default());
+    }
+    if let Some(waiting) = doc.state_mut::<Waiting>(root) {
+        waiting.jobs.push(job);
+        waiting.now |= now;
+    }
+    doc.wake_at(doc.now);
+}
+
+/// Something was pressed or typed that does not wait for the next picture.
+pub fn urgent(doc: &Document) -> bool {
+    doc.state::<Waiting>(doc.root()).is_some_and(|waiting| waiting.now)
+}
+
+/// Everything that was handed over since the last time.
+pub fn take(doc: &mut Document) -> Vec<Job> {
+    let root = doc.root();
+    doc.state_mut::<Waiting>(root).map_or(vec![], |waiting| std::mem::take(waiting).jobs)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf};
+
+    use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
+
+    use crate::tests::Screen;
+
+    /// The kit hears a closure only where it is written. One that comes through a name or a function goes up as an action
+    /// that nobody takes, and the button is dead. `Press::clone` lets nothing through but a press.
+    #[test]
+    fn nothing_that_is_pressed_or_typed_is_lost() {
+        let mut left = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut heard = 0;
+        while let Some(it) = left.pop() {
+            left.extend(it.read_dir().into_iter().flatten().map(|it| it.unwrap().path()));
+            let text = fs::read_to_string(&it).unwrap_or_default();
+            let all = text.split(" on:").skip(1).filter_map(|it| it.split_once("={"));
+            for (kind, does) in all.filter(|(kind, _)| kind.bytes().all(|it| it.is_ascii_lowercase())) {
+                let there = ["|", "move |", "press(", "opens(", "press::opens(", "Press::clone("]
+                    .iter()
+                    .any(|begins| does.starts_with(begins));
+                let block = does.starts_with('{')
+                    && does.split("}}").next().is_some_and(|it| it.contains("press(") || it.contains("opens("));
+                assert!(there || block, "{}: on:{kind}={{{}", it.display(), does.chars().take(60).collect::<String>());
+                heard += 1;
+            }
+        }
+        assert!(heard > 300, "{heard}");
+    }
+
+    /// Whatever goes to a thing, a page or a file does it by `opens` or `open`, so that Cmd and the middle button work there.
+    /// Found by what a press calls, so that a new one is found as well.
+    #[test]
+    fn what_opens_something_opens_it_in_a_tab_of_its_own_too() {
+        /// What has no tab of its own: it only stands beside its session. Then a dialog that asks for files, and a letter that
+        /// is typed beside a talk and goes into its box.
+        const ONLY_BESIDE: [&str; 4] =
+            ["View::Changes(", "View::Windows(", "n.choose(", "(doc, move |n| n.act(|d| d.go(View::Thing(thing)))"];
+        const GOES: [&str; 14] = [
+            "d.go(",
+            "d.visit(",
+            "d.go_to(",
+            "d.follow(",
+            ".look_beside(",
+            ".page_beside(",
+            "follow(n",
+            "files::open(n",
+            "open_file(n",
+            "visit(n",
+            "reads(n",
+            "takes(n, thing, hit",
+            "go(n, hit",
+            "go_to(n",
+        ];
+        let inner = |text: &str| {
+            let mut open = 0;
+            let end = text.char_indices().find(|(_, it)| {
+                open += i32::from(*it == '(') - i32::from(*it == ')');
+                open == 0
+            });
+            text[..end.map_or(0, |it| it.0)].to_owned()
+        };
+        let finds = |text: &str| {
+            let mut all = vec![];
+            for by in ["press(", "hand(", "opens(", "open("] {
+                for (at, _) in text
+                    .match_indices(by)
+                    .filter(|(at, _)| !text[..*at].ends_with(|it: char| it.is_alphanumeric() || "_.".contains(it)))
+                {
+                    let does = inner(&text[at + by.len() - 1..]);
+                    if does.contains("move |n")
+                        && does.len() < 1500
+                        && GOES.iter().any(|it| does.contains(it))
+                        && !ONLY_BESIDE.iter().any(|it| does.contains(it))
+                    {
+                        all.push((by.starts_with("open"), does));
+                    }
+                }
+            }
+            all
+        };
+        assert_eq!(
+            finds("on:click={press(move |n| n.act(|d| d.go(View::Thing(it))))}>")
+                .iter()
+                .map(|it| it.0)
+                .collect::<Vec<_>>(),
+            [false],
+            "one that forgets it is found"
+        );
+        let mut left = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let (mut right, mut wrong) = (0, vec![]);
+        while let Some(it) = left.pop() {
+            left.extend(it.read_dir().into_iter().flatten().map(|it| it.unwrap().path()));
+            let name = it.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".rs")
+                || ["tests.rs", "scene.rs", "replay.rs", "storm.rs", "crowd.rs"].iter().any(|end| name.ends_with(end))
+            {
+                continue;
+            }
+            let text = fs::read_to_string(&it).unwrap_or_default();
+            for (well, does) in finds(text.split("#[cfg(test)]\nmod tests {").next().unwrap()) {
+                if well { right += 1 } else { wrong.push(format!("{}: {does}", it.display())) }
+            }
+        }
+        assert!(wrong.is_empty(), "said with `press` or `hand`, so Cmd does nothing there:\n{}", wrong.join("\n"));
+        assert!(right > 25, "{right}");
+    }
+
+    /// In Japanese Enter takes the word that is being put together, and Escape leaves it. The kit gives neither to a
+    /// listener so long, and no field has to ask.
+    #[test]
+    fn enter_and_escape_are_for_a_word_that_is_still_put_together() {
+        let mut s = Screen::new();
+        let composes = |s: &mut Screen| {
+            s.does(InputEvent::Preedit { text: "にほん".into(), cursor: None });
+            s.key(Key::Enter, Modifiers::default());
+            s.key(Key::Escape, Modifiers::default());
+        };
+        let takes = |s: &mut Screen| {
+            s.types("日本");
+            s.key(Key::Enter, Modifiers::default());
+        };
+        s.until("the agents were looked for", |s| s.all(".agents-come").is_empty());
+        s.press(".pane.on .field");
+        s.types("say ");
+        composes(&mut s);
+        s.run(400.0);
+        assert!(s.window.nova.desk.threads().is_empty(), "nothing was sent");
+        takes(&mut s);
+        s.until("the message", |s| s.says(".answer") == "日本");
+        // A field that goes by `ends`, in what Escape would close.
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        crate::control::itself::knows(&mut s.window.nova);
+        s.until("its field", |s| !s.all("#remember").is_empty());
+        s.press("#remember");
+        s.types("Say ");
+        composes(&mut s);
+        s.run(400.0);
+        assert!(s.window.nova.desk.memories().is_empty() && s.all("#remember").len() == 1, "it still stands there");
+        takes(&mut s);
+        s.until("it is remembered", |s| s.window.nova.desk.memories().iter().any(|it| it.text.contains("日本")));
+    }
+
+    fn down(s: &mut Screen, node: NodeId) -> (f32, f32) {
+        down_with(s, node, Modifiers::default())
+    }
+
+    fn down_with(s: &mut Screen, node: NodeId, mods: Modifiers) -> (f32, f32) {
+        let ((x, y), pointer) = (s.middle(node), Pointer::default());
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        s.does(InputEvent::PointerDown { x, y, button: PointerButton::Primary, clicks: 1, pointer, mods });
+        s.frame();
+        (x, y)
+    }
+
+    fn up(s: &mut Screen, at: (f32, f32)) {
+        up_with(s, at, Modifiers::default());
+    }
+
+    fn up_with(s: &mut Screen, (x, y): (f32, f32), mods: Modifiers) {
+        let pointer = Pointer::default();
+        s.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
+        s.run(48.0);
+    }
+
+    #[test]
+    fn a_session_that_moves_under_cmd_still_opens_behind() {
+        let mut s = Screen::new();
+        s.say("say Opening hours");
+        s.until("the answer", |s| s.says(".answer").contains("Opening hours"));
+        let other = s.window.nova.here().unwrap();
+        let tab = s.window.nova.desk.tab().unwrap().id;
+        s.press("#new-tab");
+        s.window.nova.act(|d| d.close_tab(tab));
+        s.run(400.0);
+        let here = s.window.nova.here().unwrap();
+        assert_ne!(here, other);
+        assert_eq!(s.window.nova.desk.tabs().len(), 1);
+        let row = s.one(&format!("#side-{other}"));
+        let cmd = Modifiers { primary: true, ..Modifiers::default() };
+        let at = down_with(&mut s, row, cmd);
+        s.window.ui.set_style(row, "transform: translateY(80px)");
+        s.frame();
+        assert!(!super::lies_under(&s.window.ui, row, at));
+        up_with(&mut s, at, cmd);
+        s.window.ui.set_style(row, "");
+        s.still("behind");
+        assert_eq!(s.window.nova.desk.tabs().len(), 2);
+        assert_eq!(s.window.nova.here(), Some(here));
+        let row = s.one(&format!("#side-{other}"));
+        s.press_modified(row, PointerButton::Primary, Modifiers { shift: true, ..cmd });
+        assert_eq!(s.window.nova.here(), Some(other));
+        assert_eq!(s.window.nova.desk.tabs().len(), 1, "the empty tab went when it was left");
+        s.still("in-front");
+    }
+
+    /// Something above it comes or goes between down and up, as when an agent answers.
+    #[test]
+    fn a_button_that_moves_away_under_the_pointer_is_pressed() {
+        let mut s = Screen::new();
+        // Before that the box of the very first tab is only a line that says so, without its buttons.
+        s.until("the agents were looked for", |s| s.all(".agents-come").is_empty());
+        let thing = s.window.nova.here().unwrap();
+        let plus = s.one(&format!("#plus-{thing}"));
+        let menu = |s: &mut Screen, way: f32| {
+            let files = |s: &mut Screen, all: Vec<String>| {
+                s.window.nova.act(|d| d.attach(thing, all));
+                s.run(48.0);
+            };
+            files(s, vec![]);
+            let (x, y) = down(s, plus);
+            files(s, vec!["/shop/hours.txt".into()]);
+            let now = s.middle(plus);
+            assert!((now.1 - y).abs() > 16.0, "it has moved: {y}, {now:?}");
+            up(s, (x + way, y));
+            s.says(".pop:not(.closing) .mi").contains("Connect a service")
+        };
+        assert!(!menu(&mut s, 60.0), "whoever lets go elsewhere does not want it");
+        assert!(menu(&mut s, 0.0));
+    }
+
+    /// The sign in the round button changes when the agent begins. What the pointer went down on is gone then.
+    #[test]
+    fn stop_is_pressed_though_its_sign_changes_under_the_pointer() {
+        let mut s = Screen::new();
+        s.say("sleep 900\nsay Hello\nsleep 60000");
+        s.until("it was sent", |s| !s.all(".send .send-ring").is_empty());
+        let ring = s.one(".send .send-ring");
+        let at = down(&mut s, ring);
+        s.until("the agent begins", |s| !s.all(".send.stops").is_empty());
+        assert!(!s.window.nova.desk.running().is_empty());
+        up(&mut s, at);
+        s.until("it stops", |s| s.window.nova.desk.running().is_empty());
+    }
+
+    /// A redraw replaces a button's node between down and up: the same button with the same words is still pressed,
+    /// and one whose words changed is not.
+    #[test]
+    fn a_button_that_is_rebuilt_between_down_and_up_is_pressed() {
+        use super::press;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use stencil_ui::{Tag, ui};
+        let mut s = Screen::new();
+        let host = s.one(".window");
+        let hits = Rc::new(Cell::new(0usize));
+        let draw = |s: &mut Screen, label: &str| {
+            let slot = s.window.ui.create(Tag::Div);
+            s.window.ui.append(host, slot);
+            let h = Rc::clone(&hits);
+            let node = ui!(retain &mut s.window.ui, slot => <button id="rebuilt-test" on:click={press(move |_| h.set(h.get() + 1))}>{label}</button>);
+            s.frame();
+            (slot, node)
+        };
+        let (s1, first) = draw(&mut s, "Sign out");
+        let at = down(&mut s, first);
+        s.window.ui.remove(s1);
+        let (s2, second) = draw(&mut s, "Sign out");
+        assert_ne!(first, second);
+        up(&mut s, at);
+        assert_eq!(hits.get(), 1, "same button with same words is pressed");
+
+        let at = down(&mut s, second);
+        s.window.ui.remove(s2);
+        let (_, third) = draw(&mut s, "Remove");
+        assert_ne!(second, third);
+        up(&mut s, at);
+        assert_eq!(hits.get(), 1, "a button whose words changed is not pressed");
+    }
+
+    #[test]
+    fn a_rebuilt_button_uses_the_keys_held_at_release() {
+        use super::opens;
+        use std::{cell::RefCell, rc::Rc};
+        use stencil_ui::{Tag, ui};
+        let mut s = Screen::new();
+        let host = s.one(".window");
+        let tabs = Rc::new(RefCell::new(vec![]));
+        let draw = |s: &mut Screen| {
+            let slot = s.window.ui.create(Tag::Div);
+            s.window.ui.append(host, slot);
+            let tabs = Rc::clone(&tabs);
+            let node = ui!(retain &mut s.window.ui, slot =>
+                <button id="rebuilt-open" on:click={opens(move |n| tabs.borrow_mut().push(n.desk.in_a_tab()))}>"Open"</button>
+            );
+            s.frame();
+            (slot, node)
+        };
+        let plain = Modifiers::default();
+        let cmd = Modifiers { primary: true, ..plain };
+        let shift = Modifiers { shift: true, ..cmd };
+        for (from, to) in [(cmd, cmd), (cmd, shift), (shift, plain)] {
+            let (slot, first) = draw(&mut s);
+            let at = down_with(&mut s, first, from);
+            s.window.ui.remove(slot);
+            let (slot, next) = draw(&mut s);
+            assert_ne!(first, next);
+            up_with(&mut s, at, to);
+            s.window.ui.remove(slot);
+        }
+        assert_eq!(*tabs.borrow(), [Some(false), Some(true), None]);
+    }
+}
