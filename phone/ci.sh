@@ -102,7 +102,10 @@ walk() (
     [[ $NOVA_FIXTURE == http://127.0.0.1:* ]]
     if [[ ! -d $lane ]]; then
         mkdir -p "$lane"
-        cp -R phone/{App,Tests,Shared,Walk,Widget,project.yml} "$lane/"
+        # App's vector marks point to the desktop artwork outside this lane.
+        step="staging artwork"
+        cp -RL phone/{App,Tests,Shared,Walk,Widget,project.yml} "$lane/"
+        python3 phone/check-assets.py "$lane/App/Assets.xcassets"
         cp -R "$root/phone/NovaCore.xcframework" "$lane/NovaCore.xcframework"
     fi
     cd "$lane"
