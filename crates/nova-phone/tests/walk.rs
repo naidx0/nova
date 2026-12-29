@@ -210,6 +210,15 @@ async fn home_receipt_waits_for_the_computer() {
     screen.press(json!({"action":"send","thread":id,"text":text}));
     screen.until("permission", |v| v["needs"][0]["row"]["ask"].is_string()).await;
     let ask = screen.view["needs"][0]["row"]["ask"].clone();
+    // The desk opens the first waiting card automatically. Check both renderings
+    // by turning that exact card before looking for its compact notice.
+    screen.until("open Inbox permission", |v| v["inbox"]["rows"][0]["card"]["shows"]["command"] == "cargo test").await;
+    let row = &screen.view["inbox"]["rows"][0];
+    let expanded = row["card"]["buttons"].as_array().unwrap();
+    assert!(expanded.iter().any(|it| it["words"] == "Allow" && it["main"] == true));
+    assert!(expanded.iter().any(|it| it["words"] == "Do not allow" && it["alternative"] == true));
+    screen.press(json!({"action":"turn","at":row["at"]}));
+    screen.until("compact Inbox permission", |v| v["inbox"]["rows"][0]["card"].is_null()).await;
     let approval = screen.view["inbox"]["rows"]
         .as_array()
         .unwrap()
