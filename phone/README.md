@@ -1,0 +1,45 @@
+# Nova for iPhone
+
+Swift 6 and SwiftUI on iOS 26. The app uses the same Rust desk as the desktop window. Swift sends typed actions and applies row changes. The Rust worker owns the encrypted roads and the desk. The iPhone keeps the device record in Keychain.
+
+## Make a development build
+
+Use the existing checkout on the phone branch. From its root on an Apple silicon Mac with Xcode 26, the iOS 26 simulator runtime, rustup and XcodeGen, run the following commands.
+
+```sh
+bash phone/check-ios.sh
+(cd phone && xcodegen generate --spec project.yml)
+open phone/Nova.xcodeproj
+```
+
+The script creates a static XCFramework for arm64 iPhones and simulators. The project, framework and Info.plist are generated. Regenerate after changes to the Rust library, headers or project spec. Use the Nova scheme. For local work with the pretend computer, use the walk below. Never connect personal accounts in a test.
+
+## Run the checks
+
+Run commands from the repository root. A Linux computer can run the first four checks with Swift 6, Rust from rust-toolchain.toml and a C toolchain.
+
+```sh
+bash phone/Tests/check.sh
+cargo test --locked -p nova-phone
+cargo test --locked -p nova-road --features relay-test --example phone
+bash phone/host-walk.sh
+```
+
+The host walk links the production Swift adapter and C module directly to Rust. A throwaway computer runs a real Nova host and pretend agent beside a private relay. The walk opens a session, types in two edits, sends and waits for a completed reply. A separate check asks the host to count turns and relay traffic. This exercises no UIKit, camera, biometrics or device Keychain.
+
+On the Mac, run the simulator walk in an empty output directory.
+
+```sh
+export OUT="$(mktemp -d)"
+bash phone/ci.sh
+```
+
+The simulator test passes a loopback control URL to a Debug simulator build. Only the fixture supplies the invitation and bypasses device authentication. The test still has to pair over the encrypted road. Keep invitations, profiles and raw result bundles out of published artifacts. Verify the commit in phone-out/latest.json before reading the matching log, pictures and walk.mp4. A successful first walk covers only pairing, opening, sending and seeing the reply. See GOAL.md for the full acceptance criteria.
+
+## Before TestFlight
+
+- Register explicit bundle identifiers with the developer team. Set up signing and provisioning for the app and any extensions. Verify Release excludes the simulator fixture.
+- Test Face ID, fallback authentication, background privacy, camera pairing, Keychain persistence and local network permission on physical iPhones. Test the smallest and largest supported screens with VoiceOver, accessibility text sizes and Reduce Motion.
+- For notifications from outside the app, establish a privacy-preserving APNs delivery path, request permission in context, enable the push entitlement and verify device registration and revocation. Keep private content off the lock screen. Do not embed provider credentials. A developer account alone does not provide push delivery.
+- Configure app groups and extension provisioning for any widget or Live Activity. Share only the minimum display state. Verify lock-screen actions against the current Rust desk.
+- Review dependencies, required-reason API declarations, privacy disclosures, icons and encryption export compliance. Archive a signed Release build, validate it, and arrange a separate authorized TestFlight upload. This workflow makes no release.
