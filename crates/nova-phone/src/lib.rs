@@ -192,6 +192,12 @@ fn reach(state: Reach) -> &'static str {
     }
 }
 
+// Before the first greeting Desk::link uses the road itself as the name.
+// Match the actual endpoint, not lookalike names or text in a conversation.
+fn computer_name<'a>(name: &'a str, road: Option<&str>) -> &'a str {
+    if name.is_empty() || Some(name) == road { "Computer" } else { name }
+}
+
 fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) -> io::Result<Value> {
     let (mut view, changed) = tab::with_saved(desk, page);
     if changed {
@@ -226,10 +232,28 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
     );
     view["nova"] = json!(desk.nova());
     view["inbox"] = json!(inbox.view(desk));
+    // The shared projection also supplies the default and new-work picker labels.
+    for c in desk.computers() {
+        let label = computer_name(c.name, c.road);
+        if label == c.name {
+            continue;
+        }
+        if view["computer"] == c.name {
+            view["computer"] = json!(label);
+        }
+        if view["places"]["computer"] == c.name {
+            view["places"]["computer"] = json!(label);
+        }
+        if let Some(options) = view["places"].get_mut("computers").and_then(Value::as_array_mut) {
+            for option in options.iter_mut().filter(|option| option[1] == c.name) {
+                option[1] = json!(label);
+            }
+        }
+    }
     view["computers"] = Value::Array(
         desk.own_computers()
             .into_iter()
-            .map(|(n, c)| json!({"n":n,"name":c.name,"words":c.words,"reach":reach(c.reach)}))
+            .map(|(n, c)| json!({"n":n,"name":computer_name(c.name, c.road),"words":c.words,"reach":reach(c.reach)}))
             .collect(),
     );
     if let Some(rows) = view["threads"].as_array_mut() {
@@ -240,7 +264,7 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
                 if row["state"] == "working" {
                     row["line"] = json!(desk.does_now(id));
                 }
-                row["computer"] = json!(c.name);
+                row["computer"] = json!(computer_name(c.name, c.road));
                 row["reach"] = json!(reach(c.reach));
             }
         }
@@ -400,5 +424,25 @@ async fn run(
             ()=tokio::time::sleep(Duration::from_millis(delay as u64))=>desk.time(now()),
         }
         changed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_computer_never_displays_its_road() {
+        let root = tempfile::tempdir().unwrap();
+        let mut desk = Desk::open(Vec::new(), now(), [1; 16]);
+        let road = format!("{:064x}", 42);
+        desk.link(&road);
+        drop(desk.take());
+        let view = projection(&desk, root.path(), &mut vec![], &tab::Inbox::default()).unwrap();
+        assert!(view["computers"][0]["name"] == "Computer");
+        assert!(view["computer"] == "Computer");
+        assert!(view["places"].is_null());
+        assert_eq!(computer_name("Studio", Some(&road)), "Studio");
+        assert!(!view.to_string().contains(&road));
     }
 }
