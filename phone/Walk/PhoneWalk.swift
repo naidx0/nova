@@ -176,7 +176,7 @@ final class PhoneWalk: XCTestCase {
         do {
             try await walk()
         } catch {
-            attach("21 \(step)Failure")
+            if app.state == .runningForeground { attach("21 \(step)Failure") }
             throw error
         }
     }
@@ -623,12 +623,24 @@ final class PhoneWalk: XCTestCase {
         // Keep accessibility snapshots out of both 16-second windows and the calibration pause.
         try await Task.sleep(for: .seconds(42))
         let end = app.staticTexts["All harbour checks are complete and the log is closed."]
-        try require(end.waitForExistence(timeout: 45))
-        try require(stop.waitForNonExistence(timeout: 10))
-        try require(end.isHittable)
-        try require(end.frame.maxY <= field.frame.minY)
-        try picture("17 Logbook")
+        // Keep the failed assertion and evidence even if a scroll regression
+        // leaves the last line outside the viewport. Still measure cold starts.
+        var logFailure: Error?
+        do {
+            try require(end.waitForExistence(timeout: 45))
+            try require(stop.waitForNonExistence(timeout: 10))
+            try require(end.isHittable)
+            try require(end.frame.maxY <= field.frame.minY)
+            try picture("17 Logbook")
+        } catch {
+            logFailure = error
+            attach("21 LogbookFailure")
+        }
         step = "ColdStart"
         try await coldStarts(base)
+        if let logFailure {
+            step = "Logbook"
+            throw logFailure
+        }
     }
 }
