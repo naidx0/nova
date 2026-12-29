@@ -1,4 +1,10 @@
 import Foundation
+import Observation
+#if os(iOS)
+import os
+
+private let startup = OSSignposter(subsystem: "app.nova.phone", category: "Startup")
+#endif
 #if canImport(Security)
 import Security
 #endif
@@ -20,6 +26,10 @@ private final class Record {
     #endif
 
     func read(_ buffer: UnsafeMutablePointer<UInt8>, capacity: Int) -> Int32 {
+        #if os(iOS)
+        let interval = startup.beginInterval("Read identity")
+        defer { startup.endInterval("Read identity", interval) }
+        #endif
         var data = memory
         if !temporary {
             #if canImport(Security)
@@ -96,12 +106,13 @@ private final class Handle: @unchecked Sendable {
     deinit { nova_close(pointer) }
 }
 
-@MainActor
+@MainActor @Observable
 final class Core {
+    private(set) var previewing = true
     private var handle: Handle?
     private var recovering = false
     private var serial: UInt64 = 0
-    lazy var desk = PhoneDesk { [weak self] text in
+    @ObservationIgnored lazy var desk = PhoneDesk { [weak self] text in
         guard let self, let handle = self.handle, nova_press(handle.pointer, self.serial + 1, text) else { return nil }
         self.serial += 1
         return self.serial
@@ -129,9 +140,30 @@ final class Core {
             do {
                 guard let frame else { throw CocoaError(.coderReadCorrupt) }
                 if self.recovering && frame.full != true { throw CocoaError(.coderReadCorrupt) }
+                let starting = self.previewing
                 try self.desk.apply(frame)
+                self.previewing = frame.preview == true
+                #if os(iOS)
+                if starting {
+                    let stage: StaticString = self.previewing ? "PreviewLoaded" : "FirstCoreResponse"
+                    startup.emitEvent(stage)
+                    #if DEBUG && targetEnvironment(simulator)
+                    FrameProbe.stage(stage)
+                    #endif
+                }
+                #endif
                 self.recovering = false
+                #if os(iOS)
+                if self.previewing || frame.view.rows?.fresh.contains(where: { $0.live == true }) == true {
+                    DisplayAck.once { [weak handle] in
+                        if let handle { nova_drawn(handle.pointer) }
+                    }
+                } else {
+                    nova_drawn(handle.pointer)
+                }
+                #else
                 nova_drawn(handle.pointer)
+                #endif
             } catch {
                 // Never acknowledge a splice we could not apply. Request one clean
                 // snapshot, with no replay of the action that produced the bad frame.
@@ -140,6 +172,7 @@ final class Core {
                     self.recovering = true
                     return
                 }
+                self.previewing = false
                 self.desk.note = "Couldn’t read the desk. Reopen Nova."
             }
         }

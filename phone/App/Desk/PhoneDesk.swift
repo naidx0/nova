@@ -27,6 +27,7 @@ import Observation
     private(set) var model: [String]?
     private(set) var running = false
     private(set) var older = false
+    @ObservationIgnored private var growing: (id: String, stream: ParagraphStream)?
     private(set) var rows: [TalkRow] = []
     let pictures = PictureRequests()
     private(set) var attachments: [String] = []
@@ -60,18 +61,27 @@ import Observation
         guard frame.ack >= ack else { return }
         let change = frame.view
         if let splice = change.rows {
+            let range = try splice.range(in: frame.full == true ? 0 : rows.count)
+            if frame.full == true { growing = nil }
+            var fresh = splice.fresh
+            for i in fresh.indices {
+                let id = fresh[i].id
+                if fresh[i].live == true, let text = fresh[i].text {
+                    if growing?.id != id { growing = (id, ParagraphStream()) }
+                    growing?.stream.accept(text)
+                    fresh[i].paragraphs = growing?.stream.blocks
+                } else if growing?.id == id { growing = nil }
+            }
             if frame.full == true {
-                _ = try splice.range(in: 0)
-                rows = splice.fresh
+                rows = fresh
             } else {
-                let range = try splice.range(in: rows.count)
                 if reading, case .same = change.current,
                    splice.fresh.contains(where: { row in
                        row.md == true && row.live == false && rows[range].contains { $0.id == row.id && $0.live == true }
                    }) {
                     doneFeedback &+= 1
                 }
-                rows.replaceSubrange(range, with: splice.fresh)
+                rows.replaceSubrange(range, with: fresh)
             }
             #if DEBUG && targetEnvironment(simulator)
             FrameProbe.receive(splice.fresh)

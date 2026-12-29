@@ -5,14 +5,14 @@ struct AnswerText: View {
     let rowID: String
     let markdown: Bool
     let live: Bool?
+    let paragraphs: [String]?
 
     var body: some View {
         // Completed paragraphs keep their layout as the last one grows.
-        if live == true && text.utf8.count > 1024 {
-            let blocks = StreamingText.blocks(text)
+        if live == true, let blocks = paragraphs, blocks.count > 1 {
             LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(blocks.indices, id: \.self) { index in
-                    LiveParagraph(text: blocks[index]).equatable()
+                    LiveParagraph(text: blocks[index], rowID: rowID, index: index, closed: index + 1 < blocks.count).equatable()
                 }
             }
             .accessibilityElement(children: .contain)
@@ -45,7 +45,14 @@ struct AnswerText: View {
 private struct LiveParagraph: View, Equatable {
     let text: String
 
+    let rowID: String
+    let index: Int
+    let closed: Bool
+
     var body: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        let _ = FrameProbe.renderedBlock(rowID, index, closed: closed)
+        #endif
         Text(verbatim: text)
     }
 }

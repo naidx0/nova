@@ -1,18 +1,18 @@
 import Foundation
 
-struct TalkArtifact: Decodable, Sendable {
+struct TalkArtifact: Decodable, Sendable, Equatable {
     let name: String
     let kind, file, url, fact: String?
     let old: Bool?
 }
 
-struct TalkPass: Decodable, Sendable {
+struct TalkPass: Decodable, Sendable, Equatable {
     let between, says: String
     let answer: Bool
     let more, stands, cancels: String?
 }
 
-struct TalkFile: Decodable, Sendable {
+struct TalkFile: Decodable, Sendable, Equatable {
     let path: String
     let lines: [Int]?
     var name: String { path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path }
@@ -143,5 +143,26 @@ enum StreamingText {
         if parts.isEmpty { return [text] }
         parts.append(String(decoding: bytes[start...], as: UTF8.self))
         return parts
+    }
+}
+
+/// Keep the immutable prefix across frames. A replacement (including after a
+/// reconnect) invalidates the prefix if even one byte of a closed block differs.
+struct ParagraphStream {
+    private var previous = ""
+    private(set) var closedBytes = 0
+    private(set) var blocks = [String]()
+
+    mutating func accept(_ text: String) {
+        let bytes = text.utf8
+        if closedBytes > bytes.count || !bytes.starts(with: previous.utf8.prefix(closedBytes)) {
+            closedBytes = 0
+            blocks.removeAll(keepingCapacity: true)
+        }
+        if !blocks.isEmpty { blocks.removeLast() }
+        let suffix = String(decoding: bytes.dropFirst(closedBytes), as: UTF8.self)
+        blocks.append(contentsOf: StreamingText.blocks(suffix))
+        closedBytes = bytes.count - (blocks.last?.utf8.count ?? 0)
+        previous = text
     }
 }

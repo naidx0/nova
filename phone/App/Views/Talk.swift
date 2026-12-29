@@ -36,12 +36,16 @@ struct Talk: View {
                     .font(.footnote).foregroundStyle(Ink.quiet)
                     .padding(.vertical, 6)
             }
-            transcript
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
+            // Resolve the inset outside the scroll view. Even when its content
+            // anchor changes the transcript cannot draw into the composer.
+            GeometryReader { viewport in
+                transcript
+                    .frame(width: viewport.size.width, height: viewport.size.height)
+                    .clipped()
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 6) {
             Composer(desk: desk)
-                .padding(.top, 6)
-                .layoutPriority(1)
         }
         .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
         .navigationTitle(desk.places == nil ? desk.session?.name ?? "Nova" : "New session")
@@ -60,7 +64,7 @@ struct Talk: View {
                         .disabled(desk.locked)
                     }
                     ForEach(readingOrder(desk.rows)) { row in
-                        TalkItem(row: row, desk: desk)
+                        TalkItem(row: row, desk: desk).equatable()
                     }
                     Color.clear.frame(height: 1).id("talk.bottom")
                         .accessibilityHidden(true)
@@ -99,11 +103,18 @@ struct Talk: View {
     }
 }
 
-private struct TalkItem: View {
+private struct TalkItem: View, Equatable {
+    nonisolated static func == (lhs: TalkItem, rhs: TalkItem) -> Bool {
+        lhs.row == rhs.row && lhs.desk === rhs.desk
+    }
+
     let row: TalkRow
     let desk: PhoneDesk
 
     var body: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        let _ = FrameProbe.rendered(row)
+        #endif
         VStack(alignment: .leading, spacing: 10) {
             if let ask = row.ask {
                 Question(row: row, ask: ask, choices: row.choices ?? [], desk: desk).id(ask)
@@ -154,7 +165,7 @@ private struct TalkItem: View {
             }
         } else {
             if let from = row.from { Text(from).font(.subheadline).foregroundStyle(Ink.quiet) }
-            AnswerText(text: text, rowID: row.id, markdown: row.md == true, live: row.live)
+            AnswerText(text: text, rowID: row.id, markdown: row.md == true, live: row.live, paragraphs: row.paragraphs)
                 .foregroundStyle(Ink.answer)
                 .textSelection(.enabled)
             if row.md == true && row.live == false {

@@ -69,9 +69,10 @@ print(next(d["udid"] for key in sorted(devices, reverse=True) if "iOS-26-" in ke
     if [[ $1 == phone ]]; then
         "${build[@]}" test-without-building -only-testing:NovaTests
     fi
+    started=$(python3 -c 'import time; print(time.time())')
     xcrun simctl io "$udid" recordVideo --codec=h264 "$evidence/walk.mp4" &
     film=$!
-    "${build[@]}" test-without-building -only-testing:PhoneWalk -resultBundlePath "$tmp/walk.xcresult"
+    "${build[@]}" test-without-building -only-testing:PhoneWalk -resultBundlePath "$tmp/walk.xcresult" | tee "$tmp/walk.log"
     if [[ $1 == phone ]]; then
         container=$(xcrun simctl get_app_container "$udid" app.nova.phone data)
         cp "$container/Documents/frame-probe.json" "$OUT/frame-probe.json"
@@ -86,7 +87,10 @@ PYTHON
     fi
     trap - EXIT
     cleanup
-    if [[ $1 == phone ]]; then test -s "$evidence/17-Logbook.png"; fi
+    if [[ $1 == phone ]]; then
+        test -s "$evidence/17-Logbook.png"
+        xcrun swift "$root/phone/Slow.swift" "$evidence/walk.mp4" "$evidence/slow.mp4" "$started" "$tmp/walk.log"
+    fi
     for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png walk.mp4; do
         [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
         [[ $(wc -c < "$evidence/$file") -le 41943040 ]] || { echo "$file is too large to publish"; exit 1; }

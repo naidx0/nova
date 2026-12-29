@@ -53,6 +53,18 @@ final class PhoneWalk: XCTestCase {
         return app.descendants(matching: .any).matching(match).firstMatch
     }
 
+    private func emptyLaunch() throws -> Double {
+        app.launchEnvironment["NOVA_EMPTY"] = "1"
+        app.launch()
+        let marker = app.staticTexts["baseline.frame"]
+        XCTAssertTrue(marker.waitForExistence(timeout: 30))
+        let duration = try XCTUnwrap(Double(marker.label))
+        XCTAssertTrue(duration.isFinite && duration > 0)
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "NOVA_EMPTY")
+        return duration
+    }
+
     func testAtTheDesk() async throws {
         let environment = ProcessInfo.processInfo.environment
         let control = try XCTUnwrap(environment["NOVA_WALK_URL"])
@@ -65,6 +77,8 @@ final class PhoneWalk: XCTestCase {
         let measure = environment["NOVA_CASE"] == "phone"
         if measure {
             app.launchEnvironment["NOVA_METRICS"] = "1"
+            let empty = try emptyLaunch()
+            app.launchEnvironment["NOVA_EMPTY_FRAME_MS"] = String(empty)
             app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
         }
         app.launch()
@@ -90,6 +104,7 @@ final class PhoneWalk: XCTestCase {
         field.tap()
         field.typeText("say Back at the gate")
         picture("03 Message")
+        print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         app.buttons["send"].tap()
         let response = words("Back at the gate", live: false)
         XCTAssertTrue(response.waitForExistence(timeout: 20))
@@ -128,6 +143,7 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(words("And: Try the east pier").waitForExistence(timeout: 20))
         let stop = app.buttons["stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         stop.tap()
         XCTAssertTrue(stop.waitForNonExistence(timeout: 20))
         picture("08 Stopped")
@@ -181,6 +197,7 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
         reveal(homeAllow, in: app.collectionViews.firstMatch)
         picture("12 Home")
+        print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         homeAllow.tap()
         XCTAssertTrue(homeAllow.waitForNonExistence(timeout: 20))
         XCTAssertTrue(newSession.exists)

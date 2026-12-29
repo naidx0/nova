@@ -7,10 +7,16 @@ import QuartzCore
 @MainActor
 final class FrameProbe: NSObject {
     private struct Report: Encodable {
+        var stagesMS: [String: Double] = [:]
+        var emptyFrameMS: Double?
+        var firstFrameRatio: Double?
         var firstFrameMS: Double?
         var launchToFrameMS: Double?
         var words = 0
         var liveUpdates = 0
+        var finishedRowRedraws = 0
+        var closedBlockRedraws = 0
+        var closedBlocksRendered = 0
         var stream: FrameGaps?
         var control: FrameGaps?
     }
@@ -19,6 +25,20 @@ final class FrameProbe: NSObject {
     private let startTime = CACurrentMediaTime()
     private let output = URL.documentsDirectory.appending(path: "frame-probe.json")
     private var visibleAt: Double?
+    private var baselineReady: ((Double) -> Void)?
+
+    static var measuringEmpty: Bool {
+        active != nil && ProcessInfo.processInfo.environment["NOVA_EMPTY"] == "1"
+    }
+
+    static func stage(_ name: StaticString) {
+        guard let probe = active else { return }
+        let key = name.description
+        if probe.report.stagesMS[key] == nil {
+            probe.report.stagesMS[key] = (CACurrentMediaTime() - probe.startTime) * 1000
+        }
+    }
+
     private var priorTick: (Double, Double)?
     private var report = Report()
     private var rowID: String?
@@ -30,19 +50,46 @@ final class FrameProbe: NSObject {
         guard active == nil, ProcessInfo.processInfo.environment["NOVA_METRICS"] == "1" else { return }
         let probe = FrameProbe()
         active = probe
+        if let value = ProcessInfo.processInfo.environment["NOVA_EMPTY_FRAME_MS"],
+           let milliseconds = Double(value), milliseconds.isFinite && milliseconds > 0 {
+            probe.report.emptyFrameMS = milliseconds
+        }
         // An interrupted launch must never leave the last run's evidence in place.
         probe.save()
     }
 
-    static func visible() {
+    static func visible(baselineReady: ((Double) -> Void)? = nil) {
         guard let probe = active, probe.visibleAt == nil else { return }
         probe.visibleAt = CACurrentMediaTime()
+        probe.baselineReady = baselineReady
+        Startup.mark("ContentAppeared")
         let link = CADisplayLink(target: probe, selector: #selector(tick(_:)))
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             let hz = Float(scene.screen.maximumFramesPerSecond)
             link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
         }
         link.add(to: .main, forMode: .common)
+    }
+
+    // Count SwiftUI body evaluations, independently of the display-link clock.
+    // IDs stay in memory. Only the aggregate counters are exported.
+    private var finished = Set<String>()
+    private var closed = Set<Int>()
+
+    static func rendered(_ row: TalkRow) {
+        guard let probe = active, row.live != true, probe.tailFrames == 0, probe.report.stream == nil else { return }
+        if !probe.finished.insert(row.id).inserted && probe.rowID != nil {
+            probe.report.finishedRowRedraws += 1
+        }
+    }
+
+    static func renderedBlock(_ id: String, _ index: Int, closed: Bool) {
+        guard let probe = active, closed, probe.rowID == id, probe.tailFrames == 0 else { return }
+        if probe.closed.insert(index).inserted {
+            probe.report.closedBlocksRendered += 1
+        } else {
+            probe.report.closedBlockRedraws += 1
+        }
     }
 
     static func receive(_ fresh: [TalkRow]) {
@@ -52,6 +99,10 @@ final class FrameProbe: NSObject {
                 if probe.rowID != row.id {
                     probe.rowID = row.id
                     probe.report.liveUpdates = 0
+                    probe.closed.removeAll()
+                    probe.report.closedBlocksRendered = 0
+                    probe.report.finishedRowRedraws = 0
+                    probe.report.closedBlockRedraws = 0
                     probe.stream = FrameGaps()
                     if let (time, next) = probe.priorTick {
                         probe.stream.tick(at: time, next: next)
@@ -78,13 +129,24 @@ final class FrameProbe: NSObject {
         priorTick = (time, next)
         if report.firstFrameMS == nil, let visibleAt, time >= visibleAt {
             let now = CACurrentMediaTime()
-            report.firstFrameMS = (now - startTime) * 1000
+            let milliseconds = (now - startTime) * 1000
+            report.firstFrameMS = milliseconds
+            Startup.mark("FirstDisplayCallback")
+            if let empty = report.emptyFrameMS {
+                report.firstFrameRatio = milliseconds / empty
+            }
             let process = ProcessInfo.processInfo
             if let raw = process.environment["NOVA_LAUNCHED_AT"], let launch = Double(raw),
                launch > 0 && launch <= process.systemUptime {
                 report.launchToFrameMS = (process.systemUptime - launch) * 1000
             }
             save()
+            if let baselineReady {
+                link.invalidate()
+                self.baselineReady = nil
+                baselineReady(milliseconds)
+                return
+            }
         }
 
         if report.stream != nil {

@@ -18,7 +18,7 @@ extension KeyedDecodingContainer {
 
 struct DeskFrame: Decodable, Sendable {
     let ack: UInt64
-    let full, goes: Bool?
+    let full, goes, preview: Bool?
     let paired, pairing: Bool
     let note: String?
     let copy: PictureReply?
@@ -69,7 +69,8 @@ struct RowChange: Decodable, Sendable {
     }
 }
 
-struct TalkRow: Decodable, Identifiable, Sendable {
+struct TalkRow: Decodable, Identifiable, Sendable, Equatable {
+    var paragraphs: [String]?
     let id: String
     let text, by, from, note: String?
     let live, md: Bool?

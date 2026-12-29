@@ -70,3 +70,17 @@ extension ReadingTests {
         }
     }
 }
+
+extension ReadingTests {
+    func testAppendOnlyReplacesLiveTailAndHandlesRewriting() {
+        var stream = ParagraphStream()
+        let first = String(repeating: "one 🌊 ", count: 400)
+        for value in [first, first + "\n", first + "\n\nnext", first + "\n\nnext\n\n", "other\n\ntext", ""] {
+            stream.accept(value)
+            XCTAssertEqual(stream.blocks.joined(separator: "\n\n"), value)
+            if value.hasPrefix(first + "\n\n") {
+                XCTAssertEqual(stream.closedBytes, value.hasSuffix("next") ? first.utf8.count + 2 : value.utf8.count)
+            }
+        }
+    }
+}

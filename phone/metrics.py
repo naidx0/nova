@@ -13,6 +13,10 @@ def failures(report):
         problems.append("Frame measurement has no usable control or sample.")
     if report["stream"]["missed"] != 0:
         problems.append(f'Missed {report["stream"]["missed"]} display callbacks during streaming.')
+    if report["emptyFrameMS"] <= 0 or not 0 < report["firstFrameRatio"] <= 2:
+        problems.append("Launch exceeded twice the empty SwiftUI control.")
+    if report["finishedRowRedraws"] or report["closedBlockRedraws"] or not report["closedBlocksRendered"]:
+        problems.append("No proof of stable completed rows during streaming.")
     return problems
 
 
