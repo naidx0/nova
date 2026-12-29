@@ -46,7 +46,7 @@ struct UsageView: View {
                         : AnyLayout(HStackLayout(spacing: 18))
                     layout {
                         activity("Working", "waveform", desk.workingCount)
-                        activity("Needs you", "questionmark.circle", desk.waitingCount)
+                        activity("Questions", "questionmark.circle", desk.waitingCount)
                     }
                     .padding(.vertical, 8)
                     .listRowBackground(surface)
@@ -150,7 +150,7 @@ private struct ComputerStatus: View {
                 .foregroundStyle(Ink.quiet)
                 .layoutPriority(1)
         }
-        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 }
 
@@ -177,6 +177,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("pair.more")
                 .disabled(desk.pairing)
             }
