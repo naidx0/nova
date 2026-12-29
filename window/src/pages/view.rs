@@ -7,7 +7,7 @@ use stencil_ui::{Document, Event, EventKind, Key, Modifiers, NodeId, Sheet, shee
 
 use super::{
     Find, Web, extensions, hand, kept, loads, makes, of, page, page_mut, pressed, pressed_away, seat, seen, signed,
-    typed, wishes,
+    slack, typed, wishes,
 };
 use super::{does, fresh};
 use crate::areas::Area;
@@ -75,7 +75,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, view: View) -> NodeId {
     let name = if nova.desk.is_here(thing) && crate::files::stopped(nova, &address) { "Stopped" } else { name };
     ui!(retain doc, at =>
         <div class="page-line-top">
-            <button class="icon" title="Back" aria-label="Back" disabled={!back} on:click={press(move |n| seen(n).with(thing, Pages::back))}><i:arrow-left/></button>
+            <button class="icon" title="Back" aria-label="Back" disabled={!back} on:click={press(move |n| super::back(n, thing))}><i:arrow-left/></button>
             <button class="icon" title="Forward" aria-label="Forward" disabled={!forward} on:click={press(move |n| seen(n).with(thing, Pages::forward))}><i:arrow-right/></button>
             if loading { <button class="icon" title="Stop" aria-label="Stop" on:click={press(move |n| stop(n, thing))}><i:x/></button> }
             else { <button class="icon" title="Reload" aria-label="Reload" on:click={press(move |n| again(n, thing))}><i:refresh-cw/></button> }
@@ -281,6 +281,8 @@ impl Area for Page {
         ui!(retain doc, self.top => <div class="page-top-in">if tool { {|doc: &mut Document, at| line(doc, at, nova, View::Thing(thing))} }</div>);
         let barred = kept::has_bar(nova, thing);
         doc.toggle_class(self.at, "web-barred", barred);
+        // Nothing covers what is to be pressed at Slack.
+        doc.toggle_class(self.at, "web-guides", slack::is_at(nova, thing));
         ui!(retain doc, self.bar => <div>if barred { {|doc: &mut Document, at| kept::bar(doc, at, nova, thing)} }</div>);
         let page = page(nova, thing);
         let trouble = page.and_then(|p| p.trouble.as_deref()).or(web.trouble.as_deref()).map(str::to_owned);
@@ -310,7 +312,11 @@ impl Area for Page {
                 <div>{|doc: &mut Document, at| hand::frame(doc, at, nova, thing)}</div>
                 <div>{|doc: &mut Document, at| loads::draw(doc, at, nova, thing, false)}</div>
                 <div>{|doc: &mut Document, at| signed::foot(doc, at, nova, thing)}</div>
-                <div>{|doc: &mut Document, at| makes::foot(doc, at, nova, thing)}</div>
+                if slack::is_at(nova, thing) {
+                    <div>{|doc: &mut Document, at| slack::foot(doc, at, nova, thing)}</div>
+                } else {
+                    <div>{|doc: &mut Document, at| makes::foot(doc, at, nova, thing)}</div>
+                }
                 <div>{|doc: &mut Document, at| wishes::draw(doc, at, nova, thing)}</div>
                 if typed::any(nova, thing) { <div>{|doc: &mut Document, at| typed::offers(doc, at, nova, thing)}</div> }
                 if page.is_some_and(|p| p.asks.is_some()) { <div class="page-over page-waits">{|doc: &mut Document, at| asks(doc, at, nova, thing)}</div> }

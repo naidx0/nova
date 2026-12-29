@@ -349,24 +349,29 @@ fn a_new_page_is_a_place_of_its_own() {
 }
 
 #[test]
-fn a_new_page_offers_where_one_was_and_what_was_closed() {
+fn a_new_page_offers_where_one_was_and_what_was_closed_comes_back_with_its_key() {
     let mut s = Screen::new();
     let thing = page(&mut s);
     came(&mut s, "The start of it");
     new_page(&mut s);
-    let offers = |s: &Screen| s.each(".goes .goes-first");
-    assert_eq!(offers(&s), ["The start of it"], "where I was, and its tab is open");
+    // Since 29 December a site is a picture in one row, and what was closed comes back with its key alone.
+    let offers = |s: &Screen| {
+        let name = |it| s.window.ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+        s.all(".site").into_iter().map(name).collect::<Vec<_>>()
+    };
+    assert_eq!(offers(&s), ["example.test"], "where I was, and its tab is open");
     // The computer hears a little later what the page calls itself.
     s.until("its name", |s| s.window.nova.desk.thing(thing).is_some_and(|t| t.name == "The start of it"));
     let tab = s.window.nova.desk.tabs().into_iter().find(|t| t.main == View::Thing(thing)).unwrap().id;
     s.window.nova.act(|d| d.close_tab(tab));
     s.run(48.0);
     new_page(&mut s);
-    assert_eq!(offers(&s), ["The start of it", "The start of it"], "and what was closed");
-    assert_eq!(s.each(".closed .goes-first"), ["The start of it"], "in its own list");
-    // The site first, then what was closed: that very page comes back.
-    s.key(Key::Down, PLAIN);
-    s.key(Key::Enter, PLAIN);
+    assert_eq!(
+        (offers(&s), s.all(".goes").len()),
+        (vec!["example.test".to_owned()], 0),
+        "and no list of what was closed"
+    );
+    s.key(Key::Char('t'), Modifiers { shift: true, ..CTRL });
     s.run(48.0);
     assert_eq!(front(&s), Some(thing));
 }
@@ -451,7 +456,7 @@ fn the_line_to_where_one_was_is_open_before_enter() {
     assert!(lines(&s).is_empty(), "the page took the line, and the next one gets its own: {:?}", lines(&s));
     new_page(&mut s);
     web(&mut s.window.nova).lines.clear();
-    let first = s.all(".goes")[0];
+    let first = s.all(".pane.on .site")[0];
     s.over(first);
     s.run(48.0);
     assert_eq!(lines(&s), ["https://example.test"], "the pointer rests on it");
@@ -2058,11 +2063,10 @@ fn what_i_marked_in_another_browser_is_on_the_first_new_page() {
     assert!(s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
     assert!(!s.all("#bring-over").is_empty(), "the settings are as they were");
     new_page(&mut s);
-    // In its folder, as it was there. What stands under Bookmarks is not offered over them once more.
-    assert_eq!(s.each(".bookmarks .goes-first"), ["Recipes"]);
-    s.press(".bookmarks .goes");
-    s.run(64.0);
-    assert_eq!(s.each(".bookmarks .goes-first"), ["Recipes", "A white loaf"]);
+    let site = s.one(".pane.on .site");
+    assert_eq!(s.window.ui.attr(site, "aria-label").unwrap().text().unwrap(), "A white loaf");
+    // In its folder, as it was there.
+    assert_eq!(seen(&s.window.nova).known.folder("https://bread.example/loaf"), Some("Recipes"));
     s.window.nova.focus_box();
     s.run(64.0);
     s.types("recipes");
@@ -2316,7 +2320,7 @@ fn a_new_tab_offers_what_i_have_in_another_browser_until_it_came_or_i_close_the_
     s.run(300.0);
     assert_eq!((s.says(".yes-title"), s.all("#yes-along").len()), ("Bring in your bookmarks?".into(), 0));
     says_yes(&mut s);
-    assert_eq!(s.each(".bookmarks .goes-first"), ["Loaf"]);
+    assert_eq!(s.all(".pane.on .site").len(), 1);
     assert!(s.all("#bring-first").is_empty());
     is_kept(&mut s);
     // Who has been to many pages has settled in.
@@ -4252,7 +4256,7 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
     // One goes past it. Resting there a moment is a look, a picture each second, and it goes with the pointer.
     let line = s.one(".going-line");
     s.over(line);
-    s.run(100.0);
+    s.run(500.0);
     assert_eq!(glances(&s), 0, "one goes past it");
     s.run(200.0);
     assert_eq!(glances(&s), 1);
@@ -4715,4 +4719,63 @@ fn pictures_over_the_box() {
     s.press("[id^=pages-on-]");
     s.run(300.0);
     s.shot("7-old-open");
+}
+
+/// A site that asks for a sign-in first shows its start after it. Once one goes on from there to what one wanted.
+#[test]
+fn after_a_sign_in_one_is_where_one_wanted_to_and_not_at_the_start() {
+    const AT: &str = "https://mail.example.com/mail/u/?authuser=me%40example.com#all/ff";
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let opens = |s: &mut Screen, url: &str| {
+        // Only the one in front says something.
+        web(&mut s.window.nova).open.values_mut().for_each(|it| it.id = None);
+        s.window.nova.act(|d| {
+            let new = d.new_tab(Strip::Browser);
+            d.start(new, Kind::Page { url: url.into(), profile: Profile::Mine }, "Boat");
+        });
+        s.run(48.0);
+        let thing = front(s).expect("a page");
+        awake(s, thing);
+        super::bound(&mut s.window.nova, thing);
+        thing
+    };
+    let went = |s: &Screen, thing: ThingId| {
+        super::did(&s.window.nova).iter().filter(|it| it.0 == thing && it.1.starts_with("bound ")).count()
+    };
+    let thing = opens(&mut s, AT);
+    says(&mut s, News::Address("https://accounts.example.com/signin".into()));
+    says(&mut s, News::Loaded { ok: true });
+    assert_eq!(went(&s, thing), 0);
+    says(&mut s, News::Address("https://mail.example.com/mail/u/0/#inbox".into()));
+    assert_eq!(super::did(&s.window.nova).last(), Some(&(thing, format!("bound {AT}"))));
+    // Only once: whoever goes to the start of it later stays there.
+    says(&mut s, News::Address("https://accounts.example.com/other".into()));
+    says(&mut s, News::Address("https://mail.example.com/mail/u/0/#inbox".into()));
+    assert_eq!(went(&s, thing), 1);
+
+    // Who gives up there and goes somewhere else, by an address or back, wants to that letter no more.
+    for typed in [true, false] {
+        let thing = opens(&mut s, &AT.replace("ff", if typed { "fc" } else { "fd" }));
+        says(&mut s, News::Address("https://accounts.example.com/signin".into()));
+        says(&mut s, News::Loaded { ok: true });
+        if typed {
+            s.press(".pane.on .page-address");
+            s.types("example.org/");
+            s.key(Key::Enter, PLAIN);
+            s.run(48.0);
+        } else {
+            super::back(&mut s.window.nova, thing);
+        }
+        says(&mut s, News::Address("https://example.org/".into()));
+        says(&mut s, News::Address("https://mail.example.com/mail/u/0/#inbox".into()));
+        assert_eq!(went(&s, thing), 0, "typed: {typed}");
+    }
+
+    // Who is signed in was there at once, and is led nowhere when they come back from another site.
+    let other = opens(&mut s, &AT.replace("ff", "fe"));
+    says(&mut s, News::Loaded { ok: true });
+    says(&mut s, News::Address("https://example.org/".into()));
+    says(&mut s, News::Address("https://mail.example.com/mail/u/0/#inbox".into()));
+    assert_eq!(went(&s, other), 0);
 }

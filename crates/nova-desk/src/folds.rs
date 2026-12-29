@@ -84,6 +84,7 @@ impl Desk {
         let near: Vec<ThingId> = self.in_sight().into_iter().filter_map(View::thing).collect();
         let was = std::mem::replace(&mut self.folds.near, near.clone());
         self.folds.over.clear();
+        self.eight.begins(&near);
         for thing in near {
             for row in self.chat(thing).map(|it| it.jobs()).unwrap_or_default() {
                 let id = (thing, row.item);
@@ -96,6 +97,7 @@ impl Desk {
                     self.folds.open.remove(&id);
                     self.draws_block(thing, row);
                 }
+                self.looks_at_eight(thing, row, was.contains(&thing));
                 if self.may_fold(thing, row) {
                     self.folds.over.push((thing, row));
                 }
@@ -103,7 +105,7 @@ impl Desk {
         }
     }
 
-    fn draws_block(&mut self, thing: ThingId, row: RowId) {
+    pub(crate) fn draws_block(&mut self, thing: ThingId, row: RowId) {
         if let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing) {
             chat.touch(row.item);
         }

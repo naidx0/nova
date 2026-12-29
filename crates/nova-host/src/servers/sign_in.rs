@@ -10,7 +10,7 @@ use tokio::{sync::Mutex as Turn, time::timeout};
 pub(super) const LOGIN: &str = "=login"; // '=' is never accepted in a pasted key name.
 /// So long somebody who presses waits for what is just ending.
 const SOON: Duration = Duration::from_secs(5);
-const AGAIN: &str = "Sign in again to use this service.";
+pub(super) const AGAIN: &str = "Sign in again to use this service.";
 
 /// One sentence for the person stands for many causes. The log of the engine says which one it was.
 fn logs(why: &sign_in::Failed) {
@@ -89,7 +89,7 @@ impl Host {
         }
         // One that was just cancelled still closes its port, and a key that is not needed any more leaves the store.
         let guard = timeout(SOON, self.servers.grant(id).lock_owned()).await.map_err(|_| failed(RUNS))?;
-        let (address, more) = self
+        let (address, more, app) = self
             .write(Keep::Disk, |w| {
                 let mut it = w.server(id)?.ok_or(Error::No(no(NoCode::Missing, GONE)))?;
                 let Reach::Address(address) = it.reach.clone() else {
@@ -103,7 +103,7 @@ impl Host {
                 (it.works, it.trying, it.loading) = (Works::Trying, None, true);
                 let more = it.may() > May::Reads;
                 w.put_server(it)?;
-                Ok((address, more))
+                Ok((address, more, w.kept::<String>(APP, id.0)?))
             })
             .map_err(|error| match error {
                 Error::No(why) => why,
@@ -111,7 +111,7 @@ impl Host {
             })?;
         let begin = tokio::select! {
             () = self.once(|| (!self.signs_in(id)).then_some(())) => return Err(failed("Sign-in was cancelled.")),
-            result = sign_in::begin(&address, more) => result,
+            result = sign_in::begin(&address, more, app.as_deref()) => result,
         };
         let (visit, pending) = begin.map_err(|why| {
             logs(&why);

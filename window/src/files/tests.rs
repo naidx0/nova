@@ -969,7 +969,7 @@ fn one_thing_is_kept_over_the_box_until_one_takes_it_down() {
     );
     let go = s.one(".kept-go");
     s.over(go);
-    s.run(100.0);
+    s.run(500.0);
     assert!(s.all(".kept-large").is_empty(), "not while it only passes");
     s.run(200.0);
     s.until("it large", |s| s.says(".kept-large").contains("The shop in winter"));

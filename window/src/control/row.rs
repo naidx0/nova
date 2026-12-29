@@ -195,15 +195,6 @@ pub fn names(doc: &mut Document, nodes: &[NodeId], heard: String, then: Option<(
     }
 }
 
-/// All that a line shows and does, where that is known: as long as it is the same the line is not built again.
-pub struct Same(pub Option<super::agents::Looks>);
-
-impl PartialEq for Same {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.is_some() && self.0 == other.0
-    }
-}
-
 /// One line of a long list: a heading, a row, or where one just stood.
 enum Line {
     Head(String),
@@ -291,7 +282,6 @@ pub fn groups(
     at: NodeId,
     nova: &Nova,
     page: &Page,
-    looks: impl Fn(At) -> Same,
     one: impl Fn(&mut Document, NodeId, At) -> NodeId,
 ) -> NodeId {
     let mut all: Vec<(String, Vec<Result<At, &Gone>>)> =
@@ -312,13 +302,9 @@ pub fn groups(
         <div class="centre-groups">
             for (name, rows) in all.iter(), key = name.clone() {
                 <section>
-                    if matches!(page.list, List::Helpers(_)) && !name.is_empty() {
-                        // A part of the work: a press shows only that one, and the next one all of them again.
-                        <h3 class="head centre-head"><button class="act bare part-only" class:on={page.part.as_ref() == Some(name)} aria-pressed={(page.part.as_ref() == Some(name)).to_string()} title={if page.part.is_some() { "Show all" } else { "Show only this part" }}
-                            on:click={press({ let name = name.clone(); move |n| change(n, |page, _| page.part = page.part.is_none().then(|| name.clone())) })}><span class="fades">{name}</span>if page.part.is_some() { <i:{Icon::X12} class="small"/> }</button></h3>
-                    } else if !name.is_empty() { <h3 class="head centre-head">{name}</h3> }
+                    if !name.is_empty() { <h3 class="head centre-head">{name}</h3> }
                     for line in rows.iter(), key = line.map_or_else(|it| format!("gone-{}", it.id), id_of) {
-                        <div class="need-place" memo={line.map_or(Same(None), &looks)} exit={ExitTransition::class("need-goes")}>
+                        <div class="need-place" exit={ExitTransition::class("need-goes")}>
                             {|doc: &mut Document, at| match line {
                                 Ok(row) => one(doc, at, *row),
                                 Err(it) => undo_just(doc, at, it),

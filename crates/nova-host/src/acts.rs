@@ -705,7 +705,8 @@ pub fn say_to(
         tools::names_it(w, thing, files)?;
         decisions::learn::hears(w, thing, text)?;
     }
-    foreign::hears(w, thing, &by, text)?;
+    // What came into the Inbox can lie beside the words, too.
+    foreign::hears(w, thing, &by, &format!("{text}{}", tools::along(files)))?;
     let mut added = w.add(
         thing,
         item,

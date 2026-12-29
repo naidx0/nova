@@ -352,6 +352,8 @@ pub enum News {
     AsPerson(bool),
     /// How far the person is where passwords for programs are made. `None`: they are not there, or not any more.
     Makes(Option<Making>),
+    /// The number of the app called Nova that stands on this page of Slack. It is no secret, and all that is read there.
+    App(String),
 }
 
 /// Hears what the pages of a window tell it.

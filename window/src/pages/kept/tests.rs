@@ -68,29 +68,33 @@ fn the_star_marks_a_page_and_then_asks_for_its_folder() {
     assert!(s.all(".page-star .starred").is_empty());
 }
 
+fn names(s: &Screen) -> Vec<String> {
+    let name = |it| s.window.ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    s.all(".pane.on .site").into_iter().map(name).collect()
+}
+
+/// In the row they stand without their folders, and all of them by their folders in the menu at its end.
 #[test]
-fn a_new_tab_has_the_bookmarks_in_their_folders() {
+fn a_new_tab_has_the_bookmarks_in_a_row_and_in_their_folders() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     marked(&mut s, &SOME);
     s.window.nova.act(|d| d.new_tab(Strip::Browser));
-    s.until("they are there", |s| !s.all(".bookmarks .goes").is_empty());
-    let says = |s: &Screen| s.each(".bookmarks .goes-first");
-    assert_eq!(says(&s), ["Recipes", "Bank", "News"]);
-    // It has come to its place.
+    s.until("they are there", |s| !names(s).is_empty());
+    assert_eq!(names(&s), ["Bank", "Bread", "News", "Soup"]);
     s.run(300.0);
-    let first = s.all(".bookmarks .goes")[0];
-    s.press_with(first, PointerButton::Primary);
-    s.run(64.0);
-    assert_eq!(says(&s), ["Recipes", "Bread", "Soup", "Bank", "News"]);
     // The right button has what can be done with it.
-    let soup = s.all(".bookmarks .goes")[2];
+    let soup = s.all(".pane.on .site")[3];
     s.press_with(soup, PointerButton::Secondary);
     s.choose("Remove the bookmark");
-    s.run(64.0);
-    assert_eq!(says(&s), ["Recipes", "Bread", "Bank", "News"]);
-    let bread = s.all(".bookmarks .goes")[1];
-    s.press_with(bread, PointerButton::Primary);
+    s.run(300.0);
+    assert_eq!(names(&s), ["Bank", "Bread", "News"]);
+    s.press(".pane.on .sites-more");
+    s.choose("All bookmarks");
+    s.run(300.0);
+    s.choose("Recipes");
+    s.run(300.0);
+    s.choose("Bread");
     s.until("the page", |s| s.says(".pane.on .page-address").starts_with("bread.example"));
 }
 
@@ -106,8 +110,7 @@ fn a_new_page_says_no_site_twice() {
     s.window.nova.act(|d| d.new_tab(Strip::Browser));
     // The tab before it, for an agent, has the bookmarks too.
     s.run(64.0);
-    assert_eq!(s.each(".bookmarks .goes-first"), ["Recipes", "Bank", "News"]);
-    assert_eq!(s.each(".ways .goes-first"), ["Maps"]);
+    assert_eq!(names(&s), ["Bank", "Bread", "News", "Soup", "maps.example"]);
     // While one types a bookmark is meant like any other.
     s.window.nova.focus_box();
     s.run(64.0);

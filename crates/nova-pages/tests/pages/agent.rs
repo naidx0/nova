@@ -334,6 +334,10 @@ fn no_site_writes_into_the_log_as_if_it_were_a_console() {
     let all = w.does(page, r#"return log("all")"#);
     assert!(all.contains("console log: from here"), "{all}");
     assert!(!all.contains("from afar"), "{all}");
+    // Some are said before the engine lets a page tell Nova anything, some while it does, some after. The newest stands first.
+    let lines: Vec<_> = all.lines().filter_map(|it| it.strip_prefix("console log: line ")).collect();
+    let told: Vec<_> = (1..=14).rev().map(|n| n.to_string()).collect();
+    assert_eq!(lines, told, "{all}");
 }
 
 #[cfg_attr(windows, test)]

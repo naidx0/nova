@@ -1013,9 +1013,9 @@ fn talk_here(s: &Screen) -> nova_model::ThingId {
     s.window.nova.desk.talk_of(s.window.nova.desk.tab().unwrap().at).unwrap()
 }
 
-/// What was closed comes back from the new tab, each once, and a press opens it in the place of that.
+/// What was closed comes back with its key, the last one first, and no list says them.
 #[test]
-fn what_was_closed_stands_on_the_new_tab_and_a_press_opens_it_as_it_was() {
+fn what_was_closed_stands_on_no_new_tab_and_its_key_opens_it_as_it_was() {
     let mut s = pages_beside(3);
     for port in [3101, 3102] {
         let name = format!("localhost:{port}");
@@ -1023,22 +1023,16 @@ fn what_was_closed_stands_on_the_new_tab_and_a_press_opens_it_as_it_was() {
     }
     s.press(".tools [id^=adds-]");
     s.run(300.0);
-    let lines = |s: &Screen| s.each(".closed .goes-first");
-    assert_eq!(lines(&s), ["localhost:3102", "localhost:3101"], "the last one first");
-    assert_eq!(s.each(".closed .goes-when").len(), 2, "each says when");
-    let first = s.all(".closed .goes")[1];
-    s.window.ui.click(first);
-    s.run(400.0);
-    assert_eq!((s.says(".tool.on .tool-name"), s.all(".closed").len()), ("localhost:3101".to_owned(), 0));
-    assert!(!s.each(".tool-name").iter().any(|it| it == "New tab"), "it took the place of the new tab");
-    // On a new tab by itself too, with whose it was.
+    let none = |s: &Screen| s.all(".closed").is_empty() && !s.text().contains("Recently closed");
+    assert!(none(&s), "{}", s.text());
     s.press("#new-tab");
     s.run(300.0);
-    assert_eq!(lines(&s), ["localhost:3102"]);
-    let line = s.one(".closed .goes");
-    s.window.ui.click(line);
-    s.run(400.0);
-    assert_eq!(s.says(".tool.on .tool-name"), "localhost:3102");
+    assert!(none(&s), "{}", s.text());
+    for port in [3102, 3101] {
+        s.key(Key::Char('t'), Modifiers { primary: true, shift: true, ..Modifiers::default() });
+        s.run(400.0);
+        assert_eq!(s.says(".tool.on .tool-name"), format!("localhost:{port}"));
+    }
 }
 
 /// Close, Close others and Close all are in the menu of the tab, and nowhere large. One press takes it back as it stood.

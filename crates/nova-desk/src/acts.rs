@@ -420,7 +420,7 @@ impl Desk {
 
     /// Sends what is in the box. Without `how` it goes into the turn that runs, if one does.
     pub fn send(&mut self, thing: ThingId, how: Option<How>) {
-        if self.slips.get(&thing.0).is_none_or(Slip::is_empty) {
+        if self.slips.get(&thing.0).is_none_or(Slip::is_empty) || !self.letters_ready(thing, how.clone()) {
             return;
         }
         let pick = self.message_pick(thing);
@@ -466,6 +466,7 @@ impl Desk {
                 *file = now;
             }
         }
+        self.letters_go(thing, &mut files);
         // Also when nothing runs as far as this window knows: the engine may be at the message before this one.
         let how = how.unwrap_or(How::Now);
         if let Some(pick) = &pick {
@@ -633,7 +634,7 @@ impl Desk {
     }
 
     /// Where a new thread goes, and on which computer. Before a computer has said what is there, that can be nowhere yet.
-    fn space_for(&mut self, thing: ThingId) -> Option<(usize, WorkspaceId)> {
+    pub(crate) fn space_for(&mut self, thing: ThingId) -> Option<(usize, WorkspaceId)> {
         let first = self.host_for(thing);
         let listed = self.hosts.get(first)?.listed();
         let all = self.all_listed();
@@ -1319,6 +1320,12 @@ impl Desk {
         let new = self.new_tab(Strip::Agent);
         self.slip(new).give_back(words, &[]);
         self.keep_slip(new.0, true);
+    }
+
+    /// Into this box, before what one has begun to write there.
+    pub(crate) fn lays_into(&mut self, thing: ThingId, words: &str) {
+        self.slip(thing).give_back(words, &[]);
+        self.keep_slip(thing.0, true);
     }
 
     /// The person does not want these words any more.

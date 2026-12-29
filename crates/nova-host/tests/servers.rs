@@ -72,18 +72,8 @@ impl Shop {
 
     /// Those that run now. Each is one program.
     fn running(&self) -> usize {
-        let mut list = if cfg!(windows) {
-            let mut list = Command::new("powershell");
-            list.args(["-NoProfile", "-Command", "(Get-CimInstance Win32_Process).CommandLine"]);
-            list
-        } else {
-            let mut list = Command::new("ps");
-            list.args(["-A", "-ww", "-o", "command="]);
-            list
-        };
-        let list = String::from_utf8_lossy(&list.output().unwrap().stdout).into_owned();
         let at = self.at.path().display().to_string();
-        list.lines().filter(|line| line.contains("pretend-server") && line.contains(&at)).count()
+        programs().iter().filter(|line| line.contains("pretend-server") && line.contains(&at)).count()
     }
 
     async fn none_runs(&self, within: Duration) {
@@ -93,6 +83,20 @@ impl Shop {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+}
+
+/// With what words each program on this computer was started.
+fn programs() -> Vec<String> {
+    let mut list = if cfg!(windows) {
+        let mut list = Command::new("powershell");
+        list.args(["-NoProfile", "-Command", "(Get-CimInstance Win32_Process).CommandLine"]);
+        list
+    } else {
+        let mut list = Command::new("ps");
+        list.args(["-A", "-ww", "-o", "command="]);
+        list
+    };
+    String::from_utf8_lossy(&list.output().unwrap().stdout).lines().map(Into::into).collect()
 }
 
 async fn add_with(folder: &Path, text: &str, mail: bool) -> Result<Vec<ServerId>, No> {
@@ -183,6 +187,30 @@ async fn one_paste_gives_every_agent_its_tools_and_the_key_lies_in_no_file() {
     assert_eq!(holds(at, SECRET), Vec::<PathBuf>::new());
     assert!(!holds(at, "TOKEN").is_empty(), "this looks into the files at all");
     assert!(!format!("{:?}", w.servers).contains(SECRET));
+}
+
+/// Everybody at this computer can read with what words a program was started. Whose mailbox it is is not among them.
+#[tokio::test]
+async fn whose_mailbox_it_is_stands_in_no_list_of_programs() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    // It says nothing, so the program that asks it is still there when one looks.
+    let post = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let there = post.local_addr().unwrap().to_string();
+    let _host = Engine::start(at);
+    let _w = Window::open(at);
+    let Reach::Program { command, args } = Reach::to_mailbox("quince@example.com", &there, &there) else { return };
+    let text = json!({"command": command, "args": args, "env": {"PASSWORD": "abcd"}}).to_string();
+    let asks = async {
+        tokio::select! {
+            wire = post.accept() => wire,
+            _ = async { drop(add(at, &text).await); std::future::pending::<()>().await } => unreachable!(),
+        }
+    };
+    let _wire = tokio::time::timeout(Duration::from_secs(20), asks).await.expect("its program asks").unwrap();
+    let own: Vec<_> = programs().into_iter().filter(|it| it.contains(&there)).collect();
+    assert!(!own.is_empty(), "its program runs");
+    assert!(!own.iter().any(|it| it.contains("quince") || it.contains("abcd")), "{own:?}");
 }
 
 #[tokio::test]

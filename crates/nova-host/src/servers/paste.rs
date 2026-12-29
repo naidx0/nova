@@ -2,7 +2,7 @@
 //! out beside it, and `${NAME}` stays in its place.
 
 use crate::memory::secret;
-use nova_model::servers::Reach;
+use nova_model::servers::{Reach, is_slack_app};
 use serde_json::Value;
 
 #[derive(PartialEq)]
@@ -12,6 +12,8 @@ pub struct Pasted {
     pub guessed: bool,
     pub reach: Reach,
     pub keys: Vec<(String, String)>,
+    /// The number of the person's own app at Slack.
+    pub app: Option<String>,
     pub on: bool,
 }
 
@@ -83,7 +85,8 @@ fn entry(name: Option<String>, one: &Value) -> Read<Pasted> {
         all.extend(words(&one["args"]));
         by_program(name, all, pairs(["env", "environment"]))?
     };
-    Ok(Pasted { on, ..made })
+    let app = one["oauth"]["clientId"].as_str().filter(|it| made.reach.is_slack() && is_slack_app(it));
+    Ok(Pasted { on, app: app.map(Into::into), ..made })
 }
 
 /// A command as one types it, also the one that adds a server to another program.
@@ -166,6 +169,7 @@ fn by_program(name: Option<String>, mut words: Vec<String>, with: Vec<(String, S
         name: slug(&name.unwrap_or(guess)),
         reach: Reach::Program { command, args },
         keys,
+        app: None,
         on: true,
     })
 }
@@ -207,7 +211,14 @@ fn by_address(name: Option<String>, url: &str, head: Vec<(String, String)>) -> R
         if labels.len() < 2 || number { host.into() } else { labels[labels.len() - 2].into() }
     };
     let guessed = name.is_none();
-    Ok(Pasted { name: slug(&name.unwrap_or_else(name_of)), guessed, reach: Reach::Address(made), keys, on: true })
+    Ok(Pasted {
+        name: slug(&name.unwrap_or_else(name_of)),
+        guessed,
+        reach: Reach::Address(made),
+        keys,
+        app: None,
+        on: true,
+    })
 }
 
 /// Puts a value aside under a name that is still free.

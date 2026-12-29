@@ -5,7 +5,7 @@
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let service = std::env::args().nth(1).expect("the address of a service");
-    match nova_mcp::sign_in::begin(&service, false).await {
+    match nova_mcp::sign_in::begin(&service, false, None).await {
         Ok((visit, _)) => println!("{}", visit.0),
         Err(why) => {
             eprintln!("{} ({})", why.says, why.step);

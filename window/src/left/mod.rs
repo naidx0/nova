@@ -672,6 +672,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 let on = of.clone();
                 soon(doc, move |n| card::over(n, id, on));
             }}
+            on:pointermove={|doc: &mut Document, _: &mut Event| soon(doc, card::moved)}
             on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| card::out(n, id))}
             on:pointerdown={|doc: &mut Document, _: &mut Event| soon(doc, card::away)}>
             <button id={key.clone()} ref={&mut button} class="what" tabindex="-1" aria-current={here.then_some("page")}

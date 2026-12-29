@@ -65,11 +65,11 @@ impl One {
 }
 
 /// Where the sign-in ends, out of its own address.
-fn way_back(visit: &str) -> Option<String> {
+pub(super) fn way_back(visit: &str) -> Option<String> {
     let query = visit.split_once('?')?.1;
     let its = query.split('&').find_map(|it| it.strip_prefix("redirect_uri="))?;
     let its = its.replace("%3A", ":").replace("%3a", ":").replace("%2F", "/").replace("%2f", "/");
-    its.starts_with("http://127.0.0.1:").then_some(its)
+    ["http://127.0.0.1:", "http://localhost:"].iter().any(|here| its.starts_with(here)).then_some(its)
 }
 
 fn allow(nova: &Nova, id: ServerId) -> Option<&Allow> {
@@ -158,6 +158,14 @@ fn ends(nova: &mut Nova, id: ServerId, back: bool) -> Option<String> {
         control::open(nova, control::List::Connected);
     }
     Some(visit)
+}
+
+/// Slack asks an admin first, and that can take days. The person said so, as nothing else does.
+fn waits_for_admin(nova: &mut Nova, id: ServerId) {
+    if ends(nova, id, true).is_some() {
+        connect::shut(nova, id);
+        nova.act(|d| d.slack_waits(true));
+    }
 }
 
 /// The same sign-in goes on there.
@@ -310,14 +318,16 @@ fn answers(nova: &mut Nova, id: ServerId, yes: bool) {
 /// Its line in the head of the pane: whose page it is, and the way out. The address itself nobody can take from there.
 pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova, id: ServerId) -> NodeId {
     let page = top(nova, id);
+    let slack = nova.desk.server(id).is_some_and(|it| it.reach.is_slack());
     let goes_back = page.is_some_and(|it| it.back && !it.done) || allow(nova, id).is_some_and(|it| it.pages.len() > 1);
     let (site, loading) = page.map_or(("", false), |it| (&*it.site, it.loading && it.trouble.is_none() && !it.done));
     ui!(retain doc, at =>
         <div class="page-line-top">
             <button class="icon" title="Back" aria-label="Back" disabled={!goes_back} on:click={press(move |n| back(n, id))}><i:arrow-left/></button>
             <p class="page-address allow-site" title={site}><b class:shone={loading}>{site}</b><span class="fades"></span></p>
-            // Behind the Allow there is nothing left to do there.
-            if !page.is_some_and(|it| it.done) { <button id="allow-other" class="act" on:click={press(move |n| elsewhere(n, id))}>{OTHER}</button> }
+            if !page.is_some_and(|it| it.done) && slack { <button id="allow-admin" class="act" on:click={press(move |n| waits_for_admin(n, id))}>"An admin has to allow it"</button> }
+            // Behind the Allow there is nothing left to do there. At Slack the person signed in here a moment ago.
+            else if !page.is_some_and(|it| it.done) { <button id="allow-other" class="act" on:click={press(move |n| elsewhere(n, id))}>{OTHER}</button> }
         </div>
     )
 }

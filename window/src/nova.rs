@@ -21,8 +21,8 @@ use crate::flow::Flow;
 use crate::news::News;
 use crate::own::Own;
 use crate::{
-    alerts, calls, changes, control, devices, drafts, files, first, foot, pages, panes, plans, plugs, reach, rooms,
-    setup, shown, talk, terminal, windows,
+    alerts, calls, changes, control, devices, drafts, files, first, foot, helpers, pages, panes, plans, plugs, reach,
+    rooms, setup, shown, talk, terminal, windows,
 };
 
 pub use nova_desk::HERE;
@@ -618,7 +618,7 @@ impl Nova {
             let front = reached.unwrap_or(nova.desk.front());
             let words = match front {
                 View::Changes(thing) => changes::page_id(thing),
-                View::Helpers(thing) => control::helpers_id(thing),
+                View::Helpers(of) => return helpers::focus(doc, of),
                 View::Trace(thing) => crate::talk::trace::page_id(thing),
                 View::Plan(thing) => nova.see::<plans::Plans>().rests(thing),
                 view if files::of(nova, view).is_some_and(|it| files::draws(nova, it)) => {
@@ -832,6 +832,11 @@ impl Nova {
         let writes = plans::turn(self);
         let comes = control::turn(self);
         let page = pages::turn(self);
+        let held = crate::moving::turn(self);
+        if self.desk.letters_due().is_some() {
+            self.act(|d| d.letters_turn());
+        }
+        let letters = self.desk.letters_due().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
         foot::turn(self);
         alerts::turn(self);
         let calls = calls::turn(self);
@@ -846,8 +851,13 @@ impl Nova {
             match out {
                 Out::Show(Show::Note(words)) => self.tell(words),
                 Out::Show(Show::Left(road)) => rooms::left(self, &road),
+                Out::Show(Show::Bound(thing)) => pages::bound(self, thing),
+                Out::Show(Show::Reads(of)) => {
+                    control::reads(self, of);
+                    outs.extend(self.desk.take());
+                }
                 Out::Show(Show::Back { of, to, words }) => {
-                    control::tells_again(self, of, to, words);
+                    helpers::tells_again(self, of, to, words);
                     // Where they stand has to be drawn in this picture, so that the keyboard finds it.
                     outs.extend(self.desk.take());
                 }
@@ -894,7 +904,7 @@ impl Nova {
         }
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
-        let all = [note, write, shell, writes, looks, comes, page, lent, digits, voice, calls];
+        let all = [note, write, shell, writes, looks, comes, page, lent, digits, voice, calls, held, letters];
         self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
     }
 

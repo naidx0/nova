@@ -464,20 +464,14 @@
 
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
 .dock { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--fades) 16px 16px; pointer-events: none; }
-/* The fade begins behind the box. Where the context line stands it must hold back even a white picture. */
-.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 84px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 30%, color-mix(in srgb, var(--page) 80%, transparent) 50%, var(--page-near) 62%, var(--page)); }
+/* It fades beside the box and is gone where the box ends, 36 above the foot. The box has a ground of its own: words that one
+   reads never stand over other words. */
+.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 84px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 18px, color-mix(in srgb, var(--page) 80%, transparent) 34px, var(--page) 48px); }
 /* What has no ground of its own over the box, the line of what goes on and what Nova asks, stands on that, too. */
-.dock:is(:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)), :has(.looks-now))::before, .messenger .dock:has(.question)::before { inset: 0; height: auto; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 10px, color-mix(in srgb, var(--page) 80%, transparent) 20px, var(--page-near) 28px, var(--page-near) calc(100% - 32px), var(--page)); }
+.dock:is(:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)), :has(.looks-now))::before, .messenger .dock:has(.question)::before { inset: 0; height: auto; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 10px, color-mix(in srgb, var(--page) 80%, transparent) 18px, var(--page) 24px); }
 .dock:has(.talk-now)::before { transition: height var(--unrolls) var(--lands); }
-/* Shade only the 28px activity line, then let the same talk through the box as at rest.
-   The lower stops are the idle 84px fade, anchored to the bottom at every composer height. */
-.dock:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)):not(:has(.question, .looks-now))::before {
-  top: auto; height: var(--line-high, 84px);
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 10px,
-    color-mix(in srgb, var(--page) 80%, transparent) 20px, var(--page-near) 28px, var(--page-near) 49px,
-    transparent 68px, transparent calc(100% - 84px), color-mix(in srgb, var(--page) 36%, transparent) calc(100% - 59px),
-    color-mix(in srgb, var(--page) 80%, transparent) calc(100% - 42px), var(--page-near) calc(100% - 32px), var(--page));
-}
+/* Without the glass that rolls up over the line. */
+.dock:has(.talk-now:not(.only-signs)):not(:has(.over-view.open)):not(:has(.question, .looks-now))::before { top: auto; height: var(--line-high, 84px); }
 /* A page sign needs contrast only where it stands. The words beside it still belong to the talk. */
 .dock-in:has(.only-signs):not(:has(.over-view.open)) .box-above { pointer-events: none; }
 .over-view:not(.open) + .only-signs .over-signs { pointer-events: auto; position: relative; }
@@ -630,9 +624,13 @@
 
 /* Those that one turn put on some work, in its block in the talk: a line of 32 for each. Their signs stand under the head. */
 .who-helps { margin: 0 -10px; }
+/* One that is done gives its line to one at work (`passes` in crew.rs): it fades where it stood, and nothing under them moves. */
+.job-lines { position: relative; overflow: hidden; margin: 0 -4px; padding: 0 4px; }
+.job-lines > .bye { position: absolute; left: 4px; right: 4px; top: calc(var(--at) * 32px); opacity: 0; pointer-events: none; transition: opacity var(--slides) var(--lands); }
+.job-lines > .comes { animation: appears var(--slides) var(--lands); }
 .helps { position: relative; }
 .helper { display: flex; gap: 8px; width: 100%; height: 40px; padding: 2px 10px; border-radius: 10px; font: var(--interface); color: var(--words3); text-align: left; }
-.helps:hover .helper:not([disabled]) { background: var(--soft); }
+.helps:hover .helper:not([disabled]) { background: var(--helper-over, var(--soft)); }
 .helper-says { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .helper-first { display: flex; align-items: baseline; gap: 10px; height: 18px; }
 .helper-first .helper-name { flex: 1; }
@@ -758,7 +756,7 @@
 .looks-when { flex: none; font: var(--second); color: var(--words3); }
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
-.box { --words3: var(--gauge); position: relative; border-radius: var(--r-box); background: var(--box-glass); box-shadow: var(--pop-shadow); }
+.box { --words3: var(--gauge); position: relative; border-radius: var(--r-box); background: var(--box-ground); box-shadow: var(--pop-shadow); }
 .field { --least: var(--lines, 52px); display: block; width: 100%; min-height: var(--least); max-height: 232px; padding: 12px 12px 4px; field-sizing: content; font: var(--typed); color: var(--words); caret-color: var(--words); overflow-y: auto; }
 .field::placeholder { color: var(--words3); }
 /* What Tab would write. It lies over the field, so that nothing makes room for it, and stands still: one types too often. */
@@ -815,6 +813,8 @@ a.named:hover { background: var(--pressed); }
 @container pane (max-width: 480px) { .with:has(.switch-now) .model .effort { display: none; } }
 /* Where the project and the computer stand in the box too, how hard it thinks is said in its menu alone. */
 @container pane (max-width: 440px) { .with:has(:is(.word, .word-computer)) .model .effort { display: none; } }
+/* Who hears it matters more than how much its model thinks. */
+@container pane (max-width: 440px) { .with:has(.helpers-to) .model .effort { display: none; } }
 .send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); transition: transform var(--goes) var(--lands); }
 .send:is(.send-waits, .send-below) { background: var(--soft); color: var(--words); }
 .send:active { transform: scale(0.94); }
@@ -826,6 +826,13 @@ a.named:hover { background: var(--pressed); }
 .act.chip > .fades:not(:last-child) { margin-right: -6px; }
 /* What is said is to be a routine. */
 .chip.plate { max-width: none; }
+.chip-letter { position: relative; display: inline-flex; }
+.chip-letter > .act.chip { max-width: 280px; padding-right: 28px; }
+.chip-letter > .act > :first-child { flex: none; }
+.chip-says { flex: none; color: var(--words3); }
+.icon.chip-away { position: absolute; right: 3px; top: 50%; width: 22px; height: 22px; margin-top: -11px; }
+/* Its words are still on their way. */
+.chip-comes > .act.chip { opacity: 0.55; }
 .plate-when { color: var(--words3); }
 .bubble > .plate { display: inline-flex; align-items: center; gap: 6px; height: 24px; margin-bottom: 4px; padding: 0 8px; border-radius: 7px; background: var(--soft-on); font: var(--interface); }
 .bubble > .plate .ico { width: 14px; height: 14px; }
@@ -862,6 +869,7 @@ a.named:hover { background: var(--pressed); }
 }
 /* The system of a Mac plays it. Its place stays. */
 .edge-light.edge-played { animation: none; background: none; }
+.edge-light.under-glass { animation: none; }
 @keyframes shoots { from { background-position: -160px 0; animation-timing-function: var(--runs); } 20.8333%, to { background-position: calc(100% + 160px) 0; } }
 .unseen .edge-light { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .edge-light { display: none; } }
@@ -922,6 +930,9 @@ a.named:hover { background: var(--pressed); }
 /* A row each, light only under the pointer, when it is typed or ticked: its number as a key before it, what it means under it. */
 .answers:not(.line) { margin-bottom: 8px; }
 .answers.line { margin-bottom: 10px; }
+/* In the list of helpers they have numbers, and all of them can be read. */
+.narrow .answers.line { flex-wrap: wrap; }
+.narrow .answers.line .act.pill { flex: none; max-width: 100%; }
 .answers:not(.line) .pill { position: relative; min-height: 32px; column-gap: 10px; align-content: center; padding: 5px 10px 5px 32px; border-radius: 10px; background: transparent; }
 .answers:not(.line) .pill:hover, .answers:not(.line) .pill:focus-visible, .answers:not(.line) .pill.lit-one, .answers:not(.line) .pill.on { background: var(--soft); }
 .answers:not(.line) .pill kbd { position: absolute; left: 5px; top: 7px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--key, var(--soft)); color: var(--on-key, var(--on-glass)); font: var(--second); }
@@ -1110,6 +1121,7 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .bubble { max-width: 88%; }
 .talk-on-glass .messenger .row-answer .bubble { background: rgb(255 255 255 / 6%); }
 .talk-on-glass .messenger .row-mine .bubble { background: rgb(255 255 255 / 14%); }
+.talk-on-glass .talk { --fades: 0px; }
 .talk-on-glass .dock { padding: 0 8px 8px; }
 .talk-on-glass .dock::before { display: none; }
 .talk-on-glass .box { border-radius: 14px; }

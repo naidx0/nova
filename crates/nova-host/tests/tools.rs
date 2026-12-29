@@ -3804,6 +3804,7 @@ async fn an_agent_is_kept_to_the_frame_that_the_person_points_at() {
         points: true,
         shapes: vec!["a1".into()],
         only: true,
+        letter: None,
     };
     let steps = json!({"do": [{"add": "box", "words": "Card"}], "only": {"drawing": page, "frames": ["b2"]}});
     let draws = tool("run", json!({"page": "Shop.canvas.stx", "program": steps.to_string()}));

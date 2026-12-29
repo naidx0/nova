@@ -628,7 +628,7 @@ fn pictures_of_the_folders() {
 }
 
 /// A pretend list: what an engine says of this session.
-fn runs(s: &mut Screen, talk: ThingId, all: &[(&str, u16, Option<&str>)]) -> Vec<nova_model::JobId> {
+pub fn runs(s: &mut Screen, talk: ThingId, all: &[(&str, u16, Option<&str>)]) -> Vec<nova_model::JobId> {
     use nova_model::{Down, Job, JobId, JobKind, JobState, Port};
     let jobs: Vec<_> = all
         .iter()
@@ -653,7 +653,7 @@ fn runs(s: &mut Screen, talk: ThingId, all: &[(&str, u16, Option<&str>)]) -> Vec
     ids
 }
 
-const FIVE: [(&str, u16, Option<&str>); 5] = [
+pub const FIVE: [(&str, u16, Option<&str>); 5] = [
     ("npm run dev", 5173, Some("Shop")),
     ("npm run docs", 4000, Some("Docs of the shop")),
     ("node tools/mcp.js", 7001, None),
@@ -771,22 +771,38 @@ fn beside_a_talk_the_row_and_the_list_begin_with_the_words_of_the_box() {
         // inside its place, and it is the drawing that one sees.
         let field = s.all(".pane .field").into_iter().map(|it| s.rect(it)[0]).fold(0.0, f32::max) + 12.0;
         let row = x(&mut s, ".in-side .kind .ico")[0] + 2.0;
-        let sign = x(&mut s, ".in-side + .ways .goes-picture .ico")[0] + 2.0;
+        // The plate of a site is 4 inside its place.
+        let plate = x(&mut s, ".in-side ~ .sites .site")[0] + 4.0;
+        assert!(s.all(".bring-first").is_empty(), "nothing else is offered beside a talk");
         let made = x(&mut s, ".kinds-last")[0];
-        for (what, at) in [("the row", row), ("the list", sign), ("changed last", made)] {
+        // The row belongs to the box, and the sites stand by themselves.
+        let (kind, first) = (x(&mut s, ".made-last"), x(&mut s, ".in-side ~ .sites .site"));
+        assert!(first[1] + 4.0 - (kind[1] + kind[3]) >= 16.0, "{wide}: {kind:?} {first:?}");
+        // While one types, only what Enter does stands there.
+        let typed = s.all(".fresh .field").pop().unwrap();
+        s.press_with(typed, stencil_ui::PointerButton::Primary);
+        s.types("news");
+        s.run(100.0);
+        let sign = x(&mut s, ".fresh .ways .goes-picture .ico")[0] + 2.0;
+        assert!(s.all(".in-side, .sites").is_empty(), "{wide}: {}", s.text());
+        for (what, at) in [("the row", row), ("the sites", plate), ("the list", sign), ("changed last", made)] {
             assert!((at - field).abs() < 1.0, "{wide}: {what} begins at {at}, the words of the box at {field}");
         }
-        // The row belongs to the box, and the list stands by itself.
-        let (paper, kind, first) =
-            (x(&mut s, ".in-side"), x(&mut s, ".made-last"), x(&mut s, ".in-side + .ways .goes"));
-        assert!(first[1] - (kind[1] + kind[3]) >= 16.0, "{wide}: {paper:?} {kind:?} {first:?}");
-        for line in s.all(".in-side + .ways .goes") {
+        let mut seen = 0;
+        for line in s.all(".fresh .ways .goes") {
             let Some(key) = s.window.ui.query_all_in(line, ".goes-key").unwrap().first().copied() else { continue };
-            let second = s.part(line, ".goes-second");
+            let Some(second) = s.window.ui.query_all_in(line, ".goes-second").unwrap().first().copied() else {
+                continue;
+            };
+            seen += 1;
             let (key, second) = (s.rect(key), s.rect(second));
             // Its last 14 fade.
             assert!(key[0] + 8.0 - (second[0] + second[2] - 14.0) >= 12.0, "{wide}: {second:?} {key:?}");
         }
+        assert!(seen > 0, "{wide}: a line with an address and a key");
+        s.takes_all();
+        s.backspace();
+        s.run(100.0);
     }
     assert_eq!(s.says(".kinds-last"), "Changed last");
 }
@@ -838,7 +854,7 @@ fn a_tab_for_a_page_becomes_one_for_an_agent_again() {
     s.press("#new-page");
     s.run(200.0);
     assert_eq!((lit(&s), web(&s)), (vec!["Page".to_owned()], true), "also over what it offers");
-    assert_eq!(s.each(".ways .goes-first"), ["News"]);
+    assert_eq!(s.all(".pane.on .site").len(), 1);
     s.key(Key::Escape, PLAIN);
     s.run(200.0);
     assert_eq!((lit(&s), web(&s)), (vec!["Agent".to_owned()], false));

@@ -30,7 +30,7 @@ const BUTTON: &str = "bring-over";
 /// The same on a new tab, over which the settings can lie with theirs.
 const FIRST: &str = "bring-first";
 /// Something came over, or the person closed the line that offers it.
-const DONE: &str = "brought-over";
+pub(super) const DONE: &str = "brought-over";
 
 #[derive(Default)]
 pub(super) struct Brings {
@@ -259,6 +259,40 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 pub fn ends(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let alone = signed::sites(nova).is_empty();
     ui!(retain doc, at => <span>if alone { {|doc: &mut Document, at| button(doc, at, nova)} }</span>)
+}
+
+/// In the settings, as long as there is something of it, or it can come back.
+pub fn imported(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let known = &seen(nova).known;
+    let (many, gone) = (known.imported(), known.has_forgotten());
+    ui!(retain doc, at =>
+        <div>if many > 0 || gone {
+            <div class="settings-line"><span>"Imported history"</span>
+                if many > 0 { <button id="forget-imported" class="act" aria-label="Remove imported history" on:click={press(forgets)}>"Remove"</button> }
+                else { <button id="remember-imported" class="act" aria-label="Undo, Remove imported history" on:click={press(remembers)}>{nova_desk::words::UNDO}</button> }
+            </div>
+        }</div>
+    )
+}
+
+fn remembers(nova: &mut Nova) {
+    let files = web(nova).known.remembers();
+    keeps(nova, files);
+}
+
+fn forgets(nova: &mut Nova) {
+    nova.yes_or_no(Ask {
+        sign: Icon::Clock,
+        title: "Remove imported history?".into(),
+        line: format!("{} go. Bookmarks stay.", count(seen(nova).known.imported(), "pages")),
+        yes: "Remove",
+        does: Box::new(|n, yes| {
+            let files = web(n).known.forgets_imported();
+            keeps(n, files);
+            yes.ends(n, Ok(()));
+        }),
+        ..Ask::default()
+    });
 }
 
 // The person's own bookmarks.

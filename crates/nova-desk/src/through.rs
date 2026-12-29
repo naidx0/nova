@@ -5,12 +5,13 @@
 //! answered elsewhere they are for none, until the person chooses again. What came under them this moment, or says
 //! something else than a moment ago, waits a blink before it takes an answer.
 
-use crate::card::POST;
 use crate::{
     Button, Card, Desk, Letter, Need, Press, Project, Strip, View,
     card::{letter, says_chosen},
     inbox::service,
-    ways, words,
+    ways,
+    went::CLEARED,
+    words,
 };
 use nova_model::{
     Answer, AskId, AskState, Decided, Decision, DecisionId, Does, Kind, LOOKS, MAIL, Ms, START, Server, ServerId,
@@ -28,8 +29,6 @@ const UNDO: Ms = 5_000;
 const SAYS: Ms = 900;
 /// So long nobody can have read what just came under the keys.
 const BLINK: Ms = 250;
-/// More lines than one sees at once stand by kind.
-const MANY: usize = 8;
 
 /// Something the keys can be for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -39,8 +38,6 @@ pub enum At {
     Many(DecisionId),
     /// It was put away until later.
     Away(Need),
-    /// The head of all of one kind. A press folds them.
-    Kind(&'static str),
 }
 
 /// A line of the Inbox.
@@ -88,6 +85,8 @@ enum Of {
     In(DecisionId, u32, WorkspaceId),
     Ask(ThingId, AskId, Answer),
     Later(Need),
+    /// Off the page, without an answer.
+    Cleared(Need),
     All(Vec<Of>),
 }
 
@@ -136,15 +135,10 @@ pub struct Through {
     says: (String, Ms),
     /// Those that the person wants to see one by one.
     apart: Vec<Need>,
-    /// They were many: they stand by kind until the person leaves, so that no line moves while they get fewer.
-    kinds: bool,
-    /// A letter has its answer ready. Such do not hold up anybody, so they have a head of their own also when they are few.
-    mail: bool,
     /// Only what needs the person shows, and not what only came in.
     pub needs_only: bool,
     /// Letters that the list shows as talks: here they would stand twice.
     pub hides: Rc<HashSet<DecisionId>>,
-    folded: Vec<&'static str>,
     /// What one answer is meant for, and which was marked last.
     marks: Vec<Need>,
     last: Option<At>,
@@ -187,10 +181,6 @@ impl Through {
         self.writes
     }
 
-    pub fn is_folded(&self, kind: &str) -> bool {
-        self.folded.contains(&kind)
-    }
-
     pub fn marks(&self) -> &[Need] {
         &self.marks
     }
@@ -211,7 +201,7 @@ impl Through {
         self.just.iter().find(|it| it.id == id)
     }
 
-    /// Everything that waits, from top to bottom, also what is folded. The kind that holds up most is first.
+    /// Everything that waits, from top to bottom.
     fn waiting(&self, d: &Desk) -> Vec<Vec<Need>> {
         let mut all = d.inbox(&self.apart);
         if !self.hides.is_empty() {
@@ -223,40 +213,16 @@ impl Through {
         if self.needs_only {
             all.retain(|row| !d.is_news(row[0]));
         }
-        if self.kinds {
-            let kinds: Vec<_> = all.iter().map(|row| d.kind_of(row[0])).collect();
-            all.sort_by_key(|row| kinds.iter().position(|kind| *kind == d.kind_of(row[0])));
-        } else if self.mail {
-            all.sort_by_key(|row| self.headed(d.kind_of(row[0])));
-        }
         all
     }
 
-    fn headed(&self, kind: &str) -> bool {
-        self.kinds || self.mail && kind == POST
-    }
-
-    /// The same as it stands there, with the heads of the kinds.
-    fn lines(&self, d: &Desk) -> Vec<At> {
-        let (mut all, mut head) = (vec![], None);
-        for row in self.waiting(d) {
-            let kind = d.kind_of(row[0]);
-            if self.headed(kind) && head != Some(kind) {
-                all.push(At::Kind(kind));
-                head = Some(kind);
-            }
-            all.extend(at_of(&row).filter(|_| !self.headed(kind) || !self.is_folded(kind)));
-        }
-        all
-    }
-
-    /// What stands in this line, or under this head.
+    /// What stands in this line.
     pub fn needs(&self, d: &Desk, at: At) -> Vec<Need> {
-        let is = |row: &Vec<Need>| at_of(row) == Some(at) || At::Kind(d.kind_of(row[0])) == at;
+        let is = |row: &Vec<Need>| at_of(row) == Some(at);
         self.waiting(d).into_iter().filter(is).flatten().collect()
     }
 
-    /// The same without heads, for a list that has its own order.
+    /// The same, one name for each line.
     pub fn each(&self, d: &Desk) -> Vec<At> {
         self.waiting(d).iter().filter_map(|row| at_of(row)).collect()
     }
@@ -273,7 +239,7 @@ impl Through {
 
     /// What waits, from top to bottom, and among it what was just answered.
     pub fn rows(&self, d: &Desk) -> Vec<Row> {
-        let mut all: Vec<Row> = self.lines(d).into_iter().map(Row::At).collect();
+        let mut all: Vec<Row> = self.each(d).into_iter().map(Row::At).collect();
         let mut just: Vec<_> = self.just.iter().map(|it| (it.above, it.id)).collect();
         just.sort_unstable();
         for (above, id) in just {
@@ -282,28 +248,15 @@ impl Through {
         all
     }
 
-    /// How many of the rows need the person. What only came in stands under them.
-    pub fn first_news(&self, d: &Desk, rows: &[Row]) -> usize {
-        let news = |row: &Row| match row {
-            Row::At(at @ (At::Need(_) | At::Many(_) | At::Kind(_))) => {
-                self.needs(d, *at).first().is_some_and(|it| d.is_news(*it))
-            }
-            Row::At(At::Away(_)) | Row::Just(_) => false,
-        };
-        let at = rows.iter().position(news).unwrap_or(rows.len());
-        // What was answered just now needs nobody.
-        if at < rows.len() && !rows[..at].iter().any(|row| matches!(row, Row::At(_))) { 0 } else { at }
-    }
-
     /// What was put away, but for what still says so where it stood.
     pub fn away(&self, d: &Desk) -> Vec<(Ms, Need)> {
         let just = |need: &Need| self.just.iter().any(|it| it.of == Of::Later(*need));
-        d.put_away().iter().copied().filter(|(_, need)| !just(need)).collect()
+        d.put_away().iter().copied().filter(|(until, need)| *until < CLEARED && !just(need)).collect()
     }
 
     /// Everything the keys can go to.
     fn places(&self, d: &Desk) -> Vec<At> {
-        let mut all = self.lines(d);
+        let mut all = self.each(d);
         all.extend(self.away(d).into_iter().map(|(_, need)| At::Away(need)));
         all
     }
@@ -324,20 +277,6 @@ impl Through {
                     Some(Writes::Which(id)) => card.asks_where(id, homes(d, id)),
                     _ => {}
                 }
-                // Under the head of its kind the project tells one from the other, and not the kind once more. A session
-                // is not a kind, and is still called by its name.
-                // The head has said that it is mail, and who wrote it stays.
-                if card.place == POST && self.headed(POST) {
-                    card.place.clear();
-                    card.from = card.from.replacen(", Mail", "", 1);
-                }
-                if self.kinds && !card.place.is_empty() {
-                    let who = std::mem::replace(&mut card.who, std::mem::take(&mut card.place));
-                    if d.session_of(need).is_some() {
-                        card.about =
-                            [who, card.about].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
-                    }
-                }
                 Some(card)
             }
             At::Many(id) => d.card_of(&self.members(d, id)),
@@ -345,7 +284,6 @@ impl Through {
                 let until = d.put_away().iter().find(|it| it.1 == need)?.0;
                 Some(d.card_away(need, until))
             }
-            At::Kind(_) => None,
         }
     }
 
@@ -383,9 +321,6 @@ impl Through {
             }
         }
         let waiting = self.waiting(d);
-        self.kinds |= waiting.len() > MANY;
-        let ready = |need: &Need| matches!(need, Need::Decision(id) if d.decision(*id).is_some_and(|it| it.source == MAIL && !it.draft.is_empty()));
-        self.mail |= waiting.iter().flatten().any(ready);
         self.marks.retain(|it| waiting.iter().any(|row| row.contains(it)));
         let all = self.places(d);
         // One that others joined, or left, stands in a row with another name. The keys go with it.
@@ -439,14 +374,10 @@ impl Through {
     /// A row was pressed: it gets large, or small again.
     pub fn toggle(&mut self, at: At) {
         (self.at, self.lost, self.back, self.writes, self.shown) = (Some(at), false, None, None, Some(at));
-        match at {
-            At::Kind(kind) if self.is_folded(kind) => self.folded.retain(|it| *it != kind),
-            At::Kind(kind) => self.folded.push(kind),
-            _ => self.open = if self.open == Some(at) { None } else { Some(at) },
-        }
+        self.open = if self.open == Some(at) { None } else { Some(at) };
     }
 
-    /// Marks it, or lets go of it. A head stands for all that is under it. `up_to`: all lines from the last one to here.
+    /// Marks it, or lets go of it. `up_to`: all lines from the last one to here.
     pub fn mark(&mut self, d: &Desk, at: At, up_to: bool) {
         let all: Vec<At> = self.places(d);
         let place = |at: At| all.iter().position(|it| *it == at);
@@ -510,7 +441,7 @@ impl Through {
         if all.is_empty() {
             return;
         }
-        let lines = self.lines(d);
+        let lines = self.each(d);
         let is = |at: &&At| matches!(at, At::Need(need) if all.iter().any(|it| it.0 == *need));
         let Some(first) = lines.iter().find(is).copied().or(lines.first().copied()) else { return };
         let mine = self.at.as_ref().is_some_and(|at| is(&at));
@@ -769,6 +700,26 @@ impl Through {
         );
     }
 
+    /// Off the page with one press, and back with one. What has a quiet way to be done with is done that way. Of all else
+    /// nobody is answered: it only does not stand here any longer.
+    fn clear_of(&self, d: &Desk, need: Need) -> Of {
+        const QUIET: [&str; 4] = ["Done", "Take it off this list", words::LEAVE_IT, "All right"];
+        let quiet = |it: &(Option<String>, Of)| it.0.as_deref().is_some_and(|it| QUIET.contains(&it));
+        let quiet = matches!(need, Need::Decision(_)).then(|| self.offers(d, need).into_iter().find(quiet)).flatten();
+        quiet.map_or(Of::Cleared(need), |it| it.1)
+    }
+
+    /// `all`: lines of the Inbox. They stand as one with the way back.
+    pub fn clear_these(&mut self, d: &mut Desk, all: &[At]) {
+        let needs: Vec<Need> = all.iter().flat_map(|at| self.needs(d, *at)).collect();
+        let (Some(at), Some(first)) = (all.first(), needs.first()) else { return };
+        let title = if needs.len() == 1 { d.title_of(*first) } else { words::many(needs.len(), "thing", "things") };
+        let title = if title.trim().is_empty() { d.card(*first, None).map_or(title, |it| it.what) } else { title };
+        let of = Of::All(needs.iter().map(|it| self.clear_of(d, *it)).collect());
+        self.marks.retain(|it| !needs.contains(it));
+        self.answered(d, *at, title, "Cleared".into(), true, of);
+    }
+
     fn one_by_one(&mut self, d: &Desk, many: DecisionId) {
         let all = self.needs(d, At::Many(many));
         // The first of them has the keys.
@@ -794,7 +745,7 @@ impl Through {
         if self.at.is_some_and(|it| it != at) {
             return;
         }
-        let all: Vec<At> = self.lines(d).into_iter().filter(|at| waits(*at)).collect();
+        let all: Vec<At> = self.each(d).into_iter().filter(|at| waits(*at)).collect();
         let here = all.iter().position(|it| *it == at).unwrap_or(all.len());
         let next = all.get(here + 1).or(here.checked_sub(1).and_then(|at| all.get(at)));
         (self.at, self.lost, self.back) = (next.copied(), false, None);
@@ -876,6 +827,10 @@ impl Through {
                 d.put_need_off(need, None);
                 self.comes_back(need, None);
             }
+            Of::Cleared(need) => {
+                d.clear_need(need, false);
+                self.comes_back(need, None);
+            }
             Of::Ask(thing, ask, _) => {
                 d.ask_again(thing, ask);
                 self.comes_back(Need::Asks(thing), Some(ask));
@@ -903,6 +858,7 @@ impl Of {
             Self::Ask(thing, ask, Answer::Words(words)) => d.answer_in_words(thing, ask, &words),
             Self::Ask(thing, ask, answer) => d.answer(thing, ask, answer),
             Self::Later(need) => d.put_need_off(need, Some(d.later().0)),
+            Self::Cleared(need) => d.clear_need(need, true),
             Self::All(all) => all.into_iter().for_each(|it| it.does(d)),
         }
     }
@@ -923,7 +879,7 @@ impl Of {
                 Decided::Open => it.came.is_empty(),
                 _ => false,
             }),
-            Self::Later(_) => true,
+            Self::Later(_) | Self::Cleared(_) => true,
             Self::All(all) => all.iter().any(|it| it.counts(d)),
         }
     }

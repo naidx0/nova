@@ -18,6 +18,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("without_a_second_step_there_is_none_to_make", without_a_second_step_there_is_none_to_make),
     ("an_agent_sees_nothing_where_passwords_are_made", an_agent_sees_nothing_where_passwords_are_made),
     ("a_look_alike_a_frame_and_an_agents_page_give_nothing", a_look_alike_a_frame_and_an_agents_page_give_nothing),
+    ("of_my_app_at_slack_only_its_number_leaves_the_page", of_my_app_at_slack_only_its_number_leaves_the_page),
 ];
 
 const MADE: &str = "abcdefghijklmnop";
@@ -159,4 +160,34 @@ fn a_look_alike_a_frame_and_an_agents_page_give_nothing() {
     w.looks(its);
     makes_one(&w, its);
     assert_eq!((takes(&w, its), far(&w, its)), (None, None), "a page of an agent");
+}
+
+/// Its secrets stand beside it, one of them as text and one that looks the same.
+#[cfg_attr(windows, test)]
+fn of_my_app_at_slack_only_its_number_leaves_the_page() {
+    let (_data, w) = world();
+    maker(&w);
+    let apps = |page: PageId| {
+        let news = w.news.borrow();
+        let all = news.iter().filter(|(id, _)| *id == page);
+        all.filter_map(|(_, n)| if let News::App(it) = n { Some(it.clone()) } else { None }).collect::<Vec<_>>()
+    };
+    let page = w.open_as(Profile::Mine, "/apps/A0123NOVA");
+    w.until("its number", || !apps(page).is_empty());
+    w.wait(Duration::from_millis(1500));
+    assert_eq!(apps(page), ["4711001122.9922003344"], "once");
+    let said = format!("{:?}", w.news.borrow());
+    for secret in ["0123456789.9876543210", "the-word-that"] {
+        assert!(!said.contains(secret), "{secret}");
+    }
+    let others = [
+        (w.open_as(Profile::Mine, "/apps/A0123OTHER"), "another app of mine"),
+        (w.open_as(Profile::Mine, "/alike/apps/A0123NOVA"), "another page of the same site"),
+        (w.pages.open(Profile::Mine, &format!("http://localhost:{}/apps/A0123NOVA", w.site.port)), "another site"),
+        (w.open_as(ACCOUNT, "/apps/A0123NOVA"), "a page of an agent"),
+    ];
+    w.wait(Duration::from_secs(3));
+    for (page, how) in others {
+        assert_eq!(apps(page), Vec::<String>::new(), "{how}");
+    }
 }

@@ -6,8 +6,8 @@ use stencil_ui::{Document, NodeId, Sheet};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::{
-    calls, changes, chart, control, devices, drafts, elastic, files, find, first, float, foot, fresh, glide, left,
-    moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, windows,
+    calls, changes, chart, control, devices, drafts, elastic, files, find, first, float, foot, fresh, glide, helpers,
+    left, moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, windows,
 };
 
 /// A part of the window. It made its place when it was made, and that place goes with it.
@@ -53,6 +53,7 @@ const SHEETS: &[Sheet] = &[
     foot::SHEET,
     chart::SHEET,
     control::SHEET,
+    helpers::SHEET,
     float::SHEET,
     calls::SHEET,
     find::SHEET,
@@ -109,7 +110,7 @@ pub fn pane(doc: &mut Document, at: NodeId, view: View, nova: &Nova) -> Box<dyn 
         View::Changes(thing) => Box::new(changes::Page::new(doc, at, thing, nova)),
         View::Windows(thing) => Box::new(windows::Pane::new(doc, at, thing, nova)),
         View::Plan(thing) => Box::new(plans::Page::new(doc, at, thing, nova)),
-        View::Helpers(thing) => Box::new(control::Control::helpers(at, thing)),
+        View::Helpers(thing) => Box::new(helpers::Page::new(doc, at, thing)),
         View::Trace(thing) => Box::new(talk::trace::Page::new(doc, at, thing, nova)),
         View::Control => Box::new(control::Control::new(doc, at, nova)),
         View::Usage => Box::new(usage::Page::new(at)),

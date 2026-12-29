@@ -64,6 +64,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("goal", "material/checklist-sharp"),
     ("diff", "material/difference-outline-sharp"),
     ("refresh-cw", "carbon/renew"),
+    ("filter", "own/filter"),
     ("time", "carbon/time"),
     ("split", "carbon/split-screen"),
     ("split-below", "own/split-below"),
@@ -152,6 +153,11 @@ fn main() -> Result<()> {
         let sum =
             bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
         println!("cargo::rustc-env=NOVA_SHADER_BUNDLE={sum:016x}");
+    }
+    // A Mac puts the addresses into a page of the program itself then, when the page is read. Else each process of Nova writes
+    // all of them when it starts and keeps those 5 MB, and there is one for each agent at work.
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|it| it == "macos") {
+        println!("cargo::rustc-link-arg-bins=-Wl,-fixup_chains");
     }
     let to = Path::new(&std::env::var("OUT_DIR").map_err(Error::other)?).join("svg");
     if to.exists() {

@@ -68,9 +68,11 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
         rect(&mut s, node)
     });
     assert!(card.y == line.y && card.x > line.x + line.w, "{card:?} beside {line:?}");
-    // From one to the next at once, and beside that one.
+    // On the next one it waits again, and stands beside that one.
     s.over(other);
-    s.run(32.0);
+    s.run(700.0);
+    assert!(s.all("#about").is_empty(), "{}", s.says(".about"));
+    s.run(200.0);
     assert_eq!(s.says(".about-name"), name(&s, 1));
     let (line, card) = (rect(&mut s, other), {
         let node = s.one("#about");
@@ -90,6 +92,23 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     s.over(one);
     s.run(1200.0);
     assert!(s.all("#about").is_empty() && s.all(".sheet:not(.bye) .models").len() == 1, "{}", s.says(".about"));
+}
+
+/// A hand that goes slowly over a line means the one below it.
+#[test]
+fn a_card_waits_until_the_pointer_lies_still() {
+    let mut s = Screen::new();
+    two(&mut s);
+    let one = s.all(".session")[0];
+    let (x, y) = s.middle(one);
+    for step in 0..20 {
+        let x = x - 60.0 + step as f32 * 5.0;
+        s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer: Default::default(), mods: Modifiers::default() });
+        s.run(100.0);
+        assert!(s.all("#about").is_empty(), "after {step} steps");
+    }
+    s.run(800.0);
+    assert_eq!(s.all("#about").len(), 1);
 }
 
 #[test]
@@ -1218,9 +1237,9 @@ fn a_tile_says_who_it_is_soon_and_settings_make_it_slim_and_whole() {
     let named = attr(&s, s.all(".session .what")[0], "aria-label");
     let (x, y) = s.middle(tile);
     s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer: Default::default(), mods: Modifiers::default() });
-    s.run(80.0);
+    s.run(500.0);
     assert!(s.all("#about").is_empty(), "not while it only passes");
-    s.run(100.0);
+    s.run(200.0);
     assert!(!s.says(".about-name").is_empty() && named.starts_with(&s.says(".about-name")), "{named}");
     assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"], "what a tile leaves out");
     let card = s.rect(s.one("#about"));

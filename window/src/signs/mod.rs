@@ -7,10 +7,13 @@ mod cells;
 mod face;
 mod gleam;
 pub mod lent;
+#[cfg(target_os = "macos")]
+pub mod letters;
 mod small;
 mod still;
 #[cfg(test)]
 mod tests;
+pub mod under;
 
 use nova_model::ThingId;
 use std::{collections::HashMap, sync::Arc};
@@ -119,6 +122,12 @@ pub fn helper(doc: &mut Document, at: NodeId, who: Option<ThingId>, far: Far) ->
 pub fn done(doc: &mut Document, at: NodeId) -> NodeId {
     let now = doc.now;
     ui!(retain doc, at => <i class="gleams helper-is done" aria-hidden="true"><i:{Icon::Done} class="sign-shape sign-done"/>{|doc: &mut Document, at| gleam::over(doc, at, Goes::Once(now))}</i>)
+}
+
+/// A sign asks for its next picture when it is painted, and for none where nobody sees it. So all are painted anew when
+/// somebody does.
+pub fn go_on(doc: &mut Document) {
+    doc.query_all(".glyph, .gleam").into_iter().flatten().for_each(|sign| doc.mark_repaint(sign));
 }
 
 /// A session at work, before its time in the list. `still`: it only waits for something that it began.

@@ -10,11 +10,11 @@ use crate::nova::Nova;
 use crate::press::soon;
 use crate::start::Icon;
 
-/// The pointer rests for so many seconds before it comes.
+/// The pointer lies still for so many seconds before it comes: one that goes through the list brings none.
 const AFTER: f64 = 0.8;
 /// And beside letters, which say less than a name.
-const SOON: f64 = 0.12;
-/// So long after it went from one session it comes at the next at once.
+const SOON: f64 = 0.6;
+/// So long after it went from one of the letters it comes at the next at once.
 const NEXT: f64 = 0.15;
 /// It stays so far away from the line at the bottom.
 const FREE: f32 = 8.0;
@@ -29,10 +29,22 @@ pub struct Rests {
 }
 
 pub fn over(nova: &mut Nova, id: ThingId, line: String) {
-    let (clock, after) = (nova.clock, if nova.slim() { SOON } else { AFTER });
+    let (clock, after, slim) = (nova.clock, after(nova), nova.slim());
     let it = nova.my::<Rests>();
-    it.said = it.said && (it.on.is_some() || clock - it.due < NEXT);
+    it.said = it.said && slim && (it.on.is_some() || clock - it.due < NEXT);
     (it.on, it.due) = (Some((id, line)), clock + after);
+}
+
+fn after(nova: &Nova) -> f64 {
+    if nova.slim() { SOON } else { AFTER }
+}
+
+/// It moves on the same one. That draws nothing.
+pub fn moved(nova: &mut Nova) {
+    let due = nova.clock + after(nova);
+    if nova.see::<Rests>().on.is_some() && !nova.see::<Rests>().said {
+        nova.quiet::<Rests>().due = due;
+    }
 }
 
 pub fn out(nova: &mut Nova, id: ThingId) {

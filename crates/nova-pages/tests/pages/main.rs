@@ -673,6 +673,26 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     w.does(kept, "back(); waitFor('Red fish')");
 }
 
+/// With each that falls asleep there is one too many, and the engine's word of it is what puts another away.
+#[test]
+fn tabs_that_put_each_other_away_as_they_fall_asleep_all_come_back() {
+    let (_data, w) = world();
+    w.pages.has_room(|| false);
+    let pages: Vec<_> = (0..14).map(|_| w.open("/me")).collect();
+    for _ in 0..2 {
+        for page in &pages {
+            w.until("its sleep", || w.heard(*page, |n| *n == News::Asleep(true)));
+        }
+        w.wait(Duration::from_secs(1));
+        w.clear();
+        for page in &pages {
+            assert_eq!(w.does(*page, r#"return read("css=#who")"#), "nobody");
+            // One that an agent has stays awake.
+            w.pages.leave(*page, w.agent);
+        }
+    }
+}
+
 #[test]
 fn a_page_that_dies_comes_back() {
     let (_data, w) = world();

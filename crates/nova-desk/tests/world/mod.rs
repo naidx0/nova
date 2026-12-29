@@ -79,6 +79,11 @@ pub struct Engine {
     /// The keys of the sources of its Inbox.
     pub feeds: Vec<String>,
     pub came_did: Vec<brain::AskBrain>,
+    /// What was said in each talk, and where each is on the web.
+    pub came_said: Vec<brain::Entry>,
+    pub came_place: Option<String>,
+    /// What the sites of its sources are called.
+    pub sites: Vec<(String, String)>,
     /// Each act that had a key, with how it was asked and the number it got.
     pub came_how: Vec<(brain::How, i64)>,
     /// It is from before one kept what another one has.
@@ -187,6 +192,9 @@ impl Engine {
             asked_hops: 0,
             came: vec![],
             came_did: vec![],
+            came_said: vec![],
+            came_place: None,
+            sites: vec![],
             came_how: vec![],
             came_old: false,
             came_tells: None,
@@ -577,6 +585,7 @@ impl Engine {
                         let feeds = self.feeds.iter().map(|key| brain::Feed {
                             key: key.clone(),
                             name: key.clone(),
+                            site: self.sites.iter().find(|it| it.0 == *key).map(|it| it.1.clone()).unwrap_or_default(),
                             ..Default::default()
                         });
                         let feeds = feeds.collect();
@@ -610,6 +619,11 @@ impl Engine {
                         }
                         self.came_did.push(brain::AskBrain::Back(key));
                         Got::Inbox(brain::GotBrain::Well)
+                    }
+                    Get::Inbox(brain::AskBrain::Whole(_) | brain::AskBrain::Place(_)) if self.came_old => {
+                        let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
+                        line.down.push_back(Down::Got { id, got: Err(no) });
+                        return true;
                     }
                     Get::Inbox(brain::AskBrain::Tells { .. }) => {
                         let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
@@ -669,7 +683,10 @@ impl Engine {
                         }
                         Got::Inbox(match it {
                             brain::AskBrain::Do { .. } => brain::GotBrain::Did(self.came_did.len() as i64),
-                            brain::AskBrain::Talk(id) => brain::GotBrain::Talk { id, entries: vec![], facts: vec![] },
+                            brain::AskBrain::Talk(id) | brain::AskBrain::Whole(id) => {
+                                brain::GotBrain::Talk { id, entries: self.came_said.clone(), facts: vec![] }
+                            }
+                            brain::AskBrain::Place(_) => brain::GotBrain::Place(self.came_place.clone()),
                             _ => brain::GotBrain::Well,
                         })
                     }

@@ -24,7 +24,7 @@ pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::client::{self, Client, Fault};
 use nova_model::{
     Got, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
-    servers::{AskServer, DoServer, Login, May, Patience, Reach, Ready, Tool, Works},
+    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
 use serde_json::Value;
@@ -44,6 +44,8 @@ use uuid::Uuid;
 /// Under these names the store keeps a server's tools, whole, and the keys that nobody needs any more.
 const TOOLS: &str = "server-tools";
 const LEFT: &str = "server-left";
+/// The number of the person's own app at Slack.
+const APP: &str = "server-app";
 /// Relays that find it changed do not make the engine look all the time.
 const AGAIN: Duration = Duration::from_secs(60);
 /// Letters of what a tool says about itself, in the list.
@@ -262,6 +264,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         }
         DoServer::Drop { .. } => {
             w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
+            w.keep::<String>(APP, id.0, None)?;
             sign_in::leave(w, id, &it.keys)?;
             if it.login == Some(Login::Saved) {
                 sign_in::forget(w, id)?
@@ -420,12 +423,13 @@ impl Host {
         let fill = |text: &String| put_in(text, &keys).replace(paste::FOLDER, &folder);
         let (reach, with) = match &self.starts_as(it) {
             // This program itself, wherever it lies now.
-            Reach::Program { args, .. } if it.reach.mailbox().is_some() => {
+            Reach::Program { args, .. } if let Some((address, own)) = it.reach.starts_mailbox() => {
                 let (me, words) = self.tools.as_ref().ok_or("Nova's own program is not here.")?;
                 args[3..].iter().try_for_each(|at| client::reaches(at.rsplit_once(':').map_or(at, |it| it.0)))?;
                 let front = words[..words.len().saturating_sub(1)].iter();
-                let args = front.chain(&args[1..]).cloned().collect();
-                (Reach::Program { command: me.display().to_string(), args }, keys.clone())
+                let args = front.chain(&own).cloned().collect();
+                let with = keys.iter().cloned().chain([(MAIL_ADDRESS.into(), address.into())]).collect();
+                (Reach::Program { command: me.display().to_string(), args }, with)
             }
             Reach::Program { command, args } => {
                 (Reach::Program { command: fill(command), args: args.iter().map(fill).collect() }, keys.clone())
@@ -496,13 +500,13 @@ impl Host {
                 made: same.map_or(now, |it| it.made),
             };
             values.extend(one.keys.into_iter().map(|(name, value)| (account(id, &name), value)));
-            made.push((server, same.map(|it| it.keys.clone()).unwrap_or_default()));
+            made.push((server, same.map(|it| it.keys.clone()).unwrap_or_default(), one.app));
         }
-        let ids: Vec<ServerId> = made.iter().map(|(it, _)| it.id).collect();
+        let ids: Vec<ServerId> = made.iter().map(|(it, ..)| it.id).collect();
         if !values.is_empty() {
             // Until the server is there its keys are left over, whatever happens in between.
             let note = |w: &mut Write| {
-                for (it, _) in made.iter().filter(|(it, _)| !had.iter().any(|had| had.id == it.id)) {
+                for (it, ..) in made.iter().filter(|(it, ..)| !had.iter().any(|had| had.id == it.id)) {
                     w.keep(LEFT, it.id.0, Some(&it.keys))?;
                 }
                 Ok(())
@@ -521,7 +525,7 @@ impl Host {
             }
         }
         let added = self.write(Keep::Disk, |w| {
-            for (mut it, before) in made {
+            for (mut it, before, app) in made {
                 let mut left: Vec<String> = w.kept(LEFT, it.id.0)?.unwrap_or_default();
                 left.extend(before);
                 left.retain(|name| !it.keys.contains(name));
@@ -531,11 +535,14 @@ impl Host {
                 if let Some(had) = w.server(it.id)?
                     && had.login == Some(Login::Saved)
                 {
-                    if it.keys.is_empty() && had.reach == it.reach {
+                    if it.keys.is_empty() && had.reach == it.reach && app.is_none() {
                         it.login = had.login;
                     } else {
                         sign_in::forget(w, it.id)?;
                     }
+                }
+                if app.is_some() {
+                    w.keep(APP, it.id.0, app.as_ref())?;
                 }
                 w.put_server(it)?;
             }
@@ -617,7 +624,11 @@ impl Host {
                     now.works = Works::Yes;
                     w.keep(TOOLS, it.id.0, Some(&server.tools))?;
                 }
-                Err(Fault::SignIn) => sign_in::needed(w, &mut now, &Fault::SignIn.words())?,
+                Err(Fault::SignIn) => {
+                    let ran_out = matches!(now.login, Some(Login::Saved | Login::Expired));
+                    let why = if ran_out { sign_in::AGAIN.into() } else { Fault::SignIn.words() };
+                    sign_in::needed(w, &mut now, &why)?;
+                }
                 Err(fault) => now.works = Works::No(clean(&fault.clone().words(), 300)),
             }
             w.put_server(now)

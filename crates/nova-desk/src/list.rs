@@ -667,6 +667,7 @@ impl Desk {
         self.drafts_due()
             .into_iter()
             .chain(held)
+            .chain(self.lets_go_next())
             .chain(self.list.away.first().map(|(until, _)| *until))
             .chain(asks)
             .chain(self.groups.opens)
@@ -827,7 +828,7 @@ impl Desk {
                     let holds = it.about.map_or(0, |(thing, _)| self.frees(thing).len());
                     needs.push((Reverse(usize::from(it.holds) + holds), it.made, Need::Decision(it.id)))
                 }
-                Row::Errand(it) if matches!(it.state, Stands::Waits(_)) => {
+                Row::Errand(it) if matches!(it.state, Stands::Waits(_)) && !self.is_cleared(Need::Errand(it.id)) => {
                     needs.push((Reverse(1), it.touched, Need::Errand(it.id)))
                 }
                 _ => {}
@@ -880,8 +881,9 @@ impl Desk {
             let host = &self.hosts[slip.h];
             let known = host.listed() || host.reach == Reach::Away;
             let shows = self.rows.contains_key(about) || self.places.holds(View::New(ThingId(*about)));
-            if known && !shows && slip.needs_rescue() {
-                needs.push((Reverse(0), slip.acts.last().map_or(0, |s| s.at), Need::Typed(ThingId(*about))));
+            let need = Need::Typed(ThingId(*about));
+            if known && !shows && slip.needs_rescue() && !self.is_cleared(need) {
+                needs.push((Reverse(0), slip.acts.last().map_or(0, |s| s.at), need));
             }
         }
         needs.sort_unstable();

@@ -195,8 +195,9 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/way" => (format!("Location: /{}\r\n", field(query, "to")), String::new()),
         // The one frame stands on this computer and the other, made by a policy without an origin, on none.
         "/pretends" => page(
-            r#"<h1>Two</h1><script>const says=(w)=>`dispatchEvent(new CustomEvent("nova-console",{detail:"log: ${w}"}))`;eval(says("from here"));
-            const f=document.createElement("iframe");f.src="data:text/html,<script>"+says("from afar")+"<\/script>";f.onload=()=>document.title="ready";document.body.append(f)</script>"#,
+            r#"<h1>Two</h1><script>const says=(w)=>`dispatchEvent(new CustomEvent("nova-console",{detail:"log: ${w}"}))`;eval(says("from here"));eval(says("line 1"));eval(says("line 2"));
+            let n=2;const more=()=>{if(++n>14)return document.title="ready";eval(says("line "+n));setTimeout(more,8)};
+            const f=document.createElement("iframe");f.src="data:text/html,<script>"+says("from afar")+"<\/script>";f.onload=more;document.body.append(f);</script>"#,
         ),
         "/overhears" => page(&format!(
             r#"<p id=heardAll>nothing</p><script>
@@ -474,6 +475,12 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             <script>const made=()=>{const d=document.createElement('div');d.setAttribute('role','dialog');d.innerHTML='<h2>Generated app password</h2><p>Your app password for your device</p><strong><div dir=ltr></div></strong><p>How to use it</p><button>Done</button>';
             for(const c of 'abcd efgh ijkl mnop'){const s=document.createElement('span');s.textContent=c===' '?'\u00a0':c;d.querySelector('div div').append(s)}document.body.append(d);d.querySelector('button').onclick=()=>d.remove();document.title='made'};
             n.onkeydown=e=>{if(e.key==='Enter')made()}</script>"#).1),
+        // As Slack shows an app: its number in the open, its secrets behind a button, and one in the open beside it.
+        "/apps/A0123NOVA" | "/apps/A0123OTHER" | "/alike/apps/A0123NOVA" => page(&format!(r#"<h1>Basic Information</h1><label>App name <input value="{}"></label>
+            <p>App ID</p><p>A0123NOVA</p><p>Client ID</p><div id=c></div><p>Client Secret</p><input type=password value="0123456789.9876543210">
+            <p>Signing Secret</p><input readonly value="the-word-that-signs"><p>Verification Token</p><p>the-word-that-verifies</p>
+            <script>setTimeout(()=>{{const i=document.createElement('input');i.readOnly=true;c.append(i);setTimeout(()=>i.value='4711001122.9922003344',400)}},100)</script>"#,
+            if path.ends_with("OTHER") {{ "Lunch" }} else {{ "Nova" }})),
         "/makes-name" => page("<h1>Sign in</h1><form action=/makes-word method=post><label>Email <input name=user type=email autocomplete=username autofocus onfocus=\"document.title='name'\"></label><button>Next</button></form>"),
         "/makes-word" => page(&format!("<h1>Hi {}</h1><form action=/makes-step method=post><input type=hidden name=user value='{0}'><label>Enter your password <input name=pass type=password autocomplete=current-password autofocus onfocus=\"document.title='word'\"></label><button>Next</button></form>", field(body, "user"))),
         "/makes-step" => page("<h1>2-Step Verification</h1><form action=/makes-in method=post><label>Enter the code <input name=code type=tel autocomplete=one-time-code autofocus onfocus=\"document.title='code'\"></label><button>Next</button></form>"),

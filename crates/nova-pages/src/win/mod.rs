@@ -151,15 +151,24 @@ fn has_room() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 8] =
-    [Timer::Rest, Timer::LongRest, Timer::Limit, Timer::Taken, Timer::Fetched, Timer::Whole, Timer::Seen, Timer::Ends];
+const TIMERS: [Timer; 9] = [
+    Timer::Rest,
+    Timer::LongRest,
+    Timer::Limit,
+    Timer::Taken,
+    Timer::Fetched,
+    Timer::Whole,
+    Timer::Seen,
+    Timer::Ends,
+    Timer::Away,
+];
 const _: () = {
     let mut n = 0;
     while n < TIMERS.len() {
         assert!(TIMERS[n] as usize == n, "one is missing, and each after it would ring for another");
         n += 1;
     }
-    assert!(Timer::Ends as usize + 1 == TIMERS.len());
+    assert!(Timer::Away as usize + 1 == TIMERS.len());
 };
 
 impl Pages {

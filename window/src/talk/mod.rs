@@ -4,6 +4,7 @@ mod ask;
 mod chart;
 mod compose;
 pub mod crew;
+pub use ask::ByKey;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
 #[cfg(test)]
@@ -110,6 +111,9 @@ const SOON: f64 = 0.3;
 const UNROLLED: f64 = 0.2;
 /// So long nobody is at a block of helpers that is over before it folds: `--holds`.
 const HOLDS: f64 = 0.9;
+/// So long one that is done keeps its line, and not more often than that do lines change.
+const STAYS: f64 = 2.0;
+const GIVES: f64 = 1.0;
 /// The pill of what is kept in sight, with the 8 of air under it.
 const FLOATS: f32 = 36.0;
 /// This far from the end a button leads there.
@@ -237,6 +241,10 @@ pub struct Talk {
     rests: Option<(RowId, f64)>,
     /// It folds since then, and its head was in sight when that began: else what stands under it stays where it is.
     closes: Option<(f64, bool)>,
+    /// Those in a block that are done and can give their line to one at work, and since when.
+    done: Vec<(ThingId, f64)>,
+    /// When a line was given last.
+    gave: f64,
     /// How fast what is left of its way gets less, a second.
     speed: f64,
     clock: f64,
@@ -473,17 +481,49 @@ impl Talk {
         }
     }
 
+    fn row_at(&self, doc: &Document, row: RowId) -> Option<NodeId> {
+        let has = |it: &&NodeId| rows::line_of(doc, **it).is_some_and(|it| it.0 == row);
+        doc.children(self.list).iter().find(has).copied()
+    }
+
+    /// Somebody is at this block, or reads further up: nothing changes there by itself.
+    fn reads(&self, doc: &Document, row: RowId) -> bool {
+        let near = |it| doc.hovered_within(it).is_some() || doc.focused_within(it).is_some();
+        self.row_at(doc, row).is_some_and(near) || !self.eye.follows.get() || self.pressed.is_some()
+    }
+
+    /// One that is done gives its line to one at work, when one saw that it is done. Several do it together.
+    fn gives(&mut self, doc: &mut Document, nova: &Nova) {
+        let Some((row, all)) = nova.desk.next_to_leave(self.thing) else { return self.done.clear() };
+        self.done.retain(|it| all.iter().any(|one| one.who == it.0));
+        for it in all {
+            let since = if it.at_once { f64::NEG_INFINITY } else { nova.clock };
+            match self.done.iter_mut().find(|one| one.0 == it.who) {
+                Some(one) => one.1 = one.1.min(since),
+                None => self.done.push((it.who, since)),
+            }
+        }
+        if self.reads(doc, row) {
+            return;
+        }
+        let now = nova.clock;
+        let ready: Vec<_> = self.done.iter().filter(|it| it.1 + STAYS <= now).map(|it| it.0).collect();
+        let first = self.done.iter().map(|it| it.1 + STAYS).fold(f64::INFINITY, f64::min);
+        let left = first.max(self.gave + GIVES) - now;
+        if left > 0.0 {
+            doc.wake_at(doc.now + left * 1_000.0);
+        } else {
+            let thing = self.thing;
+            self.gave = now;
+            soon(doc, move |n| n.act(|d| d.leave_lines(thing, row, &ready)));
+        }
+    }
+
     /// All who helped are done: their lines go into the head when neither the pointer nor the keyboard is there and one reads
     /// the end. Whether that goes on in sight now, so that what stands under it comes up and nothing over it moves.
     fn closes(&mut self, doc: &mut Document, nova: &Nova, top: f32) -> bool {
-        let at = |doc: &Document, row| {
-            let has = |it: &&NodeId| rows::line_of(doc, **it).is_some_and(|it| it.0 == row);
-            doc.children(self.list).iter().find(has).copied()
-        };
         if let Some(row) = nova.desk.next_to_fold(self.thing) {
-            let near =
-                at(doc, row).is_some_and(|it| doc.hovered_within(it).is_some() || doc.focused_within(it).is_some());
-            if near || !self.eye.follows.get() || self.pressed.is_some() {
+            if self.reads(doc, row) {
                 self.rests = None;
             } else {
                 let since = self.rests.filter(|it| it.0 == row).map_or(nova.clock, |it| it.1);
@@ -493,7 +533,7 @@ impl Talk {
                     doc.wake_at(doc.now + left * 1_000.0);
                 } else {
                     let thing = self.thing;
-                    let head = at(doc, row).is_some_and(|it| doc.rect(it).raw().y >= top);
+                    let head = self.row_at(doc, row).is_some_and(|it| doc.rect(it).raw().y >= top);
                     (self.rests, self.closes) = (None, Some((nova.clock, head)));
                     soon(doc, move |n| n.act(|d| d.fold_block(thing, row)));
                 }
@@ -526,6 +566,18 @@ impl Talk {
             }
         }
         true
+    }
+}
+
+impl Talk {
+    /// The question over its box that a key can answer.
+    pub fn by_key(&self, nova: &Nova) -> Option<ask::ByKey> {
+        self.asked.by_key(nova)
+    }
+
+    /// How much of the talk one sees over its box.
+    pub fn in_sight(&self, doc: &mut Document) -> f32 {
+        doc.rect(self.scroll).raw().h - doc.rect(self.dock).raw().h
     }
 }
 
@@ -767,6 +819,7 @@ impl Area for Talk {
             self.thought = nova.clock;
         }
         let folds = self.folds(doc, nova) | self.closes(doc, nova, rect.y) || thought;
+        self.gives(doc, nova);
         self.rolls(doc, nova);
         // Who comes to a question sees what it is about. One that comes while they look moves nothing.
         let clear = self.eye.clear_box.get() || question > 0.0 && nova.clock - self.at_once < SOON;

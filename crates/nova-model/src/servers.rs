@@ -195,8 +195,19 @@ pub const NO_PROGRAM: [&str; 2] = ["There is no program ", " here."];
 
 /// Where Slack takes calls. It has no way in for programs like Nova but this one, which it describes for everybody.
 pub const SLACK: &str = "https://slack.com/api";
-/// Nova's own number there. It is no secret: it stands in every link that signs somebody in.
+/// Nova's own number there, once it is in Slack's Marketplace: outside of that one app for everybody gets 15 messages a
+/// minute. It is no secret, as it stands in every link that signs somebody in.
 pub const SLACK_APP: &str = "";
+/// Until then each person has an app of their own there, which Nova fills in. Off until it is decided whether Nova may do so
+/// under Slack's terms on templates for apps: https://slack.com/terms-of-service/api, "Commercial Distribution".
+pub const SLACK_OWN: bool = false;
+/// It sends the browser back only to an address that it knows before: these three, should somebody else have one.
+pub const SLACK_PORTS: [u16; 3] = [47823, 47824, 47825];
+/// What Nova may read there, and what it needs to answer. All of it as the person, and never as a robot of its own.
+pub const SLACK_READS: &str = "search:read,im:history,mpim:history,channels:history,groups:history,im:read,mpim:read,channels:read,groups:read,users:read";
+pub const SLACK_WRITES: &str = "chat:write";
+/// What the person's own app is called there.
+pub const SLACK_NAME: &str = "Nova";
 
 /// Slack, or one on this computer that a test made up.
 pub fn is_slack(address: &str) -> bool {
@@ -204,8 +215,37 @@ pub fn is_slack(address: &str) -> bool {
     address == SLACK || here.is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
+/// The number of an app there, as `1234567890.1234567890`. No secret of Slack looks like that.
+pub fn is_slack_app(words: &str) -> bool {
+    let part = |it: &str| (5..=20).contains(&it.len()) && it.bytes().all(|b| b.is_ascii_digit());
+    words.split_once('.').is_some_and(|(a, b)| part(a) && part(b))
+}
+
+/// Slack's own page for a new app, with everything filled in. The person signs in there and presses Create.
+pub fn slack_form(address: &str) -> String {
+    let at = address.strip_suffix("/api").filter(|_| address != SLACK).unwrap_or("https://api.slack.com");
+    let rights: Vec<_> = SLACK_READS.split(',').chain([SLACK_WRITES]).collect();
+    let app = serde_json::json!({
+        "display_information": {"name": SLACK_NAME, "description": "Brings what you were asked in Slack to Nova on your computer"},
+        "oauth_config": {
+            "redirect_urls": SLACK_PORTS.map(|port| format!("http://localhost:{port}/")),
+            "scopes": {"user": rights},
+            "pkce_enabled": true,
+        },
+        "settings": {"org_deploy_enabled": false, "socket_mode_enabled": false, "token_rotation_enabled": false},
+    });
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.~".contains(&b);
+    let app = app.to_string().bytes().fold(String::new(), |all, b| {
+        if plain(b) { all + char::from(b).encode_utf8(&mut [0; 4]) } else { all + &format!("%{b:02X}") }
+    });
+    format!("{at}/apps?new_app=1&manifest_json={app}")
+}
+
 /// Under this name a mailbox gets its password from the key store.
 pub const MAIL_PASSWORD: &str = "PASSWORD";
+
+/// And under this one its address. Whoever is at this computer can read with what words a program was started.
+pub const MAIL_ADDRESS: &str = "NOVA_MAILBOX";
 
 /// One plain address, with nothing in it that a mail server could take for more.
 pub fn is_address(text: &str) -> bool {
@@ -219,6 +259,12 @@ impl Reach {
     pub fn to_mailbox(address: &str, imap: &str, smtp: &str) -> Self {
         let args = ["mcp", "mailbox", address, imap, smtp].map(Into::into).into();
         Self::Program { command: "nova".into(), args }
+    }
+
+    /// Its address, and the words that its program is started with, in which that is not.
+    pub fn starts_mailbox(&self) -> Option<(&str, Vec<String>)> {
+        let (address, Self::Program { args, .. }) = (self.mailbox()?, self) else { return None };
+        Some((address, [&args[1..2], &args[3..]].concat()))
     }
 
     /// The address of the mailbox, when it is one.
@@ -470,4 +516,48 @@ pub struct Patience {
     pub start: u64,
     /// To say nothing in the middle of a call.
     pub silent: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_number_of_an_app_reads_as_one() {
+        assert!(["4711001122.9922003344", "33336676.569200954261"].into_iter().all(is_slack_app));
+        let others = [
+            "",
+            "4711001122",
+            "47.99",
+            "4711001122.",
+            "4711001122.99220033a4",
+            "4711001122.9922.0033",
+            " 4711001122.9922003344",
+            "4711001122.the-word",
+            "A0123456789",
+            "1712345678.123456 ",
+        ];
+        assert!(!others.into_iter().any(is_slack_app));
+    }
+
+    /// As Slack describes a link with a manifest, and what it asks of an app that has no secret.
+    #[test]
+    fn the_form_at_slack_has_all_that_the_sign_in_needs_and_no_robot() {
+        let form = slack_form(SLACK);
+        let app = form.strip_prefix("https://api.slack.com/apps?new_app=1&manifest_json=").unwrap();
+        assert!(app.bytes().all(|b| b.is_ascii_alphanumeric() || b"%-_.~".contains(&b)), "{app}");
+        let mut parts = app.split('%');
+        let mut plain = parts.next().unwrap().to_owned();
+        for part in parts {
+            plain.push(char::from(u8::from_str_radix(&part[..2], 16).unwrap()));
+            plain += &part[2..];
+        }
+        let app: Value = serde_json::from_str(&plain).unwrap();
+        let oauth = &app["oauth_config"];
+        assert!(oauth["pkce_enabled"] == true && oauth["scopes"].get("bot").is_none() && app.get("features").is_none());
+        assert_eq!(oauth["redirect_urls"][0], "http://localhost:47823/");
+        let rights: Vec<_> = oauth["scopes"]["user"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(rights.contains(&"search:read") && rights.contains(&SLACK_WRITES), "{rights:?}");
+        assert!(slack_form("http://127.0.0.1:9/slack/api").starts_with("http://127.0.0.1:9/slack/apps?new_app=1&"));
+    }
 }

@@ -16,7 +16,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
-    /// A row gets large, or small again. A kind folds.
+    /// A row gets large, or small again.
     Turn {
         at: String,
     },
@@ -229,11 +229,6 @@ impl Inbox {
 
     fn row(&self, d: &Desk, at: At) -> Option<Value> {
         let name = format!("{at:?}");
-        if let At::Kind(kind) = at {
-            return Some(
-                json!({"at":name, "kind":kind, "count":self.0.needs(d, at).len(), "open":!self.0.is_folded(kind)}),
-            );
-        }
         let card = self.0.card(d, at)?;
         let short =
             d.short(&card).into_iter().filter_map(|it| Some((buttons(&card).position(|all| all == it)?, &it.words)));

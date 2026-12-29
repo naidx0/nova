@@ -24,7 +24,8 @@ struct Program {
 impl Program {
     fn start(post: &PostOffice, password: &str) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_nova-mcp"))
-            .args(["mailbox", "me@example.com", &post.imap, &post.smtp])
+            .args(["mailbox", &post.imap, &post.smtp])
+            .env("NOVA_MAILBOX", "me@example.com")
             .env("PASSWORD", password)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -125,6 +126,41 @@ fn nova_brings_every_letter_once_with_its_talk_and_no_agent_sees_how() {
     assert_eq!(heard.iter().find(changes), None, "nothing is marked");
 }
 
+/// What the person cleared in Nova is read in their mailbox. Nothing else is ever changed there.
+#[test]
+fn what_was_cleared_is_marked_as_read_and_nothing_else_goes_out() {
+    let post = PostOffice::open("abcd", &[PRINTER, BANK, BANK]).unwrap();
+    post.reads(1);
+    let mut it = Program::start(&post, "abcd");
+    let named = it.ask("tools/list", json!({}))["result"].to_string();
+    assert!(!named.contains("mark_mail"), "{named}");
+    let mut marks = |ids: &[&str], seen: bool| {
+        let (ok, words) = it.call("mark_mail", json!({"ids": ids, "seen": seen}));
+        assert!(ok, "{words}");
+        serde_json::from_str::<Value>(&words).unwrap()["changed"].clone()
+    };
+    // The first one they had read themselves, so it is nothing that Nova turns back. One is another inbox's.
+    assert_eq!(marks(&["one@example.com", "7-2", "6-3", "nobody@example.com"], true), json!(["7-2"]));
+    assert_eq!(post.is_read(), [1, 2]);
+    assert_eq!(marks(&["7-2"], false), json!(["7-2"]));
+    assert_eq!(post.is_read(), [1]);
+    // By its name, wherever it stands.
+    post.reads(0);
+    assert_eq!(marks(&["one@example.com"], true), json!(["one@example.com"]));
+    assert_eq!(post.is_read(), [1]);
+    assert_eq!(
+        post.changes(),
+        [
+            "UID STORE 2 +FLAGS.SILENT (\\Seen)",
+            "UID STORE 2 -FLAGS.SILENT (\\Seen)",
+            "UID STORE 1 +FLAGS.SILENT (\\Seen)"
+        ]
+    );
+    assert_eq!(post.heard().last().unwrap(), "EXAMINE INBOX", "from then on it only looks");
+    let (ok, _) = it.call("mark_mail", json!({"ids": ["7-2"]}));
+    assert!(!ok && post.changes().len() == 3, "it has to be said which of the two");
+}
+
 /// An agent had to say that a newer letter could be missing, because the person had read it. Here it finds all of them in one
 /// call, wherever they lie, and leaves them as they are.
 #[test]
@@ -222,4 +258,95 @@ fn a_wrong_password_is_said_at_once_and_a_far_server_is_never_spoken_to_in_the_o
     let said = Program::start(&far, "abcd").ask("initialize", json!({}))["error"]["message"].to_string();
     assert!(said.contains("does not prove who it is") || said.contains("Nothing answers"), "{said}");
     assert!(!post.heard()[before..].contains(&"LOGIN".to_owned()), "{:?}", post.heard());
+}
+
+fn brought(it: &mut Program, name: &str, given: Value) -> Value {
+    let (ok, words) = it.call(name, given);
+    assert!(ok, "{words}");
+    serde_json::from_str(&words).unwrap()
+}
+
+/// Seven letters about one thing, two of them by the person. The first answers name only what they answer.
+fn seven(post: &PostOffice) {
+    let letter = |n: u32, from: &str, before: &str| {
+        format!(
+            "From: {from}\nTo: all@example.com\nSubject: Re: Boat\nMessage-ID: <n{n}@example.com>\n{before}Date: Mon, {n} Dec 2026 10:00:00 +0000\n\nWord {n}.\n"
+        )
+    };
+    post.archives(&letter(1, "Ada <ada@example.com>", ""));
+    post.writes(&letter(2, "me@example.com", "In-Reply-To: <n1@example.com>\n"));
+    post.archives(&letter(3, "Bo <bo@example.com>", "In-Reply-To: <n2@example.com>\n"));
+    post.archives(&letter(4, "Ada <ada@example.com>", "References: <n1@example.com> <n3@example.com>\n"));
+    // Written from another address of theirs.
+    post.writes(&letter(5, "other@example.com", "References: <n1@example.com> <n4@example.com>\n"));
+    post.comes(&letter(6, "Bo <bo@example.com>", "References: <n1@example.com> <n5@example.com>\n"));
+    post.comes(&letter(7, "Ada <ada@example.com>", "References: <n1@example.com> <n6@example.com>\n"));
+}
+
+#[test]
+fn a_letter_of_gmail_says_with_the_same_question_where_its_conversation_is() {
+    let post = PostOffice::open("abcd", &[PRINTER, BANK]).unwrap();
+    post.thread("one@example.com", 0x18c_2f00_ab12);
+    let mut it = Program::start(&post, "abcd");
+    let all = brought(&mut it, "bring_mail", json!({"sent": false, "era": "", "after": 0}));
+    let at = "https://mail.google.com/mail/u/?authuser=me%40example.com#all/18c2f00ab12";
+    assert_eq!(all["mail"][0]["url"], at, "{all}");
+    let asked = |it: &&String| it.contains("X-GM-LABELS") || it.contains("X-GM-THRID");
+    assert_eq!(post.heard().iter().filter(asked).collect::<Vec<_>>(), ["UID FETCH 1,2 (UID X-GM-LABELS X-GM-THRID)"]);
+
+    // No Gmail: it says of no letter where it is, and nobody asks it for a number.
+    let plain = PostOffice::open("abcd", &[PRINTER]).unwrap();
+    let mut it = Program::start(&plain, "abcd");
+    let all = brought(&mut it, "bring_mail", json!({"sent": false, "era": "", "after": 0}));
+    assert_eq!(all["mail"][0]["url"], Value::Null, "{all}");
+    assert_eq!(brought(&mut it, "place_mail", json!({"ids": ["one@example.com"]}))["url"], Value::Null);
+    assert!(!plain.heard().iter().any(|it| it.contains("X-GM")), "{:?}", plain.heard());
+}
+
+#[test]
+fn where_a_letter_is_that_nova_has_no_number_of_is_asked_by_its_name() {
+    let post = PostOffice::open("abcd", &[PRINTER, BANK]).unwrap();
+    post.thread("one@example.com", 255);
+    post.thread("bank@example.com", 254);
+    let mut it = Program::start(&post, "abcd");
+    let mut place = |ids: &[&str]| brought(&mut it, "place_mail", json!({"ids": ids}))["url"].clone();
+    let at = |end: &str| format!("https://mail.google.com/mail/u/?authuser=me%40example.com#{end}");
+    assert_eq!(place(&["one@example.com"]), at("all/ff"));
+    // The first that is there says it, and one without a name has its place in the inbox.
+    assert_eq!(place(&["gone@example.com", "one@example.com"]), at("all/ff"));
+    assert_eq!(place(&["7-2"]), at("all/fe"));
+    // None is there: Gmail looks for it, and never shows only the mailbox.
+    assert_eq!(place(&["gone&x#y@example.com"]), at("search/rfc822msgid%3Agone%26x%23y%40example.com"));
+    assert_eq!(place(&["6-2"]), Value::Null);
+    assert_eq!(post.changes(), [""; 0], "to look where it is changes nothing");
+}
+
+#[test]
+fn a_whole_conversation_comes_with_what_the_person_wrote_and_put_away() {
+    for gmail in [true, false] {
+        let post = PostOffice::open("abcd", &[BANK]).unwrap();
+        seven(&post);
+        if gmail {
+            post.thread("Subject: Re: Boat", 77);
+        }
+        let mut it = Program::start(&post, "abcd");
+        let named = it.ask("tools/list", json!({}))["result"].to_string();
+        assert!(!named.contains("bring_talk") && !named.contains("place_mail"), "{named}");
+        let all = brought(&mut it, "bring_talk", json!({"ids": ["n7@example.com", "n6@example.com"]}));
+        let mut all: Vec<_> = all["mail"].as_array().unwrap().iter().collect();
+        all.sort_by_key(|it| it["at"].as_i64());
+        let said: Vec<_> = all.iter().map(|it| (it["text"].as_str().unwrap().trim(), it["mine"] == true)).collect();
+        // Those that are here already are not fetched again.
+        let five = [("Word 1.", false), ("Word 2.", true), ("Word 3.", false), ("Word 4.", false), ("Word 5.", true)];
+        assert_eq!(said, five, "Gmail: {gmail}");
+        let whole = |it: &&String| it.contains("BODY.PEEK[]");
+        assert!(post.heard().iter().filter(whole).count() <= 5, "{:?}", post.heard());
+        assert_eq!(post.changes(), [""; 0], "nothing is marked");
+        let again = brought(
+            &mut it,
+            "bring_talk",
+            json!({"ids": (1..8).map(|n| format!("n{n}@example.com")).collect::<Vec<_>>()}),
+        );
+        assert_eq!(again["mail"], json!([]), "{again}");
+    }
 }

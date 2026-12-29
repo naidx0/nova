@@ -7,7 +7,7 @@ use nova_model::ThingId;
 use nova_pages::{Chord, PageId, Pages};
 use stencil_ui::{Document, Event, InputEvent, Key, Modifiers, NodeId, Physical};
 
-use super::{edit_address, front, loads, page, page_mut, seen, signed, view, web, wishes};
+use super::{back, edit_address, front, loads, page, page_mut, seen, signed, view, web, wishes};
 use crate::keys::desk_key;
 use crate::nova::Nova;
 use crate::press::hand;
@@ -16,7 +16,11 @@ const ESCAPE: u32 = 0x1b;
 
 /// What a key does with the page in front.
 type Does = fn(&mut Nova, ThingId);
-const BACK: Does = |nova, thing| tells(nova, thing, "back", Pages::back);
+const BACK: Does = |nova, thing| {
+    #[cfg(test)]
+    web(nova).did(thing, "back");
+    back(nova, thing);
+};
 const FORWARD: Does = |nova, thing| tells(nova, thing, "forward", Pages::forward);
 
 fn tells(nova: &mut Nova, thing: ThingId, _how: &str, does: fn(&Pages, PageId)) {

@@ -35,10 +35,12 @@
 @container pane (max-width: 640px) { .plug-sign { display: none; } }
 .page-star:empty { display: none; }
 .page-star .starred { color: var(--words); }
-.bookmarks-in { padding-left: 30px; }
-.bookmarks-all { margin: 4px 0 0 4px; }
 .page-lies { border-radius: 12px; }
 .page-lies.page-gone { visibility: hidden; }
+.web-guides .page-lies { bottom: 204px; }
+/* Whatever it says, it keeps its size: the page over it would be laid out again. */
+.web-guides .page-makes { min-height: 162px; }
+.web-guides .page-makes .page-sign-acts { margin-top: auto; }
 .page-over-place { --pop-fill: var(--pop-over-web); position: absolute; inset: 0; pointer-events: none; }
 .page-overs { position: absolute; inset: 0; }
 /* It begins where the address does. */
@@ -100,8 +102,8 @@
 .plug-site-icon { display: block; width: 16px; height: 16px; margin: 1px; border-radius: 3px; }
 
 .bring-first { display: flex; align-items: center; justify-content: center; gap: 4px; padding-top: 12px; }
-.goes { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 12px; border-radius: var(--r-row); color: var(--words); font: var(--interface); text-align: left; }
-.goes:hover { background: var(--raised); }
+.goes { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 12px; border-radius: var(--r-row); color: var(--goes-rests, var(--words)); font: var(--interface); text-align: left; }
+.goes:hover { background: var(--raised); color: var(--words); }
 .goes.at { background: var(--chosen); }
 .goes-first { flex: 0 1 auto; margin-right: -4px; }
 /* Each has what it needs, and where both are long both give way. */

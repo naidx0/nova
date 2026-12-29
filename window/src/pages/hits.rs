@@ -54,14 +54,12 @@ pub fn hits(typed: &str, known: &Known, here: &Asked, desk: &Desk, now: Ms, from
         Some(hit(Is::Closed(t.id), &t.name, url))
     });
     if typed.is_empty() {
-        // Under a new page stand the bookmarks as well, and nobody reads the same site twice.
-        let twice = |hit: &Hit| from.is_none() && known.is_marked(&hit.address);
-        let sites = known.sites(now, usize::MAX).into_iter().map(visit).filter(|it| !twice(it));
-        let mut all: Vec<_> = sites.take(SITES).collect();
-        all.extend(runs.filter(|it| !twice(it)).take(FEW));
-        // Under a new page they have a list of their own.
-        all.extend(closed.take(if from.is_none() { 0 } else { FEW }));
-        return all;
+        // Under a new page the sites are a row of pictures.
+        if from.is_none() {
+            return runs.take(FEW).collect();
+        }
+        let sites = known.sites(now, SITES).into_iter().map(visit);
+        return sites.chain(runs.take(FEW)).chain(closed.take(FEW)).collect();
     }
     let low = typed.to_lowercase();
     let has = |hit: &Hit| {

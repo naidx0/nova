@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS talks (
 CREATE INDEX IF NOT EXISTS talks_stand ON talks (stand, at);
 CREATE INDEX IF NOT EXISTS talks_waits ON talks (at) WHERE waits = 1;
 CREATE INDEX IF NOT EXISTS talks_at ON talks (at);
+CREATE INDEX IF NOT EXISTS talks_url ON talks (url) WHERE url IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS entries (
     id INTEGER PRIMARY KEY, talk INTEGER NOT NULL, feed TEXT NOT NULL, ext TEXT NOT NULL, person INTEGER, mine INTEGER NOT NULL,
@@ -69,3 +70,8 @@ CREATE TABLE IF NOT EXISTS backs (n INTEGER PRIMARY KEY AUTOINCREMENT, batch INT
 
 -- What was asked with a key of its own, so that it is done once: the line broke, or its window ended, before the answer came.
 CREATE TABLE IF NOT EXISTS once (key TEXT PRIMARY KEY, batch INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
+
+-- Letters that the person cleared. Their mailbox hears that they are read, now or when it can be reached again.
+-- state: 0 it is to be read there, 1 Nova marked it, 2 it is to be unread again, 3 after that it is to be read once more.
+CREATE TABLE IF NOT EXISTS marks (feed TEXT NOT NULL, ext TEXT NOT NULL, batch INTEGER NOT NULL, at INTEGER NOT NULL, state INTEGER NOT NULL, PRIMARY KEY (feed, ext)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS marks_batch ON marks (batch);

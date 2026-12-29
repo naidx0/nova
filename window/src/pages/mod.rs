@@ -14,6 +14,8 @@ mod gives;
 mod glass;
 mod hand;
 mod kept;
+#[cfg(test)]
+mod places_tests;
 pub use hand::page_of;
 mod keys;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
@@ -45,8 +47,12 @@ mod loads;
 pub mod makes;
 mod near;
 mod open;
+mod places;
 mod ports;
 pub mod signed;
+pub mod slack;
+#[cfg(test)]
+mod slack_tests;
 mod small;
 mod tiny;
 mod took;
@@ -74,19 +80,19 @@ use crate::press::soon;
 use crate::talk::sees;
 
 pub use behind::{large, lines, rests, shows};
-pub use brings::{brings, ends, marked, marks};
+pub use brings::{brings, ends, imported, marked, marks};
 pub use does::{opens as says_why, was_slow};
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
 pub use glass::tells;
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
-pub use kept::list as bookmarks;
 #[cfg(test)]
 pub use keys::{from_page, ours};
 pub use keys::{key, on_key_up, paged};
 pub use known::{Known, bare};
 pub use near::near;
 pub use open::{Stands, close, open};
+pub use places::{has_sessions, row as sites};
 #[cfg(target_os = "macos")]
 pub use seat::clears;
 #[cfg(windows)]
@@ -159,12 +165,16 @@ pub struct Web {
     signed: signed::Signed,
     /// The mailbox for which the person makes a password now.
     makes: Option<makes::Makes>,
+    /// The app that the person makes for themselves at Slack.
+    slack: Option<slack::Own>,
     /// Where services ask for the person's Allow.
     allows: allow::Allows,
     extensions: extensions::Extensions,
     brings: brings::Brings,
-    opened: kept::Opened,
+    without: places::Without,
     here: fresh::Here,
+    /// Pages that the person opened for what stands at their address, and whether a sign-in came between.
+    bound: HashMap<ThingId, (String, bool)>,
     /// Where a line was opened ahead of the person, and when.
     lines: HashMap<String, f64>,
     /// The new page whose box was seen before.
@@ -284,6 +294,7 @@ impl Web {
         self.signed = signed::Signed::read(kept);
         self.extensions = extensions::Extensions::read(kept);
         self.brings = brings::Brings::read(kept);
+        self.without = places::Without::read(kept);
     }
 
     fn id(&self, thing: ThingId) -> Option<PageId> {
@@ -539,6 +550,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let clock = nova.clock;
     signed::follows(nova);
     arrives(nova);
+    tiny::rests(nova);
     brings::tells(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
@@ -635,6 +647,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     hand::turn(nova);
     makes::turn(nova);
+    slack::turn(nova);
     // Whether a question stood there long enough is told by the last picture, so one is due when a yes counts.
     let counts = seen(nova).open.values().filter_map(wishes::since).map(|at| at + wishes::SEEN);
     let counts = counts.filter(|at| *at > clock).reduce(f64::min);
@@ -826,7 +839,39 @@ fn goes(nova: &mut Nova, thing: ThingId, address: String, name: String) {
     } else {
         page.address.clone_from(&address);
         page.trouble = None;
+        web(nova).bound.remove(&thing);
         seen(nova).with(thing, |pages, id| pages.go(id, &address));
+    }
+}
+
+/// The person goes back, so they do not want to where they were led any more.
+fn back(nova: &mut Nova, thing: ThingId) {
+    web(nova).bound.remove(&thing);
+    seen(nova).with(thing, Pages::back);
+}
+
+/// The person wants to what stands at the address of this page, and not only to its site.
+pub fn bound(nova: &mut Nova, thing: ThingId) {
+    if let Some((url, _)) = address_of(nova, thing).map(|(url, whose)| (url.to_owned(), whose)) {
+        web(nova).bound.insert(thing, (url, false));
+    }
+}
+
+/// Another site asked them to sign in, and from there one comes to the start of the first. Once it goes on from there to
+/// where they wanted to.
+fn goes_on_there(nova: &mut Nova, thing: ThingId) {
+    let web = web(nova);
+    let (Some(page), Some((url, away))) = (web.open.get(&thing), web.bound.get_mut(&thing)) else { return };
+    if near::origin(&page.address) != near::origin(url) {
+        *away = true;
+    } else if *away {
+        let there = page.address == *url;
+        let url = web.bound.remove(&thing).map(|it| it.0).filter(|_| !there);
+        if let Some(url) = url {
+            #[cfg(test)]
+            web.did(thing, format_args!("bound {url}"));
+            web.with(thing, |pages, id| pages.go(id, &url));
+        }
     }
 }
 
@@ -982,6 +1027,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             }
             page.address = address;
             zooms::arrives(nova, thing);
+            goes_on_there(nova, thing);
         }
         Says::Title(title) => page.title = title,
         Says::Icon(icon) => {
@@ -1000,6 +1046,10 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         Says::Loaded { ok } => {
             page.loading = false;
             page.came |= ok;
+            // It is there, and nobody asked for a sign-in.
+            if ok && web.bound.get(&thing).is_some_and(|it| near::origin(&it.0) == near::origin(&page.address)) {
+                web.bound.remove(&thing);
+            }
             if !page.mine {
                 return;
             }
@@ -1090,6 +1140,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         Says::AsPerson(on) => page.as_person = on,
         Says::HasMine(on) => page.has_mine = on,
         Says::Makes(far) => web.makes.iter_mut().filter(|it| it.thing == thing).for_each(|it| it.is_at(far)),
+        Says::App(app) => slack::came(nova, thing, app),
         Says::WantsClose => nova.act(|d| d.settle(thing, true)),
         Says::WantsFront => nova.act(|d| d.go(View::Thing(thing))),
         _ => {}

@@ -4,6 +4,7 @@ use stencil_ui::color::Rgba;
 
 use super::cells::{self, STAYS, blunt};
 use super::small::{Bit, dots};
+use crate::clock;
 use nova_desk::Shape;
 
 /// What plays, and so all that its pictures follow from.
@@ -74,6 +75,17 @@ pub fn light(wide: usize, high: usize, ink: Rgba) -> Vec<u8> {
         dot(ink, STOPS[n] + (STOPS[n + 1] - STOPS[n]) * part)
     });
     row.collect::<Vec<_>>().repeat(high)
+}
+
+/// What goes over words, one dot high: the light as wide as there, and once more where the next round has it. So words as
+/// wide as nearly two rounds still have both.
+pub fn lights(dots: f64, ink: Rgba) -> Vec<u8> {
+    let whole = |it: f64| (it * dots).round() as usize;
+    let one = light(whole(clock::WIDE), 1, ink);
+    let mut all = one.clone();
+    all.resize(4 * whole(clock::WAY), 0);
+    all.extend(one);
+    all
 }
 
 /// As we paint them the light is all of its alpha.

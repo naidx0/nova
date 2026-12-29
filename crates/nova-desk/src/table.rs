@@ -7,7 +7,7 @@ use crate::{
     words,
 };
 use nova_model::{
-    ASKS_REVIEW, Ms,
+    ASKS_REVIEW, HostId, Ms,
     brain::{Kind, Stand, Talk},
 };
 use serde::{Deserialize, Serialize};
@@ -61,17 +61,61 @@ pub enum Together {
 pub const TOGETHER: [(Together, &str); 4] =
     [(Together::Day, "day"), (Together::Source, "source"), (Together::Person, "person"), (Together::State, "state")];
 
+/// Since when, by the days at the wall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Span {
+    Today,
+    Week,
+    Month,
+}
+
+pub const SPANS: [(Span, &str, Ms); 3] =
+    [(Span::Today, "Today", 0), (Span::Week, "Last 7 days", 6), (Span::Month, "Last 30 days", 29)];
+
+/// What the person lets through. It stays as it is until they change it, and stands over the list as long.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sifted {
+    pub who: Vec<String>,
+    /// Sources, by their keys here.
+    pub feeds: Vec<String>,
+    pub since: Option<Span>,
+    pub unread: bool,
+    /// Only what came to this computer.
+    pub on: Option<HostId>,
+    pub not_who: Vec<String>,
+    pub not_feeds: Vec<String>,
+}
+
+impl Sifted {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// One more, or it is taken away again.
+    pub fn turn(all: &mut Vec<String>, it: &str) {
+        match all.iter().position(|one| one == it) {
+            Some(n) => _ = all.remove(n),
+            None => all.push(it.to_owned()),
+        }
+    }
+}
+
 /// How the person made it. Nothing is as wide as it comes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Table {
     pub sorts: Sorts,
     pub together: Together,
+    pub sift: Sifted,
     pub from: Option<u16>,
     pub source: Option<u16>,
     pub state: Option<u16>,
     /// What one reads beside it.
     pub reads: Option<u16>,
+    /// The person read once what Clear does to a letter in its mailbox.
+    pub knows_clear: bool,
 }
 
 impl Table {
@@ -91,7 +135,13 @@ pub enum State {
     Limit,
     /// It needs the person, and nothing says surely what for.
     Waits,
+    /// The person wrote it, and it never went.
+    Draft,
     Works,
+    /// The person gave it to a session, which works on it, wants to know something, or has ended.
+    WithAgent,
+    AgentAsks,
+    AgentDone,
     New,
     Read,
     Later,
@@ -107,7 +157,11 @@ impl State {
             Self::Failed => "Failed",
             Self::Limit => "At its limit",
             Self::Waits => "Waits",
+            Self::Draft => "Draft",
             Self::Works => "Works",
+            Self::WithAgent => "With agent",
+            Self::AgentAsks => "Agent asks",
+            Self::AgentDone => "Agent is done",
             Self::New => "New",
             Self::Read => "Read",
             Self::Later => "Later",
@@ -232,6 +286,7 @@ impl Desk {
     fn wanted(&self, it: &Notice) -> State {
         let decision = if let About::Need(Need::Decision(id)) = it.of { self.decision(id) } else { None };
         match it.tells {
+            _ if matches!(it.of, About::Need(Need::Typed(_))) => State::Draft,
             Tells::Asks => State::Asks,
             Tells::Failed => State::Failed,
             Tells::Limit => State::Limit,

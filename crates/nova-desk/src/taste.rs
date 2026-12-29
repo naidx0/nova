@@ -58,6 +58,8 @@ pub(crate) struct Taste {
     pub not_now: BTreeSet<(Option<WorkspaceId>, String)>,
     /// GitHub was there when it was asked last.
     pub github: bool,
+    /// The person said that an admin has to let Nova into their Slack first.
+    pub slack_waits: bool,
     /// The local default kept by older windows.
     pub pick: Option<Pick>,
     /// A program may offer different models on each computer, even with the same name.

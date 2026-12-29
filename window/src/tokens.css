@@ -6,13 +6,13 @@
   --nav-quiet: #a5a5a5; --nav-meta: #b4b4b4; --nav-name: #cdcdcd; --nav-working: #f7f7f7;
   --black-frame: #070707; --black-raised: #181818; --black-chosen: #222222; --black-pressed: #2c2c2c;
   --pane-rim: rgb(255 255 255 / 4%);
-  --box-glass: rgb(46 46 46 / 96%);
+  --box-ground: #2d2d2d;
   --words: #f5f5f5; --words2: #cdcdcd; --words3: #a6a6a6; --step: #a8a8a8; --helps: #969696;
   --twig: #383838; --to-come: #484848; --gauge: #a8a8a8; --gauge-all: #8a8a8a; --gauge-line: #8c8c8c;
   --good: #1fb85c; --ask: #6ea4ff; --ask-words: #6ea4ff; --link: #9cbcf2; --stopped: #ff6b57; --idle: #999999; --idle-on-glass: #c9c9c9; --hand: #2563d9; --on-white: #0b0b0b;
 
   /* Not named on that page: what stands on these, and what lies over a surface that it does not know. */
-  --box: #3a3a3a; --box-rim: #4a4a4a; --box-small: rgb(36 36 36 / 94%); --page-near: color-mix(in srgb, var(--page) 93%, transparent); --kind-on: #202020; --row-rests: #a3a3a3; --row-read: #c4c4c4; --row-works: #dcdcdc; --row-light: #ffffff; --row-shade: #747474;
+  --box: #3a3a3a; --box-rim: #4a4a4a; --box-small: #242424; --page-near: color-mix(in srgb, var(--page) 93%, transparent); --kind-on: #202020; --row-rests: #a3a3a3; --row-read: #c4c4c4; --row-works: #dcdcdc; --row-light: #ffffff; --row-shade: #747474;
   --face-white: var(--words); --face-coral: #d0705a; --face-amber: #a9803a; --face-green: #5a9668; --face-blue: #6189bd; --face-violet: #8f7ec8; --face-pink: #bf7095; --edge: #1c1c1c; --hair: #333; --down: #2a2a2a; --output: #a2a2a2; --under-output: #101010; --on-surface: #9d9d9d;
   --picked: #363636; --hover: #1a1a1a; --now: #cfcfcf; --on-glass: #dcdcdc; --menu: #dedede; --line: #181818; --answer: #ededed; --send: #fafafa;
   /* Helpers, told apart. None is a pure green, blue or red: these say how something stands. */

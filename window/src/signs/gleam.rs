@@ -7,6 +7,7 @@ use stencil_ui::gfx::{FillRule, Gradient, GradientGeometry, Paint, PathBuilder, 
 use stencil_ui::{Document, NodeId, PaintCx, Painted, css::Property, ui};
 
 use super::cells::{self, EARLY};
+use super::under;
 use crate::clock;
 
 /// So long it is on its way over one of them.
@@ -70,7 +71,9 @@ impl Painted for Gleam {
         if !cx.in_view(cx.content) || cx.doc.reduced_motion {
             return;
         }
-        let (far, next) = far(self.goes, clock::light(cx.doc), cx.now);
+        let held = under::holds(cx);
+        let ago = cx.now - held.unwrap_or(cx.now);
+        let (far, next) = far(self.goes, clock::light(cx.doc) - ago, cx.now - ago);
         #[cfg(test)]
         if self.turns {
             turned(cx, far.unwrap_or(0.0));
@@ -80,7 +83,7 @@ impl Painted for Gleam {
         if let Some(far) = far {
             light(cx, far);
         }
-        let Some(next) = next.filter(|_| !cx.doc.occluded()) else { return };
+        let Some(next) = next.filter(|_| !cx.doc.occluded() && held.is_none()) else { return };
         // In the same pictures as the cells.
         let step = crate::pace::apart(cx.doc) * 2.0;
         cx.request_frame_at((((cx.now + next + EARLY) / step).floor() + 1.0) * step - EARLY);

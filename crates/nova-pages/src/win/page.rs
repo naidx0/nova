@@ -1743,7 +1743,9 @@ unsafe fn weight_of(all: &ICoreWebView2ProcessExtendedInfoCollection, frame: u32
     unsafe {
         for at in 0..ask(|n| all.Count(n)) {
             let it = all.GetValueAtIndex(at)?;
-            let frames = it.AssociatedFrameInfos()?.GetIterator()?;
+            // The way through it does not hold the list itself. The engine 158 reads what is gone when we let go of it.
+            let list = it.AssociatedFrameInfos()?;
+            let frames = list.GetIterator()?;
             let mut pages = vec![];
             while ask(|on| frames.HasCurrent(on)).as_bool() {
                 let one: ICoreWebView2FrameInfo2 = frames.GetCurrent()?.cast()?;

@@ -200,7 +200,7 @@ fn wrong(old: &All, new: &All) -> Vec<String> {
     let (up, down, got) = (link("Up"), link("Down"), link("Got"));
     let passed: Vec<_> = within(old, &[&got])
         .into_iter()
-        .filter(|it| old[&got].values().any(|is| it.ends_with(&format!(" {is}"))))
+        .filter(|it| old[&got].values().any(|is| it.ends_with(&format!(" {}", is.rsplit("::").next().unwrap_or(is)))))
         .chain([&*up, &down, &got])
         .collect();
     let refused = within(old, &REFUSED);
@@ -277,4 +277,16 @@ fn only_what_the_older_one_can_do_without_may_be_taken_out() {
         wrong(&today(), &new).len()
     };
     assert_eq!((without(|is| is.contains('?')), without(|is| !is.contains('?'))), (0, 1));
+}
+
+/// A new answer is only heard by whoever asked for it, and no older one does. A new kind within an answer comes to all.
+#[test]
+fn a_new_answer_is_no_harm_and_a_new_kind_within_one_is() {
+    let with = |ends: &str| {
+        let mut new = today();
+        let all = new.iter_mut().find(|it| it.0.ends_with(ends)).unwrap().1;
+        all.insert("quite_new".into(), String::new());
+        wrong(&today(), &new).len()
+    };
+    assert_eq!((with("brain.rs GotBrain"), with("brain.rs Stand")), (0, 1));
 }

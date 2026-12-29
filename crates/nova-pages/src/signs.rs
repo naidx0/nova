@@ -744,6 +744,16 @@ pub fn makes(maker: &str, address: &str) -> bool {
     own.map_or(path, |(_, rest)| &path[path.len() - rest.len() - 1..]) == "/apppasswords"
 }
 
+/// Where the person's own app stands at Slack.
+pub const APPS: &str = "https://api.slack.com";
+
+/// Whether one app of theirs stands at this address: `/apps/A0123456789`, and what is below that.
+pub fn is_app(at: &str, address: &str) -> bool {
+    let Some(rest) = address.strip_prefix(at).and_then(|it| it.strip_prefix("/apps/A")) else { return false };
+    let id = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
 /// Asks Nova's corner of the page itself. The page's own scripts are in another world and do not see it.
 pub fn asks(what: &str) -> String {
     format!("(() => {{ if (typeof nova !== 'object') {{ {INSIDE} }} return {what} }})()")
@@ -756,6 +766,27 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+
+    #[test]
+    fn only_the_page_of_one_app_at_slack_has_its_number() {
+        let is = |rest: &str| is_app(APPS, &format!("https://{rest}"));
+        assert!(
+            ["", "/", "/general?a=1", "/oauth", "#x"].iter().all(|it| is(&format!("api.slack.com/apps/A0123ABCD{it}")))
+        );
+        let others = [
+            "api.slack.com/apps",
+            "api.slack.com/apps?new_app=1",
+            "api.slack.com/apps/A",
+            "api.slack.com/apps/new",
+            "api.slack.com/apps/A01.x",
+            "api.slack.com.example.org/apps/A0123",
+            "api.slack.com@example.org/apps/A0123",
+            "example.org/https://api.slack.com/apps/A0123",
+            "team.slack.com/apps/A0123",
+        ];
+        others.iter().for_each(|it| assert!(!is(it), "{it}"));
+        assert!(!is_app(APPS, "http://api.slack.com/apps/A0123"));
+    }
 
     #[test]
     fn only_the_makers_own_address_makes_passwords() {

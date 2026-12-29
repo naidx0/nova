@@ -1,174 +1,26 @@
-//! The Inbox, for somebody who comes back and wants to be through. One question is large, with the answer that is likely
-//! already there; the rest are quiet lines under it, and each takes its likely answer where it stands. Several that are
-//! marked get one answer. At the end stands what goes on without the person (`agents`).
+//! What asks in the Inbox, opened beside its line in the table (`table`): all there is to read, with the answer that is
+//! likely already there. Several that are marked get one answer.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-
-use nova_desk::adds::Step;
 use nova_desk::notice::{self, About, Reply};
-use nova_desk::services::Way;
-use nova_desk::through::{At, Go, Row, Then, Through, Writes};
+use nova_desk::through::{At, Then, Through, Writes};
 use nova_desk::{Button, Card, Desk, Need, Press, Shape, Shows, Sign, View, sends, services};
 use nova_model::{Answer, Checked, DecisionId, MAIL, SERVICES};
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
+use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::connect;
-use super::row::{self, Act, Entry, WORDS, just};
-use super::{FIVE, Only, Page, agents, answers, change, connected, itself, library};
+use super::row::{self, Entry, WORDS, just};
+use super::{Page, answers, change};
 use crate::clock;
 use crate::float::Under;
 use crate::marks;
 use crate::nova::Nova;
-use crate::pages::End;
 use crate::press::{hand, item, press, soon, taken, typing};
 use crate::signs;
 use crate::start::Icon;
 
 /// More of a letter than this shows only when one asks for it.
 const LONG: usize = 900;
-/// So many connections are offered where nothing is.
-const OFFERS: usize = 3;
-
-pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let list = page.only;
-    let none = FIVE.iter().find(|it| list == Some(it.0)).map(|it| it.2);
-    let none = none.filter(|it| !it.is_empty() && page.groups(&nova.desk).iter().all(|it| it.1.is_empty()));
-    ui!(retain doc, at =>
-        <div class="needs-all" class:alone={list.is_some()}>
-            for (which, draws) in [
-                (Only::Waits, waits as fn(&mut Document, NodeId, &Nova, &Page) -> NodeId),
-                (Only::Works, agents::draw),
-                (Only::Memory, itself::about),
-                (Only::Library, library::draw),
-                (Only::Done, agents::draw_done),
-            ].into_iter().filter(|it| list.map_or(matches!(it.0, Only::Waits | Only::Works), |only| only == it.0)), key = format!("{which:?}") {
-                <div>{|doc: &mut Document, at| draws(doc, at, nova, page)}</div>
-            }
-            if let Some(words) = none { <p class="centre-none">{words}</p> }
-        </div>
-    )
-}
-
-fn waits(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let through = &page.through;
-    let (rows, away) = (through.rows(&nova.desk), through.away(&nova.desk));
-    let none = !rows.iter().any(|row| matches!(row, Row::At(_)));
-    let (there, not): (Vec<_>, Vec<_>) = nova.desk.fills().partition(|it| it.1);
-    let goes = if none { nova.desk.goes_on_without() } else { vec![] };
-    // Who has something to do is only asked for the mail, which is the most of it.
-    let offers: Vec<_> = not.into_iter().take(OFFERS).filter(|it| none || it.0.way == Way::Mailbox).collect();
-    ui!(retain doc, at =>
-        <div class:marking={!through.marks().is_empty()}>
-            // Nothing moves away from under the pointer.
-            <div on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| change(n, |_, d| d.hold_needs(true)))}
-                on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| change(n, |_, d| d.hold_needs(false)))}>
-                if rows.len() > 32 {
-                    <div>{|doc: &mut Document, host| list(doc, host, nova, page, &rows)}</div>
-                } else {
-                    for row in rows.iter().copied(), key = format!("{row:?}") {
-                        <div class="need-place" exit={ExitTransition::class("need-goes")}>
-                            {|doc: &mut Document, host| draw_row(doc, host, nova, page, row)}
-                        </div>
-                    }
-                }
-                if !away.is_empty() {
-                    <section>
-                        <h3 class="head centre-head">"Later"</h3>
-                        for (_, need) in away.iter().copied(), key = format!("{need:?}") {
-                            <div>{|doc: &mut Document, host| one(doc, host, nova, page, At::Away(need))}</div>
-                        }
-                    </section>
-                }
-            </div>
-            if none {
-                <div class="through">
-                    <p class="through-says">"Nothing needs you."</p>
-                    if !goes.is_empty() { <p class="through-goes">for (i, it) in goes.iter().enumerate(), key = i {
-                        <span>if i > 0 { " " }{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.time.unwrap_or(0), move |ms| it.says(ms)) }}</span>
-                    }</p> }
-                </div>
-            }
-            if !there.is_empty() {
-                <p class="comes-in"><span>"Comes in from"</span>
-                    for (it, _) in there, key = it.key {
-                        <button class="act bare need-quiet" title="Connections" on:click={press(|n| super::open(n, super::List::Connected))}><i:{if it.way == Way::Mailbox { Icon::Inbox } else { connect::mark(it) }}/>{if it.way == Way::Mailbox { "Mail" } else { it.name }}</button>
-                    }
-                </p>
-            }
-            for (it, _) in offers, key = it.key {
-                <p class="comes-in">if it.way == Way::Mailbox {
-                    <button id="connect-mail" class="act bare need-quiet" on:click={press(|n| connected::show(n, Step::Mailbox))}><i:{Icon::Inbox}/>"Connect a mailbox"</button>
-                } else {
-                    <button id={format!("connect-{}", it.key)} class="act bare need-quiet" on:click={press(move |n| connect::go(n, it))}><i:{connect::mark(it)}/>{format!("Connect {}", it.name)}</button>
-                }</p>
-            }
-        </div>
-    )
-}
-
-fn draw_row(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, row: Row) -> NodeId {
-    match row {
-        Row::At(At::Kind(kind)) => head(doc, host, nova, page, kind),
-        Row::At(at) => one(doc, host, nova, page, at),
-        Row::Just(id) => answered(doc, host, &page.through, id),
-    }
-}
-
-fn list(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, rows: &[Row]) -> NodeId {
-    let list = ui!(retain doc, host => <div class="need-list"></div>);
-    let open = page.through.open().map(Row::At);
-    let keys = rows.iter().map(|row| {
-        let mut key = DefaultHasher::new();
-        row.hash(&mut key);
-        (key.finish(), u64::from(Some(*row) == open))
-    });
-    doc.sync_items(list, ItemSelection::Widget, keys, |i, _| if Some(rows[i]) == open { 200.0 } else { 36.0 });
-    doc.set_item_overscan(list, 2);
-    let here = page.through.at().and_then(|at| rows.iter().position(|row| *row == Row::At(at)));
-    doc.pin_item(list, here);
-    bind(doc, list, nova, page, rows);
-    list
-}
-
-pub(super) fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Page, rows: &[Row]) {
-    doc.bind_item_rows(list, |doc, i, _, old| {
-        let host = old.unwrap_or_else(|| doc.create(Tag::Div));
-        doc.toggle_class(host, "need-place", true);
-        draw_row(doc, host, nova, page, rows[i]);
-        host
-    });
-}
-
-/// All of one kind: how many, and a press folds them.
-pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, kind: &'static str) -> NodeId {
-    let (at, folded) = (At::Kind(kind), page.through.is_folded(kind));
-    ui!(retain doc, host =>
-        <button id={id_of(at)} class="head need-kind" class:here={is_here(page, at)} class:folded={folded} aria-expanded={(!folded).to_string()}
-            on:click={press(move |n| change(n, |page, _| page.turns(at)))}>
-            {kind}<span class="digits">{|doc: &mut Document, parent| crate::count::draw(doc, parent, &page.through.needs(&nova.desk, at).len().to_string())}</span><i:{Icon::ChevronDown12}/>
-        </button>
-    )
-}
-
-/// What all that are marked can be told at once. Nothing here is for good.
-pub fn marked(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let all = page.through.together(&nova.desk);
-    let acts = |doc: &mut Document, at: NodeId| {
-        ui!(retain doc, at =>
-            <div class="centre-ways">
-                for it in all.iter(), key = it.words.clone() {
-                    <button class="act" class:main={it.words == all[0].words} data-does={key_of(&it.does, 0)} on:click={{
-                        let does = it.does.clone();
-                        press(move |n| pressed(n, &does))
-                    }}>{&it.words}if !it.note.is_empty() { <span class="need-note">{&it.note}</span> }</button>
-                }
-            </div>
-        )
-    };
-    let none = press(|n| change(n, |page, d| _ = page.through.key(d, Go::Unmark)));
-    row::chosen(doc, at, page.through.marks().len(), acts, none)
-}
 
 /// The keys are for this one, and not for an agent further down.
 fn is_here(page: &Page, at: At) -> bool {
@@ -190,16 +42,16 @@ fn picture(nova: &Nova, at: At) -> Result<Icon, Sign> {
     }
 }
 
+/// How it went with an agent that does not only ask.
+pub fn went(nova: &Nova, at: At) -> Option<Sign> {
+    picture(nova, at).err().filter(|it| *it != Sign::NeedsYou)
+}
+
 fn draws(doc: &mut Document, host: NodeId, it: Result<Icon, Sign>) -> NodeId {
     match it {
         Ok(icon) => ui!(retain doc, host => <span><i:{icon}/></span>),
         Err(sign) => marks::draw(doc, host, sign, Icon::Asks),
     }
-}
-
-/// What stands at the end of its line.
-pub fn when(card: &Card) -> End<'static> {
-    if card.busy { End::says("On its way") } else { card.made.map_or(End::says(""), End::Ago) }
 }
 
 /// Its name, and the rest of where it is from.
@@ -221,78 +73,40 @@ pub fn id_of(at: At) -> String {
         At::Need(Need::Errand(id)) => format!("need-{id}"),
         At::Away(need) => format!("away-{}", id_of(At::Need(need))),
         At::Many(id) => format!("many-{id}"),
-        At::Kind(kind) => format!("kind-{}", kind.to_lowercase().replace(' ', "-")),
     }
 }
 
-/// Large when the keys are for it: who it is from, what it is about, why, and the answers. Else one quiet line.
+/// All of it, beside its line: who it is from, what it is about, why, and the answers.
 pub fn one(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At) -> NodeId {
     let through = &page.through;
     let card = through.card(&nova.desk, at).unwrap_or_default();
-    let open = through.open() == Some(at);
     let heard = [&card.who, &card.what, &card.about, &card.place]
         .into_iter()
         .filter(|it| !it.is_empty())
         .cloned()
         .collect::<Vec<_>>()
         .join(", ");
-    let act = |it: &Button| -> Act {
-        let button = it.clone();
-        (
-            key_of(&it.does, 0),
-            it.words.clone(),
-            format!("{}: {}", it.words, card.what),
-            press(move |n| presses(n, &button)),
-        )
-    };
-    let acts: Vec<Act> = nova.desk.short(&card).into_iter().map(act).collect();
     let (name, rest) = parts(nova, at, &card.from);
     ui!(retain doc, host =>
-        <article id={id_of(at)} class="need" class:need-large={open} class:here={is_here(page, at)} class:marked={through.is_marked(at)} aria-label={heard.clone()}>
-            if open {
-                <div class="need-in">
-                    <p class="need-from">
-                        <span>{|doc: &mut Document, host| mark(doc, host, nova, page, at, card.nova)}</span>
-                        <span class="fades"><b>{name}</b>{rest}if let Some(then) = card.made { ", "{|doc: &mut Document, at| clock::ago(doc, at, then)} }</span>
-                    </p>
-                    <h2>if let Some(it) = card.opens.clone() {
-                        <button class="need-opens" aria-label={format!("Open {}", card.title)} on:click={press(move |n| pressed(n, &it.does))}>{&card.title}<i:{Icon::ChevronRight12}/></button>
-                    } else { {&card.title} }</h2>
-                    <div>{|doc: &mut Document, host| more(doc, host, nova, through, at, &card)}</div>
-                </div>
-            } else {
-                <div class="need-line">
-                    <span>{|doc: &mut Document, host| mark(doc, host, nova, page, at, false)}</span>
-                    <button class="need-words" aria-expanded="false" aria-label={heard} on:click={press(move |n| change(n, |page, _| page.turns(at)))}>
-                        <span class="need-who fades">{&card.who}</span>
-                        <span class="need-says">
-                            <span class="need-title fades" class:runs={matches!(card.shows, Shows::Command(_))}>{&card.what}</span>
-                            if !card.about.is_empty() { <span class="need-about fades">{&card.about}</span> }
-                        </span>
-                        if !card.place.is_empty() { <span class="need-where fades">{&card.place}</span> }
-                    </button>
-                    <span>{|doc: &mut Document, host| row::end(doc, host, |doc, at| ui!(retain doc, at => <span class="need-since">{|doc: &mut Document, at| when(&card).draw(doc, at)}</span>), &acts)}</span>
-                </div>
-            }
+        <article id={id_of(at)} class="need need-large" class:here={is_here(page, at)} class:marked={through.is_marked(at)} aria-label={heard.clone()}>
+            <div class="need-in">
+                <p class="need-from">
+                    <span>{|doc: &mut Document, host| mark(doc, host, nova, at, card.nova)}</span>
+                    <span class="fades"><b>{name}</b>{rest}if let Some(then) = card.made { ", "{|doc: &mut Document, at| clock::ago(doc, at, then)} }</span>
+                </p>
+                <h2>if let Some(it) = card.opens.clone() {
+                    <button class="need-opens" aria-label={format!("Open {}", card.title)} on:click={press(move |n| pressed(n, &it.does))}>{&card.title}<i:{Icon::ChevronRight12}/></button>
+                } else { {&card.title} }</h2>
+                <div>{|doc: &mut Document, host| more(doc, host, nova, through, at, &card)}</div>
+            </div>
         </article>
     )
 }
 
-/// What asks, and under the pointer a box that marks it. With Shift it marks all from the last one to here.
-fn mark(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, asks: bool) -> NodeId {
-    if let At::Away(_) = at {
-        return ui!(retain doc, host => <span class="need-mark">{|doc: &mut Document, host| draws(doc, host, picture(nova, at))}</span>);
-    }
-    let on = page.through.is_marked(at);
+/// What asks.
+fn mark(doc: &mut Document, host: NodeId, nova: &Nova, at: At, asks: bool) -> NodeId {
     ui!(retain doc, host =>
-        <button class="need-mark" role="checkbox" tabindex="-1" title="Choose, X" aria-label="Choose" aria-checked={on.to_string()}
-            on:click={move |doc: &mut Document, ev: &mut Event| {
-                let up_to = ev.mods.shift;
-                hand(doc, move |n| change(n, |page, d| page.through.mark(d, at, up_to)));
-            }}>
-            if asks { <span>{|doc: &mut Document, at| signs::nova(doc, at, nova, 16)}</span> } else { {|doc: &mut Document, host| draws(doc, host, picture(nova, at))} }
-            <span class="need-box">if on { <i:check/> }</span>
-        </button>
+        <span class="need-mark">if asks { <span>{|doc: &mut Document, at| signs::nova(doc, at, nova, 16)}</span> } else { {|doc: &mut Document, host| draws(doc, host, picture(nova, at))} }</span>
     )
 }
 
@@ -348,9 +162,14 @@ pub fn replies(nova: &mut Nova, of: About, leads: View, it: &Reply) {
 
 /// To where all of it stands.
 pub fn opens(nova: &mut Nova, of: About, leads: View) {
+    let there = nova.desk.front() == leads;
     nova.act_then_type(|d| d.go(leads));
-    if let About::Talk(id) = of {
+    let About::Talk(id) = of else { return };
+    if there {
         super::came::comes_to(nova, id);
+    } else {
+        // The page that comes begins with everything, so this is done once it stands there.
+        nova.later(move |doc, _| soon(doc, move |n| super::came::comes_to(n, id)));
     }
 }
 
@@ -445,8 +264,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
                         let does = own.does.clone();
                         let enter = std::rc::Rc::new(move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) }));
                         let leave = |n: &mut Nova| n.later(|doc, _| super::inbox(doc));
-                        let types = |n: &mut Nova, _: &str| change(n, |page, _| page.writes());
-                        Entry { id: "own-words", name: &own.words, begins: "", secret: false, types: Some(types), enter, leave: Some(leave) }.draw(doc, at)
+                        Entry { id: "own-words", name: &own.words, begins: "", secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at)
                     }}</div>
                 }
             }

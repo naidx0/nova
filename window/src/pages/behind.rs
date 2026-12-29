@@ -21,7 +21,7 @@ use crate::{terminal, windows};
 const EACH: f64 = 1.0;
 const DOTS: u32 = 960;
 /// How long one rests on a page until it is large, in thousandths of a second.
-const RESTS: f64 = 200.0;
+const RESTS: f64 = 600.0;
 
 /// The page that is large, its newest picture with a number, and when the next is due.
 #[derive(Default)]

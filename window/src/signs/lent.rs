@@ -1,6 +1,6 @@
-//! While nothing else goes on the system of a Mac plays the signs itself, and Nova draws none of the pictures for that. They
-//! are ours again in the same picture in which anything about them changes: where they lie, what lies over them, what they
-//! show. Whatever is not known here means that we draw them.
+//! While nothing about them changes the system of a Mac plays the signs itself, and the light over what an agent does now, and
+//! Nova draws none of the pictures for that. They are ours again in the same picture in which anything about them changes:
+//! where they lie, what lies over them, what they show. Whatever is not known here means that we draw them.
 
 use stencil_ui::color::Rgba;
 use stencil_ui::{Document, NodeId, PaintCx};
@@ -26,7 +26,7 @@ pub fn is(cx: &mut PaintCx<'_>, ink: &mut Rgba) -> bool {
 #[cfg(all(test, target_os = "macos"))]
 pub use mac::Lends;
 #[cfg(target_os = "macos")]
-pub use mac::{Signs, offers};
+pub use mac::{Looks, Signs, offers};
 
 /// It asks for no pictures of its own while the system plays it.
 #[cfg(not(target_os = "macos"))]
@@ -42,6 +42,8 @@ impl<A: 'static> stencil_window::Extension<A> for Signs {}
 #[cfg(target_os = "macos")]
 mod mac {
     use std::collections::HashMap;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::rc::Rc;
 
     use nova_windows::{Plays as Player, Room, Still};
     use stencil_ui::color::Rgba;
@@ -49,15 +51,18 @@ mod mac {
     use stencil_window::{Extension, Host};
 
     use super::super::cells::{Cells, EARLY, Ring};
+    use super::super::letters::{self, Letters};
     use super::super::small::Dots;
-    use super::super::still::{LIGHT, Plays, light};
+    use super::super::still::{LIGHT, Plays, light, lights};
+    use super::super::under;
     use super::{Lent, May};
     use crate::clock;
 
     /// Nothing about them changes for so long before the system has them.
     const CALM: f64 = 250.0;
-    /// More than these at once are drawn as before: each one costs the system something, too.
-    const FEW: usize = 8;
+    /// More than these at once are drawn as before: each one costs the system something, too. That is a list of all that work
+    /// over the whole height of a large screen, with their tabs.
+    const FEW: usize = 64;
     /// Where a list goes on its last lines fade, and the system knows nothing of that.
     const FADES: f32 = 28.0;
     /// `--send`.
@@ -82,13 +87,15 @@ mod mac {
     enum What {
         Sign(Plays, Rgba),
         Line,
+        /// These words, their colour, and that of the light over them.
+        Words(u64, Rgba, Rgba),
     }
 
     /// All that what one sees of it follows from.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Looks {
         what: What,
-        /// In milliseconds of the document. Of a sign: when it began. Of the line: when the light goes next.
+        /// In milliseconds of the document. Of a sign and of words: when it began. Of the line: when the light goes next.
         since: f64,
         /// Left, top, width and height in dots of the window.
         at: [f64; 4],
@@ -146,7 +153,7 @@ mod mac {
             let mut now = vec![];
             for layer in &self.layers {
                 let ours = doc.native_slot(layer.node).is_some_and(|it| it.view.downcast_ref::<Offered>().is_some());
-                if !ours || layer.rect.is_none() || rests(doc, layer.node) {
+                if !ours || layer.rect.is_none() || rests(doc, layer.node) || under::is(doc, layer.node) {
                     continue;
                 }
                 let Some(looks) = looks(doc, layer) else {
@@ -165,7 +172,18 @@ mod mac {
                 Some(was) => Looks { since: it.1.since, ..*was } == it.1 && (it.1.what == What::Line || *was == it.1),
                 None => doc.now - it.2 >= CALM,
             };
-            (now.len() <= FEW && self.seen.iter().all(calm)).then(|| now.into_iter().collect())
+            if now.len() > FEW || !self.seen.iter().all(calm) {
+                return None;
+            }
+            // Of words the system has to have the letters first. All are asked for at once.
+            let lack = now.iter().filter(|(node, it)| it.has_letters() && letters::of(doc, *node, *it).is_none());
+            (lack.count() == 0).then(|| now.into_iter().collect())
+        }
+    }
+
+    impl Looks {
+        fn has_letters(&self) -> bool {
+            matches!(self.what, What::Words(..))
         }
     }
 
@@ -181,7 +199,10 @@ mod mac {
         if layer.clip.is_some() || layer.occluded() || layer.moving || layer.transform.is_some() {
             return None;
         }
-        if doc.closest(node, ".fades").is_some() {
+        // Words that fade at their end do so in the picture of their letters, too.
+        let words = doc.has_class(node, "talk-says");
+        let from = if words { doc.parent(node)? } else { node };
+        if doc.closest(from, ".fades").is_some() {
             return None;
         }
         if let Some(list) = doc.closest(node, ".soft-end") {
@@ -199,6 +220,11 @@ mod mac {
         } else if let Some(it) = doc.painted::<Cells>(node) {
             let (does, since) = it.round(now / 1000.0)?;
             (What::Sign(Plays::Cells(does), it.ink), since * 1000.0)
+        } else if words {
+            let mut says = DefaultHasher::new();
+            doc.text_content(node).hash(&mut says);
+            let style = &doc.node(node).style().computed;
+            (What::Words(says.finish(), style.var_color("--calm")?, style.var_color("--light")?), clock::began(doc)?)
         } else {
             (What::Line, clock::next_line(doc)?)
         };
@@ -210,6 +236,7 @@ mod mac {
     #[derive(Default)]
     pub struct Signs {
         lends: Lends,
+        letters: HashMap<NodeId, Rc<Letters>>,
         players: HashMap<NodeId, (Looks, Player)>,
         /// What the clock of the system says when that of the document is at nothing, in seconds. A picture is made for a
         /// moment that is still to come, so the smallest difference is the right one.
@@ -227,6 +254,10 @@ mod mac {
     impl<A: 'static> Extension<A> for Signs {
         fn updated(&mut self, doc: &mut Document) -> bool {
             let changed = self.lends.looks(doc);
+            if changed {
+                let words = self.lends.out.iter().filter(|it| it.1.has_letters());
+                self.letters = words.filter_map(|(node, it)| Some((*node, letters::of(doc, *node, *it)?))).collect();
+            }
             self.changed |= changed;
             changed
         }
@@ -250,13 +281,19 @@ mod mac {
                 }
                 let player = self.players.remove(node).map(|it| it.1);
                 let Some(player) = player.or_else(|| Player::new(crate::start::window_of(host)?)) else { continue };
-                plays(&player, looks, starts, &mut self.made);
+                plays(&player, looks, starts, self.letters.get(node), &mut self.made);
                 self.players.insert(*node, (*looks, player));
             }
         }
     }
 
-    fn plays(player: &Player, it: &Looks, starts: f64, made: &mut Vec<(Of, Vec<Still>)>) {
+    fn plays(
+        player: &Player,
+        it: &Looks,
+        starts: f64,
+        letters: Option<&Rc<Letters>>,
+        made: &mut Vec<(Of, Vec<Still>)>,
+    ) {
         let [x, y, w, h] = it.at;
         let began = starts + it.since / 1000.0;
         match it.what {
@@ -265,6 +302,16 @@ mod mac {
                 let [wide, high] = [(LIGHT * it.dots).round() as usize, room.high() as usize];
                 let still = Still { wide, high, dots: light(wide, high, SENDS) };
                 player.passes(&still, room, began, clock::RUNS / 1000.0, it.light);
+            }
+            What::Words(_, calm, shines) => {
+                let Some(letters) = letters else { return player.hide() };
+                let [left, top] = letters.at;
+                let room = room([left, top, letters.still.wide as f64, letters.still.high as f64]);
+                let [from, way] = [x - left - clock::WIDE * it.dots, clock::WAY * it.dots];
+                let calm = [calm.r(), calm.g(), calm.b(), calm.a()].map(f64::from);
+                let lights = lights(it.dots, shines);
+                let lights = Still { wide: lights.len() / 4, high: 1, dots: lights };
+                player.shines(&letters.still, calm, &lights, room, [from, way], began, clock::WORDS / 1000.0);
             }
             What::Sign(plays, ink) => {
                 let (left, top) = (x.floor() - 1.0, y.floor() - 1.0);

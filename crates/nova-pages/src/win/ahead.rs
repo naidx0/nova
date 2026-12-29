@@ -25,6 +25,8 @@ pub struct Ahead {
     controller: RefCell<Option<ICoreWebView2Controller>>,
     /// It is being made, or on its way.
     busy: Cell<bool>,
+    /// It could not set out, and is closed in a moment. Until then nobody waits for it.
+    failed: Cell<bool>,
     next: RefCell<VecDeque<String>>,
 }
 
@@ -35,6 +37,9 @@ impl Inner {
             Engine::On(engine) => engine.clone(),
             _ => return,
         };
+        if self.ahead.failed.get() {
+            return;
+        }
         self.ahead.next.borrow_mut().push_back(site.into());
         // SAFETY: a timer on our own window; it goes with it.
         unsafe { SetTimer(Some(self.own), ENDS, STAYS, None) };
@@ -117,9 +122,13 @@ impl Inner {
         let next = self.ahead.next.borrow().front().cloned();
         self.ahead.busy.set(next.is_some());
         let (Some(site), Some(by)) = (next, self.ahead.controller.borrow().clone()) else { return };
-        // SAFETY: a live controller on its own thread.
-        if unsafe { by.CoreWebView2().and_then(|view| view.Navigate(&HSTRING::from(site))) }.is_err() {
-            self.no_lines();
+        // SAFETY: a live controller on its own thread, and a timer on our own window. That page may be the one that tells us
+        // something now, so it is closed a moment later.
+        unsafe {
+            if by.CoreWebView2().and_then(|view| view.Navigate(&HSTRING::from(site))).is_err() {
+                self.ahead.failed.set(true);
+                SetTimer(Some(self.own), ENDS, 0, None);
+            }
         }
     }
 
@@ -130,6 +139,7 @@ impl Inner {
             self.ahead.controller.take().into_iter().for_each(|by| _ = by.Close());
         }
         self.ahead.busy.set(false);
+        self.ahead.failed.set(false);
         self.ahead.next.borrow_mut().clear();
     }
 }

@@ -593,7 +593,7 @@ impl Screen {
     }
 
     /// As the system does it: the key first, and the command goes when nothing took that.
-    fn commands(&mut self, letter: char, command: EditCommand) {
+    pub fn commands(&mut self, letter: char, command: EditCommand) {
         let (key, mods) = (Key::Char(letter), Modifiers { primary: true, ..Modifiers::default() });
         if !self.takes(InputEvent::KeyDown { key, mods, repeat: false, physical: Physical::default() }) {
             self.does(InputEvent::Command(command));
@@ -1109,7 +1109,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper hit kept-go kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
+        given-picture goes helper helpers-came helpers-pile hit kept-go kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
         part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
@@ -1290,6 +1290,7 @@ fn a_sign_at_work_never_stands_still() {
 #[test]
 fn a_computer_that_cannot_keep_up_gets_no_light_that_stutters() {
     let mut s = Screen::new();
+    s.window.rate.plays = true;
     s.say("wait");
     s.until("it works", |s| !s.all(".session.busy .name").is_empty());
     let slow = |s: &Screen| s.window.ui.has_class(s.window.root, "no-light");
@@ -1317,6 +1318,8 @@ fn a_computer_that_cannot_keep_up_gets_no_light_that_stutters() {
     every(&mut s, 10.0, 2);
     assert!(slow(&s));
     assert_eq!([".box", ".session", ".talk"].map(|it| s.rect(s.one(it))), stood, "only the light goes");
+    let may = s.window.ui.state::<crate::signs::lent::May>(s.window.ui.root());
+    assert!(may.is_some_and(|it| it.0), "it has to draw what the system would play");
     s.jump(61.0);
     s.frame();
     assert!(!slow(&s));
@@ -2888,7 +2891,10 @@ fn names_have_their_room_where_there_is_room() {
     assert!(s.all(".goes-second").len() == 2 && cut(&s, ".goes-second") < 1.0, "{:?}", s.each(".goes-second"));
     s.press("#control");
     s.run(300.0);
-    assert!(s.says(".need-who").contains("old builds") && cut(&s, ".need-who") < 1.0, "{}", s.says(".need-who"));
+    let who = s.each(".mail-waits .mail-who");
+    assert!(who.iter().any(|it| it.contains("old builds")) && cut(&s, ".mail-who") < 1.0, "{who:?}");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(400.0);
     let ([_, y, _, h], [x, dy, w, dh]) = (s.rect(s.one(".need-own")), s.rect(s.one(".need-dots")));
     let acts = s.rect(s.one(".need-answers"));
     assert!(

@@ -1,7 +1,8 @@
 //! The box: one calm surface with the words and below them what goes with them. Above it only words float.
 
+use nova_desk::went::{Lies, about_of};
 use nova_desk::{Round, Shape, View, words};
-use nova_model::{Along, Answer, AskId, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
+use nova_model::{Along, Answer, AskId, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
@@ -16,7 +17,9 @@ use crate::nova::{Nova, box_id};
 use crate::press::{drawn, focus, hand, item, open, opens, press};
 use crate::signs;
 use crate::start::Icon;
-use crate::{clock, control, float, foot, fresh, marks, over, pages, plans, plugs, reach, rooms, shown, windows};
+use crate::{
+    clock, control, float, foot, fresh, gives, helpers, marks, over, pages, plans, plugs, reach, rooms, shown, windows,
+};
 
 /// The question that stands in the box, and that own words answer now. The keyboard reads it.
 struct Answers {
@@ -30,6 +33,19 @@ pub struct Places {
     pub edge: NodeId,
     pub field: NodeId,
     pub quiet: NodeId,
+}
+
+/// Something of the Inbox in the box. It says what it is and what is missing of it, and leads to it.
+fn letter(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, i: usize, it: &Letter) -> NodeId {
+    let (state, comes) = (gives::state(nova, it), nova.desk.lies(it) == Lies::Comes);
+    let of = about_of(&it.about);
+    let heard = [Some(it.says.clone()), state.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    ui!(retain doc, at => <span class="chip-letter" class:chip-comes={comes}>
+        <button class="act chip" title={it.says.clone()} aria-label={format!("Open {heard}")} on:click={opens(move |n| if let Some(of) = of { control::reads(n, of) }).or_there(move |n| of.is_some_and(|of| control::table::goes_to(n, of)))}>
+            <span>{|doc: &mut Document, at| gives::sign(doc, at, nova, &it.feed)}</span><span class="fades">{&it.says}</span>if let Some(state) = &state { <span class="chip-says">{state}</span> }
+        </button>
+        <button class="icon chip-away" title="Take away" aria-label={format!("{}, take away", it.says)} on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}><i:{Icon::X12} class="small"/></button>
+    </span>)
 }
 
 pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> Places {
@@ -50,6 +66,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let along = if asked.open() { vec![] } else { along(nova, thing) };
     let kept = plugs::kept(nova, thing, &along).filter(|_| own && !asked.open());
     let plate = said_routine(paper.files);
+    // In the list of those who help the box says whom it speaks to.
+    let among = helpers::of(doc, dock);
+    let to = among.filter(|_| answers.is_none() && !reads && paper.text.is_empty());
+    let to = to.and_then(|_| nova.desk.thing(thing)).map(|it| helpers::says_to(&it.name));
+    let hint = to.as_deref().unwrap_or(hint);
     let hint = if plate { "Say what, and when" } else { hint };
     let (hint, called) = if page { (pages::HINT, "Address") } else { (hint, "Message") };
     let hint = if voice::listens(nova, thing) {
@@ -71,7 +92,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     // A helper within a program hears nobody but that. In the place of the box stands what it does.
     let inside = nova.desk.thing(thing).is_some_and(|it| it.inside);
     if inside {
-        return looks_on(doc, dock, nova, thing);
+        return looks_on(doc, dock, nova, thing, asked);
     }
     ui!(retain doc, dock =>
         <div class="dock-in" class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
@@ -102,7 +123,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 <div class="taken">
                     for (i, path) in paper.files.iter().enumerate(), key = path.clone() {
                         <span class="given">
-                            if path == ROUTINE {
+                            if let Some(it) = Letter::of(path) {
+                                {|doc: &mut Document, at| letter(doc, at, nova, thing, i, &it)}
+                            } else if path == ROUTINE {
                                 <button class="act chip plate" title="Take away" aria-label="Routine, take away" on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}>
                                     <i:{Icon::Time}/><span>"Routine"</span>if let Some((when, _)) = routines::read(paper.text) { <span class="plate-when">{words::due(&when)}</span> }<i:{Icon::X12} class="small"/></button>
                             } else if given::is_picture(path) {
@@ -222,6 +245,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             </div>
             if !reads { <div class="with">
                 if own { <button id={format!("plus-{thing}")} class="icon mid with-tool with-plus" title="Add" aria-label="Add" aria-haspopup="menu" on:click={press(move |n| plus(n, thing))}><i:plus/></button> }
+                if let Some(of) = among { {|doc: &mut Document, at| helpers::to(doc, at, nova, of, Some(thing))} }
                 if new && !page {
                     // Only what was chosen has words here. As long as the box is empty "Project" stands under it.
                     if let Some(name) = super::projects::chosen(&paper) {
@@ -261,7 +285,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 {|doc: &mut Document, at| round(doc, at, thing, if paper.works && button == Round::Send { Round::Stop } else { button }, answers, button == Round::Rests && shown::picks::open(nova, thing))}
             </div>}
         </div>
-        if !new && nova.desk.nova() != Some(thing) { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
+        if !new && among.is_none() && nova.desk.nova() != Some(thing) { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
         if new {
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, ready.is_some() && nova.desk.asks_may(thing), |doc, at| crate::control::may::once(doc, at, nova))}
         }
@@ -438,7 +462,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
 
 /// The box of a helper within a program: over it what it does now and how long, in it words for it, which go through its
 /// session, because it hears nobody else. Under them whose it is, and Stop where its program can end it alone.
-fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId) -> Places {
+fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> Places {
     let mut places = Places {
         question: NodeId::default(),
         edge: NodeId::default(),
@@ -458,6 +482,9 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId) -> Pl
     let paper = nova.desk.paper(thing);
     let written = !paper.text.trim().is_empty();
     let waits = nova.desk.waits_to_be_told(thing);
+    let among = helpers::of(doc, dock);
+    let hint = if among.is_some() { helpers::says_to(&it.does) } else { words::ADD_TO_IT.into() };
+    let mut place = NodeId::default();
     let called = if works { format!("Tell {}", it.does) } else { format!("Ask about {}", it.does) };
     ui!(retain doc, dock =>
         <div class="dock-in">
@@ -467,11 +494,11 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId) -> Pl
                     <button class="act bare" on:click={press({ let item = *item; move |n| n.act_then_type(|d| if let Some(from) = from { d.take_back(from, item) }) })}>{words::TAKE_BACK}</button></div>
             }
         </div>
-        <div id={format!("paper-{thing}")} class="box looks-on">
+        <div class="over-box">{|doc: &mut Document, at| { place = asked.draw(doc, at, nova, thing); place }}</div>
+        <div id={format!("paper-{thing}")} class="box looks-on" class:box-asks={asked.open()}>
             <div ref={&mut places.edge} class="edge-place"></div>
-            <div ref={&mut places.question}></div>
             <div class="writes">
-                <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {}", words::ADD_TO_IT)} aria-label={called} disabled={from.is_none()}
+                <textarea ref={&mut places.field} id={box_id(thing)} class="field" rows="1" placeholder={format!(" {hint}")} aria-label={called} disabled={from.is_none()}
                     on:input={move |doc: &mut Document, ev: &mut Event| {
                         let text = doc.input_value(ev.current).to_owned();
                         doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
@@ -484,7 +511,10 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId) -> Pl
                 <div ref={&mut places.quiet}></div>
             </div>
             <div class="with">
-                if let Some(from) = from {
+                if let Some(of) = among {
+                    {|doc: &mut Document, at| helpers::to(doc, at, nova, of, Some(thing))}
+                    <span class="helpers-passed fades">{helpers::PASSED_ON}</span>
+                } else if let Some(from) = from {
                     <button class="act looks-tell" title={format!("Go to {of}")} on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(from))))}><i:arrow-left/><span class="fades">{&of}</span></button>
                 }
                 <span class="grows"></span>
@@ -501,6 +531,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId) -> Pl
         </div>
         </div>
     );
+    places.question = place;
     doc.sync_input_value(places.field, FieldIdentity::Stable, paper.text);
     places
 }
@@ -578,6 +609,9 @@ pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
         return;
     }
     if fresh::goes(nova, thing) || over::takes_along(nova, thing) || !given::are_there(nova, thing) {
+        return;
+    }
+    if gives::holds(nova, thing) {
         return;
     }
     rooms::share_files(nova, thing);

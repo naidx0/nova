@@ -98,6 +98,7 @@ pub fn along(nova: &Nova, talk: ThingId) -> Option<Along> {
             points: true,
             shapes: it.ids.iter().take(SHAPES).map(ToString::to_string).collect(),
             only: it.frames,
+            letter: None,
         })
     })
 }

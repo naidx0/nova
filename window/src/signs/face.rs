@@ -14,7 +14,7 @@ use stencil_ui::gfx::{FillRule, Gradient, GradientGeometry, LineCap, Paint, Path
 use stencil_ui::{PaintCx, Painted, VarColor, css::Property};
 
 use super::small::wave;
-use super::{FRAME, LATE, LONG, follow, mix};
+use super::{FRAME, LATE, LONG, follow, mix, under};
 
 /// How grey it is at work where there is no light, of 255.
 const DIM: f64 = 170.0;
@@ -132,7 +132,8 @@ impl Painted for Face {
         }
         self.ground.sync(cx.style, "--ground");
         let (ground, ink) = (self.ground.get(Rgba::BLACK), cx.style.color(Property::Color));
-        let (rect, clock) = (cx.content.raw(), cx.now / 1000.0);
+        let held = under::holds(cx);
+        let (rect, clock) = (cx.content.raw(), held.unwrap_or(cx.now) / 1000.0);
         let size = f64::from(rect.w);
         let middle = Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
         let at = |[x, y]: [f64; 2]| Vec2::new(x as f32, y as f32) + middle;
@@ -158,7 +159,7 @@ impl Painted for Face {
                 line(cx, at(it.from), at(it.to), it.wide as f32, &paint);
             }
         }
-        if wait < LONG && !cx.doc.occluded() {
+        if wait < LONG && !cx.doc.occluded() && held.is_none() {
             cx.request_frame_at(cx.now + wait * 1000.0);
         }
     }

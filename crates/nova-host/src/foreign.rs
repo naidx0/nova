@@ -7,7 +7,7 @@ use crate::{
     decisions::{shared, stem, topics},
     words,
 };
-use nova_model::{Body, Call, CallState, ItemId, Kind, Row, Thing, ThingId, Tool, Who, tools::IN_FRONT};
+use nova_model::{Body, Call, CallState, FROM_INBOX, ItemId, Kind, Row, Thing, ThingId, Tool, Who, tools::IN_FRONT};
 use nova_store::{Result, Write};
 
 /// Under these names the store keeps, for a thread, what came in first, and the messages in the name of the person that
@@ -53,6 +53,10 @@ pub fn sees(w: &mut Write, thing: ThingId, other: ThingId) -> Result<()> {
 pub fn hears(w: &mut Write, thing: ThingId, by: &Who, text: &str) -> Result<()> {
     match by {
         Who::Me => {
+            // A letter or a message that they gave to it with one press.
+            if text.contains(FROM_INBOX) {
+                return comes(w, thing, "your Inbox");
+            }
             // What came into the Inbox they can give to an agent, as a quote with its address.
             let quotes = text.lines().any(|line| line.starts_with('>'));
             if let Some(from) = text.match_indices("://").find_map(|(at, _)| far(&text[at..])).filter(|_| quotes) {

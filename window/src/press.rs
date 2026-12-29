@@ -26,6 +26,8 @@ pub struct Press {
     does: Rc<dyn Fn(&mut Nova)>,
     /// It leads to something that can have a tab of its own.
     opens: bool,
+    /// Where it leads with these keys, when that has a place of its own elsewhere. False: it has none.
+    there: Option<Rc<dyn Fn(&mut Nova) -> bool>>,
 }
 
 /// For `on:click` and the like: `on:click={press(move |n| n.act(|d| d.go_tab(id)))}`.
@@ -36,7 +38,7 @@ pub fn press(does: impl Fn(&mut Nova) + 'static) -> Press {
         said(at);
         does(nova);
     });
-    Press { does, opens: false }
+    Press { does, opens: false, there: None }
 }
 
 /// For what opens something. With Cmd, or Ctrl on Windows, and with the middle button it opens in a tab behind this one,
@@ -94,6 +96,7 @@ impl Press {
     pub fn after(self, first: impl Fn(&mut Nova) + 'static) -> Self {
         Self {
             opens: self.opens,
+            there: self.there.clone(),
             ..press(move |nova| {
                 first(nova);
                 self.does(nova);
@@ -101,8 +104,23 @@ impl Press {
         }
     }
 
+    /// With Cmd, or Ctrl on Windows, and with the middle button one goes there instead. Without such a place it does with
+    /// these keys what it would have done.
+    pub fn or_there(self, there: impl Fn(&mut Nova) -> bool + 'static) -> Self {
+        Self { there: Some(Rc::new(there)), ..self }
+    }
+
     pub fn now(&self, doc: &mut Document) {
         let does = Rc::clone(&self.does);
+        if let Some(there) = self.there.clone().filter(|_| wants_tab(doc)) {
+            let apart = doc.state::<Held>(doc.root()).and_then(|it| it.apart).filter(|_| self.opens);
+            let job = move |nova: &mut Nova| {
+                if !there(nova) {
+                    in_a_tab(nova, apart, |n| does(n))
+                }
+            };
+            return wait(doc, Box::new(job), true);
+        }
         if self.opens {
             return open(doc, move |nova| does(nova));
         }

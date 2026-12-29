@@ -347,6 +347,9 @@ impl Connected {
             if it.login == Some(Login::Waiting) {
                 return stands(title, IDLE, allows(d, it), Some(("Cancel", Does::CancelSignIn(it.id))));
             }
+            if d.taste.slack_waits && it.reach.is_slack() {
+                return stands(title, IDLE, "Waits for your admin", Some(("Sign in", Does::SignIn(it.id))));
+            }
             let expired = it.login == Some(Login::Expired);
             let about = match expired {
                 _ if d.has_shut_allow(it.id) => "You closed its page",

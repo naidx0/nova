@@ -8,7 +8,7 @@ use nova_model::Ms;
 use stencil_ui::{Document, NodeId, TimerId, ui};
 
 use crate::nova::now;
-use crate::signs::lent::Lent;
+use crate::signs::{lent::Lent, under};
 
 #[cfg(test)]
 mod tests;
@@ -380,9 +380,14 @@ pub const LINE: f64 = 4800.0;
 pub const RUNS: f64 = 1000.0;
 /// Points a millisecond over the words, and how wide it is there, as `.talk-says` in look.css.
 const GOES: f64 = 0.3;
-const WIDE: f64 = 96.0;
+pub const WIDE: f64 = 96.0;
+/// So far it goes until it comes again.
+pub const WAY: f64 = GOES * WORDS;
 /// The kit can sample the previous 15 Hz tick when it takes over. Even that tick must be past the edge.
 const PAST: f64 = 1000.0 / 15.0;
+
+/// Without a light, as in look.css: a sheet of glass lies over it.
+const UNDER: &str = "under-glass";
 
 /// Looks where the lights of a talk stand. Before `runs` and `shoots`, in every picture.
 pub fn looks(doc: &mut Document) {
@@ -390,7 +395,13 @@ pub fn looks(doc: &mut Document) {
     let Some(mut sweep) = doc.take_state::<Sweep>(root) else { return };
     for ray in &mut sweep.lit {
         if ray.seen.is_none_or(|(at, _)| now - at >= SEEN) {
-            let seen = doc.state::<Lit>(ray.it).is_some() && doc.visible(ray.it);
+            let lit = doc.state::<Lit>(ray.it).is_some();
+            let under = lit && under::is(doc, ray.it);
+            if lit && doc.has_class(ray.it, UNDER) != under {
+                doc.toggle_class(ray.it, UNDER, under);
+                joins(doc, ray.it, sweep.start);
+            }
+            let seen = lit && !under && doc.visible(ray.it);
             ray.seen = seen.then(|| (now, f64::from(doc.rect_now(ray.it).raw().w)));
         }
     }
@@ -420,9 +431,9 @@ fn due(doc: &Document, of: impl Fn(Light) -> bool) -> Option<f64> {
     let since = (doc.now - sweep.start).rem_euclid(LINE);
     let lit = sweep.lit.iter().filter(|ray| of(ray.light) && doc.state::<Lit>(ray.it).is_some());
     lit.filter_map(|ray| {
-        // The system plays it, and has to hear each time when it goes next.
+        // The system plays it. Of the one along the line it has to hear each time when it goes next, the other goes on.
         if doc.state::<Lent>(ray.it).is_some() {
-            return Some(LINE - since);
+            return (ray.light == Light::Line).then_some(LINE - since);
         }
         let (_, wide) = ray.seen?;
         let (period, duration) = match ray.light {
@@ -445,18 +456,36 @@ pub fn next_line(doc: &Document) -> Option<f64> {
     Some(sweep.start + (((doc.now - sweep.start) / LINE).floor() + next) * LINE)
 }
 
-/// The system has the light along the line, or it is ours again and goes on where it is.
+/// When the lights of a talk began, all of them. In milliseconds of the document.
+#[cfg(any(test, target_os = "macos"))]
+pub fn began(doc: &Document) -> Option<f64> {
+    doc.state::<Sweep>(doc.root()).map(|sweep| sweep.start)
+}
+
+/// The system has this light, or it is ours again and goes on where it is.
 #[cfg(target_os = "macos")]
 pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
-    let Some(start) = doc.state::<Sweep>(doc.root()).map(|sweep| sweep.start) else { return };
-    if doc.has_class(node, "edge-light") {
-        doc.toggle_class(node, "edge-played", it);
-        doc.set_style(node, format!("animation-delay: -{}ms", (doc.now - start).rem_euclid(LINE)));
+    let Some(start) = began(doc) else { return };
+    for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played")] {
+        if doc.has_class(node, light) {
+            doc.toggle_class(node, played, it);
+            joins(doc, node, start);
+        }
     }
+}
+
+/// It begins now, on this beat, where the others are. With the next picture another one can have come.
+fn joins(doc: &mut Document, node: NodeId, start: f64) {
+    let beat = doc.frame_policy().beat_floor(doc.now);
+    doc.set_style(node, format!("animation-delay: -{}ms", (beat - start).rem_euclid(LINE)));
+    doc.resolve_pending_styles(node);
 }
 
 pub fn shine(doc: &mut Document, name: Option<NodeId>, light: Light) {
     let Some(name) = name else { return };
+    if light == Light::Words {
+        crate::signs::lent::offers(doc, name);
+    }
     if doc.state::<Lit>(name).is_none() {
         let root = doc.root();
         let beat = doc.frame_policy().beat_floor(doc.now);
@@ -467,10 +496,9 @@ pub fn shine(doc: &mut Document, name: Option<NodeId>, light: Light) {
             sweep.start = beat;
         }
         sweep.lit.push(Ray { it: name, light, seen: None });
-        doc.set_style(name, format!("animation-delay: -{}ms", (beat - sweep.start).rem_euclid(LINE)));
+        let start = sweep.start;
         doc.set_state(root, sweep);
-        // It begins now, on this beat. With the next picture another one can have come.
-        doc.resolve_pending_styles(name);
+        joins(doc, name, start);
         doc.set_state(name, Lit);
     }
 }

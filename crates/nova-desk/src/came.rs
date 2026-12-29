@@ -3,12 +3,13 @@
 //! the computer that has it. A guest's computer and a room have no part in it.
 
 use crate::models::models;
+use crate::table::{Line, SPANS};
 use crate::{Asked, Desk, HERE, Need, Reach, Show};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
     brain::{
-        AskBrain, DoFeed, DoTalk, Entry, Fact, Feed, GotBrain, How, Kind, Look, Moved, Pull, Same, Stand, Stream, Talk,
-        Which,
+        AskBrain, DoFeed, DoTalk, Entry, Fact, Feed, GotBrain, How, Kind, Look, Moved, Pull, Same, Sift, Sifts, Stand,
+        Stream, Talk, Which,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,12 @@ pub const MOST: u32 = 10_000;
 pub(crate) enum Of {
     Look,
     Talk,
+    /// The rest of the conversation that is open.
+    Whole,
+    /// Where it is on the web.
+    Place(crate::notice::About),
+    /// It goes to an agent, whole.
+    Sends,
     /// What it says when it is done. Empty: it needs no word.
     Do(String),
     Rest,
@@ -194,7 +201,8 @@ pub(crate) fn copied(on: HostId) -> String {
 impl Copied {
     /// All of it but the talks.
     fn beside(&self) -> Stream {
-        Stream { talks: vec![], more: false, ..self.stream.clone() }
+        // Its numbers were for another look.
+        Stream { talks: vec![], more: false, sifts: None, ..self.stream.clone() }
     }
 
     /// What that one would give for this look, as far as it is known here.
@@ -211,11 +219,19 @@ impl Copied {
             look.feed.as_ref().is_none_or(|key| *key == it.feed)
                 && if words.is_empty() { stays(look, it.stand) } else { has(it) }
                 && (!look.worth || !words.is_empty() || look.which != Which::Open || it.worth || it.waits)
+                && fits(&look.sift, it, &self.stream.feeds)
         };
         let mut all: Vec<_> = self.stream.talks.iter().filter(is).cloned().collect();
         all.sort_by_key(|it| stands(look, it));
         One::all(self.on, all, names)
     }
+}
+
+/// Whether it comes through. `feeds`: what its computer calls its sources.
+fn fits(sift: &Sift, it: &Talk, feeds: &[Feed]) -> bool {
+    let place = || feeds.iter().find(|feed| feed.key == it.feed).map_or("", |feed| &*feed.name);
+    let who = if it.who.is_empty() { place() } else { &*it.who };
+    sift.fits(who, &it.feed, it.at, it.stand == Stand::New, it.waits)
 }
 
 /// Whether a talk that stands so is in this list.
@@ -349,10 +365,14 @@ pub struct Came {
     turn: u64,
     /// All that is said beside the talks, and of each source what it is called on the computers that have it.
     whole: Option<Stream>,
+    /// Only what came to this computer shows.
+    only: Option<HostId>,
     sources: Vec<Vec<(HostId, String)>>,
     /// How many talks were gone through so far.
     seen: Cell<u64>,
     pub look: Look,
+    /// The numbers of the filters are asked for in the archive, too.
+    counts: bool,
     /// The one that is open, whole.
     pub talk: Option<(Id, Vec<Entry>, Vec<Fact>)>,
     pub just: Option<Just>,
@@ -388,7 +408,7 @@ fn stands(look: &Look, it: &Talk) -> (bool, bool, Ms) {
 
 /// The same is looked for, however much of it.
 fn is_alike(a: &Look, b: &Look) -> bool {
-    (&a.words, &a.feed, a.which, a.pile, a.worth) == (&b.words, &b.feed, b.which, b.pile, b.worth)
+    (&a.words, &a.feed, a.which, a.pile, a.worth, &a.sift) == (&b.words, &b.feed, b.which, b.pile, b.worth, &b.sift)
 }
 
 impl Came {
@@ -420,8 +440,10 @@ impl Came {
         self.turn += 1;
         // Who has not answered yet what one looks for now is not among those who have.
         let now = |it: &Part| it.stream.is_some() && is_alike(&it.look, &self.look);
-        let some = self.parts.iter().any(now);
-        let shown: Vec<_> = (0..self.parts.len()).filter(|n| !some || now(&self.parts[*n])).collect();
+        let is_on = |it: &Part| self.only.is_none_or(|on| on == it.on);
+        let some = self.parts.iter().filter(|it| is_on(it)).any(now);
+        let shown: Vec<_> =
+            (0..self.parts.len()).filter(|n| is_on(&self.parts[*n]) && (!some || now(&self.parts[*n]))).collect();
         let mut at = vec![0; self.parts.len()];
         let away = |n: usize| own.iter().any(|(on, _, away)| *away && *on == self.parts[n].on);
         let (mut order, mut places) = (vec![], HashMap::new());
@@ -525,6 +547,57 @@ impl Came {
             it.sorted.sort_by_key(|it| -it.at);
         }
         (self.whole, self.sources) = (whole, sources);
+        let sifts = self.sums_sifts();
+        if let Some(it) = &mut self.whole {
+            it.sifts = sifts;
+        }
+    }
+
+    /// The numbers of the filters, of all computers together. What two of them have is counted once: of one of them it can
+    /// be a little more.
+    fn sums_sifts(&self) -> Option<Sifts> {
+        let one = |it: &Feed| matches!(it.kind, Kind::Agent | Kind::Meeting);
+        let here = |key: &str| self.feed_at(key).map_or(key, |n| &*self.feeds()[n].key).to_owned();
+        let shares = self.sources.iter().zip(self.feeds()).any(|(on, it)| on.len() > 1 && !one(it));
+        let adds = |a: &mut u32, b: u32, twice: bool| *a = if twice { (*a).max(b) } else { *a + b };
+        let named = |all: &mut Vec<(String, u32)>, name: String, many: u32, twice: bool| match all
+            .iter_mut()
+            .find(|it| it.0 == name)
+        {
+            Some(it) => adds(&mut it.1, many, twice),
+            None => all.push((name, many)),
+        };
+        let mut sum: Option<Sifts> = None;
+        for part in self.parts.iter().filter(|it| self.only.is_none_or(|on| on == it.on)) {
+            let Some(it) = part.stream.as_ref().and_then(|it| it.sifts.as_ref()) else { continue };
+            let sum = sum.get_or_insert_with(Sifts::default);
+            it.who.iter().for_each(|(name, many)| named(&mut sum.who, name.clone(), *many, shares));
+            it.not_who.iter().for_each(|(name, many)| named(&mut sum.not_who, name.clone(), *many, shares));
+            for (from, to) in [(&it.feeds, &mut sum.feeds), (&it.not_feeds, &mut sum.not_feeds)] {
+                for (key, many) in from {
+                    let key = self.key_on(part.on, key).unwrap_or_else(|| here(key));
+                    let twice = self.feed(&key).is_some_and(|it| !one(it));
+                    named(to, key, *many, twice);
+                }
+            }
+            sum.days.resize(it.days.len().max(sum.days.len()), 0);
+            sum.days.iter_mut().zip(&it.days).for_each(|(a, b)| adds(a, *b, shares));
+            adds(&mut sum.unread, it.unread, shares);
+        }
+        let mut sum = sum?;
+        let most = |a: &(String, u32), b: &(String, u32)| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0));
+        sum.who.sort_by(most);
+        sum.feeds.sort_by(most);
+        let feeds = &self.look.sift.feeds;
+        let is = |key: &String| feeds.is_empty() || feeds.iter().any(|it| self.feed_at(it) == self.feed_at(key));
+        sum.all = sum.feeds.iter().filter(|it| is(&it.0)).map(|it| it.1).sum();
+        Some(sum)
+    }
+
+    /// What a source of that computer is called here.
+    fn key_on(&self, on: HostId, key: &str) -> Option<String> {
+        let is = |it: &Vec<(HostId, String)>| it.iter().any(|it| it.0 == on && it.1 == key);
+        Some(self.feeds().get(self.sources.iter().position(is)?)?.key.clone())
     }
 
     fn part(&mut self, on: HostId) -> Option<&mut Part> {
@@ -569,8 +642,13 @@ impl Came {
 
     /// The same look in the words of this computer.
     fn look_on(&self, on: HostId, look: &Look) -> Look {
-        let its = look.feed.as_deref().and_then(|key| self.sources(key).iter().find(|it| it.0 == on));
-        Look { feed: its.map(|it| it.1.clone()).or_else(|| look.feed.clone()), ..look.clone() }
+        let called = |key: &String| {
+            let its = self.sources(key).iter().find(|it| it.0 == on);
+            its.map_or_else(|| key.clone(), |it| it.1.clone())
+        };
+        let all = |keys: &[String]| keys.iter().map(called).collect();
+        let sift = Sift { feeds: all(&look.sift.feeds), not_feeds: all(&look.sift.not_feeds), ..look.sift.clone() };
+        Look { feed: look.feed.as_ref().map(called), sift, ..look.clone() }
     }
 }
 
@@ -624,7 +702,7 @@ impl Desk {
         own
     }
 
-    fn came_at(&self, on: HostId) -> Option<usize> {
+    pub(crate) fn came_at(&self, on: HostId) -> Option<usize> {
         self.own_came().into_iter().find(|it| it.1 == on).map(|it| it.0)
     }
 
@@ -651,13 +729,17 @@ impl Desk {
         boxes.filter_map(|(it, _)| Some((format!("mail:{}", it.id), it.reach.mailbox()?.to_lowercase()))).collect()
     }
 
+    /// What it said of its letters last, and what is kept of that.
+    fn said_by(&self, on: HostId) -> impl Iterator<Item = &Stream> {
+        let part = self.came.parts.iter().find(move |it| it.on == on);
+        part.into_iter().flat_map(|it| [it.stream.as_ref(), it.copy.as_ref().map(|it| &it.stream)]).flatten()
+    }
+
     /// Whether this computer has the mailbox or the service, as far as it is known.
     fn has_source(&self, h: usize, on: HostId, source: &str) -> bool {
         let mailbox = |it: &Server| it.reach.mailbox().is_some_and(|it| it.to_lowercase() == source);
-        let part = self.came.parts.iter().find(|it| it.on == on);
-        let streams = part.into_iter().flat_map(|it| [it.stream.as_ref(), it.copy.as_ref().map(|it| &it.stream)]);
         self.all::<Server>().any(|(it, at)| at == h && mailbox(it))
-            || streams.flatten().any(|it| it.feeds.iter().any(|it| it.key == source))
+            || self.said_by(on).any(|it| it.feeds.iter().any(|it| it.key == source))
             || self.hosts[h].asking.all.iter().any(|it| it.feed == source)
     }
 
@@ -766,7 +848,7 @@ impl Desk {
     }
 
     /// The line keeps the question for one that is away until it is back.
-    fn ask_came(&mut self, on: HostId, of: Of, ask: AskBrain) -> Option<u64> {
+    pub(crate) fn ask_came(&mut self, on: HostId, of: Of, ask: AskBrain) -> Option<u64> {
         let h = self.came_at(on)?;
         Some(self.ask(h, Asked::Came(of), Get::Inbox(ask)))
     }
@@ -929,6 +1011,7 @@ impl Desk {
 
     /// Nobody waits for an answer of this computer now.
     pub(crate) fn came_lost(&mut self, h: usize) {
+        self.sends_lost(h);
         let Some(on) = self.hosts[h].id else { return };
         if let Some(part) = self.came.part(on) {
             if part.waits {
@@ -990,12 +1073,25 @@ impl Desk {
         self.own_here().into_iter().filter_map(next).min()
     }
 
+    /// How many each filter lets through is known, as far as anybody can say it.
+    pub fn is_counted(&self) -> bool {
+        let sifts = self.came.stream().and_then(|it| it.sifts.as_ref());
+        self.came.look.which != Which::Done || self.came.counts && sifts.is_none_or(|it| !it.days.is_empty())
+    }
+
+    /// Somebody wants to choose from the archive.
+    pub fn count_came(&mut self) {
+        self.came.counts = true;
+        self.look_at_came();
+    }
+
     /// Each computer is asked by itself, so that one that is slow holds up no other.
     pub fn look_at_came(&mut self) {
         // What is worth the person's time comes first.
         if self.came.look.count == 0 {
             (self.came.look.count, self.came.look.worth) = (FIRST, true);
         }
+        self.sifts_now();
         let mut look = self.came.look.clone();
         if !self.taste.table.is_by_time() {
             // The first by name can be the oldest of all.
@@ -1006,11 +1102,73 @@ impl Desk {
             if self.hosts[h].reach != Reach::Here || self.came.part(on).is_some_and(|it| it.waits && it.asks == look) {
                 continue;
             }
-            let its = self.came.look_on(on, &look);
+            let mut its = self.came.look_on(on, &look);
+            its.keep = self.came.talk.as_ref().filter(|it| it.0.on == on).map(|it| it.0.n);
+            // One that is older knows no filters. It gives all that it has, and what fits is looked for here.
+            let known = self.came.part(on).and_then(|it| it.stream.as_ref()).is_none_or(|it| it.sifts.is_some());
+            if !known && !its.sift.is_empty() {
+                (its.sift, its.count) = (Sift::default(), MOST);
+            }
             let query = self.ask(h, Asked::Came(Of::Look), Get::Inbox(AskBrain::Look(its)));
             let part = self.came.new_part(on);
             (part.query, part.waits, part.asks) = (query, true, look.clone());
         }
+    }
+
+    /// The person's computers, each with its short name and how much of it comes through.
+    pub fn came_from(&self) -> Vec<(HostId, String, u32)> {
+        let one = |(on, name, _): &(HostId, String, bool)| {
+            let part = self.came.parts.iter().find(|it| it.on == *on);
+            let many = part.and_then(|it| it.stream.as_ref()?.sifts.as_ref()).map_or(0, |it| it.all);
+            (*on, name.clone(), many)
+        };
+        self.came.own.iter().map(one).collect()
+    }
+
+    /// Whether something that an agent or a card asks fits what the person lets through. That it is hidden counts for
+    /// nothing: it needs them.
+    pub fn comes_through<T>(&self, it: &Line<T>, need: Option<Need>) -> bool {
+        let sift = &self.taste.table.sift;
+        let place = |key: &String| self.came.feed(key).is_some_and(|feed| *feed.name == *it.source);
+        let on = || {
+            let about = match need? {
+                Need::Decision(id) => id.0,
+                Need::Asks(id) | Need::Typed(id) => id.0,
+                Need::Errand(id) => id.0,
+            };
+            self.host_of(about).and_then(|h| self.hosts[h].id)
+        };
+        (sift.who.is_empty() || sift.who.iter().any(|name| **name == *it.who))
+            && (sift.feeds.is_empty() || sift.feeds.iter().any(place))
+            && self.came.look.sift.since.is_none_or(|since| it.at >= since)
+            && (!sift.unread || it.unseen)
+            && sift.on.is_none_or(|one| on() == Some(one))
+    }
+
+    /// What the person lets through, by the days that it is now.
+    fn sifts_now(&mut self) {
+        let (it, today) = (self.taste.table.sift.clone(), self.today());
+        let since = |days: Ms| today - days * 24 * 3_600_000;
+        // The archive has years in it: it is counted for whoever wants to choose, and not for everybody who looks into it.
+        let counts = self.came.counts || self.came.look.which != Which::Done;
+        self.came.look.days = if counts { SPANS.map(|it| since(it.2)).into() } else { vec![] };
+        self.came.only = it.on;
+        self.came.look.sift = Sift {
+            since: SPANS.iter().find(|one| Some(one.0) == it.since).map(|one| since(one.2)),
+            who: it.who,
+            feeds: it.feeds,
+            unread: it.unread,
+            not_who: it.not_who,
+            not_feeds: it.not_feeds,
+        };
+    }
+
+    /// Something else comes through from now on.
+    pub(crate) fn sifts_came(&mut self) {
+        self.sifts_now();
+        self.fills_came();
+        self.joins_came();
+        self.look_at_came();
     }
 
     /// Of those that have not answered this look what is kept of them shows, as far as it fits.
@@ -1125,10 +1283,13 @@ impl Desk {
             return true;
         }
         let (Some(on), Some(other)) = (self.hosts[h].id, self.hosts[g].id) else { return false };
-        let part = self.came.parts.iter().find(|it| it.on == on);
-        let all = part.into_iter().flat_map(|it| &it.talks).chain(&self.hosts[h].asking.all);
-        let sources: HashSet<_> = all.filter(|it| it.same != 0).map(|it| &*it.feed).collect();
-        sources.into_iter().any(|it| self.has_source(g, other, it))
+        // Each source once, and not letter by letter: this is asked each time somebody waits there. A talk with
+        // an agent, a meeting and a card are of one computer alone.
+        let shared = |it: &&Feed| !matches!(it.kind, Kind::Agent | Kind::Meeting) && it.key != nova_model::MAIL;
+        let feeds = self.said_by(on).flat_map(|it| &it.feeds).filter(shared).map(|it| &*it.key);
+        let asks = self.hosts[h].asking.all.iter().filter(|it| it.same != 0).map(|it| &*it.feed);
+        let mut seen = HashSet::new();
+        feeds.chain(asks).any(|it| seen.insert(it) && self.has_source(g, other, it))
     }
 
     /// Something was done there, perhaps by an agent, and that knows only its own computer. A window sees all of them, so it
@@ -1219,6 +1380,7 @@ impl Desk {
         let was = self.came.look.clone();
         change(&mut self.came.look);
         if self.came.look != was {
+            self.came.counts &= self.came.look.which == was.which;
             self.fills_came();
             self.look_at_came();
             self.show(Show::Control);
@@ -1231,20 +1393,43 @@ impl Desk {
             return;
         }
         // What is kept of it shows at once, and is all there is while its computer is away.
-        let copy = self.came.part(id.on).and_then(|it| it.copy.as_ref());
-        let said = copy.and_then(|it| it.said.iter().find(|it| it.0 == id.n)).map(|it| it.1.clone());
-        self.came.talk = Some((id, said.unwrap_or_default(), vec![]));
+        self.came.talk = Some((id, self.copied_of(id), vec![]));
         self.ask_came(id.on, Of::Talk, AskBrain::Talk(id.n));
+        self.completes(id);
         if self.came.of(id).is_some_and(|it| it.stand == Stand::New) {
             self.do_talks(vec![id], DoTalk::Seen, "");
         }
+    }
+
+    /// What is kept here of what was said in it.
+    pub(crate) fn copied_of(&self, id: Id) -> Vec<Entry> {
+        let copy = self.came.parts.iter().find(|it| it.on == id.on).and_then(|it| it.copy.as_ref());
+        let said = copy.and_then(|it| it.said.iter().find(|it| it.0 == id.n));
+        said.map(|it| it.1.clone()).unwrap_or_default()
     }
 
     pub fn shut_talk(&mut self) {
         self.came.talk = None;
     }
 
+    /// The first time that letters are cleared it is said what that does not do.
+    fn says_clear(&mut self, talks: &[Id]) -> Option<&'static str> {
+        let mail = |id: &&Id| self.came.of(**id).is_some_and(|it| it.kind == Kind::Mail && it.feed != nova_model::MAIL);
+        let many = talks.iter().filter(mail).take(2).count();
+        if many == 0 || self.taste.table.knows_clear {
+            return None;
+        }
+        self.make_table(|it| it.knows_clear = true);
+        Some(if many == 1 {
+            "Cleared here. It is still in your mailbox."
+        } else {
+            "Cleared here. They are still in your mailbox."
+        })
+    }
+
     pub fn do_talks(&mut self, talks: Vec<Id>, does: DoTalk, says: &str) {
+        let first = if does == DoTalk::Done && !says.is_empty() { self.says_clear(&talks) } else { None };
+        let says = first.unwrap_or(says);
         let own = self.own_came();
         let names: HashMap<_, _> = own.iter().map(|(_, on)| (*on, self.names_on(*on))).collect();
         let mut of: Vec<(HostId, Vec<i64>, Vec<Same>)> = own.iter().map(|it| (it.1, vec![], vec![])).collect();
@@ -1474,6 +1659,11 @@ impl Desk {
         if let Some(part) = self.came.part(on) {
             let look = part.asks.clone();
             talks.retain(|it| stays(&look, it.stand));
+            if it.sifts.is_none() && !look.sift.is_empty() {
+                let its = self.came.look_on(on, &look).sift;
+                let open = self.came.talk.as_ref().map(|it| it.0);
+                talks.retain(|one| fits(&its, one, &it.feeds) || open == Some(one.id));
+            }
         }
         // One more word in the talk that is open.
         if let Some((open, had, _)) = &self.came.talk {
@@ -1531,6 +1721,13 @@ impl Desk {
 
     pub(crate) fn came_came(&mut self, h: usize, id: u64, of: Of, got: Result<Got, No>) {
         let got = got.map(|it| if let Got::Inbox(it) = it { it } else { GotBrain::Well });
+        if let Of::Sends = of {
+            let entries = if let Ok(GotBrain::Talk { entries, .. }) = &got { &entries[..] } else { &[] };
+            if !self.letter_came(id, entries, got.is_err()) {
+                self.came_whole(id, entries, got.is_err());
+            }
+            return;
+        }
         // It is no computer of the person any more.
         let Some(on) = self.hosts[h].id.filter(|_| self.counts(h)) else { return };
         match (of, got) {
@@ -1543,7 +1740,7 @@ impl Desk {
                     self.copies_came(h, on);
                 }
             }
-            (Of::Talk, Ok(GotBrain::Talk { id, entries, facts })) => {
+            (Of::Talk | Of::Whole, Ok(GotBrain::Talk { id, entries, facts })) => {
                 let id = Id { on, n: id };
                 if self.came.talk.as_ref().is_some_and(|it| it.0 == id) {
                     self.came.talk = Some((id, entries, facts));
@@ -1592,6 +1789,11 @@ impl Desk {
             (Of::Tells, Ok(GotBrain::Tells(who))) => {
                 let here = self.hosts.iter().find(|it| it.road.as_deref() == Some(HERE)).and_then(|it| it.id);
                 self.told_who(here == Some(who));
+            }
+            // An older engine does not know it, and gave what it has already.
+            (Of::Whole, _) => {}
+            (Of::Place(of), got) => {
+                self.place_came(of, if let Ok(GotBrain::Place(url)) = got { url } else { None });
             }
             // An older engine does not know it, and each computer says it as before.
             (Of::Tells, _) => self.told_who(true),

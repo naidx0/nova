@@ -272,15 +272,17 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let on = nova_model::HostId::new();
             return send(get(Get::Shelve { on, name: "Studio".into(), pieces: vec![] }), None);
         }
-        MailLook | MailTalk | MailCopy | MailTells | MailMoved | MailBack | MailUndo | MailFacts | MailForget
-        | MailTold | MailWorth | MailReads | MailNow | MailToNew | MailToSeen | MailToDone | MailToLater
-        | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents | MailFromAsks => {
+        MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
+        | MailFacts | MailForget | MailTold | MailWorth | MailReads | MailNow | MailToNew | MailToSeen | MailToDone
+        | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents | MailFromAsks => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
             let ask = match verb {
                 MailLook => AskBrain::Look(Look { words: "bread".into(), count: 9, ..Look::default() }),
                 MailTalk => AskBrain::Talk(1),
+                MailWhole => AskBrain::Whole(1),
+                MailPlace => AskBrain::Place(1),
                 MailCopy => AskBrain::Copy { had: 0 },
                 MailTells => AskBrain::Tells { on: nova_model::HostId::new(), idle: 0 },
                 MailMoved => AskBrain::Moved { since: 0, back: 0 },

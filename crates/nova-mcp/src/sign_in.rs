@@ -3,7 +3,9 @@
 
 use crate::{PROTOCOL, client};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use nova_model::servers::{Access, NO_REGISTER, NO_SIGN_IN, SLACK, SLACK_APP, Visit, is_slack};
+use nova_model::servers::{
+    Access, NO_REGISTER, NO_SIGN_IN, SLACK, SLACK_APP, SLACK_PORTS, SLACK_READS, SLACK_WRITES, Visit, is_slack,
+};
 use reqwest::{
     Response, StatusCode,
     dns::{Addrs, Name, Resolve, Resolving},
@@ -42,11 +44,6 @@ const REGISTER: &str = "Nova's registration";
 const BACK: &str = "the way back";
 const CODE: &str = "the exchange of the code";
 const MAX_PAGE: usize = 256 * 1024;
-/// Slack sends the browser back only to an address that it knows before: these three, should somebody else have one.
-const SLACK_PORTS: [u16; 3] = [47823, 47824, 47825];
-/// What Nova may read there, and what it needs to answer. All of it as the person, and never as a robot of its own.
-const SLACK_READS: &str = "search:read,im:history,mpim:history,channels:history,groups:history,im:read,mpim:read,channels:read,groups:read,users:read";
-const SLACK_WRITES: &str = "chat:write";
 
 /// Why it came to nothing.
 #[derive(Debug, PartialEq, Eq)]
@@ -381,10 +378,11 @@ pub struct Pending {
     pub apart: bool,
 }
 
-pub async fn begin(address: &str, writes: bool) -> Result<(Visit, Pending)> {
+/// `app`: the number of the person's own app there, where a service wants one.
+pub async fn begin(address: &str, writes: bool, app: Option<&str>) -> Result<(Visit, Pending)> {
     let pages = Pages::new(address)?;
     if is_slack(address) {
-        return slack(&pages, address, writes).await;
+        return slack(&pages, address, writes, app).await;
     }
     let (server, issuer, resource, scope, apart) = pages.discover(writes).await?;
     let endpoint = |name| pages.url(field(&server, name, SERVER)?, name);
@@ -433,10 +431,12 @@ pub async fn begin(address: &str, writes: bool) -> Result<(Visit, Pending)> {
     Pending::new(allow, listener, registration, redirect, issuer, needs_issuer, apart)
 }
 
-/// Slack says nowhere how a program signs in, and registers none: Nova has one number there for everybody.
-async fn slack(pages: &Pages, address: &str, writes: bool) -> Result<(Visit, Pending)> {
+/// Slack says nowhere how a program signs in, and registers none: Nova has one number there for everybody, or the person one
+/// of their own.
+async fn slack(pages: &Pages, address: &str, writes: bool, app: Option<&str>) -> Result<(Visit, Pending)> {
     let own = address == SLACK;
-    let client = if own { SLACK_APP } else { "pretend-nova" };
+    let ours = if own { SLACK_APP } else { "" };
+    let client = if ours.is_empty() { app.unwrap_or(if own { "" } else { "pretend-nova" }) } else { ours };
     if client.is_empty() {
         return Err(at(NO_REGISTER, "Slack: Nova has no number there"));
     }

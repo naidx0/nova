@@ -148,6 +148,56 @@ async fn what_is_given_to_me_and_said_to_me_comes_once_and_goes_when_it_is_done_
     assert!(told(at).is_empty(), "no agent and no model had anything to do with it");
 }
 
+/// Its card is there, so the search has it, also right after another one. It once waited up to two minutes for the next round.
+#[tokio::test]
+async fn what_has_a_card_is_found_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let linear = Service::linear(&[issue(1, 5)], &json!([])).await;
+    linear.add(&mut w, at).await;
+    for n in 1..=4 {
+        let all: Vec<_> = (1..=n).map(|it| issue(it, 5)).collect();
+        linear.says(&json!({"list_issues": {"issues": all}, "list_comments": []}));
+        w.until("its card", |w| came(w, "linear").len() == n).await;
+        let look = brain::Look { words: "never charge".into(), count: 9, ..brain::Look::default() };
+        let had = w.got.len();
+        w.send(Up::Get { id: 80 + n as u64, get: Get::Inbox(brain::AskBrain::Look(look)) });
+        w.until("what is found", |w| w.got.len() > had).await;
+        let Some(Got::Inbox(brain::GotBrain::Stream(it))) = w.got.last() else { panic!("{:?}", w.got.last()) };
+        assert_eq!(it.talks.len(), n, "{:?}", it.talks);
+    }
+}
+
+/// The rounds are as seldom here as in the real one, and what is connected again is looked at at once.
+#[tokio::test]
+async fn an_agent_finds_what_has_a_card_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    fs::write(at.join("seldom"), "").unwrap();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let linear = Service::linear(&[issue(1, 5)], &json!([])).await;
+    linear.add(&mut w, at).await;
+    w.until("the first", |w| came(w, "linear").len() == 1).await;
+    let may = brain::AskBrain::Feed { key: "linear".into(), does: brain::DoFeed::Agents(true) };
+    for (id, ask) in [(70, brain::AskBrain::Now), (71, may), (72, brain::AskBrain::Now)] {
+        let had = w.got.len();
+        w.send(Up::Get { id, get: Get::Inbox(ask) });
+        w.until("the inbox", |w| w.got.len() > had).await;
+    }
+    let thread = w.thread().await;
+    for (n, tool) in [(2, "find"), (3, "inbox")] {
+        let all: Vec<_> = (1..=n).map(|it| issue(it, 5)).collect();
+        linear.says(&json!({"list_issues": {"issues": all}, "list_comments": []}));
+        linear.add(&mut w, at).await;
+        w.until("its card", |w| came(w, "linear").len() == n).await;
+        let said = answer(&mut w, thread, &format!("tool {tool} {{\"words\": \"never charge\"}}")).await;
+        assert!(said.contains(&format!("PAY-{n} ")), "{tool}: {said}");
+    }
+}
+
 #[tokio::test]
 async fn one_that_is_away_holds_nobody_up_and_what_stood_there_stands() {
     let folder = tempfile::tempdir().unwrap();

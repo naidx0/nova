@@ -5,9 +5,10 @@ use std::sync::{PoisonError, RwLock};
 
 use crate::{Desk, HERE};
 use Way::{At, GitHub, Mailbox, No};
+use nova_model::brain::{Feed, Kind};
 use nova_model::{
     Body, Routine, RoutineId, Server, ServerId, ThingId, What, Who,
-    servers::{Login, Reach, SLACK, SLACK_APP, Works},
+    servers::{Login, Reach, SLACK, SLACK_APP, SLACK_OWN, Works},
 };
 
 /// How one gets there.
@@ -50,7 +51,13 @@ const ALL: &[Service] = &[
     it("github", "GitHub", "Code and reviews", GitHub, "github.com"),
     it("granola", "Granola", "Notes of your meetings", At("https://mcp.granola.ai/mcp"), "granola.ai"),
     it("wispr", "Wispr Flow", "Notes of your meetings", At("https://api.wisprflow.ai/connect/mcp"), "wisprflow.ai"),
-    it("slack", "Slack", "Messages", if SLACK_APP.is_empty() { No(DEAL) } else { At(SLACK) }, "slack.com"),
+    it(
+        "slack",
+        "Slack",
+        "Messages",
+        if SLACK_APP.is_empty() && !SLACK_OWN { No(DEAL) } else { At(SLACK) },
+        "slack.com",
+    ),
     it("figma", "Figma", "Designs", At("https://mcp.figma.com/mcp"), "figma.com"),
     it("stripe", "Stripe", "Payments", At("https://mcp.stripe.com"), "stripe.com"),
     it("sentry", "Sentry", "Errors in your programs", At("https://mcp.sentry.dev/mcp"), "sentry.io"),
@@ -193,7 +200,12 @@ impl Desk {
                 GitHub => self.taste.github,
                 _ => self.servers().iter().any(|server| it.is(server)),
             };
-            Some((it, there))
+            // What came in tells it, too: it can be connected on another computer that is away now.
+            let came = |feed: &Feed| match it.way {
+                Mailbox => feed.kind == Kind::Mail && feed.key != nova_model::MAIL,
+                _ => feed.key == it.key,
+            };
+            Some((it, there || self.came().feeds().iter().any(came)))
         })
     }
 }

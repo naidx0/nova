@@ -5,7 +5,7 @@ use crate::{
     chat::{Helper, RowId},
     places::View,
     row::Is,
-    words::Ends,
+    words::{Ends, Stand},
 };
 use nova_model::{
     Body, Did, Fares, Get, Got, Hop, Item, ItemId, LINE, Ms, No, Said, Sending, Sent, Thing, ThingId, Who, clip,
@@ -159,7 +159,7 @@ pub struct Job {
     pub name: String,
     pub ends: Ends,
     pub asks: usize,
-    at_work: usize,
+    stand: Stand,
     took: Ms,
     /// The signs of the first of them, by their places.
     pub signs: Vec<usize>,
@@ -167,6 +167,8 @@ pub struct Job {
     pub open: bool,
     /// In the order in which they were sent. None when it is only its head.
     pub crew: Vec<Helper>,
+    /// Who of them has a line in the talk.
+    pub lines: Vec<ThingId>,
     /// The last message of this talk came in the same turn, so a way to theirs stands here: "12 messages".
     pub messages: Option<String>,
     pub among: Among,
@@ -199,14 +201,14 @@ impl Job {
         self.ends.over < self.ends.all
     }
 
-    /// Behind the name: "2 at work, 3 done", and when it is over "1 failed, 14 min".
+    /// Behind the name: "1 needs you".
+    pub fn needs_you(&self) -> Option<String> {
+        self.stand.asks()
+    }
+
+    /// And then "2 at work, 3 done", and when it is over "1 failed, 14 min".
     pub fn says(&self) -> String {
-        let count = |n: usize, what| (n > 0).then(|| format!("{n} {what}"));
-        let goes = self.works();
-        let begins =
-            [count(self.at_work, "at work"), count(self.ends.done(), "done")].into_iter().flatten().filter(|_| goes);
-        let took = crate::words::took_them(self.took).filter(|_| !goes);
-        begins.chain(self.ends.rest()).chain(took).collect::<Vec<_>>().join(", ")
+        self.stand.rest(self.took)
     }
 }
 
@@ -371,23 +373,19 @@ impl Desk {
             .filter_map(|it| if let Body::Did(did) = &it.body { did.thing } else { None })
             .collect();
         let things: Vec<&Thing> = who.iter().filter_map(|it| self.thing(*it)).collect();
-        // One that is gone is over.
-        let works = things.iter().filter(|it| it.busy()).count();
         let asking = self.helpers_asking(thing);
-        let needs = |it: &&&Thing| it.fares(self.now) == Fares::Needs || it.busy() && asking.contains(&it.id);
-        let at_work = things.iter().filter(|it| it.busy() && !needs(it)).count();
+        let fares = |it: &&Thing| if it.busy() && asking.contains(&it.id) { Fares::Needs } else { it.fares(self.now) };
+        // One that is gone is over.
+        let gone = std::iter::repeat_n((Fares::Done, true), who.len() - things.len());
+        let stand = Stand::of(things.iter().map(|it| (fares(it), !it.busy())).chain(gone));
+        let (asks, ends) = (stand.needs, stand.ends);
+        let works = ends.all - ends.over;
         let signs = things.iter().take(SIGNS).map(|it| self.who(it)).collect();
-        let asks = things.iter().filter(needs).count();
         // In the order in which they were sent: they stand in the middle of a talk, and nobody changes place there.
         let open = open || works > 0 || asks > 0 || who.len() == 1;
         let crew: Vec<Helper> = if open { who.iter().filter_map(|it| self.helper(*it)).collect() } else { vec![] };
         let part =
             things.first().and_then(|it| part_of(it)).filter(|part| things.iter().all(|it| part_of(it) == Some(part)));
-        let ends = Ends {
-            all: who.len(),
-            over: who.len() - works,
-            ..Ends::of(things.iter().map(|it| (it.fares(self.now), !it.busy())))
-        };
         let took = things
             .iter()
             .map(|it| it.touched)
@@ -411,7 +409,9 @@ impl Desk {
                 (many, older) => format!("{many}{} messages", if older { "+" } else { "" }),
             }
         });
-        Job { name, ends, asks, at_work, took, signs, open, crew, messages, among }
+        let lines = open.then(|| self.of_block(thing, row)).flatten().map(|all| self.lines_of(thing, row, &all));
+        let lines = lines.unwrap_or_default();
+        Job { name, ends, asks, stand, took, signs, open, crew, lines, messages, among }
     }
 
     /// The blocks in sight are drawn again when something in them changed.
@@ -424,10 +424,11 @@ impl Desk {
             for row in &rows {
                 let open = self.is_block_open(thing, *row);
                 let job = self.job(thing, *row, open);
-                (open, &job.name, job.ends, job.asks, &job.messages).hash(&mut now);
-                job.crew
-                    .iter()
-                    .for_each(|it| (it.thing, &it.does, &it.line, it.took, it.asks, it.steps).hash(&mut now));
+                (open, &job.name, job.stand, &job.messages).hash(&mut now);
+                for it in &job.crew {
+                    let waits = it.stands.is_some_and(|it| it.0 == Fares::Waits);
+                    (it.thing, &it.does, &it.line, it.took, it.asks, waits, it.steps).hash(&mut now);
+                }
             }
             let now = now.finish();
             if let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing).filter(|it| it.shown_jobs != now) {

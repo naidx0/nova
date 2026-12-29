@@ -307,6 +307,8 @@ impl Window {
 
     pub fn of(nova: Nova) -> Self {
         crate::pages::tells();
+        #[cfg(target_os = "macos")]
+        crate::signs::letters::tells();
         crate::shown::begins();
         let mut ui = paper();
         #[cfg(target_os = "macos")]
@@ -500,7 +502,7 @@ impl Doc for Window {
         // another desktop, and then it was not hidden here: its signs stood still for good.
         let away = hidden || self.ui.occluded();
         if std::mem::replace(&mut self.away, away) && !away {
-            self.ui.query_all(".glyph").into_iter().flatten().for_each(|sign| self.ui.mark_repaint(sign));
+            crate::signs::go_on(&mut self.ui);
             crate::clock::goes_on(&mut self.ui);
         }
         if away {
@@ -616,9 +618,9 @@ impl Doc for Window {
         #[cfg(target_os = "macos")]
         {
             nova_pages::stays_dark();
-            // Only in builds for tests until it was seen and measured in a real window.
-            self.rate.plays =
-                !self.nova.small && cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_none();
+            // To compare: a build for tests draws them itself when it is told to.
+            let draws = cfg!(feature = "harness") && std::env::var_os("NOVA_DRAWS_SIGNS").is_some();
+            self.rate.plays = !self.nova.small && !draws;
             nova_windows::ends_whole();
         }
     }

@@ -372,3 +372,14 @@ fn pictures_of_a_sign_in() {
         s.shots(&format!("row-closed-{look}"), &WIDE, 400.0);
     }
 }
+
+/// Slack takes the name of this computer and not its number.
+#[test]
+fn the_way_back_may_have_the_name_of_this_computer() {
+    for back in ["http%3A%2F%2Flocalhost%3A47823%2F", "http%3A%2F%2F127.0.0.1%3A47823%2F"] {
+        let way = super::allow::way_back(&format!("https://slack.com/oauth/v2/authorize?redirect_uri={back}&state=1"));
+        assert!(way.is_some_and(|it| it.ends_with(":47823/")), "{back}");
+    }
+    let far = "https://slack.com/oauth/v2/authorize?redirect_uri=http%3A%2F%2Flocalhost.example%3A47823%2F";
+    assert_eq!(super::allow::way_back(far), None);
+}

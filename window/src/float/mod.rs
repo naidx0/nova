@@ -645,6 +645,10 @@ impl Area for Float {
             self.place_note(doc, nova);
         }
         self.goes_along(doc, nova);
+        // The cards of the foot have glass of their own, and one in the view of a box stands in its talk.
+        let glass = |it: &NodeId| !doc.has_class(*it, "foot-holds") && !doc.has_class(*it, "over-sheet");
+        let sheets: Vec<_> = self.sheet.iter().chain(&self.top).map(|it| it.1).filter(glass).collect();
+        crate::signs::under::lies(doc, &sheets);
         // What came last grows from what was pressed for it.
         if let Some((_, node, inside)) = self.top.as_mut() {
             if let Some(from) = self.from.take() {

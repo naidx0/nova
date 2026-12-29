@@ -46,6 +46,7 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
                             }
                         </div>
                     }
+                    if all.iter().any(|it| it.key == SEARCH) { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
                 } </div>
             }
             <h3 class="head centre-head">"This Nova"</h3>

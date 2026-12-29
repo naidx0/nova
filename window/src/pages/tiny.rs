@@ -17,7 +17,9 @@ use stencil_markdown_view::{Builder, Embed, EmbedFence, register_embed};
 use stencil_ui::gfx::{ImageData, ImageFormat, Rect, Sampling};
 use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
+use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web};
+use crate::lately::Lately;
 use crate::nova::Nova;
 use crate::press::{hand, soon};
 
@@ -39,8 +41,9 @@ const LEFT: Duration = Duration::from_millis(200);
 const RESTS: Duration = Duration::from_millis(250);
 /// So many are alive at once, asleep or not. One takes 31 MB asleep.
 const ALIVE: usize = 4;
-/// Pictures that are kept.
+/// Pictures that are kept, and so many bytes of those that are unpacked.
 const KEPT: usize = 24;
+const WEIGH: usize = 64 << 20;
 const LETTERS: &[u8] = include_bytes!("../../../assets/fonts/Geist.woff2");
 
 type Key = u64;
@@ -55,7 +58,22 @@ struct Wide(f32);
 struct Look {
     high: f32,
     /// None: there is no engine, or the page came to nothing.
-    picture: Option<Pixels>,
+    picture: Option<Arc<Packed>>,
+}
+
+/// The still picture as the engine gives it, whole and packed: 0.1 MB where its dots are 4. The page takes so much of it, in
+/// parts of its width.
+struct Packed {
+    bytes: Vec<u8>,
+    wide: f32,
+    high: f32,
+}
+
+impl Packed {
+    fn new(bytes: Vec<u8>, wide: f32, high: f32) -> Arc<Self> {
+        let whole = OUT_OF_SIGHT.0 as f32;
+        Arc::new(Self { bytes, wide: wide / whole, high: high.clamp(24.0, MOST_HIGH) / whole })
+    }
 }
 
 #[derive(Clone)]
@@ -124,6 +142,8 @@ impl Runs {
 pub struct Tiny {
     looks: HashMap<Key, Look>,
     arrival: VecDeque<Key>,
+    /// Those that were unpacked lately, and of which one. Nothing for one that is being unpacked.
+    dots: Lately<Key, (Arc<Packed>, Option<Pixels>), KEPT, WEIGH>,
     waits: VecDeque<Wants>,
     /// Makes its picture.
     runs: Option<Runs>,
@@ -223,7 +243,7 @@ fn stand(doc: &mut Document, nova: &Nova, at: NodeId, wide: f32) {
     let Some(wants) = wants(doc, at) else { return };
     let tiny = &seen(nova).tiny;
     match tiny.looks.get(&wants.key) {
-        Some(look) => shows(doc, at, look),
+        Some(look) => shows(doc, nova, at, wants.key, look),
         None => hand(doc, {
             let wants = wants.clone();
             move |n| asks(n, wants)
@@ -288,27 +308,62 @@ fn style(doc: &Document, at: NodeId) -> String {
 }
 
 /// The still picture, or the word that there is none.
-fn shows(doc: &mut Document, at: NodeId, look: &Look) {
+fn shows(doc: &mut Document, nova: &Nova, at: NodeId, key: Key, look: &Look) {
     if !doc.has_class(at, "inlay-lives") {
         doc.style(at).var("--high", look.high.clamp(24.0, MOST_HIGH));
     }
     doc.toggle_class(at, "inlay-none", look.picture.is_none());
     let Some(button) = crate::press::drawn_in(doc, at, ".inlay-use") else { return };
-    let Some(Pixels(picture)) = &look.picture else { return };
-    doc.remove_attr(button, "disabled");
+    let Some(picture) = &look.picture else { return };
     let was = doc.painted::<Still>(button).map(|it| (Arc::ptr_eq(&it.of, picture), it.image));
-    match was {
-        Some((true, _)) => return,
-        Some((_, gone)) => doc.remove_image(gone),
-        None => {}
+    if was.is_none_or(|it| !it.0) {
+        let dots = seen(nova).tiny.dots.get(&key, nova.clock).filter(|it| Arc::ptr_eq(&it.0, picture));
+        let Some((_, Some(Pixels(dots)))) = dots else {
+            // What stood there stays until it is unpacked.
+            return hand(doc, move |n| unpacks(n, key));
+        };
+        was.into_iter().for_each(|(_, gone)| doc.remove_image(gone));
+        let image = doc.add_image_for(button, (**dots).clone());
+        doc.set_painted(button, Still { of: picture.clone(), image, wide: dots.width, high: dots.height });
     }
-    let image = doc.add_image_for(button, (**picture).clone());
-    doc.set_painted(button, Still { of: picture.clone(), image });
+    doc.remove_attr(button, "disabled");
+}
+
+/// For all who have a place for it.
+fn unpacks(nova: &mut Nova, key: Key) {
+    let (now, post) = (nova.clock, nova.post());
+    let tiny = &mut nova.quiet::<super::Web>().tiny;
+    let Some(it) = tiny.looks.get(&key).and_then(|it| it.picture.clone()) else { return };
+    if tiny.dots.get(&key, now).is_some_and(|(of, _)| Arc::ptr_eq(of, &it)) {
+        return;
+    }
+    tiny.dots.put(key, (it.clone(), None), 0, now);
+    std::thread::spawn(move || {
+        let dots = unpacked(&it.bytes).and_then(|all| cut(all, it.wide, it.high));
+        post.send(move |n| {
+            let of = |look: &Look| look.picture.as_ref().is_some_and(|its| Arc::ptr_eq(its, &it));
+            if !seen(n).tiny.looks.get(&key).is_some_and(of) {
+                return;
+            }
+            let Some(dots) = dots else { return keeps(n, key, Look::default()) };
+            let (now, weighs) = (n.clock, dots.0.bytes.len());
+            n.quiet::<super::Web>().tiny.dots.put(key, (it, Some(dots)), weighs, now);
+            stand_there(n, key);
+        });
+    });
+}
+
+/// Before each picture. One that stands there needs no other copy of itself.
+pub fn rests(nova: &mut Nova) {
+    let now = nova.clock;
+    nova.quiet::<super::Web>().tiny.dots.rests(now, |_| false);
 }
 
 struct Still {
-    of: Arc<ImageData>,
+    of: Arc<Packed>,
     image: ImageKey,
+    wide: u32,
+    high: u32,
 }
 
 impl Painted for Still {
@@ -316,7 +371,7 @@ impl Painted for Still {
         let (room, corners) = (cx.content.raw(), cx.radii());
         let Some(image) = cx.image(self.image) else { return };
         // At the width it was drawn for. In a narrower place its end is cut until the next one is there.
-        let high = room.w * self.of.height as f32 / self.of.width.max(1) as f32;
+        let high = room.w * self.high as f32 / self.wide.max(1) as f32;
         cx.scene.push_clip(room, corners);
         cx.scene.image(Rect::new(room.x, room.y, room.w, high), corners, image, 1.0, Sampling::Linear);
         cx.scene.pop_clip();
@@ -620,11 +675,10 @@ fn looks(nova: &mut Nova, id: PageId) {
     let post = nova.post();
     does(nova, "look", |pages| {
         pages.still(id, move |bytes| {
-            post.send(move |n| {
-                if let Some(picture) = drawn(bytes, wide, high) {
-                    keeps(n, key, Look { high: high.clamp(24.0, MOST_HIGH), picture: Some(picture) });
-                }
-            });
+            if let Some(bytes) = bytes {
+                let look = Look { high: high.clamp(24.0, MOST_HIGH), picture: Some(Packed::new(bytes, wide, high)) };
+                post.send(move |n| keeps(n, key, look));
+            }
         });
     });
 }
@@ -666,18 +720,13 @@ fn closes(nova: &mut Nova, id: PageId) {
     web(nova).close(id);
 }
 
-fn drawn(bytes: Option<Vec<u8>>, wide: f32, high: f32) -> Option<Pixels> {
-    let all = stencil_image::Limits::EMBEDDED.decode_premul(&bytes?)?;
-    cut(&all, wide / OUT_OF_SIGHT.0 as f32, high.clamp(24.0, MOST_HIGH) / OUT_OF_SIGHT.0 as f32)
-}
-
 fn came(nova: &mut Nova, id: PageId, bytes: Option<Vec<u8>>) {
     let tiny = &mut web(nova).tiny;
     let live = tiny.lives.iter().position(|it| it.id == id).map(|at| tiny.lives.remove(at));
     let Some(runs) = live.or_else(|| tiny.runs.take_if(|it| it.id == id)) else { return };
     web(nova).close(id);
     let high = (runs.says.high as f32).clamp(24.0, MOST_HIGH);
-    let picture = drawn(bytes, runs.is.wide, high);
+    let picture = bytes.map(|bytes| Packed::new(bytes, runs.is.wide, high));
     // One that was alive keeps what it had when the engine gives nothing more.
     let had = nova.see::<super::Web>().tiny.looks.get(&runs.is.key).cloned();
     keeps(
@@ -692,18 +741,22 @@ fn came(nova: &mut Nova, id: PageId, bytes: Option<Vec<u8>>) {
 }
 
 /// The page lies in the corner of a larger one. `wide` and `high` are parts of the width of that.
-fn cut(all: &PremulBitmap, wide: f32, high: f32) -> Option<Pixels> {
+fn cut(all: PremulBitmap, wide: f32, high: f32) -> Option<Pixels> {
     let dots = |part: f32| (part * all.width as f32).round() as u32;
-    let (width, height) = (dots(wide).min(all.width), dots(high).min(all.height));
-    let lines = all.pixels.chunks(all.width.max(1) as usize).take(height as usize);
-    let bytes: Vec<u8> = lines.flat_map(|line| line[..width as usize].iter().flat_map(|dot| dot.0)).collect();
-    (width > 0 && height > 0)
-        .then(|| Pixels(Arc::new(ImageData { width, height, format: ImageFormat::Rgba8Premul, bytes })))
+    let (width, height, long) = (dots(wide).min(all.width), dots(high).min(all.height), all.width as usize * 4);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(width as usize * height as usize * 4);
+    for line in all.into_bytes().chunks_exact(long).take(height as usize) {
+        bytes.extend_from_slice(&line[..width as usize * 4]);
+    }
+    Some(Pixels(Arc::new(ImageData { width, height, format: ImageFormat::Rgba8Premul, bytes })))
 }
 
 fn keeps(nova: &mut Nova, key: Key, look: Look) {
     let tiny = &mut web(nova).tiny;
-    if tiny.looks.insert(key, look.clone()).is_none() {
+    if tiny.looks.insert(key, look).is_none() {
         tiny.arrival.push_back(key);
     }
     if tiny.arrival.len() > KEPT
@@ -711,10 +764,16 @@ fn keeps(nova: &mut Nova, key: Key, look: Look) {
     {
         tiny.looks.remove(&oldest);
     }
-    nova.later(move |doc, _| {
+    stand_there(nova, key);
+}
+
+/// Wherever this one has its place.
+fn stand_there(nova: &mut Nova, key: Key) {
+    nova.later(move |doc, nova| {
+        let Some(look) = seen(nova).tiny.looks.get(&key) else { return };
         for at in doc.query_all(".inlay").unwrap_or_default() {
             if key_of(doc, at) == Some(key) {
-                shows(doc, at, &look);
+                shows(doc, nova, at, key, look);
             }
         }
     });
@@ -749,9 +808,12 @@ mod tests {
         web(&mut s.window.nova).tiny.runs = Some(Runs::new(is, id));
     }
 
-    /// Each stands there as a picture, and the engine gives the next ones numbers from 11 on.
     fn stand(text: &str) -> Screen {
-        let mut s = answer(text);
+        stand_in(answer(text))
+    }
+
+    /// Each stands there as a picture, and the engine gives the next ones numbers from 11 on.
+    fn stand_in(mut s: Screen) -> Screen {
         s.run(300.0);
         web(&mut s.window.nova).tiny.pretends = Some(10);
         // A talk follows its end until the person turns the wheel.
@@ -761,9 +823,10 @@ mod tests {
         s.until("it is laid out", |s| s.all(".inlay").iter().all(|it| s.window.ui.rect_now(*it).raw().w > 0.0));
         for at in s.all(".inlay") {
             let key = key_of(&s.window.ui, at).unwrap();
-            let picture = drawn(Some(picture()), 640.0, 140.0);
+            let picture = Some(Packed::new(picture(), 640.0, 140.0));
             keeps(&mut s.window.nova, key, Look { high: 140.0, picture });
         }
+        s.until("each has its picture", |s| s.all(".inlay-use[disabled]").is_empty());
         s.run(300.0);
         s
     }
@@ -867,6 +930,28 @@ mod tests {
         s.wheel(".talk-scroll", -1e6);
         s.until("and one for the narrower place", |s| seen(&s.window.nova).tiny.runs.is_some());
         assert!(seen(&s.window.nova).tiny.runs.as_ref().unwrap().is.wide < first);
+    }
+
+    /// Its dots are 4 MB. They are made away from the window, and go when it stands there and nobody needed them for a while.
+    #[test]
+    fn the_picture_of_a_small_page_is_unpacked_elsewhere_and_packed_while_nobody_needs_it() {
+        let mut s = Screen::new();
+        // Its engine has it too, for who comes back to it.
+        s.say(&format!("say {}", PAGE.trim_end().replace('\n', "\\n")));
+        s.until("its place", |s| s.all(".inlay").len() == 1 && s.window.nova.desk.running().is_empty());
+        let mut s = stand_in(s);
+        let there = |s: &Screen| s.all(".inlay-use:not([disabled])").len();
+        let dots = |s: &Screen| seen(&s.window.nova).tiny.dots.len();
+        assert_eq!((there(&s), dots(&s)), (1, 1));
+        s.jump(crate::lately::STAYS + 1.0);
+        assert_eq!((there(&s), dots(&s)), (1, 0));
+        s.press("#new-tab");
+        s.run(400.0);
+        assert_eq!(there(&s), 0);
+        s.press_with(s.all(".tab")[0], stencil_ui::PointerButton::Primary);
+        s.until("it stands there again", |s| there(s) == 1);
+        assert_eq!((dots(&s), seen(&s.window.nova).tiny.pretends), (1, Some(10)), "no page began anew for it");
+        assert_eq!(super::super::small::UNPACKED.get(), 0, "the window waits for none");
     }
 
     /// At step 7 one reads on below, or looks into another tab, and comes back.
@@ -1000,7 +1085,7 @@ mod tests {
     fn a_page_grows_up_to_a_height_and_its_picture_is_cut_to_it() {
         let all =
             PremulBitmap { width: 1280, height: 800, pixels: vec![stencil_ui::color::PremulRgba8([9; 4]); 1280 * 800] };
-        let Pixels(it) = cut(&all, 0.5, 0.1).expect("a picture");
+        let Pixels(it) = cut(all, 0.5, 0.1).expect("a picture");
         assert_eq!((it.width, it.height, it.bytes.len()), (640, 128, 640 * 128 * 4));
         let mut s = answer(PAGE);
         s.run(300.0);

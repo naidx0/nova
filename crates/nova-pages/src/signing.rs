@@ -179,6 +179,12 @@ impl Inner {
         crate::signs::makes(&self.maker.borrow(), address)
     }
 
+    /// A made-up maker stands for this one, too.
+    fn is_app(&self, address: &str) -> bool {
+        let maker = self.maker.borrow();
+        crate::signs::is_app(if *maker == crate::signs::MAKER { crate::signs::APPS } else { &maker }, address)
+    }
+
     /// Something was said of the sites or of the agent: the page goes over to the sign-ins that it is to have now.
     pub fn turns(self: &Rc<Self>, page: &Rc<Page>) {
         // What the person did there is theirs until its agent wants something of it.
@@ -418,6 +424,14 @@ impl Page {
             let far = far.filter(|_| there);
             self.signing.borrow_mut().makes = far.is_some();
             return self.tell(News::Makes(far));
+        }
+        if let Some(app) = what["app"].as_str() {
+            let there = self.profile == Profile::Mine && !self.lent();
+            let there = there && self.up.upgrade().is_some_and(|it| it.is_app(&self.at()));
+            if there && nova_model::servers::is_slack_app(app) {
+                self.tell(News::App(app.into()));
+            }
+            return;
         }
         if what["fetched"] == true {
             if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {

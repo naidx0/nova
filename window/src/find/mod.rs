@@ -6,14 +6,16 @@ mod tests;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use nova_desk::services::Service;
-use nova_desk::{CanDo, Desk, Doable, HERE, Show, Sign, Strip, View, words};
+use nova_desk::{CanDo, Command, Desk, Doable, HERE, Show, Sign, Strip, View, words};
 use nova_model::{ItemId, Kind, PieceId, Profile, ThingId, WorkspaceId};
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 
 use crate::areas::Area;
 use crate::control::{self, connect, library};
+use crate::gives::{self, Given, To};
 use crate::left::begin_in;
 use crate::news::News;
 use crate::nova::{Nova, box_id};
@@ -63,6 +65,17 @@ struct Typed {
     steps: bool,
     /// How often one came to the end of what is drawn.
     further: usize,
+    /// It looks for a session into whose box this goes, and for nothing else.
+    gives: Option<Rc<Given>>,
+    /// Said right before it opens, so that the next time it looks for everything again.
+    fresh: bool,
+}
+
+/// One looks for the session that gets this.
+pub fn gives(nova: &mut Nova, given: Rc<Given>) {
+    nova.shut();
+    *nova.my() = Typed { gives: Some(given), fresh: true, ..Typed::default() };
+    nova.act(|d| d.run(Command::Find));
 }
 
 pub struct Find {
@@ -76,6 +89,10 @@ impl Find {
     pub fn new(doc: &mut Document, at: NodeId) -> Self {
         // It begins with nothing, whatever was looked for the last time.
         soon(doc, |n| {
+            let typed = n.my::<Typed>();
+            if !std::mem::take(&mut typed.fresh) {
+                typed.gives = None;
+            }
             types(n, "");
             n.act(Desk::ask_library);
         });
@@ -108,12 +125,15 @@ impl Area for Find {
             // It is said aloud once, when one comes to it, and not again when a minute is over.
             marks::listed(&[&heard, &end.once(), kind(nova, hit), &place])
         });
+        let gives = nova.see::<Typed>();
+        let gives = gives.gives.is_some() && (!first || gives.fresh);
+        let hint = if gives { "Add to which session" } else { "Find a session, or something to do" };
         let (mut field, mut lit) = (NodeId::default(), None);
         ui!(retain doc, self.at =>
             <div class="find">
                 <label class="find-head">
                     <i:search/>
-                    <input ref={&mut field} id="find-words" placeholder="Find a session, or something to do" aria-label={NAME}
+                    <input ref={&mut field} id="find-words" placeholder={hint} aria-label={if gives { hint } else { NAME }}
                         on:input={|doc: &mut Document, ev: &mut Event| press::typing(doc, ev, |n, words| types(n, &words.trim().to_lowercase()))}
                         on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
                 </label>
@@ -157,7 +177,8 @@ impl Area for Find {
 }
 
 fn types(nova: &mut Nova, words: &str) {
-    *nova.my() = Typed { words: words.into(), ..Typed::default() };
+    let gives = nova.my::<Typed>().gives.take();
+    *nova.my() = Typed { words: words.into(), gives, ..Typed::default() };
     nova.act(|d| d.find(words));
 }
 
@@ -199,6 +220,14 @@ fn now(nova: &Nova) -> (Vec<Hit>, usize) {
 
 /// What fits the words, best first: what is called so, then what can be done, then where they were said, and last of all Nova.
 fn hits(nova: &Nova, words: &str) -> Vec<Hit> {
+    let mut all = everything(nova, words);
+    if nova.see::<Typed>().gives.is_some() {
+        all.retain(|hit| matches!(hit, Hit::Thing(id, _) if gives::takes(nova, *id)));
+    }
+    all
+}
+
+fn everything(nova: &Nova, words: &str) -> Vec<Hit> {
     let desk = &nova.desk;
     let last = || {
         let open = desk.tabs().into_iter().flat_map(|t| if t.inside.is_empty() { vec![t.main] } else { t.inside });
@@ -298,6 +327,13 @@ fn head(nova: &Nova, all: &[Hit], i: usize, last: bool) -> Option<&'static str> 
 }
 
 fn go(nova: &mut Nova, hit: Hit) {
+    if let Some(given) = nova.see::<Typed>().gives.clone() {
+        if let Hit::Thing(id, _) = hit {
+            nova.shut();
+            gives::lands(nova, &given, To::Line(id));
+        }
+        return;
+    }
     let words = nova.see::<Typed>().words.clone();
     if hit == Hit::Nova && (words.is_empty() || nova.desk.nova().is_none()) {
         return;

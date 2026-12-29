@@ -46,7 +46,12 @@ async fn device(book: &MemoryLookup) -> Device {
 
 /// A window whose engine has a device of its own. Both end with the test.
 pub fn screen(name: &str, book: &MemoryLookup) -> Screen {
+    screen_with(name, book, |_| ())
+}
+
+pub fn screen_with(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> Screen {
     let data = tempfile::tempdir().unwrap();
+    before(data.path());
     engine(&data, name, book);
     Screen::on(data)
 }

@@ -60,9 +60,6 @@ pub enum Press {
     ThrowAway(ThingId),
 }
 
-/// The head over letters.
-pub(crate) const POST: &str = "Mail";
-
 #[derive(Clone, PartialEq, Debug)]
 pub struct Button {
     pub words: String,
@@ -233,15 +230,15 @@ fn would<'a>(it: Option<&Would>, mut labels: impl Iterator<Item = &'a String>) -
 }
 
 /// A pull request in few words: what it wants, the head it stands under among many, and its name.
-fn pull(it: &Decision) -> Option<(&'static str, &'static str, &str)> {
+fn pull(it: &Decision) -> Option<(&'static str, &str)> {
     let (begins, name) = it.title.split_once('"').filter(|_| it.source == "github")?;
-    let (who, kind) = match begins.trim_end() {
-        LOOK_AT => ("Review", "Reviews"),
-        CHECKS_FAILED => ("Checks failed", "Failed checks"),
-        "Merge" => ("Ready", "Ready to merge"),
+    let who = match begins.trim_end() {
+        LOOK_AT => "Review",
+        CHECKS_FAILED => "Checks failed",
+        "Merge" => "Ready",
         _ => return None,
     };
-    Some((who, kind, name.trim_end_matches('?').trim_end_matches('"')))
+    Some((who, name.trim_end_matches('?').trim_end_matches('"')))
 }
 
 impl Desk {
@@ -266,19 +263,6 @@ impl Desk {
                 _ => String::new(),
             },
             Need::Typed(id) => first_line(self.paper(id).text).into(),
-        }
-    }
-
-    /// The head it stands under when there are many.
-    pub fn kind_of(&self, need: Need) -> &'static str {
-        match need {
-            Need::Asks(_) | Need::Errand(_) => "Questions of agents",
-            Need::Typed(_) => "Saved drafts",
-            Need::Decision(id) => match self.decision(id) {
-                Some(it) if it.source == MAIL => POST,
-                Some(it) if it.came_in() => "News",
-                it => it.and_then(pull).map_or("Other things", |it| it.1),
-            },
         }
     }
 
@@ -421,7 +405,7 @@ impl Desk {
 
     fn decides(&self, card: &mut Card, it: &Decision) {
         let first = it.why.split_inclusive(". ").next().unwrap_or("").trim().trim_end_matches('.');
-        if let Some((who, _, name)) = pull(it) {
+        if let Some((who, name)) = pull(it) {
             (card.place, card.who, card.what) = (std::mem::take(&mut card.who), who.into(), name.into());
             // Who asks, or which checks.
             let who = it.why.strip_suffix(ASKS_REVIEW);

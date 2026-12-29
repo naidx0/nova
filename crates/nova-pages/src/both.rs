@@ -94,6 +94,9 @@ pub enum Timer {
     Seen,
     #[cfg(windows)]
     Ends,
+    /// Whether it is still to be put away.
+    #[cfg(windows)]
+    Away,
 }
 
 thread_local! {
@@ -770,7 +773,11 @@ impl Inner {
                 break;
             }
             (left, weigh) = (left - 1, weigh.saturating_sub(page.weighs()));
+            #[cfg(target_os = "macos")]
             page.put_away();
+            // This can come from the engine's own answer to that page, and there it has to stay.
+            #[cfg(windows)]
+            self.timer(page.id, Timer::Away, Duration::ZERO);
         }
     }
 
@@ -827,6 +834,8 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
+            #[cfg(windows)]
+            Timer::Away => page.put_away(),
         }
     }
 }

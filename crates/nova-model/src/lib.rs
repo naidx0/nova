@@ -37,13 +37,13 @@ mod windows;
 
 pub use accounts::*;
 pub use act::*;
-pub use along::{ALONG, Along, SHAPES};
+pub use along::{ALONG, Along, LETTER, Letter, SHAPES};
 pub use decisions::*;
 pub use drafts::{DoDraft, Draft, begins};
 pub use errands::{Errand, Stands};
 pub use goals::{Aim, Goal, Stage};
 pub use id::*;
-pub use inert::{explained, inert, inert_but};
+pub use inert::{FROM_INBOX, explained, inert, inert_but};
 pub use item::*;
 pub use jobs::*;
 pub use link::*;

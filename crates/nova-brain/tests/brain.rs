@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use nova_brain::{Brain, Came, ask, read};
-use nova_model::brain::{DoTalk, How, Kind, Look, PARTS, Pile, Stand, Stream, Which};
+use nova_model::brain::{DoTalk, How, Kind, Look, PARTS, Pile, Sift, Stand, Stream, Which};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -69,6 +69,35 @@ fn what_comes_twice_is_there_once_and_who_waits_stands_first() {
         seen.waits == 0
             && seen.talks.iter().any(|it| it.title == "About paper" && it.many == 2 && it.stand == Stand::Seen)
     );
+}
+
+/// Cleared, taken back and cleared again before anybody heard whether the mailbox has it unread already. It may have, so it
+/// is told once more, and what Nova marked is unread again when that is taken back, too.
+#[test]
+fn a_letter_that_is_cleared_again_at_once_is_told_to_the_mailbox_again() {
+    // What the mailbox did meanwhile: it had it unread again, or never heard of that.
+    for unread in [true, false] {
+        let (_folder, mut it) = brain();
+        it.feed("mail:1", Kind::Mail, "ada@example.com", "").unwrap();
+        it.put("mail:1", &[came("1", "paper", "ada@example.com", HOUR, "Is Thursday fine?")], None, NOW).unwrap();
+        let (ids, one) = (vec![all(&it).talks[0].id], vec!["1".to_owned()]);
+        let batch = it.does(&ids, &DoTalk::Done, "you", NOW).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (one.clone(), vec![]));
+        it.marked("mail:1", &one, &one, true, NOW).unwrap();
+        it.undo(batch, None).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (vec![], one.clone()));
+        let batch = it.does(&ids, &DoTalk::Done, "you", NOW).unwrap();
+        if unread {
+            // Its answer to that comes only now.
+            it.marked("mail:1", &one, &one, false, NOW).unwrap();
+        }
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (one.clone(), vec![]), "{unread}");
+        let changed = if unread { one.clone() } else { vec![] };
+        it.marked("mail:1", &one, &changed, true, NOW).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (vec![], vec![]), "{unread}");
+        it.undo(batch, None).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (vec![], one), "{unread}");
+    }
 }
 
 /// Each look brings much of what is there once more. Whoever hears that something is new asks for all of it again.
@@ -1081,4 +1110,193 @@ fn what_an_agent_did_is_told_to_another_computer_and_the_person_counts_more() {
     assert_eq!(b.keyed(&key, NOW + 61).unwrap(), None);
     b.does_once(&[plums], &DoTalk::Done, &gone, "beside", NOW + 62).unwrap();
     assert!(which(&b, Which::Open).contains(&"About plums".to_owned()));
+}
+
+/// Three of Ada in two places, two of Bo, and one of nobody by name.
+fn sifted() -> (tempfile::TempDir, Brain) {
+    let (folder, mut it) = brain();
+    it.feed("linear", Kind::Service, "Linear", "").unwrap();
+    let mail = [
+        judged("1", "paper", "ada@example.com", 5 * HOUR, "Is Thursday fine?"),
+        came("2", "news", "ada@example.com", 30 * HOUR, "It is sunny here."),
+        came("3", "till", "bo@example.com", HOUR, "It is ready."),
+    ];
+    it.put("mail", &mail, None, NOW).unwrap();
+    let linear = [
+        came("4", "search", "ada@example.com", 2 * HOUR, "It finds nothing."),
+        came("5", "start", "bo@example.com", 200 * HOUR, "It is slow."),
+        came("6", "bot", "", 3 * HOUR, "It ran."),
+    ];
+    it.put("linear", &linear, None, NOW).unwrap();
+    (folder, it)
+}
+
+fn through(it: &Brain, sift: &Sift) -> Stream {
+    let days = vec![NOW - 24 * HOUR, NOW - 100 * HOUR];
+    it.stream(&Look { count: 50, sift: sift.clone(), days, ..Look::default() }, NOW).unwrap()
+}
+
+fn titles(it: &Stream) -> Vec<&str> {
+    let mut all: Vec<_> = it.talks.iter().map(|it| it.title.trim_start_matches("About ")).collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn within_one_kind_a_filter_lets_through_any_and_between_kinds_all_have_to_fit() {
+    let (_folder, it) = sifted();
+    let names = all(&it).talks;
+    let who = |title: &str| names.iter().find(|it| it.title.ends_with(title)).unwrap().who.clone();
+    let (ada, bo) = (who("paper"), who("till"));
+    let sift = |who: &[&String], feeds: &[&str]| Sift {
+        who: who.iter().map(|it| (*it).clone()).collect(),
+        feeds: feeds.iter().map(|it| (*it).to_owned()).collect(),
+        ..Sift::default()
+    };
+    assert_eq!(titles(&through(&it, &Sift::default())).len(), 6);
+    assert_eq!(titles(&through(&it, &sift(&[&ada], &[]))), ["news", "paper", "search"]);
+    assert_eq!(titles(&through(&it, &sift(&[&ada, &bo], &[]))).len(), 5);
+    assert_eq!(titles(&through(&it, &sift(&[&ada, &bo], &["linear"]))), ["search", "start"]);
+    let near = Sift { since: Some(NOW - 24 * HOUR), ..sift(&[&ada], &[]) };
+    assert_eq!(titles(&through(&it, &near)), ["paper", "search"]);
+    // Whoever is not named stands there as their source, and is found by that.
+    let nobody = "Linear".to_owned();
+    assert_eq!(titles(&through(&it, &sift(&[&nobody], &[]))), ["bot"]);
+}
+
+#[test]
+fn a_filter_for_what_is_unread_leaves_out_what_was_seen() {
+    let (_folder, mut it) = sifted();
+    let seen = all(&it).talks.iter().find(|it| it.title.ends_with("till")).unwrap().id;
+    it.does(&[seen], &DoTalk::Seen, "you", NOW).unwrap();
+    let got = through(&it, &Sift { unread: true, ..Sift::default() });
+    assert!(!titles(&got).contains(&"till") && got.talks.len() == 5);
+    // It is seen because one reads it just now, and does not go away under one's eyes.
+    let sift = Sift { unread: true, ..Sift::default() };
+    let look = Look { count: 50, sift, keep: Some(seen), days: vec![NOW], ..Look::default() };
+    let got = it.stream(&look, NOW).unwrap();
+    assert_eq!((got.talks.len(), got.sifts.unwrap().all), (6, 5));
+}
+
+#[test]
+fn what_is_hidden_comes_through_all_the_same_when_it_waits_for_the_person() {
+    let (_folder, it) = sifted();
+    let ada = all(&it).talks.iter().find(|it| it.title.ends_with("paper")).unwrap().who.clone();
+    let got = through(&it, &Sift { not_who: vec![ada.clone()], ..Sift::default() });
+    assert_eq!(titles(&got), ["bot", "paper", "start", "till"], "her question is there, and the rest of hers is not");
+    assert_eq!(got.sifts.unwrap().not_who, [(ada, 2)], "and it says how many are out of sight");
+    let got = through(&it, &Sift { not_feeds: vec!["mail".into()], ..Sift::default() });
+    assert_eq!(titles(&got), ["bot", "paper", "search", "start"]);
+}
+
+/// The number beside a name is what one would get with it, so those of its own kind do not count.
+#[test]
+fn each_filter_says_how_many_it_would_leave_beside_the_others() {
+    let (_folder, it) = sifted();
+    let ada = all(&it).talks.iter().find(|it| it.title.ends_with("paper")).unwrap().who.clone();
+    let got = through(&it, &Sift { who: vec![ada.clone()], ..Sift::default() }).sifts.unwrap();
+    assert_eq!((got.all, got.who[0].clone(), got.who.len()), (3, (ada.clone(), 3), 3), "{got:?}");
+    assert_eq!(got.feeds, [("mail".to_owned(), 2), ("linear".to_owned(), 1)]);
+    assert_eq!((got.days, got.unread), (vec![2, 3], 3));
+    for (feed, many) in got.feeds {
+        let both = Sift { who: vec![ada.clone()], feeds: vec![feed], ..Sift::default() };
+        assert_eq!(through(&it, &both).talks.len(), many as usize);
+    }
+}
+
+/// What the window does with what it has at hand is the same as what the engine does.
+#[test]
+fn a_window_lets_through_the_same_as_the_engine() {
+    let (_folder, it) = sifted();
+    let plain = all(&it);
+    let ada = plain.talks.iter().find(|it| it.title.ends_with("paper")).unwrap().who.clone();
+    let name = |key: &str| plain.feeds.iter().find(|it| it.key == key).unwrap().name.clone();
+    for n in 0..64 {
+        let some = |bit: i32, it: &str| if n >> bit & 1 == 1 { vec![it.to_owned()] } else { vec![] };
+        let sift = Sift {
+            who: some(0, &ada),
+            feeds: some(1, "mail"),
+            since: (n >> 2 & 1 == 1).then_some(NOW - 24 * HOUR),
+            unread: n >> 3 & 1 == 1,
+            not_who: some(4, &ada),
+            not_feeds: some(5, "linear"),
+        };
+        let mut here: Vec<_> = plain
+            .talks
+            .iter()
+            .filter(|it| {
+                let who = if it.who.is_empty() { name(&it.feed) } else { it.who.clone() };
+                sift.fits(&who, &it.feed, it.at, it.stand == Stand::New, it.waits)
+            })
+            .map(|it| it.title.trim_start_matches("About "))
+            .collect();
+        here.sort_unstable();
+        assert_eq!(titles(&through(&it, &sift)), here, "{sift:?}");
+    }
+}
+
+/// Years of letters are not gone through for whoever only wants to see the last ones.
+#[test]
+fn nothing_is_counted_for_whoever_does_not_ask_for_it() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "t1", "ada@example.com", HOUR, "Hello.")], None, NOW).unwrap();
+    let asks = |days| it.stream(&Look { count: 50, days, ..Look::default() }, NOW).unwrap();
+    let got = asks(vec![]);
+    assert_eq!((got.talks.len(), got.sifts), (1, Some(Default::default())));
+    assert_eq!(asks(vec![0]).sifts.unwrap().all, 1);
+}
+
+#[test]
+fn letters_that_one_conversation_has_at_its_source_are_one_here() {
+    let (_folder, mut it) = brain();
+    let at = |it: Came| Came { url: Some("https://mail.example.com/#all/ff".into()), ..it };
+    it.put("mail", &[at(came("1", "t1", "ada@example.com", 9 * HOUR, "First."))], None, NOW).unwrap();
+    // It names another beginning, and stands in the same place there.
+    it.put("mail", &[at(came("2", "t2", "bo@example.com", 8 * HOUR, "Second."))], None, NOW).unwrap();
+    assert_eq!(all(&it).talks.iter().map(|it| it.many).collect::<Vec<_>>(), [2]);
+
+    // From before anybody knew that, they stand apart.
+    it.put(
+        "mail",
+        &[
+            came("3", "t3", "ada@example.com", 7 * HOUR, "Third."),
+            judged("4", "t4", "bo@example.com", HOUR, "Fourth, are you there?"),
+        ],
+        None,
+        NOW,
+    )
+    .unwrap();
+    let id = all(&it).talks.iter().find(|it| it.line.contains("Third")).unwrap().id;
+    it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
+    let old =
+        Came { bulk: true, title: "Another".into(), ..came("0", "x", "ada@example.com", 99 * 24 * HOUR, "Long ago.") };
+    it.joins(id, &[old, came("4", "x", "bo@example.com", HOUR, "Fourth, are you there?")], NOW).unwrap();
+    let said: Vec<_> = it.talk(id).unwrap().0.into_iter().map(|it| it.text).collect();
+    assert_eq!(said, ["Long ago.", "Third.", "Fourth, are you there?"]);
+    let now = all(&it);
+    let one = now.talks.iter().find(|it| it.id == id).expect("somebody waits in it, so it is open");
+    // It is called as its newest letter is, and not as the one from long ago that came last.
+    assert!(one.waits && !one.bulk && one.many == 3 && one.title == "About x", "{one:?}");
+    assert_eq!(now.talks.len(), 2, "the other one is in it");
+}
+
+/// `cargo test --release -p nova-brain -- --ignored --nocapture a_filter_among_ten_thousand_letters`.
+#[test]
+#[ignore = "a measurement"]
+fn a_filter_among_ten_thousand_letters_is_there_at_once() {
+    let (_folder, mut it) = brain();
+    let one =
+        |n: i64| came(&n.to_string(), &format!("t{n}"), &format!("p{}@example.com", n % 400), n * 60_000, "Hello.");
+    it.put("mail", &(0..10_000).map(one).collect::<Vec<_>>(), None, NOW).unwrap();
+    let who = all(&it).talks[0].who.clone();
+    for (says, sift) in [
+        ("none", Sift::default()),
+        ("three", Sift { who: vec![who], since: Some(NOW - 90 * HOUR), unread: true, ..Sift::default() }),
+    ] {
+        let began = std::time::Instant::now();
+        let got = through(&it, &sift);
+        let took = began.elapsed().as_secs_f64() * 1_000.0;
+        println!("{says}: {} of 10000 in {took:.1} ms", got.sifts.unwrap().all);
+        assert!(took < 100.0);
+    }
 }

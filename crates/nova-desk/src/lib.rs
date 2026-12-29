@@ -20,6 +20,7 @@ pub mod connected;
 mod control;
 mod does;
 mod drafts;
+mod eight;
 mod errands;
 mod find;
 pub mod first;
@@ -41,6 +42,7 @@ mod leans;
 mod letters;
 mod line;
 mod list;
+mod looks;
 mod made;
 mod models;
 mod moves;
@@ -67,8 +69,10 @@ mod swap;
 pub mod table;
 mod takes;
 mod taste;
+pub mod there;
 pub mod through;
 mod usage;
+pub mod went;
 pub mod words;
 
 pub use acts::LineNote;
@@ -80,6 +84,7 @@ pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId,
 pub use control::{Done, ways};
 pub use does::{BROKE, CanDo, Doable, Where};
 pub use drafts::With;
+pub use eight::Leaves;
 pub use find::Hit;
 pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
@@ -135,6 +140,8 @@ pub const SWARM: usize = 13;
 const CHATS: usize = 12;
 /// And of those whose tab stands open, which is where one goes back to.
 const IN_TABS: usize = 40;
+/// So long after the person left it a thread keeps all that came while it was open: who goes to and fro reads on.
+const LEFT: Ms = 60_000;
 
 /// What the app does, in this order.
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +213,10 @@ pub enum Show {
     },
     /// Words for the person that go away by themselves.
     Note(String),
+    /// The person wants to the address of this page, also when its site asks them to sign in first.
+    Bound(ThingId),
+    /// This one is read in the Inbox: it has no place of its own elsewhere.
+    Reads(notice::About),
 }
 
 /// The five shapes of work.
@@ -457,6 +468,7 @@ pub struct Desk {
     luck: Luck,
     outs: Vec<Out>,
     came: came::Came,
+    to_agents: went::Given,
     /// Files on their way to another computer, and where those that arrived lie here.
     gifts: HashMap<Uuid, given::Gift>,
     given: HashMap<String, (usize, String)>,
@@ -541,6 +553,11 @@ pub struct Desk {
     /// One who helps, and the person reads its last steps without going there.
     peeked: Option<ThingId>,
     folds: folds::Folds,
+    eight: eight::Eight,
+    /// Of each session whom of its helpers the person looks at below the list of them.
+    looks: HashMap<ThingId, ThingId>,
+    /// And whose talk the window draws there. A pane can be too low for it, and then nobody has seen it.
+    draws: HashMap<ThingId, ThingId>,
     /// When somebody last looked at Nova's talk, and from when to when nobody did before they came back.
     looked: Ms,
     back: Option<(Ms, Ms)>,
@@ -660,6 +677,8 @@ impl Desk {
                 serde_json::from_slice(&bytes).map(|stars| desk.stars = stars).is_ok()
             } else if name == control::PIECE {
                 desk.away_was(&bytes)
+            } else if name == went::WENT {
+                desk.read_went(&bytes)
             } else if name.starts_with("came-") {
                 desk.read_came(&name, &bytes)
             } else if name.starts_with("host-") {
@@ -1212,9 +1231,11 @@ impl Desk {
                 let order = (a.touched, a.settled, a.pinned, a.from) != (b.touched, b.settled, b.pinned, b.from);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
+                // Whether it waits for a place, and whether what it changed waits for the person.
+                let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
                 self.stale |= order
                     || place
-                    || (a.mark, a.limit, a.waits()) != (b.mark, b.limit, b.waits())
+                    || stands(&a) != stands(&b)
                     || (a.times.later, a.without) != (b.times.later, b.without);
                 self.hosts[h].makes |= a.busy() && !b.busy();
                 if b.settled && !a.settled {
@@ -1234,16 +1255,17 @@ impl Desk {
                     chat.called(|id| (id == thing).then(|| b.name.clone()));
                 }
                 if let Some(of) = b.from.filter(|_| {
-                    (&a.line, a.touched, a.mark, a.without) != (&b.line, b.touched, b.mark, b.without) && b.is_thread()
+                    (&a.line, a.touched, stands(&a), a.without) != (&b.line, b.touched, stands(&b), b.without)
+                        && b.is_thread()
                 }) {
                     // Whom it helps says what the newest of them does.
                     self.show(Show::Thing(of));
                 }
-                let looks = (&a.name, &a.line, (a.mark, a.limit, a.waits()), &a.kind, a.workspace, a.pinned);
+                let looks = (&a.name, &a.line, stands(&a), &a.kind, a.workspace, a.pinned);
                 let under = (&a.works, &a.branch, a.fill, a.settled);
                 if (looks, under)
                     != (
-                        (&b.name, &b.line, (b.mark, b.limit, b.waits()), &b.kind, b.workspace, b.pinned),
+                        (&b.name, &b.line, stands(&b), &b.kind, b.workspace, b.pinned),
                         (&b.works, &b.branch, b.fill, b.settled),
                     )
                 {
@@ -1669,7 +1691,8 @@ impl Desk {
     /// Everything that is in front of the person.
     fn in_sight(&self) -> Vec<View> {
         let mut all = self.places.in_front();
-        all.extend(self.reached.map(View::Thing).filter(|it| !all.contains(it)));
+        let more: Vec<_> = self.reached.map(View::Thing).into_iter().chain(self.helpers_drawn()).collect();
+        all.extend(more.into_iter().filter(|it| !self.places.in_front().contains(it)));
         all
     }
 
@@ -1829,8 +1852,7 @@ impl Desk {
     /// The files that a session wrote, and how many lines came and went. Only when all of its talk is here: a part of it
     /// would be a wrong number.
     pub fn wrote(&self, thing: ThingId) -> Option<(usize, u32, u32)> {
-        let chat = self.chat(thing).filter(|it| it.loaded() && !it.older())?;
-        let all = chat.wrote();
+        let all = self.chat(thing)?.wrote()?;
         let names: HashSet<&str> = all.clone().map(|it| &*it.path).collect();
         let lines = all.fold((0, 0), |(added, removed), it| (added + it.added, removed + it.removed));
         (!names.is_empty()).then_some((names.len(), lines.0, lines.1))
@@ -2993,6 +3015,9 @@ impl Desk {
     /// The same with anything that can stand there.
     pub fn view_beside(&mut self, from: ThingId, view: View) {
         self.stale = true;
+        if view == View::Helpers(from) && self.places.tab_of(view).is_none() {
+            self.begins_to_look(from);
+        }
         if self.apart.is_none() && self.places.tab_of(view).is_none() {
             self.stand_beside(from, view, true);
         }
@@ -3191,6 +3216,9 @@ impl Desk {
             self.stale = true;
             if was.is_by_time() && !self.taste.table.is_by_time() {
                 self.look_at_came();
+            }
+            if was.sift != self.taste.table.sift {
+                self.sifts_came();
             }
             self.show(Show::Control);
         }
@@ -3449,7 +3477,14 @@ impl Desk {
     fn look_at(&mut self) {
         let mut near: Vec<ThingId> = self.in_sight().into_iter().filter_map(View::thing).collect();
         let front = near.len();
-        near.extend(self.list.asks().chain(self.peeked).filter(|t| !near.contains(t)).collect::<Vec<_>>());
+        near.extend(
+            self.list
+                .asks()
+                .chain(self.peeked)
+                .chain(self.helpers_looked_at())
+                .filter(|t| !near.contains(t))
+                .collect::<Vec<_>>(),
+        );
         // Removing each question from the front and appending it moves the whole list once per question.
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {
@@ -3459,11 +3494,19 @@ impl Desk {
             }
             if let Some((_, position)) = order.get_mut(&thing) {
                 *position = Some(at);
+                self.chats[at].left = None;
             } else {
                 self.chats[at].trouble = None;
                 // Not while an answer is on its way: whoever comes back would get the end of it for a whole one.
                 if self.may_close(&self.chats[at]) && std::mem::take(&mut self.chats[at].open) {
                     self.tell(self.host_of(thing.0).unwrap_or(0), Up::Close { thing });
+                }
+                self.chats[at].left.get_or_insert(self.now);
+                if self.lets_go_of(&self.chats[at]).is_some_and(|when| when <= self.now) {
+                    let mut chat = std::mem::take(&mut self.chats[at]);
+                    chat.lets_go(PAGE as usize, |it| self.thing(it).is_some_and(Thing::busy));
+                    chat.left = Some(Ms::MAX);
+                    self.chats[at] = chat;
                 }
             }
         }
@@ -3505,6 +3548,17 @@ impl Desk {
                 self.drop_chat(old, 0);
             }
         }
+    }
+
+    /// When a talk that nobody looks at lets go of its beginning. Not while its computer is away: nobody could bring it again.
+    fn lets_go_of(&self, chat: &Chat) -> Option<Ms> {
+        let there = self.host_of(chat.thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here);
+        chat.left.filter(|_| there && !chat.open && chat.is_long(PAGE as usize))?.checked_add(LEFT)
+    }
+
+    /// When the first of them does.
+    pub(crate) fn lets_go_next(&self) -> Option<Ms> {
+        self.chats.iter().filter_map(|it| self.lets_go_of(it)).min()
     }
 
     /// After a break the link asks again by itself, and has the answer when the list is there. What the person did in it

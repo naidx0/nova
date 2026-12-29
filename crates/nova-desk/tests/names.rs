@@ -260,6 +260,7 @@ fn what_goes_along_is_a_chip_and_no_word() {
         points: true,
         shapes: vec!["a1".into()],
         only: true,
+        letter: None,
     };
     assert_eq!(w.app.desk.is_called(&it.file()), "Frame Basket");
     w.app.desk.typed(w.talk, "make it wider");

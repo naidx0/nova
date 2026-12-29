@@ -194,6 +194,7 @@ fn some() -> Screen {
 fn what_each_of_them_does_is_seen_beside_the_longest_name_and_without_my_own_computer() {
     let mut s = some();
     s.press("#control");
+    s.press("#way-in-progress");
     // "At work" is all there is to say until one says what it does.
     let all_say = |it: &[String]| it.iter().any(|it| it.contains("Writing")) && !it.iter().any(|it| it == "At work");
     s.until("what they do", |s| all_say(&s.each(".right-now .entry-about")));
@@ -242,7 +243,7 @@ fn what_is_done_is_settled_with_one_key_each() {
     s.until("they are done", |s| s.window.nova.desk.done_lately().len() == 4);
     s.key(Key::Char('0'), CTRL);
     s.run(300.0);
-    let done = s.all(".inbox-one")[4];
+    let done = s.one("#way-done");
     s.press_with(done, stencil_ui::PointerButton::Primary);
     s.key(Key::Down, NONE);
     s.key(Key::Char('e'), NONE);
@@ -272,7 +273,7 @@ fn after_lunch_the_inbox_says_what_ended_meanwhile() {
         d.focus(true);
     });
     s.press("#control");
-    let done = s.all(".inbox-one")[4];
+    let done = s.one("#way-done");
     s.press_with(done, stencil_ui::PointerButton::Primary);
     s.run(300.0);
     let heads = s.each(".right-now .head, .right-now h3");
@@ -441,7 +442,7 @@ fn hour(wide: f32, high: f32) {
     let names: Vec<_> =
         AGENTS[..7].iter().filter(|it| s.each(".list .session .name").contains(&it.1.to_owned())).collect();
     h.knows(&format!("the list has {} of {works} that work", names.len()));
-    let it = s.all(".inbox-one")[2];
+    let it = s.one("#way-in-progress");
     h.node(s, it, Primary);
     h.shot(s, "progress");
     let does = s.sees(".right-now .entry-about");
@@ -472,7 +473,7 @@ fn hour(wide: f32, high: f32) {
     h.knows(&format!("{left} questions are left"));
 
     h.asks("Settle ten that are done");
-    let it = s.all(".inbox-one")[4];
+    let it = s.one("#way-done");
     h.node(s, it, Primary);
     h.shot(s, "done");
     let before = s.window.nova.desk.settled().len();
@@ -528,7 +529,7 @@ fn hour(wide: f32, high: f32) {
         d.focus(true);
     });
     h.press(s, "#control");
-    let it = s.all(".inbox-one")[4];
+    let it = s.one("#way-done");
     h.node(s, it, Primary);
     h.shot(s, "after-lunch");
     h.knows("what ended meanwhile stands under its own head");

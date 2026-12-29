@@ -2,6 +2,7 @@
 //! window's own folder on this computer, and pages of agents are not in it.
 
 use std::cell::OnceCell;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Local, Timelike};
@@ -44,12 +45,22 @@ pub struct Visit {
     /// The person marked it, in this folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mark: Option<String>,
+    /// Something of it came over from another browser, and so much is the person's own in Nova.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own: Option<Own>,
     /// Its picture, by the name of what is in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icon: Option<String>,
     /// Its address and its title in small letters, for whoever types: that is looked through with each letter.
     #[serde(skip)]
     low: String,
+}
+
+/// How often the person was there in Nova, and when last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Own {
+    times: u32,
+    last: Ms,
 }
 
 fn is_none(parts: &[u16; PARTS]) -> bool {
@@ -69,6 +80,10 @@ impl Visit {
     fn lowers(&mut self) {
         let folder = self.mark.as_deref().unwrap_or_default();
         self.low = format!("{}\n{} {folder}", bare(&self.address), self.title).to_lowercase();
+    }
+
+    fn own(&self) -> Own {
+        self.own.unwrap_or(Own { times: self.times, last: self.last })
     }
 
     /// Often and lately.
@@ -111,6 +126,10 @@ pub struct Known {
     /// The addresses of the bookmarks by their folders, and in each by their names. Whoever changes a mark takes it away, for
     /// it is asked for with every picture of a page.
     folders: OnceCell<BTreeMap<String, Vec<String>>>,
+    /// An address of each site where the person was in Nova, the last one first. It is kept as the folders are.
+    recent: OnceCell<Vec<String>>,
+    /// What came over and was taken away, as it was.
+    gone: Vec<Visit>,
 }
 
 #[cfg(test)]
@@ -160,13 +179,28 @@ impl Known {
                 all.insert(it.address.clone(), it);
             }
         }
-        all.values_mut().for_each(Visit::lowers);
+        // What came over before this was written down: nobody was there at any hour, and it has no picture.
+        let brought = kept.iter().any(|(name, _)| name == super::brings::DONE);
+        for it in all.values_mut() {
+            if brought && it.own.is_none() && it.times > 0 && is_none(&it.parts) && it.icon.is_none() {
+                it.own = Some(Own::default());
+            }
+            it.lowers();
+        }
         let icons = kept.iter().filter_map(|(name, png)| Some((name.strip_prefix(ICON)?.to_owned(), pixels(png)?)));
         let mut with: Vec<_> = all.values().filter_map(|it: &Visit| Some((it.last, it, it.icon.clone()?))).collect();
         with.sort_by_key(|it| (it.0, &it.1.address));
         let around = with.into_iter().flat_map(|(_, it, icon)| around(&it.address).map(|at| (at, icon.clone())));
         let around = around.collect();
-        Self { all, lately: names, icons: icons.collect(), around, folders: OnceCell::new() }
+        Self {
+            all,
+            lately: names,
+            icons: icons.collect(),
+            around,
+            folders: OnceCell::new(),
+            recent: OnceCell::new(),
+            gone: vec![],
+        }
     }
 
     /// The person came there. Gives what is to be kept, or nothing when it is no address to come back to.
@@ -181,6 +215,9 @@ impl Known {
         let visit =
             self.all.entry(address.into()).or_insert_with(|| Visit { address: address.into(), ..Visit::default() });
         (visit.times, visit.last) = (visit.times + 1, now);
+        if let Some(own) = &mut visit.own {
+            *own = Own { times: own.times + 1, last: now };
+        }
         visit.was_there(part(now));
         if !title.is_empty() && visit.title != title {
             visit.title = title.into();
@@ -215,6 +252,7 @@ impl Known {
         for page in all {
             let address = || page.address.clone();
             let it = self.all.entry(address()).or_insert_with(|| Visit { address: address(), ..Visit::default() });
+            it.own = Some(it.own());
             (it.times, it.last) = (it.times.max(page.times), it.last.max(page.last));
             it.mark = it.mark.take().or(page.folder);
             if it.title.is_empty() {
@@ -225,6 +263,65 @@ impl Known {
         self.folders.take();
         self.fits(now);
         (self.whole(), marked, other)
+    }
+
+    /// So many pages are there only, or came to be worth more, because another browser knew them.
+    pub fn imported(&self) -> usize {
+        self.all.values().filter(|it| it.own.is_some_and(|own| own != Own { times: it.times, last: it.last })).count()
+    }
+
+    /// What came over goes again. What the person did in Nova stays, and so does every bookmark. Until Nova closes it can come
+    /// back: which of the oldest ones came over is only guessed.
+    pub fn forgets_imported(&mut self) -> Option<Files> {
+        let gone = &mut self.gone;
+        self.all.retain(|_, it| {
+            let Some(own) = it.own else { return true };
+            gone.push(it.clone());
+            (it.times, it.last, it.own) = (own.times, own.last, None);
+            it.times > 0 || it.mark.is_some()
+        });
+        self.folders.take();
+        self.whole()
+    }
+
+    pub fn has_forgotten(&self) -> bool {
+        !self.gone.is_empty()
+    }
+
+    /// All of it is back, with what happened since.
+    pub fn remembers(&mut self) -> Option<Files> {
+        for was in std::mem::take(&mut self.gone) {
+            let own = was.own();
+            let Some(it) = self.all.get_mut(&was.address) else {
+                self.all.insert(was.address.clone(), was);
+                continue;
+            };
+            let mine = it.own();
+            it.own = Some(mine);
+            it.times = it.times.max(mine.times + was.times.saturating_sub(own.times));
+            it.last = it.last.max(was.last);
+        }
+        self.folders.take();
+        self.whole()
+    }
+
+    /// The sites where the person was in Nova, the last one first, each with the page of it that they were on most.
+    pub fn recent(&self) -> impl Iterator<Item = &Visit> {
+        let all = self.recent.get_or_init(|| {
+            let mut sites: HashMap<&str, (Ms, &Visit)> = HashMap::new();
+            for it in self.all.values().filter(|it| it.own().times > 0) {
+                let (last, best) = sites.entry(it.site()).or_insert((it.own().last, it));
+                *last = (*last).max(it.own().last);
+                let key = |v: &Visit| (Reverse(v.own().times), v.address.len(), v.address.clone());
+                if key(it) < key(best) {
+                    *best = it;
+                }
+            }
+            let mut sites: Vec<_> = sites.into_values().collect();
+            sites.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.address.cmp(&b.1.address)));
+            sites.into_iter().map(|it| it.1.address.clone()).collect()
+        });
+        all.iter().filter_map(|it| self.all.get(it))
     }
 
     pub fn is_marked(&self, address: &str) -> bool {
@@ -321,6 +418,7 @@ impl Known {
 
     /// What is written when this one changed.
     fn files(&mut self, address: &str) -> Option<Files> {
+        self.recent.take();
         self.lately.insert(address.into());
         if self.lately.len() <= FEW {
             let lately: Vec<_> = self.lately.iter().filter_map(|it| self.all.get(it)).collect();
@@ -331,6 +429,7 @@ impl Known {
 
     /// All of them. What is gone is gone from the file too.
     fn whole(&mut self) -> Option<Files> {
+        self.recent.take();
         self.lately.clear();
         Some(vec![(PIECE, serde_json::to_vec(&self.all.values().collect::<Vec<_>>()).ok()?), (LATELY, b"[]".to_vec())])
     }
@@ -373,11 +472,12 @@ impl Known {
         self.icons.get(own.or_else(near).map_or_else(|| old_name(site(address)), String::clone).as_str())
     }
 
-    /// The sites used most and last, each with the address in it that is used most.
+    /// The sites used most and last in Nova, each with the address in it that is used most. What another browser knew helps
+    /// only whoever types.
     pub fn sites(&self, now: Ms, most: usize) -> Vec<&Visit> {
         let part = part(now);
         let mut sites: HashMap<&str, (f64, &Visit)> = HashMap::new();
-        for visit in self.all.values() {
+        for visit in self.all.values().filter(|it| it.own().times > 0) {
             let worth = visit.worth_in(now, part);
             let (all, best) = sites.entry(visit.site()).or_insert((0.0, visit));
             *all += worth;

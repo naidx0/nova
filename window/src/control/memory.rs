@@ -9,7 +9,7 @@ use nova_model::{Came, Ms, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::itself::fill;
-use super::row::{self, Entry, Item, Same, groups as drawn, way, ways};
+use super::row::{self, Entry, Item, groups as drawn, way, ways};
 use super::{At, Field, Page, change, visit, write};
 use crate::clock;
 use crate::nova::Nova;
@@ -106,7 +106,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
 }
 
 pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    drawn(doc, at, nova, page, |_| Same(None), row_of(nova, page))
+    drawn(doc, at, nova, page, row_of(nova, page))
 }
 
 /// Before each picture, when there are many: the rows that came into sight.

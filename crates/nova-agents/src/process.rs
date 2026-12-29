@@ -28,6 +28,8 @@ use std::os::windows::io::OwnedHandle as Pipe;
 
 /// A longer line is left out. Real ones reach some megabytes, when a tool gives back a picture.
 const LINE: usize = 32 << 20;
+/// So much room it keeps for the next one, as long as its agent is there.
+const ROOM: usize = 64 << 10;
 const ERRORS: usize = 4 << 10;
 /// For a program to say what it is and what it can do.
 pub const LOOK: Duration = Duration::from_secs(15);
@@ -536,7 +538,7 @@ impl Drop for Process {
 }
 
 async fn read(out: impl AsyncRead + Unpin, into: mpsc::Sender<Value>) {
-    let mut out = BufReader::with_capacity(64 << 10, out);
+    let mut out = BufReader::with_capacity(ROOM, out);
     let (mut line, mut too_long) = (Vec::new(), false);
     loop {
         let (size, ends) = match out.fill_buf().await {
@@ -546,7 +548,7 @@ async fn read(out: impl AsyncRead + Unpin, into: mpsc::Sender<Value>) {
                 too_long |= line.len() + size > LINE;
                 if too_long {
                     line.clear();
-                    line.shrink_to(1 << 20);
+                    line.shrink_to(ROOM);
                 } else {
                     line.extend_from_slice(&more[..size]);
                 }
@@ -565,7 +567,7 @@ async fn read(out: impl AsyncRead + Unpin, into: mpsc::Sender<Value>) {
                 return;
             }
             line.clear();
-            line.shrink_to(1 << 20);
+            line.shrink_to(ROOM);
             too_long = false;
         }
     }

@@ -13,8 +13,8 @@ mod rules;
 use nova_model::{
     Ms,
     brain::{
-        BACK, DoTalk, Dream, Entry, Fact, Feed, How, Kind, Look, Moved, PART, PARTS, Pile, Same, Sorting, Stand,
-        Stream, Talk, Which,
+        BACK, DoTalk, Dream, Entry, Fact, Feed, How, Kind, Look, Moved, PART, PARTS, Pile, Same, Sift, Sifts, Sorting,
+        Stand, Stream, Talk, Which,
     },
 };
 pub use reads::Shown;
@@ -23,6 +23,7 @@ use rusqlite::{
 };
 pub use rusqlite::{Error, ErrorCode as Code};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -230,6 +231,40 @@ const UPDATES: &str = "t.bulk = 0 AND (t.machine = 1 OR f.kind IN ('service', 'a
 const WORTH: &str = "(t.waits = 1 OR t.worth = 1 AND (t.brief = 0 OR t.at > ?))";
 const PEOPLE: &str = "t.bulk = 0 AND t.machine = 0 AND f.kind NOT IN ('service', 'agent')";
 
+/// Who stands in the line of it.
+const WHO: &str = "CASE WHEN coalesce(p.name, '') = '' THEN f.name ELSE p.name END";
+/// So many names there are to choose from. The others one finds by their letters.
+const NAMED: usize = 50;
+
+/// What this lets through, and what stands for its question marks. `fits` in `sifts` is the same.
+fn sifted(it: &Sift) -> (String, Vec<Value>) {
+    let (mut ways, mut given) = (vec!["1".to_owned()], vec![]);
+    let mut any = |name: &str, all: &[String], hides: bool| {
+        if all.is_empty() {
+            return;
+        }
+        let marks = vec!["?"; all.len()].join(", ");
+        ways.push(if hides {
+            format!("(t.waits = 1 OR {name} NOT IN ({marks}))")
+        } else {
+            format!("{name} IN ({marks})")
+        });
+        given.extend(all.iter().map(|it| Value::from(it.clone())));
+    };
+    any(WHO, &it.who, false);
+    any("t.feed", &it.feeds, false);
+    any(WHO, &it.not_who, true);
+    any("t.feed", &it.not_feeds, true);
+    if let Some(since) = it.since {
+        ways.push("t.at >= ?".into());
+        given.push(since.into());
+    }
+    if it.unread {
+        ways.push("t.stand = 0".into());
+    }
+    (ways.join(" AND "), given)
+}
+
 const TALK: &str = "SELECT t.id, t.feed, f.kind, t.title, coalesce(p.name, ''), t.line, t.at, t.many, t.stand, t.waits, t.bulk, \
     t.until, t.url, t.thing, t.topic, t.worth, t.why, t.ext FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person";
 
@@ -304,13 +339,18 @@ fn entry_goes(w: &Transaction<'_>, id: i64) -> Result<()> {
         .prepare_cached("SELECT talk, person FROM entries WHERE id = ?")?
         .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     w.prepare_cached("DELETE FROM entries WHERE id = ?")?.execute([id])?;
+    latest(w, talk)?;
+    who.map_or(Ok(()), |it| person_goes(w, it))
+}
+
+/// It says what its last message says. With none it goes.
+fn latest(w: &Transaction<'_>, talk: i64) -> Result<()> {
     let last: Option<(Ms, String)> = w
         .prepare_cached("SELECT at, text FROM entries WHERE talk = ? ORDER BY at DESC, id DESC LIMIT 1")?
         .query_row([talk], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     let Some((at, text)) = last else {
-        talk_goes(w, talk)?;
-        return who.map_or(Ok(()), |it| person_goes(w, it));
+        return talk_goes(w, talk);
     };
     let title: String = w.query_row("SELECT title FROM talks WHERE id = ?", [talk], |r| r.get(0))?;
     let words = preview::line(&text, &title);
@@ -319,9 +359,14 @@ fn entry_goes(w: &Transaction<'_>, id: i64) -> Result<()> {
          at = ?2, line = ?3, person = (SELECT person FROM entries WHERE talk = ?1 AND mine = 0 ORDER BY at DESC, id DESC LIMIT 1)
          WHERE id = ?1",
     )?
-    .execute(params![talk, at, words])?;
-    who.map_or(Ok(()), |it| person_goes(w, it))
+    .execute(params![talk, at, words])
+    .map(drop)
 }
+
+/// Of one talk so many letters are marked as read, the newest.
+const MARKED: i64 = 50;
+/// So long a mailbox that nobody reaches is waited for.
+const WAITS_FOR_IT: Ms = 30 * 86_400_000;
 
 impl Brain {
     pub fn open(file: &Path) -> Result<Self> {
@@ -424,6 +469,11 @@ impl Brain {
         Ok(())
     }
 
+    /// What the site is called where one finds these letters.
+    pub fn is_on(&mut self, key: &str, site: &str) -> Result<()> {
+        self.db.execute("UPDATE feeds SET place = ?2 WHERE key = ?1 AND place <> ?2", [key, site]).map(drop)
+    }
+
     pub fn place(&self, key: &str) -> Result<Option<String>> {
         self.db.query_row("SELECT place FROM feeds WHERE key = ?", [key], |r| r.get(0)).optional()
     }
@@ -435,6 +485,7 @@ impl Brain {
         w.execute("DELETE FROM was WHERE talk IN (SELECT id FROM talks WHERE feed = ?)", [key])?;
         w.execute("DELETE FROM entries WHERE feed = ?", [key])?;
         w.execute("DELETE FROM talks WHERE feed = ?", [key])?;
+        w.execute("DELETE FROM marks WHERE feed = ?", [key])?;
         w.execute("DELETE FROM feeds WHERE key = ?", [key])?;
         w.execute(
             "DELETE FROM people WHERE id NOT IN (SELECT person FROM entries WHERE person IS NOT NULL)
@@ -496,10 +547,18 @@ impl Brain {
         for it in all {
             let text = cut(&it.text, LONG);
             let who = person(&w, &it.handle, &it.name)?;
-            let had: Option<(i64, i64, i64, bool)> = w
-                .prepare_cached("SELECT id, stand, at, ?3 NOT IN ('', title) FROM talks WHERE feed = ?1 AND ext = ?2")?
-                .query_row([feed, &it.talk, &it.title], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-                .optional()?;
+            let find = |way: &str, by: &str| {
+                w.prepare_cached(&format!("SELECT id, stand, at, ?3 NOT IN ('', title) FROM talks WHERE {way}"))?
+                    .query_row([feed, by, &it.title], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?))
+                    })
+                    .optional()
+            };
+            let mut had = find("feed = ?1 AND ext = ?2", &it.talk)?;
+            // Its mailbox says which conversation it is in, also when the letter itself does not say it.
+            if let (None, Kind::Mail, Some(url)) = (had, kind, &it.url) {
+                had = find("url = ?2 AND feed = ?1 ORDER BY id LIMIT 1", url)?;
+            }
             let old = it.at < now - OLD;
             let id = match had {
                 Some((id, ..)) => id,
@@ -552,7 +611,8 @@ impl Brain {
                 // In one step: every index is written once.
                 w.prepare_cached(
                     "UPDATE talks SET many = many + ?2, url = coalesce(?3, url), thing = coalesce(?4, thing), space = coalesce(?5, space),
-                     bulk = ?6, machine = ?7, title = CASE WHEN ?8 = '' THEN title ELSE ?8 END,
+                     bulk = CASE WHEN ?10 THEN ?6 ELSE bulk END, machine = CASE WHEN ?10 THEN ?7 ELSE machine END,
+                     title = CASE WHEN ?8 = '' OR NOT ?10 THEN title ELSE ?8 END,
                      stand = coalesce(?9, stand), until = CASE WHEN ?9 IS NULL THEN until END,
                      at = CASE WHEN ?10 AND ?15 THEN ?11 ELSE at END, person = CASE WHEN ?10 THEN coalesce(?12, person) ELSE person END,
                      line = CASE WHEN ?10 THEN ?13 ELSE line END,
@@ -598,6 +658,61 @@ impl Brain {
         }
         w.commit()?;
         Ok(fresh)
+    }
+
+    /// What its source calls this talk, where it is on the web, and what its messages are called: that which it is named
+    /// after first, and then from the newest on.
+    pub fn named(&self, id: i64) -> Result<Option<(String, String, Option<String>, Vec<String>)>> {
+        let mut talk = self.db.prepare_cached("SELECT feed, ext, url FROM talks WHERE id = ?")?;
+        let it = talk.query_row([id], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?))).optional()?;
+        let Some((feed, ext, url)) = it else { return Ok(None) };
+        let mut all = vec![ext.clone()];
+        let mut sql = self
+            .db
+            .prepare_cached("SELECT ext FROM entries WHERE talk = ?1 AND ext <> ?2 ORDER BY at DESC, id DESC")?;
+        for it in sql.query_map(params![id, ext], |r| r.get(0))? {
+            all.push(it?);
+        }
+        Ok(Some((feed, ext, url, all)))
+    }
+
+    /// Where it is on the web is known now.
+    pub fn is_at(&mut self, id: i64, url: &str) -> Result<()> {
+        self.db.execute("UPDATE talks SET url = ?2 WHERE id = ?1 AND url IS NOT ?2", params![id, url]).map(drop)
+    }
+
+    /// These belong to this talk, as their mailbox says. What stood as a talk of its own and is none is one with it.
+    pub fn joins(&mut self, id: i64, all: &[Came], now: Ms) -> Result<()> {
+        let Some((feed, ext, ..)) = self.named(id)? else { return Ok(()) };
+        let all: Vec<_> = all.iter().map(|it| Came { talk: ext.clone(), ..it.clone() }).collect();
+        self.put(&feed, &all, None, now)?;
+        let w = self.db.transaction()?;
+        let how = |talk: i64| -> Result<(Ms, bool)> {
+            w.query_row("SELECT at, waits FROM talks WHERE id = ?", [talk], |r| Ok((r.get(0)?, r.get(1)?)))
+        };
+        // Whoever had the newest message says whether somebody waits.
+        let (mut newest, mut from) = (how(id)?, std::collections::BTreeSet::new());
+        for it in &all {
+            let had: Option<(i64, i64)> = w
+                .prepare_cached("SELECT id, talk FROM entries WHERE feed = ? AND ext = ? AND talk <> ?")?
+                .query_row(params![feed, it.ext, id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let Some((entry, talk)) = had else { continue };
+            if from.insert(talk) {
+                newest = newest.max(how(talk)?);
+                // What was open there is open here.
+                w.execute(
+                    "UPDATE talks SET stand = min(stand, (SELECT stand FROM talks WHERE id = ?2)) WHERE id = ?1",
+                    [id, talk],
+                )?;
+            }
+            w.execute("UPDATE entries SET talk = ?2 WHERE id = ?1", [entry, id])?;
+        }
+        if !from.is_empty() {
+            from.iter().chain([&id]).try_for_each(|it| latest(&w, *it))?;
+            w.execute("UPDATE talks SET waits = ?2 WHERE id = ?1", params![id, newest.1])?;
+        }
+        w.commit()
     }
 
     /// All of one talk as it is now. What is not in it any more goes.
@@ -718,7 +833,7 @@ impl Brain {
         let mut all: Vec<Feed> = self
             .db
             .prepare_cached(
-                "SELECT key, kind, name, agents, looked, wrong, coalesce(o.many, 0), asks, coalesce(o.worth, 0), coalesce(o.later, 0) FROM feeds LEFT JOIN
+                "SELECT key, kind, name, agents, looked, wrong, coalesce(o.many, 0), asks, coalesce(o.worth, 0), coalesce(o.later, 0), iif(kind = 'mail', place, '') FROM feeds LEFT JOIN
                  (SELECT feed, count(*) FILTER (WHERE stand < 2) AS many, count(*) FILTER (WHERE stand = 2) AS later,
                   count(*) FILTER (WHERE stand < 2 AND (waits = 1 OR worth = 1 AND (brief = 0 OR at > ?))) AS worth
                   FROM talks WHERE stand < 3 GROUP BY +feed) o ON o.feed = key WHERE away = 0 ORDER BY key",
@@ -737,6 +852,7 @@ impl Brain {
                     open: r.get(6)?,
                     worth: r.get(8)?,
                     later: r.get(9)?,
+                    site: r.get(10)?,
                     parts: vec![0; PARTS],
                 })
             })?
@@ -796,8 +912,13 @@ impl Brain {
         Ok(if there { (Some(first), rest) } else { (None, words) })
     }
 
-    pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
-        let count = look.count.clamp(1, MOST) as usize;
+    /// Whether one looks for words, and not only for a place.
+    fn finds(&self, look: &Look) -> Result<bool> {
+        Ok(matching(self.within(&look.words)?.1).is_some())
+    }
+
+    /// Which talks this look is about, before anything is let through or held back.
+    fn ways(&self, look: &Look, now: Ms) -> Result<(String, Vec<Value>)> {
         let mut ways = vec![match look.which {
             Which::Open => "t.stand < 2",
             Which::Later => "t.stand = 2",
@@ -835,16 +956,90 @@ impl Brain {
                 Pile::Letters => LETTERS,
             });
         }
+        Ok((ways.join(" AND "), given))
+    }
+
+    /// Each kind is counted as if nothing of it were chosen, so that one sees what else there is. All of it in one walk:
+    /// there can be a hundred thousand of them.
+    fn sifts(&self, look: &Look, ways: &str, given: &[Value]) -> Result<Sifts> {
+        let mut sum = Sifts { days: vec![0; look.days.len()], ..Sifts::default() };
+        if look.days.is_empty() {
+            return Ok(sum);
+        }
+        let sift = &look.sift;
+        let has = |all: &[String], it: &str| all.iter().any(|one| one == it);
+        let adds = |all: &mut HashMap<String, u32>, it: &str| match all.get_mut(it) {
+            Some(many) => *many += 1,
+            None => _ = all.insert(it.to_owned(), 1),
+        };
+        let (mut who, mut feeds) = (HashMap::new(), HashMap::new());
+        let (mut not_who, mut not_feeds) = (HashMap::new(), HashMap::new());
+        let sql = format!(
+            "SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits FROM talks t CROSS JOIN feeds f ON f.key = t.feed \
+             LEFT JOIN people p ON p.id = t.person WHERE {ways}"
+        );
+        let mut asks = self.db.prepare_cached(&sql)?;
+        let mut rows = asks.query(params_from_iter(given.iter().cloned()))?;
+        while let Some(row) = rows.next()? {
+            let (name, feed) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
+            let (at, unread, waits): (Ms, bool, bool) = (row.get(2)?, row.get(3)?, row.get(4)?);
+            if !waits {
+                let hides = [has(&sift.not_who, name), has(&sift.not_feeds, feed)];
+                if hides[0] {
+                    adds(&mut not_who, name);
+                }
+                if hides[1] {
+                    adds(&mut not_feeds, feed);
+                }
+                if hides.contains(&true) {
+                    continue;
+                }
+            }
+            let of = sift.who.is_empty() || has(&sift.who, name);
+            let from = sift.feeds.is_empty() || has(&sift.feeds, feed);
+            let since = sift.since.is_none_or(|it| at >= it);
+            let new = !sift.unread || unread;
+            if from && since && new {
+                adds(&mut who, name);
+            }
+            if of && since && new {
+                adds(&mut feeds, feed);
+            }
+            if of && from && new {
+                sum.days.iter_mut().zip(&look.days).filter(|it| at >= *it.1).for_each(|it| *it.0 += 1);
+            }
+            sum.unread += u32::from(of && from && since && unread);
+            sum.all += u32::from(of && from && since && new);
+        }
+        let most = |all: HashMap<String, u32>| {
+            let mut all: Vec<_> = all.into_iter().collect();
+            all.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            all.truncate(NAMED);
+            all
+        };
+        (sum.who, sum.feeds) = (most(who), most(feeds));
+        let hidden = |all: &[String], had: &HashMap<String, u32>| {
+            all.iter().map(|it| (it.clone(), had.get(it).copied().unwrap_or(0))).collect()
+        };
+        (sum.not_who, sum.not_feeds) = (hidden(&sift.not_who, &not_who), hidden(&sift.not_feeds, &not_feeds));
+        Ok(sum)
+    }
+
+    pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
+        let count = look.count.clamp(1, MOST) as usize;
+        let (ways, given) = self.ways(look, now)?;
         let order = match look.which {
             Which::Open => "t.waits DESC, t.bulk, t.at DESC",
             Which::Later => "t.until",
             Which::Done => "t.at DESC",
         };
-        let order = if matching.is_some() { "t.at DESC" } else { order };
-        given.push(((count + 1) as i64).into());
-        let sql = format!("{TALK} WHERE {} ORDER BY {order} LIMIT ?", ways.join(" AND "));
+        let order = if self.finds(look)? { "t.at DESC" } else { order };
+        let (fits, sifts) = sifted(&look.sift);
+        let sql = format!("{TALK} WHERE {ways} AND ({fits} OR t.id = ?) ORDER BY {order} LIMIT ?");
+        let last = [look.keep.unwrap_or(0).into(), ((count + 1) as i64).into()];
+        let all = given.iter().cloned().chain(sifts).chain(last);
         let mut talks: Vec<Talk> =
-            self.db.prepare_cached(&sql)?.query_map(params_from_iter(given), talk)?.collect::<Result<_>>()?;
+            self.db.prepare_cached(&sql)?.query_map(params_from_iter(all), talk)?.collect::<Result<_>>()?;
         let more = talks.len() > count;
         talks.truncate(count);
         let mut many = Stream {
@@ -853,6 +1048,7 @@ impl Brain {
             more,
             dream: self.dreamt()?,
             sorted: self.sorted(now - DAY)?,
+            sifts: Some(self.sifts(look, &ways, &given)?),
             now,
             ..Stream::default()
         };
@@ -969,8 +1165,59 @@ impl Brain {
             sets.execute(params![id, to.map(number), until, topic])?;
         }
         drop((keeps, sets));
+        if by == "you" && *does == DoTalk::Done {
+            // Of one that is to be unread again nobody knows whether the mailbox has done that already. The mailboxes
+            // themselves say which letters were not read.
+            let mut reads = w.prepare_cached(
+                "INSERT INTO marks (feed, ext, batch, at, state)
+                 SELECT e.feed, e.ext, ?2, ?3, 0 FROM entries e WHERE e.talk = ?1 AND e.feed LIKE 'mail:%' AND e.mine = 0
+                 ORDER BY e.at DESC LIMIT ?4
+                 ON CONFLICT (feed, ext) DO UPDATE SET batch = excluded.batch, at = excluded.at, state = iif(state = 2, 3, state)",
+            )?;
+            for id in talks {
+                reads.execute(params![id, batch, now, MARKED])?;
+            }
+        }
         w.commit()?;
         Ok(batch)
+    }
+
+    /// What this mailbox has not heard yet: letters that are read now, and those that are to be unread again.
+    pub fn unmarked(&mut self, feed: &str, now: Ms) -> Result<(Vec<String>, Vec<String>)> {
+        // By then nobody takes it back any more, and a mailbox that was away for so long is let be.
+        self.db.execute("DELETE FROM marks WHERE at < ? AND state = 1", [now - BACK])?;
+        self.db.execute("DELETE FROM marks WHERE at < ?", [now - WAITS_FOR_IT])?;
+        let mut all = self
+            .db
+            .prepare_cached("SELECT ext FROM marks WHERE feed = ?1 AND state IN (?2, ?3) ORDER BY at LIMIT 200")?;
+        let mut of =
+            |a: i64, b: i64| all.query_map(params![feed, a, b], |r| r.get(0))?.collect::<Result<Vec<String>>>();
+        Ok((of(0, 3)?, of(2, 2)?))
+    }
+
+    /// The mailbox has heard it of all of these, and of `changed` it was not so before.
+    pub fn marked(&mut self, feed: &str, all: &[String], changed: &[String], seen: bool, now: Ms) -> Result<()> {
+        let w = self.db.transaction()?;
+        for ext in all {
+            if seen {
+                // Nova had marked it before, so it is Nova's to turn back, also when it was still read there.
+                w.execute("UPDATE marks SET state = 1 WHERE feed = ? AND ext = ? AND state = 3", [feed, ext])?;
+            }
+            if !seen {
+                w.execute("DELETE FROM marks WHERE feed = ? AND ext = ? AND state = 2", [feed, ext])?;
+            } else if changed.contains(ext) {
+                // Taken back while it was on its way: then it is to be unread again.
+                w.execute(
+                    "INSERT INTO marks (feed, ext, batch, at, state) VALUES (?1, ?2, 0, ?3, 2)
+                     ON CONFLICT (feed, ext) DO UPDATE SET state = 1 WHERE state = 0",
+                    params![feed, ext, now],
+                )?;
+            } else {
+                // The person had read it themselves, so there is nothing to turn back.
+                w.execute("DELETE FROM marks WHERE feed = ? AND ext = ? AND state = 0", [feed, ext])?;
+            }
+        }
+        w.commit()
     }
 
     /// The same for a window whose computer was away. With a key that was here before nothing is done any more, and a talk
@@ -1119,6 +1366,8 @@ impl Brain {
             }
         }
         if !all.is_empty() {
+            w.execute("DELETE FROM marks WHERE batch = ? AND state = 0", [batch])?;
+            w.execute("UPDATE marks SET state = 2 WHERE batch = ? AND state IN (1, 3)", [batch])?;
             w.execute(
                 "INSERT INTO backs (batch, at) SELECT batch, max(at) FROM was WHERE batch = ?1 AND by >= ?2 AND by < ?2 || 'g' GROUP BY batch",
                 params![batch, SESSION],

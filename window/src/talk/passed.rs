@@ -94,11 +94,7 @@ pub fn job(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId,
     let it = nova.desk.job(thing, id, open);
     let (works, ends, says) = (it.works(), it.ends, it.says());
     let alone = ends.all == 1 && !it.crew.is_empty();
-    let asks = match it.asks {
-        0 => None,
-        1 => Some("1 needs you".to_owned()),
-        n => Some(format!("{n} need you")),
-    };
+    let asks = it.needs_you();
     let mut models: Vec<&str> = Vec::new();
     for helper in it.crew.iter().filter(|it| works && it.took.is_none() && !it.by.is_empty()) {
         if !models.contains(&helper.by.as_str()) {
@@ -119,7 +115,7 @@ pub fn job(doc: &mut Document, node: NodeId, nova: &Nova, (thing, id): (ThingId,
             .collect::<Vec<_>>()
             .join("\n")
     });
-    let crew = ((open || alone) && !it.crew.is_empty()).then(|| Crew::of_job(it.crew));
+    let crew = ((open || alone) && !it.crew.is_empty()).then(|| Crew::of_job(it.crew, it.lines));
     let (messages, among, signs) = (it.messages, it.among, it.signs);
     let letters = |doc: &mut Document, at| {
         let Some(label) = &messages else { return at };

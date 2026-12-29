@@ -667,7 +667,7 @@ fn several_of_a_kind_are_answered_together_or_one_by_one() {
 
 /// It stood there large with Send, and the number over it said that nothing needs anybody.
 #[test]
-fn a_letter_with_its_answer_ready_has_a_head_of_its_own_and_holds_up_nobody() {
+fn a_letter_with_its_answer_ready_holds_up_nobody() {
     let mut w = World::new();
     let asks = w.put("rule", "Shop", "Merge it?", |_| {});
     let letter = w.put(MAIL, "Grace", "On Tuesday?", |it| (it.replies, it.draft) = (true, "Yes, on Tuesday.".into()));
@@ -675,14 +675,10 @@ fn a_letter_with_its_answer_ready_has_a_head_of_its_own_and_holds_up_nobody() {
     let mut t = Through::default();
     w.wait(&mut t, 300);
     let need = |id| Row::At(At::Need(Need::Decision(id)));
-    assert_eq!(t.rows(&w.app.desk), [need(asks), need(news), Row::At(At::Kind("Mail")), need(letter)]);
-    assert_eq!((w.app.desk.needs().len(), t.needs(&w.app.desk, At::Kind("Mail")).len()), (1, 1));
-    let card = t.card(&w.app.desk, At::Need(Need::Decision(letter))).unwrap();
-    assert!(
-        card.who == "Grace" && !card.from.contains("Mail") && card.place.is_empty(),
-        "the head says it: {}",
-        card.from
-    );
+    let rows = t.rows(&w.app.desk);
+    assert!(rows[0] == need(asks) && rows.len() == 3 && rows.contains(&need(news)), "{rows:?}");
+    assert_eq!(w.app.desk.needs(), [Need::Decision(asks)]);
+    assert_eq!(t.card(&w.app.desk, At::Need(Need::Decision(letter))).unwrap().who, "Grace");
 }
 
 /// "Should be able to just clear all."
@@ -756,64 +752,6 @@ fn what_is_marked_gets_one_answer_that_can_be_taken_back_and_never_a_merge() {
     assert_eq!(left(&w), all, "one key brings all of them back");
     w.key(&mut t, Go::Unmark);
     assert!(t.marks().is_empty());
-}
-
-#[test]
-fn more_than_eight_stand_by_kind_until_i_leave_and_each_kind_folds() {
-    let mut w = World::new();
-    for n in 0..8 {
-        let title = if n % 2 == 0 { format!("Look at \"{n}\"?") } else { format!("Merge \"{n}\"?") };
-        w.put("github", &format!("repo {n}"), &title, |_| {});
-    }
-    let mut t = Through::default();
-    w.wait(&mut t, 0);
-    let heads = |w: &World, t: &Through| -> Vec<String> {
-        let head = |row: &Row| if let Row::At(At::Kind(kind)) = row { Some((*kind).to_owned()) } else { None };
-        t.rows(&w.app.desk).iter().filter_map(head).collect()
-    };
-    assert!(heads(&w, &t).is_empty(), "eight are seen at once");
-    w.put(MAIL, "The printer", "The paper", |_| {});
-    w.wait(&mut t, 0);
-    assert_eq!(heads(&w, &t), ["Reviews", "Ready to merge", "Mail"]);
-    assert_eq!(t.needs(&w.app.desk, At::Kind("Reviews")).len(), 4);
-    let many = t.rows(&w.app.desk).len();
-    t.toggle(At::Kind("Reviews"));
-    w.wait(&mut t, 0);
-    assert_eq!(t.rows(&w.app.desk).len(), many - 4);
-    assert_eq!((t.at(), t.open()), (Some(At::Kind("Reviews")), None), "what is folded is not under the keys");
-    // All of a kind are marked by its head.
-    w.key(&mut t, Go::Mark(false));
-    assert_eq!(t.marks().len(), 4);
-    t.press(&mut w.app.desk, &Press::Marked(None));
-    w.wait(&mut t, 0);
-    assert_eq!(heads(&w, &t), ["Ready to merge", "Mail"], "fewer than nine now, and nothing moves");
-    t.leave();
-    w.wait(&mut t, 0);
-    assert!(heads(&w, &t).is_empty());
-}
-
-/// The project tells one from the other there, and a session is still called by its name.
-#[test]
-fn under_the_head_of_its_kind_a_question_says_in_which_session_it_is() {
-    let mut w = World::new();
-    for n in 0..8 {
-        w.put("github", "tools", &format!("Look at \"{n}\"?"), |it| it.why = "kim asks you to review it.".into());
-    }
-    let space = w.all[0].space("Shop");
-    let thread = w.all[0].thread(space, "Pay");
-    w.asks(thread, AskKind::Permission { tool: Tool::Run, target: "git push".into(), always: true }, |_| {});
-    let stopped = w.all[0].thread(space, "Prices");
-    let cut = w.put("trouble", "Prices", "This was cut off", |it| {
-        (it.about, it.holds, it.why) = (Some((stopped, None)), true, "Nova ended in the middle of it.".into());
-    });
-    let mut t = Through::default();
-    w.wait(&mut t, 0);
-    let says =
-        |need| t.card(&w.app.desk, At::Need(need)).map(|it| [it.who, it.what, it.about, it.place].join(" | ")).unwrap();
-    assert_eq!(says(Need::Asks(thread)), "Shop | git push | Pay | ");
-    assert_eq!(says(Need::Decision(cut)), "Shop | This was cut off | Prices, Nova ended in the middle of it | ");
-    let review = t.needs(&w.app.desk, At::Kind("Reviews"))[0];
-    assert_eq!(says(review), "tools | 0 | kim | ");
 }
 
 /// Its row comes before its question does. Until that is here nobody says that it is something else.
@@ -1358,7 +1296,7 @@ fn a_letter_that_asks_the_person_stands_with_what_needs_them_and_the_others_are_
     assert_eq!([merge, friend, shop].map(|id| news(&w, id)), [false, false, true]);
     let rows = t.rows(&w.app.desk);
     let of = |id| Row::At(At::Need(Need::Decision(id)));
-    assert_eq!((&rows[..], t.first_news(&w.app.desk, &rows)), (&[of(merge), of(friend), of(shop)][..], 2));
+    assert_eq!(rows, [of(merge), of(friend), of(shop)]);
     t.needs_only = true;
     assert_eq!(t.rows(&w.app.desk), [of(merge), of(friend)]);
     assert_eq!(w.app.desk.needs_me(), 2, "the card and its talk are one");

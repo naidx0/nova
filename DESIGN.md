@@ -18,7 +18,7 @@ colors:
   answer: "#ededed"
   window: "#1a1a1a"
   page: "#111111"
-  box-glass: "rgb(46 46 46 / 96%)"
+  box-ground: "#2d2d2d"
   raised: "#242424"
   kind: "#1e1e1e"
   chosen: "#2e2e2e"
@@ -68,7 +68,7 @@ spacing:
   edge: "8px"
   group: "20px"
 components:
-  box: { backgroundColor: "{colors.box-glass}", textColor: "{colors.words}", typography: "{typography.typed}", rounded: "{rounded.box}" }
+  box: { backgroundColor: "{colors.box-ground}", textColor: "{colors.words}", typography: "{typography.typed}", rounded: "{rounded.box}" }
   tab: { backgroundColor: "{colors.navigation}", textColor: "{colors.nav-meta}", typography: "{typography.tab}", rounded: "{rounded.tab}", height: "30px" }
   tab-chosen: { backgroundColor: "{colors.nav-chosen}", textColor: "{colors.words}" }
   row: { backgroundColor: "{colors.navigation}", textColor: "{colors.nav-name}", typography: "{typography.row-name}", rounded: "{rounded.row}", height: "52px" }

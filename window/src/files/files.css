@@ -109,7 +109,7 @@
 .made-many .made-name { color: var(--words2); }
 .made-many .made-one:hover .made-name { color: var(--words); }
 .made-many .made-kind { margin-top: -4px; }
-.made-many .made-keeps { top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 6px; background: var(--box-glass); }
+.made-many .made-keeps { top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 6px; background: var(--box-ground); }
 .act.made-more { height: 84px; padding: 0 16px; }
 /* What one hears is only its name, and so is what was made again later. All of them stand in one line. */
 .made-names { display: flex; gap: 4px; margin: 0 -8px; }

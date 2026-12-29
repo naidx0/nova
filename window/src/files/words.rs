@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use nova_desk::words as says;
@@ -198,10 +199,17 @@ fn ask(nova: &mut Nova, thing: ThingId, name: String) {
     }
     let (post, folders, wide) = (nova.post(), folders(nova, thing), COLUMN * fine(nova));
     std::thread::spawn(move || {
-        let seen = if lies_in(&folders, &file) { Seen::read(&file, SIDE / 2) } else { Err(OUTSIDE.into()) };
-        let seen = seen.map(|it| it.fitting([wide, f32::MAX]));
+        let seen = reads(&folders, &file, wide);
         post.send(move |n| n.my::<Came>().0.push((thing, name, seen)));
     });
+}
+
+/// `wide`: so many dots its column has.
+fn reads(folders: &[PathBuf], file: &Path, wide: f32) -> Result<Seen, String> {
+    if !lies_in(folders, file) {
+        return Err(OUTSIDE.into());
+    }
+    Ok(Seen::read(file, SIDE / 2)?.fitting([wide, f32::MAX]))
 }
 
 /// The graphics card keeps a picture for as long as the pane is open, also one that nothing shows any more.
@@ -327,4 +335,21 @@ fn the_pictures_of_a_report_go_when_it_is_written_again() {
     all.borrow_mut().insert("chart.png".into(), Picture::Ready { key, size: Size::new(1.0, 1.0) });
     lets_go(&mut s.window.ui, &all);
     assert!(all.borrow().is_empty() && !s.window.ui.release_image_for(at, key), "it is still on the graphics card");
+}
+
+#[cfg(test)]
+#[test]
+fn a_picture_in_a_report_has_as_many_dots_as_its_column() {
+    let all = tempfile::tempdir().unwrap();
+    let folder = nova_model::files::real(all.path()).unwrap();
+    let dot = stencil_ui::color::Rgba8([9, 90, 9, 255]);
+    let dots = |name: &str, wide: u32, high: u32| {
+        let file = folder.join(name);
+        stencil_image::write_png(&file, wide, high, &vec![dot; (wide * high) as usize]).unwrap();
+        let Drawn::Dots(it) = reads(std::slice::from_ref(&folder), &file, 1_560.0).unwrap().is else {
+            panic!("{name}")
+        };
+        [it.width, it.height]
+    };
+    assert_eq!([dots("wide.png", 3_120, 1_000), dots("small.png", 700, 900)], [[1_560, 500], [700, 900]]);
 }

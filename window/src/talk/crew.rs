@@ -8,6 +8,7 @@ use nova_desk::{
     words::{self, Ends},
 };
 use nova_model::{Copied, Fares, ItemId, Stage, ThingId};
+use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
 
 use crate::float::Under;
@@ -15,7 +16,7 @@ use crate::news::News;
 use crate::nova::{Nova, now};
 use crate::press::{Press, focus, hand, item, opens, press, soon, taken};
 use crate::start::Icon;
-use crate::{clock, control, marks, rove, signs};
+use crate::{clock, helpers, marks, rove, signs};
 
 /// The sessions whose helpers the person watches, the last one at the end.
 #[derive(Default)]
@@ -59,7 +60,7 @@ pub fn watched(nova: &Nova, thing: ThingId) -> bool {
 }
 
 /// So long the pointer rests on them before the glass opens, and is away from it before it closes, in milliseconds.
-const RESTS: f64 = 200.0;
+const RESTS: f64 = 600.0;
 const LEAVES: f64 = 150.0;
 
 /// What is open only as long as the pointer is there, and of which helper one reads the last steps: `true` all of them.
@@ -158,6 +159,8 @@ pub struct Crew {
     /// The parts of the work that several do, when there is more than one, and which of them is open.
     parts: Vec<String>,
     opened: Option<String>,
+    /// Who of them has a line in the block of the talk.
+    lines: Vec<ThingId>,
 }
 
 /// What stands there: one that helps, or all of one part.
@@ -168,11 +171,23 @@ enum Stand<'a> {
     Part(&'a str, Vec<&'a Helper>),
 }
 
+/// All that the line of one shows and does.
+#[derive(PartialEq)]
+pub struct Shows(Box<(Helper, Fares, Option<Stops>, bool, Option<String>, Option<(Vec<String>, bool)>)>);
+
+impl Shows {
+    pub fn of(nova: &Nova, thing: ThingId, it: &Helper) -> Self {
+        let copy = it.copy.as_ref().and(it.thing).and_then(|of| nova.desk.thing(of)).map(|it| it.name.clone());
+        let (stops, gave_up) = (stops(nova, thing, it), gave_up(nova, thing, it));
+        Self(Box::new((it.clone(), it.fares(now()), stops, gave_up, copy, steps(nova, it))))
+    }
+}
+
 /// All that a card shows and does. While it is the same the card is not built again: with a hundred at work one of them takes
 /// a step twenty times in a second, and the other ninety-nine are as they were.
 #[derive(PartialEq)]
 enum Looks {
-    One(Box<(Helper, Fares, Option<Stops>, bool, Option<String>, Option<(Vec<String>, bool)>)>),
+    One(Shows),
     Part(Vec<(Fares, bool, bool, bool)>, bool),
 }
 
@@ -200,22 +215,24 @@ impl Crew {
         if let Some(held) = nova.see::<Peeks>().held.get(&thing) {
             all.sort_by_cached_key(|it| held.get(&it.key()).copied().unwrap_or(usize::MAX));
         }
-        Some(Self { parts: parts(&all), all, field, opened: nova.see::<Opened>().0.get(&thing).cloned() })
+        Some(Self {
+            parts: parts(&all),
+            all,
+            field,
+            opened: nova.see::<Opened>().0.get(&thing).cloned(),
+            lines: vec![],
+        })
     }
 
     /// Those that helped with one work, in its block in the talk, as they were sent.
-    pub fn of_job(all: Vec<Helper>) -> Self {
-        Self { all, field: vec![], parts: vec![], opened: None }
+    pub fn of_job(all: Vec<Helper>, lines: Vec<ThingId>) -> Self {
+        Self { all, field: vec![], parts: vec![], opened: None, lines }
     }
 
-    /// Those of a block that have a line: the first ones, and whoever needs the person or failed always among them.
+    /// Those of a block that have a line.
     fn in_block(&self) -> Vec<Stand<'_>> {
-        let calls = |it: &Helper| matches!(it.fares(now()), Fares::Needs | Fares::Stopped { failed: true });
-        let mut order: Vec<_> = (0..self.all.len()).collect();
-        order.sort_by_key(|n| !calls(&self.all[*n]));
-        order.truncate(LINES);
-        order.sort_unstable();
-        order.into_iter().map(|n| Stand::One(&self.all[n])).collect()
+        let has = |it: &&Helper| it.thing.is_some_and(|it| self.lines.contains(&it));
+        self.all.iter().filter(has).map(Stand::One).collect()
     }
 
     /// Several parts have a card each, and behind the open one stand those that do it. Whoever needs the person or failed
@@ -305,7 +322,7 @@ impl Crew {
                     for (count, one, more) in counts.into_iter().filter(|it| it.0 > 0), key = one { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &count.to_string())}</b><span>{if count == 1 { one } else { more }}</span></span> }
                     <span class="with-grows"></span>
                     if self.all.len() > 1 && nova.desk.nova() != Some(thing) {
-                        if works > 1 { <button id="crew-tell" class="icon mid" title="Tell all" aria-label="Tell all" on:click={press(move |n| control::tell_all(n, thing))}><i:{Icon::MessageSquare}/></button> }
+                        if works > 1 { <button id="crew-tell" class="icon mid" title="Tell all" aria-label="Tell all" on:click={press(move |n| helpers::tells_all(n, thing))}><i:{Icon::MessageSquare}/></button> }
                         <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}><i:{Icon::List}/></button>
                     }
                 </div>
@@ -327,25 +344,16 @@ impl Crew {
                 }}>
                 {|doc: &mut Document, at| super::head::draw(doc, at, thing, "who helps", None, &sums)}
                 if !self.field.is_empty() { {|doc: &mut Document, at| comb(doc, at, thing, &self.field)} }
-                <div class="crew-list scrolls">{|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands, true)}</div>
+                <div class="crew-list scrolls">{|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands)}</div>
             </div>
         )
     }
 
-    /// `glass`: a press reads the last steps there. In the talk it goes to its page.
-    fn cards(
-        &self,
-        doc: &mut Document,
-        at: NodeId,
-        nova: &Nova,
-        thing: ThingId,
-        stands: &[Stand],
-        glass: bool,
-    ) -> NodeId {
+    fn cards(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, stands: &[Stand]) -> NodeId {
         ui!(retain doc, at =>
             <div class="crew-row">
                 for it in stands.iter(), key = it.key() { <div class="crew-card" class:crew-of={matches!(it, Stand::Of(_))} memo={self.looks(nova, thing, it)}>{|doc: &mut Document, at| match it {
-                    Stand::One(it) | Stand::Of(it) => helps(doc, at, nova, thing, it, glass),
+                    Stand::One(it) | Stand::Of(it) => helps(doc, at, nova, thing, it, true),
                     Stand::Part(part, its) => self.part(doc, at, thing, part, its),
                 }}</div> }
             </div>
@@ -354,31 +362,34 @@ impl Crew {
 
     /// Under each other in the talk, a line for each, and of many the way to the others.
     pub fn block(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-        let (stands, more) = (self.in_block(), self.all.len().saturating_sub(LINES));
-        // What they do begins in one column, behind the longest name.
-        let letters = stands.iter().map(|it| it.name().chars().count()).max().unwrap_or(0).min(28);
-        ui!(retain doc, at =>
+        let (stands, more) = (self.in_block(), self.all.len());
+        let more = more - stands.len();
+        // What they do begins in one column, behind the longest name, also of one that has no line yet.
+        let letters = self.all.iter().map(|it| it.does.chars().count()).max().unwrap_or(0).min(28);
+        let mut lines = NodeId::default();
+        let node = ui!(retain doc, at =>
             <div retain="fragment" class="who-helps" style:--letters={letters} role="group" aria-label={self.called(nova, thing)}
                 on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helper:not([disabled])", [&[Key::Up], &[Key::Down]])}>
-                {|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands, false)}
+                <div ref={&mut lines} class="job-lines">
+                    for (n, it) in stands.iter().enumerate(), key = it.key() {
+                        <div class="crew-card" style:--at={n} exit={ExitTransition::class("bye")}>
+                            <div class="job-line" memo={self.looks(nova, thing, it)}>{|doc: &mut Document, at| match it {
+                                Stand::One(it) => helps(doc, at, nova, thing, it, false),
+                                _ => at,
+                            }}</div>
+                        </div>
+                    }
+                </div>
                 if more > 0 { <button class="act bare job-more digits" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}>{format!("{more} more")}</button> }
             </div>
-        )
+        );
+        passes(doc, lines, stands.iter().map(Stand::key).collect());
+        node
     }
 
     fn looks(&self, nova: &Nova, thing: ThingId, it: &Stand) -> Looks {
         match it {
-            Stand::One(it) | Stand::Of(it) => {
-                let copy = it.copy.as_ref().and(it.thing).and_then(|of| nova.desk.thing(of)).map(|it| it.name.clone());
-                Looks::One(Box::new((
-                    (*it).clone(),
-                    it.fares(now()),
-                    stops(nova, thing, it),
-                    gave_up(nova, thing, it),
-                    copy,
-                    steps(nova, it),
-                )))
-            }
+            Stand::One(it) | Stand::Of(it) => Looks::One(Shows::of(nova, thing, it)),
             Stand::Part(part, its) => Looks::Part(
                 its.iter().map(|it| (it.fares(now()), it.asks, it.took.is_some(), it.away.is_some())).collect(),
                 self.opened.as_deref() == Some(*part),
@@ -433,8 +444,40 @@ impl Crew {
     }
 }
 
-/// So many lines a block has in the talk.
-const LINES: usize = 8;
+/// Those that had a line in this block the last time.
+struct Had(Vec<(String, NodeId)>);
+
+/// So high is a line in a block.
+const LINE: f32 = 32.0;
+
+/// One gave its line to another: those under it come up over it in one movement, and the new one comes in with them at the end.
+/// The edge of what comes up covers the one that goes, so that their words never mix.
+fn passes(doc: &mut Document, lines: NodeId, has: Vec<String>) {
+    let had = doc.take_state::<Had>(lines).map(|it| it.0).unwrap_or_default();
+    let cards: Vec<_> = doc.children(lines).iter().copied().filter(|it| !doc.has_class(*it, "bye")).collect();
+    let has: Vec<_> = has.into_iter().zip(cards).collect();
+    let now = |key: &String| has.iter().position(|it| it.0 == *key);
+    let gone = had.iter().filter(|it| now(&it.0).is_none()).count();
+    if gone > 0 && !doc.reduced_motion {
+        let line = LINE * doc.current_zoom(lines);
+        for (n, (key, node)) in has.iter().enumerate() {
+            let from = had.iter().position(|it| it.0 == *key);
+            doc.toggle_class(*node, "comes", from.is_none());
+            let by = from.map_or(gone as f32, |from| from as f32 - n as f32);
+            if by != 0.0 {
+                crate::glide::goes(doc, *node, Vec2::new(0.0, by * line), crate::glide::SLIDES);
+            }
+        }
+        for (n, (_, node)) in had.iter().enumerate().filter(|it| now(&it.1.0).is_none()) {
+            // Under the last one that stays the new ones come.
+            let under = had[n..].iter().enumerate().find_map(|(i, it)| Some((n + i, now(&it.0)?)));
+            let (from, to) = under.unwrap_or((had.len(), had.len() - gone));
+            let over = [from, to].map(|edge| (n as f32 - edge as f32) * line);
+            crate::glide::closes(doc, *node, 0.0, over);
+        }
+    }
+    doc.set_state(lines, Had(has));
+}
 
 /// So many signs lie over each other. A number says how many more are at work.
 const VISIBLE: usize = 3;
@@ -547,13 +590,6 @@ pub fn parts(all: &[Helper]) -> Vec<String> {
 }
 
 impl Stand<'_> {
-    fn name(&self) -> &str {
-        match self {
-            Self::One(it) | Self::Of(it) => &it.does,
-            Self::Part(part, _) => part,
-        }
-    }
-
     fn key(&self) -> String {
         match self {
             Self::One(it) | Self::Of(it) => it.key(),
@@ -623,7 +659,8 @@ fn gave_up(nova: &Nova, thing: ThingId, it: &Helper) -> bool {
 }
 
 /// A helper or what the session itself has, as such a card.
-fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helper, glass: bool) -> NodeId {
+/// `glass`: a press reads the last steps there. In the talk it goes to the list of all of them, and to this one in it.
+pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helper, glass: bool) -> NodeId {
     let (to, gave_up) = (it.thing.filter(|to| *to != thing), gave_up(nova, thing, it));
     let open = steps(nova, it).filter(|_| glass);
     let under = |doc: &mut Document, at| {
@@ -698,8 +735,8 @@ fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helpe
             goes: to.map(|to| {
                 let open = open.is_some();
                 opens(move |n| {
-                    if glass && n.desk.in_a_tab().is_none() {
-                        show_steps(n, (!open).then_some((to, false)));
+                    if n.desk.in_a_tab().is_none() {
+                        if glass { show_steps(n, (!open).then_some((to, false))) } else { helpers::goes(n, thing, to) }
                     } else {
                         n.act_then_type(|d| d.look_beside(thing, to));
                     }
@@ -730,6 +767,7 @@ fn did(doc: &mut Document, at: NodeId, thing: ThingId, to: ThingId, all: &[Strin
 pub fn does(it: &Helper, copy: Option<&str>) -> String {
     match copy {
         _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if it.asks && it.took.is_none() && !it.question.is_empty() => it.question.clone(),
         _ if it.asks && it.took.is_none() => "Needs you".into(),
         Some(copy) if it.took.is_some() => copy.into(),
         _ if !it.line.is_empty() => it.line.clone(),
@@ -767,7 +805,7 @@ pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     signs::helper(doc, at, it.thing, far)
 }
 
-fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
+pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     if let Some(took) = it.took {
         ui!(retain doc, at => <span class="digits clock">{words::clock(clock::seconds(it.since, it.since + took))}</span>)
     } else {

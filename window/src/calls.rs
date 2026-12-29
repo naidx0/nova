@@ -12,13 +12,14 @@ use stencil_ui::css::Property;
 use stencil_ui::gfx::Rect;
 use stencil_ui::input::{FieldIdentity, ScrollPhase};
 use stencil_ui::top_layer::{InputTrap, LayerTier};
-use stencil_ui::{Document, Event, EventKind, ExitTransition, Flip, Key, NodeId, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, EventKind, ExitTransition, Flip, Key, NodeId, PointerButton, Sheet, sheet, ui};
 
 use crate::areas::Area;
 use crate::clock;
-use crate::control::{came, inbox};
+use crate::control::{came, inbox, table};
 use crate::fresh;
 use crate::marks;
+use crate::moving;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{self, hand, press, soon, taken, typing};
@@ -89,6 +90,8 @@ fn in_front(nova: &Nova, what: What) -> bool {
     let seen = |view: &View| match (view, to) {
         // A new tab lists what waits and what is done by itself.
         (View::New(new), View::Thing(id)) => fresh::shows(nova, *new, id),
+        // So does the list of those who help, with its question in the line of who asks.
+        (View::Helpers(of), View::Thing(id)) => nova.desk.thing(id).is_some_and(|it| it.from == Some(*of)),
         _ => *view == to,
     };
     // The Inbox has all of it.
@@ -116,6 +119,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     if calls.covered.get() {
         all.iter_mut().for_each(|it| it.until = it.until.max(clock + AFTER));
     }
+    // It stays as long as it is in the hand.
+    all.iter_mut()
+        .filter(|it| moving::has_in_hand(nova, it.what.0))
+        .for_each(|it| it.until = it.until.max(clock + AFTER));
     let over = |it: &One| it.gone || !is_in(&there, it.what) || in_front(nova, it.what);
     let writes = calls.writes.clone().filter(|it| all.iter().any(|one| one.what == it.0 && !over(one)));
     if calls.held || writes.is_some() {
@@ -244,14 +251,14 @@ fn sign(doc: &mut Document, at: NodeId, it: &Notice) -> NodeId {
 fn draw(doc: &mut Document, at: NodeId, nova: &Nova, what: What, it: &Notice) -> NodeId {
     let heard = format!("Open: {}, {}", it.who, it.what);
     if it.answers.is_empty() {
-        return ui!(retain doc, at => <button class="call-in call-open call-thin" aria-label={heard} on:click={press::opens(move |n| opens(n, what))}>
+        return ui!(retain doc, at => <button class="call-in call-open call-thin" aria-label={heard} on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { moving::gives(doc, ev, move |_| vec![what.0]) }} on:click={press::opens(move |n| opens(n, what)).or_there(move |n| table::goes_to(n, what.0))}>
             <span class="call-sign">{|doc: &mut Document, at| sign(doc, at, it)}</span><b class="call-who fades">{&it.who}</b><span class="call-line fades">{it.line()}</span>
         </button>);
     }
     let calls = nova.see::<Calls>();
     let writes = calls.writes.as_ref().filter(|one| one.0 == what);
     ui!(retain doc, at => <div class="call-in">
-        <button class="call-in call-open" aria-label={heard} on:click={press::opens(move |n| opens(n, what))}>
+        <button class="call-in call-open" aria-label={heard} on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { moving::gives(doc, ev, move |_| vec![what.0]) }} on:click={press::opens(move |n| opens(n, what)).or_there(move |n| table::goes_to(n, what.0))}>
             <span class="call-head">
                 <span class="call-sign">{|doc: &mut Document, at| sign(doc, at, it)}</span>
                 <span class="call-who fades">{&it.who}</span>

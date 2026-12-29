@@ -1865,6 +1865,7 @@ async fn the_phone_offers_what_nova_can_do_behind_at() {
         points: true,
         shapes: vec![],
         only: true,
+        letter: None,
     };
     win.press(edit("Make it wider"));
     win.desk.attach(id, vec![points.file()]);

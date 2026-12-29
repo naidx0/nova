@@ -144,33 +144,14 @@ fn who_scrolls_gets_all_of_them_and_the_box_stays_at_the_upper_edge() {
 }
 
 #[test]
-fn what_was_closed_and_kept_stands_under_all_the_sessions() {
+fn a_page_that_was_closed_stands_among_the_sessions_and_in_no_list_of_its_own() {
     // Before the others: in their project the engine would take the page back.
     let mut s = begins();
     has_closed_a_page(&mut s);
     hears(&mut s, 40);
-    assert!(!s.says(PAGE).contains("Recently closed"));
-    // It is the last one used, so it is among the first five, and stands nowhere else.
-    s.wheel(PAGE, 60.0);
-    to(&mut s, 1.0e6);
-    let news = |s: &Screen| s.says(PAGE).matches("News").count();
-    assert_eq!((news(&s), s.all(&format!("{PAGE} .closed")).len()), (1, 0));
-    // Others were used since.
-    let since = s.window.nova.desk.now() + 1_000;
-    let rows: Vec<_> = (s.window.nova.desk.things().filter(|it| it.is_thread() && !it.settled).take(5).cloned())
-        .map(|mut it| {
-            (it.rev, it.touched) = (2, since);
-            Row::Thing(it)
-        })
-        .collect();
-    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 2, rows, anew: false }));
     to(&mut s, 1.0e6);
     to(&mut s, 1.0e6);
-    assert_eq!(news(&s), 1);
-    let closed = at(&mut s, &format!("{PAGE} .closed"));
-    let rows = s.all(&format!("{PAGE} .further-rows .goes"));
-    let last = s.rect(*rows.last().unwrap());
-    assert!(last[1] + last[3] <= closed[1], "{last:?} {closed:?}");
+    assert!(s.all(&format!("{PAGE} .closed")).is_empty() && !s.says(PAGE).contains("Recently closed"));
 }
 
 #[test]
@@ -347,10 +328,15 @@ fn in_a_low_or_narrow_pane_the_lists_are_there_and_scroll() {
 #[test]
 fn beside_a_talk_it_scrolls_as_well() {
     let mut s = super::tests::beside_a_talk();
+    let talk = s.window.nova.desk.tab().unwrap().views().into_iter().find_map(|it| match it {
+        nova_desk::View::Thing(it) => Some(it),
+        _ => None,
+    });
+    super::tests::runs(&mut s, talk.unwrap(), &super::tests::FIVE);
     s.window.ui.set_viewport(1440.0, 420.0, 1.0);
     s.run(400.0);
     let page = s.all(".fresh .dock").pop().unwrap();
-    let last = s.all(".in-side ~ .ways .goes, .in-side ~ .lasts .goes").pop().unwrap();
+    let last = s.all(".in-side ~ .sites .site").pop().unwrap();
     let ([_, y, _, h], room) = (s.rect(last), s.rect(page));
     assert!(y + h > room[1] + room[3], "it does not fit: {y} {h} {room:?}");
     s.window.ui.scroll_to(page, 0.0, 1.0e6, ScrollBehavior::Auto);

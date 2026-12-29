@@ -8,7 +8,8 @@ use nova_model::rooms::{Share, Shared};
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::*;
-use crate::devices::tests::{joins_with, screen as window};
+use crate::control::came::tests::{boat, opens, row_of};
+use crate::devices::tests::{joins_with, screen as window, screen_with};
 use crate::terminal::tests as shells;
 use crate::tests::Screen;
 use crate::windows::tests as lent;
@@ -22,8 +23,13 @@ struct Two {
 impl Two {
     /// The first window has a thread in which something was said already.
     fn new() -> Self {
+        Self::with(|_| ())
+    }
+
+    /// `before`: what the first computer has already.
+    fn with(before: impl FnOnce(&std::path::Path)) -> Self {
         let book = MemoryLookup::new();
-        let (mut a, b) = (window("Desk", &book), window("Laptop", &book));
+        let (mut a, b) = (screen_with("Desk", &book, before), window("Laptop", &book));
         a.say("say Before anybody came");
         a.until("the answer", |s| s.says(".answer").contains("Before anybody came"));
         let thing = a.window.nova.here().unwrap();
@@ -199,6 +205,55 @@ fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
     // In the room of one's own it is one's own agent.
     let said = lent::tab(&mut two.a, 1, "Till");
     assert!(!lent::ended(&said) && two.a.says(".tab-line").contains("May use Till"));
+}
+
+/// The letter of the boat over the first session of the list, and let go.
+fn pulls_the_boat(s: &mut Screen) {
+    opens(s);
+    s.until("the list", |s| s.all(".mail-one").len() == 3);
+    let (from, to) = (s.middle(row_of(s, "The boat")), s.middle(s.one(".session .what")));
+    s.pulls(from, to);
+    s.run(300.0);
+}
+
+/// What came to a person is not for others in the session before the person says so, and the question names them.
+#[test]
+fn a_letter_goes_into_a_room_only_after_who_will_see_it_was_said() {
+    let mut two = Two::with(boat);
+    let thing = two.thing;
+    two.comes(&[], "Ben");
+    escape(&mut two.a);
+    let lies = |two: &Two| two.a.window.nova.desk.paper(thing).files.len();
+    for (answer, there) in [("#gives-no", 0), ("#gives-yes", 1)] {
+        pulls_the_boat(&mut two.a);
+        assert_eq!(lies(&two), 0, "not before the answer");
+        assert!(two.a.says(".deletes").contains("The boat for the week in May\" to Ben?"), "{}", two.a.text());
+        two.a.press(answer);
+        two.a.run(300.0);
+        assert_eq!(lies(&two), there);
+    }
+    two.b.run(300.0);
+    assert!(!two.b.text().contains("The boat") && !two.b.text().contains("Place 14"), "nothing left yet");
+    two.a.press(".session .what");
+    two.a.say("@agent What is left for me?");
+    two.here("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
+    assert!(two.a.all("#gives-yes").is_empty(), "it was said already");
+}
+
+/// It lay in the box when somebody came in: they are asked about before it goes.
+#[test]
+fn a_letter_that_lay_there_before_somebody_came_waits_for_a_yes() {
+    let mut two = Two::with(boat);
+    pulls_the_boat(&mut two.a);
+    assert!(two.a.all("#gives-yes").is_empty(), "nobody else is there");
+    two.a.press(".session .what");
+    two.comes(&[], "Ben");
+    escape(&mut two.a);
+    two.a.say("@agent What is left for me?");
+    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" to Ben?"));
+    assert!(!two.a.log().contains(nova_model::FROM_INBOX) && !two.b.text().contains("What is left"));
+    two.a.press("#gives-yes");
+    two.here("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
 }
 
 #[test]

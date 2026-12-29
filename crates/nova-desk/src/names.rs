@@ -4,7 +4,7 @@
 
 use crate::{Asked, Command, Desk, Show, Strip, Tab, View, services};
 use nova_model::{
-    Along, Get, Kind, Ms, Rights, Slash, Thing, ThingId, WorkspaceId,
+    Along, Get, Kind, Letter, Ms, Rights, Slash, Thing, ThingId, WorkspaceId,
     does::{self, ALONE, READS, TOOL},
     files::{self, Files, fits},
     plugs,
@@ -550,6 +550,9 @@ impl Desk {
             return name.into();
         }
         if let Some(it) = Along::of(what) {
+            return it.says;
+        }
+        if let Some(it) = Letter::of(what) {
             return it.says;
         }
         if let Some(there) = what.strip_prefix(COMPUTER) {

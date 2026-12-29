@@ -133,10 +133,30 @@
     // Of two nobody can say which is the new one.
     return all.size === 1 ? [...all][0] : null;
   };
+  // Where an app of one's own stands at Slack its number does, too, and secrets beside it. Only what looks like that number
+  // leaves the page, and only when the app is Nova.
+  const apps = () => window === top && /^\/apps\/A[A-Z0-9]+(\/|$)/.test(location.pathname);
+  const app = () => {
+    const all = new Set();
+    let ours = false;
+    for (const el of document.querySelectorAll("body *")) {
+      if (el.childElementCount || el.type === "password") continue;
+      const words = (el.localName === "input" ? el.value : el.textContent).trim();
+      if (words === "Nova") ours = true;
+      else if (/^\d{5,20}\.\d{5,20}$/.test(words) && isSeen(el)) all.add(words);
+    }
+    return ours && all.size === 1 ? [...all][0] : null;
+  };
   if (window === top) {
-    let form = null, waits = false, far = 0;
+    let form = null, waits = false, far = 0, had = null;
     const look = () => {
       waits = false;
+      if (apps()) {
+        const it = app();
+        if (it && it !== had) signs({ app: had = it });
+        // What is written into a field by the page itself is no change that anybody hears of.
+        if (!it) setTimeout(soon, 1000);
+      }
       if (far || makes()) {
         const late = performance.now() > 3000;
         const now = !makes() ? 0 : made() ? 3 : fields().some((el) => isName(el) || asksWords(el)) || !late ? 1 : 2;

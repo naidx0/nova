@@ -97,6 +97,41 @@ fn what_an_agent_asks_elsewhere_comes_as_a_card_and_is_answered_there() {
     assert_ne!(s.window.nova.here(), Some(one), "and one is still where one was");
 }
 
+/// The list of those who help has the question of each in its line, so no card says it over that. For everybody else, and for
+/// them as soon as the list is not in front, a card comes: one that does not come is the worse mistake.
+#[test]
+fn only_a_helper_whose_list_is_in_front_calls_without_a_card() {
+    for listed in [true, false] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+        let other = asks(&mut s, "choose Red, Green");
+        s.say("tool start {\"words\": \"hold\\nchoose Count it, Burn it\", \"name\": \"Stock\"}\nsay It looks.");
+        let of = s.window.nova.here().unwrap();
+        s.until("it helps", |s| !s.window.nova.desk.helpers_of(of).is_empty());
+        let helper = s.window.nova.desk.helpers_of(of)[0].thing.unwrap();
+        s.window.nova.act_then_type(|d| d.view_beside(of, View::Helpers(of)));
+        s.run(300.0);
+        assert_eq!(s.all(".helpers-line").len(), 1);
+        if !listed {
+            s.press("#new-tab");
+            s.say("say Here");
+            s.until("one is in a talk", |s| s.says(".pane.on .answer").contains("Here"));
+        }
+        lets(&s);
+        let asks = |s: &Screen, it| s.window.nova.desk.thing(it).is_some_and(|it| it.mark == nova_model::Mark::Asks);
+        s.until("both ask", |s| asks(s, other) && asks(s, helper));
+        let who = |s: &Screen| s.each(".call:not(.bye, .call-gone) .call-who");
+        s.until("the card of the other session", |s| who(s).iter().any(|it| it != "Stock"));
+        s.run(500.0);
+        let who = who(&s);
+        assert_eq!(
+            (who.len(), who.iter().any(|it| it == "Stock")),
+            if listed { (1, false) } else { (2, true) },
+            "{who:?}"
+        );
+    }
+}
+
 #[test]
 fn a_card_goes_by_itself_but_not_under_the_pointer_and_what_it_said_stays_in_the_inbox() {
     let mut s = Screen::new();
@@ -740,7 +775,12 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     let whole = |s: &Screen| s.says(".window");
     assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));
     assert!(!whole(&s).contains("no longer open"), "a question is open");
+    // The Inbox is a table now: its line says it, and what one opens from there says it in its place.
     s.press("#control");
+    s.run(500.0);
+    assert_eq!(s.says(".mail-waits .mail-about"), says, "{}", s.says(".mail-list"));
+    assert_eq!(whole(&s).matches(says).count(), 1, "{}", whole(&s));
+    s.press(".mail-waits");
     s.run(500.0);
     assert_eq!(s.says(".need-came"), says);
     assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));

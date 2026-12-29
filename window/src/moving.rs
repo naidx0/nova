@@ -1,7 +1,11 @@
 //! Taking hold of a tab, a pane or a session in the list and putting it down somewhere else. While it is held its name
 //! goes with the pointer. In the row of tabs it is a tab, and a gap opens for it; over the panes a light shows where it would
-//! land. Whoever can be held says so where it is pressed (`grip`); everything else is here.
+//! land. Whoever can be held says so where it is pressed (`grip`); everything else is here. What is given and moves nowhere
+//! (`gives`) is held in the same way, and only where it can go to is another question.
 
+use std::rc::Rc;
+
+use nova_desk::notice::About;
 use nova_desk::{Bundle, Hold, Onto, Show, Side, Strip, TabId, View};
 use nova_model::ThingId;
 use stencil_kit::drag::{Arm, Axis};
@@ -10,6 +14,7 @@ use stencil_ui::top_layer::{InputTrap, LayerTier};
 use stencil_ui::{Document, Event, EventKind, Key, NodeId, Sheet, sheet, ui};
 
 use crate::areas::Area;
+use crate::gives::{self, Given};
 use crate::left::change;
 use crate::news::News;
 use crate::nova::Nova;
@@ -36,11 +41,22 @@ const OUT: f32 = 24.0;
 const FAR_RIGHT: f32 = 100_000.0;
 
 /// x, y, how wide, how high, on the screen.
-type Box4 = [f32; 4];
+pub type Box4 = [f32; 4];
+
+/// What a line is about, asked only when it is really pulled.
+type Gets = Rc<dyn Fn(&Nova) -> Vec<About>>;
+
+#[derive(Clone)]
+enum Holds {
+    /// It gets another place.
+    Place(Hold),
+    /// It stays where it is, and is given to whoever is under the hand.
+    Gives(Gets),
+}
 
 /// What was pressed and may be pulled now.
 struct Grip {
-    hold: Hold,
+    hold: Holds,
     name: String,
     arm: Arm,
     at: (f32, f32),
@@ -84,6 +100,16 @@ struct Held {
 #[derive(Default)]
 struct Mine(Option<Held>);
 
+/// What is given, while it is in the hand.
+struct Offers {
+    given: Rc<Given>,
+    at: (f32, f32),
+    over: Option<gives::Over>,
+}
+
+#[derive(Default)]
+struct Offered(Option<Offers>);
+
 /// What the row of tabs has to know of it.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Row {
@@ -111,6 +137,20 @@ pub fn comes(nova: &mut Nova, id: TabId) {
 
 /// The button went down on something that can be held.
 pub fn grip(doc: &mut Document, ev: &Event, hold: Hold, name: &str) {
+    takes(doc, ev, Holds::Place(hold), name);
+}
+
+/// The same on something that is only given: it stays where it is, whatever happens.
+pub fn gives(doc: &mut Document, ev: &Event, of: impl Fn(&Nova) -> Vec<About> + 'static) {
+    takes(doc, ev, Holds::Gives(Rc::new(of)), "");
+}
+
+/// Whether this is in the hand.
+pub fn has_in_hand(nova: &Nova, of: About) -> bool {
+    nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.of.contains(&of))
+}
+
+fn takes(doc: &mut Document, ev: &Event, hold: Holds, name: &str) {
     let arm = Arm::new(Vec2::new(ev.x, ev.y), FAR, Axis::Both);
     let tab = doc.closest(ev.target, ".tab").map(|it| doc.rect(it).raw());
     let inside = tab.map_or(INSIDE, |r| (ev.x - r.x, ev.y - r.y));
@@ -129,10 +169,20 @@ pub fn listen(doc: &mut Document) {
             return;
         }
         grip.at = (ev.x, ev.y);
-        let (hold, name) = (grip.hold, grip.name.clone());
+        let (hold, name) = (grip.hold.clone(), grip.name.clone());
         if !was {
             doc.deny_click();
-            soon(doc, move |n| begin(n, hold, name));
+            // The line can go while it is held: a session opens in its place, or somebody else has done it.
+            if matches!(hold, Holds::Gives(_)) {
+                doc.set_pointer_capture(root);
+            }
+            soon(doc, move |n| match hold {
+                Holds::Place(hold) => begin(n, hold, name),
+                Holds::Gives(of) => {
+                    let given = Given::new(n, of(n)).map(Rc::new);
+                    n.my::<Offered>().0 = given.map(|given| Offers { given, at: (0.0, 0.0), over: None });
+                }
+            });
         }
         over(doc, false);
     });
@@ -157,6 +207,14 @@ pub fn breaks(doc: &mut Document) {
 fn ends(doc: &mut Document, lands: bool) {
     let root = doc.root();
     let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::take) else { return };
+    if grip.arm.active() && matches!(grip.hold, Holds::Gives(_)) {
+        return hand(doc, move |n| {
+            let Some(it) = n.my::<Offered>().0.take() else { return };
+            if let Some(over) = it.over.filter(|_| lands) {
+                gives::lands(n, &it.given, over.to);
+            }
+        });
+    }
     if grip.arm.active() {
         hand(doc, move |n| {
             // Quicker than a picture: it lands when it is known where.
@@ -254,6 +312,22 @@ fn over(doc: &mut Document, drawn: bool) {
     else {
         return;
     };
+    if doc
+        .state::<Option<Grip>>(root)
+        .is_some_and(|it| it.as_ref().is_some_and(|it| matches!(it.hold, Holds::Gives(_))))
+    {
+        let below = gives::under(doc, at);
+        return soon(doc, move |n| {
+            let over = n
+                .see::<Offered>()
+                .0
+                .as_ref()
+                .and_then(|it| gives::over(n, &it.given, below.as_ref()?, it.over.as_ref()));
+            if let Some(it) = n.my::<Offered>().0.as_mut() {
+                (it.at, it.over) = (at, over);
+            }
+        });
+    }
     let (spot, over_box) = (spot(doc, at, inside, in_row), box_at(doc, at));
     if let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) {
         grip.in_row = matches!(spot, Spot::Row(_));
@@ -331,6 +405,25 @@ fn over(doc: &mut Document, drawn: bool) {
             n.later(|doc, _| over(doc, true));
         }
     });
+}
+
+/// Before each picture. Gives when what is held still over a session opens that.
+pub fn turn(nova: &mut Nova) -> Option<f64> {
+    let over = nova.see::<Offered>().0.as_ref()?.over.clone()?;
+    match gives::opens(nova, &over) {
+        Err(at) => return Some(at).filter(|at| *at < f64::MAX),
+        Ok(()) => {}
+    }
+    if let Some(it) = nova.my::<Offered>().0.as_mut() {
+        it.over = None;
+    }
+    // The hand did not move, and something else is under it now.
+    nova.later(|doc, _| over_again(doc));
+    None
+}
+
+fn over_again(doc: &mut Document) {
+    over(doc, true);
 }
 
 /// What is held in another window is over this one, which gets no word of the pointer itself: a gap opens in its row, where
@@ -568,7 +661,7 @@ impl Area for Moving {
             doc.hide_top_layer(it);
             doc.show_top_layer(it, LayerTier::Tooltip, InputTrap::None);
         }
-        if !news.own::<Mine>() {
+        if !news.own::<Mine>() && !news.own::<Offered>() {
             return;
         }
         let part = nova.larger();
@@ -577,6 +670,8 @@ impl Area for Moving {
             format!("transform: translate({x}px, {y}px); width: {w}px; height: {h}px")
         };
         let held = nova.see::<Mine>().0.as_ref();
+        let offers = nova.see::<Offered>().0.as_ref();
+        let over = offers.and_then(|it| it.over.as_ref());
         let joins = nova.see::<Row>().joins.and_then(|it| nova.desk.bundle_in(it));
         // Where a gap is for it, it is as wide as that.
         let slots = doc.get_element_by_id("tabs").and_then(|it| doc.state::<Slots>(it));
@@ -591,6 +686,13 @@ impl Area for Moving {
                 }
                 if let Some((_, names, r)) = held.and_then(|it| it.room.as_ref()) {
                     <div class="lands in-room" style={place(*r)}>{format!("Let go to share it with {names}")}</div>
+                }
+                if let Some(it) = over { <div class={it.like} style={place(it.light)}></div> }
+                if let Some(it) = offers {
+                    <div class="carried gives glass" style={format!("transform: translate({}px, {}px)", (it.at.0 + 12.0) / part, (it.at.1 + 8.0) / part)}>
+                        <span class="sign">{|doc: &mut Document, at| gives::sign(doc, at, nova, it.given.letters.first().map_or("", |it| &it.feed))}</span>
+                        <span class="gives-what"><span class="fades">{&it.given.name}</span><span class="gives-to fades">{over.map_or("", |it| &it.says)}</span></span>
+                    </div>
                 }
                 if let Some(it) = held {
                     <div class="carried" class:glass={!it.in_row} class:in-row={it.in_row} style={carried(it.at, wide, part)}>

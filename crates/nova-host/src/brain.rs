@@ -10,7 +10,7 @@ use crate::{
     words,
 };
 use nova_brain::{Brain, Came, ask, page, read};
-use nova_mcp::mailbox::BRINGS;
+use nova_mcp::mailbox::{BRINGS, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_for};
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who,
@@ -57,6 +57,8 @@ const COPIED: usize = 1 << 20;
 /// So long it waits for the other windows to ask which computer the person is at, and so long the answer counts.
 const HEARS: std::time::Duration = std::time::Duration::from_millis(700);
 const SITS: Ms = 10_000;
+/// So long somebody waits for the rest of a conversation: less than a message waits for the words of a letter in its box.
+const COMPLETES: std::time::Duration = std::time::Duration::from_millis(1_800);
 /// So often at most, while somebody looks.
 const NEAR: Ms = 3_000;
 const HOUR: Ms = 3_600_000;
@@ -102,6 +104,8 @@ pub struct Inbox {
     near: AtomicI64,
     /// One look at a time.
     looks: tokio::sync::Mutex<()>,
+    /// One at a time tells the mailboxes what is read.
+    marks: tokio::sync::Mutex<()>,
     /// One question about letters at a time, and when one had no answer.
     judges: tokio::sync::Mutex<()>,
     silent: AtomicI64,
@@ -121,6 +125,34 @@ struct Read {
     last: u32,
     /// What was asked of each letter then. When Nova wants to know more of them they are all read once more.
     marks: u8,
+}
+
+/// The letters as a mailbox gives them.
+fn letters_in(came: &Value) -> Vec<Came> {
+    let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
+    let one = |one: &Value| {
+        let mine = one["mine"] == true;
+        Came {
+            ext: text(one, "id"),
+            talk: text(one, "talk"),
+            title: about(one["subject"].as_str().unwrap_or_default()).to_owned(),
+            handle: if mine { String::new() } else { text(one, "from") },
+            name: text(one, "name"),
+            mine,
+            // A letter from the future is one with a wrong clock.
+            at: one["at"].as_i64().unwrap_or_else(now).min(now()),
+            text: text(one, "text"),
+            seen: one["seen"] == true,
+            bulk: one["bulk"] == true,
+            auto: one["auto"] == true,
+            important: one["important"].as_bool(),
+            aside: one["aside"] == true,
+            url: one["url"].as_str().map(str::to_owned),
+            to: one["tos"].as_array().into_iter().flatten().filter_map(|it| Some(it.as_str()?.to_owned())).collect(),
+            ..Came::default()
+        }
+    };
+    came["mail"].as_array().into_iter().flatten().map(one).collect()
 }
 
 fn failed(e: &nova_brain::Error) -> No {
@@ -180,6 +212,7 @@ impl Inbox {
             closed: Mutex::default(),
             gone: Mutex::default(),
             looks: tokio::sync::Mutex::default(),
+            marks: tokio::sync::Mutex::default(),
             judges: tokio::sync::Mutex::default(),
             silent: AtomicI64::new(0),
             sits: Mutex::default(),
@@ -519,7 +552,26 @@ impl Host {
         Ok(())
     }
 
-    /// What the sources of the cards read at their last look, all of it and not only what became a card. And mail of
+    /// What the sources of the cards read at their last look, all of it and not only what became a card. Nobody else looks
+    /// into the Inbox between taking it and having it there: the card is there already. What breaks is there the next time.
+    fn from_cards(&self) -> Result<(), No> {
+        let mut kept = crate::lock(&self.inbox.kept);
+        while let Some(one) = kept.first_entry() {
+            let source = one.key();
+            let name = nova_model::begins_large(source).replace("Github", "GitHub");
+            self.inbox.with(|b| {
+                // People write there, and a talk is a talk.
+                let kind = if source == SLACK { Kind::Message } else { Kind::Service };
+                b.feed(source, kind, &name, "")?;
+                b.put(source, one.get(), None, now())?;
+                b.looked(source, now(), "")
+            })?;
+            one.remove();
+        }
+        Ok(())
+    }
+
+    /// The same, and what became of the cards. And mail of
     /// servers that are no mailbox, which there is only as cards. Letters of a mailbox have a source of their own, and those
     /// of one that was taken away have none: once they came back as a source called "Mail" that nobody could remove.
     fn from_services(&self) -> Result<(), String> {
@@ -527,19 +579,7 @@ impl Host {
         let rows = self.core().store.rows(0).map_err(|e| e.to_string())?;
         let cards: Vec<_> =
             rows.iter().filter_map(|row| if let Row::Decision(it) = row { Some(it) } else { None }).collect();
-        let kept = std::mem::take(&mut *crate::lock(&self.inbox.kept));
-        for (source, all) in kept {
-            let name = nova_model::begins_large(&source).replace("Github", "GitHub");
-            self.inbox
-                .with(|b| {
-                    // People write there, and a talk is a talk.
-                    let kind = if source == SLACK { Kind::Message } else { Kind::Service };
-                    b.feed(&source, kind, &name, "")?;
-                    b.put(&source, &all, None, now())?;
-                    b.looked(&source, now(), "")
-                })
-                .map_err(why)?;
-        }
+        self.from_cards().map_err(why)?;
         // One that was answered as a card is done here, too.
         let open: HashMap<String, (DecisionId, String)> = cards
             .iter()
@@ -681,7 +721,10 @@ impl Host {
         for it in &there {
             if let Some(address) = it.reach.mailbox() {
                 let feed = format!("{MAILS}{}", it.id);
-                _ = self.inbox.with(|b| b.feed(&feed, Kind::Mail, address, ""));
+                _ = self.inbox.with(|b| {
+                    let site = b.place(&feed)?.unwrap_or_default();
+                    b.feed(&feed, Kind::Mail, address, &site)
+                });
             }
         }
         self.mailboxes();
@@ -691,9 +734,32 @@ impl Host {
         for it in there.iter().filter(|it| it.reach.mailbox().is_some() && reads.iter().all(|one| one.id != it.id)) {
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), ""));
         }
+        self.marks_mail().await;
         for it in reads {
             let wrong = self.letters(it).await.err().unwrap_or_default();
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), &wrong));
+        }
+    }
+
+    /// What the person cleared here is read in their mailbox, and unread again when they took that back. Nothing else is
+    /// ever changed there. One that cannot be reached hears it with a later look.
+    async fn marks_mail(self: &Arc<Self>) {
+        let _one = self.inbox.marks.lock().await;
+        let Ok(boxes) = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()) else { return };
+        for it in boxes.iter().filter(|it| it.works == Works::Yes) {
+            let feed = format!("{MAILS}{}", it.id);
+            let Ok((read, unread)) = self.inbox.with(|b| b.unmarked(&feed, now())) else { return };
+            for (ids, seen) in [(unread, false), (read, true)] {
+                if ids.is_empty() {
+                    continue;
+                }
+                let Ok(client) = self.inbox.calls.client(self, it).await else { break };
+                let given = json!({"ids": ids, "seen": seen});
+                let Ok(came) = self.inbox.calls.call(it, &client, MARKS_MAIL, &given).await else { break };
+                let came = crate::decisions::calls::body(&came);
+                let changed: Vec<String> = serde_json::from_value(came["changed"].clone()).unwrap_or_default();
+                _ = self.inbox.with(|b| b.marked(&feed, &ids, &changed, seen, now()));
+            }
         }
     }
 
@@ -777,40 +843,12 @@ impl Host {
                 let came =
                     self.inbox.calls.call(it, &client, BRINGS, &given).await.map_err(nova_mcp::client::Fault::words)?;
                 let came = crate::decisions::calls::body(&came);
-                let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
-                let all: Vec<_> = came["mail"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|one| {
-                        let mine = one["mine"] == true;
-                        Came {
-                            ext: text(one, "id"),
-                            talk: text(one, "talk"),
-                            title: about(one["subject"].as_str().unwrap_or_default()).to_owned(),
-                            handle: if mine { String::new() } else { text(one, "from") },
-                            name: text(one, "name"),
-                            mine,
-                            // A letter from the future is one with a wrong clock.
-                            at: one["at"].as_i64().unwrap_or_else(now).min(now()),
-                            text: text(one, "text"),
-                            seen: one["seen"] == true,
-                            bulk: one["bulk"] == true,
-                            auto: one["auto"] == true,
-                            important: one["important"].as_bool(),
-                            aside: one["aside"] == true,
-                            to: one["tos"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|it| Some(it.as_str()?.to_owned()))
-                                .collect(),
-                            ..Came::default()
-                        }
-                    })
-                    .collect();
+                if came["gmail"] == true {
+                    self.inbox.with(|b| b.is_on(&feed, "Gmail")).map_err(why)?;
+                }
+                let all = letters_in(&came);
                 reads[n] = Read {
-                    era: text(&came, "era"),
+                    era: came["era"].as_str().unwrap_or_default().to_owned(),
                     last: came["last"].as_u64().and_then(|it| it.try_into().ok()).unwrap_or(0),
                     marks: MARKS,
                 };
@@ -823,6 +861,51 @@ impl Host {
             }
         }
         Ok(())
+    }
+
+    /// Asks the mailbox of this talk about it, with the names of its letters. Nothing: it is of none that answers now.
+    async fn asks_mailbox(self: &Arc<Self>, feed: &str, what: &str, ids: &[String]) -> Option<Value> {
+        let all = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()).ok()?;
+        let it =
+            all.iter().find(|it| it.works == Works::Yes && feed.strip_prefix(MAILS) == Some(&*it.id.to_string()))?;
+        let client = self.inbox.calls.client(self, it).await.ok()?;
+        let came = self.inbox.calls.call(it, &client, what, &json!({"ids": ids})).await.ok()?;
+        Some(crate::decisions::calls::body(&came))
+    }
+
+    /// What the mailbox has of this conversation and Nova has not: older letters, those that were put away, and what the
+    /// person wrote. It is asked when somebody opens it, never ahead.
+    async fn completes(self: Arc<Self>, id: i64) {
+        let Ok(Some((feed, _, was, ids))) = self.files(move |b| b.named(id)).await else { return };
+        let Some(came) = self.asks_mailbox(&feed, WHOLE_TALK, &ids).await else { return };
+        let (all, url) = (letters_in(&came), came["url"].as_str().map(str::to_owned));
+        if !all.is_empty() || url.as_ref().is_some_and(|url| was.as_ref() != Some(url)) {
+            _ = self
+                .files(move |b| {
+                    b.joins(id, &all, now())?;
+                    url.map_or(Ok(()), |url| b.is_at(id, &url))
+                })
+                .await;
+            self.waits_now();
+        }
+    }
+
+    /// Where it is on the web. What has no address yet gets it from its mailbox, and one that cannot be reached is asked
+    /// by its own search.
+    async fn place_of(self: &Arc<Self>, id: i64) -> Result<Option<String>, No> {
+        let Some((feed, _, url, ids)) = self.files(move |b| b.named(id)).await? else { return Ok(None) };
+        if url.is_some() || !feed.starts_with(MAILS) {
+            return Ok(url);
+        }
+        if let Some(came) = self.asks_mailbox(&feed, PLACE, &ids).await {
+            let url = came["url"].as_str().map(str::to_owned);
+            if let Some(it) = url.clone().filter(|it| it.contains("#all/")) {
+                self.files(move |b| b.is_at(id, &it)).await?;
+            }
+            return Ok(url);
+        }
+        let of = self.files(move |b| Ok(b.feeds(now())?.into_iter().find(|it| it.key == feed))).await?;
+        Ok(of.filter(|it| !it.site.is_empty()).and_then(|it| looked_for(&it.name, &ids)))
     }
 
     /// Once a day, in the night or with the first look after it.
@@ -882,9 +965,19 @@ impl Host {
             tokio::spawn(async move { host.judges().await });
             return Ok(GotBrain::Well);
         }
+        if let AskBrain::Place(id) = it {
+            return self.place_of(id).await.map(GotBrain::Place);
+        }
+        if let AskBrain::Whole(id) = it {
+            // What takes longer comes with the next look, and what is here already is there now.
+            _ = timeout(COMPLETES, tokio::spawn(self.clone().completes(id))).await;
+        }
         let host = self.clone();
+        let marks = matches!(it, AskBrain::Do { .. } | AskBrain::Back(_) | AskBrain::Undo(_));
         let done = spawn_blocking(move || match it {
             AskBrain::Look(look) => {
+                // What has a card is found, however short ago somebody looked.
+                _ = host.from_cards();
                 // Whoever looks sees what an agent said just now.
                 if now() - host.inbox.near.load(Relaxed) > NEAR {
                     host.inbox.near.store(now(), Relaxed);
@@ -914,7 +1007,7 @@ impl Host {
                 host.say_waits(waits, false);
                 Ok(GotBrain::Stream(it))
             }
-            AskBrain::Talk(id) => {
+            AskBrain::Talk(id) | AskBrain::Whole(id) => {
                 host.inbox.with(|b| b.talk(id).map(|(entries, facts)| GotBrain::Talk { id, entries, facts }))
             }
             AskBrain::Copy { had } => host.inbox_copy(had),
@@ -972,9 +1065,15 @@ impl Host {
                 pull.map(|it| GotBrain::Pull(Box::new(it)))
                     .ok_or_else(|| no(NoCode::Failed, "GitHub did not show it just now."))
             }
-            AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } => Ok(GotBrain::Well),
+            AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => Ok(GotBrain::Well),
         });
-        done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not look into its inbox.")))
+        let done = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not look into its inbox.")));
+        if marks && done.is_ok() {
+            // Nobody waits for the mailbox: here it is done already.
+            let host = self.clone();
+            tokio::spawn(async move { host.marks_mail().await });
+        }
+        done
     }
 
     /// What another computer of the person shows of this one while it is away.
@@ -1054,6 +1153,8 @@ impl Host {
             return refuse(NoCode::Forbidden, "Others are in this room, so its agent does not see the person's inbox.");
         }
         self.mailboxes();
+        // It finds what the person sees as a card.
+        self.from_cards().map_err(nova_store::Error::No)?;
         let space = self.space_of(&me);
         Ok((me, space))
     }
@@ -1151,6 +1252,7 @@ impl Host {
         const FEW: &str = "SELECT t.id, t.source, t.title, e.who, datetime(e.at/1000,'unixepoch','localtime'), substr(e.text, 1, 160)
             FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind <> 'agent' ORDER BY e.at DESC LIMIT 6";
         self.mailboxes();
+        _ = self.from_cards();
         let Ok(brain) = self.inbox.with(|b| b.beside()) else { return vec![] };
         let found = brain.ask(FEW, words, None);
         // The first line has the names of the columns.

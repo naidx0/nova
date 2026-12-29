@@ -52,6 +52,9 @@ pub struct Feed {
     #[serde(default)]
     pub later: u32,
     pub looked: Ms,
+    /// What the site is called where its letters can be opened. Empty: nobody knows one, or the engine is older.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub site: String,
     /// Why the last look brought nothing. Empty: it went well.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wrong: String,
@@ -103,6 +106,30 @@ pub struct Entry {
     pub mine: bool,
     pub at: Ms,
     pub text: String,
+}
+
+/// Where in a letter that begins what it only repeats of the ones before: all after it. Its length: it repeats nothing,
+/// or answers in between, or passes something on, which is what it is about.
+pub fn repeats_from(text: &str) -> usize {
+    let begins = |line: &str| {
+        let low = line.trim().to_lowercase();
+        let wrote = ["wrote:", "schrieb:", "crit :", "crit:", "escribi\u{f3}:"].iter().any(|end| low.ends_with(end));
+        wrote || low.starts_with('-') && low.contains("original message") || low.starts_with("_____")
+    };
+    let quote = |line: &str| line.trim_start().starts_with('>');
+    let (mut at, mut lines) = (0, vec![]);
+    for line in text.split_inclusive('\n') {
+        lines.push((at, line));
+        at += line.len();
+    }
+    let Some(first) = lines.iter().position(|it| begins(it.1) || quote(it.1)) else { return text.len() };
+    let rest = &lines[first + usize::from(begins(lines[first].1))..];
+    let marked = rest.iter().find(|it| !it.1.trim().is_empty()).is_none_or(|it| quote(it.1));
+    let between = marked && rest.iter().any(|it| !it.1.trim().is_empty() && !quote(it.1) && !begins(it.1));
+    // "On Monday Ada" and "wrote:" can be two lines.
+    let two = first > 0 && begins(lines[first].1) && lines[first - 1].1.trim_start().starts_with("On ");
+    let from = lines[first - usize::from(two)].0;
+    if between || text[..from].trim().is_empty() { text.len() } else { from }
 }
 
 /// What was learned, with the talk that says so.
@@ -178,6 +205,9 @@ pub struct Stream {
     pub reader: Option<Pick>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub readers: Vec<(String, String)>,
+    /// What one can choose among these. Nothing: this engine is older and knows no filters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sifts: Option<Sifts>,
     /// The end of the last part of the river.
     pub now: Ms,
 }
@@ -241,7 +271,69 @@ pub struct Look {
     /// Of what is open only what is worth the person's time.
     #[serde(default)]
     pub worth: bool,
+    /// Only an engine that says `Stream::sifts` is asked for this. An older one would answer as if nothing were chosen.
+    #[serde(default, skip_serializing_if = "Sift::is_empty")]
+    pub sift: Sift,
+    /// The answer says how many came since each of these: only the window knows when a day begins at its wall.
+    /// Without them nothing at all is counted: `Stream::sifts` is there and empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<Ms>,
+    /// This one stays though no filter fits it: one reads it, and with that it is unread no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<i64>,
     pub count: u32,
+}
+
+/// What one lets through. Of one kind any of them is enough, and every kind that says something has to fit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sift {
+    /// Who wrote it, by the name that stands in the line: that of its source when nobody is named.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub who: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub feeds: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<Ms>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+    /// Out of sight until one takes that back. What waits for the person comes through all the same.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_who: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_feeds: Vec<String>,
+}
+
+impl Sift {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The same as the engine does it, for what a window has without asking. `who`: the name in the line.
+    pub fn fits(&self, who: &str, feed: &str, at: Ms, unread: bool, waits: bool) -> bool {
+        let has = |all: &[String], it: &str| all.iter().any(|one| one == it);
+        (self.who.is_empty() || has(&self.who, who))
+            && (self.feeds.is_empty() || has(&self.feeds, feed))
+            && self.since.is_none_or(|since| at >= since)
+            && (!self.unread || unread)
+            && (waits || !has(&self.not_who, who) && !has(&self.not_feeds, feed))
+    }
+}
+
+/// How many there would be with each filter, beside those of the other kinds that are chosen. Those of 0 are not named.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sifts {
+    /// Those with the most first, and only the first of them.
+    pub who: Vec<(String, u32)>,
+    pub feeds: Vec<(String, u32)>,
+    /// In the order in which they were asked for.
+    pub days: Vec<u32>,
+    pub unread: u32,
+    /// All that fit, also those that are not in the answer.
+    pub all: u32,
+    /// What is hidden now, each with how many it hides.
+    pub not_who: Vec<(String, u32)>,
+    pub not_feeds: Vec<(String, u32)>,
 }
 
 /// What can be done with talks. All of it can be taken back.
@@ -331,6 +423,10 @@ pub enum DoFeed {
 pub enum AskBrain {
     Look(Look),
     Talk(i64),
+    /// The same, and before that what is still missing of the conversation is brought from its mailbox.
+    Whole(i64),
+    /// Where it is on the web, for one that does not say it itself.
+    Place(i64),
     Do {
         talks: Vec<i64>,
         does: DoTalk,
@@ -389,6 +485,8 @@ pub enum GotBrain {
         facts: Vec<Fact>,
     },
     Facts(Vec<Fact>),
+    /// Nothing: it has no place there.
+    Place(Option<String>),
     Pull(Box<Pull>),
     /// With this number it is taken back.
     Did(i64),
@@ -406,4 +504,29 @@ pub enum GotBrain {
         back: Vec<(i64, i64)>,
     },
     Well,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repeats_from;
+
+    #[test]
+    fn what_a_letter_only_repeats_is_known_and_what_it_says_never_is() {
+        let own = |text: &'static str| text[..repeats_from(text)].trim_end();
+        assert_eq!(own("Yes.\n\nOn Mon, Ada wrote:\n> Is it?\n> Ada\n"), "Yes.");
+        assert_eq!(own("Yes.\nOn Mon, 1 Dec 2026, Ada\n<ada@example.com> wrote:\n\nIs it?\n"), "Yes.");
+        assert_eq!(own("Yes.\n> Is it?\n"), "Yes.");
+        assert_eq!(own("Yes.\n-----Original Message-----\nFrom: Ada\n\nIs it?"), "Yes.");
+        for whole in [
+            "Only this.",
+            // Answers stand between the questions.
+            "Hello.\nOn Mon, Ada wrote:\n> Is it?\nYes.\n> And that?\nNo.",
+            // It is all there is.
+            "> Is it?\n> Ada",
+            "See this.\n---------- Forwarded message ----------\nFrom: Bo\n\nHello.",
+            "",
+        ] {
+            assert_eq!(repeats_from(whole), whole.len(), "{whole}");
+        }
+    }
 }

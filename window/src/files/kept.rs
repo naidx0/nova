@@ -17,7 +17,7 @@ const PIECE: &str = "in-sight";
 /// Of so many sessions, the last ones.
 const MOST: usize = 100;
 /// So long the pointer rests on it before the thing comes large.
-const RESTS: f64 = 200.0;
+const RESTS: f64 = 600.0;
 /// How large it is then, in points.
 pub(super) const ROOM: [f32; 2] = [352.0, 224.0];
 

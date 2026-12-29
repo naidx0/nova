@@ -4,7 +4,7 @@
 use std::f64::consts::TAU;
 
 use super::cells::EARLY;
-use super::lent;
+use super::{lent, under};
 use stencil_ui::color::Rgba;
 use stencil_ui::gfx::{Paint, Radii, Rect};
 use stencil_ui::{PaintCx, Painted, css::Property};
@@ -31,7 +31,8 @@ impl Painted for Dots {
         if lent::is(cx, &mut self.ink) {
             return;
         }
-        for ([x, y], half, light) in dots(if still { STILL } else { cx.now / 1000.0 }, SIZE) {
+        let held = under::holds(cx);
+        for ([x, y], half, light) in dots(if still { STILL } else { held.unwrap_or(cx.now) / 1000.0 }, SIZE) {
             let [x, y] = [rect.x + (x - half) as f32, rect.y + (y - half) as f32];
             let wide = 2.0 * half as f32;
             cx.scene.fill(
@@ -40,7 +41,7 @@ impl Painted for Dots {
                 &Paint::Solid(ink.with_alpha(light as f32)),
             );
         }
-        if !still && !cx.doc.occluded() {
+        if !still && !cx.doc.occluded() && held.is_none() {
             // They only get brighter and darker, so 30 a second are enough, in the same pictures as the cells.
             let step = crate::pace::apart(cx.doc) * 2.0;
             cx.request_frame_at((((cx.now + EARLY) / step).floor() + 1.0) * step - EARLY);

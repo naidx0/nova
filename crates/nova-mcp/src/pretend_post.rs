@@ -1,6 +1,7 @@
 //! A pretend mail server for tests, on this computer only: just enough of IMAP and SMTP for one mailbox.
 
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex, PoisonError},
@@ -17,8 +18,14 @@ struct Post {
     wrote: Vec<String>,
     /// So many of the first ones they have read.
     read: usize,
+    /// Which of the inbox were marked since, as read or not.
+    marked: std::collections::BTreeMap<usize, bool>,
+    /// Nobody can reach it.
+    away: bool,
     /// It is Gmail: its number, whether it is important there, and in which category it lies.
     marks: Vec<(usize, bool, String)>,
+    /// Which conversation a letter is in, by something that stands in it.
+    threads: Vec<(String, u64)>,
     /// Every line that came, without the password.
     heard: Vec<String>,
     sent: Vec<String>,
@@ -79,9 +86,33 @@ impl PostOffice {
         self.post().read = many;
     }
 
+    /// The numbers of those in the inbox that are read.
+    pub fn is_read(&self) -> Vec<usize> {
+        let post = self.post();
+        (1..=post.letters.len()).filter(|n| post.has_read(*n)).collect()
+    }
+
+    /// Every line that would change something in the mailbox.
+    pub fn changes(&self) -> Vec<String> {
+        const CHANGE: [&str; 9] = ["STORE", "MOVE", "COPY", "EXPUNGE", "CLOSE", "DELETE", "RENAME", "CREATE", "APPEND"];
+        let mut all = self.heard();
+        all.retain(|line| CHANGE.iter().any(|it| line.split(' ').any(|word| word == *it)));
+        all
+    }
+
+    /// From now on the line to it is cut, or it is there again.
+    pub fn goes_away(&self, away: bool) {
+        self.post().away = away;
+    }
+
     /// It is Gmail from now on, which says this of the letter with this number, from one on.
     pub fn marks(&self, number: usize, important: bool, category: &str) {
         self.post().marks.push((number, important, category.into()));
+    }
+
+    /// It is Gmail, which has the letter with these words in the conversation with this number.
+    pub fn thread(&self, words: &str, number: u64) {
+        self.post().threads.push((words.into(), number));
     }
 
     pub fn password(&self, password: &str) {
@@ -124,53 +155,116 @@ fn found(post: &Post, folder: &str, what: &str) -> Option<Vec<usize>> {
     let mut word = || {
         let text = rest.trim_start();
         let (word, after) = match text.strip_prefix('"') {
-            Some(text) => text.split_once('"')?,
+            // As a real one reads it: what stands behind a stroke is a letter like any other.
+            Some(text) => {
+                let ends = text.char_indices().scan(false, |held, (at, it)| {
+                    let ends = it == '"' && !*held;
+                    *held = it == '\\' && !*held;
+                    Some((at, ends))
+                });
+                let at = ends.filter(|it| it.1).map(|it| it.0).next()?;
+                (&text[..at], &text[at + 1..])
+            }
             None => text.split_once(' ').unwrap_or((text, "")),
         };
         rest = after;
-        (!word.is_empty()).then(|| word.to_lowercase())
+        (!word.is_empty()).then(|| word.replace("\\\"", "\"").replace("\\\\", "\\").to_lowercase())
     };
     let mut all: Vec<usize> = (1..=letters.len()).collect();
     while let Some(it) = word() {
-        let (not, it) = if it == "not" { (true, word()?) } else { (false, it) };
-        let given = if ["from", "text", "since", "before"].contains(&&*it) { word()? } else { String::new() };
-        let is = |n: usize| {
-            let letter = &letters[n - 1];
-            let read = mail_parser::MessageParser::default().parse(letter.as_bytes());
-            let on = read
-                .as_ref()
-                .and_then(|it| it.date())
-                .map(|it| i64::from(it.year) * 10_000 + i64::from(it.month) * 100 + i64::from(it.day));
-            let title = |it: &str| it[..1].to_uppercase() + &it[1..];
-            let given_day = || {
-                let mut all = given.splitn(3, '-');
-                day(&format!("{}-{}-{}", all.next()?, title(all.next()?), all.next()?))
-            };
-            Some(match &*it {
-                "all" => true,
-                "unseen" => folder != "INBOX" && folder != "all" || n > post.read,
-                "from" => {
-                    let from = letter.lines().find(|it| it.starts_with("From:")).unwrap_or_default();
-                    from.to_lowercase().contains(&given)
-                }
-                "text" => letter.to_lowercase().contains(&given),
-                "since" => on? >= given_day()?,
-                "before" => on? < given_day()?,
-                _ => return None,
-            })
-        };
-        let mut had = vec![];
-        for n in all {
-            if is(n)? != not {
-                had.push(n);
-            }
-        }
-        all = had;
+        let had = fits(post, folder, &letters, it, &mut word, &day)?;
+        all.retain(|n| had.contains(n));
     }
     Some(all)
 }
 
+/// Those of which one thing is so that is looked for, and nothing when it is one that no mail server knows.
+fn fits(
+    post: &Post,
+    folder: &str,
+    letters: &[String],
+    it: String,
+    word: &mut dyn FnMut() -> Option<String>,
+    day: &dyn Fn(&str) -> Option<i64>,
+) -> Option<Vec<usize>> {
+    let all = 1..=letters.len();
+    if it == "not" {
+        let next = word()?;
+        let had = fits(post, folder, letters, next, word, day)?;
+        return Some(all.filter(|n| !had.contains(n)).collect());
+    }
+    if it == "or" {
+        let mut had = vec![];
+        for _ in 0..2 {
+            let next = word()?;
+            had.extend(fits(post, folder, letters, next, word, day)?);
+        }
+        return Some(all.filter(|n| had.contains(n)).collect());
+    }
+    let head = if it == "header" { word()? + ":" } else { String::new() };
+    let given = match &*it {
+        "from" | "text" | "since" | "before" | "header" | "x-gm-thrid" => word()?,
+        _ => String::new(),
+    };
+    let is = |n: usize| {
+        let letter = &letters[n - 1];
+        let read = mail_parser::MessageParser::default().parse(letter.as_bytes());
+        let on = read
+            .as_ref()
+            .and_then(|it| it.date())
+            .map(|it| i64::from(it.year) * 10_000 + i64::from(it.month) * 100 + i64::from(it.day));
+        let title = |it: &str| it[..1].to_uppercase() + &it[1..];
+        let given_day = || {
+            let mut all = given.splitn(3, '-');
+            day(&format!("{}-{}-{}", all.next()?, title(all.next()?), all.next()?))
+        };
+        Some(match &*it {
+            "all" => true,
+            "unseen" => folder != "INBOX" && folder != "all" || !post.has_read(n),
+            "seen" => folder == "INBOX" && post.has_read(n),
+            "header" => {
+                let of = |it: &str| it.to_lowercase().starts_with(&head) && it.to_lowercase().contains(&given);
+                letter.lines().take_while(|it| !it.is_empty()).any(of)
+            }
+            "x-gm-thrid" => post.is_gmail() && post.thread(letter).to_string() == given,
+            "from" => {
+                let from = letter.lines().find(|it| it.starts_with("From:")).unwrap_or_default();
+                from.to_lowercase().contains(&given)
+            }
+            "text" => letter.to_lowercase().contains(&given),
+            "since" => on? >= given_day()?,
+            "before" => on? < given_day()?,
+            _ => return None,
+        })
+    };
+    let mut had = vec![];
+    for n in all {
+        if is(n)? {
+            had.push(n);
+        }
+    }
+    Some(had)
+}
+
 impl Post {
+    fn is_gmail(&self) -> bool {
+        !self.marks.is_empty() || !self.threads.is_empty()
+    }
+
+    /// One of which nothing was said is in a conversation of its own.
+    fn thread(&self, letter: &str) -> u64 {
+        let own = || {
+            let mut hash = DefaultHasher::new();
+            letter.hash(&mut hash);
+            hash.finish()
+        };
+        self.threads.iter().find(|it| letter.contains(&it.0)).map_or_else(own, |it| it.1)
+    }
+
+    fn has_read(&self, n: usize) -> bool {
+        self.marked.get(&n).copied().unwrap_or(n <= self.read)
+    }
+
     fn folder(&self, name: &str) -> Vec<String> {
         match name {
             "Sent Messages" => self.wrote.clone(),
@@ -184,10 +278,10 @@ impl Post {
 fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
     let mut lines = BufReader::new(wire.try_clone()?);
     write!(wire, "* OK Pretend\r\n")?;
-    let mut folder = "INBOX".to_owned();
+    let (mut folder, mut may) = ("INBOX".to_owned(), false);
     loop {
         let mut line = String::new();
-        if lines.read_line(&mut line)? == 0 {
+        if lines.read_line(&mut line)? == 0 || lock(post).away {
             return Ok(());
         }
         // Words that come by themselves, after the server said that it waits for them.
@@ -210,12 +304,40 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             let good = rest.ends_with(&format!(" \"{}\"", lock(post).password));
             let (says, words) = if good { ("OK", "in") } else { ("NO", "[AUTHENTICATIONFAILED] Invalid credentials") };
             write!(wire, "{tag} {says} {words}\r\n")?;
+        } else if what == "SELECT INBOX" {
+            (folder, may) = ("INBOX".into(), true);
+            let many = lock(post).letters.len();
+            write!(wire, "* {many} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n{tag} OK [READ-WRITE] open\r\n")?;
+        } else if let Some((which, how)) = what.strip_prefix("UID STORE ").and_then(|it| it.split_once(' ')) {
+            let seen = match how {
+                "+FLAGS.SILENT (\\Seen)" => Some(true),
+                "-FLAGS.SILENT (\\Seen)" => Some(false),
+                _ => None,
+            };
+            let Some(seen) = seen.filter(|_| may) else {
+                write!(wire, "{tag} NO only to look at\r\n")?;
+                continue;
+            };
+            lock(post).marked.extend(which.split(',').filter_map(|n| Some((n.parse().ok()?, seen))));
+            write!(wire, "{tag} OK stored\r\n")?;
+        } else if let Some((was, n)) = what
+            .strip_prefix("UID SEARCH ")
+            .and_then(|it| it.split_once(" UID "))
+            .filter(|it| ["SEEN", "UNSEEN"].contains(&it.0))
+        {
+            let n: usize = n.parse().unwrap_or(0);
+            let is = {
+                let post = lock(post);
+                (1..=post.letters.len()).contains(&n) && post.has_read(n) == (was == "SEEN")
+            };
+            write!(wire, "* SEARCH{}\r\n{tag} OK found\r\n", if is { format!(" {n}") } else { String::new() })?;
         } else if let Some(name) = what.strip_prefix("EXAMINE ") {
+            may = false;
             folder = name.trim_matches('"').replace("[Gmail]/All Mail", "all");
             let era = if folder == "all" || folder == "Archive" { 8 } else { 7 };
             write!(wire, "* {} EXISTS\r\n* OK [UIDVALIDITY {era}] ok\r\n", lock(post).folder(&folder).len())?;
             write!(wire, "{tag} OK [READ-ONLY] looked\r\n")?;
-        } else if what == "CAPABILITY" && !lock(post).marks.is_empty() {
+        } else if what == "CAPABILITY" && lock(post).is_gmail() {
             write!(wire, "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\n{tag} OK those\r\n")?;
         } else if let Some((which, name)) =
             what.strip_prefix("UID SEARCH UID ").and_then(|it| it.split_once(" X-GM-RAW \"category:"))
@@ -227,15 +349,34 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             };
             let all: String = which.split(',').filter(|it| of(it)).map(|n| format!(" {n}")).collect();
             write!(wire, "* SEARCH{all}\r\n{tag} OK found\r\n")?;
-        } else if let Some(rest) = what.strip_prefix("UID FETCH ").filter(|it| it.ends_with("(UID X-GM-LABELS)")) {
-            for number in rest.split(' ').next().unwrap_or_default().split(',') {
-                let is = lock(post).marks.iter().any(|it| it.1 && number == it.0.to_string());
-                let label = if is { "\"\\\\Important\" \"\\\\Inbox\"" } else { "\"\\\\Inbox\"" };
-                write!(wire, "* {number} FETCH (X-GM-LABELS ({label}) UID {number})\r\n")?;
+        } else if let Some((which, asks)) = what
+            .strip_prefix("UID FETCH ")
+            .and_then(|it| it.split_once(' '))
+            .filter(|it| it.1.starts_with("(UID X-GM-"))
+        {
+            for number in which.split(',') {
+                let post = lock(post);
+                let at = number.parse::<usize>().unwrap_or(0).wrapping_sub(1);
+                let letter = post.folder(&folder).get(at).cloned().unwrap_or_default();
+                let mut says = String::new();
+                if asks.contains("X-GM-THRID") && post.is_gmail() {
+                    says += &format!("X-GM-THRID {} ", post.thread(&letter));
+                }
+                if asks.contains("X-GM-LABELS") {
+                    let important = folder != "Sent Messages" && post.marks.iter().any(|it| it.1 && at + 1 == it.0);
+                    let labels = [("\"\\\\Important\" ", important), ("\"\\\\Sent\" ", post.wrote.contains(&letter))];
+                    let labels: String = labels.iter().filter(|it| it.1).map(|it| it.0).collect();
+                    says += &format!("X-GM-LABELS ({labels}\"\\\\Inbox\") ");
+                }
+                drop(post);
+                write!(wire, "* {number} FETCH ({says}UID {number})\r\n")?;
             }
             write!(wire, "{tag} OK fetched\r\n")?;
         } else if what == "UID SEARCH UNSEEN" {
-            let all: String = (1..=lock(post).letters.len()).map(|n| format!(" {n}")).collect();
+            let post = lock(post);
+            let unread = (1..=post.letters.len()).filter(|n| post.marked.get(n) != Some(&true));
+            let all: String = unread.map(|n| format!(" {n}")).collect();
+            drop(post);
             write!(wire, "* SEARCH{all}\r\n{tag} OK found\r\n")?;
         } else if let Some(rest) = what.strip_prefix("UID SEARCH ").filter(|it| it.contains("ALL")) {
             let rest = rest.strip_prefix("CHARSET UTF-8 ").unwrap_or(rest);
@@ -254,9 +395,8 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             let all: String = (from.min(many.max(1))..=many).map(|n| format!(" {n}")).collect();
             write!(wire, "* SEARCH{all}\r\n{tag} OK found\r\n")?;
         } else if let Some(rest) = what.strip_prefix("UID FETCH ").filter(|it| it.ends_with("(UID FLAGS)")) {
-            let read = lock(post).read;
             for number in rest.split(' ').next().unwrap_or_default().split(',') {
-                let seen = if number.parse::<usize>().is_ok_and(|n| n <= read) { "\\Seen" } else { "" };
+                let seen = if number.parse::<usize>().is_ok_and(|n| lock(post).has_read(n)) { "\\Seen" } else { "" };
                 write!(wire, "* {number} FETCH (FLAGS ({seen}) UID {number})\r\n")?;
             }
             write!(wire, "{tag} OK fetched\r\n")?;
@@ -267,6 +407,21 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 let day = letter.lines().find_map(|it| it.strip_prefix("Date: ")?.split_once(", ")).map(|it| it.1);
                 let day = day.unwrap_or("1 Jan 2026 00:00:00 +0000").replacen(' ', "-", 2);
                 write!(wire, "* {number} FETCH (UID {number} INTERNALDATE \"{day}\")\r\n")?;
+            }
+            write!(wire, "{tag} OK fetched\r\n")?;
+        } else if let Some(which) = what
+            .strip_prefix("UID FETCH ")
+            .and_then(|it| it.strip_suffix(" (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO)])"))
+        {
+            for number in which.split(',') {
+                let at = number.parse::<usize>().unwrap_or(0).wrapping_sub(1);
+                let letter = lock(post).folder(&folder).get(at).cloned().unwrap_or_default();
+                let asked =
+                    |it: &&str| ["Message-ID:", "References:", "In-Reply-To:"].iter().any(|a| it.starts_with(a));
+                let head = letter.lines().take_while(|it| !it.is_empty()).filter(asked);
+                let head: String = head.map(|it| format!("{it}\r\n")).chain(["\r\n".into()]).collect();
+                let what = "BODY[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO)]";
+                write!(wire, "* {number} FETCH (UID {number} {what} {{{}}}\r\n{head})\r\n", head.len())?;
             }
             write!(wire, "{tag} OK fetched\r\n")?;
         } else if let Some(rest) = what.strip_prefix("UID FETCH ") {
@@ -280,7 +435,7 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             write!(wire, "{tag} OK fetched\r\n")?;
         } else if what.starts_with("LIST") {
             write!(wire, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n")?;
-            if !lock(post).marks.is_empty() {
+            if lock(post).is_gmail() {
                 write!(wire, "* LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/All Mail\"\r\n")?;
             } else if !lock(post).archived.is_empty() {
                 write!(wire, "* LIST (\\Archive) \"/\" \"Archive\"\r\n")?;

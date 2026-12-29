@@ -126,7 +126,7 @@ fn terminal(d: &Day) -> bool {
 }
 
 fn asks(d: &Day) -> bool {
-    d.front() == View::Control && d.has(".need")
+    d.front() == View::Control && d.has(".mail-waits")
 }
 
 fn setting(d: &Day) -> bool {

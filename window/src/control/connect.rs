@@ -7,7 +7,7 @@ use nova_desk::connected::Row;
 use nova_desk::services::{self, Service, Way};
 use nova_desk::{Added, Desk, HERE, known};
 use nova_host::Looked;
-use nova_model::servers::{AskServer, DoServer, Login, May, Reach, Works, is_address};
+use nova_model::servers::{AskServer, DoServer, Login, May, Reach, SLACK_APP, Works, is_address, is_slack};
 use nova_model::{Server, ServerId, ThingId};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
@@ -16,7 +16,7 @@ use super::{List, Mine, Page, change, connected, open, plus, skills};
 use crate::first;
 use crate::float::{Ask, Yes};
 use crate::nova::Nova;
-use crate::pages::{allow, makes};
+use crate::pages::{allow, makes, slack};
 use crate::press::{hand, press, taken, typing};
 use crate::start::Icon;
 
@@ -131,6 +131,11 @@ impl Offer {
             Self::Setup => "Look at it".into(),
         })
     }
+}
+
+/// It lets Nova in only through an app of the person's own, which is made there first.
+fn wants_app(it: &Service) -> bool {
+    SLACK_APP.is_empty() && matches!(it.way, Way::At(url) if is_slack(url))
 }
 
 fn server_of<'a>(d: &'a Desk, service: &Service) -> Option<&'a Server> {
@@ -494,7 +499,7 @@ pub fn enter(nova: &mut Nova) {
         offer = Some(Offer::Setup);
     }
     match offer {
-        Some(Offer::Service(it)) if it.takes(&words) => plug(nova, &words),
+        Some(Offer::Service(it)) if it.takes(&words) && !wants_app(it) => plug(nova, &words),
         // Its whole link says it as plainly as a yes.
         Some(Offer::Service(it)) if words.starts_with("http") => starts(nova, it),
         Some(Offer::Service(it)) => connect(nova, it),
@@ -552,6 +557,17 @@ pub fn waits(nova: &mut Nova, what: For, yes: Yes, sends: impl FnOnce(&mut Nova)
     sends(nova);
 }
 
+/// The person has an app at Slack now, and this is its number.
+pub fn through_app(nova: &mut Nova, url: &str, app: &str) {
+    let one = serde_json::json!({"url": url, "oauth": {"clientId": app}});
+    plug(nova, &serde_json::json!({"mcpServers": {"slack": one}}).to_string());
+}
+
+/// They made none, so nobody waits for it in a talk either.
+pub fn without_app(nova: &mut Nova) {
+    change(nova, |page, _| page.plugs.by.retain(|(_, service, _)| !wants_app(service)));
+}
+
 fn plug(nova: &mut Nova, text: &str) {
     change(nova, |page, d| {
         if page.connected.adds.plug(d, text) {
@@ -564,6 +580,20 @@ fn plug(nova: &mut Nova, text: &str) {
 pub fn connect(nova: &mut Nova, it: &'static Service) {
     if !matches!(it.way, Way::At(_)) {
         return starts(nova, it);
+    }
+    if wants_app(it) {
+        nova.yes_or_no(Ask {
+            sign: mark(it),
+            title: format!("Connect {}?", it.name),
+            line: "Through an app of your own. Nova fills it in".into(),
+            yes: "Connect",
+            does: Box::new(move |n, yes| {
+                yes.leaves(n);
+                starts(n, it);
+            }),
+            ..Ask::default()
+        });
+        return;
     }
     let what = it.what[..1].to_lowercase() + &it.what[1..];
     nova.yes_or_no(Ask {
@@ -579,6 +609,7 @@ pub fn connect(nova: &mut Nova, it: &'static Service) {
 /// The person said yes to it.
 fn starts(nova: &mut Nova, it: &'static Service) {
     match it.way {
+        Way::At(url) if wants_app(it) => slack::begin(nova, url),
         Way::At(url) => {
             // Who only came with a link has no name of its own.
             plug(nova, &if it.is_met() { url.to_owned() } else { named(it.key, url) });

@@ -20,6 +20,8 @@ const READS: &str = "search:read,im:history,mpim:history,channels:history,groups
 
 #[derive(Default)]
 struct There {
+    /// The number of the person's own app there. Without one it is the made-up one of Nova.
+    app: String,
     challenge: String,
     back: String,
     /// Channel, thread, who, when, words.
@@ -44,6 +46,12 @@ struct Slack {
     secret: String,
     now: i64,
     there: Mutex<There>,
+}
+
+impl There {
+    fn app(&self) -> &str {
+        if self.app.is_empty() { "pretend-nova" } else { &self.app }
+    }
 }
 
 impl Slack {
@@ -117,7 +125,7 @@ impl Slack {
         there.calls.push((method.into(), form.clone()));
         let no = |why: &str| (200, json!({"ok": false, "error": why}));
         if method == "oauth.v2.access" {
-            assert!(bearer.is_empty() && form["client_id"] == "pretend-nova", "{form:?}");
+            assert!(bearer.is_empty() && form["client_id"] == there.app(), "{form:?}");
             assert!(!form.contains_key("client_secret") && !form.contains_key("resource"));
             let token = |n: usize| format!("xoxe.xoxp-{}-{n}", self.secret);
             if form.get("grant_type").map(String::as_str) == Some("refresh_token") {
@@ -234,7 +242,11 @@ impl Slack {
     }
 
     async fn add(&self, w: &mut Window, at: &Path) -> ServerId {
-        let config = json!({"mcpServers": {"slack": {"url": format!("{}/api", self.at)}}});
+        let mut one = json!({"url": format!("{}/api", self.at)});
+        if let Some(app) = Some(self.there().app.clone()).filter(|it| !it.is_empty()) {
+            one["oauth"] = json!({"clientId": app});
+        }
+        let config = json!({"mcpServers": {"slack": one}});
         let id = add(at, &config.to_string()).await.unwrap()[0];
         fails(w, id, "Sign in").await;
         assert_eq!(
@@ -258,7 +270,7 @@ impl Slack {
         };
         assert_eq!(url.path(), "/slack/oauth/v2/authorize");
         let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
-        assert_eq!((&*query["client_id"], &*query["user_scope"]), ("pretend-nova", rights));
+        assert_eq!((&*query["client_id"], &*query["user_scope"]), (self.there().app(), rights));
         // Nova is no robot there, and asks for nothing that one would have.
         assert!(!query.contains_key("scope") && !query.contains_key("resource"));
         assert!(query["code_challenge_method"] == "S256" && !query.contains_key("code_verifier"));
@@ -287,6 +299,18 @@ impl Slack {
         self.allow(&back).await;
         works(w, id).await;
         assert_eq!((w.servers[&id].login, w.servers[&id].apart), (Some(Login::Saved), true));
+        id
+    }
+
+    /// The same service through another app.
+    async fn connected_anew(&self, w: &mut Window, at: &Path) -> ServerId {
+        let config = json!({"mcpServers": {"slack": {"url": format!("{}/api", self.at),
+            "oauth": {"clientId": self.there().app}}}});
+        let id = add(at, &config.to_string()).await.unwrap()[0];
+        fails(w, id, "Sign in").await;
+        let back = self.visit(at, id, READS).await;
+        self.allow(&back).await;
+        works(w, id).await;
         id
     }
 
@@ -469,6 +493,11 @@ async fn a_key_that_never_runs_out_is_no_fault_and_once_i_took_nova_out_i_sign_i
     slack.there().out = true;
     fails(&mut w, id, "Sign in again").await;
     assert_eq!((slack.there().grants, w.servers[&id].login), (1, Some(Login::Expired)));
+    // Tried once more without a new sign-in, it is still one that ran out and not one that never was.
+    let was = w.servers[&id].rev;
+    w.ok(Act::Server(DoServer::Try { id })).await;
+    w.until("it was tried", |w| w.servers[&id].rev > was && matches!(w.servers[&id].works, Works::No(_))).await;
+    fails(&mut w, id, "Sign in again").await;
     let back = slack.visit(at, id, READS).await;
     slack.allow(&back).await;
     works(&mut w, id).await;
@@ -502,4 +531,34 @@ async fn agents_read_slack_from_the_start_and_nothing_of_it_once_i_say_no() {
         assert_eq!(found.contains("300 g"), on, "{found}");
     }
     assert_eq!(came(&w, "slack").len(), 1, "mine it stays all the time");
+}
+
+/// Nova made it with the person, and it is theirs alone. Its number is no secret, and is kept for the next sign-in.
+#[tokio::test]
+async fn i_sign_in_through_an_app_of_my_own_and_again_after_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let mut host = Engine::start(at);
+    let mut w = Window::open(at);
+    let slack = Slack::open().await;
+    slack.there().app = "4711001122.9922003344".into();
+    slack.says("D0000ADA", "", "U0000ADA", 9, "Is the paper 300 g?");
+    let id = slack.connected(&mut w, at).await;
+    w.until("the question", |w| came(w, "slack").len() == 1).await;
+    slack.there().over = true;
+    slack.says("D0000ADA", "", "U0000ADA", 1, "Or 200 g?");
+    w.until("with the next key", |w| cards(w).iter().any(|it| it.1 == "Or 200 g?")).await;
+
+    host.kill();
+    host.start_again();
+    let mut w = Window::open(at);
+    slack.there().out = true;
+    fails(&mut w, id, "Sign in again").await;
+    let back = slack.visit(at, id, READS).await;
+    slack.allow(&back).await;
+    works(&mut w, id).await;
+
+    // Another one of theirs takes its place, and the sign-in through the first one counts no more.
+    slack.there().app = "4711001122.5500660077".into();
+    assert_eq!(slack.connected_anew(&mut w, at).await, id);
 }

@@ -86,7 +86,13 @@ const MAX_ENTRIES: usize = 16_384;
 /// Bound the text and glyph buffers too. A few hundred long, unbroken
 /// lines can otherwise cost more than thousands of labels. Generations
 /// rotate at half the budget, but a single long run may borrow the rest.
-const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
+/// Nova: it was 16 MB, and a paragraph that an agent writes fills it: it is
+/// another text with each piece that comes. What is on the screen has its
+/// own copy, so this is only for what is laid out anew.
+const MAX_PAYLOAD: usize = 2 * 1024 * 1024;
+/// Nova: one line of a file can be longer than all of that. It is kept as
+/// before, until something else is set in letters.
+const MAX_RUN: usize = 16 * 1024 * 1024;
 
 /// `harfrust` retains both input and output arrays on `clear`. Keep the
 /// scratch space for ordinary runs, not a pasted file's longest line.
@@ -293,7 +299,7 @@ impl FontSystem {
 		let start = out.len();
 		self.shape_with_context(font, size, mode, text, ("", ""), out);
 		let glyphs = &out[start..];
-		if text.len() + std::mem::size_of_val(glyphs) <= MAX_PAYLOAD {
+		if text.len() + std::mem::size_of_val(glyphs) <= MAX_RUN {
 			self.shaping.insert(hash, Entry {
 				text: text.into(),
 				font,

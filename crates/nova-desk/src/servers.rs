@@ -86,10 +86,21 @@ impl Desk {
             self.say_note("Sign in on its computer");
             return;
         }
+        if self.server(id).is_some_and(|it| it.reach.is_slack()) {
+            self.slack_waits(false);
+        }
         if self.server(id).is_some_and(Server::asks)
             && !self.asked.values().any(|(_, ask)| matches!(ask,Asked::SignIn(it) if *it==id))
         {
             self.ask(h, Asked::SignIn(id), Get::Server(AskServer::SignIn { server: id }));
+        }
+    }
+
+    /// An admin has to say yes first, or nobody waits for that any more.
+    pub fn slack_waits(&mut self, yes: bool) {
+        if self.taste.slack_waits != yes {
+            (self.taste.slack_waits, self.stale) = (yes, true);
+            self.show(Show::Control);
         }
     }
 

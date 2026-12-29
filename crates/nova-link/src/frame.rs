@@ -21,6 +21,8 @@ const BEHIND: usize = 8 << 20;
 const LAST: Duration = Duration::from_secs(2);
 /// A frame is its length (four bytes, low first) and that many bytes of JSON.
 const HEAD: usize = 4;
+/// So much room a line keeps for what comes next.
+const ROOM: usize = 64 << 10;
 
 /// A frame ready to go. Cheap to give to many lines.
 #[derive(Clone)]
@@ -86,7 +88,12 @@ impl Ear {
                 }
                 if self.got.len() >= HEAD + length {
                     self.got.advance(HEAD);
-                    return Ok(self.got.split_to(length));
+                    let frame = self.got.split_to(length);
+                    // Both are one piece of memory, and the line would keep all of it for as long as it stands.
+                    if length > ROOM {
+                        self.got = BytesMut::from(&self.got[..]);
+                    }
+                    return Ok(frame);
                 }
             }
             self.got.reserve(16 << 10);
@@ -180,5 +187,28 @@ impl Line {
         (waiting.bytes, waiting.news) = (last.as_ref().map_or(0, |out| out.0.len()), 0);
         waiting.frames = last.into_iter().map(|out| (out, false)).collect();
         self.0.wake.notify_one();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent looked at one picture, and its program of ours had room for the next one until it ended.
+    #[tokio::test]
+    async fn a_line_gives_the_room_of_a_large_frame_back() -> io::Result<()> {
+        let (here, there) = tokio::io::duplex(ROOM);
+        let (mut ear, ..) = open(Box::new(here));
+        let (_, line, send) = open(Box::new(there));
+        tokio::spawn(send);
+        let all = ["x".repeat(3 << 20), "small".into(), "y".repeat(5 << 20), "last".into()];
+        for words in &all {
+            line.send(Out::words(words)?);
+        }
+        for words in &all {
+            assert!(ear.next::<String>().await? == *words, "another one came");
+            assert!(ear.got.capacity() <= 2 * ROOM, "{} bytes behind {}", ear.got.capacity(), words.len());
+        }
+        Ok(())
     }
 }

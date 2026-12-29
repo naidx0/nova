@@ -476,7 +476,15 @@ pub fn became(nova: &Nova, talk: ThingId) -> Vec<Along> {
                 }
             }
             let (says, tells) = (says.join(", "), tells.join(" "));
-            (!says.is_empty()).then_some(Along { from, says, tells, points: false, shapes: vec![], only: false })
+            (!says.is_empty()).then_some(Along {
+                from,
+                says,
+                tells,
+                points: false,
+                shapes: vec![],
+                only: false,
+                letter: None,
+            })
         })
         .collect()
 }

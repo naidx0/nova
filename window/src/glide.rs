@@ -308,7 +308,7 @@ pub fn slide(doc: &mut Document, list: NodeId, was: &Lines, now: &Lines) {
 
 /// Where two lines change places the one that goes further is the one that somebody moved, and of two that go as far the one
 /// that goes up. It goes over the other on a ground of its own, so that their words never mix.
-fn passes(doc: &mut Document, was: &Lines, now: &Lines) {
+pub fn passes(doc: &mut Document, was: &Lines, now: &Lines) {
     let went = now.iter().enumerate().filter_map(|(at, (name, node, y))| {
         let from = was.iter().position(|it| it.0 == *name)?;
         Some((*node, from, at, was[from].2 - y))
@@ -329,7 +329,7 @@ fn passes(doc: &mut Document, was: &Lines, now: &Lines) {
 }
 
 /// It stays `by` from where it is laid out, and is covered from below. `over` as in `uncovers`.
-fn closes(doc: &mut Document, node: NodeId, by: f32, over: [f32; 2]) {
+pub fn closes(doc: &mut Document, node: NodeId, by: f32, over: [f32; 2]) {
     rests(doc, node);
     let (high, zoom) = (doc.box_size(node).h, doc.current_zoom(node));
     let at = format!("0px {}px", by / zoom);

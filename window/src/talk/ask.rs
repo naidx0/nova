@@ -12,7 +12,7 @@ use crate::float::Under;
 use crate::nova::{Nova, box_id};
 use crate::press::{focus, opens, press};
 use crate::start::Icon;
-use crate::{plans, windows};
+use crate::{helpers, plans, windows};
 
 /// An answer longer than this is a sentence and has a line of its own.
 const SHORT: usize = 32;
@@ -21,6 +21,9 @@ const LINE: [usize; 2] = [84, 50];
 const AROUND: usize = 5;
 /// A second press comes this soon, in seconds. It is not for the question that took the place of the first.
 const TWICE: f64 = 0.35;
+/// In a list of those who help one goes on with a key, and an answer is one, too. For so long after a question appears, or
+/// after another helper is chosen, no key answers: it was meant for what stood there before.
+const READS: f64 = 0.5;
 
 /// What is ticked as an answer, before it is given.
 #[derive(Default)]
@@ -36,6 +39,47 @@ pub struct Asked {
     own: Option<Give>,
     /// When the last one went.
     gone: Option<f64>,
+    /// Since when this one stands there.
+    since: f64,
+}
+
+/// An answer by its number, with one key.
+#[derive(Clone, Copy)]
+pub struct ByKey {
+    give: Give,
+    pub since: f64,
+}
+
+impl ByKey {
+    pub fn id(self) -> AskId {
+        self.give.id
+    }
+
+    pub fn gives(self, nova: &mut Nova, nth: usize) {
+        if nova.clock < self.since + READS {
+            return;
+        }
+        let (_, all) = asked(nova, self.give.to);
+        let one = all.first().filter(|q| q.id == self.give.id).and_then(|q| gives(q).into_iter().nth(nth));
+        if let Some((_, _, answer)) = one {
+            self.give.answer(nova, answer);
+        }
+    }
+}
+
+/// Whose questions stand at this box, and which. A helper within the program of its session asks through that.
+fn asked(nova: &Nova, to: ThingId) -> (ThingId, Vec<Question<'_>>) {
+    match nova.desk.thing(to).filter(|it| it.inside).and_then(|it| it.from) {
+        Some(from) => {
+            let mut all = nova.desk.questions(from);
+            all.retain(|q| nova.desk.asker(from, q.id) == Some(to));
+            (from, all)
+        }
+        None => {
+            let of = nova.desk.who_asks(to);
+            (of, nova.desk.questions(of))
+        }
+    }
 }
 
 impl Asked {
@@ -58,14 +102,14 @@ impl Asked {
         if nova.desk.thing(thing).is_some() && !nova.desk.around(thing).loaded {
             return;
         }
-        let of = nova.desk.who_asks(thing);
-        let all = nova.desk.questions(of);
+        let (of, all) = asked(nova, thing);
         if self.shown.map(Give::key) != all.first().map(|q| (of, q.id)) {
             if self.open() {
                 self.gone = Some(nova.clock);
             }
             let next = self.gone.is_some_and(|at| nova.clock - at < 1.0);
             let not_before = if next { nova.clock + TWICE } else { 0.0 };
+            self.since = nova.clock;
             self.shown = all.first().map(|q| Give { thing: of, to: thing, id: q.id, free: q.free, not_before });
         }
         if nova.desk.paper(thing).text.is_empty() || self.own.map(Give::key) == self.shown.map(Give::key) {
@@ -73,10 +117,19 @@ impl Asked {
         }
     }
 
+    /// What a key can answer. Of several things to tick none.
+    pub fn by_key(&self, nova: &Nova) -> Option<ByKey> {
+        let give = self.shown?;
+        let (_, all) = asked(nova, give.to);
+        all.first().filter(|q| q.id == give.id && !q.many)?;
+        Some(ByKey { give, since: self.since })
+    }
+
     /// Its place, which is empty while nothing is asked.
     pub fn draw(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
         let (to, thing) = (thing, self.shown.map_or(thing, |it| it.thing));
-        let all = if self.open() { nova.desk.questions(thing) } else { vec![] };
+        let all = if self.open() { asked(nova, to).1 } else { vec![] };
+        let by_key = helpers::of(doc, at).is_some();
         // One within the program of the session asks through it.
         let by = self.shown.and_then(|it| nova.desk.asker(it.thing, it.id)).unwrap_or(thing);
         let who = nova.desk.thing(by).filter(|_| to != by).map(|it| &*it.name);
@@ -96,7 +149,7 @@ impl Asked {
                             if let Some(window) = windows::meant(nova, q) { <p class="meant"><i:{Icon::Monitor}/><span class="fades">{window}</span></p> }
                             if let Some(wants) = q.wants.as_ref() { <pre class="output">{wants.whole}</pre> }
                         </div>
-                        {|doc: &mut Document, at| answers(doc, at, nova, give, q, own)}
+                        {|doc: &mut Document, at| answers(doc, at, nova, give, q, own, by_key)}
                     </div></div>
                 }
                 if all.is_empty() && let Some(it) = plan { {|doc: &mut Document, at| plans::comes(doc, at, nova, it)} }
@@ -178,8 +231,7 @@ impl Give {
         if nova.clock < self.not_before {
             return;
         }
-        let of = nova.desk.who_asks(self.to);
-        let all = nova.desk.questions(of);
+        let (of, all) = asked(nova, self.to);
         let Some(q) = all.first().filter(|q| (of, q.id) == self.key()) else {
             return nova.tell("The question changed. Clear the box to start again.");
         };
@@ -204,11 +256,12 @@ impl Give {
     }
 }
 
-fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question, own: bool) -> NodeId {
+/// `by_key`: a digit answers at once, as long as the box is empty.
+fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question, own: bool, by_key: bool) -> NodeId {
     let (id, many, leave_to, messenger) = (q.id, q.many, q.wants.is_some(), nova.desk.nova() == Some(give.thing));
     let ticks = nova.see::<Mine>().ticks.get(&id).cloned().unwrap_or_default();
     let all = gives(q);
-    let numbers = has_numbers(nova, give.thing, q);
+    let numbers = has_numbers(nova, give.thing, q) || by_key && !q.many;
     let lit = if own { typed(nova, give.thing, give.to, q) } else { None };
     let long = |says: &str| says.chars().count();
     let short = all.iter().all(|(says, why, _)| why.is_empty() && long(says) <= SHORT);

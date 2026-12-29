@@ -51,9 +51,24 @@ fn asks(s: &mut Screen, words: &str) -> ThingId {
     thread(s, words, |s| !s.all(".question").is_empty())
 }
 
+/// The Inbox, with what waits longest read beside the table.
 fn inbox(s: &mut Screen) {
     s.press("#control");
     read(s);
+    if !s.all(ASKS).is_empty() {
+        key(s, Key::Enter);
+        read(s);
+    }
+}
+
+/// The lines of what an agent or a service asks.
+const ASKS: &str = "[id^=\"mail-need-\"]";
+
+/// How many this part of the Inbox says that it has.
+fn lane(s: &Screen, name: &str) -> String {
+    let all = s.each(".inbox-one");
+    let of = all.iter().find_map(|it| it.strip_prefix(name));
+    of.unwrap_or_else(|| panic!("no {name}: {all:?}")).to_owned()
 }
 
 #[test]
@@ -93,8 +108,10 @@ fn waits(s: &Screen, id: ThingId) -> bool {
     s.window.nova.desk.needs().contains(&Need::Asks(id))
 }
 
-fn high(s: &mut Screen, id: ThingId) -> f32 {
-    s.rect(s.one(&format!("#need-{id}")))[3]
+/// Which one is read beside the table.
+fn reads(s: &Screen) -> Vec<String> {
+    let id = |it| s.window.ui.attr(it, "id").and_then(|it| Some(it.text()?.into_owned()));
+    s.all(".need-large").into_iter().filter_map(id).collect()
 }
 
 fn list(s: &mut Screen, name: &str) {
@@ -126,7 +143,7 @@ fn three_agents_that_ask_are_answered_with_the_keys_alone() {
     let all = ["choose Red, Green\nsay One", "choose Left, Right\nsay Two", "ask rm -r old\nsay Three"];
     let all = all.map(|words| asks(&mut s, words));
     inbox(&mut s);
-    s.until("all three", |s| s.says(".inbox-four").starts_with("AllNeeds you3"));
+    s.until("all three", |s| lane(s, "Needs you") == "3");
     assert_eq!(s.each(".need-large .need-answer-words > span:first-child"), ["Red", "Green"]);
     // As at the box: the likely one is no white slab, and only its number is white.
     let looks = |s: &Screen, it| {
@@ -140,14 +157,17 @@ fn three_agents_that_ask_are_answered_with_the_keys_alone() {
     assert!(answers[0][0][3] < 0.4 && answers[0][1][0] > 0.8, "see-through, with bright words: {answers:?}");
     assert!(keys[0][0][0] > 0.9 && keys[0][0][3] > 0.9 && keys[0][1][0] < 0.2, "a white key: {keys:?}");
     assert_ne!(keys[0][0], keys[1][0], "and only one");
-    assert!(high(&mut s, all[0]) > 150.0, "who waits longest is large");
-    assert!(high(&mut s, all[1]) < 50.0 && high(&mut s, all[2]) < 50.0, "the others are a line each");
+    assert_eq!(reads(&s), [format!("need-{}", all[0])], "who waits longest is read");
+    let lines: Vec<_> = s.all(ASKS).into_iter().map(|it| s.rect(it)[3]).collect();
+    assert_eq!(lines, [36.0; 3], "and each of them is a line of the table");
     for (id, n, came) in [(all[0], '2', "Picked([1])"), (all[1], '1', "Picked([0])"), (all[2], '2', "Deny")] {
         read(&mut s);
         letter(&mut s, n);
         s.until(came, |s| s.log().contains(came) && !waits(s, id));
     }
-    s.until("nothing is left", |s| s.says(".centre").contains("Nothing needs you."));
+    s.until("nothing is left", |s| s.all(ASKS).is_empty() && reads(s).is_empty());
+    alt(&mut s, '1');
+    s.until("and it says so", |s| s.says(".centre").contains("Nothing needs you."));
 }
 
 /// A number that rolls kept room for longer ones before it, which stood as a hole between it and its word.
@@ -155,11 +175,16 @@ fn three_agents_that_ask_are_answered_with_the_keys_alone() {
 fn a_number_of_the_inbox_stands_at_its_word_and_its_lines_begin_at_one_edge() {
     let mut s = four_pulls();
     let of = |s: &mut Screen, what: &str| {
-        let it = s.all(what)[0];
+        let it = s.all(what).first().copied().unwrap_or_else(|| panic!("no {what}: {}", s.says(".centre")));
         s.rect(it)
     };
     // A 0 says nothing, so only the word stands there.
-    assert_eq!(s.says(".inbox-four"), "AllNeeds you4In progressLaterDone");
+    let all = ["Needs you", "In progress", "Later", "Done"].map(|it| lane(&s, it));
+    assert_eq!(all, ["4", "", "", ""]);
+    // One of which GitHub told no more than this, with why and how much it changes.
+    let ready = line(&s, "Search fix");
+    s.press_with(s.part(ready, ".mail-words"), PointerButton::Primary);
+    read(&mut s);
     let (why, lines) = (of(&mut s, ".need-more > .need-why"), of(&mut s, ".need-lines .rolling"));
     let sign = of(&mut s, ".need-lines .rolling-value");
     assert_eq!(why[0], lines[0]);
@@ -169,8 +194,10 @@ fn a_number_of_the_inbox_stands_at_its_word_and_its_lines_begin_at_one_edge() {
         s.says(".need-removed")
     );
     assert!(sign[0] - why[0] < 12.0, "only its sign stands before it: {why:?} {sign:?}");
-    // 10 is the room in such a button.
-    assert_eq!(of(&mut s, "#connect-mail")[0] + 10.0, why[0], "one edge");
+    // What one could connect is a line like the others, where nothing is read in place of them.
+    key(&mut s, Key::Escape);
+    s.until("the whole table", |s| s.all(".mail-open").is_empty() && !s.all("#connect-mail").is_empty());
+    assert_eq!(of(&mut s, "#connect-mail .mail-who")[0], of(&mut s, ".mail-one .mail-who")[0], "one edge");
     // Narrow, its places are only signs, each in the middle, and say what they are when one points at them.
     s.window.ui.set_viewport(700.0, 700.0, 1.0);
     s.run(300.0);
@@ -191,19 +218,19 @@ fn the_inbox_is_whole_in_its_first_picture() {
     assert!(s.rect(badge)[2] < 18.0, "one digit has a round place");
     s.tap("#control");
     s.frame();
-    let seen =
-        s.window.ui.node(s.one(".need-in")).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
+    let seen = s.window.ui.node(s.one(ASKS)).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
     assert_eq!(seen, 1.0);
 }
 
 #[test]
-fn a_press_makes_another_one_large_and_its_button_answers_it() {
+fn a_press_on_a_line_reads_it_beside_the_table_and_its_button_answers_it() {
     let mut s = Screen::new();
     let one = asks(&mut s, "choose Red, Green\nwait");
     let two = asks(&mut s, "ask rm -r old\nwait");
     inbox(&mut s);
-    s.press(&format!("#need-{two} .need-line"));
-    assert!(high(&mut s, two) > 150.0 && high(&mut s, one) < 50.0);
+    assert_eq!(reads(&s), [format!("need-{one}")]);
+    s.press(&format!("#mail-need-{two}"));
+    assert_eq!(reads(&s), [format!("need-{two}")]);
     assert!(s.says(&format!("#need-{two} .need-command")).contains("rm -r old"), "all of it can be read");
     s.press(&format!("#need-{two} [data-does=\"deny\"]"));
     assert!(s.says(".need-just").contains("Not allowed"), "{}", s.says(".centre"));
@@ -311,8 +338,8 @@ fn mailbox() -> (tempfile::TempDir, Screen) {
         mail.len() == 3 && mail.iter().all(|it| it.quiet || !it.draft.is_empty())
     });
     s.press("#control");
-    // The letters come into the list of everything a moment after they ask, and make the page another one.
-    s.until("the list of what came in", |s| !s.all(".mail").is_empty());
+    // The letters come into the list of everything a moment after they ask.
+    s.until("the list of what came in", |s| !s.all(".mail-one").is_empty());
     (mail, s)
 }
 
@@ -335,12 +362,9 @@ fn clear_all_takes_what_needs_no_answer_and_undo_brings_it_back() {
 
 fn to_letter(s: &mut Screen, about: &str) {
     let id = s.window.nova.desk.came_in().iter().find(|it| it.title.contains(about)).map(|it| it.id).unwrap();
-    // In the list of the mail client, or as a line below the first one.
-    for line in [format!("#mail-need-{id}"), format!("#need-{id} .need-line")] {
-        if s.all(&line).len() == 1 {
-            s.press(&line);
-            break;
-        }
+    let line = format!("#mail-need-{id}");
+    if s.all(&line).len() == 1 {
+        s.press(&line);
     }
     read(s);
 }
@@ -376,6 +400,7 @@ fn an_agent_is_told_something_and_stopped_from_the_list_and_what_was_half_writte
     let id = thread(&mut s, "say Counting\nwait", |s| s.says(".pane.on .answer").contains("Counting"));
     s.types("half a thought");
     s.press("#control");
+    alt(&mut s, '2');
     let row = format!("#agent-{id}");
     s.press(&format!("{row} [data-does=\"say\"]"));
     s.types("say Once more");
@@ -450,9 +475,17 @@ fn what_failed_has_the_sign_of_the_list_and_not_that_of_a_question() {
         } else {
             asked
         };
-        let at = s.one(&format!("#{} .need-mark", super::inbox::id_of(nova_desk::through::At::Need(need))));
-        signs
-            .push((about, [".needs", ".cut", ".held"].map(|it| !s.window.ui.query_all_in(at, it).unwrap().is_empty())));
+        // On its line, and beside the table when it is read.
+        let line = format!("#mail-{}", super::inbox::id_of(nova_desk::through::At::Need(need)));
+        let has = |s: &Screen, at| {
+            [".needs", ".cut", ".held"].map(|it| !s.window.ui.query_all_in(at, it).unwrap().is_empty())
+        };
+        let on_line = has(&s, s.one(&format!("{line} .mail-sign")));
+        s.press(&line);
+        read(&mut s);
+        let large = has(&s, s.one(".need-large .need-mark"));
+        assert_eq!(on_line, [false, large[1], large[2]], "that it asks says the head over all of them");
+        signs.push((about, large));
     }
     for (thing, want) in [(asked, [true, false, false]), (failed, [false, true, false]), (limit, [false, false, true])]
     {
@@ -467,6 +500,7 @@ fn several_that_i_choose_are_told_something_and_stopped_together() {
         thread(&mut s, &format!("say {it}\nwait"), |s| s.says(".pane.on .answer").contains(it));
     }
     s.press("#control");
+    alt(&mut s, '2');
     for _ in 0..2 {
         key(&mut s, Key::Down);
         letter(&mut s, 'x');
@@ -710,28 +744,27 @@ fn connections_are_cut_off_at_no_side() {
 }
 
 #[test]
-fn who_works_stands_under_the_questions_and_the_keys_go_from_one_to_the_other() {
+fn who_works_has_a_part_of_its_own_where_no_number_answers_a_question() {
     let mut s = Screen::new();
     let works = thread(&mut s, "say Counting\nwait", |s| s.says(".pane.on .answer").contains("Counting"));
     let one = asks(&mut s, "choose Red, Green\nwait");
     inbox(&mut s);
-    let row = format!("#agent-{works}");
-    assert!(s.says(".right-now").starts_with("Right now"), "{}", s.says(".centre"));
-    assert!(s.all(&format!("#agent-{one}")).is_empty(), "who asks stands above, once");
-    assert!(s.rect(s.one(&format!("#need-{one}")))[1] < s.rect(s.one(&row))[1]);
+    let (row, need) = (format!("#agent-{works}"), format!("#mail-need-{one}"));
+    assert_eq!((s.all(&need).len(), s.all(&row).len()), (1, 0), "what waits for me is the table");
+    alt(&mut s, '2');
+    assert_eq!((s.all(&need).len(), s.all(&row).len(), s.all(".table-head").len()), (0, 1, 0));
+    assert!(s.all(&format!("#agent-{one}")).is_empty(), "who asks stands in the table, once");
+    // What was read beside it goes with it.
+    s.run(400.0);
     key(&mut s, Key::Down);
     assert_eq!(s.all(".centre .here").len(), 1, "the keys are in one place");
     assert_eq!(s.all(&format!("{row}.here")).len(), 1);
-    // A number is for a question, and the keys are not at one.
+    // A number is for a question, and none is here to be read.
     letter(&mut s, '1');
     s.run(300.0);
     assert!(waits(&s, one));
     key(&mut s, Key::Enter);
     assert!(s.says(&format!("{row} .entry-more")).contains("Open"), "{}", s.says(&row));
-    key(&mut s, Key::Up);
-    read(&mut s);
-    letter(&mut s, '1');
-    s.until("it is answered", |s| !waits(s, one));
     // What stands there under the pointer goes with the keys too.
     for (does, there) in [("say", ".right-now input"), ("pick", ".centre-picked")] {
         if s.all(&format!("{row} [data-does=\"{does}\"]")).is_empty() {
@@ -1160,7 +1193,7 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     // The Inbox asks nothing for it, and it is kept there.
     s.until("its agent is done", |s| s.window.nova.desk.all_at_work().is_empty());
     alt(&mut s, '1');
-    assert!(s.says(".inbox-four").starts_with("AllNeeds youIn progressLater"), "{}", s.says(".inbox-four"));
+    assert_eq!([lane(&s, "Needs you"), lane(&s, "In progress")], ["", ""]);
     assert!(s.says(".centre").contains("Nothing needs you."), "{}", s.says(".centre"));
     memory(&mut s);
     s.press("[id^=\"knows-\"] .entry");
@@ -1739,6 +1772,7 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
         page.connected.adds.pretend = Some((post.imap.clone(), post.smtp.clone()))
     });
     s.press("#control");
+    s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
     s.press("#connect-mail");
     s.run(300.0);
     // It was asked for in the settings, two pages away. Now it is asked where one is, like everything that is connected.
@@ -1843,6 +1877,7 @@ fn a_password_that_google_made_goes_from_its_page_into_my_inbox_with_one_press()
         page.connected.adds.pretend = Some((post.imap.clone(), post.smtp.clone()))
     });
     s.press("#control");
+    s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
     s.press("#connect-mail");
     s.types("me@gmail.com");
     key(&mut s, Key::Enter);
@@ -2155,13 +2190,11 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
         .act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 10, rows: vec![Row::Decision(card)], anew: false }));
     inbox(&mut s);
     let badge = s.says("#control .many");
-    // Nothing waits, so there are no filters before one chooses a part.
-    assert_eq!((badge.as_str(), s.all(".inbox-four").len()), ("", 0));
+    assert_eq!((badge.as_str(), lane(&s, "Needs you").as_str()), ("", ""));
     s.key(Key::Char('2'), Modifiers { alt: true, ..Modifiers::default() });
     s.run(100.0);
     // With nothing that waits both say no number. The word behind it is asked for too, else any number would do.
-    let expected = format!("AllNeeds you{badge}In progress");
-    assert!(s.says(".inbox-four").starts_with(&expected), "badge={badge:?} four={}", s.says(".inbox-four"));
+    assert_eq!(lane(&s, "Needs you"), badge, "{}", s.says(".inbox-four"));
 }
 
 /// One pastes the link, presses Allow in the browser, and it is there. Signed out, thrown out and refused say so, with one
@@ -2888,38 +2921,41 @@ fn four_pulls() -> Screen {
     s
 }
 
-/// The line that says this. It is not the large one.
+/// The line of the table that says this.
 fn line(s: &Screen, says: &str) -> stencil_ui::NodeId {
-    let all = s.all(".need-line").into_iter();
+    let all = s.all(".mail-row").into_iter();
     all.clone()
         .find(|it| s.window.ui.text_content(*it).contains(says))
         .unwrap_or_else(|| panic!("no {says}: {}", s.says(".centre")))
 }
 
 #[test]
-fn a_quiet_line_is_answered_where_it_stands_and_says_no_word_twice() {
+fn a_line_is_answered_where_it_stands_while_another_one_is_read() {
     let mut s = four_pulls();
-    // The large one is another, and stays large.
-    let large = s.says(".need-large h2");
-    let other = if large.contains(ASKED[0]) { "The basket is there again" } else { ASKED[0] };
+    // The one that is read is another, and stays there.
+    let large = s.says(".mail-open .mail-head");
+    assert!(!large.is_empty());
+    let other = if s.says(".mail-row.here").contains(ASKED[0]) { "The basket is there again" } else { ASKED[0] };
     let row = line(&s, other);
-    assert!(s.window.ui.text_content(row).starts_with("Review"), "{}", s.window.ui.text_content(row));
-    assert!(!s.says(".need:not(.need-large)").contains("Look at \""), "{}", s.says(".centre"));
-    let acts = s.part(row, ".now-acts");
+    let acts = s.part(row, ".mail-acts");
     let shows = |s: &mut Screen| {
         s.window.ui.node(acts).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0) > 0.9
     };
     assert!(!shows(&mut s));
     s.over(row);
     s.run(200.0);
-    assert!(shows(&mut s) && s.window.ui.text_content(acts).starts_with("Check it for meLater"));
+    assert!(shows(&mut s) && s.window.ui.text_content(acts).ends_with("Clear"), "{}", s.window.ui.text_content(acts));
     let ready = line(&s, "Search fix");
-    let offers = s.part(ready, ".now-acts");
+    let offers = s.part(ready, ".mail-acts");
     assert!(!s.window.ui.text_content(offers).contains("Merge"), "what is for good is read first");
-    let later = s.part(row, "[data-does=\"later\"]");
-    s.press_with(later, PointerButton::Primary);
+    // An answer that came under the pointer a moment ago was not read by anybody.
+    s.run(400.0);
+    let more = s.part(row, "[data-does=\"more\"]");
+    s.press_with(more, PointerButton::Primary);
+    s.run(200.0);
+    s.choose("Later");
     s.until("it is put away", |s| s.window.nova.desk.needs().len() == 3);
-    assert!(s.says(".need-just").contains(other) && s.says(".need-large h2") == large, "{}", s.says(".centre"));
+    assert!(s.says(".need-just").contains(other) && s.says(".mail-open .mail-head") == large, "{}", s.says(".centre"));
     letter(&mut s, 'z');
     s.until("it is back", |s| s.window.nova.desk.needs().len() == 4);
     assert!(!s.folder().join("gh.log").exists(), "nothing was said or done at the other end");
@@ -2931,15 +2967,70 @@ fn a_press_in_the_middle_of_a_line_opens_it_also_in_a_narrow_pane() {
     let mut s = four_pulls();
     s.window.ui.set_viewport(420.0, 860.0, 1.0);
     s.run(300.0);
+    // One is read already, and it has the whole page there.
+    key(&mut s, Key::Escape);
+    s.run(400.0);
     // The one with the longest answers, and one that an agent could check.
     for title in ["Faster start", "The basket is there again"] {
-        let words = s.part(line(&s, title), ".need-words");
+        let words = s.part(line(&s, title), ".mail-words");
         s.over(words);
         s.run(200.0);
         s.press_with(words, PointerButton::Primary);
-        assert!(s.says(".need-large h2").contains(title), "{title}: {}", s.says(".centre"));
+        assert!(s.says(".mail-open .mail-head").contains(title), "{title}: {}", s.says(".centre"));
+        // It has the whole page there. Back in the list the other one can be pressed.
+        key(&mut s, Key::Escape);
+        s.run(400.0);
     }
     assert!(s.window.nova.desk.needs().len() == 4 && s.all(".need-checked").is_empty(), "and nothing else was done");
+}
+
+/// With large letters or a narrow window the buttons lay over the question that they answer.
+#[test]
+fn what_a_line_says_can_be_read_under_the_pointer_also_with_large_letters() {
+    let mut s = Screen::new();
+    asks(&mut s, "choose Only the open bags, All of them\nwait");
+    s.press("#control");
+    read(&mut s);
+    for (wide, size) in [(1440.0, 100), (1000.0, 100), (1000.0, 150), (860.0, 100), (800.0, 100)] {
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.window.nova.act(|d| d.show_size(size));
+        s.run(300.0);
+        let row = s.all(".mail-row:has(.mail-waits)")[0];
+        s.over(row);
+        s.run(400.0);
+        let (words, acts) = (s.part(row, ".mail-words"), s.part(row, ".mail-acts"));
+        let (words, acts) = (s.rect(words), s.rect(acts));
+        let free = (acts[0] - words[0]) / (size as f32 / 100.0);
+        assert!(acts[2] > 0.0 && free >= 110.0, "{wide} at {size}%: only {free} of its words are free");
+        let clear = s.part(row, "[data-does=\"settle\"]");
+        assert!(s.rect(clear)[2] >= 24.0, "{wide} at {size}%: and it can be cleared there");
+    }
+}
+
+/// Beside what is read the lines are short, and a press on the words of another one sent it to an agent.
+#[test]
+fn a_press_on_the_words_of_a_line_opens_it_also_beside_what_is_read() {
+    let mut s = four_pulls();
+    for title in ["Search fix", "Faster start", "Prices by country"] {
+        for wait in [0.0, 600.0] {
+            let words = s.part(line(&s, title), ".mail-words");
+            s.over(words);
+            s.run(wait);
+            s.press_with(words, PointerButton::Primary);
+            s.run(100.0);
+            assert!(s.says(".mail-row.here").contains(title), "{title}, {wait}: {}", s.says(".centre"));
+            assert!(!s.says(".mail-list").contains("With agent"), "{title}, {wait}");
+        }
+    }
+    // The signs say what they are to whoever cannot see them, and all of them still do it.
+    let row = line(&s, "Search fix");
+    s.over(row);
+    s.run(500.0);
+    let sends = s.part(row, "[data-does=\"agent\"]");
+    let label = s.window.ui.attr(sends, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert_eq!(label.as_deref(), Some("Send to agent"));
+    s.press_with(sends, PointerButton::Primary);
+    s.until("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
 }
 
 /// The lines out of sight are not laid out when the Inbox opens, however many wait.
@@ -2951,10 +3042,12 @@ fn three_times_as_many_that_wait_are_not_three_times_the_work() {
         pulls(s.folder(), &names.iter().map(|it| &**it).collect::<Vec<_>>(), &[], &[]);
         s.until("all of them", |s| s.window.nova.desk.needs().len() == many);
         s.window.ui.take_flush_times();
-        inbox(&mut s);
+        s.press("#control");
+        read(&mut s);
         let work = s.window.ui.take_flush_times();
-        let lines = s.all(".need-line").len();
+        let lines = s.all(".mail-one").len();
         assert!((1..40).contains(&lines), "{lines} lines for one screen");
+        assert_eq!(lane(&s, "Needs you"), many.to_string());
         let nova = &s.window.nova;
         let rows = nova.see::<super::Mine>().0.borrow().through.rows(&nova.desk);
         let ids: Vec<_> = rows
@@ -2966,19 +3059,22 @@ fn three_times_as_many_that_wait_are_not_three_times_the_work() {
             .collect();
         assert_eq!(ids.len(), many);
         let last = format!("#{}", ids.last().unwrap());
-        assert!(s.all(&last).is_empty());
-        s.wheel(".centre-scroll", 20_000.0);
+        // What one could connect stands under all of them.
+        let last = "#connect-mail";
+        assert!(s.all(last).is_empty());
+        s.wheel(".mail-list", 20_000.0);
         s.run(500.0);
-        assert_eq!(s.all(&last).len(), 1);
-        assert!(s.all(".need-line").len() < 40);
+        assert_eq!(s.all(last).len(), 1);
+        assert!(s.all(".mail-one").len() < 40);
         work
     };
     let (some, all) = (work(80), work(240));
     assert!(all.laid_out < some.laid_out * 2 && all.restyled < some.restyled * 2, "{some:?}, and then {all:?}");
 }
 
-/// With the keys: so many further down, and from there all of the next.
+/// With the keys from the first line: so many further down, and from there all of the next.
 fn marks(s: &mut Screen, down: usize, next: usize) {
+    (0..30).for_each(|_| key(s, Key::Up));
     (0..down).for_each(|_| key(s, Key::Down));
     letter(s, 'x');
     (0..next).for_each(|_| key(s, Key::Down));
@@ -2988,27 +3084,30 @@ fn marks(s: &mut Screen, down: usize, next: usize) {
 #[test]
 fn what_i_choose_gets_one_answer_and_no_mark_sends_or_merges_anything() {
     let mut s = four_pulls();
-    let first = s.part(line(&s, "Search fix"), ".need-mark");
+    // Nothing is read meanwhile, so that Escape is for what is chosen.
+    key(&mut s, Key::Escape);
+    s.run(400.0);
+    let first = s.part(line(&s, "Search fix"), ".mail-box");
+    s.over(first);
     s.press_with(first, PointerButton::Primary);
-    assert!(s.says(".centre-picked").starts_with("1 chosen") && s.all(".need.marked").len() == 1);
+    assert!(s.says(".centre-picked").starts_with("1 chosen") && s.all(".mail-taken").len() == 1);
     assert!(!s.says(".centre-picked").contains("Merge"), "{}", s.says(".centre-picked"));
     key(&mut s, Key::Escape);
     assert!(s.all(".centre-picked").is_empty(), "Escape lets go");
     // From the first to the last with the keys.
     marks(&mut s, 0, 3);
     s.run(200.0);
-    assert!(
-        s.says(".centre-picked").starts_with(&format!("4 chosenTake it off this list{}", s.window.nova.desk.later().1)),
-        "{}",
-        s.says(".centre-picked")
-    );
+    // What is only for letters does not stand there for four that are none.
+    let bar = format!("4 chosenSend to agentClear{}", nova_desk::words::LATER);
+    let says = s.says(".centre-picked");
+    assert!(says.starts_with(&bar) && !says.contains("important"), "{says}");
     let ([x, y, w, h], pane) = (s.rect(s.one(".centre-picked")), s.rect(s.one(".centre.inbox")));
     assert!(x > pane[0] && x + w < pane[0] + pane[2] && y + h < pane[1] + pane[3], "it lies over the foot of the page");
     let last = s.rect(s.one("[data-does=\"none\"]"));
     assert!(last[0] + last[2] <= x + w - 6.0, "all its words are in it");
-    s.press("[data-does=\"all-take-it-off-this-list\"]");
+    s.press(".centre-picked [data-does=\"settle\"]");
     s.until("all are answered", |s| s.window.nova.desk.needs().is_empty());
-    assert!(s.says(".need-just").contains("4 chosen") && s.all(".centre-picked").is_empty());
+    assert!(s.says(".need-just").contains("4 things") && s.all(".centre-picked").is_empty());
     // The one with the long name ends before its time does, also where it is narrow.
     alt(&mut s, '5');
     s.window.ui.set_viewport(420.0, 860.0, 1.0);
@@ -3033,26 +3132,33 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
     let works = thread(&mut s, "say Counting\nwait", |s| s.says(".pane.on .answer").contains("Counting"));
     let one = asks(&mut s, "choose Red, Green\nwait");
     inbox(&mut s);
-    s.until("all of it is counted", |s| s.says(".inbox-four") == "AllNeeds you1In progress1LaterDone2");
+    s.until("all of it is counted", |s| {
+        ["Needs you", "In progress", "Later", "Done"].map(|it| lane(s, it)) == ["1", "1", "", "2"]
+    });
     s.run(300.0);
     let tops: Vec<f32> = s.all(".inbox-one .rolling").into_iter().map(|it| s.rect(it)[1]).collect();
     // The ways stand under each other in the sidebar, and so do their numbers.
-    assert!(tops.len() == 3 && tops.windows(2).all(|it| it[1] - it[0] >= 36.0), "one line each: {tops:?}");
+    assert!(tops.len() >= 3 && tops.windows(2).all(|it| it[1] - it[0] >= 36.0), "one line each: {tops:?}");
     let ends: Vec<f32> =
         s.all(".inbox-one .rail-many").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
     assert!(ends.iter().all(|it| (it - ends[0]).abs() < 1.0), "at one edge: {ends:?}");
-    // Of the three only what waits for one calls.
-    let calls: Vec<bool> = s
-        .all(".inbox-one .rolling")
+    // Of all of them only what waits for one calls.
+    let calls: Vec<String> = s
+        .all(".inbox-one")
         .into_iter()
-        .map(|it| &s.window.ui.node(it).style().computed)
-        .map(|it| Some(it.color(stencil_ui::css::Property::Color)) == it.var_color("--ask-words"))
+        .filter(|it| {
+            s.window.ui.query_all_in(*it, ".rolling").unwrap().into_iter().any(|it| {
+                let it = &s.window.ui.node(it).style().computed;
+                Some(it.color(stencil_ui::css::Property::Color)) == it.var_color("--ask-words")
+            })
+        })
+        .map(|it| s.window.ui.text_content(it))
         .collect();
-    assert_eq!(calls, [true, false, false]);
-    let (need, agent) = (format!("#need-{one}"), format!("#agent-{works}"));
+    assert_eq!(calls, ["Needs you1"]);
+    let (need, agent) = (format!("#mail-need-{one}"), format!("#agent-{works}"));
     let there = |s: &Screen| [&need, &agent, ".entry-done"].map(|it| s.all(it).len());
     let learned = |s: &Screen| s.each("[id^=knows-]").iter().any(|it| it.contains("Never on a Friday"));
-    assert_eq!((there(&s), learned(&s)), ([1, 1, 0], false), "what waits, and who works");
+    assert_eq!((there(&s), learned(&s)), ([1, 0, 0], false), "who works has a part of its own");
     for (n, want, knows) in [
         ('1', [1, 0, 0], false),
         ('2', [0, 1, 0], false),
@@ -3062,6 +3168,12 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
     ] {
         alt(&mut s, n);
         assert_eq!((there(&s), learned(&s)), (want, knows), "{n}");
+        if n == '5' {
+            // The Inbox gets every talk with an agent a moment later, also of one that still works.
+            s.until("the talks came in", |s| s.window.nova.desk.came().many() >= 3);
+            s.run(300.0);
+            assert_eq!((s.each(".mail-one .mail-title"), s.all(".entry-done").len()), (vec![], 2), "each of them once");
+        }
         // Memory and Library are places beside it, and no part of what came in.
         let apart = matches!(n, '3' | '4');
         assert_eq!((s.all(".inbox-one.on").len(), s.all(".rail-one.on").len()), (usize::from(!apart), 1), "{n}");
@@ -3079,46 +3191,47 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
     s.over(row);
     let settle = s.part(row, "[data-does=\"settle\"]");
     s.press_with(settle, PointerButton::Primary);
-    s.until("one less", |s| s.says(".inbox-four").ends_with("Done1"));
+    s.until("one less", |s| lane(s, "Done") == "1");
     key(&mut s, Key::Escape);
-    assert_eq!(there(&s), [1, 1, 0], "Escape shows everything again");
+    assert_eq!(there(&s), [1, 0, 0], "Escape shows everything again");
     // The same with the pointer, there and back.
-    let two = s.all(".inbox-one")[2];
+    let two = s.one("#way-in-progress");
     s.press_with(two, PointerButton::Primary);
     assert_eq!(there(&s), [0, 1, 0]);
     s.press_with(two, PointerButton::Primary);
-    assert_eq!(there(&s), [1, 1, 0]);
+    assert_eq!(there(&s), [1, 0, 0]);
 }
 
 #[test]
-fn many_stand_by_kind_and_nothing_is_cut_off_at_any_width() {
+fn many_stand_in_one_table_and_nothing_is_cut_off_at_any_width() {
     let mut s = Screen::new();
     pulls(s.folder(), &ASKED, &["Faster start"], &["Search fix"]);
     asks(&mut s, "ask rm -r builds/2026\nwait");
     s.until("all of them", |s| s.window.nova.desk.needs().len() == 11);
     inbox(&mut s);
-    assert_eq!(s.says("#kind-reviews"), "Reviews8");
+    assert_eq!(lane(&s, "Needs you"), "11");
+    assert!(!s.each(".table-part h3").contains(&"Reviews".to_owned()), "what it is says its own line");
     for (w, h) in [(1440.0, 900.0), (900.0, 700.0)] {
         s.window.ui.set_viewport(w, h, 1.0);
         s.run(300.0);
         let [left, _, wide, _] = s.rect(s.one(".centre.inbox"));
-        for what in [".inbox-one", ".need-line", ".need-answer", ".need-dots", ".need-kind"] {
-            for it in s.all(what) {
-                let [x, _, w, _] = s.rect(it);
+        let fits = |s: &mut Screen, what: &str| {
+            let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect();
+            assert!(!all.is_empty(), "{what} at {wide}");
+            for [x, _, w, _] in all {
                 assert!(x >= left && x + w <= left + wide + 0.5, "{what} at {wide}: {x} {w}");
             }
-        }
-        let tops: Vec<_> = s.all(".need-answer").into_iter().map(|it| s.rect(it)[1]).collect();
-        assert!(tops.len() == 2 && tops.iter().all(|it| *it == tops[0]), "one line of answers at {w}: {tops:?}");
+        };
+        fits(&mut s, ".inbox-one");
+        fits(&mut s, ".need-answer");
+        assert_eq!(s.all(".need-answer").len(), 2);
+        // Where there is no room for both, the lines are there again when nothing is read.
+        key(&mut s, Key::Escape);
+        s.run(400.0);
+        fits(&mut s, ".mail-one");
+        key(&mut s, Key::Enter);
+        read(&mut s);
     }
-    s.press("#kind-reviews");
-    s.run(300.0);
-    let hidden = |s: &Screen| {
-        s.all(".need-title").into_iter().filter(|it| s.window.ui.text_content(*it).contains("Smaller pictures")).count()
-    };
-    assert_eq!(hidden(&s), 0, "a press on the head folds them");
-    key(&mut s, Key::Enter);
-    assert_eq!(hidden(&s), 1, "and Enter opens them again");
 }
 
 /// What one can do comes over the end of a row, and its words have faded away before that.
@@ -3129,9 +3242,10 @@ fn no_word_of_a_row_is_cut_where_its_answers_begin() {
     for words in ["choose Red, Green\nwait", &format!("ask rm -r{long}\nwait"), "choose Left, Right\nwait"] {
         asks(&mut s, words);
     }
-    inbox(&mut s);
-    let rows = s.all(".need-line");
-    assert_eq!(rows.len(), 2);
+    s.press("#control");
+    read(&mut s);
+    let rows = s.all(".mail-row:has(.mail-waits)");
+    assert_eq!(rows.len(), 3);
     assert!(rows.iter().any(|it| s.window.ui.text_content(*it).contains("rm -r builds/2010")), "what it would do");
     for row in rows {
         let middle = |s: &mut Screen, what: &str| {
@@ -3139,17 +3253,14 @@ fn no_word_of_a_row_is_cut_where_its_answers_begin() {
             let [_, y, _, h] = s.rect(it);
             y + h / 2.0
         };
-        let (who, title) = (middle(&mut s, ".need-who"), middle(&mut s, ".need-title"));
+        let (who, title) = (middle(&mut s, ".mail-who"), middle(&mut s, ".mail-title"));
         assert!((who - title).abs() < 1.0, "one line, and not two: {who} and {title}");
         s.over(row);
         s.run(200.0);
-        let acts = s.part(row, ".now-acts");
-        let fade = s.window.ui.children(acts)[0];
-        assert_eq!(s.window.ui.node(fade).pseudo, Some(stencil_ui::css::PseudoElement::Before), "they fade");
-        let ([x, y, w, h], begins) = (s.rect(fade), s.rect(acts)[0]);
-        assert!(w >= 20.0 && x + w == begins, "{x} and {w} before {begins}");
-        let under = s.window.ui.hit_test(x + w / 2.0, y + h / 2.0).unwrap();
-        assert!(s.window.ui.closest(under, ".need-words").is_some(), "a press there is for the row");
+        let acts = s.part(row, ".mail-acts");
+        let begins = s.rect(acts)[0];
+        let first = s.rect(s.window.ui.children(acts)[0])[0];
+        assert!(first - begins >= 32.0, "they fade over {} before {first}", first - begins);
     }
 }
 
@@ -3220,7 +3331,7 @@ fn pictures_of_the_inbox() {
                 s.window.ui.set_viewport(w, h, 2.0);
                 s.run(700.0);
                 if name.ends_with("-over") {
-                    let all = s.all(".need-line");
+                    let all = s.all(".mail-one");
                     s.over(
                         all.iter()
                             .copied()
@@ -3290,24 +3401,22 @@ fn pictures_of_the_inbox() {
                 .into_iter()
                 .enumerate()
             {
-                let words = s.part(line(&s, says), ".need-words");
-                s.window.ui.focus(words);
-                key(&mut s, Key::Enter);
-                assert!(s.says(".need-large").contains(says), "{says}: {}", s.says(".need-large"));
+                let words = s.part(line(&s, says), ".mail-one");
+                s.press_with(words, PointerButton::Primary);
+                read(&mut s);
+                assert!(s.says(".mail-row.here").contains(says) && !s.says(".mail-open").is_empty(), "{says}");
                 if [ASKED[0], "Search fix"].contains(&says) {
                     shot(&mut s, &format!("kind-{n}-before"));
-                    s.press(".need-large [data-does=\"check\"]");
-                    s.until("it was read", |s| !s.all(".need-large .need-said").is_empty());
+                    s.press(".mail-open [data-does=\"check\"]");
+                    s.until("it was read", |s| !s.all(".mail-open .need-said").is_empty());
                 }
                 s.over_nothing();
                 shot(&mut s, &format!("kind-{n}"));
             }
-            let first = s.part(s.all(".need-line")[0], ".need-words");
-            s.window.ui.focus(first);
-            key(&mut s, Key::Enter);
+            key(&mut s, Key::Escape);
             marks(&mut s, 4, 3);
             shot(&mut s, "25-chosen");
-            s.press("[data-does=\"all-take-it-off-this-list\"]");
+            s.press(".centre-picked [data-does=\"settle\"]");
             for (n, name) in [('2', "25-works"), ('3', "25-learned"), ('5', "25-done")] {
                 alt(&mut s, n);
                 shot(&mut s, name);
@@ -3828,7 +3937,7 @@ fn what_stands_under_each_other_begins_on_one_edge() {
 fn a_long_inbox_fades_where_it_goes_on() {
     use stencil_ui::css::{Image, Property, Value};
     let mut s = Screen::new();
-    let fades = |s: &Screen| matches!(s.window.ui.node(s.one(".centre-scroll")).style().computed.get(Property::MaskImage), Value::Images(all) if matches!(all.first(), Some(Image::Linear(_))));
+    let fades = |s: &Screen| matches!(s.window.ui.node(s.one(".mail-list")).style().computed.get(Property::MaskImage), Value::Images(all) if matches!(all.first(), Some(Image::Linear(_))));
     inbox(&mut s);
     assert!(!fades(&s), "all of it is there");
     pulls(s.folder(), &ASKED, &["Faster start"], &["Search fix"]);
@@ -3843,15 +3952,16 @@ fn a_long_inbox_fades_where_it_goes_on() {
 fn a_marked_row_shows_its_tick_also_without_the_pointer() {
     use stencil_ui::css::Property;
     let mut s = four_pulls();
-    let mark = s.part(line(&s, "Search fix"), ".need-mark");
+    let mark = s.part(line(&s, "Search fix"), ".mail-box");
+    s.over(mark);
     s.press_with(mark, PointerButton::Primary);
     s.over_nothing();
     s.run(300.0);
-    let tick = s.one(".marked .need-box .ico");
+    let tick = s.one(".mail-taken .mail-box .ico");
     let seen = |s: &Screen, it| s.window.ui.node(it).style().computed.number(Property::Opacity).unwrap_or(1.0);
-    assert_eq!((seen(&s, tick), seen(&s, s.one(".marked .need-box"))), (1.0, 1.0));
-    // The box of the others is empty: what they are does not lie in it.
-    let others = s.all(".need:not(.marked) button.need-mark .ico");
+    assert_eq!((seen(&s, tick), seen(&s, s.one(".mail-taken .mail-box"))), (1.0, 1.0));
+    // The others show what they are, and no box.
+    let others = s.all(".mail-row:not(.mail-taken) > .mail-box");
     assert!(others.len() > 1 && others.iter().all(|it| seen(&s, *it) == 0.0), "{}", others.len());
 }
 
@@ -4098,12 +4208,12 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
 fn the_empty_inbox_names_the_action_and_has_no_second_logo() {
     let mut s = Screen::new();
     inbox(&mut s);
-    assert_eq!(s.says(".through-says"), "Nothing needs you.");
-    assert_eq!(s.says("#connect-mail"), "Connect a mailbox");
-    assert_eq!(s.window.ui.children(s.one(".through")).len(), 1, "one sentence is all");
+    s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
+    assert_eq!(s.says(".table-none"), "Nothing came in yet.", "one sentence is all");
+    // The table is there also when nothing stands in it, with its head and its search.
+    assert_eq!((s.all(".table-head").len(), s.all("#find-came").len()), (1, 1));
     // 25 December: "Inbox: I'd like to see some of the connector stuff."
-    assert_eq!(s.each(".comes-in button"), ["Connect a mailbox", "Connect GitHub", "Connect Linear"]);
-    assert!(s.all(".comes-in > span").is_empty(), "the button says it");
+    assert_eq!(s.each(".mail-offer .mail-who"), ["Mail", "GitHub", "Linear", "Notion", "Sentry", "Vercel"]);
     s.press("#connect-linear");
     assert_eq!(s.window.nova.desk.over(), nova_desk::Over::Settings, "a press begins there");
 }
@@ -4115,9 +4225,9 @@ fn a_narrow_review_still_names_its_project() {
     s.until("five reviews", |s| s.window.nova.desk.needs().len() == 5);
     s.window.ui.set_viewport(900.0, 700.0, 2.0);
     inbox(&mut s);
-    let places = s.all(".need-line .need-where");
-    assert_eq!(places.len(), 4);
-    assert!(places.into_iter().all(|id| s.rect(id)[2] > 0.0));
+    let places = s.each(".mail-one .mail-by-whom");
+    assert_eq!(places.len(), 5);
+    assert!(s.says(".mail-open .mail-from").contains("shop"), "{}", s.says(".mail-open"));
 }
 
 /// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::tests::pictures_of_an_empty_inbox`
@@ -4297,7 +4407,10 @@ fn a_question_without_words_says_at_least_that_it_is_one() {
         d.hear("other", Down::Rows { rev: 1, rows: vec![Row::Workspace(space), Row::Thing(it)], anew: true });
     });
     s.press("#control");
-    s.until("it is large", |s| !s.all(".need-large").is_empty());
+    s.until("its line", |s| s.all(ASKS).len() == 1);
+    assert!(s.says(".mail-one .mail-title").contains("question"), "{}", s.says(".centre"));
+    s.press(ASKS);
+    read(&mut s);
     assert_eq!(s.says(".need-large h2"), "It has a question for you");
 }
 
@@ -4307,7 +4420,8 @@ fn many_known(s: &mut Screen) {
     crate::news::CAME.set(Some(Default::default()));
     for n in 0..320 {
         let folder = (n % 2 == 1).then(|| "/work/shop".to_owned());
-        s.window.nova.act(|d| _ = d.remember(0, "Prices in kroner, with tax", folder));
+        // Of two that say the same in one place the engine takes only one back.
+        s.window.nova.act(|d| _ = d.remember(0, &format!("Prices in kroner, with tax {n}"), folder));
     }
     s.until("all kept", |s| s.window.nova.desk.memories().len() == 320);
     // They are there at once. Each word of the engine that it has one draws the page again, for as long as those come.
@@ -4383,6 +4497,8 @@ fn of_many_memories_only_those_in_sight_are_made() {
     assert_eq!(s.each(".centre-list .need-undo").len(), 1);
     s.press(".centre-list .need-undo");
     s.until("it is back", |s| s.window.nova.desk.memories().len() == 320);
+    s.live(1_000.0, |_, _| ());
+    assert_eq!(s.window.nova.desk.memories().len(), 320, "it stays when the engine has answered");
     // The keys lead out of what is in sight.
     let here = |s: &mut Screen| s.all(".centre-list .row-of.here").first().map(|it| s.rect(*it));
     for _ in 0..40 {

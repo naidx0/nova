@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use nova_desk::{HERE, Need, View, words};
-use nova_model::{Kind, ThingId};
+use nova_model::ThingId;
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -18,8 +18,8 @@ use crate::pages::{self, Hit, Is};
 use crate::press::{drawn_in, focus, opens, press, soon};
 use crate::start::Icon;
 use crate::talk::{self, folders, models, projects};
-use crate::top::{self, bundles};
-use crate::{control, marks, panes, plugs, rove, terminal};
+use crate::top::bundles;
+use crate::{control, marks, plugs, rove, terminal};
 
 #[cfg(test)]
 mod down_tests;
@@ -217,6 +217,9 @@ fn beside(nova: &Nova, thing: ThingId) -> Option<ThingId> {
 
 /// What waits for the person, and what they can go on with.
 fn sessions(nova: &Nova) -> (Vec<ThingId>, Vec<ThingId>) {
+    if !pages::has_sessions(nova) {
+        return (vec![], vec![]);
+    }
     let asks = nova.desk.needs().iter().filter_map(|it| if let Need::Asks(id) = it { Some(*id) } else { None });
     let waits: Vec<_> = asks.take(WAITS).collect();
     let lately = nova.desk.threads().iter().copied().filter(|it| !waits.contains(it)).take(LATELY).collect();
@@ -243,7 +246,10 @@ fn rest(nova: &Nova) -> impl Iterator<Item = ThingId> {
 
 /// There is more than stands under the box at rest.
 fn goes_on(nova: &Nova, thing: ThingId) -> bool {
-    !pages::begins(nova, thing) && nova.desk.side_for(thing).is_none() && rest(nova).next().is_some()
+    pages::has_sessions(nova)
+        && !pages::begins(nova, thing)
+        && nova.desk.side_for(thing).is_none()
+        && rest(nova).next().is_some()
 }
 
 /// Whether this new tab shows this session by itself.
@@ -263,15 +269,19 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
     let (waits, lately) = sessions(nova);
     let (more, down) = (goes_on(nova, thing), nova.see::<Down>().0.contains(&thing));
     ui!(retain doc, at_ =>
-        <div class="others" on:keydown={move |doc: &mut Document, ev: &mut Event| walks(doc, ev, thing)}>
+        <div class="others" class:by-talk={nova.desk.side_for(thing).is_some()} on:keydown={move |doc: &mut Document, ev: &mut Event| walks(doc, ev, thing)}>
             if let Some(talk) = side {
                 {|doc: &mut Document, at| runs::draw(doc, at, nova, thing, talk)}
+            }
+            if side.is_some() && blank {
+                {|doc: &mut Document, at| pages::sites(doc, at, nova, thing, true)}
             }
             // Also over what a page is offered: it is the way back.
             if side.is_none() && (ways.is_empty() || web && nova.desk.paper(thing).text.is_empty()) {
                 {|doc: &mut Document, at| kinds(doc, at, nova, thing)}
+                {|doc: &mut Document, at| pages::sites(doc, at, nova, thing, false)}
             }
-            if ways.is_empty() && side.is_none() {
+            if ways.is_empty() && side.is_none() && !web {
                 for (name, its) in [("Needs you", &waits), ("Go on with", &lately)].into_iter().filter(|it| !it.1.is_empty()), key = name {
                     <div class="lasts" role="group" aria-label={name}>
                         <h3 class="head">{name}</h3>
@@ -281,9 +291,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 if !more || down {
                     <div class:further={more} exit={ExitTransition::class("bye")}>
                         if more { <div>{|doc: &mut Document, at| all(doc, at, nova)}</div> }
-                        {|doc: &mut Document, at| closed(doc, at, nova, thing, None, &|id| waits.contains(&id) || lately.contains(&id) || more && is_listed(nova, id))}
                         {|doc: &mut Document, at| bundles::kept(doc, at, nova)}
-                        {|doc: &mut Document, at| pages::bookmarks(doc, at, nova, thing)}
                     </div>
                 }
             }
@@ -293,20 +301,10 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                         <div on:pointermove={move |doc: &mut Document, _: &mut Event| { let to = to.clone(); soon(doc, move |n| pages::near(n, &to)) }}>{|doc: &mut Document, at| one(doc, at, nova, thing, way, if turns == Some(i) { "Tab" } else if i == meant { "Enter" } else if i == meant + 1 { "Down" } else { "" })}</div>
                     }
                 </div>
-                if blank && side.is_none() { {|doc: &mut Document, at| closed(doc, at, nova, thing, None, &|_| false)} }
-                if blank {
-                    {|doc: &mut Document, at| bundles::kept(doc, at, nova)}
-                    {|doc: &mut Document, at| pages::bookmarks(doc, at, nova, thing)}
-                }
             }
-            if side.is_some() { {|doc: &mut Document, at| closed(doc, at, nova, thing, side, &|_| false)} }
+            if web && blank { {|doc: &mut Document, at| bundles::kept(doc, at, nova)} }
         </div>
     )
-}
-
-/// It stands among all of them: a page never does.
-fn is_listed(nova: &Nova, id: ThingId) -> bool {
-    nova.desk.thing(id).is_some_and(|it| !matches!(it.kind, Kind::Page { .. }))
 }
 
 #[cfg(test)]
@@ -440,48 +438,6 @@ pub fn to_top(doc: &mut Document, from: NodeId, thing: ThingId) -> bool {
     doc.scroll_to(page, 0.0, 0.0, ScrollBehavior::Auto);
     focus(doc, &box_id(thing));
     was
-}
-
-/// What the person closed, the last one first: a press opens it as it was, in place of the new tab. `beside`: only what
-/// stood beside this session. `named`: these stand on the page already.
-fn closed(
-    doc: &mut Document,
-    at: NodeId,
-    nova: &Nova,
-    new: ThingId,
-    beside: Option<ThingId>,
-    named: &dyn Fn(ThingId) -> bool,
-) -> NodeId {
-    let mut all = nova.desk.closed_lately(beside);
-    all.retain(|it| !matches!(it.view, View::Thing(id) if named(id)));
-    if all.is_empty() {
-        // Without a place of its own nobody meets a list of nothing, and no gap says that there is one.
-        return ui!(retain doc, at => <i class="away"></i>);
-    }
-    ui!(retain doc, at =>
-        <div class="lasts closed" role="group" aria-label="Recently closed">
-            <h3 class="head">"Recently closed"</h3>
-            for it in all.iter(), key = it.tab {
-                <div>{|doc: &mut Document, at| {
-                    let (tab, view) = (it.tab, it.view);
-                    let name = panes::called(nova, view);
-                    let of = it.beside.filter(|_| beside.is_none()).map(|it| panes::called(nova, View::Thing(it)));
-                    pages::leads(
-                        doc,
-                        at,
-                        false,
-                        |doc, at| ui!(retain doc, at => <span class="goes-picture">{|doc: &mut Document, at| top::sign(doc, at, nova, view, false)}</span>),
-                        [&name, of.as_deref().unwrap_or("")],
-                        it.when.map_or(pages::End::says(""), pages::End::Ago),
-                        opens(move |n| n.act_then_type(|d| {
-                            d.open_closed(tab);
-                            d.leaves(new);
-                        })),
-                    )
-                }}</div>
-            }
-        </div>
-    )
 }
 
 /// What it can be, for who would rather press. Also where nobody can answer: none of them but one needs an agent.

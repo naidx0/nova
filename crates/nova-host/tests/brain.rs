@@ -57,7 +57,11 @@ impl Post {
 }
 
 async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
-    let Reach::Program { command, args } = Reach::to_mailbox("me@example.com", &post.imap, &post.smtp) else {
+    mailbox_of(w, post, "me@example.com").await
+}
+
+async fn mailbox_of(w: &mut Window, post: &PostOffice, address: &str) -> Option<ServerId> {
+    let Reach::Program { command, args } = Reach::to_mailbox(address, &post.imap, &post.smtp) else {
         return None;
     };
     let text = json!({"command": command, "args": args, "env": {"PASSWORD": "abcd"}}).to_string();
@@ -157,6 +161,54 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
     s.w.ok(Act::Server(DoServer::Drop { id })).await;
     s.asked(AskBrain::Now).await;
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != letter.id));
+}
+
+/// What is cleared here changes nothing in the mailbox but that it is read.
+#[tokio::test]
+async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_that_is_taken_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let two = "From: Ada <ada@example.com>\nSubject: Plums\nMessage-ID: <plums@example.com>\n\nThe first are ripe.\n";
+    let post = PostOffice::open("abcd", &[two, LETTER]).unwrap();
+    post.reads(1);
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    let all = s.stream(Which::Open).await.talks;
+    let of = |title: &str| all.iter().find(|it| it.title == title).unwrap_or_else(|| panic!("{all:?}")).id;
+    let (paper, plums) = (of("Paper"), of("Plums"));
+    let clear = |talks: Vec<i64>| AskBrain::Do { talks, does: DoTalk::Done, how: How::default() };
+    let until = async |read: &[usize]| {
+        for _ in 0..200 {
+            if post.is_read() == read {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("{:?} are read and not {read:?}: {:?}", post.is_read(), post.heard());
+    };
+    let GotBrain::Did(batch) = s.asked(clear(vec![paper, plums])).await else { panic!("not done") };
+    until(&[1, 2]).await;
+    s.asked(AskBrain::Undo(batch)).await;
+    // The one that the person had read before stays read.
+    until(&[1]).await;
+    assert_eq!(post.changes(), ["UID STORE 2 +FLAGS.SILENT (\\Seen)", "UID STORE 2 -FLAGS.SILENT (\\Seen)"]);
+
+    // Nobody reaches it: here it is cleared all the same, and the mailbox hears it later.
+    post.goes_away(true);
+    s.asked(clear(vec![paper])).await;
+    assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != paper));
+    s.asked(AskBrain::Now).await;
+    assert_eq!(post.is_read(), [1]);
+    post.goes_away(false);
+    s.asked(AskBrain::Now).await;
+    until(&[1, 2]).await;
+    // To put it off or to look at it is no word to the mailbox.
+    s.asked(AskBrain::Do { talks: vec![paper], does: DoTalk::New, how: How::default() }).await;
+    s.asked(AskBrain::Do { talks: vec![paper], does: DoTalk::Later(i64::MAX / 2), how: How::default() }).await;
+    s.asked(AskBrain::Now).await;
+    assert_eq!((post.changes().len(), post.sent().len(), post.kept().len()), (3, 0, 0), "{:?}", post.changes());
 }
 
 fn sources(it: &Stream) -> Vec<(&str, &str)> {
@@ -969,4 +1021,87 @@ async fn what_an_agent_did_on_another_computer_is_done_here_and_taken_back_by_it
     assert_eq!(s.asked(AskBrain::Moved { since: 0, back: 0 }).await, moved, "it does not go round");
     assert_eq!(s.asked(AskBrain::Back(key)).await, GotBrain::Well);
     assert!(s.stream(Which::Open).await.talks.iter().any(|it| it.id == letter.id));
+}
+
+/// The last letters are here. The rest comes when one opens it, also what the person wrote, and nothing is marked there.
+#[tokio::test]
+async fn a_conversation_is_whole_when_it_is_opened_and_known_by_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let day = |ago: i64| {
+        let at = chrono::DateTime::from_timestamp(nova_store::now() / 1_000 - ago * 86_400, 0).unwrap();
+        at.to_rfc2822()
+    };
+    let letter = |n: i64, from: &str, before: &str| {
+        let ago = 1 + 30 * (7 - n);
+        format!(
+            "From: {from}\nTo: all@example.com\nSubject: Boat\nMessage-ID: <n{n}@example.com>\n{before}Date: {}\n\nWord {n}.\n",
+            day(ago)
+        )
+    };
+    let of = "References: <n1@example.com>\n";
+    let post = PostOffice::open(
+        "abcd",
+        &[&letter(1, "ada@example.com", ""), &letter(3, "bo@example.com", of), &letter(7, "ada@example.com", of)],
+    )
+    .unwrap();
+    post.writes(&letter(2, "me@example.com", of));
+    post.archives(&letter(4, "ada@example.com", of));
+    post.writes(&letter(5, "me@example.com", of));
+    post.archives(&letter(6, "bo@example.com", of));
+    post.thread("Subject: Boat", 255);
+    let _host = Engine::start(folder.path());
+    let mut s = Post::open(folder.path());
+    if mailbox(&mut s.w, &post).await.is_none() {
+        return;
+    }
+    s.asked(AskBrain::Now).await;
+    let open = s.stream(Which::Open).await;
+    let it = open.talks.iter().find(|it| it.title == "Boat").unwrap().clone();
+    assert_eq!(open.feeds.iter().find(|one| one.key == it.feed).unwrap().site, "Gmail");
+    let url = "https://mail.google.com/mail/u/?authuser=me%40example.com#all/ff";
+    assert_eq!(it.url.as_deref(), Some(url));
+    assert_eq!(s.asked(AskBrain::Place(it.id)).await, GotBrain::Place(Some(url.into())));
+    assert!(!post.heard().iter().any(|it| it.contains("SEARCH ALL X-GM-THRID")), "nobody asks for all of it ahead");
+    let words = |it: GotBrain| {
+        let GotBrain::Talk { entries, .. } = it else { panic!("{it:?}") };
+        entries.into_iter().map(|it| (it.text.trim().to_owned(), it.mine)).collect::<Vec<_>>()
+    };
+    let at_once = words(s.asked(AskBrain::Talk(it.id)).await);
+    assert!(at_once.len() < 7 && at_once.last().unwrap().0 == "Word 7.", "{at_once:?}");
+    let whole = words(s.asked(AskBrain::Whole(it.id)).await);
+    let all: Vec<_> = (1..8).map(|n| (format!("Word {n}."), n == 2 || n == 5)).collect();
+    assert_eq!(whole, all);
+    assert_eq!(post.changes(), [""; 0], "nothing is marked");
+    // Nobody reaches it any more: what is here is there all the same.
+    post.goes_away(true);
+    assert_eq!(words(s.asked(AskBrain::Whole(it.id)).await).len(), 7);
+}
+
+/// Gmail opens the first account of the browser if nobody says which one is meant.
+#[tokio::test]
+async fn one_letter_in_two_mailboxes_has_its_place_in_each_of_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let letter = "From: ada@example.com\nTo: me@example.com, shop@example.com\nSubject: Boat\n\
+        Message-ID: <n1@example.com>\n\nIt floats.\n";
+    let (mine, shop) = (PostOffice::open("abcd", &[letter]).unwrap(), PostOffice::open("abcd", &[letter]).unwrap());
+    mine.thread("Subject: Boat", 255);
+    shop.thread("Subject: Boat", 254);
+    let _host = Engine::start(folder.path());
+    let mut s = Post::open(folder.path());
+    for (post, address) in [(&mine, "me@example.com"), (&shop, "shop@example.com")] {
+        if mailbox_of(&mut s.w, post, address).await.is_none() {
+            return;
+        }
+    }
+    s.asked(AskBrain::Now).await;
+    let open = s.stream(Which::Open).await;
+    let mut places = Vec::new();
+    for it in open.talks.iter().filter(|it| it.title == "Boat") {
+        let GotBrain::Place(Some(url)) = s.asked(AskBrain::Place(it.id)).await else { panic!("no place: {it:?}") };
+        places.push(url);
+    }
+    places.sort();
+    let at =
+        |who: &str, number: &str| format!("https://mail.google.com/mail/u/?authuser={who}%40example.com#all/{number}");
+    assert_eq!(places, [at("me", "ff"), at("shop", "fe")]);
 }

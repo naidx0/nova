@@ -2,12 +2,22 @@
 // a few times a second.
 (() => {
   let left = 20, last = "";
+  // On Windows the engine gives us the way to say it a moment after the document began. Until then all wait in one list, so
+  // that the first error is told first.
+  const waits = [];
+  let times = 0;
+  const goes = () => {
+    if (globalThis.novaLogs) for (const words of waits.splice(0)) novaLogs(words);
+    else if (times++ < 60) setTimeout(goes, times < 30 ? 10 : 100);
+    else waits.length = 0;
+  };
+  const tell = (words) => { if (waits.push(words) === 1) goes(); };
   const say = (what) => {
     const words = JSON.stringify(what);
     if (words === last && what.console === undefined) return;
     last = words;
     if (left === 20) setTimeout(() => { left = 20; last = ""; }, 1000);
-    if (left-- > 0) novaLogs(words);
+    if (left-- > 0) tell(words);
   };
   const cut = (words) => String(words).slice(0, 500);
   addEventListener("error", (e) => {

@@ -211,6 +211,123 @@ fn with_less_motion_the_lines_are_gone_in_one_picture() {
     assert_eq!(seen, [188, 28]);
 }
 
+/// So many in one block, all at work, called "Part 1" and so on as they were sent.
+fn parts(s: &mut Screen, many: usize) -> Vec<ThingId> {
+    let (_, who) = job(s, many, 0);
+    let rows = who.iter().enumerate().map(|(n, it)| {
+        let it = s.window.nova.desk.thing(*it).unwrap().clone();
+        Row::Thing(Thing { rev: 650, name: format!("Part {}", n + 1), ..it })
+    });
+    let rows = rows.collect();
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 650, rows, anew: false }));
+    away(s);
+    s.run(600.0);
+    who
+}
+
+/// Who has a line, without one that is on its way out, and where each is seen.
+fn has_line(s: &mut Screen) -> Vec<(usize, f32)> {
+    let cards = s.all(".job-lines > .crew-card:not(.bye)");
+    let number = |s: &Screen, it| {
+        let name = s.window.ui.query_all_in(it, ".helper-name .fades").unwrap()[0];
+        s.window.ui.text_content(name).trim_start_matches("Part ").parse().unwrap()
+    };
+    cards.into_iter().map(|it| (number(s, it), s.rect(it)[1])).collect()
+}
+
+/// What matters is who works. Of 36 of which fifteen end those at work have the lines: one that is done keeps its own for two
+/// seconds, then the next at work comes in at the end, not more than once a second and all in one movement.
+#[test]
+fn of_many_those_at_work_have_the_lines() {
+    let mut s = Screen::new();
+    s.window.rate.screen = 120.0;
+    let who = parts(&mut s, 36);
+    let numbers = |all: &[(usize, f32)]| all.iter().map(|it| it.0).collect::<Vec<_>>();
+    let mut last = has_line(&mut s);
+    assert_eq!(numbers(&last), (1..=8).collect::<Vec<_>>());
+    let more = |s: &mut Screen| s.rect(s.one(".job-more"))[1];
+    let (under, start) = (more(&mut s), s.now);
+    let (mut ended, mut changes) = (vec![], vec![]);
+    while s.now < start + 14_000.0 {
+        // One ends in each third of a second.
+        if ended.len() < 15 && s.now >= start + 330.0 * ended.len() as f64 {
+            all_done(&mut s, &who[ended.len()..=ended.len()], 700 + ended.len() as u64);
+            ended.push(s.now);
+        }
+        let next = s.now + 1000.0 / 120.0;
+        s.frame_at(next);
+        let now = has_line(&mut s);
+        assert!(now.len() == 8 && now.windows(2).all(|it| it[0].0 < it[1].0), "as they were sent: {now:?}");
+        assert!((more(&mut s) - under).abs() < 0.6, "nothing under them moves");
+        // The edge of what comes up covers the one that goes. Where it is seen and where it is can be a picture apart.
+        if changes.last().is_some_and(|it: &(f64, Vec<usize>)| s.now - it.0 < 80.0) {
+            for goes in s.all(".job-lines > .bye") {
+                let y = s.rect(goes)[1];
+                let ends = y + crate::glide::shown(&s.window.ui, goes, 32.0).clamp(0.0, 32.0);
+                let mixes = now.iter().find(|it| it.1 + 32.0 > y + 1.0 && it.1 < ends - 16.0);
+                assert!(mixes.is_none() || ends <= y, "{mixes:?} over one from {y} to {ends}");
+            }
+        }
+        for (who, y) in &now {
+            let Some((_, was)) = last.iter().find(|it| it.0 == *who) else { continue };
+            assert!(*y <= was + 0.6, "{who} never goes down: {was} to {y}");
+        }
+        let gone: Vec<_> = numbers(&last).into_iter().filter(|it| !numbers(&now).contains(it)).collect();
+        if !gone.is_empty() {
+            // Those that stay are seen where they were, and set out from there.
+            let jumps = now.iter().filter_map(|it| Some(last.iter().find(|was| was.0 == it.0)?.1 - it.1));
+            let jumps = jumps.fold(0.0, f32::max);
+            assert!(jumps < 0.5 * 32.0 * gone.len() as f32 + 1.0, "{gone:?} jump {jumps}");
+            for it in &gone {
+                assert!(s.now - ended[it - 1] >= 1_990.0, "{it} was seen done: {}", s.now - ended[it - 1]);
+            }
+            changes.push((s.now, gone));
+        }
+        last = now;
+    }
+    assert_eq!(numbers(&last), (16..=23).collect::<Vec<_>>());
+    assert!(changes.windows(2).all(|it| it[1].0 - it[0].0 >= 990.0), "{changes:?}");
+    assert!(changes.len() < 12 && changes.iter().any(|it| it.1.len() > 1), "several go together: {changes:?}");
+    assert_eq!((s.says(".job-name"), s.says(".job-done")), ("36 helpers".into(), "21 at work, 15 done".into()));
+    assert_eq!(s.says(".job-more"), "28 more");
+}
+
+/// Under the pointer no line changes. When it left all of it is caught up with at once.
+#[test]
+fn no_line_changes_where_somebody_is() {
+    let mut s = Screen::new();
+    let who = parts(&mut s, 36);
+    let numbers = |s: &mut Screen| has_line(s).iter().map(|it| it.0).collect::<Vec<_>>();
+    let [x, y, ..] = s.rect(s.all(".job .helper")[2]);
+    moves_to(&mut s, x + 60.0, y + 10.0);
+    all_done(&mut s, &who[..5], 700);
+    s.run(5_000.0);
+    assert_eq!(numbers(&mut s), (1..=8).collect::<Vec<_>>());
+    away(&mut s);
+    s.run(100.0);
+    assert_eq!(numbers(&mut s), (6..=13).collect::<Vec<_>>());
+}
+
+/// 36 of which fifteen end one after the other, 120 pictures a second: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_lines_that_change() {
+    let folder = std::path::PathBuf::from(std::env::var("NOVA_PICTURES").expect("a folder for the film"));
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 620.0, 2.0);
+    s.window.rate.screen = 120.0;
+    let who = parts(&mut s, 36);
+    for n in 0..960_usize {
+        if n.is_multiple_of(40) && n / 40 < 15 {
+            all_done(&mut s, &who[n / 40..=n / 40], 700 + n as u64);
+        }
+        let next = s.now + 1000.0 / 120.0;
+        s.frame_at(next);
+        s.picture(&folder.join(format!("lines-{n:04}.png")));
+    }
+    assert_eq!(s.all(".job-lines > .crew-card:not(.bye)").len(), 8);
+}
+
 /// Five finish one after the other while the answer is being written below them, 120 pictures a second:
 /// `NOVA_PICTURES=<folder>`, and `ffmpeg` makes a film of them.
 #[test]

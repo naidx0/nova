@@ -117,7 +117,10 @@ pub fn share_front(nova: &mut Nova) {
 /// In a room a file that goes with a message goes to everybody in it.
 pub fn share_files(nova: &mut Nova, thing: ThingId) {
     if mine(nova, thing) {
-        for path in nova.desk.paper(thing).files.to_vec() {
+        // What Nova keeps in the box under a name of its own is no file.
+        for path in
+            nova.desk.paper(thing).files.iter().filter(|it| !it.starts_with("nova:")).cloned().collect::<Vec<_>>()
+        {
             nova.act(|d| d.put_in(thing, Share::File { path }));
         }
     }

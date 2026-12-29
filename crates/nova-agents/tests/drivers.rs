@@ -3116,6 +3116,8 @@ async fn claude_hears_of_each_page_that_it_reached_for_at_once() {
             _ => {}
         }
     }
+    // Two for one page are asked about once when both are here before the answer, and else one after the other.
+    asked.dedup();
     assert_eq!(asked, ["https://example.com", "https://example.com/other"]);
     assert_eq!(said.matches("Open already: https://example.com. ").count(), 2, "{said}");
     assert_eq!(said.matches("Open already: https://example.com/other. ").count(), 1, "{said}");
