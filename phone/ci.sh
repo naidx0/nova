@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${OUT:?Set OUT to an empty absolute directory}"
 export CARGO_PROFILE_DEV_DEBUG=0
+began=$SECONDS
+bash phone/test_schedule.sh
 xcodebuild -version | tee "$OUT/machine.txt"
 xcrun simctl list devices available | grep -E "^--|iPhone" >> "$OUT/machine.txt"
 (cd phone && python3 -B -m unittest test_metrics)
@@ -22,7 +24,10 @@ work=$(mktemp -d)
 walk() (
     set -euo pipefail
     export NOVA_CASE=$1 NOVA_ULTRA=$3 NOVA_LARGE_TEXT=$4
+    lane=$work/$5
     tmp=$work/$1
+    started_walk=$SECONDS
+    unit_status=0
     evidence=$OUT
     if [[ $1 != phone ]]; then evidence=$OUT/$1; fi
     device=$2
@@ -43,6 +48,7 @@ walk() (
             failure "$NOVA_CASE" "$device" "$step"
         fi
         if [[ $finished == 0 ]]; then cleanup; fi
+        printf '%s finished after %s s, elapsed %s s.\n' "$NOVA_CASE" "$((SECONDS-started_walk))" "$((SECONDS-began))" >> "$OUT/summary.md"
         exit "$result"
     }
     mkdir -p "$tmp" "$evidence"
@@ -94,7 +100,12 @@ walk() (
     read -r NOVA_FIXTURE < "$tmp/control"
     export NOVA_FIXTURE
     [[ $NOVA_FIXTURE == http://127.0.0.1:* ]]
-    cd phone
+    if [[ ! -d $lane ]]; then
+        mkdir -p "$lane"
+        cp -R phone/{App,Tests,Shared,Walk,Widget,project.yml} "$lane/"
+        cp -R "$root/phone/NovaCore.xcframework" "$lane/NovaCore.xcframework"
+    fi
+    cd "$lane"
     step="project generation"
     xcodegen generate --spec project.yml
     grep -Fq "$NOVA_FIXTURE" Nova.xcodeproj/xcshareddata/xcschemes/Nova.xcscheme
@@ -109,25 +120,30 @@ print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=T
     udid=$(xcrun simctl create "Nova $1" "$model" "$runtime")
     step="simulator boot"
     xcrun simctl bootstatus "$udid" -b
-    build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$work/Derived" -parallel-testing-enabled NO)
+    build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$lane/Derived" -parallel-testing-enabled NO)
     step="build for testing"
     "${build[@]}" build-for-testing
-    app="$work/Derived/Build/Products/Debug-iphonesimulator/Nova.app"
+    app="$lane/Derived/Build/Products/Debug-iphonesimulator/Nova.app"
     step="version check"
     for key in CFBundleVersion CFBundleShortVersionString; do
         main=$(plutil -extract "$key" raw "$app/Info.plist")
         widget=$(plutil -extract "$key" raw "$app/PlugIns/NovaWidget.appex/Info.plist")
         [[ -n $main && $main == "$widget" ]]
     done
-    if [[ $1 == phone ]]; then
+    if [[ $1 == scan ]]; then
         step="NovaTests"
-        "${build[@]}" test-without-building -only-testing:NovaTests
+        # Preserve a failed unit result even if the separate QR walk succeeds.
+        "${build[@]}" test-without-building -only-testing:NovaTests || {
+            failure "$1" "$device" "$step"
+            unit_status=1
+        }
+    else
+        step="recording setup"
+        started=$(python3 -c 'import time; print(time.time())')
+        echo "$started" > "$tmp/started"
+        xcrun simctl io "$udid" recordVideo --codec=h264 "$tmp/walk.mp4" &
+        film=$!
     fi
-    step="recording setup"
-    started=$(python3 -c 'import time; print(time.time())')
-    echo "$started" > "$tmp/started"
-    xcrun simctl io "$udid" recordVideo --codec=h264 "$tmp/walk.mp4" &
-    film=$!
     step="PhoneWalk"
     "${build[@]}" test-without-building -only-testing:PhoneWalk -resultBundlePath "$tmp/walk.xcresult" | tee "$tmp/walk.log"
     if [[ $1 == phone ]]; then
@@ -151,11 +167,16 @@ PYTHON
     finished=1
     step="simulator cleanup"
     cleanup
-    files=("${films[@]}")
+    files=(01-Pair.png 02-Sessions.png 20-Camera.png)
+    if [[ $1 != scan ]]; then
+        files+=(03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png
+                09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png
+                15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png "${films[@]}")
+    fi
     if [[ $1 == phone ]]; then
         files+=(17-Logbook.png)
     fi
-    for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png "${files[@]}"; do
+    for file in "${files[@]}"; do
         step="checking $file"
         [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
         [[ $(wc -c < "$evidence/$file") -le $limit ]] || { echo "$file is too large to publish"; exit 1; }
@@ -163,21 +184,18 @@ PYTHON
     if [[ ${films[0]} == walk-1.mp4 ]]; then
         printf '%s recording split into %s and %s.\n' "$1" "${films[0]}" "${films[1]}" >> "$OUT/summary.md"
     fi
+    step=NovaTests
+    if [[ $unit_status != 0 ]]; then exit "$unit_status"; fi
     printf '%s passed on %s. Ultra dark %s. Largest type %s.\n' "$1" "$2" "$3" "$4" >> "$OUT/summary.md"
 )
-# A failed phone must not erase the evidence from the other screens. Each child
-# has its own errexit scope. Record and propagate every failure at the end.
 status=0
-capture() {
-    walk "$@" &
-    local run=$!
-    wait "$run" || status=1
-}
-capture phone "iPhone 17 Pro Max" 0 0
-capture small-night "iPhone 17e" 0 1
-capture small-ultra "iPhone 17e" 1 1
-capture large-night "iPhone 17 Pro Max" 0 1
-capture large-ultra "iPhone 17 Pro Max" 1 1
+source phone/schedule.sh
+lanes=1
+if (( $(sysctl -n hw.logicalcpu) >= 4 && $(sysctl -n hw.memsize) >= 10737418240 )); then
+    lanes=2
+fi
+echo "Accessibility simulator lanes $lanes" >> "$OUT/summary.md"
+run_matrix "$lanes"
 xcrun swift "$root/phone/Slow.swift" "$work/phone/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || {
     failure phone "iPhone 17 Pro Max" "slow-motion export"
     status=1
@@ -186,4 +204,5 @@ python3 phone/metrics.py "$OUT" || {
     failure phone "iPhone 17 Pro Max" "performance checks"
     status=1
 }
+echo "Total ci.sh time $((SECONDS-began)) seconds." >> "$OUT/summary.md"
 exit "$status"
