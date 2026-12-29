@@ -252,6 +252,9 @@ impl Inbox {
             d.short(&card).into_iter().filter_map(|it| Some((buttons(&card).position(|all| all == it)?, &it.words)));
         let mut row = json!({"at":name, "seen":seen(&card), "who":card.who, "what":card.what,
             "about":card.about, "then":card.made.filter(|_| !card.busy), "goes":card.busy, "short":short.collect::<Vec<_>>()});
+        if let At::Need(Need::Asks(id)) | At::Away(Need::Asks(id)) = at {
+            row["questionThread"] = json!(id);
+        }
         if self.0.open() == Some(at) {
             row["card"] = self.whole(d, &card);
         } else if let At::Need(need) = at {

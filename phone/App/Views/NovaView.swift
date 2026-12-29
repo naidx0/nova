@@ -300,24 +300,11 @@ struct NovaView: View {
     }
 
     private func card(_ need: HomeQuestion, session: Session, ask: String) -> some View {
-        let header = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
-            AnyLayout(HStackLayout(alignment: .firstTextBaseline))
-        return VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             Button { desk.open(need.thread) } label: {
-                header {
-                    Label(session.name, systemImage: "questionmark.circle.fill")
-                        .labelStyle(QuestionName())
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let computer = session.computer {
-                        Text(computer).font(.footnote).foregroundStyle(Ink.quiet)
-                    }
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                QuestionHeader(name: session.name, computer: session.computer)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel([session.name, session.computer].compactMap { $0 }.joined(separator: ", "))
             .disabled(desk.locked)
             Question(row: need.row, ask: ask, choices: need.row.choices ?? [], desk: desk, homeThread: need.thread)
                 .id(ask)
@@ -330,20 +317,7 @@ struct NovaView: View {
                 .disabled(desk.locked)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 16)
-        .background(ultra ? Ink.night : Ink.raised, in: .rect(cornerRadius: 20))
-        .padding(.vertical, 8)
-    }
-
-    private struct QuestionName: LabelStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                configuration.icon.foregroundStyle(Ink.ask)
-                configuration.title.foregroundStyle(Ink.words)
-            }
-        }
+        .modifier(QuestionCard())
     }
 
     private func sessionButton(_ session: Session) -> some View {

@@ -254,6 +254,7 @@ async fn home_receipt_waits_for_the_computer() {
     // by turning that exact card before looking for its compact notice.
     screen.until("open Inbox permission", |v| v["inbox"]["rows"][0]["card"]["shows"]["command"] == "cargo test").await;
     let row = &screen.view["inbox"]["rows"][0];
+    assert_eq!(row["questionThread"], id);
     let expanded = row["card"]["buttons"].as_array().unwrap();
     assert!(expanded.iter().any(|it| it["words"] == "Allow" && it["main"] == true));
     assert!(expanded.iter().any(|it| it["words"] == "Do not allow" && it["alternative"] == true));
@@ -265,6 +266,7 @@ async fn home_receipt_waits_for_the_computer() {
         .iter()
         .find(|row| row["notice"]["what"] == "May I run this?")
         .expect("Inbox permission");
+    assert_eq!(approval["questionThread"], id);
     let answers = approval["notice"]["answers"].as_array().unwrap();
     assert!(answers.iter().any(|it| it["words"] == "Allow" && it["main"] == true));
     assert!(answers.iter().any(|it| it["words"] == "Do not allow" && it["alternative"] == true));

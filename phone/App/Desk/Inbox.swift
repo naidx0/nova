@@ -10,6 +10,8 @@ struct InboxRow: Decodable, Identifiable, Sendable {
     let at: String
     var id: String { at }
     let seen, kind, talk: String?
+    let questionThread: String?
+    var groupTitle: String? { kind == "Questions of agents" ? "Needs you" : kind }
     let count: Int?
     let open, goes, undo: Bool?
     let just: UInt64?

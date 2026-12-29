@@ -8,10 +8,18 @@ struct InboxView: View {
         List {
             if let inbox = desk.inbox {
                 ForEach(inbox.rows) { row in
-                    InboxLine(row: row, desk: desk)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    let question = row.questionThread != nil
+                    let inset: CGFloat = question ? 0 : 10
+                    Group {
+                        if question {
+                            InboxLine(row: row, desk: desk).modifier(QuestionCard())
+                        } else {
+                            InboxLine(row: row, desk: desk)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: inset, leading: 20, bottom: inset, trailing: 20))
                 }
             }
         }
@@ -44,7 +52,7 @@ private struct InboxLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let kind = row.kind {
+            if let kind = row.groupTitle {
                 if let open = row.open {
                     Button { turn() } label: {
                         HStack {
@@ -69,9 +77,26 @@ private struct InboxLine: View {
                     }
                 }
             } else {
-                Button { turn() } label: { header }
-                    .accessibilityIdentifier("inbox.row")
-                    .accessibilityValue(row.card == nil && row.conversation == nil ? "Collapsed" : "Expanded")
+                Button { turn() } label: {
+                    if let id = row.questionThread {
+                        let session = desk.threads.first { $0.id == id }
+                        QuestionHeader(name: session?.name ?? row.notice?.who ?? row.who ?? "Needs you",
+                                       computer: session?.computer)
+                    } else {
+                        header
+                    }
+                }
+                .accessibilityIdentifier("inbox.row")
+                .accessibilityValue(row.card == nil && row.conversation == nil ? "Collapsed" : "Expanded")
+                if row.questionThread != nil {
+                    Text(row.heading).font(.headline)
+                    if let notice = row.notice, !notice.more.isEmpty {
+                        Text(notice.more)
+                            .font(notice.runs ? .body.monospaced() : .body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
                 if let conversation = row.conversation {
                     ForEach(conversation) { entry in
                         VStack(alignment: .leading, spacing: 4) {

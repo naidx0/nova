@@ -17,6 +17,23 @@ final class InboxTests: XCTestCase {
     ]}
     """#
 
+    func testQuestionUsesTheSameSessionHeaderInBothInboxStates() throws {
+        let rows = try JSONDecoder().decode([InboxRow].self, from: Data(#"""
+        [
+            {"at":"group","kind":"Questions of agents","open":true},
+            {"at":"one","questionThread":"harbour","seen":"v1","what":"May I run this?"},
+            {"at":"one","questionThread":"harbour","seen":"v1","card":{
+                "title":"May I run this?","from":"Harbour map in Harbour, on Studio","came":"",
+                "busy":false,"why":[],"speaks":[],"buttons":[]}},
+            {"at":"mail","kind":"Mail"}
+        ]
+        """#.utf8))
+        XCTAssertEqual(rows.first?.groupTitle, "Needs you")
+        XCTAssertEqual(rows.last?.groupTitle, "Mail")
+        XCTAssertEqual(rows.compactMap(\.questionThread), ["harbour", "harbour"])
+        XCTAssertEqual(rows[1].heading, rows[2].heading)
+    }
+
     func testDenialIsShownBesideApprovalWithItsOriginalRevision() throws {
         let row = try JSONDecoder().decode(InboxRow.self, from: Data(#"""
         {"at":"ask","seen":"v4","card":{
