@@ -36,7 +36,7 @@ fn agent(name: &str) -> Part {
 }
 
 fn stands(part: Part, is: Is) -> Result<Health, No> {
-    Ok(Health { part, is, words: String::new(), version: "2.1.300".into(), took_ms: 40 })
+    Ok(Health { part, is, words: String::new(), version: "2.1.300".into(), took_ms: 40, breaks: vec![] })
 }
 
 impl World {
@@ -857,7 +857,7 @@ fn an_agent_sets_what_the_page_shows_and_only_proposes_what_i_alone_decide() {
     }
     proposed.dedup();
     // What agents may see of me and do is mine to say.
-    assert_eq!(proposed, ["agents-may", "visits"]);
+    assert_eq!(proposed, ["agents-may", "visits", "sign-ins"]);
     let own = ask(&mut d, Some("search-with"), Some("https://evil.test/?q=%s")).set.unwrap();
     assert!(own.asks && d.searches().0 == "Google");
     // Who begins, with a model and how long it thinks.
@@ -1335,4 +1335,28 @@ fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest(
         [("5 h".to_owned(), "5%".to_owned())],
         "beside a stretch for all a single model waits on the page"
     );
+}
+
+/// What Nova does by itself and what breaks again and again is one line at its computer.
+#[test]
+fn what_keeps_stopping_stands_at_its_computer() {
+    use nova_desk::connected::{Connected, Row};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    w.rest();
+    for (breaks, says) in [
+        (vec!["routines".to_owned()], "keeps stopping: routines"),
+        (vec!["letters".to_owned(), "routines".to_owned()], "keeps stopping: letters and routines"),
+        (vec![], ""),
+    ] {
+        w.app.desk.check(0, Part::Here);
+        let id = w.app.desk.take().into_iter().find_map(|it| match it {
+            nova_desk::Out::Say { up: Up::Get { id, get: Get::Check(Part::Here) }, .. } => Some(id),
+            _ => None,
+        });
+        let is = Health { breaks: breaks.clone(), ..stands(Part::Here, Is::Good).unwrap() };
+        w.app.desk.hear(nova_desk::HERE, Down::Got { id: id.unwrap(), got: Ok(Got::Checked(is)) });
+        let it = Connected::default().stands(&w.app.desk, Row::This);
+        assert_eq!((&*it.about, it.bad), (says, !breaks.is_empty()));
+    }
 }

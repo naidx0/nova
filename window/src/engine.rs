@@ -94,12 +94,16 @@ pub struct Talk {
 
 impl Talk {
     pub fn start(road: impl Road, hear: Hears) -> io::Result<Self> {
+        Self::start_as("window", road, hear)
+    }
+
+    pub fn start_as(name: &str, road: impl Road, hear: Hears) -> io::Result<Self> {
         let runtime =
             Builder::new_multi_thread().worker_threads(1).on_thread_start(nova_first::brings).enable_all().build()?;
         let wake = Arc::default();
         let (up, mut down) = {
             let _here = runtime.enter();
-            connect_window(road, "window", Arc::clone(&wake))
+            connect_window(road, name, Arc::clone(&wake))
         };
         let link = Arc::clone(&wake);
         let ear = std::thread::spawn(move || {

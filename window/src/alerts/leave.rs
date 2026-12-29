@@ -8,9 +8,9 @@ use crate::nova::Nova;
 use crate::press::press;
 
 #[cfg(target_os = "macos")]
-const NO: (&str, &str) = ("Your Mac does not let Nova send messages.", "Open System Settings");
+const NO: (&str, &str) = ("Your Mac blocks notifications", "Open System Settings");
 #[cfg(not(target_os = "macos"))]
-const NO: (&str, &str) = ("Windows does not let Nova send messages.", "Open Settings");
+const NO: (&str, &str) = ("Windows blocks notifications", "Open Settings");
 
 pub struct Leave {
     /// Nothing: the system has not answered yet.

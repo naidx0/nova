@@ -379,7 +379,10 @@ async fn workspace_follows_sessions_across_creation_settlement_and_moves() {
     owner.does(Act::Room(DoRoom::Let { guest, may: May::Read })).await;
     assert!(matches!(visitor.says(new, "no").await, Outcome::No(n) if n.code == NoCode::Forbidden));
     owner.does(Act::Room(DoRoom::End { guest })).await;
-    assert!(visitor.hear().await.is_err());
+    owner.does(make(ThingId::new(), space, "Afterwards")).await;
+    // What was on its way before that may still come: the turn above ends when it likes. Nothing from after it does.
+    while visitor.hear().await.is_ok() {}
+    assert!(!visitor.all().contains("Afterwards"));
 }
 
 #[tokio::test]
@@ -515,6 +518,51 @@ async fn from_now_starts_after_the_private_turn_even_on_a_move() {
         assert_eq!(reader.items()[0].n, 1);
         assert_eq!(reader.talk().len(), 2);
     }
+}
+
+/// The page that the agent opened last, as the owner's window has it.
+fn last_page(owner: &Seat) -> Option<Thing> {
+    let rows =
+        owner.heard.iter().rev().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
+    let page = |it: &Row| if let Row::Thing(it) = it { Some(it.clone()) } else { None };
+    rows.flat_map(|rows| rows.iter().rev().filter_map(page)).find(|it| matches!(it.kind, Kind::Page { .. }))
+}
+
+/// Who else is at the table would have a yes of the owner too. So the agent has no page there at all: it opens none, and does
+/// not get at one from before.
+#[tokio::test]
+async fn an_agent_in_a_room_is_nowhere_the_owner() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let open = |n: u32| format!("call open {{\"what\": \"https://x{n}.example/home\"}}\nsay opened {n}");
+    assert_eq!(owner.says(thing, &open(1)).await, Outcome::Ok);
+    owner.until_said("opened 1").await;
+    owner.until("the page", |s| last_page(s).is_some()).await;
+    owner.until_over().await;
+    let page = last_page(&owner).unwrap();
+    owner.up(&Up::Pages(vec![page.id]));
+    let read = |n: u32| format!("call read {{\"what\": \"{}\"}}\nsay looked {n}", page.id);
+    let asks = |s: &Seat| -> Vec<PageAsk> {
+        s.heard.iter().filter_map(|it| if let Down::Page(ask) = it { Some(ask.clone()) } else { None }).collect()
+    };
+    // The specimen: alone with the owner the same words reach the page, as the owner where they let agents.
+    assert_eq!(owner.says(thing, &read(1)).await, Outcome::Ok);
+    owner.until("a look", |s| asks(s).len() == 1).await;
+    assert!(page.person && asks(&owner)[0].person);
+    let answer = PageAnswer { ok: true, text: "Bread".into(), ..Default::default() };
+    owner.up(&Up::Paged { id: asks(&owner)[0].id, answer });
+    owner.until_said("looked 1").await;
+    owner.until_over().await;
+    let (_, _ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    for (what, said) in [(open(2), "opened 2"), (read(2), "looked 2")] {
+        assert_eq!(owner.says(thing, &format!("@agent\n{what}")).await, Outcome::Ok);
+        owner.until_said(said).await;
+        owner.until_over().await;
+    }
+    assert_eq!(last_page(&owner).unwrap().id, page.id, "it opened another");
+    assert_eq!(asks(&owner).len(), 1, "it got at the one from before");
+    assert!(!owner.heard.iter().any(|it| matches!(it, Down::PageMay { .. })));
+    assert!(!owner.items().iter().any(|it| matches!(it.body, Body::Ask(_))));
 }
 
 // A silent call keeps its answer out of the next search. Read exactly what the fake agent got back.

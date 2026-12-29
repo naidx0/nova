@@ -149,7 +149,12 @@ impl Server {
         self.on
             && !self.not_in.contains(&space)
             && self.login.is_none_or(|login| login == Login::Saved)
-            && (self.agents || self.reach.mailbox().is_none())
+            && self.is_open()
+    }
+
+    /// The person's own letters and talks have a switch for agents. Everything else is there for them.
+    pub fn is_open(&self) -> bool {
+        self.agents || !self.reach.is_own()
     }
 
     /// So many of its tools agents may use now.
@@ -188,6 +193,17 @@ pub const NO_REGISTER: &str = "It does not let Nova sign you in, so it needs a k
 pub const NO_KEY: &str = "is not in the key store of this computer any more. Add it again.";
 pub const NO_PROGRAM: [&str; 2] = ["There is no program ", " here."];
 
+/// Where Slack takes calls. It has no way in for programs like Nova but this one, which it describes for everybody.
+pub const SLACK: &str = "https://slack.com/api";
+/// Nova's own number there. It is no secret: it stands in every link that signs somebody in.
+pub const SLACK_APP: &str = "";
+
+/// Slack, or one on this computer that a test made up.
+pub fn is_slack(address: &str) -> bool {
+    let here = address.strip_prefix("http://127.0.0.1:").and_then(|it| it.strip_suffix("/slack/api"));
+    address == SLACK || here.is_some_and(|port| port.parse::<u16>().is_ok())
+}
+
 /// Under this name a mailbox gets its password from the key store.
 pub const MAIL_PASSWORD: &str = "PASSWORD";
 
@@ -214,6 +230,15 @@ impl Reach {
             },
             _ => None,
         }
+    }
+
+    pub fn is_slack(&self) -> bool {
+        matches!(self, Self::Address(it) if is_slack(it))
+    }
+
+    /// Letters, or talks: what people wrote to the person.
+    pub fn is_own(&self) -> bool {
+        self.mailbox().is_some() || self.is_slack()
     }
 }
 

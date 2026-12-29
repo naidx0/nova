@@ -8,13 +8,7 @@ const TOO: &str = "Delete my work too, with the keys and passwords that Nova kee
 
 /// For the settings: how much work there is, and what is lost with it.
 pub(super) fn with_the_work(work: &Path) -> (String, String) {
-    (
-        size(work),
-        format!(
-            "With the keys and passwords that Nova keeps. This cannot be undone.{}",
-            copies(work).replace("\n\n", " ")
-        ),
-    )
+    (size(work), format!("Keys and passwords too. No undo{}", copies(work).replace("\n\n", " ")))
 }
 
 fn size(work: &Path) -> String {
@@ -103,7 +97,7 @@ fn large(folder: &Path) -> u64 {
 pub fn off(home: &Home, quiet: bool, work: bool) -> Result<(), String> {
     let work = if quiet { Some(work) } else { asks("Take Nova off?", &asks_what(&home.places.data)) };
     let Some(work) = work else { return Ok(()) };
-    home.off(work, keys).map_err(|why| format!("Something stood in the way: {why}. You can try again."))?;
+    home.off(work, keys).map_err(|why| format!("It did not work: {why}"))?;
     crate::windows::forget();
     leave_only_work();
     Ok(())

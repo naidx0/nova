@@ -10,6 +10,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Why a request got no answer, in two or three words of ours. What a program says of it can be long, and an address or a
+/// name can stand in it. Nothing where that does not say it. `status`: what the server answered, where the program tells.
+pub(crate) fn no_answer(status: Option<u64>, said: &str) -> &'static str {
+    let said = said.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|it| said.contains(it));
+    let status = status.or_else(|| answered(&said));
+    match status {
+        _ if has(&["usage limit", "usage_limit", "quota"]) => "Limit reached",
+        _ if status == Some(529) || has(&["overload", "at capacity", "high demand"]) => "Overloaded",
+        _ if status == Some(429) || has(&["rate limit", "rate_limit", "too many requests"]) => "Too many requests",
+        Some(500..) => "Server error",
+        _ if has(&["server_error", "server error"]) => "Server error",
+        None if has(&["connect", "network", "socket", "fetch failed", "sending request"]) => "Connection lost",
+        _ => "",
+    }
+}
+
+/// The number of a server where it only stands in words: "503 service unavailable", "API error (status 429 ..".
+fn answered(said: &str) -> Option<u64> {
+    let before = ["", "status", "error", "code", "http"];
+    let mut last = "";
+    said.split(|it: char| !it.is_alphanumeric()).filter(|it| !it.is_empty()).find_map(|word| {
+        let is = before.contains(&std::mem::replace(&mut last, word));
+        word.parse().ok().filter(|it| is && (400..600).contains(it))
+    })
+}
+
 /// The address, or the page in a file, that this command shows in another program than Nova.
 pub fn opens_outside(command: &str) -> Option<&str> {
     const OPEN: [&str; 6] = ["open", "xdg-open", "start", "start-process", "explorer", "sensible-browser"];
@@ -617,6 +644,31 @@ pub fn time(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As the programs themselves word it.
+    #[test]
+    fn why_a_request_got_no_answer_is_said_in_two_or_three_words() {
+        for (status, said, why) in [
+            (Some(529), "overloaded", "Overloaded"),
+            (Some(429), "rate_limit", "Too many requests"),
+            (Some(500), "server_error", "Server error"),
+            (Some(401), "authentication_failed", ""),
+            (None, "unknown connection", "Connection lost"),
+            (None, "serverOverloaded Selected model is at capacity. Please try a different model.", "Overloaded"),
+            (None, "We are experiencing high demand, which may cause temporary errors.", "Overloaded"),
+            (None, "stream disconnected before completion: error sending request", "Connection lost"),
+            (None, "unexpected status 503 Service Unavailable: no such host", "Server error"),
+            (None, "429 usage_limit_reached", "Limit reached"),
+            (None, "503 service unavailable", "Server error"),
+            (None, "Gemini API error (503): The model is overloaded.", "Overloaded"),
+            (None, "rate_limited API error (status 429 Too Many Requests): slow down", "Too many requests"),
+            (None, "idle_timeout inference idle timeout after 500s with no chunks", ""),
+            (None, "Provider stream stalled while waiting for the next event", ""),
+            (None, "", ""),
+        ] {
+            assert_eq!(no_answer(status, said), why, "{status:?} {said}");
+        }
+    }
 
     /// An agent chose the name, and it goes into a prompt.
     #[test]

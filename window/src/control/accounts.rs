@@ -66,7 +66,7 @@ fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<T
     if !nova.desk.own_computers().iter().any(|(h, c)| *h == at && c.reach == Reach::Here) {
         return;
     }
-    let words = format!("{} is used from the next message on.", it.name);
+    let words = format!("{} from the next message on", it.name);
     let account = it.id.clone();
     nova.shut_over();
     nova.act(|d| {
@@ -192,14 +192,14 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         // One in use stays, so one switches first.
         Some(it) if !id.is_empty() => (!uses).then(|| {
             let (agent, account) = (agent.clone(), id.clone());
-            asks(under, format!("Remove {}", it.name), "Its sign-in stays on this computer.", move |n| {
+            asks(under, format!("Remove {}", it.name), "Its sign-in stays", move |n| {
                 let (agent, account) = (agent.clone(), account.clone());
                 n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
             })
         }),
         _ => local.then(|| {
             let name = name.to_owned();
-            let says = "The program and its sign-in stay on this computer.";
+            let says = "Its program stays";
             asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, at, &agent, &name))
         }),
     };
@@ -221,7 +221,7 @@ fn asks(under: String, sure: String, stays: &'static str, does: impl Fn(&mut Nov
 fn forgets(nova: &mut Nova, at: usize, agent: &str, name: &str) {
     nova.act(|d| d.choose_program(at, agent, Some("")));
     nova.quiet::<Gone>().0 = Some((at, agent.to_owned()));
-    nova.tell_undo(format!("{name} is not used any more. Its program stays."), |n| {
+    nova.tell_undo(format!("{name} is removed. Its program stays"), |n| {
         if let Some((at, agent)) = n.quiet::<Gone>().0.take() {
             n.act(|d| d.choose_program(at, &agent, None));
         }
@@ -246,8 +246,7 @@ impl Area for Glass {
         let title = if local { label.clone() } else { format!("{label} on {}", d.nick(at)) };
         let next = d.accounts(at, &self.agent).filter(|_| local && !away).map(|it| it.next.clone());
         let names = &nova.see::<Names>().0;
-        let comes =
-            format!("Your instructions come along. What you set up in {label} itself, such as its servers, does not.");
+        let comes = format!("Your instructions come along. Servers of {label} do not");
         ui!(retain doc, self.node =>
             <div class="accounts">
                 <p class="head accounts-of">{title.clone()}</p>

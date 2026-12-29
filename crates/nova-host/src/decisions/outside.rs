@@ -288,7 +288,7 @@ async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<()> {
         host.write(Keep::Soon, |w| Ok((w.rules()?, w.kept::<Value>(SOURCE, id)?.unwrap_or_default())))?;
     let (its, mut memory) = (source.clone(), before.clone());
     let looked = spawn_blocking(move || (its.watch(&rules, &mut memory), memory)).await;
-    let Ok((seen, memory)) = looked else { return Ok(()) };
+    let Some((seen, memory)) = crate::loops::joined(looked) else { return Ok(()) };
     match seen {
         Ok(seen) => {
             if memory != before {

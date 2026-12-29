@@ -29,7 +29,7 @@ use crate::start::Icon;
 mod tests;
 mod yes;
 
-pub use yes::{Ask, Yes};
+pub use yes::{Ask, Writes, Yes};
 
 pub const SHEET: Sheet = sheet!("float.css");
 

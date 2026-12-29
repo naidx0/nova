@@ -1,11 +1,11 @@
 //! Pages without a screen, so without the engine that draws them: what the window does with keys, words and what a page
 //! says of itself.
 
-use nova_desk::{Hold, Onto, Side, Strip, View};
+use nova_desk::{Hold, Onto, Side, SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, Stands, ThingId};
 use nova_pages::{
-    Chord, Dialog, Download, Form, HELLO, Hello, Holder, Keys, Logins, May, News, Offer, PageId, Secret, Start, Turn,
-    Wish,
+    Agents, Chord, Dialog, Download, Form, HELLO, Hello, Holder, Keys, Logins, May, News, Offer, PageId, Secret, Start,
+    Turn, Wish,
 };
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
@@ -1455,7 +1455,7 @@ fn use_my_sign_in_stands_at_an_agents_page_and_says_whose_it_has() {
     s.press(".page-mine .act");
     s.run(64.0);
     assert_eq!(did(&s, "uses "), [(thread, "shop.example true".to_owned())], "for this agent at this site");
-    assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), false)], "and for no other");
+    assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), Agents::Ask)], "and for no other");
     says(&mut s, News::AsPerson(true));
     assert_eq!(line(&s), "Your sign-in");
     s.press(".page-mine .act");
@@ -1491,7 +1491,8 @@ fn use_my_sign_in_answers_what_the_agent_asks_about_this_site() {
     // The host asks only a window that has the page alive.
     s.until("its page", |s| !seen(&s.window.nova).open.is_empty());
     web(&mut s.window.nova).open.values_mut().for_each(|it| it.id = Some(ID));
-    s.until("the question", |s| asks(s) == [nova_model::site_may("shop.example")]);
+    s.until("the question", |s| asks(s) == [nova_model::SIGN_INS]);
+    assert_eq!(s.window.nova.desk.questions(thread)[0].why, "You are signed in on shop.example.");
     let page = *seen(&s.window.nova).open.keys().next().expect("its page");
     let goes = |s: &mut Screen, to: &str| {
         hears(s, page, News::Address(to.into()));
@@ -1502,11 +1503,225 @@ fn use_my_sign_in_answers_what_the_agent_asks_about_this_site() {
     goes(&mut s, "https://bank.example/home");
     std::thread::sleep(std::time::Duration::from_millis(300));
     s.run(64.0);
-    assert_eq!(asks(&s), [nova_model::site_may("shop.example")], "that is another site");
+    assert_eq!(asks(&s), [nova_model::SIGN_INS], "that is another site");
     goes(&mut s, "https://shop.example/home");
     s.until("it reads as me", |s| s.says(".answer").contains("2 loaves for you"));
     assert_eq!(asks(&s), [""; 0]);
     assert!(did(&s, "uses ").contains(&(thread, "shop.example true".to_owned())));
+    assert_eq!(s.window.nova.desk.sign_ins(), SignIns::Ask, "my press there is for this agent, and sets nothing");
+}
+
+/// An agent comes to a site where I am signed in, and to the next one. `answer`: what I press at the first question.
+fn comes_to_my_sites(s: &mut Screen, answer: &str) -> ThingId {
+    for site in ["shop.example", "bank.example"] {
+        web(&mut s.window.nova).doors.push(site.into());
+        super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
+    }
+    s.press("#new-tab");
+    let opens = |n: u32, site: &str| {
+        format!(
+            "tool open {{\"what\": \"https://{site}/home\"}}\ntool read {{\"what\": \"$opened\"}}\nsay I looked {n}."
+        )
+    };
+    s.say(&opens(1, "shop.example"));
+    let thread = s.window.nova.here().unwrap();
+    alive(s, 1);
+    s.until("the question", |s| s.window.nova.desk.questions(thread).len() == 1);
+    s.run(300.0);
+    assert_eq!(s.says(".question .why"), "You are signed in on shop.example.");
+    presses(s, answer);
+    s.until("the first is read", |s| s.says(".answer").contains("I looked 1."));
+    s.say(&opens(2, "bank.example"));
+    alive(s, 2);
+    thread
+}
+
+/// One of the answers to a question.
+fn presses(s: &mut Screen, answer: &str) {
+    let node = s.all(".question button").into_iter().find(|it| s.window.ui.text_content(*it).contains(answer));
+    s.press_with(node.expect("the answer"), PointerButton::Primary);
+    s.run(64.0);
+}
+
+/// The host asks only a window that has the page alive.
+fn alive(s: &mut Screen, many: usize) {
+    s.until("its page", |s| seen(&s.window.nova).open.len() == many);
+    for (n, it) in web(&mut s.window.nova).open.values_mut().enumerate() {
+        it.id = it.id.or(Some(PageId(700 + n as u32)));
+    }
+}
+
+/// The only question there is: with "Everywhere" no agent asks again, whatever site it comes to.
+#[test]
+fn one_yes_for_everywhere_is_the_last_question_about_my_sign_ins() {
+    let mut s = Screen::new();
+    let thread = comes_to_my_sites(&mut s, "Everywhere");
+    s.until("the second is read", |s| s.says(".answer").contains("I looked 2."));
+    assert!(s.window.nova.desk.questions(thread).is_empty());
+    assert_eq!(s.window.nova.desk.sign_ins(), SignIns::Everywhere);
+    let all = ["shop.example", "bank.example"].map(|it| (it.to_owned(), Agents::May));
+    assert_eq!(super::signed::open_to(&s.window.nova), all);
+    // It is the setting itself, so it is still so after a start, and is taken back there.
+    let mut s = s.again();
+    s.run(300.0);
+    assert_eq!(s.window.nova.desk.sign_ins(), SignIns::Everywhere);
+    assert!(s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "never")));
+    s.run(100.0);
+    let all = ["shop.example", "bank.example"].map(|it| (it.to_owned(), Agents::Never));
+    assert_eq!(super::signed::open_to(&s.window.nova), all);
+}
+
+/// "This site" is for that one alone: at the next one they ask again, and the first keeps its answer.
+#[test]
+fn a_yes_for_this_site_opens_no_other() {
+    let mut s = Screen::new();
+    let thread = comes_to_my_sites(&mut s, "This site");
+    s.until("the next question", |s| s.window.nova.desk.questions(thread).len() == 1);
+    assert_eq!(s.window.nova.desk.questions(thread)[0].why, "You are signed in on bank.example.");
+    assert_eq!(s.window.nova.desk.sign_ins(), SignIns::Ask);
+    let all = [("shop.example".to_owned(), Agents::May), ("bank.example".to_owned(), Agents::Ask)];
+    assert_eq!(super::signed::open_to(&s.window.nova), all);
+}
+
+/// What an earlier Nova kept has a yes for one site. It stands, and nothing else is open by it, also not where agents ask
+/// before nothing: that yes was given for commands.
+#[test]
+fn a_yes_from_before_stands_and_widens_to_nothing() {
+    let kept = r#"[{"site":"shop.example","address":"https://shop.example/","marks":["sid"],"signed":true,"agents":true},
+        {"site":"bank.example","address":"https://bank.example/","marks":["sid"],"signed":true,"agents":false}]"#;
+    let mut s = Screen::new();
+    web(&mut s.window.nova).signed =
+        super::signed::Signed::read(&[(super::signed::PIECE.to_owned(), kept.as_bytes().to_vec())]);
+    s.until("the engine", |s| s.window.nova.desk.setting(nova_desk::settings::MAY).is_some());
+    for may in ["Ask before commands", "Bypass"] {
+        assert!(s.window.nova.act(|d| d.set(nova_desk::settings::MAY, may)));
+        s.run(300.0);
+        let all = [("shop.example".to_owned(), Agents::May), ("bank.example".to_owned(), Agents::Ask)];
+        assert_eq!(super::signed::open_to(&s.window.nova), all, "{may}");
+    }
+    assert!(s.window.nova.desk.signed().is_empty(), "another window can have had another answer");
+    // Taken back in any window, it does not come back by what this one kept.
+    s.window.nova.act(|d| d.say_signed("shop.example", Some(false)));
+    s.run(100.0);
+    assert_eq!(super::signed::open_to(&s.window.nova)[0].1, Agents::Ask);
+}
+
+/// What I said of one site counts there, whatever the setting says of all.
+#[test]
+fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    for site in ["open.example", "shut.example", "other.example"] {
+        super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
+    }
+    s.press("#connections");
+    s.run(64.0);
+    for (site, presses) in [("open.example", 1), ("shut.example", 2)] {
+        s.press(&format!("[id='site-{site}'] .plug-entry"));
+        for _ in 0..presses {
+            s.press(&format!("[id='agents-{site}']"));
+        }
+    }
+    let to = |s: &mut Screen, says: &str| {
+        assert!(s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, says)));
+        s.run(100.0);
+        let all = super::signed::open_to(&s.window.nova);
+        ["open.example", "shut.example", "other.example"].map(|site| all.iter().find(|it| it.0 == site).unwrap().1)
+    };
+    assert_eq!(to(&mut s, "Everywhere"), [Agents::May, Agents::Never, Agents::May]);
+    assert!(s.says("[id='site-shut.example']").contains("Signed in, closed to agents"));
+    assert_eq!(to(&mut s, "Never"), [Agents::May, Agents::Never, Agents::Never]);
+    assert_eq!(to(&mut s, "Ask"), [Agents::May, Agents::Ask, Agents::Ask]);
+    // A yes for all at another site opens no closed one.
+    let by = s.window.nova.desk.nova().unwrap();
+    super::signed::said(&mut s.window.nova, by, "open.example", SiteMay::Everywhere);
+    assert_eq!(to(&mut s, "Everywhere"), [Agents::May, Agents::Never, Agents::May]);
+    // One press there takes a site back while all others stay open.
+    to(&mut s, "Everywhere");
+    s.press("[id='site-other.example'] .plug-entry");
+    s.press("[id='agents-other.example']");
+    assert_eq!(to(&mut s, "Everywhere"), [Agents::May, Agents::Never, Agents::Never]);
+}
+
+/// I let one agent in with a press though the setting says Never. It is in the list as long as it is so.
+#[test]
+fn what_i_let_one_agent_do_under_never_stays_when_another_site_changes() {
+    let mut s = Screen::new();
+    let by = page(&mut s);
+    for site in ["shop.example", "bank.example"] {
+        super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
+    }
+    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "never"));
+    s.run(100.0);
+    super::signed::said(&mut s.window.nova, by, "shop.example", SiteMay::Once);
+    super::signed::let_agents(&mut s.window.nova, "bank.example", true);
+    s.run(100.0);
+    let may = |s: &Screen| super::signed::may_be(&s.window.nova, by, "shop.example");
+    assert_eq!(may(&s), Agents::May);
+    // The setting itself takes all of them back.
+    for to in ["ask", "never"] {
+        s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, to));
+        s.run(100.0);
+    }
+    assert_eq!(may(&s), Agents::Never);
+}
+
+/// The engine says of whoever asks whether my sign-ins are for them. Of one it says nothing of, they are not.
+#[test]
+fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
+    use nova_model::{Down, PageAsk, PageWant, Up};
+    let mut s = Screen::new();
+    let (thread, agent) = agents_side(&mut s);
+    super::signed::came(&mut s.window.nova, "https://shop.example/home", None, vec!["sid".into()]);
+    web(&mut s.window.nova).doors.push("shop.example".into());
+    says(&mut s, News::Address("https://shop.example/home".into()));
+    assert!(s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere")));
+    let mut reads = |person: bool| {
+        let id = uuid::Uuid::new_v4();
+        let want = PageWant::Look;
+        let ask = PageAsk { id, page: agent, by: thread, limit: 1_000, want, given: vec![], person };
+        s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
+        let answer = |s: &Screen| {
+            s.window.nova.asked.iter().find_map(|up| match up {
+                Up::Paged { id: of, answer } if *of == id => Some((answer.text.clone(), answer.signed.clone())),
+                _ => None,
+            })
+        };
+        s.until("an answer", |s| answer(s).is_some());
+        answer(&s).unwrap()
+    };
+    assert_eq!(reads(true), ("2 loaves for you".into(), None));
+    assert_eq!(reads(false), ("Loaves for nobody".into(), None), "and nobody is asked");
+}
+
+/// The question and the setting: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_one_yes_for_my_sign_ins() {
+    for (look, name) in [("gray", "night"), ("black", "ultra-dark")] {
+        for wide in [1440.0, 480.0] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.window.nova.act(|d| d.set("frame", look));
+            web(&mut s.window.nova).doors.push("shop.example".into());
+            s.press("#new-tab");
+            s.say(
+                "tool open {\"what\": \"https://shop.example/home\"}\ntool read {\"what\": \"$opened\"}\nsay I looked.",
+            );
+            let thread = s.window.nova.here().unwrap();
+            alive(&mut s, 1);
+            s.until("the question", |s| s.window.nova.desk.questions(thread).len() == 1);
+            s.run(2_500.0);
+            s.still(&format!("sign-ins-question-{name}-{wide}"));
+            s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere"));
+            s.press("#settings");
+            s.run(2_500.0);
+            let row = s.one("#sign-ins-everywhere");
+            s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
+            s.run(300.0);
+            s.still(&format!("sign-ins-setting-{name}-{wide}"));
+        }
+    }
 }
 
 #[test]
@@ -1769,8 +1984,12 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     s.press(&format!("{row} .plug-entry"));
     assert!(s.says(row).contains("ada") && !s.says(row).contains("first-word"));
     s.press("[id='agents-shop.example']");
-    assert!(s.says(row).contains("agents may use it") && s.says(row).contains("forbid programs"), "{}", s.says(row));
-    assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), true)]);
+    assert!(
+        s.says(row).contains("agents may use it") && s.says(row).contains("close accounts for this"),
+        "{}",
+        s.says(row)
+    );
+    assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), Agents::May)]);
     s.press(&format!("{row} [data-does=anew]"));
     s.types("second-word");
     s.key(Key::Enter, PLAIN);
@@ -2493,8 +2712,15 @@ fn a_page_that_i_gave_away_is_not_read_where_i_went_on() {
     let given = vec![place_of(&it(&s, thing).address)];
     let looks = |s: &mut Screen, given: &[String]| {
         let id = uuid::Uuid::new_v4();
-        let ask =
-            PageAsk { id, page: thing, by: ThingId::new(), limit: 1_000, want: PageWant::Look, given: given.to_vec() };
+        let ask = PageAsk {
+            id,
+            page: thing,
+            by: ThingId::new(),
+            limit: 1_000,
+            want: PageWant::Look,
+            given: given.to_vec(),
+            person: true,
+        };
         s.window.nova.hear(crate::nova::HERE, vec![nova_model::Down::Page(ask)]);
         let answer = |s: &Screen| {
             s.window.nova.asked.iter().find_map(|up| match up {
@@ -2594,7 +2820,7 @@ fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
     says(&mut s, SiteMay::Once);
     let all = says(&mut s, SiteMay::Always);
     assert!(all.contains("agents may use it") && !all.contains("this time"), "{all}");
-    assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), true)]);
+    assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), Agents::May)]);
     s.press("[id='agents-shop.example']");
     assert!(!s.says(row).contains("this time"), "{}", s.says(row));
 }

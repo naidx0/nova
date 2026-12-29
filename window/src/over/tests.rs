@@ -713,6 +713,27 @@ fn fronts(all: &mut [Screen; 2], at: usize) {
     all.iter_mut().for_each(|it| it.run(64.0));
 }
 
+/// The setting that lets agents use my sign-ins is so in both, and so is what I said of one site.
+#[test]
+fn a_site_that_i_closed_is_closed_to_agents_in_every_window() {
+    use crate::pages::signed;
+    use nova_pages::Agents;
+    let mut all = two_large();
+    for s in &mut all {
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        for site in ["shut.example", "other.example"] {
+            signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
+        }
+    }
+    signed::let_agents(&mut all[0].window.nova, "shut.example", false);
+    all[0].window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere"));
+    let open = [("shut.example".to_owned(), Agents::Never), ("other.example".to_owned(), Agents::May)];
+    for _ in 0..20 {
+        all.iter_mut().for_each(|it| it.run(100.0));
+    }
+    assert_eq!(all.each_ref().map(|it| signed::open_to(&it.window.nova)), [open.to_vec(), open.to_vec()]);
+}
+
 /// A page has the keyboard, and asks before the window whether Escape is for it.
 #[test]
 fn escape_is_for_what_fills_the_window_in_front_and_not_another() {

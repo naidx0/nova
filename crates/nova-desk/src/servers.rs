@@ -51,7 +51,7 @@ impl Desk {
                 self.adding = self.ask(h, Asked::Server, Get::Server(ask));
                 Added::Asked
             }
-            None => Added::No(format!("{}. Try it again in a moment.", crate::words::ENGINE_AWAY)),
+            None => Added::No(format!("{}. Try again", crate::words::ENGINE_AWAY)),
         });
     }
 
@@ -59,8 +59,7 @@ impl Desk {
     pub(crate) fn server_lost(&mut self, h: usize) {
         let waits = matches!(self.asked.get(&self.adding), Some((at, Asked::Server)) if *at == h);
         if waits && self.added == Some(Added::Asked) {
-            self.added =
-                Some(Added::No("The connection broke in between. If it is not in the list, try it again.".into()));
+            self.added = Some(Added::No("The connection broke. Try again".into()));
             self.show(Show::Control);
         }
     }
@@ -73,7 +72,7 @@ impl Desk {
         self.added = Some(match got {
             Ok(Got::Plugins(list)) => Added::Plugins(list),
             Ok(Got::Added(ids)) => Added::There(ids),
-            Ok(_) => Added::No("The Nova on that computer is too old for this.".into()),
+            Ok(_) => Added::No("Update Nova there first".into()),
             Err(no) => Added::No(no.words),
         });
         self.show(Show::Control);
@@ -84,7 +83,7 @@ impl Desk {
         self.shut_allow.remove(&id);
         let Some(h) = self.host_of(id.0) else { return };
         if self.hosts[h].road.as_deref() != Some(local) || self.hosts[h].reach != Reach::Here {
-            self.say_note("Sign in on the computer that has this service.");
+            self.say_note("Sign in on its computer");
             return;
         }
         if self.server(id).is_some_and(Server::asks)

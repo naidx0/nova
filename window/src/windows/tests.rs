@@ -1222,7 +1222,7 @@ fn a_tab_is_lent_to_an_agent_or_not_at_all() {
     });
     let said = tab(&mut s, 1, "Till");
     assert!(names(&s).is_empty() && ended(&said), "Chrome does not think that it is lent");
-    assert!(s.says(".note").contains("Open the talk"), "{}", s.text());
+    assert!(s.says(".note").contains("Open a talk"), "{}", s.text());
 
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     s.window.nova.act(|d| d.go(View::Changes(thing)));
@@ -1277,7 +1277,7 @@ fn the_sheet_says_how_a_tab_is_lent() {
     let folder = s.folder().to_path_buf();
     s.window.nova.my::<Lending>().chrome = super::tab::Chrome::of(folder.clone());
     sheet(&mut s, thing);
-    assert!(s.says(".lend-tab").contains("Chrome needs a small extension for it, once."));
+    assert!(s.says(".lend-tab").contains("Needs a small extension, once"));
     s.press("#lend-tab");
     s.run(100.0);
     let folder = folder.join("chrome").join("extension").display().to_string();
@@ -1288,7 +1288,7 @@ fn the_sheet_says_how_a_tab_is_lent() {
     let _said = tab(&mut s, 1, "Till");
     s.run(300.0);
     sheet(&mut s, thing);
-    assert!(s.says(".lend-tab").contains("Press Nova's button in Chrome"), "the steps are for the first time");
+    assert!(s.says(".lend-tab").contains("Press Nova's button on that tab"), "the steps are for the first time");
 }
 
 /// What one can do stays in sight, however low the window is and whatever a tab is called.
@@ -1436,7 +1436,7 @@ fn a_mac_that_shows_no_windows_is_asked_only_by_the_press_of_the_person() {
     s.run(300.0);
     s.window.nova.my::<Lending>().blind = true;
     sheet(&mut s, thing);
-    assert!(s.says(".lend-blind").contains("needs your word to record the screen"), "{}", s.says(".lend-sheet"));
+    assert!(s.says(".lend-blind").contains("Allow Nova to record the screen"), "{}", s.says(".lend-sheet"));
     assert!(s.says(".lend-tile").starts_with("Order formShop"), "they are there by name and program");
     assert!(did(&mut s).is_empty(), "nothing is asked by looking");
     s.press("#let-see");

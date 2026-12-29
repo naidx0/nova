@@ -3,7 +3,7 @@ Notion       good
 Sentry       good
 Stripe       good
 Figma        good
-Slack        no registration
+Slack        open, by the calls that it describes for everybody
 Atlassian    no resource page (none)
 Vercel       good
 Supabase     good

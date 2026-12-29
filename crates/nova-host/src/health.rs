@@ -13,7 +13,7 @@ use crate::{
 use nova_agents::{Agent, process};
 use nova_link::Way;
 use nova_model::{
-    ActId, Down, JustHere, Ms, NoCode, Rights, ServerId, ThingId,
+    ActId, AgentMay, Down, JustHere, Kind, Ms, NoCode, Rights, ServerId, ThingId, agent_may,
     health::{Device, Health, Is, Pace, Part, Span, Theirs, Used, Whose},
     of_account,
     servers::{DoServer, Works},
@@ -43,6 +43,8 @@ const RIGHTS: &str = "rights";
 /// When that was chosen, by the device where it was.
 const CHOSEN: &str = "chosen";
 const HERE: &str = "rights-here";
+/// The agents that differ, all of them in one row.
+const DIFFERS: &str = "rights-of-agents";
 /// So much the clock of a device may be behind and what is chosen there now still counts.
 const SLOW: Ms = 5 * 60_000;
 pub const GIGA: f64 = (1u64 << 30) as f64;
@@ -73,21 +75,70 @@ pub fn rights(w: &Write) -> Result<Rights> {
     Ok(w.kept(RIGHTS, Uuid::nil())?.unwrap_or_default())
 }
 
-/// What its agent may do: what the person chose for this session alone, else as on this computer. A helper never may more
-/// than the session that it works for.
+/// What counts for this agent in a session without a choice of its own.
+fn usual(w: &Write, agent: &str) -> Result<Rights> {
+    let all = w.kept::<Vec<AgentMay>>(DIFFERS, Uuid::nil())?.unwrap_or_default();
+    Ok(agent_may(&all, agent, rights(w)?))
+}
+
+/// The one that works in it, else the one that does with its next words.
+fn agent_of(w: &Write, thing: ThingId) -> Result<Option<String>> {
+    if let Some(turn) = w.turn(thing)? {
+        return Ok(Some(turn.agent));
+    }
+    Ok(w.thing(thing)?.and_then(|it| if let Kind::Thread { pick } = it.kind { pick } else { None }).map(|it| it.agent))
+}
+
+fn usual_of(w: &Write, thing: ThingId) -> Result<Rights> {
+    agent_of(w, thing)?.map_or_else(|| rights(w), |agent| usual(w, &agent))
+}
+
+/// What its agent may do: what the person chose for this session alone, else for this agent, else as on this computer. A
+/// helper never may more than the session that it works for.
 pub fn rights_of(w: &Write, thing: ThingId) -> Result<Rights> {
-    let computer = rights(w)?;
-    let (mut at, mut counts) = (Some(thing), Rights::All);
+    rights_with(w, thing, None)
+}
+
+/// The same for the agent that is about to work in it.
+pub fn rights_with(w: &Write, thing: ThingId, agent: Option<&str>) -> Result<Rights> {
+    let (mut at, mut agent, mut counts) = (Some(thing), agent, Rights::All);
     for _ in 0..8 {
         let Some(id) = at else { return Ok(counts) };
-        counts = counts.max(w.kept::<JustHere>(HERE, id.0)?.map_or(computer, |it| it.counts(computer)));
+        let usual = agent.take().map_or_else(|| usual_of(w, id), |agent| usual(w, agent))?;
+        counts = counts.max(w.kept::<JustHere>(HERE, id.0)?.map_or(usual, |it| it.counts(usual)));
         at = w.thing(id)?.and_then(|it| it.from);
     }
-    Ok(counts.max(computer))
+    Ok(counts.max(rights(w)?))
+}
+
+/// Nothing: as the others on this computer.
+pub fn let_agent(w: &mut Write, nova: ThingId, agent: &str, rights: Option<Rights>) -> Result<()> {
+    let agent = nova_model::of_account(agent).0;
+    let over = self::rights(w)?;
+    let mut all = w.kept::<Vec<AgentMay>>(DIFFERS, Uuid::nil())?.unwrap_or_default();
+    all.retain(|it| it.agent != agent);
+    all.extend(rights.map(|rights| AgentMay { agent: agent.into(), may: JustHere { rights, over } }));
+    w.keep(DIFFERS, Uuid::nil(), Some(&all))?;
+    w.change_thing(nova, |it| it.differs = all)
+}
+
+/// The place of this choice among those that came late.
+pub fn about_agent(agent: &str) -> ThingId {
+    ThingId(key(DIFFERS, nova_model::of_account(agent).0))
+}
+
+/// An older version that wrote the row of Nova since then did not know this, and left it out.
+pub fn shows_differs(w: &mut Write, nova: ThingId) -> Result<()> {
+    let all = w.kept::<Vec<AgentMay>>(DIFFERS, Uuid::nil())?.unwrap_or_default();
+    if w.thing(nova)?.is_some_and(|it| it.differs != all) {
+        w.change_thing(nova, |it| it.differs = all)
+    } else {
+        Ok(())
+    }
 }
 
 pub fn let_here(w: &mut Write, thing: ThingId, rights: Option<Rights>) -> Result<()> {
-    let over = self::rights(w)?;
+    let over = usual_of(w, thing)?;
     let here = rights.map(|rights| JustHere { rights, over });
     w.keep(HERE, thing.0, here.as_ref())?;
     w.change_thing(thing, |it| it.rights = here)
@@ -106,7 +157,7 @@ pub fn shows_here(w: &mut Write, thing: ThingId) -> Result<()> {
 /// One that is started has from its first word on no more than whoever starts it, also when it is no helper.
 pub fn like(w: &mut Write, by: ThingId, new: ThingId) -> Result<()> {
     let counts = rights_of(w, by)?;
-    if counts > rights(w)? { let_here(w, new, Some(counts)) } else { Ok(()) }
+    if counts > usual_of(w, new)? { let_here(w, new, Some(counts)) } else { Ok(()) }
 }
 
 pub fn let_agents(w: &mut Write, rights: Rights) -> Result<()> {
@@ -209,7 +260,8 @@ impl Host {
             _ => self.silent(&part),
         };
         let took_ms = began.elapsed().as_millis() as u64;
-        Health { part, is: seen.is, words: seen.words, version: seen.version, took_ms }
+        let breaks = if part == Part::Here { self.loops.breaks() } else { vec![] };
+        Health { part, is: seen.is, words: seen.words, version: seen.version, took_ms, breaks }
     }
 
     async fn ask_part(self: Arc<Self>, part: Part, by: By) -> Seen {
@@ -657,6 +709,35 @@ mod tests {
             assert_eq!(rights_of(w, thing)?, Rights::Reads);
             shows_here(w, thing)?;
             assert_eq!(w.thing(thing)?.and_then(|it| it.rights), here);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn what_was_chosen_for_one_agent_outlives_an_older_version() -> Result<()> {
+        use nova_model::{Pick, Thing, WorkspaceId};
+        let folder = tempfile::tempdir()?;
+        let mut store = nova_store::Store::open(&folder.path().join("nova.db"))?;
+        let (nova, thing, helper) = (ThingId::new(), ThingId::new(), ThingId::new());
+        let row = |id, agent: Option<&str>| {
+            let pick = agent.map(|agent| Pick { agent: agent.into(), model: None, effort: None });
+            Thing::new(id, WorkspaceId::new(), Kind::Thread { pick }, "Taxes".into(), 0)
+        };
+        store.write(Keep::Soon, |w| {
+            w.put_thing(row(nova, None))?;
+            w.put_thing(row(thing, Some("codex@2")))?;
+            w.put_thing(Thing { from: Some(thing), ..row(helper, Some("claude")) })?;
+            let_agents(w, Rights::Asks)?;
+            let_agent(w, nova, "codex", Some(Rights::Reads))?;
+            let_agent(w, nova, "claude", Some(Rights::All))?;
+            let differs = w.thing(nova)?.map(|it| it.differs);
+            w.put_thing(row(nova, None))?;
+            // Of all its accounts, and a helper that may more by itself may no more than who started it.
+            assert_eq!((rights_of(w, thing)?, rights_of(w, helper)?), (Rights::Reads, Rights::Reads));
+            assert_eq!(rights_with(w, thing, Some("claude"))?, Rights::All, "another one takes it over");
+            shows_differs(w, nova)?;
+            assert_eq!(w.thing(nova)?.map(|it| it.differs), differs);
             Ok(())
         })?;
         Ok(())

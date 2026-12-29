@@ -19,6 +19,7 @@ use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
+use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
 use super::row::{self, Entry, can, just, switch_line};
 use super::table::{self, Is};
 use super::{At, Mine, Only, Page, change, connect, connected, inbox, visit};
@@ -151,10 +152,17 @@ pub fn logo(doc: &mut Document, at: NodeId, key: &str, kind: Kind, name: &str) -
                 <path class="gmail-d" d="M72 74V48l24 18 24-18v26L96 92"/>
                 <path class="gmail-e" d="M52 51v8l20 15V48l-5.6-4.2c-5.94-4.45-14.4-.22-14.4 7.2"/>
             </svg>
-        } else if kind == Kind::Message {
+        } else if kind == Kind::Message && service.is_none() {
             <svg viewBox="0 0 24 24">
                 <path class="messages-a" d="M5.6 0h12.8A5.6 5.6 0 0 1 24 5.6v12.8a5.6 5.6 0 0 1-5.6 5.6H5.6A5.6 5.6 0 0 1 0 18.4V5.6A5.6 5.6 0 0 1 5.6 0z"/>
                 <path class="messages-b" d="M12 5.2c-4.3 0-7.6 2.7-7.6 6.1 0 2 1.1 3.7 2.9 4.8-.1.9-.6 1.8-1.3 2.4 1.4 0 2.7-.5 3.7-1.3.7.1 1.5.2 2.3.2 4.3 0 7.6-2.7 7.6-6.1S16.3 5.2 12 5.2z"/>
+            </svg>
+        } else if key == "slack" {
+            <svg viewBox="0 0 24 24">
+                <path class="slack-a" d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z"/>
+                <path class="slack-b" d="M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z"/>
+                <path class="slack-c" d="M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z"/>
+                <path class="slack-d" d="M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"/>
             </svg>
         } else if let Some(it) = service {
             <span class={format!("logo-of logo-{}", it.key)}><i:{connect::mark(it)}/></span>
@@ -587,7 +595,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         } else { <div>{|doc: &mut Document, at| said(doc, at, entries)}</div> }
         if let Some(on) = nova.desk.is_rest_of(id) {
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
-            <p class="mail-rest" role="status">{format!("{on} is away. The rest of {} comes when it is back.", what(it.kind))}</p>
+            <p class="mail-rest" role="status">{format!("{on} is away. This is not all of {}", what(it.kind))}</p>
         }
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, &page.through, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
@@ -595,7 +603,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
                 let enter = Rc::new(move |n: &mut Nova, text: &str| asks_nova(n, id, text));
                 Entry { id: ASK, name: "Ask Nova about it", begins: "", secret: false, types: None, enter, leave: None }.draw(doc, at)
             }}</div>
-        } else if !may && !away {
+        } else if !may && !away && (it.feed != "slack" || nova.desk.servers().iter().any(|it| it.reach.is_slack())) {
             <div class="centre-ways">{|doc: &mut Document, at| { let key = it.feed.clone(); can(doc, at, "let-read", &format!("Let agents read {name}"), move |n| { let key = key.clone(); looks(n, |it| it.feed = Some(key)); }) }}</div>
         }
     </div>)
@@ -680,63 +688,49 @@ fn many(n: usize, one: &str, more: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {more}") }
 }
 
-/// What one says yes to with the switch of a mailbox, here and in Connections.
-pub const READS_MAIL: &str =
-    "The letters of the last 90 days, yours too. What an agent reads goes to the company that runs its model.";
-const LEARNS: &str = "Once a day, newer talks from here, your words too, go to the company that runs Nova's model.";
-
-/// The one yes for all that Nova's model gets of the letters from there: what it does, and what goes where.
-pub fn thinks(it: &Server) -> (&'static str, &'static str) {
-    match it.reach.mailbox() {
-        Some(_) => (
-            "Nova may draft, sort and learn",
-            "Each unread letter with what Nova knows of you, and once a day newer talks, your words too, go to the company that runs Nova's model.",
-        ),
-        None => (
-            "Nova may draft and sort",
-            "Each unread letter, with what Nova knows of you, goes to the company that runs Nova's model.",
-        ),
-    }
-}
-
 /// What the person says about the place that shows alone.
 pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Feed) -> NodeId {
     let (key, may, asks) = (it.key.clone(), it.agents, it.asks);
     let mailbox: Option<ServerId> = it.key.strip_prefix("mail:").and_then(|id| id.parse().ok());
     let server = mailbox.and_then(|id| nova.desk.servers().into_iter().find(|it| it.id == id));
-    let goes = matches!(it.kind, Kind::Meeting | Kind::Message).then(|| it.key.clone());
+    // It is the same switch as where the mailbox, or Slack, is connected.
+    let slack = it.key == "slack";
+    let at_server = |one: &&Server| if slack { one.reach.is_slack() } else { Some(one.id) == mailbox };
+    let own: Vec<ServerId> = nova.desk.servers().into_iter().filter(at_server).map(|it| it.id).collect();
+    let away = (matches!(it.kind, Kind::Meeting | Kind::Message) && (!slack || own.is_empty())).then(|| it.key.clone());
     ui!(retain doc, at => <div class="came-about">
         if !it.wrong.is_empty() { <p class="need-small">{&it.wrong}</p> }
-        <div>{|doc: &mut Document, at| {
-            let key = key.clone();
-            let about = if mailbox.is_some() { READS_MAIL } else { "What an agent reads goes to the company that runs its model." };
-            switch_line(doc, at, "settings-line", ("Agents may read it", Some(about)), ("came-agents", "Agents may read it"), may, move |n| {
-                n.act(|d| match mailbox {
-                    // It is the same switch as where the mailbox is connected.
-                    Some(id) => {
-                        d.do_server(DoServer::Agents { id, on: !may });
-                        d.look_at_came();
+        if !slack || !own.is_empty() { <div title={if mailbox.is_some() { READS_MAIL.whole } else { READS.whole }}>{|doc: &mut Document, at| {
+            let (key, own) = (key.clone(), own.clone());
+            let whose = if mailbox.is_some() { &READS_MAIL } else { &READS };
+            switch_line(doc, at, "settings-line", ("Agents may read it", Some(goes::from(it.kind))), ("came-agents", "Agents may read it"), may, move |n| {
+                let (key, own) = (key.clone(), own.clone());
+                goes::lets(n, whose, !may, move |n| n.act(|d| {
+                    if own.is_empty() {
+                        return d.do_feed(&key, DoFeed::Agents(!may));
                     }
-                    None => d.do_feed(&key, DoFeed::Agents(!may)),
-                });
+                    own.iter().for_each(|id| d.do_server(DoServer::Agents { id: *id, on: !may }));
+                    d.look_at_came();
+                }));
             })
-        }}</div>
-        if let Some(server) = server { <div>{|doc: &mut Document, at| {
-            let (id, on, (words, about)) = (server.id, server.thinks, thinks(server));
-            switch_line(doc, at, "settings-line", (words, Some(about)), ("came-thinks", words), on, move |n| {
-                n.act(|d| {
+        }}</div> }
+        if let Some(server) = server { <div title={goes::thinks(server).1.whole}>{|doc: &mut Document, at| {
+            let (id, on, (words, whose)) = (server.id, server.thinks, goes::thinks(server));
+            switch_line(doc, at, "settings-line", (words, Some(LETTERS)), ("came-thinks", words), on, move |n| {
+                goes::lets(n, whose, !on, move |n| n.act(|d| {
                     d.do_server(DoServer::Thinks { id, on: !on });
                     d.look_at_came();
-                });
+                }));
             })
         }}</div> }
-        if may && it.kind != Kind::Agent && mailbox.is_none() { <div>{|doc: &mut Document, at| {
+        if may && it.kind != Kind::Agent && mailbox.is_none() { <div title={LEARNS.whole}>{|doc: &mut Document, at| {
             let key = it.key.clone();
-            switch_line(doc, at, "settings-line", ("Nova may learn from it", Some(LEARNS)), ("came-asks", "Nova may learn from it"), asks, move |n| {
-                n.act(|d| d.do_feed(&key, DoFeed::Asks(!asks)));
+            switch_line(doc, at, "settings-line", ("Nova may learn from it", Some(goes::from(it.kind))), ("came-asks", "Nova may learn from it"), asks, move |n| {
+                let key = key.clone();
+                goes::lets(n, &LEARNS, !asks, move |n| n.act(|d| d.do_feed(&key, DoFeed::Asks(!asks))));
             })
         }}</div> }
-        if let Some(key) = goes { <div class="centre-ways">{|doc: &mut Document, at| { let key = key.clone(); can(doc, at, "take-away", "Take it out of the Inbox", move |n| n.act(|d| d.do_feed(&key, DoFeed::On(false)))) }}</div> }
+        if let Some(key) = away { <div class="centre-ways">{|doc: &mut Document, at| { let key = key.clone(); can(doc, at, "take-away", "Take it out of the Inbox", move |n| n.act(|d| d.do_feed(&key, DoFeed::On(false)))) }}</div> }
     </div>)
 }
 

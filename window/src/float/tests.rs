@@ -591,6 +591,7 @@ fn ask(s: &mut Screen, title: &str, along: bool) {
             n.tell(if yes.along { format!("{its}, along") } else { its });
             yes.ends(n, Ok(()));
         }),
+        ..Ask::default()
     });
     s.run(300.0);
 }

@@ -978,7 +978,7 @@ fn goes_on(thing: ThingId, before: &[String], out: Option<&GoesOut>) -> Result<D
     let Some((head, [_, rest @ ..])) = all else { return Err("There is no place to send it to.".into()) };
     // Of very many only the newest are named.
     if rest.len() > before.len() || !before.starts_with(rest) || rest.len() < before.len().min(LOGGED - 1) {
-        return Err("Somebody else has committed here too, so nothing was sent. Look at it, then push.".into());
+        return Err("Not sent: somebody else committed too".into());
     }
     Ok(DoChanges::Push { thing, head: head.clone() })
 }

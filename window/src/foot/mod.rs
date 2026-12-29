@@ -316,7 +316,7 @@ fn away(nova: &Nova) -> Vec<String> {
     all.map(|c| match c.road {
         Some(HERE) => c.words,
         // Only on this computer there is an engine to speak of.
-        _ if c.words == nova_model::AWAY => format!("{} is away. What you send waits here until it is back.", c.name),
+        _ if c.words == nova_model::AWAY => format!("{} is away. Your words wait here", c.name),
         _ => format!("{}: {}", c.name, c.words),
     })
     .collect()

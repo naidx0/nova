@@ -651,7 +651,10 @@ impl Speak for Speaks {
             "tool_execution_update" => self.progress(&line, desk),
             "tool_execution_end" => self.came_of(&line, desk),
             "auto_compaction_start" => desk.shortens(true),
-            "auto_retry_start" => desk.again(),
+            "auto_retry_start" => {
+                let nth = line["attempt"].as_u64().zip(line["maxAttempts"].as_u64());
+                desk.again(words::no_answer(None, text(&line["errorMessage"])), line["delayMs"].as_f64(), nth);
+            }
             "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => self.shortened(desk),
             "auto_compaction_end" => desk.shortens(false),
             "todo_updated" => plan(&line["phases"], desk),

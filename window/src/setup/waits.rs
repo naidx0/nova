@@ -67,7 +67,7 @@ fn show(over: &AtomicBool) -> Option<()> {
         dwCommonButtons: TDCBF_CLOSE_BUTTON,
         pszWindowTitle: w!("Nova"),
         Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: TD_INFORMATION_ICON },
-        pszContent: w!("Nova is opening. It takes longer than usual."),
+        pszContent: w!("Still opening"),
         pfCallback: Some(hears),
         lpCallbackData: std::ptr::from_ref(over) as isize,
         ..Default::default()

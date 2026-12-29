@@ -254,6 +254,12 @@ pub enum Act {
         thing: ThingId,
         rights: Option<crate::Rights>,
     },
+    /// The same for one agent on the computer of this Nova. Nothing: as the others.
+    AgentMay {
+        id: ThingId,
+        agent: String,
+        rights: Option<crate::Rights>,
+    },
     /// Takes back a yes that holds in every session. From then on it is asked again.
     DropLasting(crate::Lasting),
     /// One of several sign-ins at the same agent.

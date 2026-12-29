@@ -3,7 +3,7 @@
 
 use crate::{PROTOCOL, client};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use nova_model::servers::{Access, NO_REGISTER, NO_SIGN_IN, Visit};
+use nova_model::servers::{Access, NO_REGISTER, NO_SIGN_IN, SLACK, SLACK_APP, Visit, is_slack};
 use reqwest::{
     Response, StatusCode,
     dns::{Addrs, Name, Resolve, Resolving},
@@ -33,6 +33,7 @@ const DIFFERENT: &str = "The sign-in came from a different service. Start again.
 const AWAY: &str = "The sign-in service did not answer. Try again.";
 const CLOSED: &str = "Nova could not open the way back from your browser. Try again.";
 const TIMED_OUT: &str = "The time to sign in ran out. Start again.";
+const UNFINISHED: &str = "This service could not finish signing you in. Try again.";
 const NOT_SAVED: &str = "Nova could not read the saved sign-in. Sign in again.";
 /// The steps, as the log names them.
 const RESOURCE: &str = "what the service says of its sign-in";
@@ -41,6 +42,11 @@ const REGISTER: &str = "Nova's registration";
 const BACK: &str = "the way back";
 const CODE: &str = "the exchange of the code";
 const MAX_PAGE: usize = 256 * 1024;
+/// Slack sends the browser back only to an address that it knows before: these three, should somebody else have one.
+const SLACK_PORTS: [u16; 3] = [47823, 47824, 47825];
+/// What Nova may read there, and what it needs to answer. All of it as the person, and never as a robot of its own.
+const SLACK_READS: &str = "search:read,im:history,mpim:history,channels:history,groups:history,im:read,mpim:read,channels:read,groups:read,users:read";
+const SLACK_WRITES: &str = "chat:write";
 
 /// Why it came to nothing.
 #[derive(Debug, PartialEq, Eq)]
@@ -377,6 +383,9 @@ pub struct Pending {
 
 pub async fn begin(address: &str, writes: bool) -> Result<(Visit, Pending)> {
     let pages = Pages::new(address)?;
+    if is_slack(address) {
+        return slack(&pages, address, writes).await;
+    }
     let (server, issuer, resource, scope, apart) = pages.discover(writes).await?;
     let endpoint = |name| pages.url(field(&server, name, SERVER)?, name);
     let mut allow = endpoint("authorization_endpoint")?;
@@ -415,30 +424,81 @@ pub async fn begin(address: &str, writes: bool) -> Result<(Visit, Pending)> {
         return Err(at(NO_REGISTER, format!("{REGISTER}: not as Nova asked for it")));
     }
     let client = field(&details, "client_id", REGISTER)?;
-    let state = random()?;
-    let verifier = random()?;
-    let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
-    allow.query_pairs_mut().extend_pairs([
-        ("client_id", client),
-        ("response_type", "code"),
-        ("redirect_uri", &redirect),
-        ("code_challenge_method", "S256"),
-        ("code_challenge", &challenge),
-        ("state", &state),
-        ("resource", &resource),
-    ]);
+    allow.query_pairs_mut().append_pair("resource", &resource);
     if !scope.is_empty() {
         allow.query_pairs_mut().append_pair("scope", &scope);
     }
     let registration = Registration { client: client.into(), resource, service: address.into(), token: token.into() };
     let needs_issuer = server["authorization_response_iss_parameter_supported"] == true;
-    Ok((
-        Visit(allow.into()),
-        Pending { listener, registration, redirect, state, verifier, issuer, needs_issuer, apart },
-    ))
+    Pending::new(allow, listener, registration, redirect, issuer, needs_issuer, apart)
+}
+
+/// Slack says nowhere how a program signs in, and registers none: Nova has one number there for everybody.
+async fn slack(pages: &Pages, address: &str, writes: bool) -> Result<(Visit, Pending)> {
+    let own = address == SLACK;
+    let client = if own { SLACK_APP } else { "pretend-nova" };
+    if client.is_empty() {
+        return Err(at(NO_REGISTER, "Slack: Nova has no number there"));
+    }
+    let root = address.trim_end_matches("/api");
+    let mut allow = pages.url(&format!("{root}/oauth/v2/authorize"), "authorization_endpoint")?;
+    let mut listener = Err(CLOSED);
+    for port in if own { &SLACK_PORTS[..] } else { &[0] } {
+        listener = TcpListener::bind(("127.0.0.1", *port)).await.map_err(|_| CLOSED);
+        if listener.is_ok() {
+            break;
+        }
+    }
+    let listener = listener?;
+    // It takes this name for a program on the person's computer, and a number not.
+    let redirect = format!("http://localhost:{}/", listener.local_addr().map_err(|_| CLOSED)?.port());
+    let rights = if writes { format!("{SLACK_READS},{SLACK_WRITES}") } else { SLACK_READS.into() };
+    allow.query_pairs_mut().append_pair("user_scope", &rights);
+    let token = format!("{address}/oauth.v2.access");
+    let registration = Registration { client: client.into(), resource: String::new(), service: address.into(), token };
+    Pending::new(allow, listener, registration, redirect, String::new(), false, !writes)
+}
+
+/// Slack says no with a status that says yes, and gives what is the person's own apart from what a robot would get.
+/// Nothing: the person has to come back.
+fn of_slack(mut token: Value) -> Result<Option<Value>> {
+    if token["ok"] == true {
+        let user = token["authed_user"].take();
+        return Ok(Some(if user["access_token"].is_string() { user } else { token }));
+    }
+    let error = token["error"].as_str().unwrap_or_default();
+    let over = ["invalid_code", "code_expired", "invalid_refresh_token", "token_revoked", "token_expired"];
+    if over.contains(&error) {
+        return Ok(None);
+    }
+    Err(at(UNFINISHED, format!("{CODE}: Slack says {}", named(error))))
 }
 
 impl Pending {
+    /// What the browser opens, and what waits for it to come back.
+    fn new(
+        mut allow: Url,
+        listener: TcpListener,
+        registration: Registration,
+        redirect: String,
+        issuer: String,
+        needs_issuer: bool,
+        apart: bool,
+    ) -> Result<(Visit, Self)> {
+        let (state, verifier) = (random()?, random()?);
+        let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
+        allow.query_pairs_mut().extend_pairs([
+            ("client_id", registration.client.as_str()),
+            ("response_type", "code"),
+            ("redirect_uri", &redirect),
+            ("code_challenge_method", "S256"),
+            ("code_challenge", &challenge),
+            ("state", &state),
+        ]);
+        let me = Self { listener, registration, redirect, state, verifier, issuer, needs_issuer, apart };
+        Ok((Visit(allow.into()), me))
+    }
+
     pub async fn finish(self) -> Result<Grant> {
         let code = timeout(Duration::from_secs(300), self.returned()).await.map_err(|_| TIMED_OUT)??;
         drop(self.listener);
@@ -454,10 +514,10 @@ impl Pending {
     }
 
     async fn returned(&self) -> Result<String> {
-        let addr = self.listener.local_addr().map_err(|_| CLOSED)?.to_string();
+        let addr = self.redirect.trim_start_matches("http://").trim_end_matches('/');
         loop {
             let (mut stream, _) = self.listener.accept().await.map_err(|_| CLOSED)?;
-            let query = timeout(Duration::from_secs(3), query(&mut stream, &addr)).await.ok().flatten();
+            let query = timeout(Duration::from_secs(3), query(&mut stream, addr)).await.ok().flatten();
             let code = query.as_deref().and_then(|query| self.code(query));
             let (status, words) = match &code {
                 Some(Ok(_)) => ("200 OK", "Return to Nova to finish signing in."),
@@ -547,9 +607,10 @@ fn now() -> u64 {
 impl Registration {
     async fn exchange(&self, grant: &[(&str, &str)]) -> Result<Option<Value>> {
         let pages = Pages::new(&self.service)?;
+        let resource = Some(("resource", &*self.resource)).filter(|it| !it.1.is_empty());
         let form = form_urlencoded::Serializer::new(String::new())
             .extend_pairs(grant)
-            .append_pair("resource", &self.resource)
+            .extend_pairs(resource)
             .append_pair("client_id", &self.client)
             .finish();
         let reply = client::sent(
@@ -567,18 +628,20 @@ impl Registration {
         }
         let token = page(reply, CODE).await?;
         if status.is_success() {
-            return Ok(Some(token));
+            return if is_slack(&self.service) { of_slack(token) } else { Ok(Some(token)) };
         }
         if matches!(token["error"].as_str(), Some("invalid_grant" | "invalid_client" | "unauthorized_client")) {
             return Ok(None);
         }
         let step =
             format!("{CODE}: status {}, {}", status.as_u16(), named(token["error"].as_str().unwrap_or_default()));
-        Err(at("This service could not finish signing you in. Try again.", step))
+        Err(at(UNFINISHED, step))
     }
 
     fn grant(self, token: Value, previous: Option<String>) -> Result<Grant> {
-        if !field(&token, "token_type", CODE)?.eq_ignore_ascii_case("bearer") {
+        let kind = field(&token, "token_type", CODE)?;
+        // Slack calls it by whose it is, and takes it as any other.
+        if !kind.eq_ignore_ascii_case("bearer") && !(kind == "user" && is_slack(&self.service)) {
             return Err(at(INVALID, format!("{CODE}: token_type is not bearer")));
         }
         let bearer = field(&token, "access_token", CODE)?;

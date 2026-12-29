@@ -138,6 +138,9 @@ fn find_connects_a_service_by_a_few_letters() {
     s.run(100.0);
     assert_eq!(s.says(".hit.on .name"), format!("Connect {}", service.name));
     s.press(&format!("#find-{}", service.key));
+    s.until("one small question", |s| s.says(".yes-title").contains(&service.name));
+    assert_eq!(went(&s), 0, "nothing opens before the yes");
+    s.press("#yes");
     s.until("the browser", |s| went(s) == 1);
     // It fades, and the browser can be quicker than that.
     s.run(300.0);

@@ -47,6 +47,8 @@ const TYPED: &[(&str, &str)] = &[
     ("google", "Search the web with: Google"),
     ("history", "Agents may look up your browsing history"),
     ("visited", "Agents may look up your browsing history"),
+    ("sign-ins", "Agents use your sign-ins"),
+    ("logins", "Agents use your sign-ins"),
     ("agents", "Agents may look up your browsing history"),
     ("search engine", "Search the web with"),
     ("autocomplete", "Tab finishes the word"),

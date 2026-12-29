@@ -105,9 +105,10 @@ fn act_kind(act: &Act) -> usize {
         Act::SendAgainWith { .. } => 60,
         Act::RightsHere { .. } => 61,
         Act::DropLasting(_) => 62,
+        Act::AgentMay { .. } => 63,
     }
 }
-const ACTS: usize = 63;
+const ACTS: usize = 64;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -213,6 +214,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         44 => Act::Rights(Rights::Reads),
         56 => Act::Clear,
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
+        63 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },

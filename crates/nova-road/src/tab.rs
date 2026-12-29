@@ -789,7 +789,8 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
     let (since, says) = desk.at_work(id)?;
     let shape = match says.as_str() {
         words::WRITES => "write",
-        words::WAITS | words::AGAIN | words::AT_WORK | words::THINKING => "think",
+        words::WAITS | words::AT_WORK | words::THINKING => "think",
+        says if words::tries(says) => "think",
         _ => desk.around(id).now.map_or("run", |it| kind(it.0)),
     };
     Some((since, says, shape))

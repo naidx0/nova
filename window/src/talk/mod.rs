@@ -210,6 +210,8 @@ pub struct Talk {
     air: f32,
     /// How high the head over it is. A talk that is alone in its tab has none.
     below: f32,
+    /// Before its first message: how the page under the box stands.
+    new: crate::fresh::Stands,
     /// How much has gone out at the upper end, as far as it fades there.
     gone: f32,
     size: [f32; 2],
@@ -598,7 +600,12 @@ impl Area for Talk {
         if std::mem::replace(&mut self.rows, count) == 0 || sent {
             self.at_once = f64::INFINITY;
         }
-        doc.toggle_class(self.at, "fresh", count == 0 && nova.desk.thing(thing).is_none());
+        let fresh = count == 0 && nova.desk.thing(thing).is_none();
+        // The page under the box goes with the first message, and how far down one was.
+        if doc.has_class(self.at, "fresh") && !fresh {
+            doc.set_scroll(self.dock, 0.0, 0.0);
+        }
+        doc.toggle_class(self.at, "fresh", fresh);
         doc.toggle_class(self.at, "messenger", nova.desk.nova() == Some(thing));
         let last = count
             .checked_sub(1)
@@ -717,6 +724,9 @@ impl Area for Talk {
             }
         }
         crate::fresh::runs::fit_all(doc);
+        if doc.has_class(self.at, "fresh") {
+            crate::fresh::fit(doc, self.dock, nova, self.thing, &mut self.new);
+        }
         self.helps.fit(doc, self.field, self.quiet, nova, self.thing);
         let part = nova.larger();
         let since = nova.clock - std::mem::replace(&mut self.clock, nova.clock);

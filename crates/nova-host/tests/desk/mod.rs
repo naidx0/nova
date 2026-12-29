@@ -221,8 +221,17 @@ impl Window {
         Self::by(Local::of(folder).unwrap())
     }
 
+    /// The one over other programs.
+    pub fn small(folder: &Path) -> Self {
+        Self::called(SMALL, Local::of(folder).unwrap())
+    }
+
     pub fn by(road: impl Road) -> Self {
-        let (up, down) = connect(road, "test");
+        Self::called("test", road)
+    }
+
+    fn called(name: &str, road: impl Road) -> Self {
+        let (up, down) = connect(road, name);
         up.send(Up::Watch { since: None }).unwrap();
         Self {
             up,
@@ -372,7 +381,9 @@ impl Window {
             Down::Again { page } => self.again.push(page),
             Down::SetHere(_) => {}
             Down::PageCut { id } => self.cuts.push(id),
-            Down::PageMay { by, site, may } => self.may.push((by, site, may)),
+            Down::PageMay { by, site, may, everywhere } => {
+                self.may.push((by, site, if everywhere { SiteMay::Everywhere } else { may }))
+            }
         }
     }
 

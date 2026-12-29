@@ -537,6 +537,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         return None;
     }
     let clock = nova.clock;
+    signed::follows(nova);
     arrives(nova);
     brings::tells(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
@@ -579,15 +580,18 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if !there && page(nova, thing).is_some() {
             continue;
         }
+        let by = signed::agent_of(nova, thing).filter(|_| profile != Profile::Mine);
+        let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
         let web = web(nova);
         let page = web.open.entry(thing).or_insert_with(|| Page::new(address));
         page.mine = profile == Profile::Mine;
         if let Some(pages) = &web.pages {
             let profile = if page.mine { nova_pages::Profile::Mine } else { AGENTS };
             let was = web.was.iter().position(|it| it.0 == thing).map(|at| web.was.remove(at).1);
-            let id = match was {
-                Some(was) => pages.open_again(profile, &page.address, was),
-                None => pages.open(profile, &page.address),
+            let id = match (was, by) {
+                (Some(was), _) => pages.open_again(profile, &page.address, was),
+                (None, Some((by, person))) => pages.open_for(by.0, person, profile, &page.address),
+                (None, None) => pages.open(profile, &page.address),
             };
             page.id = Some(id);
             if let Some(zoom) = page.mine.then(|| web.zooms.of(&page.address)).filter(|it| *it != 1.0) {

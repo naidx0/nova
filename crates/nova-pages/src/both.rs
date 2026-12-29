@@ -179,6 +179,20 @@ impl Pages {
         page.id
     }
 
+    /// One that an agent opened. `person` as in `Pages::person`: else its first page would load as nobody, or as the person
+    /// for an agent that may never be that.
+    pub fn open_for(&self, by: Uuid, person: bool, profile: Profile, address: &str) -> PageId {
+        let page = self.0.add(profile, Some(address.into()));
+        page.by.set(Some(by));
+        page.person.set(person);
+        let went = safely(|| {
+            page.is_sent();
+            self.0.start(&page);
+        });
+        self.0.stuck(page.id, went);
+        page.id
+    }
+
     /// The person's downloads go there and not where the system puts them.
     pub fn downloads_into(&self, folder: &Path) {
         *self.0.downloads.borrow_mut() = Some(folder.into());
@@ -545,6 +559,7 @@ impl Inner {
         new.theirs.set(page.theirs.get());
         new.shared.note(|board| board.paced = new.as_person.get());
         new.by.set(page.by.get());
+        new.person.set(page.person.get());
         new.opener_is.set(Some(page.id));
         new
     }
@@ -827,6 +842,8 @@ pub struct Page {
     pub taken_at: RefCell<String>,
     /// The agent that worked on it last.
     pub by: Cell<Option<Uuid>>,
+    /// That one may have the sign-ins of the person, where they let agents use them.
+    pub person: Cell<bool>,
     /// When an agent began or ended something there last.
     worked: Cell<Option<Instant>>,
     /// It was told to go on with the other sign-ins, so what loads now does not count.
@@ -886,6 +903,7 @@ impl Page {
             theirs: Default::default(),
             taken_at: Default::default(),
             by: Default::default(),
+            person: Default::default(),
             worked: Default::default(),
             moving: Default::default(),
             steps_back: Default::default(),

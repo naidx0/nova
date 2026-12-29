@@ -128,7 +128,7 @@ pub const LOOKS: &str = "Let an agent look";
 pub const RUN_AGAIN: &str = "Run again at GitHub";
 
 /// The `source` of what came in at a service that the person connected.
-pub const SERVICES: [&str; 4] = ["linear", "notion", "sentry", "vercel"];
+pub const SERVICES: [&str; 5] = ["linear", "notion", "sentry", "vercel", "slack"];
 
 impl Decision {
     /// Whether an answer to it helps this session.

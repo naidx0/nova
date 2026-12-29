@@ -143,7 +143,7 @@ fn goes(nova: &mut Nova, thing: ThingId, is: &Made, item: nova_model::ItemId, si
             let main = d.nova().filter(|id| d.host_of(id.0) == host);
             let source = if side { main.or(maker) } else { maker.or(main) };
             let Some(from) = source else {
-                return nova.tell("The session that made this file is unavailable.");
+                return nova.tell("Its session is gone");
             };
             // Establish the source at the press. Closing it afterwards cancels a late reply.
             if !side || d.tab().and_then(|t| t.parent().thing()) != Some(from) {

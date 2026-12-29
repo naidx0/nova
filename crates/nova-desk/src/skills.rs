@@ -27,7 +27,7 @@ pub(crate) struct Preview {
 /// Keep the request while the first answer is on its way, including across a reconnection.
 pub(crate) type List = Option<Result<Vec<Skill>, String>>;
 
-const AWAY: &str = "The computer with these skills is away.";
+const AWAY: &str = "That computer is away";
 
 impl Desk {
     /// The computer of this project, while it can be asked about its skills.
@@ -45,11 +45,11 @@ impl Desk {
     pub fn skill_note(&self, project: WorkspaceId, skill: &Skill) -> Option<&'static str> {
         use nova_model::SkillNotice;
         Some(match skill.notice? {
-            SkillNotice::Unreadable => "Nova could not read this skill. Check the folder and try again.",
-            SkillNotice::Incomplete => "Nova could only read part of this folder.",
+            SkillNotice::Unreadable => "Nova cannot read it",
+            SkillNotice::Incomplete => "Only partly read",
             // It is about that one program, so whoever does not have it reads nothing of it.
             SkillNotice::Claude if !self.has_agent(project, "claude") => return None,
-            SkillNotice::Claude => "Claude Code finds this skill on its own. This switch applies to the other agents.",
+            SkillNotice::Claude => "Claude Code always has it",
         })
     }
     /// Asked only when the person wants a preview. An old answer must not replace a later choice.
@@ -75,7 +75,7 @@ impl Desk {
         let choices = match got {
             Ok(Got::SkillLinks(choices)) => Ok(choices),
             Err(no) => Err(no.words),
-            _ => Err("Update Nova on that computer to add a skill.".into()),
+            _ => Err("Update Nova there first".into()),
         };
         self.skill_links.insert(project, Preview { link, choices });
         self.show(Show::Control);
@@ -89,7 +89,7 @@ impl Desk {
     pub fn add_skill(&mut self, project: WorkspaceId, choice: SkillLink) {
         let choices = self.skill_links.get(&project).and_then(|p| p.choices.as_ref().ok());
         if !choices.is_some_and(|all| all.contains(&choice)) {
-            return self.say_note("Look at this skill again before adding it.");
+            return self.say_note("Look at it again first");
         }
         if !self.skill_adding(project, &choice) {
             self.act(project.0, Act::AddSkill { workspace: project, source: SkillSource::Link(choice) });
@@ -99,7 +99,7 @@ impl Desk {
 
     pub fn keep_skill(&mut self, thing: ThingId, items: Vec<ItemId>, name: String, description: String) {
         let Some(workspace) = self.thing(thing).map(|t| t.workspace) else {
-            return self.say_note("Open this talk before keeping its steps.");
+            return self.say_note("Open this talk first");
         };
         let source = SkillSource::Talk { thing, items, name, description };
         self.act(workspace.0, Act::AddSkill { workspace, source });
@@ -179,7 +179,7 @@ impl Desk {
         let result = match got {
             Ok(Got::Skills(all)) => Ok(all),
             Err(no) => Err(no.words),
-            _ => Err("Update Nova on that computer to see its skills.".into()),
+            _ => Err("Update Nova there first".into()),
         };
         self.skills.insert(project, Some(result));
         self.show(Show::Control);

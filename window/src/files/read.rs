@@ -392,7 +392,7 @@ fn beside(folder: &Path, name: &str) -> Option<Vec<u8>> {
 
 fn solid(path: &Path) -> Result<Got, String> {
     let end = path.extension().and_then(|it| it.to_str()).unwrap_or("");
-    let format = Shape::from_name(end).ok_or("Nova cannot read this kind of 3D file.")?;
+    let format = Shape::from_name(end).ok_or("Nova cannot open this kind")?;
     let bytes = std::fs::read(path).map_err(|why| gone(&why))?;
     let folder = path.parent().unwrap_or(path);
     let mut files = Beside::default();
@@ -505,7 +505,7 @@ fn text(path: &Path, most: u64) -> Result<String, String> {
     let file = std::fs::File::open(path).map_err(|why| gone(&why))?;
     file.take(most).read_to_end(&mut bytes).map_err(|why| gone(&why))?;
     if bytes.iter().take(8_000).any(|b| *b == 0) {
-        return Err("Nova has no view for this kind of file.".into());
+        return Err("Nova cannot show this kind".into());
     }
     Ok(String::from_utf8(bytes).unwrap_or_else(|it| String::from_utf8_lossy(it.as_bytes()).into_owned()))
 }

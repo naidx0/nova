@@ -896,6 +896,29 @@ fn what_a_step_was_for_stays_until_the_next() {
     assert_eq!(now(&w), words::THINKING);
 }
 
+/// Its model gave no answer, and its program asks it again. What the last step was for says nothing of that, and one that
+/// runs says more.
+#[test]
+fn why_it_tries_again_is_said_when_nothing_runs() {
+    let mut w = Works::new();
+    let (thing, line) = (w.1, "Overloaded. Trying again, 2 of 10");
+    w.0.all[0].change(thing, |t| (t.mark, t.line) = (Mark::Working { work: Work::Think }, line.into()));
+    let says = |w: &Works| w.0.app.desk.at_work(w.1).map(|it| it.1).unwrap_or_default();
+    let Body::Call(call) = runs(Tool::Read, "src/prices.rs") else { unreachable!() };
+    let step = w.add(Body::Call(Call { why: "Looking for the price rules".into(), ..call }));
+    assert_eq!(says(&w), "Looking for the price rules");
+    w.ends(&step, CallState::Done);
+    assert_eq!((&*says(&w), &*w.0.app.desk.entry(thing).unwrap().line), (line, line));
+    for (ms, says) in [
+        (-8_000, "Overloaded. Again in 8 s, 2 of 10"),
+        (-125_000, "Overloaded. Again in 2 min 5 s, 2 of 10"),
+        (0, line),
+        (9_000, line),
+    ] {
+        assert_eq!(words::tries_in(line, ms), says);
+    }
+}
+
 /// Put away with its turn the same work has the same words.
 #[test]
 fn a_turn_that_is_over_says_its_work_in_the_same_words() {
@@ -10953,7 +10976,7 @@ fn what_is_being_added_when_the_link_breaks_does_not_hang() {
     w.app.link_anew(&mut w.all, 0);
     assert!(adds.due(&w.app.desk) && !adds.turn(&w.app.desk));
     let (says, bad) = adds.came(&w.app.desk).unwrap();
-    assert!(bad && says.contains("try it again"), "{says}");
+    assert!(bad && says.contains("Try again"), "{says}");
     w.rest();
     // It can be said again, and an answer to the first one is nobody's.
     adds.plug(&mut w.app.desk, "https://fruit.invalid/mcp");
@@ -11155,6 +11178,52 @@ fn what_one_session_may_is_settled_before_it_hears_a_word() {
     d.let_here(new, Rights::Asks);
     d.let_here(new, Rights::All);
     assert_eq!(d.own_rights(new), None);
+}
+
+/// One press for this agent on every computer of the person. A new session of it begins with that, and none of another.
+#[test]
+fn one_agent_may_differ_on_all_computers_and_one_press_takes_it_back() {
+    let one = |name: &str, auto| AgentInfo {
+        name: name.into(),
+        label: name.into(),
+        version: Some("1".into()),
+        signed_in: Some(true),
+        can: nova_model::Can { holds_asks: true, holds_auto: auto, ..Default::default() },
+        ..AgentInfo::default()
+    };
+    let mut w = World::new(2);
+    w.all.iter_mut().for_each(|it| it.agents = vec![one("codex", true), one("omp", false)]);
+    w.all.iter_mut().for_each(|it| _ = it.make_nova());
+    w.app.die();
+    w.rest();
+    (0..2).for_each(|at| w.app.desk.hear(&road(at), Down::Rights(Rights::Asks)));
+    let d = &mut w.app.desk;
+    assert_eq!(d.agent_ways(0, "codex"), [Rights::Asks, Rights::Auto, Rights::All]);
+    assert_eq!(d.agent_ways(0, "omp"), [Rights::Asks, Rights::All], "it has no Auto");
+    d.begin_with(0, "codex");
+    let its = d.new_tab(Strip::Agent);
+    let was = d.let_agent("codex", Some(Rights::All));
+    assert_eq!(was.len(), 2);
+    let d = &w.app.desk;
+    assert_eq!(
+        (d.rights_of(its), d.own_rights(its)),
+        (Some(Rights::All), None),
+        "at once, and it is no choice of its own"
+    );
+    w.rest();
+    let d = &mut w.app.desk;
+    for at in 0..2 {
+        assert_eq!((d.agent_may(at, "codex"), d.agent_may(at, "omp")), (Some(Rights::All), Some(Rights::Asks)));
+        assert_eq!(d.rights_at(at), Some(Rights::Asks));
+    }
+    d.let_here(its, Rights::Asks);
+    assert_eq!(d.own_rights(its), Some(Rights::Asks), "as the others, but not as its agent");
+    d.let_here(its, Rights::All);
+    assert_eq!(d.own_rights(its), None);
+    was.into_iter().for_each(|(nova, was)| d.let_agent_at(nova, "codex", was));
+    w.rest();
+    assert_eq!(w.app.desk.agent_choice("codex"), None);
+    assert_eq!(w.app.desk.agent_may(1, "codex"), Some(Rights::Asks));
 }
 
 /// What was pulled stays as it was left, and what was put back is as it comes.

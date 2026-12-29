@@ -166,6 +166,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             hand(doc, move |n| fresh::turn(n, thing));
                         }
                     }
+                    if ev.key == Some(Key::Escape) && alone && new && doc.input_value(ev.current).is_empty() && doc.top_layer().is_none() && fresh::to_top(doc, ev.current, thing) {
+                        return ev.prevent();
+                    }
                     if ev.key == Some(Key::Escape) && alone && page && doc.input_value(ev.current).is_empty() && doc.top_layer().is_none() {
                         ev.prevent();
                         hand(doc, move |n| pages::steps_back(n, thing));
@@ -190,9 +193,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         let (down, first) = (ev.key == Some(Key::Down), drawn(doc, ".pane.on .fresh .goes"));
                         let lit = drawn(doc, ".pane.on .fresh .goes.at");
                         if lit.is_none() {
-                            if down && let Some(first) = first {
+                            if down && fresh::enters(doc, ev.current) {
                                 ev.prevent();
-                                doc.focus(first);
                             }
                         } else if down
                             && drawn(doc, ".pane.on .fresh .ways > :last-child .goes.at").is_some()
@@ -262,7 +264,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if !new && nova.desk.nova() != Some(thing) { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
         if new && !asked.open() && first.is_none() {
             if nova.desk.nobody(thing) && !page {
-                <p class="nobody-there">"No agent can answer on that computer yet. Sign in to one there."</p>
+                <p class="nobody-there">"Sign in to an agent there first"</p>
             }
             <div id={format!("under-{thing}")}>{|doc: &mut Document, at| fresh::draw(doc, at, nova, thing)}</div>
         }
@@ -340,9 +342,16 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let one = if let [it] = &runs[..] { Some((it.id, it.is, it.stops, it.stays)) } else { None };
     let does = match now.as_ref().map(|(_, says)| says.as_str()) {
         Some(words::WRITES) => Shape::Write,
-        Some(words::WAITS | words::AGAIN | words::AT_WORK | words::THINKING) => Shape::Think,
+        Some(words::WAITS | words::AT_WORK | words::THINKING) => Shape::Think,
+        Some(says) if words::tries(says) => Shape::Think,
         _ => signs::does(nova, thing),
     };
+    // Its program waits before it asks the model again. A reader hears that it does so, and not each second.
+    let until = nova
+        .desk
+        .thing(thing)
+        .and_then(|it| it.again)
+        .filter(|_| now.as_ref().is_some_and(|(_, says)| words::tries(says)));
     let away = nova.desk.gone_from(thing).filter(|_| nova.desk.thing(thing).is_some_and(|it| it.busy()));
     let there =
         away.is_some() || now.is_some() || doing.is_some() || goal.is_some() || crew.is_some() || !going.is_empty();
@@ -377,7 +386,11 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 on:click={press(move |n| prints::open(n, thing, None))}>
                                 {|doc: &mut Document, at| signs::now(doc, at, does)}
                                 <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
-                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)}>{says}</span>
+                                <span ref={&mut shining} class="talk-says fades" class:brief={words::is_its_own(&says)}>
+                                    if let Some(until) = until {
+                                        {|doc: &mut Document, at| { let says = says.clone(); clock::until(doc, at, until, move |ms| words::tries_in(&says, ms)) }}
+                                    } else { {says} }
+                                </span>
                                 if let Some(heard) = heard { <span class="talk-quiet">{|doc: &mut Document, at| clock::quiet(doc, at, heard, false)}</span> }
                                 if printed { <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span> }
                             </button>

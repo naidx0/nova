@@ -66,6 +66,7 @@ pub fn program_with_door(
     } else {
         options.agents = nova_agents::agents(vec![]);
         let walk = std::env::var_os("NOVA_SETUP_TRY").is_some();
+        options.limits.awake = Some(&crate::ThisComputer);
         options.limits.renews = crate::Renews::unless_tried(cfg!(debug_assertions), walk);
         options.limits.prices = options.limits.renews.is_some().then_some(crate::logs::prices::LIST);
         options.outside = vec![Arc::new(GitHub::here(&options.folder)), Arc::new(Pages::default())];

@@ -28,7 +28,7 @@ pub use view::{heads, shared_sign};
 pub const SHEET: Sheet = sheet!("rooms.css");
 pub const NAME: &str = "People in this session";
 pub const ENDED: &str = "Its owner ended it for you";
-const OVER: &str = "The digits were good for three minutes. Invite again for new ones.";
+const OVER: &str = "These digits are over. Invite again";
 const FIELD: &str = "room-name";
 
 #[derive(Default)]
@@ -49,8 +49,8 @@ pub struct Rooms {
     trouble: Option<String>,
     /// What this one may do is being changed.
     changes: Option<PersonId>,
-    /// The computer whose link was just used. If it is a room, that opens.
-    joined: Option<String>,
+    /// The computers whose links were just used. If one is a room, that opens.
+    joined: Vec<String>,
     /// What of a room is being read.
     reading: Option<share::Reading>,
     /// Counts what this asks an engine.
@@ -248,16 +248,16 @@ pub fn left(nova: &mut Nova, road: &str) {
 }
 
 /// A link was used. Whether it leads to a computer or into a room is known once that answers.
-pub fn joined(nova: &mut Nova, id: EndpointId) {
-    nova.my::<Rooms>().joined = Some(id.to_string());
+pub fn joined(nova: &mut Nova, road: String) {
+    nova.my::<Rooms>().joined.push(road);
 }
 
 /// Before each picture. Gives when the digits are over.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
     let it = nova.see::<Rooms>();
     let here = |road: &&String| nova.desk.computer_at(road).is_some_and(|c| c.reach == Reach::Here);
-    if let Some(road) = it.joined.as_ref().filter(here).cloned() {
-        nova.my::<Rooms>().joined = None;
+    if let Some(road) = it.joined.iter().find(here).cloned() {
+        nova.my::<Rooms>().joined.retain(|it| *it != road);
         let thing = nova.desk.rooms().map(|room| room.thing).find(|it| nova.desk.road_of(*it) == Some(&*road));
         if let Some(thing) = thing.filter(|it| guest(nova, *it)) {
             nova.act(|d| d.go(View::Thing(thing)));
@@ -268,6 +268,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             devices::both(nova, &road);
         }
     }
+    devices::gave_up(nova);
     if !nova.is_open(NAME) {
         if !matches!(nova.see::<Rooms>().step, Step::People) {
             to(nova, Step::People);

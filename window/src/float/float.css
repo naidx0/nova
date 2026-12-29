@@ -9,6 +9,11 @@
 .yes-sign .ico { width: 24px; height: 24px; }
 .yes-title { max-width: 100%; margin-top: 12px; font: var(--asked); color: var(--words); overflow-wrap: anywhere; }
 .yes-line { max-width: 100%; margin-top: 4px; font: var(--interface); color: var(--on-glass); overflow-wrap: anywhere; }
+.yes-line.wrong { color: var(--stopped); }
+/* All of it can be read, also when it is long. */
+.yes-code { display: block; width: 100%; max-height: min(320px, 50vh - 96px); margin-top: 12px; padding: 10px 12px; overflow-y: auto; border-radius: var(--r-row); background: var(--under); font: var(--code); color: var(--words); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.yes-in > .types { margin-top: 16px; }
+#yes-aside { margin-top: 8px; }
 .yes-along { display: flex; align-items: center; gap: 8px; height: 32px; margin-top: 12px; padding: 0 10px; border-radius: var(--r-row); font: var(--interface); color: var(--words2); }
 .yes-along:hover { background: var(--under); }
 .yes-box { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--soft-on); color: var(--words); }
@@ -51,6 +56,4 @@ body > .pop.closing .mi.chosen { animation: none; }
 .notes { position: absolute; display: grid; justify-items: center; pointer-events: none; }
 .note { grid-row: 1; grid-column: 1; max-width: min(560px, 100% - 32px); padding: 7px 16px; border-radius: var(--r-pane); font: var(--interface); }
 .note.stays { display: flex; align-items: center; gap: 6px; padding-top: 10px; padding-bottom: 10px; padding-right: 8px; pointer-events: auto; }
-/* Its button would undo what is not the last any more. */
-.note.stays.bye { pointer-events: none; }
 .note.stays span { flex: 1; min-width: 0; padding-right: 10px; overflow-wrap: anywhere; }

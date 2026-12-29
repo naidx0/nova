@@ -26,14 +26,14 @@ impl Home {
         for name in ["versions", "fetch"] {
             patient(|| gone(fs::remove_dir_all(root.join(name))))?;
         }
-        for name in ["now", "now.part", "said", "said.part", "stay", "starting", "lock"] {
+        for name in ["now", "now.part", "said", "said.part", "seen", "seen.part", "stay", "starting", "lock"] {
             step();
             patient(|| gone(fs::remove_file(root.join(name))))?;
         }
         // Half of one that was being written when Nova was ended.
         for it in fs::read_dir(root).into_iter().flatten().flatten() {
             let name = it.file_name().to_string_lossy().into_owned();
-            if [".now.", ".said."].iter().any(|it| name.starts_with(it)) && name.ends_with(".part") {
+            if [".now.", ".said.", ".seen."].iter().any(|it| name.starts_with(it)) && name.ends_with(".part") {
                 patient(|| gone(fs::remove_file(it.path())))?;
             }
         }

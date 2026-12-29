@@ -247,7 +247,8 @@ impl Agent for Claude {
                 Rights::All if !start.guarded => (FREE, None),
                 // Where that is not there it is in `default` by itself, and says so (`keeps_to`).
                 Rights::Auto if !start.guarded => ("auto", Some("Edit(/**)".to_owned())),
-                _ => ("default", Some("Edit(/**)".to_owned())),
+                // Its help names the other word for this one. It takes both, and an older one only this.
+                _ => (ASKS, Some("Edit(/**)".to_owned())),
             };
             let own = own.chain(files).collect::<Vec<_>>().join(",");
             let mut args = args(&["--permission-mode", mode, "--allowedTools", &own]);
@@ -377,6 +378,9 @@ const HERE: &str = "This would open another program. Nova shows pages itself: us
                     as \"tab\" or \"beside\".";
 /// It would use the person's own browser or their programs.
 const OUTSIDE: &str = "outside";
+/// Its words for asking first: the one of before, and the one that takes its place.
+const ASKS: &str = "default";
+const ASKS_NEXT: &str = "manual";
 /// Its word for working without asking.
 const FREE: &str = "bypassPermissions";
 /// The tools that `words::outside` knows, for its program, which looks for them by a pattern. A person names their servers
@@ -510,6 +514,13 @@ impl Speak for Speaks {
             self.unknown_before = true;
             desk.send(control(BEFORE, usage()));
         }
+    }
+
+    fn begins_with(&self, complaints: &str, args: &mut [String]) -> bool {
+        let refused = complaints.contains(&format!("'{ASKS}' is invalid")) && complaints.contains(ASKS_NEXT);
+        // A model has that name too.
+        let at = args.windows(2).position(|it| it[0] == "--permission-mode" && it[1] == ASKS).filter(|_| refused);
+        at.inspect(|at| args[at + 1] = ASKS_NEXT.into()).is_some()
     }
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
@@ -715,7 +726,13 @@ impl Speak for Speaks {
             "system" if line["subtype"] == "status" && !helper => {
                 desk.shortens(line["status"] == "compacting");
             }
-            "system" if line["subtype"] == "api_retry" && !helper => desk.again(),
+            "system" if line["subtype"] == "api_retry" && !helper => {
+                // Without a number no server answered at all.
+                let (status, said) = (line["error_status"].as_u64(), text(&line["error"]));
+                let said = if status.is_some() { said.into() } else { format!("{said} connection") };
+                let nth = line["attempt"].as_u64().zip(line["max_retries"].as_u64());
+                desk.again(words::no_answer(status, &said), line["retry_delay_ms"].as_f64(), nth);
+            }
             "system" if line["subtype"] == "compact_boundary" && !helper => {
                 self.shortens = self.shortens.map(|_| true);
                 desk.shortened();

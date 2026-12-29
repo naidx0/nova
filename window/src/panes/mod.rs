@@ -221,8 +221,8 @@ impl Panes {
                             let id = pane.id;
                             move |n| focus(n, id)
                         })}>
-                        // The command centre says itself what it is, and so does Usage, which has a head only for its cross.
-                        if pane.view != View::Control && (several || pane.view != View::Usage) { <div class="pane-head-place" class:head-floats={!several && alone(nova, pane)}>{|doc: &mut Document, at| head(doc, at, nova, pane, several, &behind, wide(pane.area, across))}</div> }
+                        // The command centre says itself what it is, and so do Usage and a new tab, which have a head only for their cross.
+                        if pane.view != View::Control && (several || !matches!(pane.view, View::Usage | View::New(_))) { <div class="pane-head-place" class:head-floats={!several && alone(nova, pane)}>{|doc: &mut Document, at| head(doc, at, nova, pane, several, &behind, wide(pane.area, across))}</div> }
                         {|doc: &mut Document, at| host(doc, at, key(pane), words(nova, pane.view).then(|| wide(pane.area, across)), &mut hosts)}
                     </section>
                 }

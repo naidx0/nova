@@ -783,7 +783,7 @@ impl Talk {
                 | Event::Named(_)
                 | Event::Offers(_)
                 | Event::Thinks
-                | Event::Again => {}
+                | Event::Again { .. } => {}
                 Event::Spent(spent) => turn.spent = Some(spent),
                 Event::Steered { taken, .. } => turn.steered = Some(taken),
                 Event::Ready { resume, .. } => turn.resume = resume.or(turn.resume),

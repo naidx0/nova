@@ -18,6 +18,20 @@ pub const PIECE: &str = "taste";
 /// The pieces that are the same in every window of the person, by their names.
 pub const SHARED: [&str; 3] = [PIECE, STARS, crate::chart::INDEX];
 
+/// What agents do where the person is signed in and said nothing of that site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignIns {
+    /// They work there as the person.
+    Everywhere,
+    /// They stay out and do not ask.
+    Never,
+    /// Also for what a later Nova wrote: it opens nothing.
+    #[default]
+    #[serde(other)]
+    Ask,
+}
+
 /// Up to the first of these files all of it lay among the places, under the same names.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -64,6 +78,10 @@ pub(crate) struct Taste {
     pub pages_beside: bool,
     /// Agents may look up where the person was on the web.
     pub shows_visits: bool,
+    /// Whether agents work with the sign-ins of the person.
+    pub sign_ins: SignIns,
+    /// The sites for which the person said it otherwise: open to agents, or closed.
+    pub signed: BTreeMap<String, bool>,
     /// The bookmarks stand under the address of a page.
     pub marks_bar: bool,
     pub black_frame: bool,
@@ -197,7 +215,7 @@ mod tests {
             "groups": ["Release"], "bundled": {}, "lines": "three", "quiet": ["branch"], "also": ["network"], "no_disk": true,
             "foot": ["memory", "processor"], "no_help": ["slips"], "no_number": true, "looked": 7, "not_now": [], "github": true,
             "pick": null, "picks": {}, "named": ["@pay.ts"], "search": "https://find.example/?q=%s", "silent": true,
-            "size": 120, "pages_beside": true, "shows_visits": true, "marks_bar": true, "black_frame": true, "nova_seen": 9,
+            "size": 120, "pages_beside": true, "shows_visits": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
             "table": crate::table::Table { together: crate::table::Together::State, reads: Some(400), ..Default::default() },
         })
     }

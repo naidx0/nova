@@ -108,6 +108,9 @@ fn one_press_counts_for_all_six_from_their_next_words_on() {
     assert_eq!(s.window.nova.note(), Some("What agents may do: Auto"));
     // The one before it is still on its way out, in the same place. Its Undo would have led back past this choice.
     assert_eq!(s.all(".note").len(), 2);
+    s.press(".note.bye button");
+    s.run(50.0);
+    assert_eq!(s.window.nova.desk.rights_at(0), Some(Rights::Auto), "what goes takes no press any more");
     s.press(".note:not(.bye) button");
     s.until("as before", |s| s.window.nova.desk.rights_at(0) == Some(Rights::Asks));
 }
@@ -170,6 +173,64 @@ fn one_session_may_less_than_the_others_and_says_so_at_its_box() {
     chooses(&mut s, "Bypass");
     s.until("it follows its computer again", |s| sign(s) == "Bypass");
     assert_eq!(s.window.nova.desk.own_rights(new), None);
+}
+
+/// Behind the three dots of each of the six, with only what that one can be told.
+#[test]
+fn one_agent_may_differ_and_one_press_takes_it_back() {
+    let mut s = screen();
+    s.window.nova.act(|d| d.let_agents(0, Rights::Auto));
+    // Agents that are not here have a number too, and no row.
+    let row = |s: &Screen, label: &str| {
+        let is = |n: &usize| s.says(&format!("#program-{n}")).contains(label);
+        (0..32).find(is).unwrap_or_else(|| panic!("no row of {label}"))
+    };
+    let lines = |s: &Screen| {
+        let all = s.all(".pop:not(.closing) .mi").into_iter();
+        all.map(|it| s.window.ui.text_content(it).trim().to_owned()).collect::<Vec<_>>()
+    };
+    for (n, (agent, label, auto)) in SIX.into_iter().enumerate() {
+        // The Undo of the one before lies outside of the settings, and a press there closes them.
+        super::open(&mut s.window.nova, super::List::Connected);
+        s.run(400.0);
+        let at = row(&s, label);
+        if s.all(&format!("#more-program-{at}")).is_empty() {
+            s.press(&format!("#program-{at} .entry"));
+            s.run(400.0);
+        }
+        s.press(&format!("#more-program-{at}"));
+        s.run(300.0);
+        s.choose("May: as the others");
+        s.run(400.0);
+        let all = lines(&s);
+        assert_eq!(all.len(), if auto { 4 } else { 3 }, "{all:?}");
+        assert_eq!(all.iter().any(|it| it.starts_with("Auto")), auto, "{all:?}");
+        let gets = if auto { "As the othersAuto".into() } else { format!("As the others{label} asks instead") };
+        assert_eq!(all[0], gets);
+        if n == 0 || !auto {
+            s.shot(&format!("may-one-{agent}"));
+        }
+        chooses(&mut s, "Bypass");
+        s.until("it holds", |s| s.window.nova.desk.agent_choice(agent) == Some(Rights::All));
+        assert_eq!(s.window.nova.note(), Some(&*format!("{label}: Bypass")));
+        s.until("its row says it", |s| s.says(&format!("#program-{at}")).contains("Bypass"));
+        if n == 0 {
+            s.shot("may-one-differs");
+        }
+        s.press(".note:not(.bye) button");
+        s.until("as before", |s| s.window.nova.desk.agent_choice(agent).is_none());
+    }
+    s.window.nova.act(|d| _ = d.let_agent("codex", Some(Rights::Asks)));
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    for (agent, says) in [("claude", "Auto"), ("codex", "Asks")] {
+        let new = begins(&mut s, agent);
+        assert_eq!((sign(&s).as_str(), s.window.nova.desk.own_rights(new)), (says, None), "{agent}");
+        let before = told(&s, says);
+        s.say("say Hello");
+        s.until("an answer", |s| s.says(".pane.on .row-answer").contains("Hello"));
+        assert_eq!(told(&s, says), before + 1, "{agent}");
+    }
 }
 
 /// The sign says what holds, and not what was chosen for others.

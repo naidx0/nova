@@ -144,6 +144,25 @@ async fn one_sentence_to_nova_and_it_runs_every_day_and_says_so_in_the_talk() {
     w.until("its line in the talk", |w| w.all(nova).any(by_hand)).await;
 }
 
+/// What looks for routines breaks right after it began one, and begins again.
+#[tokio::test]
+async fn a_routine_that_is_due_while_nova_breaks_runs_once_and_the_next_time_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut clock = Clock(at, 0);
+    let mut w = Window::open(at);
+    let id = routine(&mut w, "Every hour say All is well").await;
+    fs::write(at.join("breaks-routines"), "1").unwrap();
+    for times in 1..=2 {
+        clock.is(next(&w, id) + 1_000);
+        done(&mut w, id, times).await;
+        w.wait(300).await;
+        assert_eq!((begun(&w, id).len(), heard(at)), (times, times));
+    }
+    assert!(at.join("again-routines").exists());
+}
+
 #[tokio::test]
 async fn a_computer_that_slept_through_four_times_does_it_once_and_says_that_it_is_late() {
     let folder = tempfile::tempdir().unwrap();

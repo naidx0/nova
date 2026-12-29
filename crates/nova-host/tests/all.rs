@@ -7,6 +7,7 @@ mod accounts;
 mod always;
 mod answers;
 mod asks;
+mod awake;
 mod big;
 mod brain;
 mod busy;
@@ -30,6 +31,7 @@ mod library;
 mod limits;
 #[cfg(unix)]
 mod logs;
+mod loops;
 mod memory;
 mod opened;
 mod outside;

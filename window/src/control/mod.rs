@@ -10,11 +10,13 @@ mod agents;
 pub mod came;
 pub mod connect;
 pub mod connected;
+pub mod goes;
 pub mod inbox;
 pub mod itself;
 pub mod library;
 pub mod looks;
 pub mod may;
+mod may_one;
 #[cfg(test)]
 mod may_tests;
 mod memory;
@@ -622,7 +624,7 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
             let Some((a_day, minutes)) =
                 numbers.first().copied().zip(numbers.get(1).copied()).filter(|(a, b)| *a > 0 && *b > 0)
             else {
-                return nova.tell("Say both, like: at most 20 runs a day, 30 minutes each.");
+                return nova.tell("Like: 20 runs a day, 30 minutes each");
             };
             nova.act(|d| d.do_routine(DoRoutine::Limit { id, a_day, minutes }));
         }

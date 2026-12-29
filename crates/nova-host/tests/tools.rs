@@ -6,6 +6,7 @@ use crate::desk;
 use desk::*;
 use nova_model::{
     plugs::sets,
+    routines::DoRoutine,
     tools::{Deed, What, short},
     *,
 };
@@ -901,6 +902,8 @@ async fn helpers_go_two_deep_and_a_hundred_wide() {
     p.w.until("one less", |w| !w.busy(first)).await;
     let alone = |n: u32| tool("start", json!({"words": "wait", "name": format!("A{n}"), "alone": true}));
     let said = p.does(wide, &[alone(1), alone(2)].join("\n")).await;
+    // That the first one was stopped may be said to it on the way.
+    let said: Vec<_> = said.iter().filter(|it| !it.starts_with("And: What you waited for.")).collect();
     assert!(said[0].starts_with("Started ") && said[1].starts_with("No: Nova refused this: A hundred"), "{said:?}");
     assert_eq!(p.w.thing(p.named("A1")).from, None);
 }
@@ -912,17 +915,19 @@ async fn two_that_wait_for_each_other_do_not_wait_for_ever() {
     let space = p.project("shop").await;
     let (a, b) = (p.thread(space, "A").await, p.thread(space, "B").await);
     let back = tool("say", json!({"to": "A", "words": "say hello A", "wait": true}));
-    // Keep B open until the window sees the refusal while A is still waiting.
+    // Keep B open until the window sees the refusal.
     let pause = tool("ask", json!({"question": "Finish now?"}));
     let script = format!("{back}\n{pause}\nsay B is done");
     p.w.say(a, &tool("say", json!({"to": "B", "words": script, "wait": true}))).await;
+    // The words of B go into the work of A at once, so A may stop waiting for them and be over by now. That it waited when B
+    // asked is in what B hears.
     p.w.until("B's question", |w| !w.asks(b).is_empty() && !w.words(b).is_empty()).await;
-    assert!(p.w.ends(a).is_empty(), "{:?}", p.w.words(a));
     let ask = p.w.asks(b)[0].id;
     p.w.ok(Act::Answer { ask, answer: Answer::Words("Yes".into()) }).await;
+    // What B says to A and what comes of B are two messages, and each has a turn of its own when A had not waited till then.
+    p.w.until("the answer of B", |w| w.words(a).iter().any(|t| t.contains("B is done"))).await;
     p.w.until("both rest", |w| w.ends(b).len() == 1 && w.ends(a).len() >= 2 && !w.busy(a) && !w.busy(b)).await;
     assert!(p.w.words(b)[0].contains("It waits for you itself"), "{:?}", p.w.words(b));
-    assert!(p.w.words(a).iter().any(|t| t.contains("B is done")), "{:?}", p.w.words(a));
 }
 
 #[tokio::test]
@@ -2015,13 +2020,11 @@ async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
     let ask = p.w.asks(one)[0].clone();
     let AskKind::Choice { options, many: false, free: false } = &ask.kind else { panic!("{ask:?}") };
     let labels: Vec<_> = options.iter().map(|it| &*it.label).collect();
-    assert_eq!(
-        (&*ask.text, &labels[..]),
-        ("Use your sign-in on x.example?", &["Always, for every agent", "This time", "No"][..])
-    );
+    assert_eq!((&*ask.text, &labels[..]), ("Let agents use your sign-ins?", &["Everywhere", "This site", "No"][..]));
     assert!(p.w.may.is_empty());
-    // The page hears it first. Then the same is asked of it again, and the agent notices nothing.
-    p.w.ok(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![1]) }).await;
+    // The page hears it first. Then the same is asked of it again, and the agent notices nothing. No answer in the talk says
+    // this: it is the person's own press at that page.
+    p.w.ok(Act::Answer { ask: ask.id, answer: Answer::Words(JUST_THIS.into()) }).await;
     p.w.until("the look again", |w| w.pages.len() == 2).await;
     assert_eq!(p.w.may, [(one, "x.example".to_owned(), SiteMay::Once)]);
     p.w.send(Up::Paged { id: p.w.pages[1].id, answer: good("Hello ada") });
@@ -2038,8 +2041,8 @@ async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
     p.w.send(Up::Paged { id: p.w.pages[2].id, answer });
     p.w.until("the question", |w| w.asks(one).len() == 2).await;
     // Their extensions are named only where they are on.
-    let named = |n: usize| p.w.asks(one)[n].why.contains("what you can, and your extensions are on there too.");
-    assert_eq!((named(0), named(1)), (false, true), "{:?}", p.w.asks(one));
+    let whys: Vec<_> = p.w.asks(one).iter().map(|it| &*it.why).collect();
+    assert_eq!(whys, ["You are signed in on x.example.", "You are signed in on bank.example, with your extensions."]);
     let ask = p.w.asks(one)[1].id;
     p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![2]) }).await;
     p.w.until("the end of the turn", |w| w.ends(one).len() == 3).await;
@@ -2055,9 +2058,7 @@ async fn no_rule_gives_a_sign_in_or_lets_a_program_run() {
     let space = p.project("shop").await;
     let (one, two, three) =
         (p.thread(space, "Clerk").await, p.thread(space, "Till").await, p.thread(space, "Shelf").await);
-    for text in
-        ["\"sign-in\" means \"Always, for every agent\"", "\"the lamp\" means \"Yes\"", "\"which one\" means \"Green\""]
-    {
+    for text in ["\"sign-ins\" means \"Everywhere\"", "\"the lamp\" means \"Yes\"", "\"which one\" means \"Green\""] {
         p.w.ok(Act::Control(DoControl::Rule { id: RuleId::new(), text: text.into() })).await;
     }
     for it in [one, two] {
@@ -2088,30 +2089,88 @@ async fn no_rule_gives_a_sign_in_or_lets_a_program_run() {
     assert!(p.w.may.is_empty() && p.w.pages.len() == 1, "nothing was given and nothing ran");
 }
 
-/// Two agents ask about the same site. One "Always" is for both, and who comes later is let in without a question.
+/// Three agents ask, two of them about the same site. "This site" is for whoever asks about that one, "Everywhere" for all.
 #[tokio::test]
-async fn always_for_every_agent_answers_whoever_else_asks_about_that_site() {
+async fn one_yes_answers_whoever_else_asks_the_same_and_nobody_else() {
+    for (picked, may, answered) in [(1, SiteMay::Always, 2), (0, SiteMay::Everywhere, 3)] {
+        let mut p = Place::new();
+        let space = p.project("shop").await;
+        let all = [
+            (p.thread(space, "Clerk").await, "x.example"),
+            (p.thread(space, "Till").await, "x.example"),
+            (p.thread(space, "Shelf").await, "bank.example"),
+        ];
+        let mut pages = vec![];
+        for (it, site) in all {
+            p.does(it, &tool("open", json!({"what": format!("https://{site}/home")}))).await;
+            pages.push(p.w.things.values().find(|t| t.from == Some(it)).unwrap().id);
+        }
+        p.w.send(Up::Pages(pages.clone()));
+        for (n, (it, site)) in all.into_iter().enumerate() {
+            p.w.say(it, &tool("read", json!({"what": short(pages[n].0)}))).await;
+            p.w.until("a look", |w| w.pages.len() == n + 1).await;
+            let signed = PageAnswer { signed: Some(site.into()), ..Default::default() };
+            p.w.send(Up::Paged { id: p.w.pages[n].id, answer: signed });
+            p.w.until("its question", |w| w.asks(it).len() == 1).await;
+        }
+        let ask = p.w.asks(all[0].0)[0].id;
+        p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![picked]) }).await;
+        p.w.until("they look again", |w| w.pages.len() == 3 + answered).await;
+        p.w.wait(300).await;
+        let yes = |it: &(ThingId, &str)| p.w.asks(it.0)[0].state == AskState::Answered(Answer::Picked(vec![picked]));
+        assert_eq!(all.iter().map(yes).collect::<Vec<_>>(), [true, true, answered == 3]);
+        assert_eq!(p.w.pages.len(), 3 + answered);
+        // The window hears it of the site where they pressed, and of no other: that one can be closed.
+        assert_eq!(p.w.may, [(all[0].0, "x.example".to_owned(), may)]);
+    }
+}
+
+/// "This agent, this time" is a press at a page of that agent. It answers no other question, and no choice is called so.
+#[tokio::test]
+async fn the_press_at_its_page_answers_only_the_question_for_a_sign_in() {
     let mut p = Place::new();
     let space = p.project("shop").await;
-    let (one, two) = (p.thread(space, "Clerk").await, p.thread(space, "Till").await);
-    for it in [one, two] {
-        p.does(it, &tool("open", json!({"what": "https://x.example/home"}))).await;
-    }
-    let page = |p: &Place, of| p.w.things.values().find(|t| t.from == Some(of)).unwrap().id;
-    let pages = [one, two].map(|it| page(&p, it));
-    p.w.send(Up::Pages(pages.to_vec()));
-    for (n, it) in [one, two].into_iter().enumerate() {
-        p.w.say(it, &tool("read", json!({"what": short(pages[n].0)}))).await;
-        p.w.until("a look", |w| w.pages.len() == n + 1).await;
-        let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
-        p.w.send(Up::Paged { id: p.w.pages[n].id, answer: signed });
-        p.w.until("its question", |w| w.asks(it).len() == 1).await;
-    }
+    let one = p.thread(space, "Clerk").await;
+    p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
+    let page = p.w.things.values().find(|t| t.from == Some(one)).unwrap().id;
+    p.w.send(Up::Pages(vec![page]));
+    let run = json!({"page": short(page.0), "program": "press(1)", "ask": "Turn the lamp on?"});
+    p.w.say(one, &tool("run", run)).await;
+    p.w.until("a question", |w| w.asks(one).len() == 1).await;
     let ask = p.w.asks(one)[0].id;
-    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
-    p.w.until("both look again", |w| w.pages.len() == 4).await;
-    assert_eq!(p.w.asks(two)[0].state, AskState::Answered(Answer::Picked(vec![0])));
-    assert!(p.w.may.iter().all(|it| it.2 == SiteMay::Always), "{:?}", p.w.may);
+    let no = p.w.act(Act::Answer { ask, answer: Answer::Words(JUST_THIS.into()) }).await;
+    assert!(matches!(no, Outcome::No(no) if no.code == NoCode::Invalid));
+}
+
+/// Nobody sits there, so it opens no page at all: there is none in which it could be the person.
+#[tokio::test]
+async fn a_routine_that_runs_alone_never_gets_to_a_sign_in() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let all = [("open", "https://x.example/home"), ("read", "https://x.example/home")];
+    let all = all.map(|(name, what)| tool(name, json!({"what": what})));
+    p.does(one, &all[0]).await;
+    let page = p.w.things.values().find(|t| t.from == Some(one)).unwrap().clone();
+    assert!(page.person, "the specimen: its own agent may be the person there");
+    p.w.send(Up::Pages(vec![page.id]));
+    let own = tool("read", json!({"what": short(page.id.0)}));
+    let id = RoutineId::new();
+    let text = format!("Every hour: {}\n{own}\nsay Over", all.join("\n"));
+    p.w.ok(Act::Routine(DoRoutine::Put { id, text, project: Some(space), name: None })).await;
+    p.w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    let alone = |w: &Window| w.things.values().find(|t| t.routine.is_some()).map(|t| t.id);
+    p.w.until("its run", |w| alone(w).is_some()).await;
+    let run = alone(&p.w).unwrap();
+    // It may read the page of another, but as nobody: also a window that says that they are signed in there gets a no.
+    p.w.until("a look", |w| !w.pages.is_empty()).await;
+    assert_eq!((p.w.pages[0].by, p.w.pages[0].person), (run, false));
+    let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed });
+    p.w.until("the no", |w| !w.may.is_empty()).await;
+    assert_eq!(p.w.may, [(run, "x.example".to_owned(), SiteMay::No)]);
+    assert!(!p.w.things.values().any(|t| t.from == Some(run)), "it opened a page");
+    assert!(p.w.asks(run).is_empty());
 }
 
 /// Nobody presses for a while. The agent is not kept, asks no second time, and what is said later still counts.
@@ -2137,11 +2196,69 @@ async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {
     let ask = p.w.asks(one)[0].id;
     p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
     p.w.until("the answer as a message, and its turn", |w| w.ends(one).len() == 4).await;
-    p.w.say(one, &read).await;
+    assert_eq!((p.w.asks(one).len(), &p.w.may[..]), (1, &[(one, "x.example".to_owned(), SiteMay::Everywhere)][..]));
+}
+
+/// Two were asked, and nobody waits any more. The yes to one of them counts at once, though that one never looks again. And
+/// when it was taken back since, the other one asks: an old yes comes back for nobody.
+#[tokio::test]
+async fn a_yes_counts_when_it_is_given_and_never_again() {
+    let mut p = Place::by(Engine::quick);
+    let space = p.project("shop").await;
+    let all = [(p.thread(space, "Clerk").await, "x.example"), (p.thread(space, "Till").await, "bank.example")];
+    let mut pages = vec![];
+    for (it, site) in all {
+        p.does(it, &tool("open", json!({"what": format!("https://{site}/home")}))).await;
+        pages.push(p.w.things.values().find(|t| t.from == Some(it)).unwrap().id);
+    }
+    p.w.send(Up::Pages(pages.clone()));
+    let stops = |site: &str| PageAnswer { signed: Some(site.into()), ..Default::default() };
+    for (n, (it, site)) in all.into_iter().enumerate() {
+        p.w.say(it, &tool("read", json!({"what": short(pages[n].0)}))).await;
+        p.w.until("a look", |w| w.pages.len() == n + 1).await;
+        p.w.send(Up::Paged { id: p.w.pages[n].id, answer: stops(site) });
+        p.w.until("the end of the turn", |w| w.ends(it).len() == 2).await;
+    }
+    let [(one, _), (two, bank)] = all;
+    let ask = p.w.asks(one)[0].id;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
+    p.w.until("both hear it", |w| w.ends(one).len() == 3 && w.ends(two).len() == 3).await;
+    let said = vec![(one, "x.example".to_owned(), SiteMay::Everywhere)];
+    assert_eq!((p.w.may.clone(), p.w.pages.len()), (said.clone(), 2), "nobody had to look for it");
+    assert_eq!(p.w.asks(two)[0].state, AskState::Answered(Answer::Picked(vec![0])));
+    // The window says again that it has to be asked, so they changed their mind.
+    p.w.say(two, &tool("read", json!({"what": short(pages[1].0)}))).await;
     p.w.until("a look", |w| w.pages.len() == 3).await;
-    p.w.send(Up::Paged { id: p.w.pages[2].id, answer: stops });
-    p.w.until("the look again", |w| w.pages.len() == 4).await;
-    assert_eq!((p.w.asks(one).len(), &p.w.may[..]), (1, &[(one, "x.example".to_owned(), SiteMay::Always)][..]));
+    p.w.send(Up::Paged { id: p.w.pages[2].id, answer: stops(bank) });
+    p.w.until("a new question", |w| w.asks(two).len() == 2).await;
+    assert_eq!((&p.w.asks(two)[1].state, &p.w.may), (&AskState::Open, &said));
+}
+
+/// Only the small window is there when they answer. The large one hears it when it comes, once.
+#[tokio::test]
+async fn a_yes_that_no_large_window_heard_is_told_to_the_next_one() {
+    let mut p = Place::by(Engine::quick);
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
+    let page = p.w.things.values().find(|t| matches!(t.kind, Kind::Page { .. })).unwrap().id;
+    p.w.send(Up::Pages(vec![page]));
+    p.w.say(one, &tool("read", json!({"what": short(page.0)}))).await;
+    p.w.until("a look", |w| w.pages.len() == 1).await;
+    let stops = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: stops });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 2).await;
+    let ask = p.w.asks(one)[0].id;
+    p.w = Window::small(p.folder.path());
+    p.w.wait(500).await;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
+    let said = [(one, "x.example".to_owned(), SiteMay::Everywhere)];
+    p.w.until("the small one hears it", |w| w.may == said).await;
+    p.w = Window::open(p.folder.path());
+    p.w.until("the large one hears it", |w| w.may == said).await;
+    p.w = Window::open(p.folder.path());
+    p.w.wait(500).await;
+    assert!(p.w.may.is_empty(), "they can have changed their mind since");
 }
 
 #[tokio::test]

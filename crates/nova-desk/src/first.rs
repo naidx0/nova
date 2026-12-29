@@ -168,15 +168,15 @@ impl Fails {
     /// One sentence: what is so, and what one does about it. The button beside it does it again.
     pub fn says(self) -> &'static str {
         match self {
-            Self::Offline => "The internet cannot be reached from here.",
-            Self::Down => "Its maker\u{2019}s server does not answer right now, so try it again in a few minutes.",
-            Self::Refused => "Its maker\u{2019}s server refused, so try it again later or from another network.",
-            Self::Full => "The disk is full, so make room and try it again.",
-            Self::Locked => "Your account may not write where it goes, so ask who looks after this computer.",
-            Self::Dead => "It is here but does not start, so try it again or choose another one.",
-            Self::NoGit => "It needs Git, so install that and try it again.",
-            Self::NoPlan => "This account has no plan for it, so sign in with another one.",
-            Self::Cancelled => "It was stopped before it was done.",
+            Self::Offline => "You are offline",
+            Self::Down => "Its server does not answer. Try again soon",
+            Self::Refused => "Its server refused. Try another network",
+            Self::Full => "The disk is full. Make room",
+            Self::Locked => "Your account may not install it",
+            Self::Dead => "It does not start. Try again",
+            Self::NoGit => "Install Git first",
+            Self::NoPlan => "This account has no plan for it",
+            Self::Cancelled => "It was stopped",
         }
     }
 }
@@ -195,11 +195,11 @@ fn answered(line: &str) -> Option<Fails> {
 
 /// What a person reads when an installer ended and its agent is not here. What it said itself is one press away.
 pub fn did_not_install(name: &str, said: &[String]) -> String {
-    Fails::of(said).map_or_else(|| format!("The installer of {name} stopped."), |it| it.says().into())
+    Fails::of(said).map_or_else(|| format!("The installer of {name} stopped"), |it| it.says().into())
 }
 
 pub fn did_not_sign_in(said: &[String]) -> String {
-    Fails::of(said).map_or("The sign-in did not finish.", Fails::says).into()
+    Fails::of(said).map_or("The sign-in did not finish", Fails::says).into()
 }
 
 pub fn is_offline(said: &[String]) -> bool {
@@ -268,10 +268,10 @@ mod tests {
                 let said = ["Downloading 120 MB", line, "At line:1 char:1", "Cleaning up", "$"].map(str::to_owned);
                 assert_eq!(Fails::of(&said), *is, "{}: {line}", known.label);
                 let says = did_not_install(known.label, &said);
-                let own = format!("The installer of {} stopped.", known.label);
+                let own = format!("The installer of {} stopped", known.label);
                 assert_eq!(says, is.map_or(own, |it| it.says().to_owned()), "{line}");
-                // One sentence, and never the words of the program.
-                assert_eq!(says.matches(['.', '!', '?']).count(), 1, "{says}");
+                // A few words that one reads at a glance, and never those of the program.
+                assert!(says.split(' ').count() <= 8, "{says}");
                 assert!(!says.contains(line), "{says}");
             }
         }
@@ -285,10 +285,10 @@ mod tests {
         assert_eq!(of(&[]), None);
         assert_eq!(of(&["Opening your browser", "Bye"]), None);
         assert_eq!(of(&["Fetched 503 files, status good"]), None, "a number of files is no answer of a server");
-        assert_eq!(did_not_sign_in(&["Bye".into()]), "The sign-in did not finish.");
-        let none = "This account has no plan for it, so sign in with another one.";
+        assert_eq!(did_not_sign_in(&["Bye".into()]), "The sign-in did not finish");
+        let none = "This account has no plan for it";
         assert_eq!(did_not_sign_in(&["Error: This account has no plan that includes it.".into()]), none);
-        assert_eq!(did_not_sign_in(&["Login canceled".into()]), "It was stopped before it was done.");
+        assert_eq!(did_not_sign_in(&["Login canceled".into()]), "It was stopped");
     }
 }
 

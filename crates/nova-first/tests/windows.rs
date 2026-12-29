@@ -315,3 +315,14 @@ fn the_program_that_draws_keeps_its_share_of_memory_until_its_window_is_small_fo
     assert!(!goes(SW_SHOWMINNOACTIVE, 1500), "small for long");
     assert!(goes(SW_SHOWNOACTIVATE, 200), "it is there again");
 }
+
+/// Others may hold the computer awake too, so only this side can be asked.
+#[test]
+fn the_computer_stays_awake_as_long_as_it_is_held() {
+    use windows_sys::Win32::System::Power::{CallNtPowerInformation, ES_SYSTEM_REQUIRED, SystemExecutionState};
+    let _awake = nova_first::awake();
+    let mut state = 0u32;
+    // SAFETY: the value has the size the call asks for.
+    let no = unsafe { CallNtPowerInformation(SystemExecutionState, std::ptr::null(), 0, (&raw mut state).cast(), 4) };
+    assert_eq!((no, state & ES_SYSTEM_REQUIRED), (0, ES_SYSTEM_REQUIRED));
+}

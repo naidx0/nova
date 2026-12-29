@@ -12,6 +12,7 @@ use crate::{
     acts::{self, Then},
     decisions, errands, foreign,
     logs::prices::dollars,
+    loops,
     tools::{data, marked, refuse, step},
     turn::Order,
     words::{self, GO_ON},
@@ -352,21 +353,19 @@ pub fn heard(host: &Host, news: &News) {
 
 /// Looks after all of them, and sleeps when there is nothing to come.
 pub async fn keep(host: Arc<Host>) {
-    // What the clock said at the look before. Before this start nothing worked, for as long as that was.
-    let mut last = 0;
     loop {
-        let look = host.routines(last).await;
+        let look = host.routines(host.routines_at.load(Ordering::Relaxed)).await;
         let woken = host.routine.notified();
         match look {
             // A computer that slept has another clock than its timers, so never for long.
             Ok((at, Some(next))) => {
-                last = at;
+                host.routines_at.store(at, Ordering::Relaxed);
                 let left = Duration::from_millis((next - now()).max(0) as u64);
                 let _ = timeout(left.min(host.limits.tick), woken).await;
             }
             Ok((_, None)) => {
                 woken.await;
-                last = now();
+                host.routines_at.store(now(), Ordering::Relaxed);
             }
             // A full disk, say.
             Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
@@ -419,14 +418,18 @@ impl Host {
         let Some(asks) = asks else { return Ok((now(), again)) };
         let who = if asks { Some(self.who_works_alone().await) } else { None };
         let price = self.price();
-        self.change(|w| {
+        let done = self.change(|w| {
             // By the clock that this look goes by, or one that jumps on the way to it is not noticed.
             let slept = Some(w.now - last).filter(|it| *it > SLEPT).unwrap_or(0);
             let (orders, nova) = (vec![], self.nova);
             let mut look = Look { w, nova, who, can, price: &price, slept, orders, next: again };
             look.all()?;
             Ok(((look.w.now, look.next), look.orders))
-        })
+        });
+        if asks {
+            loops::point(self, "routines");
+        }
+        done
     }
 
     /// Whether somebody is still at each errand. Gives when to look again, if that is known.

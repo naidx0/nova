@@ -557,8 +557,11 @@ fn taking_it_off_leaves_the_work() {
     let engine = t.home.program(t.home.now().unwrap().now.unwrap());
     let child = t.command(&engine).arg("host").spawn().unwrap();
     t.children.push(child);
+    // A window has looked whether this one is new.
+    t.home.is_new();
+    assert!(t.home.places.root.join("seen").exists());
     // Nova was ended in the middle of writing one of its own.
-    for half in [".now.part", ".said.1.part"] {
+    for half in [".now.part", ".said.1.part", ".seen.1.part"] {
         fs::write(t.home.places.root.join(half), "half").unwrap();
     }
     let mut off = t.command(&t.home.door());
@@ -681,4 +684,22 @@ fn a_nova_that_comes_back_at_once_stays() {
             .count(),
         0
     );
+}
+
+/// The first Nova of a person is no news to them, and neither is one that they saw.
+#[test]
+fn a_newer_one_says_once_that_it_is_new() {
+    let mut t = Try::new();
+    let (first, second) = (t.file("0.0.9"), t.file("0.1.0"));
+    t.open(&first);
+    t.hears("settled 0.0.9");
+    assert_eq!((t.home.is_new(), t.home.is_new()), (None, None));
+    t.open(&second);
+    t.hears("window 0.1");
+    t.wait("the newer one", |t| t.counts() == "0.1");
+    assert_eq!(t.home.is_new().map(|it| it.whole()).as_deref(), Some("0.1.0"));
+    assert_eq!(t.home.is_new(), None);
+    // One from before this was kept has only what counted before.
+    fs::remove_file(t.home.places.root.join("seen")).unwrap();
+    assert!(t.home.is_new().is_some());
 }

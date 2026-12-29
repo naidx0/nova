@@ -886,11 +886,11 @@ fn listen(doc: &mut Document, thing: ThingId, place: NodeId, view: &CanvasView, 
 fn drops(doc: &mut Document, (thing, view): (ThingId, &CanvasView), ev: &mut Event, here: bool) {
     if hand_of(doc, view).is_some_and(|it| it.sketch.get().is_some()) {
         doc.remove_class(view.root(), "drop");
-        hand(doc, move |n| n.tell_at(thing, "First take or leave the change that is proposed."));
+        hand(doc, move |n| n.tell_at(thing, "First take or leave the change"));
         return taken(ev);
     }
     frames::shuts(doc, view);
-    let mut says = (!here).then(|| "This drawing is on another computer. It can only be changed there.".to_owned());
+    let mut says = (!here).then(|| "It can only be changed on its computer".to_owned());
     let mut lands = here;
     if let Some(data) = ev.data.as_mut().filter(|it| here && !it.files.is_empty()) {
         let (pictures, others): (Vec<_>, Vec<_>) =

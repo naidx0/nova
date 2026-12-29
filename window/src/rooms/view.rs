@@ -141,7 +141,7 @@ fn people(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId
                 }
             }
             if theirs {
-                if over { <p class="room-words">"Its owner ended it for you. What you have read so far is still here until you leave."</p> }
+                if over { <p class="room-words">"Its owner ended it for you"</p> }
                 <button id="room-leave" class="row room-line" on:click={press(move |n| leave(n, thing))}>
                     <i:x/><span class="room-who"><span class="room-called">"Leave"</span></span>
                 </button>
@@ -160,7 +160,7 @@ fn people(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId
                     </button>
                 }
             } else {
-                <p class="room-words">"To invite somebody, open this session on the computer it lives on."</p>
+                <p class="room-words">"Invite from its own computer"</p>
             }
         </div>
     )
@@ -232,7 +232,7 @@ fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, workspace
                     <div>{|doc: &mut Document, at| option(doc, at, format!("may-{key}"), name, more, one == may, set(workspace, one, see))}</div>
                 }
             </div>
-            if may == May::Ask { <p id="may-means" class="room-words">"The agent can change files there, and asks you before a command."</p> }
+            if may == May::Ask { <p id="may-means" class="room-words">"It changes files, and asks before commands"</p> }
             <p class="head">"They see"</p>
             <div role="radiogroup" aria-label="They see">
                 for (one, key, name) in SEES, key = key {

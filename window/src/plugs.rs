@@ -106,7 +106,7 @@ pub fn begin(nova: &mut Nova, thing: ThingId, is: &'static Is) {
     let project = space.and_then(|it| nova.desk.project(it));
     if space.is_some_and(|it| project.is_some() && !nova.desk.is_here(ThingId(it.0))) {
         let one = is.one.to_lowercase();
-        return nova.tell(format!("A {one} lies on this computer. Choose a project that is here."));
+        return nova.tell(format!("A {one} needs a project on this computer"));
     }
     let work = || nova.data.join("work").join(space.map_or_else(|| is.key.to_owned(), |it| it.to_string()));
     let folder = project.and_then(|it| it.folder.map(PathBuf::from)).unwrap_or_else(work);

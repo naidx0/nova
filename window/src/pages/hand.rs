@@ -9,7 +9,7 @@ use nova_pages::{Answer, Ask, End, Holder, Pages, Want, site_of};
 use stencil_ui::{Document, NodeId, ui};
 use uuid::Uuid;
 
-use super::{extensions, is_agents, page, page_mut, seen, web};
+use super::{extensions, is_agents, page, page_mut, seen, signed, web};
 use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
@@ -61,15 +61,22 @@ fn works(nova: &Nova, thread: ThingId) -> bool {
 /// An agent wants something of a page. Only of one that is an agent's, whatever the engine thinks. One of the person it may
 /// read where it was when they named it, and it does not keep it.
 pub fn asked(nova: &mut Nova, ask: PageAsk) {
-    let PageAsk { id, page, by, limit, want, given } = ask;
+    let PageAsk { id, page, by, limit, want, given, person } = ask;
+    signed::follows(nova);
     #[cfg(test)]
     if let Some(site) = super::page(nova, page).and_then(|it| site_of(&it.address))
         && seen(nova).doors.contains(&site)
     {
-        let may = super::signed::may_once(nova, by, &site);
-        let signed = (!may).then_some(site);
-        let text = if may { "2 loaves for you".into() } else { String::new() };
-        return nova.ask(page, Up::Paged { id, answer: PageAnswer { ok: may, text, signed, ..Default::default() } });
+        use nova_pages::Agents;
+        let may = person.then(|| signed::may_be(nova, by, &site));
+        let text = match may {
+            Some(Agents::May) => "2 loaves for you",
+            Some(Agents::Ask) => "",
+            Some(Agents::Never) | None => "Loaves for nobody",
+        };
+        let signed = (may == Some(Agents::Ask)).then_some(site);
+        let answer = PageAnswer { ok: signed.is_none(), text: text.into(), signed, ..Default::default() };
+        return nova.ask(page, Up::Paged { id, answer });
     }
     let at = seen(nova).id(page).filter(|_| is_agents(nova, page) || want == PageWant::Look);
     if at.is_some() && !is_given(nova, page, &given) {
@@ -80,6 +87,9 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
         PageWant::Look => Want::Look { all: false, picture: true },
         PageWant::Run { program, folder } => Want::Run { program, folder: Some(folder.into()) },
     };
+    if is_agents(nova, page) {
+        pages.person(at, by.0, person);
+    }
     let post = nova.post();
     let ask = Ask { by: by.0, want, limit: Duration::from_millis(limit.into()) };
     let run = pages.ask_run(at, ask, move |answer| {

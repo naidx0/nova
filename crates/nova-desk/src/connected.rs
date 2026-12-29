@@ -278,10 +278,16 @@ impl Connected {
                     Some(_) => ("Nova cannot keep its work", Some(LOOK)),
                     None => (about, None),
                 };
+                let breaks = breaks(d, row);
+                let (about, does) = match &breaks {
+                    Some(it) if does.is_none() => (&**it, Some(LOOK)),
+                    _ => (about, does),
+                };
                 // A phone does not find a computer where nothing runs.
                 let gone = here(d).is_some_and(|at| d.hosts[at].reach == Reach::Away);
                 let (about, does) = if gone { ("its engine is not answering", Some(LOOK)) } else { (about, does) };
-                let bad = gone || it.is_some() || self.starts == Some(false) && !self.phones.is_empty();
+                let bad =
+                    gone || it.is_some() || breaks.is_some() || self.starts == Some(false) && !self.phones.is_empty();
                 stands(d.computer_at(HERE).map_or(words::THIS_COMPUTER, |it| it.name), (bad, false), about, does)
             }
             Row::Computer(at) => of_computer(d, at, row),
@@ -362,12 +368,12 @@ impl Connected {
             return stands(title, BAD, about, Some((button, Does::SignIn(it.id))));
         }
         if it.wants_more() {
-            return stands(title, IDLE, "Reads. For more it wants your Allow", Some(("Sign in", Does::SignIn(it.id))));
+            return stands(title, IDLE, "Reads. Sign in for more", Some(("Sign in", Does::SignIn(it.id))));
         }
         // Nothing there says that it only reads, so nothing of it can be used before its switch is on.
         if it.on && it.works == Works::Yes && mailbox.is_none() && it.usable() == 0 && !it.tools.is_empty() {
             let does = Some(("Allow that", Does::Agents(it.id)));
-            return stands(title, IDLE, "Everything there may change something", does);
+            return stands(title, IDLE, "All of it can change things", does);
         }
         let count = it.usable();
         let count = if count == 1 { "1 tool".into() } else { format!("{count} tools") };
@@ -377,6 +383,8 @@ impl Connected {
             (Some(_), true) => "new mail comes to the Inbox".into(),
             (Some(_), false) if it.agents => "agents may read it".into(),
             (Some(_), false) => "nothing uses it".into(),
+            (None, true) if !it.is_open() => "news in the Inbox, no agent reads it".into(),
+            (None, false) if !it.is_open() => "nothing uses it".into(),
             (None, true) => format!("{count} for every agent, news in the Inbox"),
             (None, false) => format!("{count} for every agent"),
         };
@@ -693,12 +701,19 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
     stands(&*it.label, is, about, does)
 }
 
+/// What Nova does by itself on this computer and what stops again and again.
+fn breaks(d: &Desk, row: Row) -> Option<String> {
+    let all = asked(d, row)?.1.breaks;
+    (!all.is_empty()).then(|| format!("keeps stopping: {}", words::and(all)))
+}
+
 fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
     let all = d.own_computers();
     let Some((_, it)) = all.into_iter().find(|(h, _)| *h == at) else { return Stands::default() };
     let wrong = asked(d, row).is_some_and(|(_, it)| it.is == Is::Wrong);
     match it.reach {
         Reach::Here if wrong => stands(it.name, BAD, "Nova cannot keep its work there", Some(LOOK)),
+        Reach::Here if let Some(breaks) = breaks(d, row) => stands(it.name, BAD, breaks, Some(LOOK)),
         Reach::Here => stands(it.name, GOOD, "awake", None),
         Reach::Coming => stands(it.name, IDLE, "connecting", None),
         Reach::Away => {

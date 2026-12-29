@@ -134,7 +134,7 @@ fn menu(nova: &mut Nova, it: &Bundle, at: Under) {
             "Close its tabs, keep the group",
             with(|n, it| {
                 n.act_then_type(|d| d.close_bundle(it));
-                n.tell(format!("{} is kept. A new page has it under Saved groups.", it.name));
+                n.tell(format!("{} is kept under Saved groups", it.name));
             }),
         ),
         item(Icon::Undo, "Remove the group, keep its tabs", with(|n, it| n.act(|d| d.drop_bundle(it)))),

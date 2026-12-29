@@ -110,7 +110,7 @@ pub fn share_front(nova: &mut Nova) {
             nova.act(|d| d.put_in(room, what));
             nova.tell(format!("Shared with {names}."));
         }
-        None => nova.tell("Open what you want to share beside its room, then press this again."),
+        None => nova.tell("Open it beside the room first"),
     }
 }
 

@@ -32,10 +32,7 @@ fn an_unreadable_skill_says_why_and_cannot_be_switched() {
     assert!(!locked.switchable());
     let native = Skill { notice: Some(SkillNotice::Claude), ..locked.clone() };
     assert!(native.switchable());
-    assert_eq!(
-        d.skill_note(project, &native),
-        Some("Claude Code finds this skill on its own. This switch applies to the other agents.")
-    );
+    assert_eq!(d.skill_note(project, &native), Some("Claude Code always has it"));
     // Somebody who has only another program reads nothing about this one.
     let one = AgentInfo {
         name: "grok".into(),
@@ -50,7 +47,7 @@ fn an_unreadable_skill_says_why_and_cannot_be_switched() {
     });
     d.hear("one", Down::Got { id: asked.expect("who is there"), got: Ok(Got::Agents(vec![one])) });
     assert_eq!(d.skill_note(project, &native), None);
-    assert_eq!(d.skill_note(project, &locked), Some("Nova could not read this skill. Check the folder and try again."));
+    assert_eq!(d.skill_note(project, &locked), Some("Nova cannot read it"));
     assert!(!d.skill_on(project, &locked.id));
     d.switch_skill(project, locked.id, false);
     assert!(!d.take().iter().any(|o| matches!(o, Out::Say { up: Up::Do(_), .. })));

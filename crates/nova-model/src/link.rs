@@ -172,6 +172,9 @@ impl Since {
     }
 }
 
+/// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
+pub const SMALL: &str = "over";
+
 /// What a host sends.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -259,6 +262,9 @@ pub enum Down {
         by: ThingId,
         site: String,
         may: SiteMay,
+        /// On every other site as well. An older window reads what is said of this one.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        everywhere: bool,
     },
     /// The owner's other devices that have a window here, all of them each time. Only to the owner.
     Devices(Vec<Device>),
@@ -744,11 +750,11 @@ fn a_computer_that_was_made_stricter_counts_for_a_session_with_its_own_choice() 
     assert_eq!(own(Auto, Asks, All), Auto);
 }
 
-/// What the person chose for one session alone.
+/// What the person chose for one session alone, or for one agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JustHere {
     pub rights: Rights,
-    /// What counted on its computer when they chose it.
+    /// What counted without it when they chose it: on its computer, or for its agent.
     pub over: Rights,
 }
 
@@ -757,6 +763,20 @@ impl JustHere {
     pub fn counts(self, computer: Rights) -> Rights {
         if computer > self.over { self.rights.max(computer) } else { self.rights }
     }
+}
+
+/// What the person chose for one agent, where it differs from the others on its computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMay {
+    /// `AgentInfo::name`: all its accounts.
+    pub agent: String,
+    pub may: JustHere,
+}
+
+/// What counts for this agent on a computer where the others may do that.
+pub fn agent_may(all: &[AgentMay], agent: &str, computer: Rights) -> Rights {
+    let agent = crate::of_account(agent).0;
+    all.iter().find(|it| it.agent == agent).map_or(computer, |it| it.may.counts(computer))
 }
 
 /// An agent on the host's computer, as far as its own program says.

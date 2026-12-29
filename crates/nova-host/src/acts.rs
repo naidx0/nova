@@ -153,6 +153,15 @@ pub fn perform(
             }
             w.put_thing(Thing { renews: *on, ..thing_of(w, *id)? })?;
         }
+        Act::AgentMay { id, agent, rights } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            if !agent_is_here(agent) {
+                return refuse(NoCode::Missing, "Nova does not know this agent.");
+            }
+            health::let_agent(w, nova, agent, *rights)?;
+        }
         Act::Group { id, group } => {
             let group = group.as_deref().map(named).transpose()?;
             w.put_thing(Thing { group, ..thing_of(w, *id)? })?;
@@ -473,7 +482,11 @@ pub fn perform(
                 return refuse(NoCode::Late, OVER);
             }
             let long = matches!(answer, Answer::Words(words) if words.len() > LONG);
-            if long || !answer.fits(&asked.kind) {
+            // Their own press at the page of that agent, which says less than any answer in the talk.
+            let just_this = asked.text == nova_model::SIGN_INS
+                && *answer == Answer::Words(nova_model::JUST_THIS.into())
+                && by == Who::Me;
+            if long || !just_this && !answer.fits(&asked.kind) {
                 return refuse(NoCode::Invalid, "This does not answer the question.");
             }
             // It moves the owner's own mouse, or says what they did themselves.

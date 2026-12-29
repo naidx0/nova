@@ -1,5 +1,5 @@
 //! What came in at the services that the person connected: what is assigned to them and said to them in Linear, what is
-//! said to them in Notion, new errors in Sentry, deployments that failed in Vercel.
+//! said to them in Notion, new errors in Sentry, deployments that failed in Vercel, what was written to them in Slack.
 //!
 //! **Fixed calls, and no model.** Each service has its few tools here, by name. To look, one is called only when it says
 //! that it reads and when Nova knows all that it must be told. What an answer means follows from the public descriptions of
@@ -17,7 +17,7 @@ use nova_mcp::client::{Client, Fault, allowed};
 use nova_model::{
     DONE_THERE, Decision, DecisionId, Does, Ms, QUIET, Rule, SETTLED, SOLVED, START, Server, ServerId, Way,
     begins_large,
-    servers::{Brings, Login, Reach, Went, Works},
+    servers::{Brings, Login, Reach, Went, Works, is_slack},
 };
 use nova_store::{Keep, now};
 use serde::{Deserialize, Serialize};
@@ -49,9 +49,10 @@ pub enum Which {
     Notion,
     Sentry,
     Vercel,
+    Slack,
 }
 
-pub const ALL: [Which; 4] = [Which::Linear, Which::Notion, Which::Sentry, Which::Vercel];
+pub const ALL: [Which; 5] = [Which::Linear, Which::Notion, Which::Sentry, Which::Vercel, Which::Slack];
 
 impl Which {
     pub fn name(self) -> &'static str {
@@ -64,19 +65,24 @@ impl Which {
             Self::Notion => &["notion.com", "notion.so", "notion.site"],
             Self::Sentry => &["sentry.dev", "sentry.io"],
             Self::Vercel => &["vercel.com", "vercel.app"],
+            Self::Slack => &["slack.com"],
         }
     }
 
     /// The service that this server is the way to. One on this computer only by its name: that is a made-up one.
     pub fn of(it: &Server) -> Option<Self> {
         let Reach::Address(url) = &it.reach else { return None };
+        // Only what Nova itself brings: a server of somebody else for Slack has other tools.
+        if is_slack(url) {
+            return Some(Self::Slack);
+        }
         let host = host_of(url)?;
         let here = host.split(':').next() == Some("127.0.0.1");
         let is = |one: &Self| {
             is_at(host, one.sites()[0])
                 || here && it.name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-') == one.name()
         };
-        ALL.into_iter().find(is)
+        ALL.into_iter().filter(|one| *one != Self::Slack).find(is)
     }
 
     /// A page there. Another address under the name of this service is nothing that one opens or tells an agent.
@@ -148,7 +154,7 @@ struct To {
 }
 
 /// Under these names an answer has what was said.
-const SAID: &[&str] = &["comments", "nodes", "results", "discussions"];
+const SAID: &[&str] = &["comments", "nodes", "results", "discussions", "messages"];
 /// How an error in Sentry and what was said in Notion can stand.
 const OPEN: &str = "unresolved";
 const OVER: &str = "resolved";
@@ -161,6 +167,8 @@ struct Read {
     keeps: Vec<nova_brain::Came>,
     /// Kinds of which nothing is missing: what is not in the list is over.
     whole: Vec<&'static str>,
+    /// Beginnings of keys. What begins so and is not in the list is over: something newer was said there.
+    past: Vec<String>,
     /// More was touched than one look can look into. The next one goes on here.
     until: Option<Ms>,
 }
@@ -199,8 +207,9 @@ impl Service {
             Which::Notion => asks.notion().await,
             Which::Sentry => asks.sentry().await,
             Which::Vercel => asks.vercel().await,
+            Which::Slack => asks.slack().await,
         };
-        tells(host, it.id, asks.brings.into_inner());
+        tells(host, &self.calls, it, asks.brings.into_inner());
         read.map_err(Fault::words)
     }
 
@@ -267,6 +276,10 @@ impl Source for Service {
                 let is = asks.state(&to).await?;
                 return if is == text || is == *was { Ok((is == text).into()) } else { Err(is_now(&is)) };
             }
+            if self.which == Which::Slack {
+                // It is a talk, so what comes in between changes nothing. One that was asked too often still takes words.
+                return Ok(asks.sees(&to.on).await.map_or(0, |it| times(&it.1, text)));
+            }
             let all = asks.sees(&to.on).await?.1;
             let same =
                 |(id, words): &(String, String)| all.iter().any(|it| it.id == *id && clean(&it.text, TITLE) == *words);
@@ -324,6 +337,7 @@ impl Source for Service {
             mine.first = now;
         }
         let (mut came, mut whole, mut last) = (vec![], None::<HashSet<&'static str>>, now - MINUTE);
+        let mut past = vec![];
         for it in all {
             if it.works != Works::Yes || !it.login.is_none_or(|login| login == Login::Saved) {
                 // Looked at again when it works. Until then what stood stands.
@@ -334,6 +348,7 @@ impl Source for Service {
                 Ok(read) => {
                     host.inbox.keeps(self.which.name(), read.keeps);
                     came.extend(read.all);
+                    past.extend(read.past);
                     last = last.min(read.until.unwrap_or(last));
                     let its: HashSet<_> = read.whole.into_iter().collect();
                     whole = Some(whole.map_or(its.clone(), |all| &all & &its));
@@ -353,7 +368,8 @@ impl Source for Service {
         if seen.whole {
             let whole = whole.unwrap_or_default();
             mine.had.retain(|key, at| {
-                let over = whole.contains(key.split(' ').next().unwrap_or_default());
+                let over = whole.contains(key.split(' ').next().unwrap_or_default())
+                    || past.iter().any(|begins| key.starts_with(begins));
                 let stays = there.contains(key) || !over && (*at == 0 || *at > now - STANDS);
                 if stays && *at > 0 && !there.contains(key) {
                     seen.unsure.push(format!("{me} {key}"));
@@ -370,19 +386,26 @@ impl Source for Service {
 }
 
 /// How its calls went stands with the server. What was not asked this time stays as it was.
-fn tells(host: &Arc<Host>, id: ServerId, brings: Vec<Brings>) {
+fn tells(host: &Arc<Host>, calls: &Calls, read: &Server, brings: Vec<Brings>) {
     // One that cannot be written now is written after the next look.
-    _ = host.write(Keep::Soon, |w| {
-        let Some(mut it) = w.server(id)? else { return Ok(()) };
-        let was = it.brings.clone();
+    let told = host.write(Keep::Soon, |w| {
+        let Some(mut it) = w.server(read.id)? else { return Ok(None) };
+        let (was, rev) = (it.brings.clone(), it.rev);
         for new in brings {
             match it.brings.iter_mut().find(|had| had.what == new.what) {
                 Some(had) => *had = new,
                 None => it.brings.push(new),
             }
         }
-        if it.brings == was { Ok(()) } else { w.put_server(it) }
+        if it.brings == was {
+            return Ok(None);
+        }
+        w.put_server(it)?;
+        Ok(w.server(read.id)?.filter(|_| rev == read.rev))
     });
+    if let Ok(Some(now)) = told {
+        calls.still(read, now);
+    }
 }
 
 /// Whether the person should see it: everything that came since they connected it, and before that the last days.
@@ -481,6 +504,7 @@ impl Asks<'_> {
         let (names, on): (&[&str], _) = match self.which {
             Which::Linear => (&["savecomment", "createcomment"], "issueid"),
             Which::Notion => (&["notioncreatecomment", "createcomment"], "pageid"),
+            Which::Slack => (&["slacksay"], "place"),
             _ => return None,
         };
         let rich = json!([{"type": "text", "text": {"content": text}}]);
@@ -524,7 +548,7 @@ impl Asks<'_> {
                 &["notionsetdiscussionresolved", "setdiscussionresolved"],
                 vec![("discussionid", under?), ("resolved", (state == OVER).into())],
             ),
-            Which::Vercel => return None,
+            Which::Vercel | Which::Slack => return None,
         };
         let required = knows.len();
         knows.extend(to.region.as_deref().map(|url| ("regionurl", url.into())));
@@ -540,7 +564,7 @@ impl Asks<'_> {
             Which::Linear => (&["getissue"], "id"),
             Which::Sentry => (&["getissuedetails"], "issueid"),
             Which::Notion => (&["notiongetcomments", "getcomments"], "pageid"),
-            Which::Vercel => return None,
+            Which::Vercel | Which::Slack => return None,
         };
         let known = [("organizationslug", &to.under), ("regionurl", &to.region)];
         let known = known.into_iter().filter_map(|(name, it)| Some((name, it.as_deref()?.into())));
@@ -620,6 +644,12 @@ impl Asks<'_> {
             if all.is_empty() && (marked || !list(&said, &["results", "comments", "discussions"]).is_empty()) {
                 self.strange("comments", "comments");
             }
+            return Ok(Some((said, all)));
+        }
+        if self.which == Which::Slack {
+            let knows = [("place", on.into()), ("since", (now() - 10 * MINUTE).into())];
+            let said = self.need("messages", &["slackread"], &["place"], &knows).await?;
+            let all = list(&said, &["messages"]).into_iter().filter_map(Said::of).collect();
             return Ok(Some((said, all)));
         }
         let must = ["issueid", "issue", "id"];
@@ -896,6 +926,50 @@ impl Asks<'_> {
                 read.keeps.extend(failed.iter().map(|it| it.keeps("vercel", it.at)));
                 read.all.extend(failed);
             }
+        }
+        Ok(read)
+    }
+}
+
+/// What was written to the person, and what they are in the middle of. A channel is never here as a whole.
+impl Asks<'_> {
+    async fn slack(&self) -> Result<Read, Fault> {
+        let knows = [("since", self.since.max(now() - STANDS).into())];
+        let came = self.need("messages", &["slackforme"], &["since"], &knows).await?;
+        let needs: [&[&str]; 4] = [&["id"], &["place"], &["body"], &["createdAt"]];
+        let mut all = self.listed("messages", &came, &["messages"], &needs, &[&["author"], &["url"]]);
+        all.sort_by_key(|it| time(it, &["createdAt"]));
+        let mut read = Read::default();
+        if came["more"] != true {
+            read.whole.push("said");
+        }
+        // Of each talk the newest: it says whether somebody waits.
+        let mut newest = HashMap::new();
+        for it in all {
+            let (Some(place), Some(said)) = (text(it, &["place"]), Said::of(it)) else { continue };
+            let name = text(it, &["placeName"]).unwrap_or_else(|| "Slack".into());
+            let (mine, robot) = (it["mine"] == true, it["robot"] == true);
+            let id = text(it, &["authorId"]).unwrap_or_default();
+            let mut keeps = said.keeps(&place, &name, &said.who, mine, said.url.as_ref());
+            if !mine {
+                keeps.handle = clean(&if robot { format!("{id}[bot]") } else { id }, 80);
+            }
+            read.keeps.push(keeps);
+            newest.insert(place, (said, name, mine || robot, it["kind"] == "direct"));
+        }
+        for (place, (said, name, quiet, direct)) in newest {
+            read.past.push(format!("said {place} "));
+            // What stood there when one connected is old after two days.
+            if quiet || said.at < self.since + NEW - 2 * DAY {
+                continue;
+            }
+            let came = said.came(&said.who, &name, said.url.as_ref());
+            read.all.push(Came {
+                key: format!("said {place} {}", said.id),
+                line: if direct { "To you alone".into() } else { clean(&format!("In {name}"), TITLE) },
+                to: self.to(&place, &name, Some(&said)),
+                ..came
+            });
         }
         Ok(read)
     }

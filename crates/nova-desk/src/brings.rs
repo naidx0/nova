@@ -11,7 +11,7 @@ use nova_model::{
 const MOST: usize = 60;
 
 /// Those that bring something. The others are only the way there.
-const NEWS: [&str; 4] = ["issues", "comments", "errors", "deployments"];
+const NEWS: [&str; 5] = ["issues", "comments", "errors", "deployments", "messages"];
 
 /// Nothing before it looked there.
 pub fn says(it: &Server) -> Option<String> {

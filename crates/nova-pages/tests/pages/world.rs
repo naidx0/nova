@@ -255,8 +255,16 @@ impl World {
         self.open_as(ACCOUNT, path)
     }
 
+    /// As the window does it: a page of an agent is opened for that one, and it may have the sign-ins of the person.
+    pub fn opens(&self, profile: Profile, address: &str) -> PageId {
+        match profile {
+            Profile::Mine => self.pages.open(profile, address),
+            _ => self.pages.open_for(self.agent, true, profile, address),
+        }
+    }
+
     pub fn open_as(&self, profile: Profile, path: &str) -> PageId {
-        let id = self.pages.open(profile, &self.site.at(path));
+        let id = self.opens(profile, &self.site.at(path));
         self.until("the page to load", || self.heard(id, |n| matches!(n, News::Loaded { .. })));
         id
     }

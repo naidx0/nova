@@ -1922,6 +1922,16 @@ impl Chat {
         self.items.iter().any(|i| matches!(&i.body, Body::Call(call) if call.helper == Some(helper)))
     }
 
+    /// Something runs in its turn, or comes.
+    pub fn has_in_hand(&self) -> bool {
+        self.turn().any(|i| match &i.body {
+            Body::Call(call) => call.state == CallState::Running && !call.behind,
+            Body::Words { done, .. } => !done,
+            Body::Thought { took, .. } => took.is_none(),
+            _ => false,
+        })
+    }
+
     /// Nothing runs in its turn but those it asked.
     pub fn only_asks(&self) -> bool {
         let runs = |i: &&Item| matches!(&i.body, Body::Call(call) if call.state == CallState::Running && !call.behind);

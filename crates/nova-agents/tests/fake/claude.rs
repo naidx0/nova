@@ -87,10 +87,12 @@ fn main() {
     // It counts over the whole talk, also what was used before it was taken up again.
     let dollars = if after("--resume").is_empty() { 0.0 } else { 0.5 };
     // The words of 2.1.358, for a day on which that word is gone.
-    if start == "knows no default" && after("--permission-mode") == "default" {
+    let next = if start == "knows neither" { "" } else { "manual, " };
+    let gone = ["knows no default", "knows neither"].contains(&&*start);
+    if gone && (after("--permission-mode") == "default" || next.is_empty()) {
         eprintln!(
             "error: option '--permission-mode <mode>' argument 'default' is invalid. Allowed choices are acceptEdits, \
-             auto, bypassPermissions, manual, dontAsk, plan."
+             auto, bypassPermissions, {next}dontAsk, plan."
         );
         std::process::exit(1);
     }

@@ -6,6 +6,7 @@
 mod accounts;
 mod acts;
 mod app;
+mod awake;
 mod brain;
 mod can;
 mod changes;
@@ -26,6 +27,7 @@ mod leave;
 mod library;
 pub mod load;
 mod logs;
+mod loops;
 mod made;
 mod memory;
 mod opened;
@@ -58,9 +60,8 @@ mod words;
 use nova_agents::Agent;
 use nova_link::{Accepted, Door, Ear, Line, Local, Out};
 use nova_model::{
-    Act, AgentInfo, AskId, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, MakeRoom,
-    Mark, Ms, No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who,
-    WorkspaceId,
+    Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, MakeRoom, Mark, Ms,
+    No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who, WorkspaceId,
 };
 use nova_model::{
     LIBRARY,
@@ -75,7 +76,10 @@ use std::{
     future::Future,
     path::PathBuf,
     pin::{Pin, pin},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicI64},
+    },
     time::Duration,
 };
 use tokio::{
@@ -86,6 +90,7 @@ use tokio::{
 use turn::{Order, Worker};
 use uuid::Uuid;
 
+pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
@@ -161,11 +166,15 @@ pub struct Limits {
     pub helpers: fn(&mut load::Room, usize) -> Option<usize>,
     /// How the programs of the agents are kept up to date. Nothing: Nova never touches them.
     pub renews: Option<updates::Renews>,
+    /// What keeps the computer awake while an agent works. Nothing: it sleeps when it wants to.
+    pub awake: Option<&'static dyn awake::Power>,
     /// Where the list prices of models are, to be looked at once a day while somebody looks at what was used. Nothing: nobody
     /// asks, and those that ship with Nova count.
     pub prices: Option<&'static str>,
     /// So many bytes stay free on the disk before another copy of a project is made.
     pub room: u64,
+    /// What the engine does by itself is well again after so long without a fault.
+    pub well: Duration,
     /// All programs that run on this computer.
     pub programs: fn() -> Vec<takes::Program>,
 }
@@ -198,8 +207,10 @@ impl Default for Limits {
             spare: load::spare,
             helpers: load::Room::fits,
             renews: None,
+            awake: None,
             prices: None,
             room: 20 << 30,
+            well: Duration::from_secs(10 * 60),
             programs: takes::programs,
         }
     }
@@ -273,8 +284,6 @@ struct Host {
     tools: Option<(PathBuf, Vec<String>)>,
     passes: tools::Passes,
     hands: tools::Hands,
-    /// The question for the person's sign-in that a thread put for a site, until its answer is told.
-    signed: Mutex<HashMap<(ThingId, String), AskId>>,
     /// The agents with another sign-in than their first, once each: one of them asks for all what is used of the plan.
     accounts: Mutex<HashMap<String, Arc<dyn Agent>>>,
     lends: windows::Lends,
@@ -301,6 +310,9 @@ struct Host {
     pub(crate) inbox: brain::Inbox,
     /// A routine may be due, or one of its runs has ended.
     routine: Notify,
+    /// What the clock said when somebody last looked for routines. Before this start nothing worked, for as long as that was.
+    routines_at: AtomicI64,
+    loops: loops::Loops,
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
@@ -315,6 +327,7 @@ struct Core {
     store: Store,
     windows: HashMap<u64, Window>,
     steps: Steps,
+    works: awake::Works,
     prints: prints::Prints,
     entered: u64,
     workers: HashMap<ThingId, mpsc::UnboundedSender<Order>>,
@@ -357,6 +370,8 @@ struct Window {
     guest: Option<guest::Guest>,
     /// Which of the owner's other devices it is on.
     device: Option<String>,
+    /// The one over other programs, without pages.
+    small: bool,
     watches: bool,
     open: HashSet<ThingId>,
     /// Pages that are alive there.
@@ -465,6 +480,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             store,
             windows: HashMap::new(),
             steps: Steps::default(),
+            works: Default::default(),
             prints: prints::Prints::default(),
             entered: 0,
             workers: HashMap::new(),
@@ -488,7 +504,6 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         tools,
         passes: tools::Passes::default(),
         hands: tools::Hands::default(),
-        signed: Mutex::default(),
         logs: Mutex::default(),
         prices: Mutex::default(),
         accounts: Mutex::default(),
@@ -503,6 +518,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
         routine: Notify::new(),
+        routines_at: AtomicI64::new(0),
+        loops: Default::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -517,27 +534,31 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     // Before anyone looks: what was cut off says so, and what waits goes on.
     host.pick_up().map_err(|e| e.to_string())?;
 
+    servers::cut(&host);
+
     let mut running = JoinSet::new();
-    running.spawn(save_words(host.clone()));
-    running.spawn(tell_steps(host.clone()));
-    running.spawn(clear_away(host.clone()));
-    running.spawn(jobs::keep(host.clone()));
-    running.spawn(updates::keep(host.clone()));
-    running.spawn(library::fill(host.clone()));
-    running.spawn(brain::keep(host.clone()));
+    running.spawn(loops::keeps(host.clone(), "saved words", save_words));
+    running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
+    running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
+    running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
+    running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
+    running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
+    running.spawn(loops::keeps(host.clone(), "the library", library::fill));
+    running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
         outside.push(Arc::new(decisions::Service::new(Arc::downgrade(&host), limits.mail, which)));
     }
     crate::lock(&host.control.sources).clone_from(&outside);
-    running.spawn(decisions::errands(host.clone()));
-    running.spawn(routines::keep(host.clone()));
-    running.spawn(swarm::keep(host.clone()));
-    running.spawn(servers::keep(host.clone()));
-    running.spawn(load::tell(host.clone()));
-    running.spawn(logs::keep(host.clone()));
+    running.spawn(loops::keeps(host.clone(), "questions", decisions::errands));
+    running.spawn(loops::keeps(host.clone(), "routines", routines::keep));
+    running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
+    running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
+    running.spawn(loops::keeps(host.clone(), "the load", load::tell));
+    running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
     for source in outside {
-        running.spawn(decisions::watch(host.clone(), source));
+        let name = format!("news of {}", source.name());
+        running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
     }
     // An accept can already have taken a connection when another door or a worker wakes up.
     let (give, mut windows) = mpsc::channel(8);
@@ -596,7 +617,7 @@ fn nova_of(store: &mut Store, asks: bool) -> nova_store::Result<ThingId> {
     let id = ThingId(Uuid::new_v5(&store.host().0, b"nova"));
     store.write(Keep::Disk, |w| {
         if w.row(id.0)?.is_some() {
-            return Ok(());
+            return health::shows_differs(w, id);
         }
         if asks {
             health::let_agents(w, nova_model::Rights::Asks)?;
@@ -798,6 +819,7 @@ async fn listen(
         guest,
         line: line.clone(),
         device: None,
+        small: name == nova_model::SMALL,
         watches: false,
         open: HashSet::new(),
         pages: vec![],
@@ -969,6 +991,7 @@ impl Host {
                     say(line, &Down::Jobs(jobs));
                     say(line, &Down::Waits(waits.clone()));
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
+                    core.says_unheard();
                 }
             }
             Up::Open { thing, since, last } => {
@@ -1127,6 +1150,7 @@ impl Host {
                 match it.act {
                     Act::Rights(_) => health::chosen(w, it.id, None)?,
                     Act::RightsHere { thing, .. } => health::chosen(w, it.id, Some(thing))?,
+                    Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
                     _ => {}
                 }
                 acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)
@@ -1168,6 +1192,9 @@ impl Host {
                         self.order(&mut core, thing, order);
                     }
                     self.after(&mut core, news);
+                    if let Act::Answer { ask, answer } = &it.act {
+                        self.heard_of_sign_ins(&mut core, *ask, answer);
+                    }
                     if let Act::Rename { id, .. } = it.act
                         && let Some(news) = follows::follows(&mut core.store, id)
                     {
@@ -1654,6 +1681,7 @@ impl Core {
     /// Gives every window what it watches. One that is too far behind has to start again: it must not hold up others.
     fn tell(&mut self, news: News) {
         let News { rev, rows, mut items } = news;
+        self.works.hear(&rows);
         let waits = |w: &Window| w.guest.as_ref().is_some_and(|g| g.grant.waits());
         if rows.iter().any(|row| matches!(row, Row::Room(_) | Row::Gone(Gone::Thing(_))))
             || self.windows.values().any(waits)

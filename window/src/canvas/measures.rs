@@ -262,7 +262,15 @@ fn how_long_a_picture_takes() {
                     let program = serde_json::json!({"do": [{"add": "box", "at": to, "size": [30, 30]}]});
                     let want = PageWant::Run { program: program.to_string(), folder: String::new() };
                     let id = uuid::Uuid::now_v7();
-                    let ask = PageAsk { id, page: thing, by: ThingId::new(), limit: 1_000, want, given: vec![] };
+                    let ask = PageAsk {
+                        id,
+                        page: thing,
+                        by: ThingId::new(),
+                        limit: 1_000,
+                        want,
+                        given: vec![],
+                        person: true,
+                    };
                     super::agent::asked(&mut s.window.nova, ask);
                 }
             });

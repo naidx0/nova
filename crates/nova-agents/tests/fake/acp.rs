@@ -99,7 +99,14 @@ fn fail(id: &Value, code: i64, message: &str) {
 
 /// What Grok says beside the protocol, as its source has it.
 fn beside(update: Value) {
-    send(json!({"jsonrpc": "2.0", "method": "_x.ai/session/update", "params": {"sessionId": "s1", "update": update}}));
+    beside_of("s1", update);
+}
+
+/// Of its memory and its requests each helper says the same under its own session.
+fn beside_of(session: &str, update: Value) {
+    send(
+        json!({"jsonrpc": "2.0", "method": "_x.ai/session/update", "params": {"sessionId": session, "update": update}}),
+    );
 }
 
 /// A helper of Grok has a session of its own. The call that sends it has what it was told.
@@ -600,6 +607,9 @@ impl Fake for Acp {
         }
         let begins = json!({"sessionUpdate": "auto_compact_started", "tokens_used": USED, "context_window": 1000,
             "percentage": 82, "reason": "full"});
+        // That of a helper is not its own.
+        beside_of("a9", begins.clone());
+        beside_of("a9", json!({"sessionUpdate": "auto_compact_completed", "tokens_before": USED, "tokens_after": 1}));
         // One that was called off is none.
         beside(begins.clone());
         beside(json!({"sessionUpdate": "auto_compact_cancelled", "reason": "user_cancelled"}));

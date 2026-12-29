@@ -7,7 +7,7 @@ use std::sync::Once;
 use libc::qos_class_t::{self, QOS_CLASS_USER_INITIATED, QOS_CLASS_USER_INTERACTIVE};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
+use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString, ns_string};
 
 #[path = "unix.rs"]
 mod unix;
@@ -31,6 +31,42 @@ pub fn covered(_: isize) -> bool {
 
 pub fn saves_power() -> bool {
     NSProcessInfo::processInfo().isLowPowerModeEnabled()
+}
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    /// Seconds until the battery is empty, or `UNLIMITED`.
+    fn IOPSGetTimeRemainingEstimate() -> f64;
+    fn IOPMAssertionCreateWithName(what: &NSString, level: u32, why: &NSString, id: &mut u32) -> i32;
+    fn IOPMAssertionRelease(id: u32) -> i32;
+}
+
+pub fn on_power() -> bool {
+    /// `kIOPSTimeRemainingUnlimited` of `ps/IOPowerSources.h`.
+    const UNLIMITED: f64 = -2.0;
+    // SAFETY: it takes nothing.
+    unsafe { IOPSGetTimeRemainingEstimate() == UNLIMITED }
+}
+
+pub struct Awake(u32);
+
+pub fn awake() -> Option<Awake> {
+    /// `kIOPMAssertionLevelOn` of `pwr_mgt/IOPMLib.h`.
+    const ON: u32 = 255;
+    let mut id = 0;
+    // SAFETY: both words live until the call returns, and an `NSString` is a `CFString`.
+    let no = unsafe {
+        let what = ns_string!("PreventUserIdleSystemSleep");
+        IOPMAssertionCreateWithName(what, ON, ns_string!("An agent works in Nova"), &mut id)
+    };
+    (no == 0).then_some(Awake(id))
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // SAFETY: a number that the call above gave, and it ends once.
+        unsafe { IOPMAssertionRelease(self.0) };
+    }
 }
 
 fn class(class: qos_class_t) {
@@ -77,5 +113,23 @@ impl Drop for Work {
     fn drop(&mut self) {
         // SAFETY: it is what `beginActivityWithOptions_reason` gave, and it ends once.
         unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_mac_stays_awake_as_long_as_it_is_held() {
+        let held = || {
+            let all = crate::output(std::process::Command::new("/usr/bin/pmset").args(["-g", "assertions"]));
+            let all = String::from_utf8(all.expect("it says who holds it").stdout).expect("words");
+            let own = format!("pid {}(", std::process::id());
+            all.lines().any(|it| it.contains(&own) && it.contains("PreventUserIdleSystemSleep"))
+        };
+        assert!(!held());
+        let awake = crate::awake();
+        assert!(held());
+        drop(awake);
+        assert!(!held());
     }
 }

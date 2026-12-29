@@ -738,7 +738,7 @@ fn what_comes_and_goes_while_one_looks_moves_nothing_under_the_pointer() {
 }
 
 /// A talk that changed three files, and a new tab beside it for one who knows some sites.
-fn beside_a_talk() -> Screen {
+pub fn beside_a_talk() -> Screen {
     let mut s = Screen::new();
     s.say("edit README.md one\nedit make.sh one\nedit lines.txt one\nsay Done.");
     s.until("it rests", |s| s.says(".answer").contains("Done") && s.window.nova.desk.running().is_empty());

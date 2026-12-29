@@ -127,7 +127,7 @@ pub fn wants_key(agent: &str) -> bool {
 }
 
 /// Which keys it may be, and what goes another way. `OFFERED` and `BARRED` in the driver of OMP are the rule behind this.
-pub const KEYS: &str = "A key of OpenAI, xAI, OpenRouter and others works, or a model on this computer. Claude and Google go through their own programs.";
+pub const KEYS: &str = "A key of OpenAI, xAI or OpenRouter";
 
 /// Neither has a command that says whether somebody is signed in: only a talk does.
 pub fn says_who_in_a_talk(agent: &str) -> bool {

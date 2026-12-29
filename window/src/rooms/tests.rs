@@ -195,7 +195,7 @@ fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
     two.there("they are in it", |s| s.window.nova.here() == Some(thing));
     let said = lent::tab(&mut two.b, 1, "Till");
     assert!(lent::ended(&said) && two.b.all(".tab-line").is_empty(), "{}", two.b.text());
-    assert!(two.b.says(".note").contains("somebody else's"), "and Nova says why");
+    assert!(two.b.says(".note").contains("not yours"), "and Nova says why");
     // In the room of one's own it is one's own agent.
     let said = lent::tab(&mut two.a, 1, "Till");
     assert!(!lent::ended(&said) && two.a.says(".tab-line").contains("May use Till"));
@@ -423,7 +423,7 @@ fn the_choices_of_an_invitation_say_themselves_what_they_give() {
         assert_eq!(a.all(".room-sheet .room-more").len(), 0);
     }
     // What the agent does for them is no part of those words, so it is said once somebody chooses that.
-    assert_eq!(a.says("#may-means"), "The agent can change files there, and asks you before a command.");
+    assert_eq!(a.says("#may-means"), "It changes files, and asks before commands");
     a.press("#may-write");
     assert!(a.all("#may-means").is_empty());
     assert_eq!(a.sees(".room-in .head"), ["Share", "They can", "They see", "Your name, as they see it"]);

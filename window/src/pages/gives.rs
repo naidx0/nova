@@ -17,7 +17,7 @@ pub fn gives(nova: &mut Nova, thing: ThingId, given: Given) {
     let picture = match &given {
         Given::Picture(png) => match keeps(nova, png) {
             Ok(path) => Some(path),
-            Err(_) => return nova.tell("This picture could not be kept. Look whether the disk is full."),
+            Err(_) => return nova.tell("Not kept. Is the disk full?"),
         },
         _ => None,
     };

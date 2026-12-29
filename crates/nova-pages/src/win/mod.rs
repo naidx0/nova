@@ -702,7 +702,7 @@ mod profiles {
         // Hold starts before WebView2 consumes the restoration script. No engine or network.
         *pages.0.engine.borrow_mut() = Engine::Starting;
         let origin = "https://profile.test";
-        let id = pages.open(Profile::Account(Uuid::nil()), origin);
+        let id = pages.open_for(Uuid::from_u128(1), true, Profile::Account(Uuid::nil()), origin);
         let page = pages.0.page(id).expect("agent page");
         pages.sites(vec![("profile.test".into(), as_person)]);
         assert_eq!(page.as_person.get(), as_person);

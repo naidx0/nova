@@ -5,7 +5,7 @@
 use crate::{
     Host,
     decisions::{SERVICES, calls::Calls, sender_of},
-    foreign, no,
+    foreign, loops, no,
     tools::{data, did, put_did, refuse, step},
     words,
 };
@@ -26,6 +26,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
@@ -40,6 +41,7 @@ const MEETINGS: &str = "meetings";
 const MESSAGES: &str = "messages";
 /// The keys of mailboxes begin with this, and the server follows.
 const MAILS: &str = "mail:";
+const SLACK: &str = "slack";
 /// So many packs of letters in one go. The next look goes on from there.
 const PACKS: usize = 40;
 /// So much of a session, so many bytes of an answer, and so many messages at once.
@@ -231,7 +233,7 @@ impl Inbox {
     fn carded(&self, letters: &HashMap<i64, DecisionId>, talks: &mut [Talk]) {
         let cards = crate::lock(&self.cards);
         for talk in talks {
-            let service = talk.url.as_deref().filter(|_| talk.kind == Kind::Service);
+            let service = talk.url.as_deref().filter(|_| matches!(talk.kind, Kind::Service | Kind::Message));
             talk.card =
                 service.and_then(|url| Some(cards.get(page(url))?.0)).or_else(|| letters.get(&talk.id).copied());
         }
@@ -268,6 +270,7 @@ impl Inbox {
 pub async fn keep(host: Arc<Host>) {
     loop {
         host.gather().await;
+        loops::point(&host, "letters");
         host.judges().await;
         let near = host.limits.mail;
         let every = if host.core().windows.is_empty() { near * FAR } else { near };
@@ -289,20 +292,22 @@ impl Host {
     async fn gather(self: &Arc<Self>) {
         let _one = self.inbox.looks.lock().await;
         let host = self.clone();
-        _ = spawn_blocking(move || {
+        let done = spawn_blocking(move || {
             for (feed, does) in [
                 (AGENTS, Self::from_agents as fn(&Self) -> Result<(), String>),
                 ("", Self::from_github),
                 (MEETINGS, Self::from_meetings),
                 (MESSAGES, Self::from_messages),
             ] {
-                let wrong = does(&host).err().unwrap_or_default();
+                // One that breaks holds up none of the others.
+                let done = catch_unwind(AssertUnwindSafe(|| does(&host)));
+                let wrong = done.unwrap_or_else(|_| Err("Nova could not read it.".into())).err().unwrap_or_default();
                 if !feed.is_empty() {
                     _ = host.inbox.with(|b| b.looked(feed, now(), &wrong));
                 }
             }
-        })
-        .await;
+        });
+        loops::joined(done.await);
         self.from_mail().await;
         _ = self.inbox.with(|b| b.wake(now()));
         self.says_waits(false);
@@ -321,19 +326,20 @@ impl Host {
             };
             self.mailboxes();
             let Ok(Some((question, shown))) = self.inbox.with(|b| b.unsure(now())) else { return };
-            let Some(it) = self.in_use(agent).read(question, pick.model.clone()).await else {
-                self.inbox.silent.store(now(), Relaxed);
-                return;
-            };
+            // Each question costs something: should this break before the answer is kept, it is not asked again at once.
+            self.inbox.silent.store(now(), Relaxed);
+            let Some(it) = self.in_use(agent).read(question, pick.model.clone()).await else { return };
             let model = it.model.or(pick.model.clone()).unwrap_or_default();
             _ = self.inbox.with(|b| b.took(now(), &pick.agent, &model, &it.spent));
             // What it says after the person chose otherwise counts no more.
             if self.reader().as_ref() != Some(&pick) {
+                self.inbox.silent.store(0, Relaxed);
                 return;
             }
             // An answer that nobody can read says nothing of any letter, and none of them goes there again.
             let said = crate::decisions::sort::object(&it.words).unwrap_or_default();
             _ = self.inbox.with(|b| b.judges(&said, &shown));
+            self.inbox.silent.store(0, Relaxed);
         }
     }
 
@@ -515,7 +521,9 @@ impl Host {
             let name = nova_model::begins_large(&source).replace("Github", "GitHub");
             self.inbox
                 .with(|b| {
-                    b.feed(&source, Kind::Service, &name, "")?;
+                    // People write there, and a talk is a talk.
+                    let kind = if source == SLACK { Kind::Message } else { Kind::Service };
+                    b.feed(&source, kind, &name, "")?;
                     b.put(&source, &all, None, now())?;
                     b.looked(&source, now(), "")
                 })
@@ -703,6 +711,14 @@ impl Host {
                 }
                 if asks != feed.asks {
                     b.lets_ask(&feed.key, asks)?;
+                }
+            }
+            // The one switch of Slack is for its tools and for what of it lies here.
+            if let (Ok(all), Some(feed)) = (&all, b.feeds(now())?.iter().find(|it| it.key == SLACK)) {
+                let mut all = all.iter().filter(|it| it.reach.is_slack()).peekable();
+                let may = all.peek().is_some() && all.all(|it| it.agents && it.inbox);
+                if may != feed.agents {
+                    b.lets_agents(SLACK, may)?;
                 }
             }
             Ok(())
@@ -997,6 +1013,9 @@ impl Host {
             }
             DoFeed::Agents(_) | DoFeed::Asks(_) | DoFeed::On(_) if key.starts_with(MAILS) => {
                 return Err(no(NoCode::Invalid, "This is said at the mailbox, in Connections."));
+            }
+            DoFeed::Agents(_) if key == SLACK => {
+                return Err(no(NoCode::Invalid, "This is said at Slack, in Connections."));
             }
             DoFeed::Agents(may) => self.inbox.with(|b| b.lets_agents(key, may))?,
             DoFeed::Asks(may) => self.inbox.with(|b| b.lets_ask(key, may))?,

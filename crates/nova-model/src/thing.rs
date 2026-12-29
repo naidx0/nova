@@ -31,6 +31,8 @@ impl Workspace {
 pub const STOPPED: &str = "Stopped";
 /// What came of a command that ended because somebody else goes on with the task.
 pub const LEFT_OFF: &str = "Not finished";
+/// In the line of a session whose program sends a request once more by itself, behind why it has to.
+pub const TRIES: &str = ". Trying again";
 
 /// So long after the last sign of a helper it is quiet: a step can take its time, and between two of them nobody knows
 /// what its model does.
@@ -101,6 +103,10 @@ pub struct Thing {
     /// The person asked its agent to see it, so it comes in front beside the session. Else it only stands there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
+    /// Of a page that its agent opened: that one may be there as the person, where they let agents use their sign-ins. Not
+    /// where others are at the table and not where nobody sits. An older engine does not say it, and then it is nobody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person: bool,
     /// The session that a page or a terminal belongs to since the person put it there. It gives that one's agent no
     /// right to it, which `from` does. Itself: it stands alone, whoever opened it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +136,9 @@ pub struct Thing {
     /// While it works: when its program last did or said something. Told a few times a minute at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub did: Option<Ms>,
+    /// While its line says that its program tries again (`TRIES`): when it does so. Nothing: at once, or nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<Ms>,
     /// It is one run of this routine: it stands in no list, only behind the routine, unless it needs the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineId>,
@@ -186,6 +195,10 @@ pub struct Thing {
     /// On Nova itself: it keeps the programs of the agents on its computer up to date. Not before a person says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renews: bool,
+    /// On Nova itself: the agents that may something else than the others on its computer. Its computer knows it for itself
+    /// too: an older version loses it here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub differs: Vec<crate::AgentMay>,
     /// Where its file lay before it got the name that the person gave it, the last one at the end. What was said then still
     /// finds it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -254,6 +267,7 @@ impl Thing {
             steps: 0,
             behind: false,
             wanted: false,
+            person: false,
             with: None,
             group: None,
             rights: None,
@@ -262,6 +276,7 @@ impl Thing {
             waits: false,
             part: None,
             did: None,
+            again: None,
             routine: None,
             times: Times::default(),
             fill: None,
@@ -280,6 +295,7 @@ impl Thing {
             face: None,
             unnamed: false,
             renews: false,
+            differs: vec![],
             before: vec![],
             only: None,
         }

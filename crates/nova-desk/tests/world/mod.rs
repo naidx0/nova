@@ -826,6 +826,14 @@ impl Engine {
                 Outcome::Ok
             }
             Act::Renews { .. } => no(NoCode::Missing),
+            Act::AgentMay { id, agent, rights } => {
+                self.change(id, |t| {
+                    t.differs.retain(|it| it.agent != agent);
+                    let may = |rights| JustHere { rights, over: Rights::Reads };
+                    t.differs.extend(rights.map(|it| nova_model::AgentMay { agent, may: may(it) }));
+                });
+                Outcome::Ok
+            }
             Act::Face { id, face } => {
                 self.change(id, |t| {
                     if t.face.as_ref().map(|it| it.at) <= face.as_ref().map(|it| it.at) {

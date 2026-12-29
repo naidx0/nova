@@ -18,7 +18,7 @@ const DAY: Ms = 24 * 3_600_000;
 /// Nobody needed it for so long: that is worth a word.
 const IDLE: Ms = 21 * DAY;
 const YOU: &str = "You";
-const WAITS: &str = "From outside, so no agent hears it yet";
+const WAITS: &str = "No agent hears it yet";
 const LEARNED: &str = "Learned from what you said";
 
 /// Everything here in its groups, from top to bottom, as far as every typed word is in it.

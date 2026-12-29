@@ -158,6 +158,7 @@ fn walk_from_nothing_to_a_service_that_signs_in() {
     nova_desk::services::pretend("Linear", &site.link());
     let mut w = Walk::new("browser", Screen::new());
     w.press("#connect-linear");
+    w.press("#yes");
     w.s.until("the browser", |s| s.window.nova.went.len() == 1);
     w.sees("pressed");
     w.tells("presses Allow in the browser");
@@ -212,13 +213,13 @@ fn walk_from_nothing_to_a_service_with_a_key() {
     w.press("[id^=\"server-\"] [data-does=\"does\"]");
     w.s.run(1_500.0);
     w.sees("pressed");
-    if w.s.all("#new-server[type=\"password\"]").is_empty() {
+    if w.s.all("#yes-field[type=\"password\"]").is_empty() {
         w.tells(format!("the button gave the same again: {}", rows(&w.s).contains(&says)));
         w.press("#connect");
         let whole = json!({"mcpServers": {"orchard": {"url": link, "headers": {"Authorization": "Bearer good-key"}}}});
         w.types(&whole.to_string(), "a config in JSON with the key in its head");
-        if !w.s.all("#connect-yes").is_empty() {
-            w.press("#connect-yes");
+        if !w.s.all("#yes").is_empty() {
+            w.press("#yes");
         }
     } else {
         w.types("good-key", "the key");
@@ -240,23 +241,30 @@ fn a_service_that_takes_a_key_asks_for_it_when_only_its_link_was_pasted() {
     let does = "[id^=\"server-\"] [data-does=\"does\"]";
     s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("so it needs a key")));
     assert_eq!(s.says(does), "Give it a key");
+    s.press(does);
+    s.run(300.0);
     for (words, works) in [("bad-key", false), ("good-key", true)] {
-        s.press(does);
         s.types(words);
-        assert_eq!(s.all("#new-server[type=\"password\"]").len(), 1, "nobody reads it from the screen");
+        assert_eq!(s.all("#yes-field[type=\"password\"]").len(), 1, "nobody reads it from the screen");
         key(&mut s, Key::Enter);
         s.until(words, |s| {
             rows(s)
                 .iter()
                 .any(|it| it.contains(if works { "1 tool for every agent" } else { "does not take this one" }))
         });
+        if !works {
+            // The popup says it, too, and has the keyboard in an empty field.
+            s.until("it asks again", |s| s.says(".yes-line").contains("does not take this one"));
+            s.run(64.0);
+            assert_eq!((s.typed("#yes-field"), s.window.ui.focused()), ("", Some(s.one("#yes-field"))));
+        }
     }
     assert_eq!(s.window.nova.desk.servers().len(), 1, "it is the same one, and not a second");
 }
 
-/// The field for a key had only "Not now" beside it, and the row below and the foot said the same once more.
+/// A key goes the one way that everything goes: one question in the middle, with one button that ends it.
 #[test]
-fn the_field_for_a_key_has_the_one_button_that_ends_it() {
+fn a_key_is_written_in_the_one_popup() {
     let link = wants_a_key();
     let mut s = Screen::new();
     connected(&mut s);
@@ -268,16 +276,17 @@ fn the_field_for_a_key_has_the_one_button_that_ends_it() {
     s.press(does);
     s.run(400.0);
     s.still("key-field");
-    assert!(s.all(does).is_empty(), "nobody is offered twice what is open");
-    let off = |s: &Screen| s.all("#add-it[disabled]").len();
-    assert_eq!((s.says("#add-it"), off(&s)), ("Connect".into(), 1));
+    let off = |s: &Screen| s.all("#yes[disabled]").len();
+    assert_eq!((s.says("#yes"), off(&s)), ("Connect".into(), 1));
     s.types("good-key");
     s.run(200.0);
     s.still("key-typed");
     assert_eq!(off(&s), 0);
-    s.press("#add-it");
+    s.press("#yes");
     s.until("it works", |s| rows(s).iter().any(|it| it.contains("1 tool for every agent")));
-    assert!(s.all("#add-it").is_empty() && s.all(does).is_empty());
+    s.until("the tick", |s| s.says(".yes-done") == "Done");
+    s.run(1_500.0);
+    assert!(s.all("#yes-field").is_empty() && s.all(does).is_empty());
 }
 
 /// No browser was open yet, and one was sent there to press Allow.

@@ -19,9 +19,11 @@ use std::sync::{Arc, OnceLock, mpsc};
 
 use nova_desk::View;
 use nova_model::{Kind, ThingId};
+use nova_setup::Version;
 use stencil_ui::{Document, NodeId, ui};
 use tokio::sync::Notify;
 
+use crate::clock;
 use crate::control::switch_line;
 use crate::nova::{HERE, Nova, Post};
 use crate::over;
@@ -32,11 +34,14 @@ use one::One;
 #[cfg(all(windows, feature = "harness"))]
 pub use one::report_release;
 pub use place::Here;
-use place::{Begun, Line};
+use place::{Begun, Line, Look};
 pub use place::{data, here, settles, sites};
 
 pub const LINK: &str = "nova:";
-const NEWER: &str = "Look for new versions";
+const NEWER: &str = "Update by itself";
+/// The button for what is new. It stands there in every copy of Nova, so whoever looks for updates is led to it.
+pub const NEWS: &str = "nova-news";
+const RELEASES: &str = "https://github.com/naidx0/nova/releases";
 /// A window to tell, and whether the person just switched checks back on.
 static WINDOWS: OnceLock<mpsc::Sender<(Post, bool)>> = OnceLock::new();
 /// So long the line at the bottom says what the update waits for.
@@ -46,6 +51,7 @@ const ONCE: std::time::Duration = std::time::Duration::from_secs(20);
 #[derive(Default)]
 pub struct Said {
     line: Line,
+    look: Look,
     engine: Option<Runs>,
     /// What the engine waits for was said. After that it stands only in the settings.
     told: bool,
@@ -135,22 +141,61 @@ fn waiting(nova: &Nova) -> Option<String> {
 
 /// In the settings: what waits, and whether new versions come by themselves. The second only where they can come from.
 pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let waits = waiting(nova);
+    let (waits, looks, said) = (waiting(nova), place::looks(), nova.see::<Said>());
+    let ready = if let Line::Ready(version) = &said.line { Some(*version) } else { None };
+    let busy = matches!(said.look, Look::Looks | Look::Comes);
     ui!(retain doc, at =>
         <div>
+            <div class="settings-line settings-told">
+                <span>{concat!("Nova ", env!("CARGO_PKG_VERSION"))}<span class="settings-about" role="status">{|doc: &mut Document, at| stands(doc, at, said, looks)}</span></span>
+                <button id={NEWS} class="act bare" on:click={press(move |n| news(n, ready))}>"What is new"</button>
+                if ready.is_some() { <button id="newer-opens" class="act" title="Close this window and open the new version where you were" on:click={press(change)}>"Restart"</button> }
+                else if looks == Some(true) { <button id="newer-look" class="act" disabled={busy} on:click={press(checks)}>"Check"</button> }
+                else if looks.is_none() { <button id="newer-gets" class="act" on:click={press(|n| crate::broke::opens(n, format!("{RELEASES}/latest"), "The newest Nova"))}>"Get the newest"</button> }
+            </div>
             if let Some(words) = &waits { <div class="settings-line"><span>{words}</span><button id="update-now" class="act" on:click={press(finish)}>"Finish now"</button></div> }
-            if let Some(looks) = place::looks() { <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", (NEWER, None), ("newer", NEWER), looks, switch_updates)}</div> }
+            if let Some(looks) = looks { <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", (NEWER, None), ("newer", NEWER), looks, switch_updates)}</div> }
         </div>
     )
 }
 
+/// Whether this is the newest, in a few words.
+fn stands(doc: &mut Document, at: NodeId, said: &Said, looks: Option<bool>) -> NodeId {
+    let words = match (&said.line, said.look) {
+        _ if looks.is_none() => "This copy does not update itself".into(),
+        _ if looks == Some(false) => "Updates are off".into(),
+        (Line::Ready(version), _) => format!("Nova {version} is ready"),
+        (_, Look::Looks) => "Checking".into(),
+        (_, Look::Comes) => "Getting the new version".into(),
+        (Line::Refused(why), _) => why.clone(),
+        (_, Look::Away) => "No connection to check".into(),
+        (_, Look::Not) => "Checks every hour".into(),
+        (_, Look::Looked(then)) => {
+            return clock::tells(doc, at, then, |ms| format!("Up to date, checked {}", nova_desk::words::passed(ms)));
+        }
+    };
+    ui!(retain doc, at => <span>{words}</span>)
+}
+
+/// What is new in the version that waits, or in this one.
+fn news(nova: &mut Nova, ready: Option<Version>) {
+    let version = ready.map_or_else(|| env!("CARGO_PKG_VERSION").to_owned(), Version::whole);
+    crate::broke::opens(nova, format!("{RELEASES}/tag/v{version}"), "What is new in Nova");
+}
+
+fn checks(nova: &mut Nova) {
+    if let Some(windows) = WINDOWS.get() {
+        nova.my::<Said>().look = Look::Looks;
+        let _ = windows.send((nova.post(), true));
+    }
+}
+
 fn switch_updates(nova: &mut Nova) {
     place::look_or_not();
-    nova.my::<Said>().line = Line::Nothing;
-    if place::looks() == Some(true)
-        && let Some(windows) = WINDOWS.get()
-    {
-        let _ = windows.send((nova.post(), true));
+    let said = nova.my::<Said>();
+    (said.line, said.look) = (Line::Nothing, Look::Not);
+    if place::looks() == Some(true) {
+        checks(nova);
     }
 }
 
@@ -171,7 +216,7 @@ pub fn away(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 <button id="take-off" class="act" aria-expanded={goes.is_some()} on:click={press(offers)}>{if goes.is_some() { "Cancel" } else { "Take off" }}</button></div> }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, goes.is_some(), |doc, at| {
                 let Some(it) = goes else { return at };
-                ui!(retain doc, at => <div><div class="settings-line settings-told"><span class="settings-about settings-goes">{format!("What agents do now stops. Your work {} ({}).", if it.work { "goes" } else { "stays" }, it.size)}</span></div>
+                ui!(retain doc, at => <div><div class="settings-line settings-told"><span class="settings-about settings-goes">{format!("Your work {} ({})", if it.work { "goes" } else { "stays" }, it.size)}</span></div>
                 <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", ("Delete my work too", it.work.then_some(it.lost.as_str())), ("take-work", "Delete my work too"), it.work, |nova| {
                     if let Some(it) = &mut nova.my::<Said>().goes { it.work = !it.work; }
                 })}</div>
@@ -232,12 +277,24 @@ pub fn shown(nova: &mut Nova) {
         std::thread::spawn(move || {
             if let Some(words) = here.said() {
                 first.send(|nova| nova.tell(words));
+            } else if let Some(version) = here.is_new() {
+                first.send(move |nova| {
+                    nova.tell_with(format!("Nova is now {version}"), "What is new", |n| news(n, None));
+                });
             }
             drop(first);
             here.shown();
-            place::look(here, receive, |post: &Post, line| {
+            place::look(here, receive, |post: &Post, how, line| {
                 post.send(move |nova| {
-                    nova.my::<Said>().line = if place::looks() == Some(true) { line } else { Line::Nothing };
+                    let said = nova.my::<Said>();
+                    if place::looks() != Some(true) {
+                        (said.line, said.look) = (Line::Nothing, Look::Not);
+                        return;
+                    }
+                    said.look = how;
+                    if let Some(line) = line {
+                        said.line = line;
+                    }
                 })
             });
         });
