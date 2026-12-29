@@ -1,0 +1,289 @@
+//! At both ends of what scrolls the content follows two fingers a little, less and less, and comes back softly when they let
+//! go. The kit does that for a finger on a glass; this gives a trackpad the same, with the numbers of the kit, which are
+//! Apple's. Only what is painted moves: nothing is laid out again. A wheel with steps, and "less motion", stop at the end.
+
+use stencil_ui::css::Property;
+use stencil_ui::input::ScrollPhase;
+use stencil_ui::{Document, Event, EventKind, NodeId};
+
+use crate::areas::Area;
+use crate::news::News;
+use crate::nova::Nova;
+
+/// What the fingers threw may go so fast past the end, in points a millisecond. Faster it would look like a fault.
+const FASTEST: f32 = 2.5;
+
+struct Pull {
+    node: NodeId,
+    /// The axis: 0 is to the side, 1 is up and down.
+    axis: usize,
+    /// How far the fingers went past the end.
+    far: f32,
+    /// It comes back since then, from so far and so fast.
+    back: Option<(f64, f32, f32)>,
+}
+
+#[derive(Default)]
+struct Elastic {
+    pull: Option<Pull>,
+    /// What these fingers move, until they come again.
+    holds: Option<NodeId>,
+    /// They let go past the end, or what they threw arrived there: the rest of the throw moves nothing.
+    spent: bool,
+    last: f64,
+}
+
+pub fn listen(doc: &mut Document) {
+    let root = doc.root();
+    doc.set_state(root, Elastic::default());
+    doc.on(root, EventKind::Wheel, wheel);
+}
+
+/// The system's own curve: near the end it goes with the hand, and it never goes further than what one sees is long.
+fn over(far: f32, long: f32, resists: f32) -> f32 {
+    ((1.0 - 1.0 / (far.abs() * resists / long + 1.0)) * long).copysign(far)
+}
+
+fn far(over: f32, long: f32, resists: f32) -> f32 {
+    let part = (over.abs() / long).min(0.99);
+    (long / resists * (1.0 / (1.0 - part) - 1.0)).copysign(over)
+}
+
+fn long(doc: &Document, node: NodeId, axis: usize) -> f32 {
+    let size = doc.client_size(node);
+    [size.w, size.h][axis].max(1.0)
+}
+
+/// How far its content is past the end now, and whether it still moves.
+fn stands(doc: &Document, pull: &Pull) -> (f32, bool) {
+    let tuning = doc.host_config().tuning;
+    let Some((since, from, speed)) = pull.back else {
+        return (over(pull.far, long(doc, pull.node, pull.axis), tuning.rubber_band_resistance), false);
+    };
+    let (time, rate) = ((doc.now - since).max(0.0) as f32, tuning.spring_rate);
+    let at = (from + (speed + rate * from) * time) * (-rate * time).exp();
+    (at, time < 1000.0 && (at.abs() > 0.25 || time < 50.0))
+}
+
+fn paints(doc: &mut Document, node: NodeId, axis: usize, over: f32) {
+    let zoom = doc.current_zoom(node);
+    let by = -over / zoom;
+    let to = if axis == 1 { format!("0 {by}px") } else { format!("{by}px 0") };
+    for it in doc.children(node).to_vec() {
+        if !doc.node(it).is_text() {
+            let mut style = doc.style(it);
+            _ = if over == 0.0 { style.clear(Property::Translate) } else { style.text(Property::Translate, &to) };
+        }
+    }
+}
+
+fn wheel(doc: &mut Document, ev: &mut Event) {
+    let (fingers, throw) = (ev.phase != ScrollPhase::None, ev.momentum != ScrollPhase::None);
+    if ev.is_prevented() || !ev.precise || !fingers && !throw || ev.mods.primary || doc.reduced_motion {
+        return;
+    }
+    let (root, now) = (doc.root(), doc.now);
+    let Some(it) = doc.state_mut::<Elastic>(root).map(std::mem::take) else { return };
+    let Elastic { mut pull, mut holds, mut spent, last } = it;
+    if ev.phase == ScrollPhase::Began {
+        (holds, spent) = (None, false);
+        // Taken hold of on its way back, it stays where it is under the hand.
+        if let Some(it) = &mut pull
+            && it.back.is_some()
+        {
+            let resists = doc.host_config().tuning.rubber_band_resistance;
+            it.far = far(stands(doc, it).0, long(doc, it.node, it.axis), resists);
+            it.back = None;
+            holds = Some(it.node);
+        }
+    }
+    if spent && throw {
+        ev.prevent();
+    } else {
+        // Once it is pulled it keeps its direction, however the hand sways.
+        let kept = pull.as_ref().filter(|it| it.back.is_none()).map(|it| it.axis);
+        let axis = kept.unwrap_or(usize::from(ev.delta.y.abs() >= ev.delta.x.abs()));
+        let by = ev.delta[axis];
+        let room = |doc: &Document, node: NodeId| {
+            let (at, most) = (doc.node(node).scroll[axis], doc.max_scroll(node)[axis]);
+            (at + by).clamp(0.0, most) - at
+        };
+        // One inside another hands on first: only when none on the way can go further does the outermost give way.
+        let node = holds.or_else(|| {
+            let all: Vec<_> = doc.inclusive_ancestors(ev.target).filter(|it| doc.user_scrollable(*it)[axis]).collect();
+            let goes = all.iter().copied().find(|it| room(doc, *it).abs() > 0.0);
+            holds = goes;
+            goes.or(all.last().copied())
+        });
+        if let Some(node) = node.filter(|it| by != 0.0 && doc.is_attached(*it) && doc.user_scrollable(*it)[axis]) {
+            let was = pull
+                .as_ref()
+                .filter(|it| it.node == node && it.axis == axis && it.back.is_none())
+                .map_or(0.0, |it| it.far);
+            // On the way back the hand gives up first what it pulled.
+            let (far, rest) = if was * by < 0.0 {
+                let left = was + by;
+                if left * was > 0.0 { (left, 0.0) } else { (0.0, left) }
+            } else if was != 0.0 {
+                (was + by, 0.0)
+            } else {
+                let room = room(doc, node);
+                if (by - room).abs() > 0.01 { (by - room, room) } else { (0.0, by) }
+            };
+            if throw && !fingers {
+                if far != 0.0 {
+                    let speed = (by / (now - last).clamp(4.0, 34.0) as f32).clamp(-FASTEST, FASTEST);
+                    pull = Some(Pull { node, axis, far: 0.0, back: Some((now, 0.0, speed)) });
+                    (spent, ev.delta[axis]) = (true, rest);
+                }
+            } else if far != 0.0 || was != 0.0 {
+                holds = Some(node);
+                pull = (far != 0.0).then_some(Pull { node, axis, far, back: None });
+                let shows = pull.as_ref().map_or(0.0, |it| stands(doc, it).0);
+                paints(doc, node, axis, shows);
+                ev.delta[axis] = rest;
+                if rest == 0.0 {
+                    ev.prevent();
+                }
+            }
+        }
+        if matches!(ev.phase, ScrollPhase::Ended | ScrollPhase::Canceled)
+            && let Some(it) = &mut pull
+            && it.back.is_none()
+        {
+            it.back = Some((now, stands(doc, it).0, 0.0));
+            spent = true;
+        }
+    }
+    if pull.as_ref().is_some_and(|it| it.back.is_some()) {
+        doc.wake_at(now);
+    }
+    doc.set_state(root, Elastic { pull, holds, spent, last: now });
+}
+
+/// Brings back what was let go.
+pub struct Back;
+
+impl Area for Back {
+    fn draw(&mut self, _: &mut Document, _: &Nova, _: &News) {}
+
+    fn beat(&mut self, doc: &mut Document, _: &Nova) -> Option<f64> {
+        let root = doc.root();
+        let pull = doc.state_mut::<Elastic>(root)?.pull.take_if(|it| it.back.is_some())?;
+        if doc.is_attached(pull.node) {
+            let (at, moves) = stands(doc, &pull);
+            let moves = moves && !doc.reduced_motion;
+            paints(doc, pull.node, pull.axis, if moves { at } else { 0.0 });
+            if moves {
+                doc.state_mut::<Elastic>(root)?.pull = Some(pull);
+                doc.wake_at(doc.now);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use stencil_ui::{InputEvent, Modifiers, ScrollPhase as P, ui};
+
+    use crate::tests::Screen;
+
+    /// A list of 900 points in 300, and in it a smaller one of 400 in 100.
+    fn lists() -> Screen {
+        let mut s = Screen::new();
+        let ui = &mut s.window.ui;
+        let body = ui.body();
+        let outer = "position: fixed; left: 0; top: 0; z-index: 99; width: 300px; height: 300px; overflow-y: auto";
+        ui!(retain ui, body => <div class="outer" style={outer}>
+            <div class="inner" style="height: 100px; overflow-y: auto"><div class="deep" style="height: 400px"></div></div>
+            <div class="tail" style="height: 800px"></div>
+        </div>);
+        s.run(100.0);
+        s
+    }
+
+    fn send(s: &mut Screen, y: f32, dy: f32, precise: bool, phase: P, momentum: P) {
+        s.does(InputEvent::Wheel { x: 50.0, y, dx: 0.0, dy, precise, phase, momentum, mods: Modifiers::default() });
+        s.frame();
+    }
+
+    fn fingers(s: &mut Screen, y: f32, dy: f32, times: usize) {
+        send(s, y, 0.0, true, P::Began, P::None);
+        (0..times).for_each(|_| send(s, y, dy, true, P::Changed, P::None));
+    }
+
+    fn top(s: &mut Screen, what: &str) -> f32 {
+        let node = s.one(what);
+        s.rect(node)[1]
+    }
+
+    #[test]
+    fn past_the_end_it_follows_less_and_less_and_comes_back() {
+        let mut s = lists();
+        fingers(&mut s, 200.0, -40.0, 1);
+        let one = top(&mut s, ".inner");
+        send(&mut s, 200.0, -40.0, true, P::Changed, P::None);
+        let two = top(&mut s, ".inner");
+        assert!(one > 10.0 && one < 40.0, "{one}");
+        assert!(two > one && two - one < one, "{one} {two}");
+        let room = s.one(".outer");
+        assert_eq!(s.window.ui.node(room).scroll.y, 0.0);
+        // It waits for the hand, and the hand takes it back before it scrolls.
+        s.run(300.0);
+        assert_eq!(top(&mut s, ".inner"), two);
+        send(&mut s, 200.0, 60.0, true, P::Changed, P::None);
+        assert!(top(&mut s, ".inner") < one);
+        assert_eq!(s.window.ui.node(room).scroll.y, 0.0);
+        send(&mut s, 200.0, 0.0, true, P::Ended, P::None);
+        let mut was = top(&mut s, ".inner");
+        while was > 0.0 {
+            s.frame();
+            let now = top(&mut s, ".inner");
+            assert!((0.0..=was).contains(&now), "it goes back and forth: {was} {now}");
+            was = now;
+            assert!(s.now < 5000.0, "it never comes back");
+        }
+    }
+
+    #[test]
+    fn at_the_lower_end_too_and_a_throw_that_arrives_there() {
+        let mut s = lists();
+        fingers(&mut s, 200.0, 590.0, 1);
+        send(&mut s, 200.0, 0.0, true, P::Ended, P::None);
+        let stands = top(&mut s, ".tail");
+        send(&mut s, 200.0, 30.0, true, P::None, P::Began);
+        send(&mut s, 200.0, 30.0, true, P::None, P::Changed);
+        let mut least = top(&mut s, ".tail");
+        for _ in 0..100 {
+            send(&mut s, 200.0, 5.0, true, P::None, P::Changed);
+            least = least.min(top(&mut s, ".tail"));
+        }
+        let end = top(&mut s, ".tail");
+        assert!(end < stands, "it is at its end: {stands} {end}");
+        assert!(end - least > 5.0 && end - least < 150.0, "{end} {least}");
+    }
+
+    #[test]
+    fn one_in_another_hands_on_first() {
+        let mut s = lists();
+        fingers(&mut s, 50.0, 350.0, 1);
+        send(&mut s, 50.0, 0.0, true, P::Ended, P::None);
+        let (inner, outer) = (s.one(".inner"), s.one(".outer"));
+        assert_eq!(s.window.ui.node(inner).scroll.y, 300.0);
+        s.run(1000.0);
+        fingers(&mut s, 50.0, 20.0, 2);
+        assert_eq!(s.window.ui.node(outer).scroll.y, 40.0, "the one around it goes on");
+        assert_eq!(s.window.ui.node(inner).scroll.y, 300.0);
+    }
+
+    #[test]
+    fn neither_a_wheel_with_steps_nor_less_motion() {
+        let mut s = lists();
+        send(&mut s, 200.0, -120.0, false, P::None, P::None);
+        assert_eq!(top(&mut s, ".inner"), 0.0);
+        s.window.ui.reduced_motion = true;
+        fingers(&mut s, 200.0, -40.0, 3);
+        assert_eq!(top(&mut s, ".inner"), 0.0);
+    }
+}

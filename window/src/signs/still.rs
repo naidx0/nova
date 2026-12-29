@@ -1,0 +1,112 @@
+//! The signs as pictures, for a system that plays them by itself. The same arithmetic as when we paint them.
+
+use stencil_ui::color::Rgba;
+
+use super::cells::{self, STAYS, blunt};
+use super::small::{Bit, dots};
+use crate::clock;
+use nova_desk::Shape;
+
+/// What plays, and so all that its pictures follow from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Plays {
+    Cells(Shape),
+    Ring,
+    Dots,
+}
+
+/// In a second, as when we paint them.
+const RATE: f64 = 30.0;
+
+impl Plays {
+    /// How many pictures until it is where it began, and how long each stays.
+    pub fn round(self) -> (usize, f64) {
+        let seconds = match self {
+            Plays::Ring => return (6, STAYS / 1000.0),
+            Plays::Cells(Shape::Think) => 0.9,
+            Plays::Cells(Shape::Read) | Plays::Dots => 4.0 / 3.0,
+            Plays::Cells(Shape::Write) => 2.0,
+            // Two rounds, for a whole number of pictures.
+            Plays::Cells(Shape::Run | Shape::Helpers) => 1.5,
+        };
+        ((seconds * RATE).round() as usize, 1.0 / RATE)
+    }
+
+    /// Picture `n` of it in a square of so many dots, `inside` of a whole number of them.
+    pub fn still(self, n: usize, size: f64, inside: [f64; 2], [wide, high]: [usize; 2], ink: Rgba) -> Vec<u8> {
+        let t = n as f64 / RATE;
+        let bits: Vec<Bit> = match self {
+            Plays::Cells(does) => cells::cells(does, t).into(),
+            Plays::Ring => cells::ring(n as i64).into(),
+            Plays::Dots => dots(t, 1.0).collect(),
+        };
+        let mut all = vec![0.0; wide * high];
+        for ([x, y], half, light) in bits {
+            let (x, y, half) = (inside[0] + x * size, inside[1] + y * size, half * size);
+            let edge = matches!(self, Plays::Cells(_)).then(|| blunt([x, y], half));
+            let near = |at: f64, most: usize| {
+                let [from, to] = [at - half - 1.0, at + half + 1.0].map(|it| it.clamp(0.0, most as f64) as usize);
+                from..(to + 1).min(most)
+            };
+            for (row, column) in near(y, high).flat_map(|row| near(x, wide).map(move |column| (row, column))) {
+                let from = (column as f64 + 0.5 - x).hypot(row as f64 + 0.5 - y);
+                let covers = match &edge {
+                    // As the kit draws a round one: by how far it is to its edge.
+                    None => (half - from + 0.5).clamp(0.0, 1.0),
+                    Some(_) if from > half + 0.75 => 0.0,
+                    Some(_) if from < half * 0.8 - 0.75 => 1.0,
+                    Some(edge) => covers([column as f64, row as f64], |dot| within(edge, dot)),
+                };
+                let under = &mut all[row * wide + column];
+                *under += covers * light * (1.0 - *under);
+            }
+        }
+        all.into_iter().flat_map(|part| dot(ink, part)).collect()
+    }
+}
+
+/// The light along the line of the box: as wide as in talk.css, with its stops.
+pub const LIGHT: f64 = 160.0;
+pub fn light(wide: usize, high: usize, ink: Rgba) -> Vec<u8> {
+    const STOPS: [f64; 9] = [0.0, 0.15, 0.5, 0.85, 1.0, 0.85, 0.5, 0.15, 0.0];
+    let row = (0..wide).flat_map(|x| {
+        let at = (x as f64 + 0.5) / wide as f64 * 8.0;
+        let (n, part) = (at as usize, at.fract());
+        dot(ink, STOPS[n] + (STOPS[n + 1] - STOPS[n]) * part)
+    });
+    row.collect::<Vec<_>>().repeat(high)
+}
+
+/// What goes over words, one dot high: the light as wide as there, and once more where the next round has it. So words as
+/// wide as nearly two rounds still have both.
+pub fn lights(dots: f64, ink: Rgba) -> Vec<u8> {
+    let whole = |it: f64| (it * dots).round() as usize;
+    let one = light(whole(clock::WIDE), 1, ink);
+    let mut all = one.clone();
+    all.resize(4 * whole(clock::WAY), 0);
+    all.extend(one);
+    all
+}
+
+/// As we paint them the light is all of its alpha.
+fn dot(ink: Rgba, part: f64) -> [u8; 4] {
+    let [r, g, b] = [ink.r(), ink.g(), ink.b()].map(|it| f64::from(it) * part);
+    [r, g, b, part].map(|it| (it * 255.0).round() as u8)
+}
+
+/// How much of a dot of the screen lies in it.
+fn covers([x, y]: [f64; 2], within: impl Fn([f64; 2]) -> bool) -> f64 {
+    const EACH: usize = 4;
+    let at = |n: usize| (n as f64 + 0.5) / EACH as f64;
+    let all = (0..EACH * EACH).filter(|n| within([x + at(n % EACH), y + at(n / EACH)]));
+    all.count() as f64 / (EACH * EACH) as f64
+}
+
+/// All its corners go round the same way.
+fn within(edge: &[[f64; 2]], [x, y]: [f64; 2]) -> bool {
+    let side = |i: usize| {
+        let ([ax, ay], [bx, by]) = (edge[i], edge[(i + 1) % edge.len()]);
+        (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0.0
+    };
+    (0..edge.len()).all(side)
+}

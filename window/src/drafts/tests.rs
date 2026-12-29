@@ -1,0 +1,205 @@
+//! Two windows on two computers of one person, on this computer only.
+
+use std::time::{Duration, Instant};
+
+use iroh::address_lookup::memory::MemoryLookup;
+use nova_desk::View;
+use nova_model::ThingId;
+
+use crate::devices::tests::{joins_with, screen, shown};
+use crate::tests::Screen;
+
+struct Two {
+    desk: Screen,
+    laptop: Screen,
+    thing: ThingId,
+}
+
+impl Two {
+    /// A thread on the first computer, open in the windows of both.
+    fn new() -> Self {
+        let book = MemoryLookup::new();
+        let (mut desk, mut laptop) = (screen("Desk", &book), screen("Laptop", &book));
+        desk.say("say Open on Sundays");
+        desk.until("the answer", |s| s.says(".answer").contains("Open on Sundays"));
+        let thing = desk.window.nova.here().unwrap();
+        desk.until("its end", |s| s.window.nova.desk.running().is_empty());
+        let (link, digits) = shown(&mut desk);
+        joins_with(&mut laptop, &link, &digits);
+        laptop.until("the session of the desk", |s| s.window.nova.desk.thing(thing).is_some());
+        for s in [&mut desk, &mut laptop] {
+            s.window.nova.shut();
+            s.window.nova.act(|d| d.go(View::Thing(thing)));
+            s.window.nova.focus_box();
+            s.run(100.0);
+        }
+        Self { desk, laptop, thing }
+    }
+
+    fn go(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !so(self) {
+            assert!(Instant::now() < end, "never: {what}\n{}\nThere:\n{}", self.desk.text(), self.laptop.text());
+            self.desk.frame();
+            self.laptop.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.desk.run(48.0);
+        self.laptop.run(48.0);
+    }
+
+    fn says(&mut self, desk: &str, laptop: &str) {
+        let text = |s: &Screen, thing| s.window.nova.desk.paper(thing).text.to_owned();
+        self.go(&format!("{desk:?} and {laptop:?}"), |two| {
+            text(&two.desk, two.thing) == desk && text(&two.laptop, two.thing) == laptop
+        });
+    }
+
+    fn both_type(&mut self, desk: &str, laptop: &str) {
+        // Both within the same second, so neither knows of the other.
+        self.desk.types(desk);
+        self.laptop.types(laptop);
+        self.go("both say so", |two| {
+            two.desk.says(".also-on") == "Also typed on Laptop" && two.laptop.says(".also-on") == "Also typed on Desk"
+        });
+    }
+}
+
+#[test]
+fn half_a_sentence_is_finished_on_the_other_computer_and_typed_on_both_nothing_is_lost() {
+    let mut two = Two::new();
+    // Nobody presses anything: it goes out by itself, a second later.
+    two.desk.types("say Half a");
+    two.says("say Half a", "say Half a");
+    two.laptop.types(" sentence");
+    two.says("say Half a sentence", "say Half a sentence");
+    assert!(two.desk.all(".also").is_empty() && two.laptop.all(".also").is_empty());
+    two.laptop.say("");
+    two.says("", "");
+
+    two.both_type("At the desk", "On the train");
+    two.says("At the desk", "On the train");
+    assert_eq!(two.desk.says(".also-says"), "On the train");
+    two.desk.press(".draft-both");
+    two.says("At the desk\n\nOn the train", "At the desk\n\nOn the train");
+    two.go("no line any more", |two| two.desk.all(".also").is_empty() && two.laptop.all(".also").is_empty());
+    // Whoever types goes on behind it.
+    two.desk.types(", now");
+    two.says("At the desk\n\nOn the train, now", "At the desk\n\nOn the train, now");
+}
+
+#[test]
+fn releasing_a_draft_button_after_the_other_device_edits_does_nothing() {
+    use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+    for (what, expected) in [(".draft-take", "AB"), (".draft-both", "Here\n\nAB"), (".draft-leave", "Here")] {
+        let mut two = Two::new();
+        two.both_type("Here", "A");
+        let thing = two.thing;
+        let offered = |s: &Screen| {
+            let it = s.window.nova.desk.also(thing).unwrap();
+            (it.id, it.rev)
+        };
+        let a = offered(&two.desk);
+        let node = two.desk.one(what);
+        let (x, y) = two.desk.middle(node);
+        let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+        two.desk.does(InputEvent::PointerMove { x, y, pointer, mods });
+        two.desk.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        two.desk.frame();
+        two.laptop.types("B");
+        two.go("the revised offer", |two| two.desk.says(".also-says") == "AB");
+        let b = offered(&two.desk);
+        assert_eq!(a.0, b.0);
+        assert_ne!(a.1, b.1);
+        two.desk.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        two.desk.run(48.0);
+        assert_eq!(two.desk.window.nova.desk.paper(thing).text, "Here", "{what}");
+        assert_eq!(offered(&two.desk), b);
+        assert_eq!(two.desk.says(".also-says"), "AB");
+
+        two.desk.press(what);
+        two.go("the fresh press removes the offer", |two| two.desk.all(".also").is_empty());
+        assert_eq!(two.desk.window.nova.desk.paper(thing).text, expected, "{what}");
+    }
+}
+
+/// Its agent looks for the file where it runs. So the file goes there, and the message right after it.
+#[test]
+fn a_file_goes_to_the_computer_where_the_agent_works_and_then_the_message() {
+    let mut two = Two::new();
+    let file = two.laptop.folder().join("prices.txt");
+    // More than one piece.
+    let words = "Tea 2, Rye 3\n".repeat(50_000);
+    std::fs::write(&file, &words).unwrap();
+    two.laptop.types("What is in it?");
+    let copied = stencil_ui::ClipboardData { files: vec![file], ..Default::default() };
+    assert!(stencil_window::Doc::paste(&mut two.laptop.window, &copied));
+    let thing = two.thing;
+    two.go("it is on its way", |two| two.laptop.window.nova.desk.gives(thing).next().is_some());
+    // Whoever is quicker than the file need not press again.
+    two.laptop.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
+    two.go("the message", |two| {
+        two.desk.says(".said .file") == "prices.txt" && two.laptop.says(".said .file") == "prices.txt"
+    });
+    let pasted = two.desk.folder().join("pasted");
+    let of = std::fs::read_dir(pasted).unwrap().flatten().next().unwrap().path();
+    assert_eq!(std::fs::read_to_string(of.join("prices.txt")).unwrap(), words);
+    assert_eq!(two.laptop.window.nova.desk.paper(thing).text, "");
+}
+
+/// The way back to the one it was sent from is known only while that window is open.
+#[test]
+fn a_picture_that_went_to_another_computer_is_seen_in_the_next_window_too() {
+    let mut two = Two::new();
+    let folder = two.laptop.folder().join("pasted");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Shop, Order 14.32.05.png");
+    stencil_image::write_png(&file, 2, 2, &[Default::default(); 4]).unwrap();
+    two.laptop.types("What is wrong here?");
+    let copied = stencil_ui::ClipboardData { files: vec![file], ..Default::default() };
+    assert!(stencil_window::Doc::paste(&mut two.laptop.window, &copied));
+    two.go("it is on its way", |two| two.laptop.window.nova.desk.gives(two.thing).next().is_some());
+    two.laptop.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
+    // The laptop shows it before the desk has it, and from here on nobody drives its window.
+    two.go("the message with its picture", |two| {
+        [&two.laptop, &two.desk].iter().all(|s| !s.all(".said .made-small > *").is_empty())
+    });
+    let [picture, words] = [".said .given-picture", ".said p"].map(|it| two.laptop.all(it).pop().unwrap());
+    let [picture, words] = [picture, words].map(|it| two.laptop.rect(it));
+    assert!(picture[1] + picture[3] <= words[1], "{picture:?} over {words:?}");
+    let mut next = two.laptop.beside();
+    let thing = two.thing;
+    next.until("the talk of the other computer", |s| s.window.nova.desk.thing(thing).is_some());
+    // Its computers come from the disk, in any order.
+    assert!(!next.window.nova.desk.is_here(thing) && next.window.nova.desk.is_far(thing));
+    next.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    next.until("its picture", |s| !s.all(".said .made-small > *").is_empty());
+}
+
+/// What is typed is written a second later, also when nobody looks at the window and nothing in it moves.
+#[test]
+fn the_window_wakes_itself_to_write_what_was_typed() {
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    s.types("half a thought");
+    let due = s.window.nova.turn().expect("it wakes itself");
+    let clock = s.window.nova.clock;
+    assert!(due > clock && due <= clock + 1.1, "{due} at {clock}");
+    assert!(super::turn(&s.window.nova).is_some());
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures() {
+    let mut two = Two::new();
+    let long = "And tell the people who come on Mondays that we are closed then, from the first of the month";
+    two.both_type("Ask the staff first", long);
+    for wide in [700.0, 1440.0] {
+        two.desk.window.ui.set_viewport(wide, 900.0, 2.0);
+        two.desk.run(300.0);
+        two.desk.shot(&format!("drafts-also-{wide}"));
+    }
+}
