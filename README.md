@@ -40,6 +40,16 @@ You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://gi
 - **Routines** that run by themselves at the time you say.
 - **Your limits and your usage** for each plan, and your other computers and your phone.
 
+### Comparing models
+
+Open the model picker to compare your signed-in models on the [Artificial Analysis Intelligence Index](https://artificialanalysis.ai/leaderboards/models).
+The chart plots index points against benchmark cost in USD per task. That cost is independent of your subscription.
+Drag the effort slider to preview your choice. Other models use their last effort or their default. Missing results stay blank.
+Nova reads your own snapshot offline from `window/intelligence.csv` in its data folder at startup.
+Use a UTF-8 header followed by one row per measurement in the order `row,model,effort,index,usd_per_task`.
+Use the model version and the effort name the agent offers. Leave effort blank for models with no effort control.
+Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` if present.
+
 ## What does not work well yet
 
 - Nova is not signed. See above.

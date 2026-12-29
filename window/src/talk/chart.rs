@@ -299,12 +299,15 @@ struct Spot<'a> {
     mine: bool,
 }
 
-pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing) -> NodeId {
-    let dots = nova.desk.chart();
+const INDEX: &str = "Artificial Analysis Intelligence Index";
+const LEADERBOARD: &str = "https://artificialanalysis.ai/leaderboards/models";
+
+pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing, dots: &[Dot]) -> NodeId {
+    let index = nova.desk.uses_index();
     let [w, h] = [doc.viewport.w, doc.viewport.h].map(|it| it / nova.larger());
     let wide = ((w - 16.0).min(BOTH) - ALONE - NUMBERS).clamp(WIDE[0], WIDE[1]);
-    let tall = HIGH.min(h / 2.0 - ROUND);
-    let field = Field::new(&dots, wide, tall);
+    let tall = HIGH.min(h / 2.0 - ROUND) - if index { 22.0 } else { 0.0 };
+    let field = Field::new(dots, wide, tall);
     let place = |it: &Did| [field.x(it.cost), field.y(it.score)];
     let step = nova.see::<Held>().0.unwrap_or(c.effort);
     let has = |it: &Dot, model: Option<usize>| model.is_some_and(|i| it.ways.contains(&i));
@@ -315,7 +318,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing) -> NodeId
     };
     let told = nova.see::<Over>().0.or(c.lit);
     // An older one is there only while it is meant, and then nothing makes room for it.
-    let spots: Vec<_> = dots.iter().filter(|it| !it.older || has(it, c.chosen) || has(it, told)).map(spot).collect();
+    let spots: Vec<_> = dots
+        .iter()
+        .filter(|it| !it.older || has(it, c.chosen) || has(it, told))
+        .map(spot)
+        .filter(|it| !index || it.exact)
+        .collect();
     let guest = |it: &Spot| it.dot.older && !it.mine;
     let line = best(&spots.iter().filter(|it| !guest(it)).map(|it| it.at).collect::<Vec<_>>());
     let mine = spots.iter().position(|it| it.mine);
@@ -389,7 +397,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing) -> NodeId
         (NodeId::default(), vec![NodeId::default(); spots.len()], vec![NodeId::default(); spots.len()]);
     let node = ui!(retain doc, at =>
         <div class="chart" role="group" aria-label="How well each model works, and what a task costs" style={format!("width: {:.0}px", NUMBERS + wide)}>
-            <p class="chart-score">"Score"</p>
+            <p class="chart-score" class:index={index}>{if index { INDEX } else { "Score" }}</p>
             <div class="chart-field" style={format!("height: {tall:.0}px")}>
                 <p class="chart-best">"Best value"</p>
                 for (y, score) in field.scores(), key = score { <span class="chart-left digits" style={format!("top: {y:.1}px")}>{score.to_string()}</span> }
@@ -399,7 +407,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing) -> NodeId
                 for (n, i, it, node) in spots.iter().zip(&mut nodes).enumerate().map(|(n, (it, node))| (n, it.dot.model, it, node)), key = i {
                     <button ref={node} class={format!("chart-dot by-{}", it.dot.maker.to_lowercase())} class:chosen={it.mine} class:pale={!it.exact}
                         class:chart-told={has(it.dot, told)} style={to(it.at)} aria-label={format!("{}{}", c.title(it.dot.model), it.did.says)}
-                        title={if places[n].is_none() { c.title(it.dot.model).to_owned() } else { String::new() }}
+                        title={if index { format!("{}{}", c.title(i), it.did.says) } else if places[n].is_none() { c.title(it.dot.model).to_owned() } else { String::new() }}
                         on:click={press(move |n| super::models::takes(n, i))}
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| over(doc, i, true)}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| over(doc, i, false)}><i></i></button>
@@ -409,7 +417,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, c: &Choosing) -> NodeId
                 }
             </div>
             <div class="chart-foot">
-                <p class="chart-from">{format!("Local {SOURCE}")}</p>
+                if index {
+                    <button class="act bare chart-from" title={LEADERBOARD}
+                        on:click={press(|n| n.browse(LEADERBOARD.into(), |n| n.tell("No browser opened.")))}>"Artificial Analysis"</button>
+                } else { <p class="chart-from">{format!("Local {SOURCE}")}</p> }
                 <p>"$ per task"</p>
             </div>
         </div>

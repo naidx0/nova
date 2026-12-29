@@ -60,6 +60,8 @@ pub struct Choosing {
     pub lit: Option<usize>,
     pub chosen: Option<usize>,
     pub effort: usize,
+    /// Each model's last setting, first from its latest thread, then from this comparison.
+    pub(crate) compared: Vec<usize>,
     /// How long ago each was used, of those that were.
     used: Vec<Option<usize>>,
     /// Those that stand on top: the one that was chosen when the list opened, and those that were used last.
@@ -207,7 +209,9 @@ impl Choosing {
 
     fn choose(&mut self, i: usize) {
         let step = self.efforts().get(self.effort).cloned();
-        if self.chosen.replace(i).is_none() {
+        if let Some(was) = self.chosen.replace(i) {
+            self.compared[was] = self.effort;
+        } else {
             self.effort = self.efforts().len() / 2;
         }
         // The same step by its name; else as far as this one goes.
@@ -368,6 +372,14 @@ impl Desk {
         let picks: Vec<_> = threads.filter_map(of).collect();
         let used: Vec<_> =
             all.iter().map(|m| picks.iter().position(|p| p.agent == m.agent && p.model == m.id)).collect();
+        let compared = all
+            .iter()
+            .zip(&used)
+            .map(|(m, last)| {
+                let effort = last.and_then(|i| picks[i].effort.as_ref());
+                m.efforts.iter().position(|e| Some(e) == effort).unwrap_or(m.usual)
+            })
+            .collect();
         let stood = |i: usize| used[i].is_some() || chosen == Some(i) && !picks.is_empty();
         let mut last: Vec<usize> = (0..all.len()).filter(|i| all[*i].signed_in && stood(*i)).collect();
         last.sort_by_key(|i| (chosen != Some(*i), used[*i]));
@@ -377,7 +389,7 @@ impl Desk {
         let whose = whose.filter_map(|it| Some((it.name.clone(), self.account_in_use(h, &it.name)?.to_owned())));
         let whose = whose.collect();
         let asks = self.who_should(thing);
-        let mut new = Choosing { thing, asks, all, chosen, effort, used, last, whose, ..Choosing::default() };
+        let mut new = Choosing { thing, asks, all, chosen, effort, compared, used, last, whose, ..Choosing::default() };
         new.group(&self.stars);
         self.choosing = Some(new);
         self.show(Show::Models);

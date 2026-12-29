@@ -18,9 +18,9 @@ use crate::start::Icon;
 const NAME: &str = "Models";
 /// As in the sheet of styles: the names alone, and with the chart.
 const WIDE: f32 = 476.0;
-pub const BOTH: f32 = 662.0;
+pub const BOTH: f32 = 754.0;
 /// Of it the names, their air and the air of the sheet.
-pub const ALONE: f32 = 262.0;
+pub const ALONE: f32 = 354.0;
 /// In a window that is less high there is no room for a chart.
 pub const TALL: f32 = 640.0;
 /// Five points in a field of 16.
@@ -92,6 +92,24 @@ impl Area for Models {
         let at = nova.desk.host_for(c.thing);
         let rights = nova.desk.rights_at(at);
         let rests = |agent: &str| rights.filter(|_| nova.desk.unheld(at, nova_model::of_account(agent).0).is_some());
+        let index = nova.desk.uses_index();
+        let dots = if index || self.charts { nova.desk.chart() } else { vec![] };
+        let mut scores = vec![None; c.all.len()];
+        if index {
+            let step = nova.see::<chart::Held>().0.unwrap_or(c.effort);
+            for dot in &dots {
+                let mine = c.chosen.is_some_and(|i| dot.ways.contains(&i));
+                let (did, exact) = dot.at(if mine { step } else { dot.usual });
+                if exact {
+                    for &i in &dot.ways {
+                        // Providers can expose different steps for the same model.
+                        if c.all[i].efforts == c.all[dot.model].efforts {
+                            scores[i] = Some(did);
+                        }
+                    }
+                }
+            }
+        }
         let over = nova.see::<chart::Over>().0.filter(|_| self.charts);
         ui!(retain doc, self.at =>
             <div class="models" class:both={self.charts} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
@@ -119,6 +137,15 @@ impl Area for Models {
                                 on:pointerleave={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, false)}>
                                 <button class="model-one" tabindex="-1" role="option" aria-selected={(c.chosen == Some(i)).to_string()}
                                     on:click={press(move |n| takes(n, i))}><span class="fades">{c.title(i)}</span></button>
+                                if let Some(did) = scores[i] {
+                                    <div class="model-result" title={format!("{}{}", c.title(i), did.says)}
+                                        on:click={press(move |n| takes(n, i))}>
+                                        if let Some(effort) = did.effort.and_then(|step| c.all[i].efforts.get(step)) {
+                                            <span>{words::effort(effort)}</span>
+                                        }
+                                        <span class="model-index digits">{if self.charts { did.score.to_string() } else { format!("AA {}", did.score) }}</span>
+                                    </div>
+                                }
                                 <button class="model-star" tabindex="-1" class:on={c.starred(i)} aria-pressed={c.starred(i).to_string()}
                                     aria-label={if c.starred(i) { "Take from the favourites" } else { "Make it a favourite" }}
                                     on:click={press(move |n| n.act(|d| d.star_model(i)))}>
@@ -134,7 +161,7 @@ impl Area for Models {
                 </div>
                 if c.chosen.is_some() { {|doc: &mut Document, at| slider::draw(doc, at, c.efforts(), c.effort)} }
                 </div>
-                if self.charts { {|doc: &mut Document, at| chart::draw(doc, at, nova, c)} }
+                if self.charts { {|doc: &mut Document, at| chart::draw(doc, at, nova, c, &dots)} }
             </div>
         );
     }
