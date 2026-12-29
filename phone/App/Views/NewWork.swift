@@ -132,14 +132,26 @@ struct NewWork: View {
     var body: some View {
         if let thread = desk.current, desk.asksWho || desk.model != nil || choosing {
             let model = (desk.model?.first).flatMap { $0.isEmpty ? nil : $0 } ?? "Choose model"
-            ViewThatFits(in: .horizontal) {
-                modelButton(model, thread: thread)
-                ScrollView(.horizontal) {
-                    modelButton(model, thread: thread)
+            Button {
+                showModels(thread)
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    modelLabel(model, showEffort: true)
+                    modelLabel(model, showEffort: false)
+                    Image(systemName: "cpu")
+                        .font(.body.weight(.medium))
                 }
-                .scrollIndicators(.hidden)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Agent and model")
+            .accessibilityValue((desk.model ?? []).filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityIdentifier("work.model")
+            .accessibilityShowsLargeContentViewer {
+                Text(verbatim: (desk.model ?? [model]).joined(separator: ", "))
+            }
+            .disabled(desk.locked)
             .onChange(of: desk.asksWho, initial: true) { _, asks in
                 if asks && !choosing { showModels(thread) }
             }
@@ -151,31 +163,17 @@ struct NewWork: View {
         }
     }
 
-    private func modelButton(_ model: String, thread: String) -> some View {
-        Button {
-            showModels(thread)
-        } label: {
-            HStack(spacing: 6) {
-                Text(verbatim: model)
-                    .foregroundStyle(Ink.words)
-                if let effort = desk.model?.dropFirst().first, !effort.isEmpty {
-                    Text(verbatim: effort)
-                }
-                Image(systemName: "chevron.down")
-                    .imageScale(.small)
-                    .accessibilityHidden(true)
+    private func modelLabel(_ model: String, showEffort: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(verbatim: model).foregroundStyle(Ink.words)
+            if showEffort, let effort = desk.model?.dropFirst().first, !effort.isEmpty {
+                Text(verbatim: effort)
             }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(Ink.quiet)
-            .fixedSize()
-            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+            Image(systemName: "chevron.down").imageScale(.small)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Agent and model")
-        .accessibilityValue((desk.model ?? []).filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityIdentifier("work.model")
-        .disabled(desk.locked)
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(Ink.quiet)
+        .fixedSize()
     }
 
     private func showModels(_ thread: String) {

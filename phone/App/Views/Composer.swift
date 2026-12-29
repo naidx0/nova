@@ -18,7 +18,7 @@ struct Composer: View {
                    session.reach == "Here", !desk.saved {
                     Label {
                         Text(verbatim: session.activityStep)
-                            .lineLimit(1)
+                            .lineLimit(size.isAccessibilitySize ? 2 : 1)
                     } icon: {
                         Image(systemName: "waveform")
                             .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
