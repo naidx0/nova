@@ -13,6 +13,12 @@ struct Talk: View {
 
     private var title: String { desk.places == nil ? desk.session?.name ?? "Nova" : "New chat" }
 
+    // A principal toolbar view replaces the title, but iOS keeps the
+    // navigation subtitle below it unless we clear it explicitly.
+    private var showsIdentity: Bool {
+        desk.places == nil && desk.session != nil && typeSize <= .xLarge
+    }
+
     private var emptyDraft: Bool { desk.places != nil && desk.rows.isEmpty && !desk.older }
 
     private var subtitle: Text {
@@ -48,9 +54,9 @@ struct Talk: View {
         .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(subtitle)
+        .navigationSubtitle(showsIdentity ? Text("") : subtitle)
         .toolbar {
-            if desk.places == nil, let session = desk.session, typeSize <= .xLarge {
+            if showsIdentity, let session = desk.session {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 9) {
                         if desk.current == desk.nova {
