@@ -76,7 +76,8 @@ final class PhoneWalk: XCTestCase {
     }
 
     private func witness(_ base: URL) async throws -> Witness {
-        let (body, result) = try await URLSession.shared.data(from: base.appending(path: "proof"))
+        let request = URLRequest(url: base.appending(path: "proof"), cachePolicy: .reloadIgnoringLocalCacheData)
+        let (body, result) = try await URLSession.shared.data(for: request)
         try require((result as? HTTPURLResponse)?.statusCode == 200)
         return try JSONDecoder().decode(Witness.self, from: body)
     }
@@ -477,15 +478,21 @@ final class PhoneWalk: XCTestCase {
         step = "Reconnected"
         try await post("resume", on: base)
         try require(words("The light is back.", live: false).waitForExistence(timeout: 40))
+        // Inspect the active connection while the callback is fresh, before
+        // waiting for accessibility snapshots and saving an image.
+        let ended = try await reconnectedWitness(base)
+        try require(ended.sent == 3)
+        try require(ended.paired == 1)
+        try require(ended.relay && ended.up > 0 && ended.down > 0)
         try require(offline.waitForNonExistence(timeout: 10))
         let lastReply = words("The light is back.", live: false)
         try require(lastReply.frame.maxY <= field.frame.minY)
         try require(lastReply.isHittable)
         try picture("10 Reconnected")
-        let ended = try await reconnectedWitness(base)
-        try require(ended.sent == 3)
-        try require(ended.paired == 1)
-        try require(ended.relay)
+        let afterPicture = try await witness(base)
+        try require(afterPicture.sent == ended.sent && afterPicture.paired == ended.paired)
+        try require(afterPicture.allowed == ended.allowed && afterPicture.steered == ended.steered)
+        try require(afterPicture.stopped == ended.stopped)
 
         step = "New"
         app.navigationBars.buttons.element(boundBy: 0).tap()
