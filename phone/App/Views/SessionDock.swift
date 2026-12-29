@@ -1,13 +1,29 @@
 import SwiftUI
 
-/// Keep the compose action separate from navigation, so one tap always starts
-/// work and Back returns to the section the person was reading.
+/// A subtle lift keeps the system material visible even against Ultra dark.
+/// Use opaque Nova surfaces when the system asks for extra contrast.
+struct FloatingSurface<S: Shape>: ViewModifier {
+    let shape: S
+    var interactive = false
+    @AppStorage("ultraDark") private var ultra = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let solid = reduceTransparency || contrast == .increased
+        let glass: Glass = interactive ? .regular.interactive() : .regular
+        content
+            .background(solid ? (ultra ? Ink.blackChosen : Ink.raised) : Ink.words.opacity(0.055), in: shape)
+            .glassEffect(solid ? .identity : glass, in: shape)
+    }
+}
+
+/// Back from a new chat returns to the section the person was reading.
 struct SessionDock: View {
     let desk: PhoneDesk
     let minimized: Bool
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.dynamicTypeSize) private var type
 
     private var compact: Bool { minimized || type.isAccessibilitySize }
@@ -15,35 +31,40 @@ struct SessionDock: View {
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 14) {
-                HStack(spacing: 0) {
-                    item(.chats, "Chats", "bubble.left", id: "chats")
-                    item(.inbox, "Inbox", "tray", id: "inbox")
-                    item(.usage, "Usage", "chart.bar", id: "usage")
-                    item(.settings, "Settings", "gearshape", id: "settings")
-                }
-                .padding(compact ? 3 : 5)
-                .background(solid ? Ink.raised : .clear, in: .capsule)
-                .glassEffect(solid ? .identity : .regular, in: .capsule)
-                if compact { Spacer(minLength: 0) }
+            HStack(spacing: 0) {
                 Button {
                     desk.press(.init(action: .new))
                 } label: {
-                    Label("New chat", systemImage: "square.and.pencil")
-                        .labelStyle(.iconOnly)
-                        .font(.title3.weight(.medium))
-                        .frame(width: compact ? 50 : 56, height: compact ? 50 : 56)
-                        .contentShape(.circle)
+                    HStack(spacing: 7) {
+                        NovaGlyph("chat-new", size: 22)
+                        if !compact && type <= .xLarge {
+                            Text("New").font(.body.weight(.semibold))
+                        }
+                    }
+                    .padding(.horizontal, compact ? 0 : 16)
+                    .frame(minWidth: 50, minHeight: compact ? 50 : 56)
+                    .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .background(solid ? Ink.raised : .clear, in: .circle)
-                .glassEffect(solid ? .identity : .regular.interactive(), in: .circle)
+                .modifier(FloatingSurface(shape: Capsule(), interactive: true))
+                .accessibilityLabel("New chat")
                 .accessibilityIdentifier("newSession")
-                .accessibilityShowsLargeContentViewer()
+                .accessibilityShowsLargeContentViewer {
+                    Label("New chat", image: "nova-chat-new")
+                }
                 .disabled(desk.locked)
+                Spacer(minLength: 12)
+                HStack(spacing: 0) {
+                    item(.chats, "Chats", "chat", id: "chats")
+                    item(.inbox, "Inbox", "inbox", id: "inbox")
+                    item(.usage, "Usage", "usage", id: "usage")
+                    item(.settings, "Settings", "settings", id: "settings")
+                }
+                .padding(compact ? 3 : 5)
+                .modifier(FloatingSurface(shape: Capsule()))
             }
         }
-        .padding(.horizontal, compact ? 16 : 22)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .animation(motion, value: compact)
         .animation(motion, value: desk.section)
@@ -55,14 +76,12 @@ struct SessionDock: View {
         return Button {
             desk.section = section
         } label: {
-            Image(systemName: symbol)
-                .symbolVariant(selected ? .fill : .none)
-                .font(.system(size: compact ? 18 : 21, weight: .medium))
-                .foregroundStyle(Ink.words)
-                .frame(minWidth: 44, maxWidth: compact ? 44 : .infinity, minHeight: compact ? 44 : 46)
+            NovaGlyph(symbol, size: compact ? 20 : 23)
+                .foregroundStyle(selected ? Ink.words : Ink.navName)
+                .frame(minWidth: 44, maxWidth: compact ? 44 : 56, minHeight: compact ? 44 : 46)
                 .background {
                     if selected {
-                        Capsule().fill(solid ? Ink.page : .black.opacity(0.42))
+                        Capsule().fill(Ink.words.opacity(0.16))
                             .matchedGeometryEffect(id: "current", in: selection)
                     }
                 }
@@ -73,7 +92,7 @@ struct SessionDock: View {
         .accessibilityIdentifier(id)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
-            Label(name, systemImage: symbol)
+            Label(name, image: "nova-" + symbol)
         }
     }
 }

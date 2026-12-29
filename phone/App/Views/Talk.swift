@@ -50,6 +50,32 @@ struct Talk: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(subtitle)
         .toolbar {
+            if desk.places == nil, let session = desk.session, typeSize <= .xLarge {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 9) {
+                        if desk.current == desk.nova {
+                            NovaFace(lookingUp: desk.locked)
+                                .frame(width: 26, height: 26)
+                                .accessibilityHidden(true)
+                        } else {
+                            AgentMark(agent: session.agent)
+                                .frame(width: 23, height: 23)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(verbatim: title).font(.subheadline.weight(.semibold))
+                            subtitle.font(.caption2).foregroundStyle(Ink.quiet)
+                        }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: 248)
+                    .modifier(FloatingSurface(shape: Capsule()))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
             if let places = desk.places, let thread = desk.current {
                 ToolbarItem(placement: .topBarTrailing) {
                     WorkDestination(desk: desk, places: places, thread: thread)

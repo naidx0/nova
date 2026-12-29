@@ -6,7 +6,6 @@ struct Composer: View {
     @FocusState private var focused: Bool
     @State private var choosing = false
     @Environment(\.dynamicTypeSize) private var size
-    @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
@@ -24,8 +23,7 @@ struct Composer: View {
                     .foregroundStyle(Ink.words)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(solid ? Ink.raised : .clear, in: .capsule)
-                    .glassEffect(solid ? .identity : .regular, in: .capsule)
+                    .modifier(FloatingSurface(shape: Capsule()))
                     .accessibilityIdentifier("talk.step")
                 }
                 input.fixedSize(horizontal: false, vertical: true)
@@ -90,6 +88,7 @@ struct Composer: View {
             HStack(spacing: 6) {
                 PhotoButton(desk: desk)
                     .font(.title3)
+                    .background(Ink.words.opacity(0.09), in: .circle)
                     .layoutPriority(1)
                 NewWork(desk: desk, choosing: $choosing)
                 Spacer(minLength: 0)
@@ -98,8 +97,7 @@ struct Composer: View {
             }
         }
         .padding(6)
-        .background(solid ? Ink.raised : .clear, in: .rect(cornerRadius: 30))
-        .glassEffect(solid ? .identity : .regular, in: .rect(cornerRadius: 30))
+        .modifier(FloatingSurface(shape: RoundedRectangle(cornerRadius: Ink.boxRadius + 6, style: .continuous)))
     }
 
     private func field(_ address: ComposerTarget) -> some View {
@@ -123,9 +121,12 @@ struct Composer: View {
     private func action(_ address: ComposerTarget) -> some View {
         HStack(spacing: 4) {
             if desk.running && desk.text.isEmpty && desk.attachments.isEmpty {
-                Button("Stop", systemImage: "stop.fill") {
+                Button {
                     desk.press(.init(action: .stop, thread: desk.current))
+                } label: {
+                    NovaGlyph("stop", size: 19)
                 }
+                .accessibilityLabel("Stop")
                 .accessibilityIdentifier("stop")
             } else if desk.running && address.ask == nil {
                 Button("Steer", systemImage: "arrow.turn.up.right") {
