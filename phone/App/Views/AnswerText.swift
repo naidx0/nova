@@ -10,7 +10,7 @@ struct AnswerText: View {
     var body: some View {
         // Completed paragraphs keep their layout as the last one grows.
         if live == true, let blocks = paragraphs, blocks.count > 1 {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(blocks.indices, id: \.self) { index in
                     LiveParagraph(text: blocks[index], rowID: rowID, index: index, closed: index + 1 < blocks.count).equatable()
                 }

@@ -24,8 +24,12 @@ func offsets(start: Double, log: String) throws -> [Double] {
 @available(macOS 15, *)
 func film(_ args: [String]) async throws {
     guard args.count == 5, let start = Double(args[3]), start.isFinite else { throw FilmError.arguments }
-    let times = try offsets(start: start, log: String(contentsOfFile: args[4], encoding: .utf8))
     let source = AVURLAsset(url: URL(fileURLWithPath: args[1]))
+    // simctl may take several seconds to start the recorder on a busy runner.
+    let created = try await source.load(.creationDate)
+    let instant = try await created?.load(.dateValue)
+    let times = try offsets(start: instant?.timeIntervalSince1970 ?? start,
+                            log: String(contentsOfFile: args[4], encoding: .utf8))
     let destination = URL(fileURLWithPath: args[2])
     let edit = AVMutableComposition()
     guard let video = try await source.loadTracks(withMediaType: .video).first,
@@ -48,6 +52,21 @@ func film(_ args: [String]) async throws {
     guard let exporter = AVAssetExportSession(asset: edit, presetName: AVAssetExportPreset1280x720) else {
         throw FilmError.cannotExport
     }
+    // A simulator film has a variable frame rate. Render a fixed cadence so
+    // the last still frame lasts to the end of its scaled time range.
+    let render = AVMutableVideoComposition()
+    let size = try await video.load(.naturalSize)
+    let scale = min(1, 1280 / max(size.width, size.height))
+    render.renderSize = CGSize(width: (size.width * scale / 2).rounded() * 2,
+                               height: (size.height * scale / 2).rounded() * 2)
+    render.frameDuration = CMTime(value: 1, timescale: 30)
+    let instruction = AVMutableVideoCompositionInstruction()
+    instruction.timeRange = CMTimeRange(start: .zero, duration: expected)
+    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+    layer.setTransform(CGAffineTransform(scaleX: scale, y: scale), at: .zero)
+    instruction.layerInstructions = [layer]
+    render.instructions = [instruction]
+    exporter.videoComposition = render
     let limit: Int64 = 39 * 1024 * 1024
     exporter.fileLengthLimit = limit
     try await exporter.export(to: destination, as: .mp4)

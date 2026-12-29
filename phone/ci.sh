@@ -89,7 +89,7 @@ PYTHON
     cleanup
     if [[ $1 == phone ]]; then
         test -s "$evidence/17-Logbook.png"
-        xcrun swift "$root/phone/Slow.swift" "$evidence/walk.mp4" "$evidence/slow.mp4" "$started" "$tmp/walk.log"
+        echo "$started" > "$tmp/started"
     fi
     for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png walk.mp4; do
         [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
@@ -97,9 +97,19 @@ PYTHON
     done
     printf '%s passed on %s. Ultra dark %s. Largest type %s.\n' "$1" "$2" "$3" "$4" >> "$OUT/summary.md"
 )
-walk phone "iPhone 17 Pro Max" 0 0
-walk small-night "iPhone 17e" 0 1
-walk small-ultra "iPhone 17e" 1 1
-walk large-night "iPhone 17 Pro Max" 0 1
-walk large-ultra "iPhone 17 Pro Max" 1 1
-python3 phone/metrics.py "$OUT"
+# A failed phone must not erase the evidence from the other screens. Each child
+# has its own errexit scope. Record and propagate every failure at the end.
+status=0
+capture() {
+    walk "$@" &
+    local run=$!
+    wait "$run" || status=1
+}
+capture phone "iPhone 17 Pro Max" 0 0
+capture small-night "iPhone 17e" 0 1
+capture small-ultra "iPhone 17e" 1 1
+capture large-night "iPhone 17 Pro Max" 0 1
+capture large-ultra "iPhone 17 Pro Max" 1 1
+xcrun swift "$root/phone/Slow.swift" "$OUT/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || status=1
+python3 phone/metrics.py "$OUT" || status=1
+exit "$status"
