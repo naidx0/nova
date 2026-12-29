@@ -61,6 +61,19 @@ final class ReadingTests: XCTestCase {
 }
 
 extension ReadingTests {
+    func testCompletedProseIsPreparedByTheDecoderBeforeMainActorDelivery() throws {
+        let update = try JSONDecoder().decode(RowChange.self, from: Data(#"""
+        {"from":0,"gone":0,"fresh":[
+            {"id":"p","md":true,"live":false,"text":"Hello 🪴\n\nAnother\nline."},
+            {"id":"f","md":true,"live":false,"text":"Hello\n\n**bold**"},
+            {"id":"l","md":true,"live":true,"text":"One\n\nTwo"},
+            {"id":"c","md":true,"live":false,"text":"# Words\n\nHello"}
+        ]}
+        """#.utf8))
+        XCTAssertEqual(update.fresh[0].paragraphs, ["Hello 🪴", "Another", "line."])
+        XCTAssertTrue(update.fresh.dropFirst().allSatisfy { $0.paragraphs == nil })
+    }
+
     func testStreamingParagraphsKeepIdentityAndExactWords() {
         let line = String(repeating: "雪 🌒  tide\t", count: 60)
         let original = line + "\n\n" + line

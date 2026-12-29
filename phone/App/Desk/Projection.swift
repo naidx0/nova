@@ -62,6 +62,25 @@ struct RowChange: Decodable, Sendable {
     let from, gone: Int
     let fresh: [TalkRow]
 
+    private enum CodingKeys: String, CodingKey { case from, gone, fresh }
+    private static let markup = CharacterSet(charactersIn: "#*-_`[<~|\\\r")
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        from = try values.decode(Int.self, forKey: .from)
+        gone = try values.decode(Int.self, forKey: .gone)
+        var rows = try values.decode([TalkRow].self, forKey: .fresh)
+        // The bridge decodes on its worker. Finish the plain text layout here
+        // so the final display callback need not rescan thousands of words.
+        for index in rows.indices {
+            guard rows[index].md == true, rows[index].live == false,
+                  let text = rows[index].text, text.contains("\n"),
+                  text.rangeOfCharacter(from: Self.markup) == nil else { continue }
+            rows[index].paragraphs = text.utf8.split(separator: 10).map { String(decoding: $0, as: UTF8.self) }
+        }
+        fresh = rows
+    }
+
     func range(in count: Int) throws -> Range<Int> {
         guard from >= 0, from <= count, gone >= 0, gone <= count - from else {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Invalid talk update"))

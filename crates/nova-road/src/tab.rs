@@ -891,7 +891,27 @@ fn also(desk: &Desk, id: ThingId) -> Option<Value> {
     )
 }
 
+/// The saved list and the live page put open tabs first, with each session only once.
+pub(crate) fn threads(desk: &Desk) -> Vec<Value> {
+    let tabs = desk.tabs();
+    let open = tabs.iter().filter_map(|tab| tab.main.thing());
+    let mut seen = std::collections::HashSet::new();
+    // A helper has no line in the list, but its page has its name.
+    open.chain(desk.threads().iter().chain(desk.settled()).copied())
+        .chain(desk.front().thing())
+        .filter(|id| seen.insert(*id))
+        .filter_map(|id| thread(desk, id))
+        .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FULL_VIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn view(desk: &Desk) -> Value {
+    #[cfg(test)]
+    FULL_VIEWS.set(FULL_VIEWS.get() + 1);
     let computers = desk.computers();
     let reach = match computers.first().map(|computer| computer.reach) {
         Some(Reach::Here) => "Here",
@@ -909,13 +929,7 @@ pub fn view(desk: &Desk) -> Value {
         names.extend(r.guests.iter().map(|g| json!({"name":g.who.name, "me":r.me==Some(g.who.id), "role":g.may})));
         names
     });
-    let tabs = desk.tabs();
-    let open = tabs.iter().filter_map(|tab| tab.main.thing());
-    let mut seen = std::collections::HashSet::new();
-    // A helper has no line in the list, but its page has its name.
-    let threads =
-        open.chain(desk.threads().iter().chain(desk.settled()).copied()).chain(current).filter(|id| seen.insert(*id));
-    let threads: Vec<_> = threads.filter_map(|id| thread(desk, id)).collect();
+    let threads = threads(desk);
     let (around, helps) = (current.map(|id| desk.around(id)), current.and_then(|id| helping(desk, id)));
     let rows: Vec<_> = current
         .into_iter()

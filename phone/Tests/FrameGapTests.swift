@@ -1,8 +1,16 @@
-#if DEBUG
+#if DEBUG || (NOVA_WALK && targetEnvironment(simulator))
 import XCTest
 @testable import Nova
 
 final class FrameGapTests: XCTestCase {
+    func testStreamCountsSpacesAndUnicodeWithoutSplittingEveryWord() {
+        let texts = ["", "  ", "A\r\n\tB", " cafe\u{301} \u{a0}🌱　Hello", "  1  2\n3   ",
+                     String(repeating: "one two three four five\n\n", count: 2000)]
+        for text in texts {
+            XCTAssertEqual(FrameGaps.wordCount(text), text.split(whereSeparator: { $0.isWhitespace }).count)
+        }
+    }
+
     func testCadenceAndMissesFollowTheDisplayLink() {
         for frequency in [60.0, 120.0] {
             let period = 1 / frequency

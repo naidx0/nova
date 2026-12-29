@@ -10,6 +10,7 @@ final class ChatScopeTests: XCTestCase {
             {"id":"3","state":"idle","name":"Notes","computer":"Laptop","agent":"claude"}
         ]
         """#.utf8))
+        XCTAssertEqual(ChatScope.ordered(rows).map(\.id), ["2", "1", "3"])
         var scope = ChatScope()
         XCTAssertFalse(scope.hasFilters(for: Array(rows.prefix(1))))
         XCTAssertTrue(scope.hasFilters(for: rows))

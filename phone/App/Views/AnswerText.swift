@@ -8,7 +8,7 @@ struct AnswerText: View {
     let paragraphs: [String]?
 
     private var readingBlocks: [ReadingBlock] {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         FrameProbe.measure(.readBlocks) { ReadingBlock.parse(text) }
         #else
         ReadingBlock.parse(text)
@@ -72,7 +72,7 @@ private struct LiveParagraph: View, Equatable {
     let closed: Bool
 
     var body: some View {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         let _ = FrameProbe.renderedBlock(rowID, index, closed: closed)
         #endif
         Text(verbatim: text)
@@ -83,7 +83,7 @@ private struct InlineWords: View {
     let text: String
 
     var body: some View {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         FrameProbe.measure(.inlineText) { formatted }
         #else
         formatted

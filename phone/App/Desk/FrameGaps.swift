@@ -1,7 +1,30 @@
-#if DEBUG
+#if DEBUG || (NOVA_WALK && targetEnvironment(simulator))
 /// Display-link timestamp gaps, not GPU presentation times. Measure against the
 /// previous callback's scheduled cadence, without assuming 60 or 120 Hz.
 struct FrameGaps: Encodable {
+    // Count transitions, without allocating one Substring per streamed word.
+    static func wordCount(_ text: String) -> Int {
+        var count = 0
+        var between = true
+        for byte in text.utf8 {
+            if byte >= 128 {
+                // Preserve Character.isWhitespace semantics for non-ASCII text.
+                var total = 0
+                var space = true
+                for character in text {
+                    let next = character.isWhitespace
+                    if space && !next { total += 1 }
+                    space = next
+                }
+                return total
+            }
+            let next = byte == 32 || (9...13).contains(byte)
+            if between && !next { count += 1 }
+            between = next
+        }
+        return count
+    }
+
     private(set) var frames = 0
     private(set) var missed = 0
     private(set) var missedPerSecond = [Int]()

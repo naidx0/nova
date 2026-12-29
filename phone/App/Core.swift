@@ -119,12 +119,31 @@ final class Core {
         return self.serial
     }
 
+    #if os(iOS)
+    @ObservationIgnored private var previewScheduled = false
+
+    // Hold Rust's read-only projection until a real row has had a display
+    // opportunity. Decoding a frame does not mean SwiftUI has drawn it.
+    func savedRowAppeared() {
+        guard previewing, !previewScheduled, let handle else { return }
+        previewScheduled = true
+        Startup.mark("SavedRowAppeared")
+        #if NOVA_WALK && targetEnvironment(simulator)
+        FrameProbe.visible()
+        #endif
+        DisplayAck.once(afterAppearance: true) { [weak handle] in
+            Startup.mark("PreviewAcknowledged")
+            if let handle { nova_drawn(handle.pointer) }
+        }
+    }
+    #endif
+
     func start(relay: String?) throws {
         guard handle == nil else { return }
         var service: String? = relay == nil ? "app.nova.road" : nil
         #if os(iOS)
         var folder = relay == nil ? "Desk" : UUID().uuidString
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         // Only the cold-start walk reuses its own protected directory and isolated
         // simulator Keychain item. The profile name carries no identity material.
         if relay != nil, let name = ProcessInfo.processInfo.environment["NOVA_WALK_PROFILE"],
@@ -159,14 +178,15 @@ final class Core {
                 if starting {
                     let stage: StaticString = self.previewing ? "PreviewLoaded" : "FirstCoreResponse"
                     startup.emitEvent(stage)
-                    #if DEBUG && targetEnvironment(simulator)
+                    #if NOVA_WALK && targetEnvironment(simulator)
                     FrameProbe.stage(stage)
                     #endif
                 }
                 #endif
                 self.recovering = false
                 #if os(iOS)
-                if self.previewing || frame.view.rows?.fresh.contains(where: { $0.live == true }) == true {
+                if self.previewing { return }
+                if frame.view.rows?.fresh.contains(where: { $0.live == true }) == true {
                     DisplayAck.once { [weak handle] in
                         if let handle { nova_drawn(handle.pointer) }
                     }

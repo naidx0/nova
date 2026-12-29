@@ -64,7 +64,7 @@ struct Talk: View {
     }
 
     private func followTail(_ reader: ScrollViewProxy) {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         FrameProbe.measure(.followTail) { reader.scrollTo("talk.bottom", anchor: .bottom) }
         #else
         reader.scrollTo("talk.bottom", anchor: .bottom)
@@ -172,7 +172,7 @@ private struct TalkItem: View, Equatable {
     @State private var selecting = false
 
     var body: some View {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         let _ = FrameProbe.rendered(row)
         #endif
         VStack(alignment: .leading, spacing: 10) {

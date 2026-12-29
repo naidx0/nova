@@ -140,10 +140,7 @@ struct NovaView: View {
                          session: session, question: question)
         }
         let others = threads.filter { !shown.contains($0.id) }
-        let priority = ["asks", "working", "fresh"]
-        let ordered = priority.flatMap { state in others.filter { $0.state == state } }
-            + others.filter { !priority.contains($0.state) }
-        return cards + ordered.map { Entry(id: .session($0.id), session: $0, question: nil) }
+        return cards + ChatScope.ordered(others).map { Entry(id: .session($0.id), session: $0, question: nil) }
     }
 
     private var movement: Animation {

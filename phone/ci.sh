@@ -13,7 +13,7 @@ xcrun simctl list devices available | grep -E "^--|iPhone" >> "$OUT/machine.txt"
 bash phone/Tests/check.sh
 bash phone/check-ios.sh
 cargo test --locked -p nova-road --features relay-test --example phone
-cargo test --locked -p nova-phone --test walk
+cargo test --locked -p nova-phone --lib --test walk
 cargo build --locked -p nova-road --features relay-test --example phone
 command -v xcodegen >/dev/null || brew install xcodegen
 root=$PWD
@@ -123,10 +123,14 @@ print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=T
     udid=$(xcrun simctl create "Nova $1" "$model" "$runtime")
     step="simulator boot"
     xcrun simctl bootstatus "$udid" -b
-    build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$lane/Derived" -parallel-testing-enabled NO)
+    # Use the product optimizer in every walk. Only this temporary simulator
+    # build has the fixture. A normal Release (or Debug) has no test entry point.
+    build=(xcodebuild -project Nova.xcodeproj -scheme Nova -configuration Release
+           -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$lane/Derived"
+           -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES ENABLE_TESTABILITY=YES 'OTHER_SWIFT_FLAGS=$(inherited) -D NOVA_WALK')
     step="build for testing"
     "${build[@]}" build-for-testing
-    app="$lane/Derived/Build/Products/Debug-iphonesimulator/Nova.app"
+    app="$lane/Derived/Build/Products/Release-iphonesimulator/Nova.app"
     step="version check"
     for key in CFBundleVersion CFBundleShortVersionString; do
         main=$(plutil -extract "$key" raw "$app/Info.plist")

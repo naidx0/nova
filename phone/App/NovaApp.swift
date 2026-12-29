@@ -8,7 +8,7 @@ enum Startup {
 
     static func mark(_ name: StaticString) {
         log.emitEvent(name)
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         FrameProbe.stage(name)
         #endif
     }
@@ -17,7 +17,7 @@ enum Startup {
 @main
 struct NovaApp: App {
     init() {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         FrameProbe.start()
         #endif
         Startup.mark("AppInit")
@@ -25,7 +25,7 @@ struct NovaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            #if DEBUG && targetEnvironment(simulator)
+            #if NOVA_WALK && targetEnvironment(simulator)
             if FrameProbe.measuringEmpty {
                 EmptyLaunch()
             } else {
@@ -38,7 +38,7 @@ struct NovaApp: App {
     }
 }
 
-#if DEBUG && targetEnvironment(simulator)
+#if NOVA_WALK && targetEnvironment(simulator)
 /// Same binary and instrumentation, no desk, no invitation, no authentication.
 /// Publish the number to XCTest only after measuring the plain SwiftUI surface.
 private struct EmptyLaunch: View {
@@ -66,7 +66,7 @@ private struct Gate: View {
     @State private var pairing: PairMode?
     @State private var resume = false
     @State private var incoming: URL?
-    #if DEBUG && targetEnvironment(simulator)
+    #if NOVA_WALK && targetEnvironment(simulator)
     @State private var fixture: URL?
     #endif
     @State private var problem: String?
@@ -74,24 +74,26 @@ private struct Gate: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if opened && core.previewing && !core.desk.paired {
-                // Never show or measure an empty pairing screen over a persisted desk.
-                ProgressView("Opening Nova")
+            if opened && core.previewing {
+                if core.desk.threads.isEmpty {
+                    ProgressView("Opening Nova")
+                } else {
+                    SavedChats(rows: core.desk.threads, appeared: core.savedRowAppeared)
+                }
             } else if opened {
                 NovaView(desk: core.desk) { mode in
                     pairing = mode
                 }
-                .disabled(core.previewing)
                 .novaGlance(core.desk, previewing: core.previewing)
                 .onAppear {
-                    #if DEBUG && targetEnvironment(simulator)
+                    #if NOVA_WALK && targetEnvironment(simulator)
                     FrameProbe.visible()
                     #else
                     Startup.mark("ContentAppeared")
                     #endif
                 }
                 .sheet(item: $pairing, onDismiss: { incoming = nil }) { mode in
-                    #if DEBUG && targetEnvironment(simulator)
+                    #if NOVA_WALK && targetEnvironment(simulator)
                     PairSheet(initial: incoming, mode: mode, submit: submit)
                         .environment(\.fixtureCamera, fixture)
                         .environment(\.fixtureSecondComputer, core.desk.paired)
@@ -132,7 +134,7 @@ private struct Gate: View {
         }
         .task {
             Startup.mark("GateReady")
-            #if DEBUG && targetEnvironment(simulator)
+            #if NOVA_WALK && targetEnvironment(simulator)
             // The unit-test host has no desk. Only the UI runner launches a paired fixture.
             if ProcessInfo.processInfo.environment["NOVA_WALK_URL"] != nil && ProcessInfo.processInfo.environment["NOVA_FIXTURE"] == nil { return }
             #endif
@@ -164,7 +166,7 @@ private struct Gate: View {
         }
         do {
             var relay: String?
-            #if DEBUG && targetEnvironment(simulator)
+            #if NOVA_WALK && targetEnvironment(simulator)
             let environment = ProcessInfo.processInfo.environment
             if let address = environment["NOVA_FIXTURE"],
                let base = URL(string: address), base.scheme == "http", base.host == "127.0.0.1",
@@ -190,5 +192,34 @@ private struct Gate: View {
         } catch {
             problem = "Couldn’t open Nova. Try again."
         }
+    }
+}
+
+/// Rust has authorized these rows, but cannot yet accept presses. Lay out
+/// just the visible chats before initializing interactive navigation and glass.
+private struct SavedChats: View {
+    let rows: [Session]
+    let appeared: () -> Void
+    @AppStorage("ultraDark") private var ultra = false
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text("Chats")
+                    .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.vertical, 12)
+                Text("Connecting")
+                    .font(.subheadline)
+                    .foregroundStyle(Ink.quiet)
+                    .padding(.bottom, 8)
+                ForEach(ChatScope.ordered(rows)) { row in
+                    SessionLabel(session: row)
+                        .onAppear(perform: appeared)
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
     }
 }

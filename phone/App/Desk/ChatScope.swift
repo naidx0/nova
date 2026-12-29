@@ -7,6 +7,13 @@ struct ChatScope: Equatable {
     var computer: String?
     var agent: String?
 
+    // The read-only startup list and the live list use the same order.
+    static func ordered(_ rows: [Session]) -> [Session] {
+        let priority = ["asks", "working", "fresh"]
+        return priority.flatMap { state in rows.filter { $0.state == state } }
+            + rows.filter { !priority.contains($0.state) }
+    }
+
     func hasFilters(for rows: [Session]) -> Bool {
         if project != nil || computer != nil || agent != nil { return true }
         for key in [\Session.project, \Session.computer, \Session.agent] {

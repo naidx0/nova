@@ -35,10 +35,17 @@ def launch_stages(run):
 def launch_failures(empty, paired):
     problems = []
     for run in (empty, paired):
+        if run.get("build") != "Release":
+            problems.append("Launch sample did not come from a Release build.")
         if not 0 < run["firstFrameMS"] <= run["launchToFrameMS"]:
             problems.append("Missing launch timing.")
     if not 0 < paired.get("stagesMS", {}).get("PreviewLoaded", 0) <= paired["firstFrameMS"]:
         problems.append("No saved list before the first display callback.")
+    stages = paired.get("stagesMS", {})
+    if not 0 < stages.get("PreviewLoaded", 0) <= stages.get("SavedRowAppeared", 0) <= paired["firstFrameMS"]:
+        problems.append("No saved chat row appeared before display.")
+    if stages.get("FirstCoreResponse", paired["firstFrameMS"]) < paired["firstFrameMS"]:
+        problems.append("Live desk replaced the saved chats before display.")
     if paired["launchToFrameMS"] >= 1000:
         problems.append("Paired cold launch took at least one second.")
     if paired["firstFrameMS"] - empty["firstFrameMS"] > 300:
@@ -72,6 +79,7 @@ if __name__ == "__main__":
                 print(key, round(empty[key]), round(paired[key]), file=summary)
             print("Before app init, empty and paired", launch_stages(empty)[0], launch_stages(paired)[0], file=summary)
             print("Paired app init to gate, gate to preview, preview to display", *launch_stages(paired)[1:], file=summary)
+            print("Paired stages in ms", {k: round(v) for k,v in paired.get("stagesMS", {}).items()}, file=summary)
             problems.extend(f"Start {index} {error}" for error in launch_failures(empty, paired))
         if problems:
             print(*problems, sep="\n", file=summary)

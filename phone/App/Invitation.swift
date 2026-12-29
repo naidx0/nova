@@ -28,7 +28,7 @@ struct Invitation: Sendable {
         link = "nova://join/#" + fragment.lowercased()
     }
 
-    #if DEBUG
+    #if DEBUG || (NOVA_WALK && targetEnvironment(simulator))
     // The desktop QR carries only the HTTPS page and invitation fragment.
     var fixtureQR: String {
         "https://phone.example/" + link.dropFirst("nova://join/".count)

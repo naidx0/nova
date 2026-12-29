@@ -1,7 +1,52 @@
+import Observation
 import XCTest
 @testable import Nova
 
 final class QuestionTests: XCTestCase {
+    @MainActor
+    private final class TargetObserver {
+        private(set) var changed = false
+
+        init(_ desk: PhoneDesk) {
+            withObservationTracking {
+                _ = ComposerTarget(desk)
+            } onChange: {
+                MainActor.assumeIsolated { self.changed = true }
+            }
+        }
+    }
+
+    @MainActor
+    func testComposerObservesQuestionChangesButNotStreamingWords() async throws {
+        let desk = PhoneDesk { _ in nil }
+        func splice(_ from: Int, _ gone: Int, _ rows: String) throws {
+            try desk.apply(Data(#"""
+            {"ack":1,"paired":true,"pairing":false,"view":{"rows":{"from":\#(from),"gone":\#(gone),"fresh":[\#(rows)]}}}
+            """#.utf8))
+        }
+        try desk.apply(Data(#"{"ack":1,"paired":true,"pairing":false,"view":{"current":"one"}}"#.utf8))
+        let idle = TargetObserver(desk)
+        try splice(0, 0, #"{"id":"s","live":true,"text":"One"}"#)
+        try splice(0, 1, #"{"id":"s","live":true,"text":"One two"}"#)
+        XCTAssertFalse(idle.changed)
+        try splice(1, 0, #"{"id":"a","ask":"time","text":"When?","own":"A time"}"#)
+        XCTAssertTrue(idle.changed)
+        XCTAssertEqual(ComposerTarget(desk).ask, "time")
+        let waiting = TargetObserver(desk)
+        try splice(0, 1, #"{"id":"s","live":false,"text":"One two three"}"#)
+        try splice(2, 0, #"{"id":"b","ask":"gate","text":"Which gate?"}"#)
+        XCTAssertFalse(waiting.changed)
+        try splice(1, 1, #"{"id":"a","ask":"time","text":"When?","own":"Departure time"}"#)
+        XCTAssertTrue(waiting.changed)
+        XCTAssertEqual(ComposerTarget(desk).placeholder, "Departure time")
+        try splice(1, 1, "")
+        XCTAssertEqual(ComposerTarget(desk).ask, "gate")
+        try desk.apply(Data(#"""
+        {"ack":1,"paired":true,"pairing":false,"full":true,"view":{"rows":{"from":0,"gone":0,"fresh":[]}}}
+        """#.utf8))
+        XCTAssertNil(ComposerTarget(desk).ask)
+    }
+
     private let home = Data(#"""
     {"ack":0,"paired":true,"pairing":false,"view":{"needs":[
       {"thread":"one","row":{"id":"time","ask":"time","text":"When?"}},

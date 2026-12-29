@@ -1,5 +1,5 @@
 import AVFoundation
-#if DEBUG && targetEnvironment(simulator)
+#if NOVA_WALK && targetEnvironment(simulator)
 import CoreImage
 import CoreImage.CIFilterBuiltins
 #endif
@@ -27,7 +27,7 @@ struct NovaSheetGlass: ViewModifier {
 }
 
 struct PairSheet: View {
-    #if DEBUG && targetEnvironment(simulator)
+    #if NOVA_WALK && targetEnvironment(simulator)
     @Environment(\.fixtureSecondComputer) private var fixtureSecondComputer
     @Environment(\.fixtureCamera) private var fixtureCamera
     @Environment(\.scenePhase) private var phase
@@ -101,7 +101,7 @@ struct PairSheet: View {
         .task(id: screen) {
             if screen == .opening && invitation == nil { await openCamera() }
         }
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         .task(id: fixtureAction) {
             if let fixtureAction, let fixtureCamera {
                 await useFixture(fixtureCamera, for: fixtureAction)
@@ -151,7 +151,7 @@ struct PairSheet: View {
         .safeAreaInset(edge: .bottom, spacing: 4) {
             Button("Paste a link") {
                 screen = .manual
-                #if DEBUG && targetEnvironment(simulator)
+                #if NOVA_WALK && targetEnvironment(simulator)
                 fixtureAction = nil
                 #endif
             }
@@ -164,7 +164,7 @@ struct PairSheet: View {
 
     @ViewBuilder
     private var preview: some View {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         if fixtureCamera != nil {
             ZStack {
                 Ink.raised
@@ -234,7 +234,7 @@ struct PairSheet: View {
 
     @ViewBuilder
     private var paste: some View {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         if fixtureCamera != nil {
             Button("Paste", systemImage: "doc.on.clipboard") { fixtureAction = .manual }
                 .buttonStyle(.glass)
@@ -257,7 +257,7 @@ struct PairSheet: View {
     }
 
     private func openCamera() async {
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         if fixtureCamera != nil {
             screen = .scanning
             return
@@ -284,7 +284,7 @@ struct PairSheet: View {
         invitation = value
     }
 
-    #if DEBUG && targetEnvironment(simulator)
+    #if NOVA_WALK && targetEnvironment(simulator)
     private func useFixture(_ url: URL, for source: PairingScreen) async {
         defer { if fixtureAction == source { fixtureAction = nil } }
         do {
@@ -351,7 +351,7 @@ private struct CodeScanner: UIViewControllerRepresentable {
     }
 }
 
-#if DEBUG && targetEnvironment(simulator)
+#if NOVA_WALK && targetEnvironment(simulator)
 extension EnvironmentValues {
     @Entry var fixtureSecondComputer: Bool = false
     @Entry var fixtureCamera: URL? = nil

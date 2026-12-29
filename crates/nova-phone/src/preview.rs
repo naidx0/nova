@@ -32,8 +32,11 @@ pub fn list(root: &Path, identity: &Identity) -> io::Result<Option<String>> {
         desk.link(road);
     }
     drop(desk.take());
-    let mut view = tab::view(&desk);
-    let Some(rows) = view["threads"].as_array_mut() else { return Ok(None) };
+    Ok(frame(&desk, &granted))
+}
+
+fn frame(desk: &Desk, granted: &HashSet<String>) -> Option<String> {
+    let mut rows = tab::threads(desk);
     rows.retain_mut(|row| {
         let Ok(id) = serde_json::from_value(row["id"].clone()) else { return false };
         let Some(road) = desk.road_of(id) else { return false };
@@ -47,13 +50,38 @@ pub fn list(root: &Path, identity: &Identity) -> io::Result<Option<String>> {
         true
     });
     if rows.is_empty() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(
+    Some(
         json!({
             "ack":0,"preview":true,"paired":true,"pairing":false,
             "view":{"threads":rows,"reach":"Connecting","saved":true}
         })
         .to_string(),
-    ))
+    )
+}
+
+#[test]
+fn preview_keeps_the_list_without_building_the_rest_of_the_page() {
+    use nova_desk::Strip;
+    let mut desk = Desk::open(Vec::new(), 0, [1; 16]);
+    desk.link("road");
+    for _ in 0..2 {
+        let id = desk.new_tab(Strip::Agent);
+        desk.typed(id, "");
+    }
+    let mut live = tab::view(&desk);
+    let rows = live["threads"].as_array_mut().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows.iter_mut() {
+        row["agent"] = json!(null);
+        row["computer"] = json!("Computer");
+        row["reach"] = json!("Connecting");
+    }
+    let before = tab::FULL_VIEWS.get();
+    let text = frame(&desk, &HashSet::from(["road".to_owned()])).unwrap();
+    let preview: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(preview["view"], json!({"threads":rows, "reach":"Connecting", "saved":true}));
+    assert!(frame(&desk, &HashSet::from(["other".to_owned()])).is_none());
+    assert_eq!(tab::FULL_VIEWS.get(), before, "a saved list must not project a complete tab");
 }

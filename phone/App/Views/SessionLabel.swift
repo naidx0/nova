@@ -66,7 +66,7 @@ struct SessionLabel: View {
     }
 
     var body: some View {
-        if let stamp = session.then, stamp > 0 {
+        if let stamp = session.then, stamp > 0, session.reach != "Connecting" {
             let date = Date(timeIntervalSince1970: Double(stamp) / 1000)
             TimelineView(.everyMinute) { tick in
                 row(time: SessionTime.label(for: date, now: tick.date))

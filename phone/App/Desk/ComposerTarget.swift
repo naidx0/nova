@@ -24,7 +24,7 @@ struct ComposerTarget {
             question = card.row
             fromCard = true
         } else {
-            question = desk.rows.first { $0.ask != nil }
+            question = desk.firstQuestion
             fromCard = false
         }
         ask = question?.ask

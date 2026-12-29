@@ -1,4 +1,4 @@
-#if DEBUG && targetEnvironment(simulator)
+#if NOVA_WALK && targetEnvironment(simulator)
 import UIKit
 import QuartzCore
 
@@ -7,6 +7,7 @@ import QuartzCore
 @MainActor
 final class FrameProbe: NSObject {
     private struct Report: Encodable {
+        var build = Bundle.main.object(forInfoDictionaryKey: "NovaBuildConfiguration") as? String
         var stagesMS: [String: Double] = [:]
         var emptyFrameMS: Double?
         var firstFrameRatio: Double?
@@ -42,6 +43,7 @@ final class FrameProbe: NSObject {
         let key = name.description
         if probe.report.stagesMS[key] == nil {
             probe.report.stagesMS[key] = (CACurrentMediaTime() - probe.startTime) * 1000
+            if key == "FirstCoreResponse", probe.report.firstFrameMS != nil { probe.save() }
         }
     }
 
@@ -135,7 +137,7 @@ final class FrameProbe: NSObject {
             } else if row.live == false, probe.rowID == row.id {
                 // Count once, after streaming has ended. A cached completed answer
                 // with no live updates never qualifies as the streaming test.
-                let count = row.text?.split(whereSeparator: { $0.isWhitespace }).count ?? 0
+                let count = row.text.map(FrameGaps.wordCount) ?? 0
                 if count >= 10_000 {
                     probe.report.words = count
                     probe.tailFrames = 2

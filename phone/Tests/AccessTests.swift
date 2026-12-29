@@ -60,7 +60,7 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(Invitation("https://phone.example/" + fragment.uppercased())?.link, direct)
     }
 
-    #if DEBUG
+    #if DEBUG || (NOVA_WALK && targetEnvironment(simulator))
     func testSimulatorUsesDesktopQRWithoutDigits() throws {
         let link = "nova://join/#" + first + "." + last
         let payload = try XCTUnwrap(Invitation(link)?.fixtureQR)

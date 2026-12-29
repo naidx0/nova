@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-#if DEBUG && targetEnvironment(simulator)
+#if NOVA_WALK && targetEnvironment(simulator)
 import QuartzCore
 #endif
 
@@ -36,6 +36,7 @@ import QuartzCore
     private(set) var older = false
     @ObservationIgnored private var growing: (id: String, stream: ParagraphStream)?
     private(set) var rows: [TalkRow] = []
+    private(set) var firstQuestion: TalkRow?
     let pictures = PictureRequests()
     private(set) var attachments: [String] = []
     private(set) var uploading: [String] = []
@@ -60,8 +61,6 @@ import QuartzCore
         sendCommand = send
     }
 
-    private static let markup = CharacterSet(charactersIn: "#*-_`[<~|\\\r")
-
     func apply(_ envelope: Data) throws {
         try apply(JSONDecoder().decode(DeskFrame.self, from: envelope))
     }
@@ -69,7 +68,7 @@ import QuartzCore
     func apply(_ frame: DeskFrame) throws {
         guard frame.ack >= ack else { return }
         let change = frame.view
-        #if DEBUG && targetEnvironment(simulator)
+        #if NOVA_WALK && targetEnvironment(simulator)
         let started = CACurrentMediaTime()
         defer {
             let finished = change.rows?.fresh.contains { $0.md == true && $0.live == false } == true
@@ -87,15 +86,12 @@ import QuartzCore
                     growing?.stream.accept(text)
                     fresh[i].paragraphs = growing?.stream.blocks
                 } else if growing?.id == id {
-                    // Reuse the streaming layout for prose. A single newline in
-                    // the final paragraph still creates a separate readable line.
-                    if fresh[i].md == true, fresh[i].live == false, let text = fresh[i].text,
-                       text.contains("\n"), text.rangeOfCharacter(from: Self.markup) == nil {
-                        fresh[i].paragraphs = text.split(separator: "\n").map(String.init)
-                    }
                     growing = nil
                 }
             }
+            // Isolate the composer's question from updates to the streaming answer.
+            let questionsChanged = frame.full == true || fresh.contains { $0.ask != nil }
+                || (firstQuestion != nil && rows[range].contains { $0.ask != nil })
             if frame.full == true {
                 rows = fresh
             } else {
@@ -107,7 +103,11 @@ import QuartzCore
                 }
                 rows.replaceSubrange(range, with: fresh)
             }
-            #if DEBUG && targetEnvironment(simulator)
+            if questionsChanged {
+                let nextQuestion = rows.first { $0.ask != nil }
+                if firstQuestion != nextQuestion { firstQuestion = nextQuestion }
+            }
+            #if NOVA_WALK && targetEnvironment(simulator)
             FrameProbe.receive(splice.fresh)
             #endif
         }
