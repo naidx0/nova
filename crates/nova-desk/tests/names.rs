@@ -1,0 +1,592 @@
+//! What `@` and `/` offer in the box, what they make of the words there, and what goes to the agent.
+#![allow(clippy::unwrap_used)]
+
+use crate::world;
+
+use nova_desk::*;
+use nova_model::{
+    tools::{Deed, DoHere, Place},
+    *,
+};
+use world::*;
+
+struct World {
+    app: App,
+    all: Vec<Engine>,
+    rng: Rng,
+    shop: WorkspaceId,
+    talk: ThingId,
+}
+
+fn agent(name: &str, label: &str) -> AgentInfo {
+    AgentInfo {
+        name: name.into(),
+        label: label.into(),
+        version: Some("1".into()),
+        signed_in: Some(true),
+        models: vec![ModelInfo {
+            id: "opus".into(),
+            label: "Opus".into(),
+            efforts: vec!["high".into()],
+            usual: None,
+            is: None,
+        }],
+        can: Can { shorten: true, ..Can::default() },
+        says_who: true,
+        sign_in: String::new(),
+        ..AgentInfo::default()
+    }
+}
+
+fn space(c: &mut Engine, id: WorkspaceId, change: impl Fn(&mut Workspace)) {
+    let Some((_, nova_model::Row::Workspace(it))) =
+        c.file.rows.values().find(|(_, it)| matches!(it, nova_model::Row::Workspace(it) if it.id == id))
+    else {
+        panic!()
+    };
+    let mut it = it.clone();
+    change(&mut it);
+    c.write(vec![nova_model::Row::Workspace(it)], vec![]);
+}
+
+impl World {
+    fn new() -> Self {
+        let mut c = Engine::new("PC", 7);
+        (c.calm, c.part) = (true, 1000);
+        let files =
+            ["src/pay.rs", "docs/pay.md", "src/cart/mod.rs", "src/pay/mod.rs", "docs/open hours.md", "店舗/営業.md"];
+        c.names = files.map(String::from).into();
+        let slash = |writes: &str, about: &str| Slash { writes: writes.into(), about: about.into() };
+        c.slashes = vec![
+            slash("/review", "Look at a pull request"),
+            slash("/notes", "Its own notes"),
+            slash("/compact", "Its own way"),
+        ];
+        let skill = |name: &str, about: &str| Skill {
+            id: SkillId::Home(name.into()),
+            name: name.into(),
+            description: about.into(),
+            notice: None,
+        };
+        c.skills =
+            vec![skill("notes", "Keep notes"), skill("release", "Cut a release"), skill("usage", "Not this one")];
+        c.agents = vec![agent("claude", "Claude Code")];
+        c.make_nova();
+        let shop = c.space("Shop");
+        let bakery = c.space("Bakery");
+        space(&mut c, bakery, |it| it.folder = Some("/bakery".into()));
+        let talk = c.thread(shop, "Open on Sundays");
+        let pick = Some(Pick { agent: "claude".into(), model: None, effort: None });
+        c.change(talk, |it| {
+            (it.fill, it.kind) = (Some(Fill { used: 90, all: 200, ..Fill::default() }), Kind::Thread { pick })
+        });
+        c.thread(shop, "Pay by card");
+        let mut it = Self { app: App::new(1, 1), all: vec![c], rng: Rng(1), shop, talk };
+        it.rest();
+        it.app.desk.go(View::Thing(talk));
+        it.rest();
+        it
+    }
+
+    fn rest(&mut self) {
+        self.app.settle(&mut self.all, &mut self.rng);
+    }
+
+    /// The list once everything has come that these words ask for.
+    fn list(&mut self, thing: ThingId, text: &str) -> Option<(usize, Vec<Offer>)> {
+        self.app.desk.typed(thing, text);
+        self.rest();
+        self.app.desk.offers(thing, text)
+    }
+
+    /// Each row as `Group: name`.
+    fn rows(&mut self, text: &str) -> Vec<String> {
+        let all = self.list(self.talk, text).map(|it| it.1).unwrap_or_default();
+        all.into_iter().map(|it| format!("{}: {}", it.group, it.name)).collect()
+    }
+
+    /// Takes the first row and leaves these words in the box.
+    fn take(&mut self, thing: ThingId, text: &str) -> String {
+        let (at, all) = self.list(thing, text).unwrap();
+        self.app.desk.takes(thing, &all[0]);
+        let text = format!("{}{} ", &text[..at], all[0].writes);
+        self.app.desk.typed(thing, &text);
+        text
+    }
+
+    fn sends(&mut self, thing: ThingId, text: &str) -> Said {
+        self.app.desk.typed(thing, text);
+        self.app.desk.send(thing, None);
+        self.rest();
+        let Body::Said(said) = &self.all[0].file.items[&thing].last().unwrap().body else { panic!() };
+        said.clone()
+    }
+}
+
+#[test]
+fn at_offers_files_what_is_open_sessions_and_projects() {
+    let mut w = World::new();
+    let page = |url: &str, profile| Kind::Page { url: url.into(), profile };
+    let site = w.app.desk.new_tab(Strip::Browser);
+    w.app.desk.start(site, page("https://pay.example/", Profile::Mine), "Paying");
+    w.rest();
+    w.app.desk.go(View::Thing(w.talk));
+    let rows = w.rows("look at @pay");
+    for row in ["File: pay.rs", "File: pay.md", "File: mod.rs", "Open: Paying", "Session: Pay by card"] {
+        assert!(rows.iter().any(|it| it == row), "{row} in {rows:?}");
+    }
+    // One that stands open in a tab of its own, and what is put away.
+    let card = w.app.desk.things().find(|it| it.name == "Pay by card").unwrap().id;
+    w.app.desk.go(View::Thing(card));
+    w.rest();
+    assert_eq!(w.rows("@pay by"), ["Session: Pay by card"], "it is open");
+    w.app.desk.settle(card, true);
+    w.rest();
+    assert_eq!(w.rows("@pay by"), ["Session: Pay by card"], "it is settled");
+    assert_eq!(w.rows("@bak"), ["Project: Bakery"]);
+    assert_eq!(w.rows("@open"), ["File: open hours.md"], "and not the talk that it is in");
+    assert_eq!(w.rows("@cart")[..1], ["Folder: cart"]);
+    assert_eq!(w.rows("@営"), ["File: 営業.md"], "another script");
+}
+
+#[test]
+fn slash_offers_skills_what_the_program_knows_and_what_nova_does_each_name_once() {
+    let mut w = World::new();
+    assert_eq!(w.rows("/rel"), ["Skill: release"]);
+    assert_eq!(w.rows("/rev"), ["Claude Code: review"]);
+    assert_eq!(w.rows("/ren"), ["Nova: rename"]);
+    assert_eq!(w.rows("/notes"), ["Skill: notes"], "a skill and a command of the same name are one");
+    assert_eq!(w.rows("/usa"), ["Nova: usage"], "a word of Nova is the same whatever else has it");
+    assert_eq!(w.rows("/comp"), ["Nova: compact"]);
+    assert_eq!(w.rows("please /re"), ["Skill: release"], "in the middle only what is read there");
+    let all = w.rows("/");
+    assert_eq!(all.len(), 2 + 1 + 17, "all there is, and one goes through it: {all:?}");
+    for group in ["Skill", "Claude Code", "Nova"] {
+        assert!(all.iter().any(|it| it.starts_with(group)), "{group} in {all:?}");
+    }
+    space(&mut w.all[0], w.shop, |it| it.skills_off = vec![SkillId::Home("release".into())]);
+    w.rest();
+    assert_eq!(w.rows("/rel"), [""; 0], "it is switched off");
+}
+
+#[test]
+fn nothing_comes_where_the_sign_means_something_else() {
+    let mut w = World::new();
+    for text in [
+        "mail pay@",
+        "mail me@pay",
+        "https://pay",
+        "/usr/bin",
+        "~/pay",
+        "src/pay",
+        "and/or",
+        "@",
+        "1/re",
+        "/re view",
+        "@zzz",
+        "/zzz",
+        "@pay nothing like it",
+        "@ pay",
+        "/ re",
+        "a\n@pay\n",
+        "/usr\\pay",
+    ] {
+        let rows = w.rows(text);
+        assert!(if text == "@" { !rows.is_empty() } else { rows.is_empty() }, "{text:?}: {rows:?}");
+    }
+    for (text, row) in [
+        ("(@pay.rs", "File: pay.rs"),
+        ("one\n@pay.rs", "File: pay.rs"),
+        ("@pay by", "Session: Pay by card"),
+        ("@src/pay.rs", "File: pay.rs"),
+    ] {
+        assert_eq!(w.rows(text).first().map(String::as_str), Some(row), "{text:?}");
+    }
+}
+
+#[test]
+fn what_was_named_goes_along_as_long_as_it_stands_there() {
+    let mut w = World::new();
+    let pay = *w.app.desk.threads().iter().find(|it| **it != w.talk).unwrap();
+    let text = w.take(w.talk, "look at @pay.rs");
+    assert_eq!(text, "look at @pay.rs ");
+    let text = w.take(w.talk, &format!("{text}and @pay by"));
+    assert_eq!(text, "look at @pay.rs and @Pay by card ");
+    let named = w.app.desk.named(w.talk, &text);
+    let whole = format!("nova:{pay}");
+    assert_eq!(named, [(8..15, "/shop/src/pay.rs".into()), (20..32, whole.clone())]);
+    assert_eq!(w.app.desk.offers(w.talk, "look at @pay.rs"), None, "it is named already");
+    // A longer word is another one, and a dot at the end of a sentence is none of it.
+    assert_eq!(
+        w.app.desk.named(w.talk, "@pay.rs2 and @pay.rs. And @Pay by cards"),
+        [(13..20, "/shop/src/pay.rs".into())]
+    );
+
+    let said = w.sends(w.talk, &text);
+    assert_eq!((said.text.trim_end(), said.files), (text.trim_end(), vec!["/shop/src/pay.rs".to_owned(), whole]));
+    let said = w.sends(w.talk, "again @pay.rs");
+    assert_eq!(said.files, [""; 0], "nobody chose it for this one");
+
+    w.take(w.talk, "look at @pay.rs");
+    let said = w.sends(w.talk, "look at nothing");
+    assert_eq!(said.files, [""; 0], "it was taken out");
+}
+
+#[test]
+fn a_message_that_is_taken_back_has_its_names_in_its_words_and_nowhere_else() {
+    let mut w = World::new();
+    let text = w.take(w.talk, "look at @cart/mod");
+    let text = w.take(w.talk, &format!("{text}and @pay by"));
+    w.app.desk.typed(w.talk, &text);
+    w.app.desk.attach(w.talk, vec!["/home/till.png".into()]);
+    w.app.desk.send(w.talk, None);
+    let item = w.app.desk.row(w.talk, 0).unwrap().id.item;
+    w.app.desk.take_back(w.talk, item);
+    w.rest();
+    let paper = w.app.desk.paper(w.talk);
+    assert_eq!((paper.text.trim_end(), paper.files), (text.trim_end(), &["/home/till.png".to_owned()][..]));
+    assert_eq!(w.app.desk.named(w.talk, &text).len(), 2, "they are chips again");
+}
+
+/// Nova puts it along, so it is a chip and stands in no words, also when the message comes back.
+#[test]
+fn what_goes_along_is_a_chip_and_no_word() {
+    let mut w = World::new();
+    let it = nova_model::Along {
+        from: w.talk,
+        says: "Frame Basket".into(),
+        tells: "This is about the frame \"Basket\".".into(),
+        points: true,
+        shapes: vec!["a1".into()],
+        only: true,
+    };
+    assert_eq!(w.app.desk.is_called(&it.file()), "Frame Basket");
+    w.app.desk.typed(w.talk, "make it wider");
+    w.app.desk.attach(w.talk, vec![it.file()]);
+    w.app.desk.send(w.talk, None);
+    let item = w.app.desk.row(w.talk, 0).unwrap().id.item;
+    w.app.desk.take_back(w.talk, item);
+    w.rest();
+    let paper = w.app.desk.paper(w.talk);
+    assert_eq!((paper.text, paper.files), ("make it wider", &[it.file()][..]));
+}
+
+#[test]
+fn a_name_that_two_files_have_stands_with_its_folder() {
+    let mut w = World::new();
+    let text = w.take(w.talk, "@cart/mod");
+    assert_eq!(text, "@src/cart/mod.rs ");
+    assert_eq!(w.app.desk.named(w.talk, &text), [(0..16, "/shop/src/cart/mod.rs".into())]);
+}
+
+#[test]
+fn what_was_taken_last_stands_first() {
+    let mut w = World::new();
+    let files =
+        |w: &mut World| w.rows("@pay").into_iter().filter(|it| it.starts_with("File")).take(2).collect::<Vec<_>>();
+    assert_eq!(files(&mut w), ["File: pay.rs", "File: pay.md"]);
+    for first in ["File: pay.md", "File: pay.rs", "File: pay.md"] {
+        let (_, all) = w.list(w.talk, "@pay").unwrap();
+        let one = all.iter().find(|it| format!("{}: {}", it.group, it.name) == first).unwrap();
+        w.app.desk.takes(w.talk, one);
+        w.app.desk.typed(w.talk, "");
+        assert_eq!(files(&mut w)[0], first);
+    }
+    w.rest();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!(files(&mut w), ["File: pay.md", "File: pay.rs"], "also tomorrow");
+}
+
+#[test]
+fn a_message_that_is_an_act_of_nova_is_done_and_nothing_else_is() {
+    let mut w = World::new();
+    let talk = w.talk;
+    let here = |deed, place, what, to: Option<&str>| {
+        Some(Wish::Here(DoHere { id: uuid::Uuid::nil(), deed, place, what, on: None, to: to.map(Into::into) }))
+    };
+    let desk = &w.app.desk;
+    assert_eq!(desk.act_of(talk, "/usage "), here(Deed::Show, Some(Place::Usage), None, None));
+    assert_eq!(desk.act_of(talk, "/rename Opening hours"), here(Deed::Rename, None, Some(talk), Some("Opening hours")));
+    assert_eq!(desk.act_of(talk, "/settle"), here(Deed::Settle, None, Some(talk), None));
+    assert_eq!(desk.act_of(talk, "/compact"), Some(Wish::Shorten));
+    assert_eq!(desk.act_of(talk, "/plan"), Some(Wish::Go(View::Plan(talk))));
+    assert_eq!([desk.act_of(talk, "/model"), desk.act_of(talk, "/rename ")], [Some(Wish::Models), Some(Wish::Words)]);
+    assert_eq!(desk.act_of(talk, "/model opus high"), here(Deed::Model, None, Some(talk), Some("opus high")));
+    // Nothing runs, so there is nothing to stop. And the rest goes to the agent as it was written.
+    for text in ["/stop", "/usage of the shop", "/review", "/notes", "usage", "see /usage", "/usages", "/", ""] {
+        assert_eq!(desk.act_of(talk, text), None, "{text:?}");
+    }
+    assert_eq!(w.sends(talk, "/review #2").text, "/review #2");
+}
+
+#[test]
+fn a_word_that_does_something_is_a_chip_once_it_is_over() {
+    let mut w = World::new();
+    w.list(w.talk, "/");
+    let mut chips = |text: &str| {
+        w.app.desk.typed(w.talk, text);
+        w.app.desk.chips(w.talk, text)
+    };
+    assert_eq!(chips("/rename Hours"), Vec::from_iter(Some(0..7)));
+    assert_eq!(chips("/review #2 with /notes and /none "), [0..7, 16..22]);
+    for text in ["/rename", "/usr/bin and /renames ", "see /rename ", "a/notes "] {
+        assert_eq!(chips(text), [0..0; 0], "{text:?}");
+    }
+}
+
+/// Each of them is really done by the way that Nova's own tool goes.
+#[test]
+fn an_act_does_what_novas_own_tool_does() {
+    let mut w = World::new();
+    let talk = w.talk;
+    let does = |w: &mut World, text: &str| {
+        let Some(Wish::Here(it)) = w.app.desk.act_of(talk, text) else { panic!("{text}") };
+        let answer = w.app.desk.here(&it);
+        w.rest();
+        assert!(answer.ok, "{text}: {}", answer.text);
+    };
+    does(&mut w, "/rename Opening hours");
+    assert_eq!(w.app.desk.thing(talk).unwrap().name, "Opening hours");
+    does(&mut w, "/model opus high");
+    let Kind::Thread { pick: Some(pick) } = &w.app.desk.thing(talk).unwrap().kind else { panic!() };
+    assert_eq!((pick.model.as_deref(), pick.effort.as_deref()), (Some("opus"), Some("high")));
+    does(&mut w, "/pin");
+    assert!(w.app.desk.thing(talk).unwrap().pinned && w.app.desk.act_of(talk, "/pin").is_none());
+    does(&mut w, "/settle");
+    assert!(w.app.desk.thing(talk).unwrap().settled);
+}
+
+#[test]
+fn a_new_session_and_novas_own_talk_have_the_list_too() {
+    let mut w = World::new();
+    let new = w.app.desk.new_tab(Strip::Agent);
+    let (_, all) = w.list(new, "@pay").unwrap();
+    assert!(all.iter().any(|it| (&*it.group, &*it.name) == ("File", "pay.rs")));
+    assert!(w.list(new, "/model").is_some() && w.list(new, "/rename").is_none(), "it has no name yet");
+    let nova = w.app.desk.nova().unwrap();
+    let (_, all) = w.list(nova, "@pay").unwrap();
+    assert_eq!((&*all[0].group, &*all[0].name), ("Session", "Pay by card"));
+    assert!(all.iter().any(|it| it.name == "pay.rs"), "the files of the session beside it: {all:?}");
+    assert!(all.iter().all(|it| it.group != "Nova"), "it is Nova");
+    let (_, all) = w.list(nova, "/rev").unwrap();
+    assert_eq!(all[0].name, "review", "what its program does");
+    assert!(w.list(nova, "/usage").is_some() && w.list(nova, "/settle").is_none(), "nobody puts Nova away");
+}
+
+#[test]
+fn a_letter_comes_in_time_with_many_files_and_sessions() {
+    let mut w = World::new();
+    w.all[0].names = (0..20_000).map(|n| format!("src/part{}/pay_{n}.rs", n % 300)).collect();
+    for n in 0..100 {
+        w.all[0].thread(w.shop, &format!("Pay {n}"));
+    }
+    w.rest();
+    assert_eq!(w.rows("@pay").len(), 8);
+    let begun = std::time::Instant::now();
+    for text in ["@", "@p", "@pa", "@pay", "@pay 1", "@pay_1999", "@src", "@zz", "/", "/r"] {
+        w.app.desk.typed(w.talk, text);
+        w.app.desk.offers(w.talk, text);
+    }
+    let took = begun.elapsed() / 10;
+    assert!(took.as_millis() < if cfg!(debug_assertions) { 100 } else { 4 }, "{took:?} a letter");
+}
+
+/// A folder was empty when it was opened, an agent wrote in it, and `@index` went out as letters.
+#[test]
+fn a_file_that_was_just_written_is_there_behind_the_next_sign() {
+    let mut w = World::new();
+    assert_eq!(w.rows("@index"), [""; 0]);
+    w.all[0].names.push("index.html".into());
+    w.rows("Add the opening hours to @");
+    assert_eq!(w.rows("Add the opening hours to @index"), ["File: index.html"]);
+}
+
+/// "You have to @Nova, @threads, in different chats."
+#[test]
+fn at_offers_nova_then_sessions_then_files_then_the_other_computers() {
+    let mut w = World::new();
+    let groups = |rows: &[String]| {
+        let mut all: Vec<_> = rows.iter().map(|it| it.split(':').next().unwrap().to_owned()).collect();
+        all.dedup();
+        all
+    };
+    let all = w.rows("ask @");
+    assert_eq!(groups(&all)[..3], ["Nova", "Session", "File"], "{all:?}");
+    assert_eq!(all[0], "Nova: Nova");
+    let nova = w.app.desk.nova().unwrap();
+    let text = w.take(w.talk, "what is open, @nov");
+    assert_eq!(text, "what is open, @Nova ");
+    assert_eq!(w.sends(w.talk, &text).files, [format!("nova:{nova}")]);
+}
+
+/// It came only after the first `/`, seconds later, and never where nobody had chosen a project.
+#[test]
+fn what_the_program_does_is_known_before_one_types_a_slash() {
+    let mut w = World::new();
+    let known = |w: &World, thing, text: &str| {
+        w.app.desk.offers(thing, text).is_some_and(|it| it.1.iter().any(|it| it.name == "review"))
+    };
+    assert!(known(&w, w.talk, "/rev"), "nobody has typed anything");
+    let new = w.app.desk.new_tab(Strip::Agent);
+    assert!(known(&w, new, "/rev"), "at once in a new tab");
+}
+
+/// Some open a talk to say it, with all servers of the person, so a window asks for that only when it is wanted.
+#[test]
+fn what_a_program_says_only_in_a_talk_is_asked_at_the_first_slash() {
+    let mut w = World::new();
+    w.all[0].waits_for_slash = true;
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    let known =
+        |w: &World| w.app.desk.offers(w.talk, "/rev").is_some_and(|it| it.1.iter().any(|it| it.name == "review"));
+    assert!(!known(&w), "nobody has typed anything");
+    assert_eq!(w.rows("/rev"), ["Claude Code: review"], "and at once when somebody does");
+}
+
+#[test]
+fn a_program_that_did_not_say_what_it_does_is_asked_again_soon() {
+    let mut w = World::new();
+    let all = std::mem::take(&mut w.all[0].slashes);
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!(w.rows("/rev"), [""; 0]);
+    assert_eq!(w.app.desk.unknown(w.talk, "/zzz"), None, "nobody can tell yet");
+    w.all[0].slashes = all;
+    w.app.now += 6_000;
+    w.rest();
+    assert_eq!(w.rows("/rev"), ["Claude Code: review"]);
+}
+
+#[test]
+fn a_command_that_its_agent_does_not_know_is_said_and_everything_else_goes() {
+    let mut w = World::new();
+    w.rows("/");
+    let desk = &w.app.desk;
+    assert_eq!(
+        desk.unknown(w.talk, "/zzz now").unwrap(),
+        "Claude Code does not know /zzz. Enter again sends it as words."
+    );
+    for text in ["/review #2", "/notes", "/rename It", "/usr/bin is full", "/ 2", "see /zzz", "zzz", ""] {
+        assert_eq!(desk.unknown(w.talk, text), None, "{text:?}");
+    }
+}
+
+fn tools(rows: &[String]) -> Vec<&str> {
+    rows.iter().filter_map(|it| it.strip_prefix("Tool: ")).collect()
+}
+
+/// "`@` offers what Nova can do, not only files and sessions."
+#[test]
+fn at_offers_what_nova_can_do_and_takes_no_place_from_sessions_and_files() {
+    let mut w = World::new();
+    let all = w.rows("@");
+    let nine = ["Canvas", "Browser", "Terminal", "Library", "Inbox", "Memory", "Plan", "Helper", "Window"];
+    assert_eq!(tools(&all), nine);
+    let first = all.iter().position(|it| it.starts_with("Tool")).unwrap();
+    assert!(
+        all[..first].iter().any(|it| it.starts_with("Session")) && all[..first].iter().any(|it| it.starts_with("File"))
+    );
+    assert_eq!(all.len(), 8 + nine.len(), "as many others as before: {all:?}");
+    assert_eq!(w.rows("@canv"), ["Tool: Canvas"]);
+    assert_eq!(w.rows("@term"), ["Tool: Terminal"]);
+    // Whoever writes the whole word means it.
+    w.all[0].thread(w.shop, "Canvas for the wall");
+    w.rest();
+    assert_eq!(w.rows("@canv"), ["Session: Canvas for the wall", "Tool: Canvas"]);
+    assert_eq!(w.rows("@canvas")[0], "Tool: Canvas");
+
+    let text = w.take(w.talk, "draw it on @canvas");
+    assert_eq!(text, "draw it on @Canvas ");
+    assert_eq!(w.app.desk.chips(w.talk, &text), Vec::from_iter(Some(11..18)));
+    assert_eq!(w.sends(w.talk, &text).files, ["nova:tool/canvas"]);
+    assert_eq!(w.app.desk.is_called("nova:tool/canvas"), "Canvas");
+    assert_eq!(w.rows("@")[0], "Tool: Canvas", "what was used last stands before all");
+    let new = w.app.desk.new_tab(Strip::Agent);
+    assert!(w.list(new, "@canvas").is_some_and(|it| it.1[0].group == "Tool"), "in the box of a new session");
+}
+
+#[test]
+fn a_tool_that_its_agent_may_not_use_is_not_offered() {
+    let mut w = World::new();
+    let road = w.app.desk.road_of(w.talk).unwrap().to_owned();
+    w.app.desk.hear(&road, Down::Rights(Rights::Reads));
+    let all = w.rows("@");
+    assert!(!all.iter().any(|it| it == "Tool: Canvas" || it == "Tool: Window"), "it only reads: {all:?}");
+    assert!(all.iter().any(|it| it == "Tool: Library"), "{all:?}");
+    w.app.desk.hear(&road, Down::Rights(Rights::All));
+    let talk = w.talk;
+    w.all[0].change(talk, |it| it.routine = Some(RoutineId::new()));
+    w.rest();
+    let all = w.rows("@");
+    assert_eq!(tools(&all), ["Library", "Inbox", "Plan", "Helper"], "nobody sits in the run of a routine");
+}
+
+#[test]
+fn a_service_that_works_here_and_a_lent_window_are_offered_by_their_names() {
+    use nova_model::servers::{Login, Reach, Works};
+    let mut w = World::new();
+    let tool = |name: &str| servers::Tool { name: name.into(), about: String::new(), reads: true };
+    let server = |name: &str, url: &str, login| Server {
+        id: ServerId::new(),
+        rev: 0,
+        name: name.into(),
+        reach: Reach::Address(url.into()),
+        keys: vec![],
+        login,
+        on: true,
+        not_in: vec![],
+        works: Works::Yes,
+        tools: vec![tool("list")],
+        mail: None,
+        agents: false,
+        inbox: false,
+        thinks: false,
+        writes: false,
+        presses: false,
+        apart: false,
+        brings: vec![],
+        trying: None,
+        loading: false,
+        made: 1,
+    };
+    let linear = server("linear-1", "https://mcp.linear.app/mcp", Some(Login::Saved));
+    let out = server("notion", "https://mcp.notion.com/mcp", Some(Login::Needed));
+    let mut elsewhere = server("figma", "https://mcp.figma.com/mcp", None);
+    elsewhere.not_in = vec![w.shop];
+    w.all[0].write([linear, out, elsewhere].map(nova_model::Row::Server).into(), vec![]);
+    w.rest();
+    let all = w.rows("@");
+    let connected: Vec<_> = all.iter().filter(|it| it.starts_with("Connected")).collect();
+    assert_eq!(connected, ["Connected: Linear"], "signed in, and on in this project");
+    let text = w.take(w.talk, "@line");
+    assert_eq!(w.app.desk.named(w.talk, &text), [(0..7, "nova:tool/connector/linear-1/Linear".into())]);
+
+    let lent = |to, name: &str| Lent {
+        id: LentId::new(),
+        to,
+        name: name.into(),
+        program: "Ledger".into(),
+        tab: false,
+        needs: None,
+    };
+    let other = *w.app.desk.threads().iter().find(|it| **it != w.talk).unwrap();
+    w.app.desk.lent = vec![lent(w.talk, "Invoices 1/2"), lent(other, "Invoices of others")];
+    assert_eq!(w.rows("@invo"), ["Tool: Invoices 1 2"], "only what is lent to this one");
+    let text = w.take(w.talk, "add them up in @invo");
+    assert_eq!(text, "add them up in @Invoices 1 2 ");
+    assert_eq!(w.app.desk.named(w.talk, &text).len(), 1);
+}
+
+#[test]
+fn what_is_put_into_the_box_stands_behind_the_words_that_are_there() {
+    let mut w = World::new();
+    let canvas = w.app.desk.ours_for(w.talk).into_iter().find(|it| it.name == "Canvas").unwrap();
+    w.app.desk.typed(w.talk, "Draw the shop");
+    w.app.desk.puts(w.talk, 13, &canvas);
+    assert_eq!(w.app.desk.paper(w.talk).text, "Draw the shop @Canvas ");
+    let (at, all) = w.list(w.talk, "Draw the shop (@termi").unwrap();
+    w.app.desk.puts(w.talk, at, &all[0]);
+    assert_eq!(w.app.desk.paper(w.talk).text, "Draw the shop (@Terminal ");
+}

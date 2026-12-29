@@ -1,0 +1,39 @@
+/* Words over the box, as what the agent does: the same place and the same air. */
+.cannot { display: flex; align-items: center; gap: 8px; height: 28px; margin: 0 14px 10px 20px; font: var(--second); color: var(--now); }
+.cannot svg { width: 14px; height: 14px; }
+.cannot-says { flex: 1; }
+/* The first minute: one question and one press for each plan, then what happens now, in the same place. Under it stands what
+   needs no agent, and nothing else until somebody can answer. */
+.no-agent:not(.writes-on) > :not(.minute, .minute-kinds), .writes-on > .minute-kinds { display: none; }
+.writes-on > .minute { margin-bottom: 24px; }
+.minute-kinds { margin-top: 28px; }
+.minute-plans { max-width: 424px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.minute-plan { width: 136px; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: var(--r-sheet); background: var(--kind); color: var(--words); font: var(--name); }
+/* One line or two, the marks stand in one row. */
+.minute-name { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 36px; }
+.minute-pays { font: var(--second); color: var(--words3); }
+.minute-plan:hover { background: var(--raised); }
+/* All in one white: the maker's colour would make one of them the answer. */
+.minute-mark { color: var(--words); }
+.minute-mark svg { width: 24px; height: 24px; }
+.minute-in { animation: appears var(--changes) var(--lands); }
+.minute-in { display: flex; flex-direction: column; align-items: center; }
+.minute-in.one { margin-top: -44px; }
+.one > .minute-mark { height: 28px; margin-bottom: 16px; }
+.one > .minute-mark svg { width: 28px; height: 28px; }
+.minute-may { width: 100%; max-width: 520px; margin-bottom: 20px; }
+.minute-does { display: flex; align-items: center; gap: 10px; height: 36px; color: var(--words3); font: var(--interface); }
+.minute-else, .minute-ways { margin-top: 12px; }
+.minute-ways { display: flex; justify-content: center; gap: 4px; }
+.minute-details { color: var(--words2); }
+.minute-why { max-width: 440px; margin: -10px 0 18px; color: var(--words2); font: var(--interface); text-align: center; overflow-wrap: anywhere; }
+/* In the least window all of it is there without scrolling. */
+@container pane (max-height: 480px) {
+  .minute .fresh-asks { margin-bottom: 12px; }
+  .minute-plan { height: 52px; flex-direction: row; gap: 10px; }
+  .minute-plan .minute-mark svg { width: 20px; height: 20px; }
+  .minute-plan .minute-name { justify-items: start; min-height: 0; }
+  .minute-in.one { margin-top: 0; }
+  .minute-kinds { margin-top: 8px; }
+}
+.nobody-there { padding: 16px 16px 0; color: var(--words2); font: var(--interface); }
