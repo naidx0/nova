@@ -1,0 +1,106 @@
+//! When the next picture is due. The kit asks Windows with `DwmFlush`, and that answers only once everything of the last
+//! picture was put away: with others at work on the computer 48 to 92 times a second on a screen of 144, while Nova's own
+//! work took 1 ms (`docs/proof/smooth-windows.md`). Windows 11 has a clock for this very thing that keeps the beat of the
+//! screen. The kit's thread that waits for a picture gets that one where it asks for the other. Where there is none, or it
+//! says nothing because the screen is off, it is as it was.
+
+use std::ffi::c_void;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
+
+use windows::Win32::Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::core::{HRESULT, Result, s, w};
+
+type Flush = unsafe extern "system" fn() -> HRESULT;
+type Beat = unsafe extern "system" fn(u32, *const c_void, u32) -> u32;
+
+/// What the kit calls the thread that waits for the next picture.
+const WAITS: &str = "stencil-vsync";
+/// Milliseconds after which a clock that does not strike is none.
+const LOST: u32 = 100;
+
+unsafe extern "C" {
+    /// The line in this program that says where `DwmFlush` is.
+    #[link_name = "__imp_DwmFlush"]
+    static mut FLUSH: Flush;
+}
+
+static REAL: OnceLock<Flush> = OnceLock::new();
+static BEAT: OnceLock<Beat> = OnceLock::new();
+/// How often the kit was given the better one.
+static KEPT: AtomicU32 = AtomicU32::new(0);
+
+/// Before the first window opens.
+pub fn keep() -> Result<()> {
+    if REAL.get().is_some() {
+        return Ok(());
+    }
+    // SAFETY: the call has this shape in every version that has it. Nothing asks for a picture yet.
+    unsafe {
+        let Some(beat) = GetProcAddress(LoadLibraryW(w!("dcomp.dll"))?, s!("DCompositionWaitForCompositorClock"))
+        else {
+            return Ok(());
+        };
+        let _ = BEAT.set(std::mem::transmute::<unsafe extern "system" fn() -> isize, Beat>(beat));
+        crate::pages::swap(&raw mut FLUSH, flush, &REAL)
+    }
+}
+
+/// Stands where the system's own call stood.
+unsafe extern "system" fn flush() -> HRESULT {
+    if std::thread::current().name() == Some(WAITS) && strikes() {
+        KEPT.fetch_add(1, Ordering::Relaxed);
+        return HRESULT(0);
+    }
+    // SAFETY: the system's own, which takes nothing.
+    REAL.get().map_or(HRESULT(-1), |real| unsafe { real() })
+}
+
+/// Waits for the next strike. One that comes at once counts for the kit as none, and it would sleep past the one after it
+/// with a clock of its own. So then it is the one after it.
+fn strikes() -> bool {
+    let Some(beat) = BEAT.get() else { return false };
+    let began = Instant::now();
+    // SAFETY: it waits for nothing else, and for no longer than told.
+    let struck = || unsafe { beat(0, std::ptr::null(), LOST) } == 0;
+    struck() && (began.elapsed().as_secs_f64() >= apart() / 4.0 || struck())
+}
+
+/// Seconds from one picture of the screen to the next, as the kit counts them.
+pub fn apart() -> f64 {
+    let mut it = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    // SAFETY: it fills in what we gave it, which says how large it is.
+    let _ = unsafe { DwmGetCompositionTimingInfo(Default::default(), &mut it) };
+    f64::from(it.rateRefresh.uiDenominator) / f64::from(it.rateRefresh.uiNumerator.max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Dwm::DwmFlush;
+
+    /// Red without the line in `keep`: the kit's thread then waits for `DwmFlush` itself.
+    #[test]
+    fn the_thread_that_waits_for_a_picture_gets_the_clock_of_the_screen() {
+        keep().unwrap();
+        if BEAT.get().is_none() {
+            return;
+        }
+        let asks = |name: &str| {
+            let asks = || (0..5).map(|_| unsafe { DwmFlush() }).filter(Result::is_ok).count();
+            let before = KEPT.load(Ordering::Relaxed);
+            let answers = std::thread::Builder::new().name(name.into()).spawn(asks).unwrap().join().unwrap();
+            (answers, KEPT.load(Ordering::Relaxed) - before)
+        };
+        // Where no screen is on the clock says nothing, and the old way has to answer. Without any screen neither does, and
+        // the kit has to hear that too.
+        let (on, answers) = (strikes(), if crate::tests::has_screen() { 5 } else { 0 });
+        if answers == 0 {
+            println!("NOT CHECKED: there is no screen here whose beat one could keep");
+        }
+        assert_eq!(asks(WAITS), (answers, if on { 5 } else { 0 }));
+        assert_eq!(asks("another"), (answers, 0), "who wants to know that all is on the screen gets what it asked for");
+    }
+}
