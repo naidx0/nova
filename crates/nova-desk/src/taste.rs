@@ -1,0 +1,456 @@
+//! What the person set, and what they are known by here: the same in each of their windows. Tabs, folds and widths belong to
+//! one window (`places.rs`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use nova_model::{HostId, Ms, Pick, ThingId, WorkspaceId, health::By};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::groups::Lines;
+use crate::hints::Help;
+use crate::leans::Leans;
+use crate::models::{STARS, Star};
+use crate::places::Fact;
+use crate::{Desk, Out};
+
+pub const PIECE: &str = "taste";
+/// The pieces that are the same in every window of the person, by their names.
+pub const SHARED: [&str; 4] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE];
+
+/// What agents do where the person is signed in and said nothing of that site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignIns {
+    /// They work there as the person.
+    Everywhere,
+    /// They stay out and do not ask.
+    Never,
+    /// Also for what a later Nova wrote: it opens nothing.
+    #[default]
+    #[serde(other)]
+    Ask,
+}
+
+/// How light the window is, from the lightest to the darkest. `looks.css` in the window has the colours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ground {
+    Dusk,
+    /// Night with a frame that is almost black.
+    Ultra,
+    Black,
+    /// Also for what a later Nova wrote.
+    #[default]
+    #[serde(other)]
+    Night,
+}
+
+impl Ground {
+    pub const ALL: [Self; 4] = [Self::Dusk, Self::Night, Self::Ultra, Self::Black];
+
+    /// For the code, and as it is kept.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dusk => "dusk",
+            Self::Night => "night",
+            Self::Ultra => "ultra",
+            Self::Black => "black",
+        }
+    }
+
+    /// While there were two of them it was kept whether the frame is black. It still is, for who goes back to that Nova, and
+    /// what they choose there holds here.
+    pub fn with(self, black_frame: bool) -> Self {
+        match self {
+            _ if black_frame == self.is_black() => self,
+            _ if black_frame => Self::Ultra,
+            _ => Self::Night,
+        }
+    }
+
+    pub fn is_black(self) -> bool {
+        matches!(self, Self::Ultra | Self::Black)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dusk => "Dusk",
+            Self::Night => "Night",
+            Self::Ultra => "Ultra dark",
+            Self::Black => "Black",
+        }
+    }
+}
+
+/// Up to the first of these files all of it lay among the places, under the same names.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Taste {
+    /// Groups of the list that the person made and in which nothing is yet.
+    pub groups: BTreeSet<String>,
+    /// In which order the pages stood in the groups of tabs that were closed here.
+    pub bundled: BTreeMap<String, Vec<ThingId>>,
+    pub lines: Lines,
+    /// What the line at the bottom does not show.
+    pub quiet: BTreeSet<Fact>,
+    /// What it shows only when it was asked for.
+    pub also: BTreeSet<Fact>,
+    pub no_disk: bool,
+    /// Which kinds of folders lay on the disk of a computer last time.
+    pub folders: BTreeMap<HostId, Vec<By>>,
+    /// The line at the bottom from left to right, by the names of what it shows. Empty: as it comes.
+    pub foot: Vec<String>,
+    /// How the box does not help.
+    pub no_help: BTreeSet<Help>,
+    /// Beside those, for an older Nova knows no more kinds of them.
+    pub no_learning: bool,
+    /// The guesses of an agent's program, and the words behind the caret.
+    pub guess_rests: crate::hints::Rests,
+    pub word_rests: crate::hints::Rests,
+    /// Nova's sign in the dock or the task bar has no number.
+    pub no_number: bool,
+    /// When the person last had the Inbox in front of them.
+    pub looked: Ms,
+    /// Services that the person does not want offered in this project.
+    pub not_now: BTreeSet<(Option<WorkspaceId>, String)>,
+    /// Whether updates of agents shall come by themselves was asked, and is not asked again.
+    pub asked_updates: bool,
+    /// GitHub was there when it was asked last.
+    pub github: bool,
+    /// The person said that an admin has to let Nova into their Slack first.
+    pub slack_waits: bool,
+    /// The local default kept by older windows.
+    pub pick: Option<Pick>,
+    /// A program may offer different models on each computer, even with the same name.
+    pub picks: BTreeMap<HostId, Pick>,
+    /// What was taken last behind `@` and `/`, as it stood in the box.
+    pub named: Vec<String>,
+    /// With what the web is searched. Nothing is the first way there is.
+    pub search: Option<String>,
+    /// The system says nothing when something needs the person who is in another program.
+    pub silent: bool,
+    /// Also what waits in the Inbox and what is done brings a card or a message, and not only what an agent asks.
+    pub every: bool,
+    /// What the person made of words that could be for the web or for an agent.
+    pub leans: Leans,
+    /// How large everything is, in percent. Nothing is as it comes.
+    pub size: Option<u16>,
+    /// Pages of agents stand beside from the beginning.
+    pub pages_beside: bool,
+    /// Agents may look up where the person was on the web.
+    pub shows_visits: bool,
+    /// Whether agents work with the sign-ins of the person.
+    pub sign_ins: SignIns,
+    /// The sites for which the person said it otherwise: open to agents, or closed.
+    pub signed: BTreeMap<String, bool>,
+    /// The bookmarks stand under the address of a page.
+    pub marks_bar: bool,
+    /// `ground` in the words of an older Nova.
+    pub black_frame: bool,
+    pub ground: Ground,
+    /// How the person looks at the Inbox.
+    pub table: crate::table::Table,
+    /// When somebody last had Nova's talk in front of them.
+    pub nova_seen: Ms,
+}
+
+/// What was read of it, and what the window shows of it.
+#[derive(Default)]
+pub(crate) struct Was {
+    /// As it is on the disk.
+    kept: Vec<u8>,
+    shown: Taste,
+    /// What this window changed of it since the others were told, by its names.
+    news: Map<String, Value>,
+    /// It still lies among the places alone.
+    moves: bool,
+    /// Favourites that were put or taken here since the others were told.
+    pub stars: Vec<(Star, bool)>,
+}
+
+impl Was {
+    fn on_disk(&self) -> Taste {
+        serde_json::from_slice(&self.kept).unwrap_or_default()
+    }
+}
+
+impl Taste {
+    fn parts(&self) -> Map<String, Value> {
+        if let Ok(Value::Object(all)) = serde_json::to_value(self) { all } else { Map::new() }
+    }
+
+    /// The same with what another window changed of it.
+    fn with(&self, news: &Map<String, Value>) -> Option<Self> {
+        let mut all = self.parts();
+        all.extend(news.clone());
+        let mut it: Self = serde_json::from_value(Value::Object(all)).ok()?;
+        // Both windows say these by themselves, and the later one is so.
+        (it.looked, it.nova_seen) = (it.looked.max(self.looked), it.nova_seen.max(self.nova_seen));
+        Some(it)
+    }
+}
+
+impl Desk {
+    /// Its own file, or the places from before there was one.
+    pub(crate) fn read_taste(&mut self, own: Option<Vec<u8>>, places: Option<&[u8]>) -> bool {
+        self.taste_was.moves = own.is_none() && places.is_some();
+        let Some(bytes) = own.as_deref().or(places) else { return true };
+        let Ok(taste) = serde_json::from_slice(bytes) else { return own.is_none() };
+        self.taste = taste;
+        self.taste_was.kept = own.unwrap_or_default();
+        true
+    }
+
+    /// What the other windows have to hear of one of `SHARED` that this one just wrote. Of the taste only what changed here:
+    /// they may have changed something else in the same moment.
+    pub fn shares(&mut self, name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+        if name == STARS {
+            let news = std::mem::take(&mut self.taste_was.stars);
+            return (!news.is_empty()).then(|| serde_json::to_vec(&news).unwrap_or_default());
+        }
+        if name == crate::habits::PIECE {
+            let news = std::mem::take(&mut self.lessons);
+            return (!news.is_empty()).then(|| serde_json::to_vec(&news).unwrap_or_default());
+        }
+        if name != PIECE {
+            return Some(bytes.to_vec());
+        }
+        let news = std::mem::take(&mut self.taste_was.news);
+        (!news.is_empty()).then(|| serde_json::to_vec(&news).unwrap_or_default())
+    }
+
+    /// One of `SHARED` is another in another window of the person. Gives what is on the disk with it.
+    pub fn hear_shared(&mut self, name: &str, bytes: &[u8]) -> Vec<u8> {
+        if name == STARS {
+            for (star, is) in serde_json::from_slice::<Vec<(Star, bool)>>(bytes).unwrap_or_default() {
+                self.stars.retain(|it| is || *it != star);
+                if is && !self.stars.contains(&star) {
+                    self.stars.push(star);
+                }
+            }
+            return serde_json::to_vec(&self.stars).unwrap_or_default();
+        } else if name == crate::habits::PIECE {
+            let all: Vec<crate::habits::Lesson> = serde_json::from_slice(bytes).unwrap_or_default();
+            let habits = self.habits_mut();
+            all.iter().for_each(|it| habits.takes(it));
+            return serde_json::to_vec(habits).unwrap_or_default();
+        } else if name == PIECE {
+            self.hear_taste(bytes);
+            return self.taste_was.kept.clone();
+        }
+        bytes.to_vec()
+    }
+
+    fn hear_taste(&mut self, bytes: &[u8]) {
+        let Ok(news) = serde_json::from_slice::<Map<_, _>>(bytes) else { return };
+        // What was set here and not written yet stays set, and is still news for the others.
+        let (Some(kept), Some(taste)) = (self.taste_was.on_disk().with(&news), self.taste.with(&news)) else { return };
+        self.taste_was.kept = serde_json::to_vec(&kept).unwrap_or_default();
+        self.stale |= taste != self.taste;
+        let was = std::mem::replace(&mut self.taste, taste).table;
+        self.table_is(&was);
+    }
+
+    /// Whether anything of it is another since the last time.
+    pub(crate) fn keep_taste(&mut self) -> bool {
+        let first = self.taste_was.kept.is_empty();
+        let changed = self.taste_was.shown != self.taste;
+        if first || changed {
+            let bytes = serde_json::to_vec(&self.taste).unwrap_or_default();
+            if bytes != self.taste_was.kept {
+                let was = self.taste_was.on_disk().parts();
+                let news = self.taste.parts().into_iter().filter(|(name, is)| was.get(name) != Some(is));
+                self.taste_was.news.extend(news);
+                // The places are written without it next, so it has to be there before.
+                let now = std::mem::take(&mut self.taste_was.moves);
+                self.outs.push(Out::Keep { name: PIECE.into(), bytes: Some(bytes.clone()), now });
+                self.taste_was.kept = bytes;
+            }
+            self.taste_was.shown = self.taste.clone();
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::{Show, Strip};
+
+    /// What a window from before wrote among its places, in its words.
+    fn old() -> Value {
+        json!({
+            "groups": ["Release"], "bundled": {}, "lines": "three", "quiet": ["branch"], "also": ["network"], "no_disk": true,
+            "foot": ["memory", "processor"], "no_help": ["slips"], "no_number": true, "looked": 7, "not_now": [], "github": true,
+            "pick": null, "picks": {}, "named": ["@pay.ts"], "search": "https://find.example/?q=%s", "silent": true,
+            "size": 120, "pages_beside": true, "shows_visits": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
+            "table": crate::table::Table { together: crate::table::Together::State, reads: Some(400), ..Default::default() },
+        })
+    }
+
+    fn kept(desk: &mut Desk) -> Vec<(String, Vec<u8>, bool)> {
+        let all = desk.take().into_iter();
+        all.filter_map(|it| if let Out::Keep { name, bytes, now } = it { Some((name, bytes?, now)) } else { None })
+            .collect()
+    }
+
+    fn open(all: impl IntoIterator<Item = (String, Vec<u8>)>) -> Desk {
+        let mut desk = Desk::open(all, 1_000, [7; 16]);
+        desk.link(crate::HERE);
+        desk
+    }
+
+    /// A window with three tabs, and the files that one from before had of it. An empty tab would go at the next start.
+    fn from_before() -> (Desk, BTreeMap<String, Vec<u8>>) {
+        let mut desk = open([]);
+        for n in 1..=3 {
+            let thing = desk.new_tab(Strip::Agent);
+            desk.typed(thing, &format!("Words {n}"));
+        }
+        let mut all: BTreeMap<_, _> = kept(&mut desk).into_iter().map(|it| (it.0, it.1)).collect();
+        all.remove(PIECE).expect("it was written");
+        let mut places: Value = serde_json::from_slice(&all["places"]).unwrap();
+        assert!(
+            old().as_object().unwrap().keys().all(|key| places.get(key).is_none()),
+            "none of it is a place: {places}"
+        );
+        places.as_object_mut().unwrap().extend(old().as_object().unwrap().clone());
+        all.insert("places".into(), serde_json::to_vec(&places).unwrap());
+        (desk, all)
+    }
+
+    #[test]
+    fn the_places_of_an_older_window_lose_no_tab_and_no_setting() {
+        let (was, mut files) = from_before();
+        let mut desk = open(files.clone());
+        assert_eq!(desk.places, was.places);
+        assert_eq!(desk.places.tabs.len(), 3);
+        let has = serde_json::to_value(&desk.taste).unwrap();
+        for (key, was) in old().as_object().unwrap() {
+            assert_eq!(&has[key], was, "{key}");
+        }
+        assert_eq!(desk.ground(), Ground::Ultra, "who had a black frame keeps it");
+        // It is on the disk before the places are written without it.
+        let all = kept(&mut desk);
+        let at =
+            |name: &str| all.iter().position(|it| it.0 == name).unwrap_or_else(|| panic!("{name} was not written"));
+        assert!(at(PIECE) < at("places") && all[at(PIECE)].2, "at once, and first");
+        // The next start has two files, in any order.
+        files.extend(all.into_iter().map(|it| (it.0, it.1)));
+        for turned in [false, true] {
+            let mut files: Vec<_> = files.clone().into_iter().collect();
+            if turned {
+                files.reverse();
+            }
+            let again = open(files);
+            assert_eq!((&again.places, &again.taste), (&desk.places, &desk.taste));
+        }
+    }
+
+    #[test]
+    fn each_ground_is_kept_and_an_older_nova_knows_which_of_its_two_that_is() {
+        let of = |taste: Value| {
+            let mut desk = open([]);
+            desk.taste = serde_json::from_value(taste).unwrap();
+            desk
+        };
+        for ground in Ground::ALL {
+            let mut desk = open([]);
+            desk.set("frame", ground.key());
+            assert_eq!(desk.ground(), ground);
+            let mut has = serde_json::to_value(&desk.taste).unwrap();
+            assert_eq!(has["black_frame"], matches!(ground, Ground::Ultra | Ground::Black));
+            assert_eq!(of(has.clone()).ground(), ground, "the next start");
+            // The older one knows only its own word, and the other one is chosen there.
+            has["black_frame"] = json!(!ground.is_black());
+            assert_eq!(of(has).ground(), if ground.is_black() { Ground::Night } else { Ground::Ultra });
+        }
+        assert_eq!(of(json!({ "black_frame": true })).ground(), Ground::Ultra);
+        assert_eq!(of(json!({})).ground(), Ground::Night);
+        let later = of(json!({ "ground": "paper", "silent": true }));
+        assert_eq!((later.ground(), later.taste.silent), (Ground::Night, true), "nothing else is lost with it");
+    }
+
+    #[test]
+    fn what_is_set_in_one_window_is_so_in_the_other_at_once_and_its_tabs_stay() {
+        let (mut one, mut other) = (open([]), open([]));
+        one.new_tab(Strip::Agent);
+        other.new_tab(Strip::Agent);
+        other.new_tab(Strip::Agent);
+        (kept(&mut one), kept(&mut other));
+        let tabs = other.places.clone();
+        one.set("lines", "3");
+        one.resize(1);
+        let all = kept(&mut one);
+        let [(name, bytes, now)] = &all[..] else {
+            panic!("only what was set: {:?}", all.iter().map(|it| &it.0).collect::<Vec<_>>())
+        };
+        assert_eq!((name.as_str(), *now), (PIECE, false));
+        other.hear_taste(bytes);
+        assert_eq!((&other.taste, &other.places), (&one.taste, &tabs));
+        let outs = other.take();
+        assert!(outs.iter().any(|it| matches!(it, Out::Show(Show::Tabs))), "it is drawn");
+        assert!(!outs.iter().any(|it| matches!(it, Out::Keep { .. })), "who changed it wrote it down");
+        other.hear_taste(bytes);
+        assert!(other.take().is_empty(), "nothing is new");
+    }
+
+    #[test]
+    fn two_windows_that_change_something_at_once_have_both_and_the_later_time() {
+        let (mut one, mut other) = (open([]), open([]));
+        (kept(&mut one), kept(&mut other));
+        one.shares(PIECE, &[]);
+        other.shares(PIECE, &[]);
+        one.set("lines", "3");
+        one.taste.looked = 50;
+        other.resize(1);
+        other.taste.looked = 70;
+        let mut says = |desk: &mut Desk| {
+            let bytes = kept(desk).into_iter().find(|it| it.0 == PIECE).unwrap().1;
+            desk.shares(PIECE, &bytes).unwrap()
+        };
+        let (from_one, from_other) = (says(&mut one), says(&mut other));
+        let named: Map<String, Value> = serde_json::from_slice(&from_one).unwrap();
+        assert_eq!(named.keys().collect::<Vec<_>>(), ["lines", "looked"], "only what changed");
+        // Set and not written yet when the news of the other come.
+        one.taste.silent = true;
+        let disk = [one.hear_shared(PIECE, &from_other), other.hear_shared(PIECE, &from_one)];
+        assert_eq!(disk[0], disk[1], "both write the same");
+        let late = says(&mut one);
+        other.hear_shared(PIECE, &late);
+        assert_eq!(one.taste, other.taste);
+        assert_eq!((one.taste.looked, one.taste.silent, one.lines()), (70, true, Lines::Three));
+        assert_ne!(one.taste.size, None);
+    }
+
+    #[test]
+    fn favourites_that_two_windows_change_at_once_are_all_kept() {
+        let star = |id: &str| ("codex".to_owned(), Some(id.to_owned()));
+        let files = [(STARS.to_owned(), serde_json::to_vec(&[star("old")]).unwrap())];
+        let (mut one, mut other) = (open(files.clone()), open(files));
+        // As `star_model` leaves it: one puts two and takes one of them again, the other takes the old one.
+        one.stars.push(star("new"));
+        one.taste_was.stars.extend([(star("new"), true), (star("gone"), true), (star("gone"), false)]);
+        other.stars.clear();
+        other.taste_was.stars.push((star("old"), false));
+        let (from_one, from_other) = (one.shares(STARS, b"").unwrap(), other.shares(STARS, b"").unwrap());
+        let disk = [one.hear_shared(STARS, &from_other), other.hear_shared(STARS, &from_one)];
+        assert_eq!((&one.stars, &other.stars), (&vec![star("new")], &vec![star("new")]));
+        assert_eq!(disk[0], disk[1], "both write the same");
+        assert!(one.shares(STARS, b"").is_none(), "it is said once");
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_beside_and_said() {
+        let (_, mut files) = from_before();
+        files.insert(PIECE.into(), b"{".to_vec());
+        let mut desk = open(files);
+        assert_eq!(desk.places.tabs.len(), 3);
+        assert!(kept(&mut desk).iter().any(|it| it.0 == format!("unread-{PIECE}") && it.1 == b"{"));
+    }
+}
