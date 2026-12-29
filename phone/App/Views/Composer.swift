@@ -30,7 +30,7 @@ struct Composer: View {
                 }
                 .scrollIndicators(.hidden)
             }
-            if let prompt = address.prompt, !size.isAccessibilitySize || focused && !desk.text.isEmpty {
+            if let prompt = address.prompt, focused && !desk.text.isEmpty {
                 Label(prompt, systemImage: "arrowshape.turn.up.left.fill")
                     .font(.footnote).foregroundStyle(Ink.ask).lineLimit(2)
                     .padding(.horizontal, 12)
@@ -41,7 +41,7 @@ struct Composer: View {
                         field(address)
                         HStack(spacing: 8) {
                             PhotoButton(desk: desk)
-                            NewWork(desk: desk)
+                            if focused || desk.asksWho { NewWork(desk: desk) }
                             Spacer(minLength: 0)
                             action(address)
                         }
@@ -54,7 +54,7 @@ struct Composer: View {
                     }
                 }
             }
-            if !size.isAccessibilitySize { NewWork(desk: desk) }
+            if !size.isAccessibilitySize && (focused || desk.asksWho) { NewWork(desk: desk) }
         }
         .onChange(of: desk.places != nil, initial: true) { _, fresh in
             if fresh { focused = true }
@@ -115,6 +115,7 @@ struct Composer: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(empty ? Color.gray : Color.white)
+                .opacity(empty ? 0.42 : 1)
                 .disabled(empty || !desk.uploading.isEmpty)
                 .accessibilityIdentifier("send")
             }

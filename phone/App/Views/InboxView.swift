@@ -24,7 +24,7 @@ struct InboxView: View {
                                        systemImage: "tray")
             }
         }
-        .navigationTitle("Inbox")
+        .modifier(ListTitle(title: "Inbox"))
     }
 }
 

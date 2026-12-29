@@ -104,24 +104,13 @@ enum ReadingBlock: Sendable, Equatable {
     }
 }
 
-/// The shared desk puts a timed work disclosure above its final words. Present it
-/// immediately below those words, leaving row identity and wire splice order alone.
-/// Never associate a duration across a question, a message or a live response.
-func readingOrder(_ rows: [TalkRow]) -> [TalkRow] {
-    var result = rows
-    var index = rows.startIndex
-    while index < rows.count {
-        let start = index
-        index += 1
-        guard rows[start].fold != nil else { continue }
-        while index < rows.count && rows[index].inside != nil { index += 1 }
-        if index < rows.count, rows[index].md == true, rows[index].live == false {
-            result[start] = rows[index]
-            result.replaceSubrange((start + 1)...index, with: rows[start..<index])
-            index += 1
-        }
+/// Preserve the desk's chronological order, including work before the final
+/// answer. Only the latest finished answer gets a persistent copy control.
+struct Transcript {
+    let rows: [TalkRow]
+    var newest: String? {
+        rows.last { $0.md == true && $0.live == false && $0.text?.isEmpty == false }?.id
     }
-    return result
 }
 
 enum StreamingText {

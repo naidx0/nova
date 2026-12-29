@@ -77,7 +77,8 @@ struct NewWork: View {
             .accessibilityValue(places.project)
             .accessibilityIdentifier("work.project")
         }
-        if let model = desk.model?.first {
+        if let names = desk.model {
+            let model = names.filter { !$0.isEmpty }.joined(separator: ", ")
             Button {
                 showModels(thread)
             } label: {
@@ -95,8 +96,8 @@ private struct WorkLabel: View {
     let sign: String
 
     var body: some View {
-        Label(name, systemImage: sign).lineLimit(1)
-        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+        Label(name, systemImage: sign).fixedSize(horizontal: false, vertical: true)
+        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
     }
 }

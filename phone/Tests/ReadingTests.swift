@@ -41,7 +41,7 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(ReadingBlock.parse("```rust\n-1\n\n| no |"), [.code("-1\n\n| no |")])
     }
 
-    func testDurationAndStepsStayTogetherBelowTheAnswer() throws {
+    func testDurationAndStepsStayTogetherBeforeTheAnswer() throws {
         let rows = try JSONDecoder().decode([TalkRow].self, from: Data(#"""
         [
           {"id":"a","by":"you","text":"Check"},
@@ -53,8 +53,10 @@ final class ReadingTests: XCTestCase {
           {"id":"live","md":true,"text":"Going","live":true}
         ]
         """#.utf8))
-        XCTAssertEqual(readingOrder(rows).map(\.id), ["a","reply","fold","step","next","question","live"])
-        XCTAssertEqual(readingOrder(rows)[2].fold, "Worked for 7 s")
+        XCTAssertEqual(Transcript(rows: rows).rows.map(\.id), ["a","fold","step","reply","next","question","live"])
+        XCTAssertEqual(Transcript(rows: rows).rows[1].fold, "Worked for 7 s")
+        XCTAssertEqual(Transcript(rows: rows).newest, "reply")
+        XCTAssertNil(Transcript(rows: Array(rows.suffix(3))).newest)
     }
 }
 

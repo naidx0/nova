@@ -52,6 +52,7 @@ struct SessionLabel: View {
                 if let computer = session.computer {
                     HStack(spacing: 4) {
                         if session.reach == "Away" { Image(systemName: "wifi.slash") }
+                        if session.reach == "Connecting" { Image(systemName: "clock") }
                         Text(computer).lineLimit(size.isAccessibilitySize ? nil : 1)
                     }
                     .font(.footnote).foregroundStyle(Ink.quiet)
@@ -67,7 +68,8 @@ struct SessionLabel: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([session.name, status.2, detail, session.computer,
-                             session.reach == "Away" ? "Offline" : nil, time]
+                             session.reach == "Away" ? "Offline" : nil,
+                             session.reach == "Connecting" ? "Connecting" : nil, time]
             .compactMap { $0 }.joined(separator: ", "))
     }
 

@@ -13,10 +13,34 @@ enum Ink {
     static let stopped = Color(red: 1, green: 107 / 255, blue: 87 / 255)
 }
 
+/// Keep the title beside the navigation controls. Compare the offset with the
+/// current safe area so the search drawer does not set the initial title size.
+struct ListTitle: ViewModifier {
+    let title: String
+    @State private var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .toolbarTitleDisplayMode(compact ? .inline : .inlineLarge)
+            .onScrollGeometryChange(for: Int.self) { geometry in
+                let distance = geometry.contentOffset.y + geometry.contentInsets.top
+                return distance > 40 ? 1 : (distance < 8 ? -1 : 0)
+            } action: { _, zone in
+                guard zone != 0, compact != (zone > 0) else { return }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
+                    compact = zone > 0
+                }
+            }
+    }
+}
+
 struct NovaView: View {
     @Bindable var desk: PhoneDesk
     let pair: (PairMode) -> Void
     @State private var search = ""
+    @ScaledMetric(relativeTo: .body) private var toolbarClearance: CGFloat = 72
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("ultraDark") private var ultra = false
@@ -156,6 +180,8 @@ struct NovaView: View {
                                 .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .bottom).combined(with: .opacity))
                         }
                     }
+                    .opacity(entry.session.reach == "Connecting" ? 0.68 : 1)
+                    .animation(.easeOut(duration: 0.2), value: entry.session.reach == "Connecting")
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -168,7 +194,9 @@ struct NovaView: View {
         .animation(movement, value: desk.threads.map(\.id))
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
-        .contentMargins(.bottom, 86, for: .scrollContent)
+        // Reserve scrollable space for the floating controls, including when
+        // the last computer and its status occupy separate lines at large type.
+        .safeAreaPadding(.bottom, min(128, max(80, toolbarClearance)))
         .toolbarBackground(.visible, for: .bottomBar)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -177,8 +205,7 @@ struct NovaView: View {
                 ContentUnavailableView(desk.reach, systemImage: "desktopcomputer")
             }
         }
-        .navigationTitle("Sessions")
-        .navigationBarTitleDisplayMode(.large)
+        .modifier(ListTitle(title: "Sessions"))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: PhoneDesk.Page.computers) {

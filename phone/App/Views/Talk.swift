@@ -72,8 +72,10 @@ struct Talk: View {
                         }
                         .disabled(desk.locked)
                     }
-                    ForEach(readingOrder(desk.rows)) { row in
-                        TalkItem(row: row, desk: desk).equatable()
+                    let transcript = Transcript(rows: desk.rows)
+                    let newest = transcript.newest
+                    ForEach(transcript.rows) { row in
+                        TalkItem(row: row, desk: desk, newest: row.id == newest).equatable()
                             .transition(reduceMotion || row.by != "you" ? .opacity :
                                 .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
                     }
@@ -125,11 +127,13 @@ struct Talk: View {
 
 private struct TalkItem: View, Equatable {
     nonisolated static func == (lhs: TalkItem, rhs: TalkItem) -> Bool {
-        lhs.row == rhs.row && lhs.desk === rhs.desk
+        lhs.row == rhs.row && lhs.desk === rhs.desk && lhs.newest == rhs.newest
     }
 
     let row: TalkRow
     let desk: PhoneDesk
+    let newest: Bool
+    @State private var selecting = false
 
     var body: some View {
         #if DEBUG && targetEnvironment(simulator)
@@ -185,11 +189,29 @@ private struct TalkItem: View, Equatable {
             }
         } else {
             if let from = row.from { Text(from).font(.subheadline).foregroundStyle(Ink.quiet) }
-            AnswerText(text: text, rowID: row.id, markdown: row.md == true, live: row.live, paragraphs: row.paragraphs)
+            let content = AnswerText(text: text, rowID: row.id, markdown: row.md == true,
+                                     live: row.live, paragraphs: row.paragraphs)
                 .foregroundStyle(Ink.answer)
-                .textSelection(.enabled)
             if row.md == true && row.live == false {
-                CopyAnswer(text: text)
+                content
+                    .contextMenu {
+                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                        Button("Select text", systemImage: "selection.pin.in.out") { selecting = true }
+                        ShareLink(item: text)
+                    }
+                    .sheet(isPresented: $selecting) {
+                        NavigationStack {
+                            ScrollView {
+                                Text(verbatim: text).textSelection(.enabled).padding()
+                            }
+                            .navigationTitle("Select text")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar { Button("Done") { selecting = false } }
+                        }
+                    }
+                if newest { CopyAnswer(text: text) }
+            } else {
+                content.textSelection(.enabled)
             }
         }
     }
