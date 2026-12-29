@@ -1,0 +1,537 @@
+//! Everything that came in, from everywhere, as one kind of thing: a talk with people in it. The words lie in a file of
+//! their own (`nova-brain`), and a window gets only what it shows.
+
+use crate::{DecisionId, HostId, Ms, Pick, ThingId};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Parts of the week in the river, three hours each.
+pub const PARTS: usize = 56;
+pub const PART: Ms = 3 * 3_600_000;
+/// What was done with talks can be taken back for so long.
+pub const BACK: Ms = 30 * 24 * 3_600_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Mail,
+    Message,
+    Meeting,
+    Agent,
+    /// GitHub, Linear and whatever else brings cards.
+    Service,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stand {
+    #[default]
+    New,
+    Seen,
+    Later,
+    Done,
+}
+
+/// Where things come from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feed {
+    pub key: String,
+    pub kind: Kind,
+    pub name: String,
+    pub on: bool,
+    /// Agents may read it. Anybody can have written what is in it, so the person says so first.
+    pub agents: bool,
+    /// Once a day newer talks of it go to the model of Nova. The person says that by itself, and `agents` first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
+    /// How many talks of it are open, and of these worth the person's time.
+    pub open: u32,
+    #[serde(default)]
+    pub worth: u32,
+    #[serde(default)]
+    pub later: u32,
+    pub looked: Ms,
+    /// What the site is called where its letters can be opened. Empty: nobody knows one, or the engine is older.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub site: String,
+    /// Why the last look brought nothing. Empty: it went well.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wrong: String,
+    /// How much came in each part of the last week, the oldest first.
+    pub parts: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Talk {
+    pub id: i64,
+    pub feed: String,
+    pub kind: Kind,
+    /// What it is called where it came from. On another computer with the same mailbox or service it is the same talk. Empty:
+    /// it is only here, or an older engine says it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub same: String,
+    pub title: String,
+    pub who: String,
+    pub line: String,
+    pub at: Ms,
+    pub many: u32,
+    pub stand: Stand,
+    /// Somebody waits for a word of the person.
+    pub waits: bool,
+    /// Sent to many at once.
+    pub bulk: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Ms>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thing: Option<ThingId>,
+    /// The card that it came as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<DecisionId>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub topic: String,
+    /// It is worth the person's time, and why or why not.
+    #[serde(default)]
+    pub worth: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: i64,
+    pub who: String,
+    pub mine: bool,
+    pub at: Ms,
+    pub text: String,
+}
+
+/// Where in a letter that begins what it only repeats of the ones before: all after it. Its length: it repeats nothing,
+/// or answers in between, or passes something on, which is what it is about.
+pub fn repeats_from(text: &str) -> usize {
+    let begins = |line: &str| {
+        let low = line.trim().to_lowercase();
+        let wrote = ["wrote:", "schrieb:", "crit :", "crit:", "escribi\u{f3}:"].iter().any(|end| low.ends_with(end));
+        wrote || low.starts_with('-') && low.contains("original message") || low.starts_with("_____")
+    };
+    let quote = |line: &str| line.trim_start().starts_with('>');
+    let (mut at, mut lines) = (0, vec![]);
+    for line in text.split_inclusive('\n') {
+        lines.push((at, line));
+        at += line.len();
+    }
+    let Some(first) = lines.iter().position(|it| begins(it.1) || quote(it.1)) else { return text.len() };
+    let rest = &lines[first + usize::from(begins(lines[first].1))..];
+    let marked = rest.iter().find(|it| !it.1.trim().is_empty()).is_none_or(|it| quote(it.1));
+    let between = marked && rest.iter().any(|it| !it.1.trim().is_empty() && !quote(it.1) && !begins(it.1));
+    // "On Monday Ada" and "wrote:" can be two lines.
+    let two = first > 0 && begins(lines[first].1) && lines[first - 1].1.trim_start().starts_with("On ");
+    let from = lines[first - usize::from(two)].0;
+    if between || text[..from].trim().is_empty() { text.len() } else { from }
+}
+
+/// What was learned, with the talk that says so.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fact {
+    pub id: i64,
+    pub text: String,
+    pub talk: i64,
+    pub at: Ms,
+    /// Of that talk: where it is from, what it is about, who said the last of it, and what.
+    #[serde(default)]
+    pub feed: String,
+    #[serde(default)]
+    pub about: String,
+    #[serde(default)]
+    pub who: String,
+    #[serde(default)]
+    pub said: String,
+    /// From then on it does not hold any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Ms>,
+}
+
+/// What was put in order while nobody looked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dream {
+    pub at: Ms,
+    pub came: u32,
+    pub waits: u32,
+    pub sorted: u32,
+    pub facts: Vec<Fact>,
+}
+
+/// An agent did this with so many talks, all at once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sorting {
+    /// With this number it is taken back.
+    pub batch: i64,
+    pub by: ThingId,
+    pub many: u32,
+    /// "to done"
+    pub to: String,
+    pub at: Ms,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stream {
+    pub feeds: Vec<Feed>,
+    pub talks: Vec<Talk>,
+    /// There are more like these.
+    pub more: bool,
+    /// Open now, and of these who waits.
+    pub open: u32,
+    pub waits: u32,
+    /// Open and worth the person's time.
+    #[serde(default)]
+    pub worth: u32,
+    /// Open cards of letters that have their talk here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub letters: Vec<DecisionId>,
+    #[serde(default)]
+    pub later: u32,
+    /// How many of the open ones lie in each pile, in the order of `Pile`.
+    #[serde(default)]
+    pub piles: [u32; 3],
+    /// Everything that was learned of what came in.
+    #[serde(default)]
+    pub learned: u32,
+    pub dream: Option<Dream>,
+    /// What agents did in the last day, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sorted: Vec<Sorting>,
+    /// The model that reads what the rules leave open. Nothing: the person chose none. And which agents can,
+    /// each with who gets the words. Empty: that hangs on the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader: Option<Pick>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readers: Vec<(String, String)>,
+    /// What one can choose among these. Nothing: this engine is older and knows no filters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sifts: Option<Sifts>,
+    /// The end of the last part of the river.
+    pub now: Ms,
+}
+
+/// Whose name what the reading of letters took has in Usage, in the place of an agent.
+pub const LETTERS: &str = "letters";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Which {
+    #[default]
+    Open,
+    Later,
+    Done,
+}
+
+/// What is looked at first, and what can wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pile {
+    /// Somebody wrote it.
+    People,
+    /// A service, an agent or a machine did.
+    Updates,
+    /// It went to many at once.
+    Letters,
+}
+
+/// A pull request as it stands there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pull {
+    pub number: u64,
+    pub title: String,
+    /// `open`, `draft`, `merged` or `closed`.
+    pub state: String,
+    pub who: String,
+    pub from: String,
+    pub into: String,
+    pub body: String,
+    pub at: Ms,
+    /// Whether it goes in without a conflict. Nothing: GitHub is still at it.
+    pub fits: Option<bool>,
+    pub commits: Vec<String>,
+    /// Lines added and removed in each.
+    pub files: Vec<(String, u32, u32)>,
+    /// Passed, failed, or nothing while it runs.
+    pub checks: Vec<(String, Option<bool>)>,
+    pub said: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Look {
+    #[serde(default)]
+    pub words: String,
+    #[serde(default)]
+    pub feed: Option<String>,
+    #[serde(default)]
+    pub which: Which,
+    #[serde(default)]
+    pub pile: Option<Pile>,
+    /// Of what is open only what is worth the person's time.
+    #[serde(default)]
+    pub worth: bool,
+    /// Only an engine that says `Stream::sifts` is asked for this. An older one would answer as if nothing were chosen.
+    #[serde(default, skip_serializing_if = "Sift::is_empty")]
+    pub sift: Sift,
+    /// The answer says how many came since each of these: only the window knows when a day begins at its wall.
+    /// Without them nothing at all is counted: `Stream::sifts` is there and empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<Ms>,
+    /// This one stays though no filter fits it: one reads it, and with that it is unread no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<i64>,
+    pub count: u32,
+}
+
+/// What one lets through. Of one kind any of them is enough, and every kind that says something has to fit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sift {
+    /// Who wrote it, by the name that stands in the line: that of its source when nobody is named.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub who: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub feeds: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<Ms>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+    /// Out of sight until one takes that back. What waits for the person comes through all the same.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_who: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_feeds: Vec<String>,
+}
+
+impl Sift {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The same as the engine does it, for what a window has without asking. `who`: the name in the line.
+    pub fn fits(&self, who: &str, feed: &str, at: Ms, unread: bool, waits: bool) -> bool {
+        let has = |all: &[String], it: &str| all.iter().any(|one| one == it);
+        (self.who.is_empty() || has(&self.who, who))
+            && (self.feeds.is_empty() || has(&self.feeds, feed))
+            && self.since.is_none_or(|since| at >= since)
+            && (!self.unread || unread)
+            && (waits || !has(&self.not_who, who) && !has(&self.not_feeds, feed))
+    }
+}
+
+/// How many there would be with each filter, beside those of the other kinds that are chosen. Those of 0 are not named.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sifts {
+    /// Those with the most first, and only the first of them.
+    pub who: Vec<(String, u32)>,
+    pub feeds: Vec<(String, u32)>,
+    /// In the order in which they were asked for.
+    pub days: Vec<u32>,
+    pub unread: u32,
+    /// All that fit, also those that are not in the answer.
+    pub all: u32,
+    /// What is hidden now, each with how many it hides.
+    pub not_who: Vec<(String, u32)>,
+    pub not_feeds: Vec<(String, u32)>,
+}
+
+/// What can be done with talks. All of it can be taken back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoTalk {
+    New,
+    Seen,
+    Done,
+    Later(Ms),
+    Topic(String),
+}
+
+impl DoTalk {
+    /// Where they went, for the end of a line: "to done".
+    pub fn to(&self) -> String {
+        match self {
+            Self::New => "to new".into(),
+            Self::Seen => "to read".into(),
+            Self::Done => "to done".into(),
+            Self::Later(_) => "to later".into(),
+            Self::Topic(topic) if topic.is_empty() => "to no topic".into(),
+            Self::Topic(topic) => format!("to {topic}"),
+        }
+    }
+}
+
+/// A talk by its name at the source, for a computer whose number of it a window does not know.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Same {
+    /// The address of the mailbox in small letters, or the key of the service.
+    pub source: String,
+    pub talk: String,
+    /// Up to when the person knew it.
+    pub at: Ms,
+}
+
+/// What an agent did with talks that another computer of the person can have, too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    pub batch: i64,
+    pub at: Ms,
+    pub does: DoTalk,
+    /// Only those that still stand so.
+    pub same: Vec<Same>,
+}
+
+/// How something is done with talks while their computer is away. An older engine passes over it and does the rest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct How {
+    /// With the same key it is done once, however often it is asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<Uuid>,
+    /// Up to when the person knew each of the talks. One in which something came since stays as it is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub at: Vec<Ms>,
+    /// And with these, as far as they are here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same: Vec<Same>,
+    /// An agent did it then, on another computer. What the person did with a talk since counts more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sorted: Option<Ms>,
+}
+
+impl How {
+    fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoFeed {
+    /// This folder has what was said in meetings.
+    Meetings(String),
+    /// What the program Messages of this Mac has.
+    Messages,
+    /// With false it goes, and all that came of it.
+    On(bool),
+    Agents(bool),
+    Asks(bool),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskBrain {
+    Look(Look),
+    Talk(i64),
+    /// The same, and before that what is still missing of the conversation is brought from its mailbox.
+    Whole(i64),
+    /// Where it is on the web, for one that does not say it itself.
+    Place(i64),
+    Do {
+        talks: Vec<i64>,
+        does: DoTalk,
+        #[serde(default, skip_serializing_if = "How::is_plain")]
+        how: How,
+    },
+    /// What a window at another computer of the person keeps, for when this one is away. `had`: what it has already.
+    Copy {
+        had: u64,
+    },
+    /// Somebody waits for the person, and the window at this computer could say so. Nobody has touched the computer for so
+    /// long. All that ask in the same moment hear which one it is: the one that the person is at.
+    Tells {
+        on: HostId,
+        idle: Ms,
+    },
+    /// What agents did after this number, and what of theirs was taken back after that one.
+    Moved {
+        since: i64,
+        back: i64,
+    },
+    Undo(i64),
+    /// What was done with this key is taken back. If it was not done yet it never is.
+    Back(Uuid),
+    /// All that was learned, the newest first.
+    Facts,
+    Forget(i64),
+    /// The person says yes to this one. It is remembered from then on, and agents hear it.
+    Keep(i64),
+    /// This was learned, and the person has seen it over the list.
+    Told(i64),
+    /// The person says whether a talk is worth their time. `always`: all that comes from who wrote it.
+    Worth {
+        talk: i64,
+        worth: bool,
+        always: bool,
+    },
+    /// The pull request that this card is about.
+    Pull(DecisionId),
+    Feed {
+        key: String,
+        does: DoFeed,
+    },
+    /// The person says who reads what the rules leave open. With this first words of letters go to that maker. Nothing: nobody
+    /// does any more.
+    Reads(Option<Pick>),
+    /// Everything is looked at now, and put in order.
+    Now,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GotBrain {
+    Stream(Stream),
+    Talk {
+        id: i64,
+        entries: Vec<Entry>,
+        facts: Vec<Fact>,
+    },
+    Facts(Vec<Fact>),
+    /// Nothing: it has no place there.
+    Place(Option<String>),
+    Pull(Box<Pull>),
+    /// With this number it is taken back.
+    Did(i64),
+    /// The newest talks that are open or put off, and of these the words of as many as there is room for. The same turn: it
+    /// is what the window has.
+    Copy {
+        turn: u64,
+        stream: Box<Stream>,
+        said: Vec<(i64, Vec<Entry>)>,
+    },
+    Tells(HostId),
+    /// `back`: each with a number of its own, and the number of what was done.
+    Moved {
+        sorted: Vec<Moved>,
+        back: Vec<(i64, i64)>,
+    },
+    Well,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repeats_from;
+
+    #[test]
+    fn what_a_letter_only_repeats_is_known_and_what_it_says_never_is() {
+        let own = |text: &'static str| text[..repeats_from(text)].trim_end();
+        assert_eq!(own("Yes.\n\nOn Mon, Ada wrote:\n> Is it?\n> Ada\n"), "Yes.");
+        assert_eq!(own("Yes.\nOn Mon, 1 Dec 2026, Ada\n<ada@example.com> wrote:\n\nIs it?\n"), "Yes.");
+        assert_eq!(own("Yes.\n> Is it?\n"), "Yes.");
+        assert_eq!(own("Yes.\n-----Original Message-----\nFrom: Ada\n\nIs it?"), "Yes.");
+        for whole in [
+            "Only this.",
+            // Answers stand between the questions.
+            "Hello.\nOn Mon, Ada wrote:\n> Is it?\nYes.\n> And that?\nNo.",
+            // It is all there is.
+            "> Is it?\n> Ada",
+            "See this.\n---------- Forwarded message ----------\nFrom: Bo\n\nHello.",
+            "",
+        ] {
+            assert_eq!(repeats_from(whole), whole.len(), "{whole}");
+        }
+    }
+}

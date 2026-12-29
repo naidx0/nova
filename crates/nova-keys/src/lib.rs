@@ -1,0 +1,38 @@
+//! Where Nova keeps what is secret, one place for all of it: the key store of the system, on a Mac a file that only its
+//! chip opens. Beside it the seal for what even other programs of the same person are not to read.
+
+#[cfg(target_os = "macos")]
+mod chip;
+#[cfg(target_os = "macos")]
+mod file;
+#[cfg(target_os = "macos")]
+mod older;
+mod seal;
+#[cfg(not(target_os = "macos"))]
+mod store;
+
+#[cfg(target_os = "macos")]
+pub use chip::Chip;
+#[cfg(target_os = "macos")]
+pub use file::SystemKeys;
+pub use seal::{Key, Lock};
+#[cfg(not(target_os = "macos"))]
+pub use store::SystemKeys;
+use zeroize::Zeroizing;
+
+pub const NO_ANSWER: &str = "The key store of this computer does not answer.";
+pub const NO_ROOM: &str = "The key store of this computer does not take it.";
+/// The system would ask the person for it after each update of Nova, so Nova does not ask for it at all.
+pub const OLDER: &str = "An older Nova kept this in the keychain of this Mac, which asks you once before it opens it.";
+
+/// Where secrets lie. An error is one sentence for the person and holds nothing of them.
+pub trait Keys {
+    fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String>;
+    /// All of them at once, where that is one file and not many.
+    fn write_all(&self, all: &[(String, Zeroizing<Vec<u8>>)]) -> Result<(), String> {
+        all.iter().try_for_each(|(of, bytes)| self.write(of, bytes))
+    }
+    /// Also right when it is not there.
+    fn remove(&self, of: &str) -> Result<(), String>;
+}

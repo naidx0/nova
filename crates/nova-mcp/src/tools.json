@@ -1,0 +1,221 @@
+[
+  {
+    "name": "find",
+    "description": "Who does what, pages, terminals. words: also files, memory, visits",
+    "inputSchema": { "type": "object", "properties": { "words": { "type": "string" }, "sql": { "type": "string" } } },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "inbox",
+    "description": "Mail, messages, tickets, requests, meetings, what agents ask: what came in for the person.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "words": { "type": "string" },
+        "from": { "type": "string" },
+        "source": { "type": "string" },
+        "days": { "type": "integer" },
+        "id": { "type": "integer" }
+      }
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "find_tool",
+    "description": "Find tools of connected services by name or task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "words": { "type": "string" } },
+      "required": ["words"]
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "use_tool",
+    "description": "Call a tool that find_tool gave.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tool": { "type": "string" },
+        "arguments": { "type": "object", "properties": {}, "additionalProperties": true }
+      },
+      "required": ["tool"]
+    }
+  },
+  {
+    "name": "read",
+    "description": "Read a web address in the browser you share with the person (curl lacks their sign-ins), a session (its end first), page, lent window, terminal or file by id, name or path.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "what": { "type": "string" },
+        "from": { "type": "integer", "description": "Line, or place in a session" }
+      },
+      "required": ["what"]
+    },
+    "annotations": { "readOnlyHint": true }
+  },
+  {
+    "name": "run",
+    "description": "Work on a page or lent window with a JavaScript program of many steps. Read it first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": { "type": "string" },
+        "program": { "type": "string" },
+        "ask": { "type": "string", "description": "Runs only after their yes" }
+      },
+      "required": ["page", "program"]
+    }
+  },
+  {
+    "name": "draw",
+    "description": "Draw for the person on a canvas that they can change: how parts hang together, a flow, a layout, what you found.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": { "type": "string" },
+        "steps": { "type": "array", "items": { "type": "object" }, "description": "{add: 'box', id: 'a', at: [280, 0], words: 'Pay'}, {add: 'arrow', from: 'a', to: 'b'}" }
+      },
+      "required": ["steps"]
+    }
+  },
+  {
+    "name": "say",
+    "description": "Tell another session's agent, also in the middle of its work. when: instead = stop it first, also without words. wait: for its answer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "to": { "type": "string", "description": "Id or name" },
+        "words": { "type": "string" },
+        "when": { "type": "string", "enum": ["now", "instead"] },
+        "wait": { "type": "boolean" },
+        "wake": { "type": "boolean" },
+        "take": { "type": "boolean", "description": "Bring in what a helper's copy changed" }
+      },
+      "required": ["to"]
+    }
+  },
+  {
+    "name": "start",
+    "description": "Start a helper. It knows only your words: what to do, what to give back.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "words": { "type": "string" },
+        "name": { "type": "string" },
+        "agent": { "type": "string" },
+        "model": { "type": "string" },
+        "effort": { "type": "string" },
+        "project": { "type": "string", "description": "Only for Nova. Folder or name" },
+        "alone": { "type": "boolean", "description": "For the person, nothing comes back" },
+        "copy": { "type": "boolean", "description": "It changes files" },
+        "part": { "type": "string" }
+      },
+      "required": ["words"]
+    }
+  },
+  {
+    "name": "plan",
+    "description": "Steps that the person changes and starts, when they want a plan or work is long. Empty: how it stands. After your step: state and came. They want it gone: removed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "why": { "type": "string" },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "words": { "type": "string", "description": "A name of up to 7 words, then all that a helper knows" },
+              "done": { "type": "string" },
+              "needs": { "type": "array", "items": { "type": "string" }, "description": "Numbers or ids. Usual: one above" },
+              "helper": { "type": "boolean", "description": "Own session, with agent, model, effort" }
+            }
+          }
+        },
+        "project": { "type": "string", "description": "Only for Nova" },
+        "state": { "type": "string", "enum": ["done", "stopped", "removed"] },
+        "came": { "type": "string" }
+      }
+    }
+  },
+  {
+    "name": "open",
+    "description": "Show the person a page or file, or a command or server that runs on (\"$ npm run dev\"): they do not see your shell.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "what": { "type": "string" },
+        "read": { "type": "boolean", "description": "To work on it: what is there" },
+        "asked": { "type": "boolean", "description": "They asked to see it" }
+      },
+      "required": ["what"]
+    }
+  },
+  {
+    "name": "show",
+    "description": "Show rows. Given numbers only, estimates in prose. Or a fence in your answer: mermaid for a small flow, numbers `Orders | 1,240 | +12%`, choice `Loft | 40 seats | €320` to press. Without anything: steps, colors, sliders, days, pictures, page.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "as": { "type": "string", "enum": ["table", "bar", "line", "pie", "cards"] },
+        "title": { "type": "string" },
+        "columns": { "type": "array", "items": { "type": "string" }, "description": "Names first, with units" },
+        "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } }
+      }
+    }
+  },
+  {
+    "name": "tell_person",
+    "description": "Tell the person something in full while you work on.",
+    "inputSchema": { "type": "object", "properties": { "words": { "type": "string" } }, "required": ["words"] }
+  },
+  {
+    "name": "borrow",
+    "description": "Ask the person to lend you an open window, for what nothing else can do.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "window": { "type": "string" },
+        "why": { "type": "string" }
+      },
+      "required": ["window"]
+    }
+  },
+  {
+    "name": "ask",
+    "description": "Ask the person what only they can decide.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": { "type": "string" },
+        "why": { "type": "string" },
+        "answers": { "type": "array", "items": { "type": "string" }, "description": "Your choice first" }
+      },
+      "required": ["question"]
+    }
+  },
+  {
+    "name": "remember",
+    "description": "Keep one sentence for later sessions: what the person wants or decided, in their words, no key or password.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "words": { "type": "string" },
+        "instead": { "type": "string", "description": "Id it replaces, alone: forget it" },
+        "corrected": { "type": "boolean", "description": "You did it wrong" },
+        "where": { "type": "string", "description": "src/pay.ts:12-30" },
+        "until": { "type": "string", "description": "Its last day, if it ends: 2027-01-10" },
+        "project": { "type": "string", "description": "Only for Nova. Usual: all" },
+        "as": { "type": "string", "enum": ["role", "instructions"], "description": "Only for Nova: who you are, or how you always work. words: all of it" }
+      }
+    }
+  },
+  {
+    "name": "settings",
+    "description": "When they want Nova changed, a routine, or to settle, back, rename, stop this session, a helper or what you opened (ids, all). Empty: all.",
+    "inputSchema": { "type": "object", "properties": { "what": { "type": "string" }, "to": { "type": "string" } } }
+  }
+]
