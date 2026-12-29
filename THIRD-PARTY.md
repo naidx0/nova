@@ -7,7 +7,7 @@ The [licenses](licenses/) directory contains the Apache 2.0 terms and the MIT no
 | Geist, Geist Mono. In each TTF, `maxSizeOfInstructions` in `maxp` is 1 so Windows draws small letters itself. In `cmap`, U+2010 and U+2011 use the hyphen outline and U+2012 uses the en dash. No outline differs | Copyright 2024 The Geist Project Authors, github.com/vercel/geist-font | SIL OFL 1.1, without a reserved name. Its text, `assets/fonts/Geist-OFL.txt`, lies beside each version that Nova installs, and in the Mac's Nova.app | `assets/fonts`, `window/fonts`, `site/a` |
 | Excalifont, what is written on a drawing | Copyright (c) 2024 Excalidraw, github.com/excalidraw/excalidraw, as Tern has it | SIL OFL 1.1. It has Latin with its accents; the rest is written in Geist. Its text, `licenses/Excalifont-OFL.txt`, lies beside each version that Nova installs, and in the Mac's Nova.app | `window/fonts`, `site/a` |
 | Icons | Hugeicons, stroke rounded | MIT | `assets/icons` |
-| Icons of the window: most of them | Carbon, IBM Corp. | Apache-2.0 | `window/icons/carbon` |
+| Most window icons and the phone Inbox (`email.svg` with explicit size and paint for iOS) | Carbon, IBM Corp. | [Apache-2.0](licenses/Apache-2.0.txt) | `window/icons/carbon`, `phone/App/Assets.xcassets/nova-inbox.imageset` |
 | Icons of the window: pins, arrows and controls | Phosphor Icons | MIT | `window/icons/phosphor` |
 | Marks of services one connects | Simple Icons 16.41.0 | CC0-1.0; the marks belong to their makers | `window/icons/services` |
 | Marks of Granola and Wispr Flow | Their own sites, 28 December 2026 | They belong to their makers; used only to name the service | `window/icons/services/granola.svg`, `window/icons/services/wispr.svg` |
