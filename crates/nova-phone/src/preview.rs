@@ -41,6 +41,7 @@ pub fn list(root: &Path, identity: &Identity) -> io::Result<Option<String>> {
         if computer.room || !granted.contains(road) {
             return false;
         }
+        row["agent"] = json!(desk.pick_of(id).map(|pick| pick.agent));
         row["computer"] = json!(super::computer_name(computer.name, computer.road));
         row["reach"] = json!("Connecting");
         true

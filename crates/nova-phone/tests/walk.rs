@@ -105,6 +105,7 @@ async fn a_message_crosses_the_road_and_returns_once() {
     let replied = |v: &Value| v["rows"].as_array().unwrap().iter().any(|row| row["text"] == "The harbour is clear.");
     screen.until("pretend answer", replied).await;
     assert_eq!(screen.view["threads"][0]["computer"], "Studio");
+    assert_eq!(screen.view["threads"][0]["agent"], "pretend");
     let ids = |v: &Value| v["threads"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect::<Vec<_>>();
     let order = ids(&screen.view);
     assert!(order.len() >= 2);
@@ -121,6 +122,7 @@ async fn a_message_crosses_the_road_and_returns_once() {
     let preview = timeout(Duration::from_secs(5), again.next.recv()).await.unwrap().unwrap();
     assert_eq!(preview["preview"], true);
     assert_eq!(preview["view"]["threads"][0]["computer"], "Studio");
+    assert_eq!(preview["view"]["threads"][0]["agent"], "pretend");
     assert_eq!(ids(&preview["view"]), order);
     assert!(preview["view"]["draft"].is_null());
     assert!(preview["view"]["rows"].is_null());

@@ -47,7 +47,7 @@ struct DeskChanges: Decodable, Sendable {
 
 struct Session: Decodable, Identifiable, Sendable {
     let id, name, state: String
-    let computer, reach, line, project, helpers, stands: String?
+    let computer, reach, line, project, helpers, stands, agent: String?
     let new, pinned, settled, laptop: Bool?
     let then, since: Int64?
 }

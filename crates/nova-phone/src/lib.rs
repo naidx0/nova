@@ -264,6 +264,7 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
                 if row["state"] == "working" {
                     row["line"] = json!(desk.does_now(id));
                 }
+                row["agent"] = json!(desk.pick_of(id).map(|pick| pick.agent));
                 row["computer"] = json!(computer_name(c.name, c.road));
                 row["reach"] = json!(reach(c.reach));
             }

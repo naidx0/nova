@@ -1,0 +1,34 @@
+import XCTest
+@testable import Nova
+
+final class ChatScopeTests: XCTestCase {
+    func testSearchAndProjectIntersectWithoutReorderingTheDesk() throws {
+        let rows = try JSONDecoder().decode([Session].self, from: Data(#"""
+        [
+            {"id":"1","state":"working","name":"Build","project":"Nova","computer":"Studio","agent":"codex"},
+            {"id":"2","state":"asks","name":"Ask","project":"Nova","computer":"Laptop","agent":"codex"},
+            {"id":"3","state":"idle","name":"Notes","computer":"Laptop","agent":"claude"}
+        ]
+        """#.utf8))
+        var scope = ChatScope()
+        scope.query = "  CodEX "
+        XCTAssertEqual(scope.filter(rows).map(\.id), ["1","2"])
+        scope.computer = "Laptop"
+        scope.project = "Nova"
+        XCTAssertEqual(scope.filter(rows).map(\.id), ["2"])
+        scope.query = "Notes"
+        XCTAssertTrue(scope.filter(rows).isEmpty)
+        scope = ChatScope()
+        XCTAssertEqual(scope.filter(rows).map(\.id), ["1","2","3"])
+    }
+
+    @MainActor
+    func testSettingsIsADockDestinationAndNewChatReturnsToIt() async throws {
+        let desk = PhoneDesk { _ in nil }
+        desk.section = .settings
+        try desk.apply(Data(#"{"ack":0,"paired":true,"pairing":false,"goes":true,"view":{"current":"sample"}}"#.utf8))
+        XCTAssertTrue(desk.reading)
+        desk.path.removeLast()
+        XCTAssertEqual(desk.section, .settings)
+    }
+}
