@@ -18,7 +18,9 @@ struct AnswerText: View {
     var body: some View {
         // Completed paragraphs keep their layout as the last one grows.
         if let blocks = paragraphs, blocks.count > 1 {
-            VStack(alignment: .leading, spacing: 10) {
+            // A long answer can grow by hundreds of screens. Keep the final
+            // group's layout live without laying out the entire prefix.
+            LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(ParagraphGroup.partition(blocks)) { group in
                     ParagraphStack(group: group, rowID: rowID).equatable()
                 }

@@ -7,6 +7,7 @@ struct Talk: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reading = false
     @State private var correctedRevision: UInt64?
+    @State private var position = ScrollPosition(idType: String.self)
     @AppStorage("ultraDark") private var ultra = true
 
     private var offline: Bool { desk.session?.reach == "Away" || desk.reach == "Away" }
@@ -99,39 +100,47 @@ struct Talk: View {
             - geometry.contentOffset.y - geometry.containerSize.height
     }
 
-    private func followTail(_ reader: ScrollViewProxy) {
+    private func followTail() {
         #if NOVA_WALK && targetEnvironment(simulator)
-        FrameProbe.measure(.followTail) { reader.scrollTo("talk.bottom", anchor: .bottom) }
+        FrameProbe.measure(.followTail) { position.scrollTo(edge: .bottom) }
         #else
-        reader.scrollTo("talk.bottom", anchor: .bottom)
+        position.scrollTo(edge: .bottom)
         #endif
     }
 
+    @ViewBuilder private var messageRows: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.headline)
+                subtitle.font(.subheadline).foregroundStyle(Ink.words)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        }
+        if desk.older {
+            Button("Earlier messages") {
+                desk.press(.init(action: .older, thread: desk.current))
+            }
+            .disabled(desk.locked)
+        }
+        let transcript = Transcript(rows: desk.rows)
+        let newest = transcript.newest
+        ForEach(transcript.rows) { row in
+            TalkItem(row: row, desk: desk, newest: row.id == newest).equatable()
+                .transition(reduceMotion || row.by != "you" ? .opacity :
+                    .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+        }
+    }
+
     private var messages: some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.headline)
-                    subtitle.font(.subheadline).foregroundStyle(Ink.words)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
+        // Keep the short, changing end of a conversation measurable even as
+        // the keyboard leaves. Older, paged-in history stays lazy.
+        Group {
+            if desk.rows.count > 32 {
+                LazyVStack(alignment: .leading, spacing: 20) { messageRows }
+            } else {
+                VStack(alignment: .leading, spacing: 20) { messageRows }
             }
-            if desk.older {
-                Button("Earlier messages") {
-                    desk.press(.init(action: .older, thread: desk.current))
-                }
-                .disabled(desk.locked)
-            }
-            let transcript = Transcript(rows: desk.rows)
-            let newest = transcript.newest
-            ForEach(transcript.rows) { row in
-                TalkItem(row: row, desk: desk, newest: row.id == newest).equatable()
-                    .transition(reduceMotion || row.by != "you" ? .opacity :
-                        .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
-            }
-            Color.clear.frame(height: 1).id("talk.bottom")
-                .accessibilityHidden(true)
         }
         .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.23), value: desk.sentFeedback)
         .padding(.horizontal, 18)
@@ -139,65 +148,69 @@ struct Talk: View {
     }
 
     private var transcript: some View {
-        ScrollViewReader { reader in
-            VStack(spacing: 8) {
-                ScrollView {
-                    if emptyDraft, let places = desk.places, let thread = desk.current {
-                        NewChatPrompt(desk: desk, places: places, thread: thread)
-                    } else {
-                        messages
-                    }
+        VStack(spacing: 8) {
+            ScrollView {
+                if emptyDraft, let places = desk.places, let thread = desk.current {
+                    NewChatPrompt(desk: desk, places: places, thread: thread)
+                } else {
+                    messages
                 }
-                .defaultScrollAnchor(desk.rows.isEmpty ? .top : .bottom, for: .initialOffset)
-                .defaultScrollAnchor(emptyDraft ? .center : .top, for: .alignment)
-                // Only a gesture changes the reader's intent. A large burst of text can put the
-                // bottom hundreds of points away without the person ever moving their finger.
-                .defaultScrollAnchor(!desk.rows.isEmpty && follows && !reading ? .bottom : nil, for: .sizeChanges)
-                .onScrollPhaseChange { _, phase, context in
-                    if phase == .interacting {
-                        reading = true
-                    } else if phase == .idle && reading {
-                        let view = context.geometry
-                        follows = distanceToEnd(view) < 28
-                        reading = false
-                    }
-                }
-                // At the largest type the lazy stack can alternate between two
-                // height estimates. A geometry correction must never schedule
-                // its own next scroll. Keyboard changes use the size anchor.
-                .onScrollGeometryChange(for: CGFloat?.self) { geometry in
-                    guard distanceToEnd(geometry) > 2 else { return nil }
-                    return (geometry.contentSize.height + geometry.contentInsets.bottom
-                            - geometry.containerSize.height).rounded()
-                } action: { _, target in
-                    guard target != nil, !desk.rows.isEmpty, follows, !reading,
-                          correctedRevision != desk.transcriptRevision else { return }
-                    correctedRevision = desk.transcriptRevision
-                    followTail(reader)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .scrollEdgeEffectStyle(.hard, for: .top)
-                .modifier(ReadingEdges())
-                VStack(alignment: .trailing, spacing: 8) {
-                    if !follows {
-                        Button("Latest message", systemImage: "arrow.down") {
-                            reading = false
-                            follows = true
-                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
-                                followTail(reader)
-                            }
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.large)
-                        .padding(.trailing, 12)
-                        .accessibilityIdentifier("talk.latest")
-                    }
-                    Composer(desk: desk)
-                }
-                .layoutPriority(1)
             }
+            .scrollPosition($position)
+            .defaultScrollAnchor(desk.rows.isEmpty ? .top : .bottom, for: .initialOffset)
+            .defaultScrollAnchor(emptyDraft ? .center : .top, for: .alignment)
+            // Only a gesture changes the reader's intent. A large burst of text can put the
+            // bottom hundreds of points away without the person ever moving their finger.
+            .defaultScrollAnchor(!desk.rows.isEmpty && follows && !reading ? .bottom : nil, for: .sizeChanges)
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .interacting {
+                    reading = true
+                } else if phase == .idle && reading {
+                    let view = context.geometry
+                    follows = distanceToEnd(view) < 28
+                    reading = false
+                }
+            }
+            // Reaffirm the edge when a turn finishes and the composer, copy
+            // control and final paragraphs change height in the same transaction.
+            .onChange(of: desk.running) { _, running in
+                if !running, follows, !reading, !desk.rows.isEmpty { followTail() }
+            }
+            // At the largest type the lazy stack can alternate between two
+            // height estimates. A geometry correction must never schedule
+            // its own next scroll. Keyboard changes use the size anchor.
+            .onScrollGeometryChange(for: CGFloat?.self) { geometry in
+                guard distanceToEnd(geometry) > 2 else { return nil }
+                return (geometry.contentSize.height + geometry.contentInsets.bottom
+                        - geometry.containerSize.height).rounded()
+            } action: { _, target in
+                guard target != nil, !desk.rows.isEmpty, follows, !reading,
+                      correctedRevision != desk.transcriptRevision else { return }
+                correctedRevision = desk.transcriptRevision
+                followTail()
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollEdgeEffectStyle(.hard, for: .top)
+            .modifier(ReadingEdges())
+            VStack(alignment: .trailing, spacing: 8) {
+                if !follows {
+                    Button("Latest message", systemImage: "arrow.down") {
+                        reading = false
+                        follows = true
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+                            followTail()
+                        }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .padding(.trailing, 12)
+                    .accessibilityIdentifier("talk.latest")
+                }
+                Composer(desk: desk)
+            }
+            .layoutPriority(1)
         }
     }
 }
