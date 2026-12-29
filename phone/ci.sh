@@ -29,6 +29,23 @@ walk() (
             wait "$film" || true
         fi
         kill "$host" 2>/dev/null || true
+        if [[ -n "${udid:-}" ]]; then
+            if [[ $NOVA_CASE == phone ]]; then
+                container=$(xcrun simctl get_app_container "$udid" app.nova.phone data) || container=""
+                if [[ -n $container && -s "$container/Documents/frame-probe.json" ]]; then
+                    cp "$container/Documents/frame-probe.json" "$OUT/frame-probe.json"
+                fi
+            fi
+            xcrun simctl shutdown "$udid" 2>/dev/null || true
+            xcrun simctl delete "$udid"
+        fi
+        if [[ -s "$tmp/walk.mp4" ]]; then
+            if [[ $(wc -c < "$tmp/walk.mp4") -gt 41943040 ]]; then
+                avconvert --source "$tmp/walk.mp4" --preset Preset1280x720 --output "$evidence/walk.mp4"
+            else
+                cp "$tmp/walk.mp4" "$evidence/walk.mp4"
+            fi
+        fi
         if [[ -d "$tmp/walk.xcresult" ]]; then
             xcrun xcresulttool export attachments --path "$tmp/walk.xcresult" --output-path "$tmp/images"
             python3 "$root/phone/evidence.py" "$tmp/images" "$evidence"
@@ -46,17 +63,13 @@ walk() (
     cd phone
     xcodegen generate --spec project.yml
     grep -Fq "$NOVA_FIXTURE" Nova.xcodeproj/xcshareddata/xcschemes/Nova.xcscheme
-    udid=$(xcrun simctl list devices available -j | python3 -c '
+    # Each scenario gets a new device, including consecutive runs of the same size.
+    read -r model runtime < <(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 devices=json.load(sys.stdin)["devices"]
-print(next(d["udid"] for key in sorted(devices, reverse=True) if "iOS-26-" in key
-           for d in devices[key] if d["name"]==sys.argv[1]))' "$2")
-    # Run only one simulator at a time on the shared Mac.
-    if [[ -s "$work/previous" ]]; then
-        previous=$(cat "$work/previous")
-        if [[ "$previous" != "$udid" ]]; then xcrun simctl shutdown "$previous"; fi
-    fi
-    echo "$udid" > "$work/previous"
+print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=True) if "iOS-26-" in key
+            for d in devices[key] if d["name"]==sys.argv[1]))' "$2")
+    udid=$(xcrun simctl create "Nova $1" "$model" "$runtime")
     xcrun simctl bootstatus "$udid" -b
     build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$work/Derived" -parallel-testing-enabled NO)
     "${build[@]}" build-for-testing
@@ -70,7 +83,8 @@ print(next(d["udid"] for key in sorted(devices, reverse=True) if "iOS-26-" in ke
         "${build[@]}" test-without-building -only-testing:NovaTests
     fi
     started=$(python3 -c 'import time; print(time.time())')
-    xcrun simctl io "$udid" recordVideo --codec=h264 "$evidence/walk.mp4" &
+    echo "$started" > "$tmp/started"
+    xcrun simctl io "$udid" recordVideo --codec=h264 "$tmp/walk.mp4" &
     film=$!
     "${build[@]}" test-without-building -only-testing:PhoneWalk -resultBundlePath "$tmp/walk.xcresult" | tee "$tmp/walk.log"
     if [[ $1 == phone ]]; then
@@ -89,7 +103,6 @@ PYTHON
     cleanup
     if [[ $1 == phone ]]; then
         test -s "$evidence/17-Logbook.png"
-        echo "$started" > "$tmp/started"
     fi
     for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png walk.mp4; do
         [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
@@ -110,6 +123,6 @@ capture small-night "iPhone 17e" 0 1
 capture small-ultra "iPhone 17e" 1 1
 capture large-night "iPhone 17 Pro Max" 0 1
 capture large-ultra "iPhone 17 Pro Max" 1 1
-xcrun swift "$root/phone/Slow.swift" "$OUT/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || status=1
+xcrun swift "$root/phone/Slow.swift" "$work/phone/walk.mp4" "$OUT/slow.mp4" "$(cat "$work/phone/started")" "$work/phone/walk.log" || status=1
 python3 phone/metrics.py "$OUT" || status=1
 exit "$status"
