@@ -36,7 +36,13 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
     }
     nova.my::<chart::Over>().0 = None;
     let charts = nova.roomy && nova.tall && nova.desk.has_chart();
-    let wide = if !charts { WIDE } else if nova.desk.uses_index() { INDEX } else { BOTH };
+    let wide = if !charts {
+        WIDE
+    } else if nova.desk.uses_index() {
+        INDEX
+    } else {
+        BOTH
+    };
     let under = Under::Above { place: format!("paper-{thing}"), pressed: format!("model-{thing}"), wide };
     nova.sheet(under, NAME, move |_, at, _| Box::new(Models { charts, ..Models::new(at) }));
 }
