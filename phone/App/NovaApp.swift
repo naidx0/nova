@@ -62,6 +62,7 @@ private struct Gate: View {
     @State private var core = Core()
     @State private var opened = false
     @State private var authenticating = false
+    @State private var retry = false
     @State private var pairing: PairMode?
     @State private var resume = false
     @State private var incoming: URL?
@@ -81,7 +82,7 @@ private struct Gate: View {
                     pairing = mode
                 }
                 .disabled(core.previewing)
-                .novaGlance(core.desk)
+                .novaGlance(core.desk, previewing: core.previewing)
                 .onAppear {
                     #if DEBUG && targetEnvironment(simulator)
                     FrameProbe.visible()
@@ -101,13 +102,17 @@ private struct Gate: View {
                 .onChange(of: core.desk.reading, initial: true) { _, reading in
                     core.desk.press(.init(action: .active, reading: reading))
                 }
-            } else {
+            } else if retry {
                 VStack(spacing: 20) {
                     Text("Nova").font(.largeTitle.bold())
                     if let problem { Text(problem).multilineTextAlignment(.center) }
                     Button("Unlock", systemImage: "faceid") { Task { await unlock() } }
                         .buttonStyle(.glass).disabled(authenticating)
                 }.padding()
+            } else {
+                NovaFace().frame(width: 72, height: 72)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Opening Nova")
             }
         }
         .onOpenURL { url in
@@ -153,7 +158,10 @@ private struct Gate: View {
     private func unlock() async {
         guard !authenticating, !opened else { return }
         authenticating = true
-        defer { authenticating = false }
+        defer {
+            authenticating = false
+            retry = !opened
+        }
         do {
             var relay: String?
             #if DEBUG && targetEnvironment(simulator)

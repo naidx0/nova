@@ -3,14 +3,15 @@ import SwiftUI
 import WidgetKit
 
 extension View {
-    func novaGlance(_ desk: PhoneDesk) -> some View {
-        modifier(Glance(desk: desk))
+    func novaGlance(_ desk: PhoneDesk, previewing: Bool) -> some View {
+        modifier(Glance(desk: desk, previewing: previewing))
     }
 }
 
 private struct Glance: ViewModifier {
     @Environment(\.scenePhase) private var phase
     let desk: PhoneDesk
+    let previewing: Bool
     @AppStorage("liveDetails") private var details = false
 
     private struct Update: Hashable {
@@ -39,10 +40,18 @@ private struct Glance: ViewModifier {
                                 desk.computers.contains { $0.reach != "Here" })
     }
 
+    private enum Publication: Equatable {
+        case paused
+        case ready(Update?)
+    }
+
     func body(content: Content) -> some View {
-        content.task(id: phase == .active ? update : nil) {
-            guard phase == .active else { return }
-            let value = update
+        // The saved preview is read-only. Wait for the first full projection,
+        // including an offline one, before updating widgets or offering actions.
+        let ready = phase == .active && !previewing
+        let publication = ready ? Publication.ready(update) : .paused
+        content.task(id: publication) {
+            guard ready, case .ready(let value) = publication else { return }
             let current = value?.state.counts
             // A fresh frame can race the first empty projection at startup.
             if current == nil || current?.busy == false {

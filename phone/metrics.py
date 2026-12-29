@@ -22,6 +22,16 @@ def failures(report):
     return problems
 
 
+def launch_stages(run):
+    """Split the reported cold start without changing the end-to-end limit."""
+    before = run["launchToFrameMS"] - run["firstFrameMS"]
+    stages = run.get("stagesMS", {})
+    gate, preview = stages.get("GateReady"), stages.get("PreviewLoaded")
+    to_preview = preview - gate if gate is not None and preview is not None else None
+    to_display = run["firstFrameMS"] - preview if preview is not None else None
+    return tuple(round(ms) if ms is not None else None for ms in (before, gate, to_preview, to_display))
+
+
 def launch_failures(empty, paired):
     problems = []
     for run in (empty, paired):
@@ -60,6 +70,8 @@ if __name__ == "__main__":
             print(f"Start {index}, empty and paired in ms", file=summary)
             for key in ("launchToFrameMS", "firstFrameMS"):
                 print(key, round(empty[key]), round(paired[key]), file=summary)
+            print("Before app init, empty and paired", launch_stages(empty)[0], launch_stages(paired)[0], file=summary)
+            print("Paired app init to gate, gate to preview, preview to display", *launch_stages(paired)[1:], file=summary)
             problems.extend(f"Start {index} {error}" for error in launch_failures(empty, paired))
         if problems:
             print(*problems, sep="\n", file=summary)

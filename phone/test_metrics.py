@@ -1,8 +1,15 @@
 import unittest
-from metrics import launch_failures, sample_failures
+from metrics import launch_failures, sample_failures, launch_stages
 
 
 class Metrics(unittest.TestCase):
+    def test_startup_breakdown_does_not_discount_preinit_time(self):
+        paired = {"launchToFrameMS": 1800, "firstFrameMS": 720,
+                  "stagesMS": {"GateReady": 240, "PreviewLoaded": 430}}
+        self.assertEqual(launch_stages(paired), (1080, 240, 190, 290))
+        self.assertEqual(launch_stages({"launchToFrameMS": 550, "firstFrameMS": 400}),
+                         (150, None, None, None))
+
     def test_paired_requires_a_saved_list_within_both_limits(self):
         empty = {"firstFrameMS": 450, "launchToFrameMS": 620}
         paired = {"firstFrameMS": 750, "launchToFrameMS": 999,
