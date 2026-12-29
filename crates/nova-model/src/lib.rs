@@ -1,0 +1,75 @@
+//! Every word the window and the host say to each other. Plain types, no I/O. See ARCHITECTURE.md.
+
+mod accounts;
+mod act;
+mod along;
+pub mod brain;
+pub mod changes;
+mod decisions;
+pub mod does;
+pub mod drafts;
+pub mod errands;
+pub mod files;
+pub mod goals;
+pub mod health;
+mod id;
+mod inert;
+mod item;
+mod jobs;
+mod link;
+pub mod marks;
+mod name;
+mod page;
+pub mod plans;
+pub mod plugs;
+pub mod prices;
+pub mod rooms;
+pub mod routines;
+pub mod servers;
+mod site;
+mod skills;
+pub mod terminal;
+mod thing;
+pub mod times;
+pub mod tools;
+pub mod used;
+pub mod waiting;
+mod windows;
+
+pub use accounts::*;
+pub use act::*;
+pub use along::{ALONG, Along, LETTER, Letter, SHAPES};
+pub use decisions::*;
+pub use drafts::{DoDraft, Draft, begins};
+pub use errands::{Errand, Stands};
+pub use goals::{Aim, Goal, Stage};
+pub use id::*;
+pub use inert::{FROM_INBOX, explained, inert, inert_but};
+pub use item::*;
+pub use jobs::*;
+pub use link::*;
+pub use name::*;
+pub use page::*;
+pub use rooms::Person;
+pub use routines::Routine;
+pub use servers::Server;
+pub use site::*;
+pub use skills::{Skill, SkillId, SkillLink, SkillNotice, SkillSource};
+pub use thing::*;
+pub use times::Times;
+pub use tools::{Came, Did, KeptFrom, Memory, ROLE, ROLE_LETTERS, Sending, Use, WANTS, WANTS_LETTERS, Want, What};
+pub use waiting::{DoWaiting, Held, Waiting};
+pub use windows::*;
+
+/// Taken from one counter per host that only goes up. Every write gives the rows it touched the next one.
+pub type Rev = u64;
+/// Milliseconds since 1970, by the host's clock.
+pub type Ms = i64;
+/// Raised when an older window or host would get something wrong with the new words. Not for what is only new: a window
+/// passes over what it does not know, and a host refuses it.
+pub const PROTOCOL: u32 = 1;
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde wants it so")]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}

@@ -1,0 +1,88 @@
+//! Files that the person gives to a talk on another computer. They go there first, piece after piece, and then with the
+//! message.
+
+use base64::prelude::{BASE64_STANDARD, Engine};
+
+use super::*;
+
+/// So much goes at once. What one types meanwhile goes between two of them.
+const PIECE: usize = 256 << 10;
+
+pub(crate) struct Gift {
+    thing: ThingId,
+    h: usize,
+    name: String,
+    /// Where it lies here.
+    from: String,
+    data: Vec<u8>,
+    at: usize,
+}
+
+impl Desk {
+    /// Sends a file to the computer of this talk. It belongs to the next message when it is there.
+    pub fn give(&mut self, thing: ThingId, from: String, data: Vec<u8>) {
+        let (id, h) = (self.luck.id(self.now), self.host_for(thing));
+        let name = nova_model::files::names(&from).next().unwrap_or("file").to_owned();
+        self.gifts.insert(id, Gift { thing, h, name, from, data, at: 0 });
+        self.give_on(id);
+        self.show(Show::Box(thing));
+    }
+
+    /// The names of those that are not there yet.
+    pub fn gives(&self, thing: ThingId) -> impl Iterator<Item = &str> {
+        self.gifts.values().filter(move |it| it.thing == thing).map(|it| &*it.name)
+    }
+
+    /// Where a file that was sent to another computer lies on this one.
+    pub fn given(&self, path: &str) -> Option<&str> {
+        self.given.get(path).map(|it| &*it.1)
+    }
+
+    /// Its agent works on another computer than the one that the person sits at, or will.
+    pub fn is_far(&self, thing: ThingId) -> bool {
+        self.host_for(thing) != self.home()
+    }
+
+    /// Where this file lies here, when it is not on the computer of this talk: one chose another computer after it.
+    pub fn astray<'a>(&'a self, thing: ThingId, path: &'a str) -> Option<&'a str> {
+        let h = self.host_for(thing);
+        match self.given.get(path) {
+            Some((at, from)) => (*at != h).then_some(from),
+            None => (h != self.home()).then_some(path),
+        }
+    }
+
+    fn give_on(&mut self, id: Uuid) {
+        // `gives_again` sends it once the line is up.
+        let Some(it) = self.gifts.get(&id).filter(|it| self.hosts[it.h].listed()) else { return };
+        let end = (it.at + PIECE).min(it.data.len());
+        let (piece, last) = (BASE64_STANDARD.encode(&it.data[it.at..end]), end == it.data.len());
+        let (h, get) = (it.h, Get::Bring { id, name: it.name.clone(), at: it.at as u64, piece, last });
+        self.ask(h, Asked::Bring(id, end), get);
+    }
+
+    /// Its computer is back: what was on its way goes on.
+    pub(crate) fn gives_again(&mut self, h: usize) {
+        let all: Vec<_> = self.gifts.iter().filter(|(_, it)| it.h == h).map(|(id, _)| *id).collect();
+        all.into_iter().for_each(|id| self.give_on(id));
+    }
+
+    pub(crate) fn gift_came(&mut self, id: Uuid, end: usize, got: Result<Got, nova_model::No>) {
+        if let (Ok(Got::Brought(None)), Some(it)) = (&got, self.gifts.get_mut(&id)) {
+            it.at = end;
+            return self.give_on(id);
+        }
+        let Some(it) = self.gifts.remove(&id) else { return };
+        self.show(Show::Box(it.thing));
+        match got {
+            Ok(Got::Brought(Some(path))) => {
+                self.given.insert(path.clone(), (it.h, it.from));
+                let mut files = self.paper(it.thing).files.to_vec();
+                files.push(path);
+                self.attach(it.thing, files);
+            }
+            Err(no) => self.say_note(&no.words),
+            Ok(_) => {}
+        }
+    }
+}
