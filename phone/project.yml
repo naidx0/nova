@@ -1,0 +1,60 @@
+name: Nova
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  Nova:
+    type: application
+    platform: iOS
+    sources: [App]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Nova
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [nova]
+        NSFaceIDUsageDescription: Unlock your Nova sessions.
+        NSCameraUsageDescription: Scan the pairing code on your computer.
+        NSLocalNetworkUsageDescription: Reach Nova on your computers.
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone
+        OTHER_LDFLAGS: ["$(inherited)", "-lc++", "-lz", "-framework", "SystemConfiguration", "-framework", "Security", "-framework", "Network"]
+    dependencies:
+      - framework: NovaCore.xcframework
+        embed: false
+  NovaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone.tests
+    dependencies:
+      - target: Nova
+  PhoneWalk:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Walk]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone.walk
+      TEST_TARGET_NAME: Nova
+    dependencies:
+      - target: Nova
+schemes:
+  Nova:
+    build:
+      targets:
+        Nova: all
+    test:
+      targets: [NovaTests, PhoneWalk]
+      environmentVariables:
+        NOVA_FIXTURE: "${NOVA_FIXTURE}"
