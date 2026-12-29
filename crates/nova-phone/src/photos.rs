@@ -1,4 +1,4 @@
-//! Photos travel only on the road of the talk that owns them.
+//! Photos and documents travel only on the road of the talk that owns them.
 use super::Links;
 use base64::prelude::{BASE64_STANDARD, Engine};
 use nova_desk::{Desk, Reach};
@@ -10,28 +10,58 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
-const PHOTO: usize = 4 << 20;
+const LIMIT: usize = 4 << 20;
 const FIRST: u64 = 1 << 45;
 
-fn jpeg(data: &str) -> Option<Vec<u8>> {
-    if data.len() > PHOTO.div_ceil(3) * 4 {
+fn decode(data: &str) -> Option<Vec<u8>> {
+    if data.len() > LIMIT.div_ceil(3) * 4 {
         return None;
     }
     let bytes = BASE64_STANDARD.decode(data).ok()?;
-    (bytes.len() <= PHOTO && bytes.starts_with(&[0xff, 0xd8, 0xff]) && bytes.ends_with(&[0xff, 0xd9])).then_some(bytes)
+    (bytes.len() <= LIMIT).then_some(bytes)
 }
 
-pub fn attach(desk: &mut Desk, thread: ThingId, data: &str) -> Result<(), &'static str> {
+fn jpeg(data: &str) -> Option<Vec<u8>> {
+    let bytes = decode(data)?;
+    (bytes.starts_with(&[0xff, 0xd8, 0xff]) && bytes.ends_with(&[0xff, 0xd9])).then_some(bytes)
+}
+
+fn can_attach(desk: &Desk, thread: ThingId) -> Result<(), &'static str> {
     if desk.front().thing() != Some(thread)
         || desk.nova().is_none()
         || desk.computer_for(thread).is_none_or(|c| c.room || c.reach != Reach::Here)
         || desk.thing(thread).is_some_and(|t| t.inside)
     {
-        return Err("Connect to this computer to add a photo.");
+        return Err("Connect to this computer to attach a file.");
     }
     if desk.paper(thread).files.len() + desk.gives(thread).count() >= 8 {
-        return Err("Attach up to eight photos.");
+        return Err("Attach up to eight files.");
     }
+    Ok(())
+}
+
+// Only the selected leaf name crosses the road. The computer chooses the destination.
+fn document(name: &str, data: &str) -> Option<Vec<u8>> {
+    if name.trim().is_empty()
+        || name.len() > 255
+        || matches!(name, "." | "..")
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    decode(data)
+}
+
+pub fn file(desk: &mut Desk, thread: ThingId, name: &str, data: &str) -> Result<(), &'static str> {
+    can_attach(desk, thread)?;
+    let bytes = document(name, data).ok_or("Choose a file up to 4 MB.")?;
+    desk.give(thread, name.to_owned(), bytes);
+    Ok(())
+}
+
+pub fn attach(desk: &mut Desk, thread: ThingId, data: &str) -> Result<(), &'static str> {
+    can_attach(desk, thread)?;
     let bytes = jpeg(data).ok_or("Choose a JPEG up to 4 MB.")?;
     let mut index = 1;
     let name = loop {
@@ -179,6 +209,21 @@ mod tests {
     use super::*;
     use nova_model::changes::Paper;
 
+    #[test]
+    fn a_document_has_one_name_and_a_bounded_payload() {
+        let data = BASE64_STANDARD.encode([0, 1, 2, 0xff]);
+        assert_eq!(document("Notes 2.pdf", &data), Some(vec![0, 1, 2, 0xff]));
+        assert_eq!(document("empty.txt", ""), Some(vec![]));
+        for name in ["", ".", "..", "  ", "/file", "folder/file", "folder\\file", "line\nbreak"] {
+            assert!(document(name, &data).is_none());
+        }
+        assert!(document("note", "%%%").is_none());
+        let at_limit = BASE64_STANDARD.encode(vec![0; 4 << 20]);
+        assert_eq!(document("note", &at_limit).map(|data| data.len()), Some(4 << 20));
+        let over = BASE64_STANDARD.encode(vec![0; (4 << 20) + 1]);
+        assert!(document("note", &over).is_none());
+    }
+
     fn request(thread: ThingId, number: u32) -> Request {
         Request { thread, request: number, row: "one".into(), file: "image.jpg".into() }
     }
@@ -231,7 +276,7 @@ mod tests {
 
     #[test]
     fn oversize_or_damaged_photos_are_declined_before_transfer() {
-        assert!(jpeg(&"a".repeat(PHOTO.div_ceil(3) * 4 + 1)).is_none());
+        assert!(jpeg(&"a".repeat(LIMIT.div_ceil(3) * 4 + 1)).is_none());
         assert!(jpeg(&BASE64_STANDARD.encode([0xff, 0xd8, 0xff, 0])).is_none());
         assert!(jpeg(&BASE64_STANDARD.encode(b"not an image")).is_none());
     }

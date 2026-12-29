@@ -89,20 +89,20 @@ async fn a_message_crosses_the_road_and_returns_once() {
     let mut screen = Screen::open(phone.path(), &url, keys.clone());
     let code = desk.invite().await.unwrap();
     screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
-    screen.until("initial list", |v| v["reach"]=="Here" && v["nova"].is_string()).await;
+    screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
     screen.press(json!({"action":"new"}));
     screen.until("new talk", |v| v["current"].is_string()).await;
     let id = screen.view["current"].clone();
     let text = "say The harbour is clear.";
     screen.press(json!({"action":"edit", "thread":id, "text":text}));
     screen.press(json!({"action":"send", "thread":id, "text":text}));
-    let replied = |v: &Value| v["rows"].as_array().unwrap().iter().any(|row| row["text"]=="The harbour is clear.");
+    let replied = |v: &Value| v["rows"].as_array().unwrap().iter().any(|row| row["text"] == "The harbour is clear.");
     screen.until("pretend answer", replied).await;
     assert_eq!(screen.view["threads"][0]["computer"], "Studio");
     drop(screen);
     let mut again = Screen::open(phone.path(), &url, keys);
-    again.until("resume without a code", |v| v["reach"]=="Here" && replied(v)).await;
-    assert_eq!(again.view["rows"].as_array().unwrap().iter().filter(|r| r["text"]==text).count(),1);
+    again.until("resume without a code", |v| v["reach"] == "Here" && replied(v)).await;
+    assert_eq!(again.view["rows"].as_array().unwrap().iter().filter(|r| r["text"] == text).count(), 1);
 }
 
 #[tokio::test]
@@ -138,22 +138,57 @@ async fn photo_reaches_the_computer_before_it_can_be_removed() {
     let mut screen = Screen::open(phone.path(), &url, support::Memory::new());
     let code = desk.invite().await.unwrap();
     screen.press(json!({"action":"pair","link":code.link(),"digits":code.digits()}));
-    screen.until("initial list", |v| v["reach"]=="Here" && v["nova"].is_string()).await;
+    screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
     screen.press(json!({"action":"new"}));
     screen.until("new talk", |v| v["current"].is_string()).await;
     let id = screen.view["current"].clone();
     screen.press(json!({"action":"photo","thread":id,"data":"not a photo"}));
     screen.until("bad input rejected", |_| true).await;
-    assert_eq!(screen.view["attachments"],json!([]));
-    assert_eq!(screen.view["uploading"],json!([]));
+    assert_eq!(screen.view["attachments"], json!([]));
+    assert_eq!(screen.view["uploading"], json!([]));
     // A one-pixel black JPEG, with no metadata from a device.
     let data = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
     screen.press(json!({"action":"photo","thread":id,"data":data}));
-    screen.until("uploaded", |v| v["attachments"][0].is_string() && v["uploading"]==json!([])).await;
+    screen.until("uploaded", |v| v["attachments"][0].is_string() && v["uploading"] == json!([])).await;
     let name = screen.view["attachments"][0].clone();
     screen.press(json!({"action":"detach","thread":id,"n":0,"name":"wrong.jpg"}));
     screen.until("wrong attachment refused", |_| true).await;
-    assert_eq!(screen.view["attachments"][0],name);
+    assert_eq!(screen.view["attachments"][0], name);
     screen.press(json!({"action":"detach","thread":id,"n":0,"name":name}));
-    screen.until("removed", |v| v["attachments"]==json!([])).await;
+    screen.until("removed", |v| v["attachments"] == json!([])).await;
+
+    // Verify what actually arrived and have the agent read it over a real road.
+    let folder = std::fs::read_dir(computer.path().join("pasted")).unwrap().next().unwrap().unwrap().path();
+    let path = folder.join(name.as_str().unwrap());
+    use base64::prelude::{BASE64_STANDARD, Engine};
+    assert_eq!(BASE64_STANDARD.encode(std::fs::read(&path).unwrap()), data);
+    let text = format!("read {}\nhold", path.display());
+    screen.press(json!({"action":"edit","thread":id,"text":text}));
+    screen.press(json!({"action":"send","thread":id,"text":text}));
+    let picture = |v: &Value| v["rows"].as_array().unwrap().iter().find(|r| r["made"][0]["kind"] == "Picture").cloned();
+    screen.until("agent read the picture", |v| picture(v).is_some()).await;
+    let row = picture(&screen.view).unwrap();
+    let file = &row["made"][0]["file"];
+    for (request, action) in [(1, "small"), (2, "look")] {
+        screen.press(json!({"action":action,"thread":id,"row":row["id"],"file":file,"request":request}));
+        let copy = timeout(Duration::from_secs(12), async {
+            loop {
+                let frame = screen.next.recv().await.unwrap();
+                screen.app.drawn();
+                if frame["copy"]["request"] == request {
+                    break frame["copy"].clone();
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(copy["thread"], id);
+        assert_eq!(copy["file"], *file);
+        assert_eq!(copy["row"], row["id"]);
+        assert!(copy["picture"].as_str().is_some_and(|value| !value.is_empty()), "missing {action}");
+        if action == "look" {
+            assert_eq!(copy["picture"], data);
+        }
+    }
+    std::fs::write(computer.path().join("go"), b"").unwrap();
 }

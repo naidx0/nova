@@ -10,7 +10,7 @@ mod tab;
 
 use iroh::{Endpoint, RelayMode, RelayUrl, endpoint::presets};
 use nova_desk::{Desk, Out, Reach, Show};
-use nova_model::{Down, HostId, ThingId, Up};
+use nova_model::{AskId, Down, HostId, ThingId, Up};
 use nova_road::{Device, Identity, KeyStore, Road};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -145,7 +145,11 @@ enum Local {
     Pair { link: String, digits: String },
     Active { reading: bool },
     Resync,
+    StopHome { thread: ThingId },
+    RefreshPlans,
+    AnswerHome { thread: ThingId, ask: AskId, picks: Vec<u32> },
     Photo { thread: ThingId, data: String },
+    File { thread: ThingId, name: String, data: String },
     Detach { thread: ThingId, n: usize, name: String },
     Look(photos::Request),
     Small(photos::Request),
@@ -171,6 +175,28 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
         front.into_iter().flat_map(|id| desk.paper(id).files).map(|file| desk.is_called(file)).collect::<Vec<_>>()
     );
     view["uploading"] = json!(front.into_iter().flat_map(|id| desk.gives(id)).collect::<Vec<_>>());
+    // Use the same complete list as Home, including sessions open in another tab.
+    let needs = view["threads"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| serde_json::from_value(row["id"].clone()).ok())
+        .flat_map(|id| tab::home_questions(desk, id))
+        .collect();
+    view["needs"] = Value::Array(needs);
+    view["limits"] = Value::Array(
+        desk.plan_limits()
+            .into_iter()
+            .flat_map(|plan| {
+                plan.limits.into_iter().map(move |limit| {
+                    json!({
+                        "provider":plan.name, "computer":plan.computer, "name":limit.name,
+                        "percent":limit.percent, "until":limit.until
+                    })
+                })
+            })
+            .collect(),
+    );
     view["nova"] = json!(desk.nova());
     view["inbox"] = json!(inbox.view(desk));
     view["computers"] = Value::Array(
@@ -184,6 +210,9 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
             if let Ok(id) = serde_json::from_value(row["id"].clone())
                 && let Some(c) = desk.computer_for(id)
             {
+                if row["state"] == "working" {
+                    row["line"] = json!(desk.does_now(id));
+                }
                 row["computer"] = json!(c.name);
                 row["reach"] = json!(reach(c.reach));
             }
@@ -221,6 +250,7 @@ async fn run(
     }
     let mut ack = 0;
     let mut note = None;
+    let mut goes = false;
     let mut pictures = photos::Pictures::default();
     let mut frames = frames::Frames::default();
     let mut changed = true;
@@ -237,7 +267,7 @@ async fn run(
             let changes = tab::changes(&mut frames.shown, view);
             let envelope = json!({
                 "ack":ack, "paired":!links.up.is_empty(), "pairing":!joins.is_empty(),
-                "note":note.take(), "copy":pictures.take(), "full":full, "view":changes
+                "note":note.take(), "copy":pictures.take(), "goes":std::mem::take(&mut goes), "full":full, "view":changes
             });
             show(&envelope.to_string());
             frames.waiting = true;
@@ -270,9 +300,23 @@ async fn run(
                         });
                     }
                     Ok(Local::Active{reading})=>desk.focus(reading),
+                    Ok(Local::AnswerHome{thread,ask,picks})=>{
+                        if !tab::answer(&mut desk,thread,ask,&picks) {
+                            note=Some("This question changed. Check it again.".into());
+                        }
+                    }
+                    Ok(Local::RefreshPlans)=>desk.ask_plans(),
+                    Ok(Local::StopHome{thread})=>{
+                        if desk.thing(thread).is_none() || !tab::stop_thread(&mut desk,thread) {
+                            note=Some("This session changed.".into());
+                        }
+                    }
                     Ok(Local::Resync)=>frames.resync(),
                     Ok(Local::Photo{thread,data})=>{
                         if let Err(reason)=photos::attach(&mut desk,thread,&data){note=Some(reason.into());}
+                    }
+                    Ok(Local::File{thread,name,data})=>{
+                        if let Err(reason)=photos::file(&mut desk,thread,&name,&data){note=Some(reason.into());}
                     }
                     Ok(Local::Detach{thread,n,name})=>{
                         if let Err(reason)=photos::detach(&mut desk,thread,n,&name){note=Some(reason.into());}
@@ -280,11 +324,18 @@ async fn run(
                     Ok(Local::Small(request))=>pictures.add(request,true),
                     Ok(Local::Look(request))=>pictures.add(request,false),
                     Ok(Local::Send{thread}|Local::Steer{thread}) if desk.gives(thread).next().is_some()=>{
-                        note=Some("Wait for the photo to arrive.".into());
+                        note=Some("Wait for the attachment to arrive.".into());
                     }
                     _=>{
-                        if !tab::act(&mut desk,&message) && !draft.finish(&mut desk,&message) && inbox.act(&mut desk,&message).is_none() {
-                            note=Some(tab::declined(&message).into());
+                        if !tab::act(&mut desk,&message) && !draft.finish(&mut desk,&message) {
+                            use nova_desk::through::Then;
+                            match inbox.act(&mut desk,&message) {
+                                Some(Then::Goes) => goes = true,
+                                Some(Then::Say(words)) => note = Some(words.into()),
+                                Some(Then::SignIn(_)) => note = Some("Sign in on the computer that has this service.".into()),
+                                None => note = Some(tab::declined(&message).into()),
+                                _ => {}
+                            }
                         }
                     }
                 }

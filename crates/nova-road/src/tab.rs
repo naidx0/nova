@@ -302,16 +302,7 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         {
             desk.send(thread, Some(How::Now));
         }
-        Action::Stop { thread } if Some(thread) == current && allowed == May::Ask => {
-            if !inside(desk, thread) {
-                desk.stop(thread);
-            } else if let Some((from, call)) = desk.thing(thread).and_then(|it| it.from).zip(desk.stops_helper(thread))
-            {
-                desk.stop_call(from, call);
-            } else {
-                return false;
-            }
-        }
+        Action::Stop { thread } if Some(thread) == current => return stop_thread(desk, thread),
         Action::Plan { act }
             if Some(act.thing()) == current && plan(desk, act.thing()).is_some_and(|it| it.has(&act)) =>
         {
@@ -486,7 +477,21 @@ fn answers(desk: &Desk, thread: ThingId, ask: AskId) -> bool {
     may(desk, thread) == May::Ask && desk.questions(thread).iter().any(open)
 }
 
-fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
+pub(crate) fn stop_thread(desk: &mut Desk, thread: ThingId) -> bool {
+    if may(desk, thread) != May::Ask {
+        return false;
+    }
+    if !inside(desk, thread) {
+        desk.stop(thread);
+    } else if let Some((from, call)) = desk.thing(thread).and_then(|it| it.from).zip(desk.stops_helper(thread)) {
+        desk.stop_call(from, call);
+    } else {
+        return false;
+    }
+    true
+}
+
+pub(crate) fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     if !answers(desk, thread, ask) {
         return false;
     }
@@ -505,6 +510,19 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     };
     desk.answer(thread, ask, choice);
     true
+}
+
+/// Home can show the same actionable question without making its thread current.
+pub(crate) fn home_questions(desk: &Desk, thread: ThingId) -> Vec<Value> {
+    desk.questions(thread)
+        .iter()
+        .filter(|q| answers(desk, thread, q.id))
+        .map(|q| {
+            let mut row = question(q);
+            row["id"] = json!(q.id);
+            json!({"thread":thread, "row":row})
+        })
+        .collect()
 }
 
 fn question(q: &Question<'_>) -> Value {
