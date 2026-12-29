@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 export CARGO_PROFILE_DEV_DEBUG=0
 xcodebuild -version | tee "$OUT/machine.txt"
 xcrun simctl list devices available | grep -E "^--|iPhone" >> "$OUT/machine.txt"
+(cd phone && python3 -B -m unittest test_metrics)
 bash phone/Tests/check.sh
 bash phone/check-ios.sh
 cargo test --locked -p nova-road --features relay-test --example phone
@@ -58,6 +59,11 @@ walk() (
                 container=$(xcrun simctl get_app_container "$udid" app.nova.phone data) || container=""
                 if [[ -n $container && -s "$container/Documents/frame-probe.json" ]]; then
                     cp "$container/Documents/frame-probe.json" "$OUT/frame-probe.json"
+                    for sample in {empty,paired}-{1,2,3}.json; do
+                        if [[ -s "$container/Documents/$sample" ]]; then
+                            cp "$container/Documents/$sample" "$OUT/$sample"
+                        fi
+                    done
                 fi
             fi
             xcrun simctl shutdown "$udid" 2>/dev/null || true
@@ -128,6 +134,10 @@ print(*next((d["deviceTypeIdentifier"],key) for key in sorted(devices, reverse=T
         step="frame probe retrieval"
         container=$(xcrun simctl get_app_container "$udid" app.nova.phone data)
         cp "$container/Documents/frame-probe.json" "$OUT/frame-probe.json"
+        step="paired launch retrieval"
+        for sample in {empty,paired}-{1,2,3}.json; do
+            cp "$container/Documents/$sample" "$OUT/$sample"
+        done
         step="frame probe validation"
         python3 - "$OUT/frame-probe.json" >> "$OUT/summary.md" <<'PYTHON'
 import json, sys

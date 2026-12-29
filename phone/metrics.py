@@ -22,10 +22,46 @@ def failures(report):
     return problems
 
 
+def launch_failures(empty, paired):
+    problems = []
+    for run in (empty, paired):
+        if not 0 < run["firstFrameMS"] <= run["launchToFrameMS"]:
+            problems.append("Missing launch timing.")
+    if not 0 < paired.get("stagesMS", {}).get("PreviewLoaded", 0) <= paired["firstFrameMS"]:
+        problems.append("No saved list before the first display callback.")
+    if paired["launchToFrameMS"] >= 1000:
+        problems.append("Paired cold launch took at least one second.")
+    if paired["firstFrameMS"] - empty["firstFrameMS"] > 300:
+        problems.append("Saved list took over 300 ms longer than the empty app.")
+    return problems
+
+
+def sample_failures(sample):
+    buckets = sample.get("missedPerSecond", [])
+    if sample["elapsedMS"] < 16000 or sample["frames"] < 2 or len(buckets) < 16:
+        return ["Less than 16 seconds of display callbacks."]
+    if sum(buckets) != sample["missed"]:
+        return ["Missed callbacks do not match the per-second counts."]
+    return []
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1])
-    problems = failures(json.loads((out / "frame-probe.json").read_text()))
-    if problems:
-        with (out / "summary.md").open("a") as summary:
+    report = json.loads((out / "frame-probe.json").read_text())
+    problems = failures(report)
+    with (out / "summary.md").open("a") as summary:
+        for name in ("stream", "idle"):
+            sample = report[name]
+            problems.extend(f"{name} {error}" for error in sample_failures(sample))
+            print(name, "missed callbacks by second", sample["missedPerSecond"], file=summary)
+        for index in range(1, 4):
+            empty, paired = [json.loads((out / f"{name}-{index}.json").read_text())
+                             for name in ("empty", "paired")]
+            print(f"Start {index}, empty and paired in ms", file=summary)
+            for key in ("launchToFrameMS", "firstFrameMS"):
+                print(key, round(empty[key]), round(paired[key]), file=summary)
+            problems.extend(f"Start {index} {error}" for error in launch_failures(empty, paired))
+        if problems:
             print(*problems, sep="\n", file=summary)
+    if problems:
         sys.exit("\n".join(problems))
