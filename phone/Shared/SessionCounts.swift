@@ -3,11 +3,16 @@ import Foundation
 import ActivityKit
 
 struct NovaActivity: ActivityAttributes {
-    typealias ContentState = SessionCounts
+    typealias ContentState = LiveSession
 }
 #endif
 
-// The only projection outside the authenticated app. No session or computer identifiers.
+struct LiveSession: Codable, Hashable, Sendable {
+    let counts: SessionCounts
+    var title, detail, reference, feedback: String?
+}
+
+// Only counts are persisted to the shared widget file.
 struct SessionCounts: Codable, Hashable, Sendable {
     static let widgetKind = "NovaCounts"
     let working: Int

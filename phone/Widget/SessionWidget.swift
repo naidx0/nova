@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -97,19 +98,60 @@ private struct Status: View {
     }
 }
 
+private struct ActivityDetail: View {
+    let state: LiveSession
+    let stale: Bool
+
+    var body: some View {
+        if let feedback = state.feedback {
+            Text(feedback).font(.subheadline)
+        } else if let title = state.title, let detail = state.detail, !stale {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline).lineLimit(1)
+                if let reference = state.reference {
+                    ViewThatFits(in: .vertical) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(detail).font(.caption.monospaced()).fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Button(intent: DecisionIntent(reference, allow: true)) {
+                                    Text("Allow").frame(maxWidth: .infinity, minHeight: 34)
+                                }
+                                .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                                Button(intent: DecisionIntent(reference, allow: false)) {
+                                    Text("Do not allow").frame(maxWidth: .infinity, minHeight: 34)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        Text("Open to review").font(.subheadline)
+                    }
+                } else {
+                    Text(detail).font(.subheadline).lineLimit(1)
+                }
+            }
+            .privacySensitive()
+        } else {
+            Status(counts: state.counts)
+            if stale {
+                Text(state.counts.offline ? "Offline" : "Open Nova to refresh")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 private struct WorkActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NovaActivity.self) { context in
             HStack(spacing: 14) {
-                NovaFace(lookingUp: context.state.waiting > 0)
+                NovaFace(lookingUp: context.state.counts.waiting > 0)
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Nova").font(.caption).foregroundStyle(.secondary)
-                    Status(counts: context.state)
-                    if context.isStale || context.state.offline {
-                        Text(context.state.offline ? "Offline" : "Open Nova to refresh")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(context.state.counts.waiting > 0 ? "Needs you" : "Nova")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ActivityDetail(state: context.state, stale: context.isStale || context.state.counts.offline)
                 }
                 Spacer(minLength: 0)
             }
@@ -119,24 +161,18 @@ private struct WorkActivity: Widget {
             .activitySystemActionForegroundColor(.white)
             .widgetURL(GlanceDestination.sessions)
         } dynamicIsland: { context in
-            let counts = context.state
+            let counts = context.state.counts
             let stale = context.isStale || counts.offline
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     NovaFace(lookingUp: counts.waiting > 0).frame(width: 34, height: 34)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text("Nova").font(.headline)
+                    Text(counts.waiting > 0 ? "Needs you" : "Nova").font(.headline)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        Status(counts: counts)
-                        Spacer(minLength: 4)
-                        if stale {
-                            Text(counts.offline ? "Offline" : "Open to refresh")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+                    ActivityDetail(state: context.state, stale: stale)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
                 NovaFace(lookingUp: counts.waiting > 0).frame(width: 20, height: 20)

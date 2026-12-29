@@ -43,6 +43,7 @@ struct NovaView: View {
     @ScaledMetric(relativeTo: .body) private var toolbarClearance: CGFloat = 72
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
+    @AppStorage("liveDetails") private var liveDetails = false
     @AppStorage("ultraDark") private var ultra = false
 
     var body: some View {
@@ -317,6 +318,13 @@ struct NovaView: View {
                 }
             }
             Button("Pair a computer") { pair(.scan) }.disabled(desk.pairing)
+            Section {
+                Toggle("Session details and approvals", isOn: $liveDetails)
+            } header: {
+                Text("Live Activity")
+            } footer: {
+                Text("Shows names, steps and commands on the Lock Screen. Answers require authentication.")
+            }
             Section("Appearance") {
                 let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) :
                     AnyLayout(HStackLayout(spacing: 12))

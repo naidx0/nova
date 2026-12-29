@@ -14,7 +14,7 @@ targets:
   Nova:
     type: application
     platform: iOS
-    sources: [App, Shared/SessionCounts.swift]
+    sources: [App, Shared/DecisionIntent.swift, Shared/SessionCounts.swift]
     info:
       path: Info.plist
       properties:
@@ -46,7 +46,7 @@ targets:
   NovaWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget, App/Desk/GlanceDestination.swift, Shared/SessionCounts.swift, App/Views/NovaFace.swift]
+    sources: [Widget, App/Desk/GlanceDestination.swift, Shared/DecisionIntent.swift, Shared/SessionCounts.swift, App/Views/NovaFace.swift]
     info:
       path: Widget-Info.plist
       properties:

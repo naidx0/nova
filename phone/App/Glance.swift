@@ -11,6 +11,26 @@ extension View {
 private struct Glance: ViewModifier {
     @Environment(\.scenePhase) private var phase
     let desk: PhoneDesk
+    @AppStorage("liveDetails") private var details = false
+
+    private struct Update: Hashable {
+        let state: LiveSession
+        let question: String?
+    }
+
+    private var update: Update? {
+        guard let counts else { return nil }
+        let question = desk.needs.first
+        let session = question.flatMap { item in desk.threads.first { $0.id == item.thread } }
+            ?? desk.threads.first { $0.state == "working" }
+        var state = LiveSession(counts: counts)
+        if details, let session {
+            state.title = String(session.name.prefix(60))
+            let step = question?.row.wants ?? question?.row.text ?? session.line
+            state.detail = step.map { String($0.prefix(96)) }
+        }
+        return Update(state: state, question: details ? question?.id : nil)
+    }
 
     private var counts: SessionCounts? {
         guard desk.paired else { return nil }
@@ -20,15 +40,16 @@ private struct Glance: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.task(id: phase == .active ? counts : nil) {
+        content.task(id: phase == .active ? update : nil) {
             guard phase == .active else { return }
-            let current = counts
+            let value = update
+            let current = value?.state.counts
             // A fresh frame can race the first empty projection at startup.
             if current == nil || current?.busy == false {
                 try? await Task.sleep(for: .milliseconds(500))
             }
             while !Task.isCancelled {
-                await publish(current)
+                await publish(value)
                 guard current?.busy == true, current?.offline == false else { break }
                 // Renew only while visible. Suspended apps cannot guarantee live updates.
                 try? await Task.sleep(for: .seconds(90))
@@ -36,7 +57,8 @@ private struct Glance: ViewModifier {
         }
     }
 
-    private func publish(_ current: SessionCounts?) async {
+    private func publish(_ value: Update?) async {
+        let current = value?.state.counts
         let previous = CountsSnapshot.read()
         let now = Date()
         if previous?.counts != current || previous.map({ now.timeIntervalSince($0.date) > 900 }) == true {
@@ -49,13 +71,30 @@ private struct Glance: ViewModifier {
         }
 
         let activities = Activity<NovaActivity>.activities
-        guard let current, current.busy else {
+        guard !Task.isCancelled else { return }
+        DecisionIntent.respond = nil
+        guard let current, current.busy, var state = value?.state else {
             for activity in activities {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
             return
         }
-        let content = ActivityContent(state: current, staleDate: now.addingTimeInterval(180))
+        if details && !current.offline, let offer = ActivityDecision(desk),
+           offer.command == state.detail {
+            state.reference = offer.reference
+            DecisionIntent.respond = { [weak desk] reference, allow in
+                guard reference == offer.reference, let desk,
+                      UserDefaults.standard.bool(forKey: "liveDetails"),
+                      offer.submit(on: desk, allow: allow) else { return "Not sent. Open Nova." }
+                let expected = PermissionReceipt(thread: offer.thread, ask: offer.ask, index: allow ? 0 : 1)
+                for _ in 0..<60 {
+                    if desk.permissionReceipt == expected { return allow ? "Allowed" : "Denied" }
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+                }
+                return "Delivery unconfirmed. Check Nova."
+            }
+        }
+        let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(180))
         if let existing = activities.first {
             await existing.update(content)
         } else if !Task.isCancelled && ActivityAuthorizationInfo().areActivitiesEnabled {
