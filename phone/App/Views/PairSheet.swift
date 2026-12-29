@@ -1,4 +1,8 @@
 import AVFoundation
+#if DEBUG && targetEnvironment(simulator)
+import CoreImage
+import CoreImage.CIFilterBuiltins
+#endif
 import SwiftUI
 import Vision
 import VisionKit
@@ -9,6 +13,10 @@ enum PairMode: String, Identifiable {
 }
 
 struct PairSheet: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @Environment(\.fixtureCamera) private var fixtureCamera
+    @Environment(\.scenePhase) private var phase
+    #endif
     @State private var mode: PairMode
     @State private var enteredLink = ""
     @FocusState private var typingLink: Bool
@@ -89,7 +97,7 @@ struct PairSheet: View {
         } else {
             ProgressView("Opening camera")
         }
-        Button("Type the code") {
+        Button("Paste a link") {
             scanning = false
             problem = nil
             mode = .manual
@@ -113,6 +121,7 @@ struct PairSheet: View {
             PasteButton(payloadType: String.self) { values in
                 if let link = values.first { receive(link) }
             }
+            .tint(Color(white: 0.30))
             .accessibilityLabel("Paste pairing link")
             Spacer()
             Button("Next") { receive(enteredLink) }
@@ -130,6 +139,26 @@ struct PairSheet: View {
     }
 
     private func scan() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixtureCamera {
+            do {
+                Startup.mark("FixtureRequested")
+                let scan = try await FixtureScanner.scan(fixtureCamera)
+                guard !Task.isCancelled, mode == .scan, invitation == nil else { return }
+                guard phase != .background else { return }
+                Startup.mark("FixtureQRRead")
+                receive(scan.link)
+                if let invitation, Invitation.accepts(scan.digits) {
+                    submit(invitation.link, scan.digits)
+                    dismiss()
+                }
+            } catch {
+                guard !Task.isCancelled, mode == .scan, invitation == nil else { return }
+                problem = "Couldn’t scan the pairing code."
+            }
+            return
+        }
+        #endif
         guard DataScannerViewController.isSupported else {
             unavailable()
             return
@@ -160,7 +189,7 @@ struct PairSheet: View {
     private func unavailable() {
         scanning = false
         mode = .manual
-        problem = "Camera unavailable. Use the pairing link."
+        problem = nil
     }
 }
 
@@ -209,3 +238,45 @@ private struct CodeScanner: UIViewControllerRepresentable {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension EnvironmentValues {
+    @Entry var fixtureCamera: URL? = nil
+}
+
+/// Supply an image to Vision in place of a live camera frame. Keep the image
+/// off screen and the six digits outside the QR, just as on the desktop.
+enum FixtureScanner {
+    private struct Join: Decodable {
+        let link, digits: String
+    }
+
+    static func scan(_ base: URL) async throws -> (link: String, digits: String) {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let (data, _) = try await session.data(from: base.appending(path: "invite"))
+        let join = try JSONDecoder().decode(Join.self, from: data)
+        guard let invitation = Invitation(join.link) else { throw URLError(.badServerResponse) }
+        return (try readPicture(invitation.fixtureQR), join.digits)
+    }
+
+    static func readPicture(_ payload: String) throws -> String {
+        let generator = CIFilter.qrCodeGenerator()
+        generator.message = Data(payload.utf8)
+        generator.correctionLevel = "M"
+        guard let code = generator.outputImage else { throw URLError(.cannotDecodeContentData) }
+        let paper = CIImage(color: CIColor.white).cropped(to: code.extent.insetBy(dx: -4, dy: -4))
+        let picture = code.composited(over: paper).transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        guard let image = CIContext().createCGImage(picture, from: picture.extent) else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        guard let decoded = request.results?.first?.payloadStringValue else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return decoded
+    }
+}
+#endif

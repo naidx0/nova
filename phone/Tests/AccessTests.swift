@@ -21,6 +21,20 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(Invitation("https://phone.example/" + fragment.uppercased())?.link, direct)
     }
 
+    #if DEBUG
+    func testSimulatorUsesDesktopQRWithoutDigits() throws {
+        let link = "nova://join/#" + first + "." + last
+        let payload = try XCTUnwrap(Invitation(link)?.fixtureQR)
+        XCTAssertTrue(payload.hasPrefix("https://"))
+        XCTAssertEqual(Invitation(payload)?.link, link)
+        XCTAssertNil(Invitation(payload + "123456"))
+        #if targetEnvironment(simulator)
+        let decoded = try FixtureScanner.readPicture(payload)
+        XCTAssertEqual(Invitation(decoded)?.link, link)
+        #endif
+    }
+    #endif
+
     func testOnlyACompleteDeviceInvitationCanBeUsed() {
         let fragment = "#" + first + "." + last
         for prefix in ["", "nova://other/", "nova://join/more", "http://phone.example/",

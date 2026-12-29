@@ -57,10 +57,6 @@ private struct EmptyLaunch: View {
 }
 #endif
 
-private struct Join: Decodable {
-    let link, digits, relay: String
-}
-
 private struct Gate: View {
     @Environment(\.scenePhase) private var phase
     @State private var core = Core()
@@ -71,7 +67,6 @@ private struct Gate: View {
     @State private var incoming: URL?
     #if DEBUG && targetEnvironment(simulator)
     @State private var fixture: URL?
-    @State private var requesting = false
     #endif
     @State private var problem: String?
 
@@ -83,12 +78,6 @@ private struct Gate: View {
                 ProgressView("Opening Nova")
             } else if opened {
                 NovaView(desk: core.desk) { mode in
-                    #if DEBUG && targetEnvironment(simulator)
-                    if mode == .scan, let fixture {
-                        Task { await scanFixture(fixture) }
-                        return
-                    }
-                    #endif
                     pairing = mode
                 }
                 .disabled(core.previewing)
@@ -101,7 +90,11 @@ private struct Gate: View {
                     #endif
                 }
                 .sheet(item: $pairing, onDismiss: { incoming = nil }) { mode in
+                    #if DEBUG && targetEnvironment(simulator)
+                    PairSheet(initial: incoming, mode: mode, submit: submit).environment(\.fixtureCamera, fixture)
+                    #else
                     PairSheet(initial: incoming, mode: mode, submit: submit)
+                    #endif
                 }
                 .onChange(of: core.desk.reading, initial: true) { _, reading in
                     core.desk.press(.init(action: .active, reading: reading))
@@ -154,24 +147,6 @@ private struct Gate: View {
     private func submit(_ link: String, _ digits: String) {
         core.desk.press(.init(action: .pair, link: link, digits: digits))
     }
-
-    #if DEBUG && targetEnvironment(simulator)
-    private func scanFixture(_ base: URL) async {
-        guard !requesting else { return }
-        requesting = true
-        defer { requesting = false }
-        do {
-            Startup.mark("FixtureRequested")
-            let (data, _) = try await URLSession.shared.data(from: base.appending(path: "invite"))
-            let join = try JSONDecoder().decode(Join.self, from: data)
-            Startup.mark("FixtureReceived")
-            guard opened, phase != .background else { return }
-            submit(join.link, join.digits)
-        } catch {
-            core.desk.note = "Couldn’t get the pairing code."
-        }
-    }
-    #endif
 
     private func unlock() async {
         guard !authenticating, !opened else { return }
