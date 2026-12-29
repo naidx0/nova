@@ -35,7 +35,7 @@ PY
   fi
 }
 trap cleanup EXIT
-for _ in {1..100}; do
+for _ in {1..200}; do
   [[ -s "$tmp/control" ]] && break
   kill -0 "$host"
   sleep .2
@@ -57,4 +57,10 @@ build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iO
 xcrun simctl io "$udid" recordVideo --codec=h264 "$OUT/walk.mp4" &
 film=$!
 "${build[@]}" test-without-building -resultBundlePath "$tmp/walk.xcresult"
+trap - EXIT
+cleanup
+for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png walk.mp4; do
+  [[ -s "$OUT/$file" ]] || { echo "Missing $file"; exit 1; }
+  [[ $(wc -c < "$OUT/$file") -le 41943040 ]] || { echo "$file is too large to publish"; exit 1; }
+done
 echo "The simulator paired, typed a message and saw the reply. The host counted one turn over the private relay." > "$OUT/summary.md"

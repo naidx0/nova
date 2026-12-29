@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import Vision
 import VisionKit
 
 struct PairSheet: View {

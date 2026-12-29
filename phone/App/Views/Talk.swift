@@ -48,7 +48,7 @@ struct Talk: View {
         .safeAreaInset(edge: .bottom) { Composer(desk: desk) }
         .navigationTitle(desk.session?.name ?? "Nova")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle([desk.session?.computer, desk.session?.reach ?? desk.reach]
+        .navigationSubtitle([desk.session?.computer, desk.saved ? "Saved messages, " + desk.reach : desk.session?.reach ?? desk.reach]
             .compactMap { $0 }.joined(separator: ", "))
     }
 }
@@ -130,7 +130,7 @@ private struct TalkItem: View {
                     .foregroundStyle(Ink.answer)
                     .textSelection(.enabled)
                     .accessibilityLabel(Text(verbatim: text))
-                    .accessibilityIdentifier("reply." + row.id)
+                    .accessibilityIdentifier((row.md == true && row.live == false ? "reply." : "words.") + row.id)
             }
         } else if let fold = row.fold {
             Button {
