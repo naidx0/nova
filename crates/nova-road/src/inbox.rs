@@ -2,7 +2,7 @@
 //! Here it becomes rows for a page that only draws. A press names the card as it was read, so it never answers another one.
 use nova_desk::{
     Button, Card, Desk, Done, Need, Notice, Press, Shows, Sign,
-    came::Id,
+    came::{Id, One},
     notice::{self, About},
     sends,
     through::{At, Row, Then, Through},
@@ -100,6 +100,32 @@ fn elsewhere(d: &Desk, does: &Press) -> bool {
 /// Somebody waits in it, and it may have no card.
 fn of_talk(at: &str) -> Option<Id> {
     at.strip_prefix("talk ")?.parse().ok()
+}
+
+/// Only a public service mark crosses the bridge, never the mailbox address or a feed identifier.
+fn service(d: &Desk, source: &str, talk: Option<&One>) -> Option<Value> {
+    use nova_model::brain::Kind;
+    let key = talk.map_or(source, |it| it.feed.as_str());
+    if let Some(it) = talk.filter(|it| it.kind == Kind::Mail)
+        && let Some(feed) = d.came().feed(&it.feed)
+        && let Some(name) = nova_desk::adds::mailbox_provider(&feed.name)
+    {
+        return Some(json!({"key":name.to_lowercase(), "name":name}));
+    }
+    if (nova_model::SERVICES.contains(&key) || matches!(key, "github" | "gmail"))
+        && let Some(it) = nova_desk::services::by_key(key)
+    {
+        return Some(json!({"key":it.key, "name":it.name}));
+    }
+    let (key, name) = match talk.map(|it| it.kind) {
+        None if source == nova_model::MAIL => ("mail", "Mail"),
+        Some(Kind::Mail) => ("mail", "Mail"),
+        Some(Kind::Message) => ("message", "Messages"),
+        Some(Kind::Meeting) => ("meeting", "Meeting"),
+        Some(Kind::Service) => ("service", "Service"),
+        _ => return None,
+    };
+    Some(json!({"key":key, "name":name}))
 }
 
 impl Inbox {
@@ -206,7 +232,8 @@ impl Inbox {
         // Who waits in a chat has no card here. It is read and answered where it was written.
         let talks = d.waiting().filter(|it| it.card.is_none()).map(|it| {
             let url = it.url.as_ref().filter(|it| it.starts_with("https://"));
-            let mut row = json!({"at":format!("talk {}", it.id), "talk":it.id.to_string()});
+            let mut row = json!({"at":format!("talk {}", it.id), "talk":it.id.to_string(),
+                "then":it.at, "service":service(d, "", Some(it))});
             if let Some((_, entries, _)) = d.came().talk.as_ref().filter(|talk| talk.0 == it.id) {
                 row["conversation"] = json!(entries);
             }
@@ -216,7 +243,7 @@ impl Inbox {
                     _ => Some(json!({"n":n, "words":one.words, "main":one.main})),
                 });
                 row["seen"] = it.key().into();
-                row["notice"] = said(d, &it, answers.collect());
+                row["notice"] = said(&it, answers.collect());
             }
             row
         });
@@ -248,10 +275,17 @@ impl Inbox {
             );
         }
         let card = self.0.card(d, at)?;
+        let decision = match at {
+            At::Need(Need::Decision(id)) | At::Away(Need::Decision(id)) | At::Many(id) => d.decision(id),
+            _ => None,
+        };
+        let talk = decision.and_then(|card| d.waiting().find(|it| it.card == Some(card.id)));
+        let source = decision.and_then(|it| service(d, &it.source, talk));
+        let then = if let At::Away(need) = at { d.need_since(need) } else { card.made };
         let short =
             d.short(&card).into_iter().filter_map(|it| Some((buttons(&card).position(|all| all == it)?, &it.words)));
-        let mut row = json!({"at":name, "seen":seen(&card), "who":card.who, "what":card.what,
-            "about":card.about, "then":card.made.filter(|_| !card.busy), "goes":card.busy, "short":short.collect::<Vec<_>>()});
+        let mut row = json!({"at":name, "seen":seen(&card), "who":card.who, "what":card.what, "service":source,
+            "about":card.about, "then":then, "goes":card.busy, "short":short.collect::<Vec<_>>()});
         if let At::Need(Need::Asks(id)) | At::Away(Need::Asks(id)) = at {
             row["questionThread"] = json!(id);
         }
@@ -259,10 +293,9 @@ impl Inbox {
             row["card"] = self.whole(d, &card);
         } else if let At::Need(need) = at {
             // Somebody waits with this letter, or it needs the person. What only came in stays a line.
-            let talk = d.waiting().find(|it| it.card.is_some_and(|id| need == Need::Decision(id))).map(|it| it.id);
-            let of = talk.map(About::Talk).or_else(|| (!d.is_news(need)).then_some(About::Need(need)));
+            let of = talk.map(|it| About::Talk(it.id)).or_else(|| (!d.is_news(need)).then_some(About::Need(need)));
             if let Some(it) = of.and_then(|of| d.notice(of)) {
-                row["notice"] = said(d, &it, it.answers.iter().filter_map(|one| self.reply(d, &card, one)).collect());
+                row["notice"] = said(&it, it.answers.iter().filter_map(|one| self.reply(d, &card, one)).collect());
             }
         }
         Some(row)
@@ -326,7 +359,7 @@ impl Inbox {
 }
 
 /// The notice as it is everywhere. The page only draws it.
-fn said(d: &Desk, it: &Notice, answers: Vec<Value>) -> Value {
+fn said(it: &Notice, answers: Vec<Value>) -> Value {
     let sign = match it.sign {
         Sign::Stopped => "stopped",
         Sign::Limit => "limit",

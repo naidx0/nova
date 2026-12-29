@@ -77,6 +77,11 @@ pub struct Adds {
     pub pretend: Option<(String, String)>,
 }
 
+/// The same provider name as when connecting the mailbox. Never send the address as its mark.
+pub fn mailbox_provider(address: &str) -> Option<&'static str> {
+    Adds::default().place(address)?.maker.map(|(name, ..)| name)
+}
+
 impl Adds {
     /// It was sent off, and there is no answer yet.
     fn waits(&self, d: &Desk) -> bool {

@@ -81,9 +81,9 @@ private struct InboxLine: View {
                     if let id = row.questionThread {
                         let session = desk.threads.first { $0.id == id }
                         QuestionHeader(name: session?.name ?? row.notice?.who ?? row.who ?? "Needs you",
-                                       computer: session?.computer)
+                                       computer: session?.computer, arrived: row.arrived)
                     } else {
-                        header
+                        InboxHeader(row: row)
                     }
                 }
                 .accessibilityIdentifier("inbox.row")
@@ -182,26 +182,6 @@ private struct InboxLine: View {
             if let count = row.count { Text(count, format: .number).foregroundStyle(Ink.quiet) }
         }
         .frame(minHeight: 44)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if let source = row.card?.from ?? row.notice?.who ?? row.who, !source.isEmpty {
-                Text(source).font(.footnote).foregroundStyle(Ink.quiet)
-            }
-            Text(row.heading).font(.body.weight(.medium))
-            if let place = row.notice?.place, !place.isEmpty {
-                Text(place).font(.subheadline).foregroundStyle(Ink.quiet)
-            }
-            if row.card == nil, row.conversation?.isEmpty != false, let more = row.notice?.more ?? row.about, !more.isEmpty {
-                Text(more).font(row.notice?.runs == true ? .subheadline.monospaced() : .subheadline)
-                    .lineLimit(size.isAccessibilitySize || row.notice != nil ? nil : 2)
-                    .foregroundStyle(Ink.quiet)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 
     private var busy: Bool { row.goes == true || row.card?.busy == true }

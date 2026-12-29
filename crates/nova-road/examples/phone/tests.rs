@@ -1,6 +1,10 @@
 use super::*;
 use tokio::net::TcpStream;
 
+#[allow(dead_code)]
+#[path = "../../src/inbox.rs"]
+mod projected;
+
 async fn call(base: &str, req: &str) -> Value {
     let mut stream = TcpStream::connect(base).await.expect("control connection");
     stream.write_all(format!("{req} HTTP/1.1\r\nHost: {base}\r\n\r\n").as_bytes()).await.expect("request");
@@ -146,6 +150,20 @@ async fn the_inbox_walk_brings_questions_trouble_letters_and_issues_across_the_r
         through.turn(&phone.desk);
         let cards = through.each(&phone.desk).into_iter().filter_map(|at| through.card(&phone.desk, at));
         assert_eq!(cards.count(), 12);
+
+        let mut inbox = projected::Inbox::default();
+        inbox.turn(&phone.desk);
+        let page = inbox.view(&phone.desk).expect("phone inbox");
+        let rows = page["rows"].as_array().expect("rows");
+        for (key, name) in [("mail", "Mail"), ("linear", "Linear")] {
+            let marked = rows.iter().filter(|row| {
+                row["service"]["key"] == key && row["service"]["name"] == name
+                    && row["then"].as_i64().is_some_and(|stamp| stamp > 0)
+                    && row["who"].as_str().is_some_and(|who| !who.is_empty())
+                    && row["what"].as_str().is_some_and(|what| !what.is_empty())
+            });
+            assert_eq!(marked.count(), 4, "who, what and when for {name}");
+        }
         call(&addr, "POST /quit").await;
         client.close().await;
     };

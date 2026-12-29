@@ -18,6 +18,15 @@ struct InboxRow: Decodable, Identifiable, Sendable {
     let who, what, about, title, chose: String?
     let notice: InboxNotice?
     let card: InboxCard?
+    let then: Int64?
+    let service: Service?
+    struct Service: Decodable, Sendable {
+        let key, name: String
+    }
+    var arrived: Date? {
+        guard let stamp = card?.then ?? notice?.then ?? then, stamp > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(stamp) / 1000)
+    }
     let conversation: [Entry]?
     struct Entry: Decodable, Sendable, Identifiable {
         let id: Int64
@@ -50,12 +59,14 @@ struct InboxRow: Decodable, Identifiable, Sendable {
 }
 
 struct InboxNotice: Decodable, Sendable {
+    let then: Int64?
     let who, what, more, place, sign: String
     let runs: Bool
     let answers: [InboxButton]
 }
 
 struct InboxCard: Decodable, Sendable {
+    let then: Int64?
     let title, from, came: String
     let why, speaks: [String]
     let lines: [Int]?
