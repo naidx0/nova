@@ -15,6 +15,11 @@ struct FloatingSurface<S: Shape>: ViewModifier {
         content
             .background(solid ? (ultra ? Ink.blackChosen : Ink.raised) : Ink.words.opacity(0.055), in: shape)
             .glassEffect(solid ? .identity : glass, in: shape)
+            .overlay {
+                if contrast == .increased {
+                    shape.stroke(Ink.navName, lineWidth: 1.5).allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -23,6 +28,8 @@ struct SessionDock: View {
     let desk: PhoneDesk
     let minimized: Bool
     @Namespace private var selection
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var type
 
@@ -82,6 +89,11 @@ struct SessionDock: View {
                 .background {
                     if selected {
                         Capsule().fill(Ink.words.opacity(0.16))
+                            .overlay {
+                                if differentiate || contrast == .increased {
+                                    Capsule().strokeBorder(Ink.words, lineWidth: 2)
+                                }
+                            }
                             .matchedGeometryEffect(id: "current", in: selection)
                     }
                 }

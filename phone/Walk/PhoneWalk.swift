@@ -200,6 +200,11 @@ final class PhoneWalk: XCTestCase {
         let home = app.buttons["home.allow"]
         try require(home.waitForExistence(timeout: 20))
         try require(home.isHittable)
+        for id in ["filter.projects", "filter.computers"] {
+            let menu = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            try require(menu.waitForExistence(timeout: 10))
+            try require(menu.frame.height >= 44)
+        }
         try picture("15 Sessions")
         step = "Stream"
         try search("Harbour lights", result: session)
@@ -354,6 +359,7 @@ final class PhoneWalk: XCTestCase {
         try require(preview.waitForExistence(timeout: 12))
         try require(manual.wait(for: \.isHittable, toEqual: true, timeout: 10))
         try require(app.frame.intersects(preview.frame))
+        try require(manual.frame.height >= 44)
         try picture("20 Camera")
 
         let scan = environment["NOVA_CASE"] == "scan"
@@ -376,6 +382,7 @@ final class PhoneWalk: XCTestCase {
             let paste = app.buttons["fixture.paste"]
             try require(paste.wait(for: \.isHittable, toEqual: true, timeout: 10))
             try require(link.isHittable)
+            try require(app.buttons["pair.next"].frame.height >= 44)
             try picture("18 PairingLink")
             step = "Pair"
             paste.tap()

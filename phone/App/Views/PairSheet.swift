@@ -161,13 +161,16 @@ struct PairSheet: View {
         }
         .padding(.horizontal, 16)
         .safeAreaInset(edge: .bottom, spacing: 4) {
-            Button("Paste a link") {
+            Button {
                 screen = .manual
                 #if NOVA_WALK && targetEnvironment(simulator)
                 fixtureAction = nil
                 #endif
+            } label: {
+                Text("Paste a link")
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
             }
-            .frame(minHeight: 48)
             .buttonStyle(.plain)
             .foregroundStyle(Ink.words)
             .accessibilityIdentifier("pair.camera.manual")
@@ -240,9 +243,11 @@ struct PairSheet: View {
     }
 
     private var next: some View {
-        Button("Next") { receive(enteredLink) }
-            .frame(minHeight: 44)
-            .disabled(enteredLink.isEmpty)
+        Button { receive(enteredLink) } label: {
+            Text("Next").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("pair.next")
+        .disabled(enteredLink.isEmpty)
     }
 
     @ViewBuilder

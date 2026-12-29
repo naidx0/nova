@@ -357,9 +357,9 @@ private struct ChatFilters: View {
         ScrollView(.horizontal) {
             GlassEffectContainer(spacing: 4) {
                 HStack(spacing: 8) {
-                    filter("All projects", projects, $scope.project)
-                    filter("All computers", computers, $scope.computer)
-                    filter("All agents", agents, $scope.agent)
+                    filter("All projects", id: "projects", projects, $scope.project)
+                    filter("All computers", id: "computers", computers, $scope.computer)
+                    filter("All agents", id: "agents", agents, $scope.agent)
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 4)
@@ -373,7 +373,7 @@ private struct ChatFilters: View {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    @ViewBuilder private func filter(_ title: String, _ names: [String], _ selection: Binding<String?>) -> some View {
+    @ViewBuilder private func filter(_ title: String, id: String, _ names: [String], _ selection: Binding<String?>) -> some View {
         if names.count > 1 || selection.wrappedValue != nil {
             Menu {
                 Picker(title, selection: selection) {
@@ -389,7 +389,8 @@ private struct ChatFilters: View {
                 .foregroundStyle(selection.wrappedValue == nil ? Ink.quiet : Ink.words)
             }
             .buttonStyle(.glass)
-            .frame(minHeight: 44)
+            .controlSize(.large)
+            .accessibilityIdentifier("filter." + id)
         }
     }
 }
