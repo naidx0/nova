@@ -2,6 +2,13 @@ import XCTest
 @testable import Nova
 
 final class AccessTests: XCTestCase {
+    func testWidgetOpensOnlyTheListAndNeverAnswers() throws {
+        XCTAssertTrue(GlanceDestination.matches(try XCTUnwrap(URL(string: "nova://sessions/"))))
+        for value in ["nova://sessions/?allow=true", "nova://sessions/#answer", "nova://sessions/open", "nova://join/", "https://sessions/"] {
+            XCTAssertFalse(GlanceDestination.matches(try XCTUnwrap(URL(string: value))))
+        }
+    }
+
     private let first = String(repeating: "bc", count: 32)
     private let last = String(repeating: "a1", count: 16)
 

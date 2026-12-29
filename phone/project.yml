@@ -41,7 +41,7 @@ targets:
   NovaWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget, Shared/SessionCounts.swift, App/Views/NovaFace.swift]
+    sources: [Widget, App/Desk/GlanceDestination.swift, Shared/SessionCounts.swift, App/Views/NovaFace.swift]
     info:
       path: Widget-Info.plist
       properties:

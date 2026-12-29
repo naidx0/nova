@@ -32,6 +32,7 @@ private struct SessionWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: SessionCounts.widgetKind, provider: CountsProvider()) { entry in
             Summary(snapshot: entry.snapshot)
+                .widgetURL(GlanceDestination.sessions)
                 .containerBackground(for: .widget) { Color(white: 0.07) }
         }
         .configurationDisplayName("Nova")
@@ -116,6 +117,7 @@ private struct WorkActivity: Widget {
             .foregroundStyle(.white)
             .activityBackgroundTint(Color(white: 0.07))
             .activitySystemActionForegroundColor(.white)
+            .widgetURL(GlanceDestination.sessions)
         } dynamicIsland: { context in
             let counts = context.state
             let stale = context.isStale || counts.offline
@@ -143,6 +145,7 @@ private struct WorkActivity: Widget {
             } minimal: {
                 IslandCount(counts: counts, stale: stale)
             }
+            .widgetURL(GlanceDestination.sessions)
         }
     }
 }

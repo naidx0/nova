@@ -24,6 +24,7 @@ private struct Gate: View {
     @State private var opened = false
     @State private var authenticating = false
     @State private var pairing: PairMode?
+    @State private var resume = false
     @State private var incoming: URL?
     @State private var fixture: Join?
     @State private var problem: String?
@@ -57,13 +58,17 @@ private struct Gate: View {
         }
         .onOpenURL { url in
             incoming = url
-            if opened && pairing == nil { pairing = .manual }
+            if opened { navigate() }
         }
         .onChange(of: phase) { _, phase in
             if phase == .background {
+                resume = opened
                 opened = false
                 pairing = nil
                 core.desk.press(.init(action: .active, reading: false))
+            } else if phase == .active && resume {
+                resume = false
+                Task { await unlock() }
             }
         }
         .task {
@@ -72,6 +77,17 @@ private struct Gate: View {
             if ProcessInfo.processInfo.environment["NOVA_WALK_URL"] != nil && ProcessInfo.processInfo.environment["NOVA_FIXTURE"] == nil { return }
             #endif
             await unlock()
+        }
+    }
+
+    private func navigate() {
+        guard let incoming else { return }
+        if GlanceDestination.matches(incoming) {
+            pairing = nil
+            self.incoming = nil
+            core.desk.path = []
+        } else if pairing == nil {
+            pairing = .manual
         }
     }
 
@@ -99,7 +115,7 @@ private struct Gate: View {
             guard phase != .background else { return }
             try core.start(relay: fixture?.relay)
             opened = true
-            pairing = incoming == nil ? nil : .manual
+            navigate()
             problem = nil
         } catch {
             problem = "Couldn’t open Nova. Try again."
