@@ -2944,6 +2944,7 @@ dependencies = [
  "nova-link",
  "nova-model",
  "nova-road",
+ "nova-store",
  "postcard",
  "pulldown-cmark",
  "serde",
