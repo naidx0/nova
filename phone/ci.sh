@@ -169,11 +169,12 @@ PYTHON
     cleanup
     files=(01-Pair.png 02-Sessions.png 20-Camera.png)
     if [[ $1 == pictures ]]; then
-        files+=(05-Stream.png 06-Permission.png 13-Inbox.png 15-Sessions.png 18-PairingLink.png)
+        files+=(05-Stream.png 06-Permission.png 13-Inbox.png 15-Sessions.png 18-PairingLink.png 19-Computers.png 22-Usage.png 23-NewChat.png
+                24-Report.png 25-ReportStart.png 26-Mail.png)
     elif [[ $1 != scan ]]; then
         files+=(03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png
                 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png
-                15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png 22-Usage.png)
+                15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png 22-Usage.png 23-NewChat.png)
         if [[ $record == 1 ]]; then files+=("${films[@]}"); fi
     fi
     if [[ $1 == phone ]]; then

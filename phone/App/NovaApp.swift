@@ -91,7 +91,9 @@ private struct Gate: View {
                 }
                 .sheet(item: $pairing, onDismiss: { incoming = nil }) { mode in
                     #if DEBUG && targetEnvironment(simulator)
-                    PairSheet(initial: incoming, mode: mode, submit: submit).environment(\.fixtureCamera, fixture)
+                    PairSheet(initial: incoming, mode: mode, submit: submit)
+                        .environment(\.fixtureCamera, fixture)
+                        .environment(\.fixtureSecondComputer, core.desk.paired)
                     #else
                     PairSheet(initial: incoming, mode: mode, submit: submit)
                     #endif

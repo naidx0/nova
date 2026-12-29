@@ -7,6 +7,19 @@ struct ChatScope: Equatable {
     var computer: String?
     var agent: String?
 
+    func hasFilters(for rows: [Session]) -> Bool {
+        if project != nil || computer != nil || agent != nil { return true }
+        for key in [\Session.project, \Session.computer, \Session.agent] {
+            var first: String?
+            for row in rows {
+                guard let value = row[keyPath: key], !value.isEmpty else { continue }
+                if let first, value != first { return true }
+                first = value
+            }
+        }
+        return false
+    }
+
     func filter(_ rows: [Session]) -> [Session] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return rows.filter { row in

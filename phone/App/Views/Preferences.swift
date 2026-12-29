@@ -173,6 +173,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .accessibilityIdentifier("pair.more")
                 .disabled(desk.pairing)
             }
             .listRowBackground(surface)

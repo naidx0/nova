@@ -28,6 +28,7 @@ struct NovaSheetGlass: ViewModifier {
 
 struct PairSheet: View {
     #if DEBUG && targetEnvironment(simulator)
+    @Environment(\.fixtureSecondComputer) private var fixtureSecondComputer
     @Environment(\.fixtureCamera) private var fixtureCamera
     @Environment(\.scenePhase) private var phase
     @State private var fixtureAction: PairingScreen?
@@ -287,7 +288,7 @@ struct PairSheet: View {
     private func useFixture(_ url: URL, for source: PairingScreen) async {
         defer { if fixtureAction == source { fixtureAction = nil } }
         do {
-            let result = try await FixtureScanner.read(url, scan: source == .scanning)
+            let result = try await FixtureScanner.read(url, scan: source == .scanning, second: fixtureSecondComputer)
             guard !Task.isCancelled, screen == source, invitation == nil, phase != .background else { return }
             if source == .scanning { Startup.mark("FixtureQRRead") }
             receive(result.link)
@@ -352,6 +353,7 @@ private struct CodeScanner: UIViewControllerRepresentable {
 
 #if DEBUG && targetEnvironment(simulator)
 extension EnvironmentValues {
+    @Entry var fixtureSecondComputer: Bool = false
     @Entry var fixtureCamera: URL? = nil
 }
 
@@ -362,10 +364,10 @@ enum FixtureScanner {
         let link, digits: String
     }
 
-    static func read(_ base: URL, scan: Bool) async throws -> (link: String, digits: String) {
+    static func read(_ base: URL, scan: Bool, second: Bool) async throws -> (link: String, digits: String) {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
-        let (data, _) = try await session.data(from: base.appending(path: "invite"))
+        let (data, _) = try await session.data(from: base.appending(path: second ? "invite2" : "invite"))
         let join = try JSONDecoder().decode(Join.self, from: data)
         guard scan else { return (join.link, join.digits) }
         guard let invitation = Invitation(join.link) else { throw URLError(.badServerResponse) }

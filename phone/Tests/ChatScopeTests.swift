@@ -11,9 +11,12 @@ final class ChatScopeTests: XCTestCase {
         ]
         """#.utf8))
         var scope = ChatScope()
+        XCTAssertFalse(scope.hasFilters(for: Array(rows.prefix(1))))
+        XCTAssertTrue(scope.hasFilters(for: rows))
         scope.query = "  CodEX "
         XCTAssertEqual(scope.filter(rows).map(\.id), ["1","2"])
         scope.computer = "Laptop"
+        XCTAssertTrue(scope.hasFilters(for: []))
         scope.project = "Nova"
         XCTAssertEqual(scope.filter(rows).map(\.id), ["2"])
         scope.query = "Notes"

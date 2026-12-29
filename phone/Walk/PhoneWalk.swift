@@ -70,6 +70,7 @@ final class PhoneWalk: XCTestCase {
 
     private struct Witness: Decodable {
         let paired, sent, up, down: Int
+        let secondPaired: Int?
         let relay: Bool
         let allowed, steered, stopped: Int
     }
@@ -174,23 +175,30 @@ final class PhoneWalk: XCTestCase {
     }
 
     private func firstPictures(base: URL, session: XCUIElement) async throws {
+        step = "Computers"
+        app.buttons["settings"].tap()
+        let pair = app.buttons["pair.more"]
+        try require(pair.waitForExistence(timeout: 10))
+        pair.tap()
+        let manual = app.buttons["pair.camera.manual"]
+        try require(manual.waitForExistence(timeout: 12))
+        manual.tap()
+        let paste = app.buttons["fixture.paste"]
+        try require(paste.waitForExistence(timeout: 10))
+        paste.tap()
+        let laptop = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Laptop")).firstMatch
+        try require(laptop.waitForExistence(timeout: 40))
+        let linked = try await witness(base)
+        try require(linked.paired == 1 && linked.secondPaired == 1)
         step = "Sessions"
-        try await post("day", on: base)
+        try await post("projects", on: base)
+        app.buttons["chats"].tap()
         let home = app.buttons["home.allow"]
         try require(home.waitForExistence(timeout: 20))
         try require(home.isHittable)
         try picture("15 Sessions")
-        step = "Inbox"
-        app.buttons["inbox"].tap()
-        let card = app.buttons["inbox.row"].firstMatch
-        try require(card.waitForExistence(timeout: 20))
-        if card.value as? String == "Collapsed" { card.tap() }
-        try require(app.buttons["inbox.action"].firstMatch.waitForExistence(timeout: 12))
-        try picture("13 Inbox")
         step = "Stream"
-        app.buttons["chats"].tap()
-        try require(session.waitForExistence(timeout: 10))
-        session.tap()
+        try search("Harbour lights", result: session)
         let editor = app.descendants(matching: .any)["message"]
         try require(editor.waitForExistence(timeout: 10))
         editor.tap()
@@ -205,8 +213,86 @@ final class PhoneWalk: XCTestCase {
         try require(allow.waitForExistence(timeout: 20))
         try require(allow.isHittable)
         try picture("06 Permission")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        try require(app.buttons["newSession"].waitForExistence(timeout: 10))
+        app.buttons["chats.search"].tap()
+        step = "Inbox"
+        try await post("inbox", on: base)
+        app.buttons["inbox"].tap()
+        let card = app.buttons["inbox.row"].firstMatch
+        try require(card.waitForExistence(timeout: 20))
+        if card.value as? String == "Collapsed" { card.tap() }
+        try require(app.buttons["inbox.action"].firstMatch.waitForExistence(timeout: 12))
+        let inbox = app.collectionViews.firstMatch
+        let denial = app.buttons["inbox.deny"].firstMatch
+        try reveal(denial, in: inbox)
+        try require(denial.isHittable)
+        try picture("13 Inbox")
+        let letter = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "New gate for the island ferry")).firstMatch
+        try reveal(letter, in: inbox)
+        try picture("26 Mail")
+        try inspectTabs()
+        step = "New"
+        app.buttons["newSession"].tap()
+        try newChat()
+        for id in ["work.prompt.project", "work.prompt.computer"] {
+            let menu = app.descendants(matching: .any)[id]
+            try require(menu.waitForExistence(timeout: 10))
+            try require(menu.isHittable)
+        }
+        let model = app.buttons["work.model"]
+        try require(model.waitForExistence(timeout: 10))
+        try require((model.value as? String)?.contains("High") == true)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        try require(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        step = "Report"
+        app.buttons["chats"].tap()
+        let report = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Last ferry home")).firstMatch
+        try search("Last ferry home", result: report)
+        let last = app.staticTexts["All three checks passed."]
+        try require(last.waitForExistence(timeout: 20))
+        try reveal(last, in: app.scrollViews.firstMatch)
+        try picture("24 Report")
+        let first = app.staticTexts["The missing sailing"]
+        try reveal(first, in: app.scrollViews.firstMatch, towardTop: true)
+        try picture("25 ReportStart")
         let proof = try await witness(base)
         try require(proof.paired == 1 && proof.relay && proof.up > 0 && proof.down > 0)
+    }
+
+    private func search(_ name: String, result: XCUIElement) throws {
+        let search = app.buttons["chats.search"]
+        try require(search.waitForExistence(timeout: 10))
+        search.tap()
+        let query = app.textFields["chats.query"]
+        try require(query.waitForExistence(timeout: 10))
+        query.tap()
+        query.typeText(name + "\n")
+        try require(result.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        result.tap()
+    }
+
+    private func newChat() throws {
+        try require(app.staticTexts["work.prompt"].waitForExistence(timeout: 10))
+        try require(app.descendants(matching: .any)["work.destination"].waitForExistence(timeout: 10))
+        try require(app.descendants(matching: .any)["message"].exists)
+        try picture("23 NewChat")
+    }
+
+    private func inspectTabs(session: XCUIElement? = nil) throws {
+        step = "Usage"
+        app.buttons["usage"].tap()
+        try require(app.navigationBars["Usage"].waitForExistence(timeout: 10))
+        try picture("22 Usage")
+        app.buttons["chats"].tap()
+        if let session { try require(session.waitForExistence(timeout: 10)) }
+        try require(app.navigationBars["Chats"].waitForExistence(timeout: 10))
+        step = "Computers"
+        app.buttons["settings"].tap()
+        try require(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        let computer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Studio")).firstMatch
+        try require(computer.waitForExistence(timeout: 10))
+        try picture("19 Computers")
     }
 
     private func walk() async throws {
@@ -288,20 +374,10 @@ final class PhoneWalk: XCTestCase {
             try await firstPictures(base: base, session: session)
             return
         }
-        step = "Usage"
-        app.buttons["usage"].tap()
-        try require(app.navigationBars["Usage"].waitForExistence(timeout: 10))
-        try picture("22 Usage")
-        app.buttons["chats"].tap()
-        try require(session.waitForExistence(timeout: 10))
-        step = "Computers"
-        app.buttons["settings"].tap()
-        try require(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-        let computer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Studio")).firstMatch
-        try require(computer.waitForExistence(timeout: 10))
-        try picture("19 Computers")
+        try inspectTabs(session: session)
         step = "Message"
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["chats"].tap()
+        try require(session.wait(for: \.isHittable, toEqual: true, timeout: 10))
         session.tap()
         let field = app.descendants(matching: .any)["message"]
         try require(field.waitForExistence(timeout: 12))
@@ -401,6 +477,7 @@ final class PhoneWalk: XCTestCase {
         let newSession = app.buttons["newSession"]
         try require(newSession.waitForExistence(timeout: 10))
         newSession.tap()
+        try newChat()
         try require(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("Check the tide")

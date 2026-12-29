@@ -217,6 +217,7 @@ struct NovaView: View {
         HStack {
             Image(systemName: "magnifyingglass").accessibilityHidden(true)
             TextField("Search chats", text: $scope.query)
+                .accessibilityIdentifier("chats.query")
                 .focused($searchFocus)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -240,10 +241,12 @@ struct NovaView: View {
         let shown = entries
         return List {
             Section {
-                ChatFilters(threads: desk.threads, scope: $scope)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                if scope.hasFilters(for: desk.threads) {
+                    ChatFilters(threads: desk.threads, scope: $scope)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
                 if shown.isEmpty && scope != ChatScope() {
                     ContentUnavailableView {
                         Label("No matching chats", systemImage: "magnifyingglass")
@@ -378,21 +381,18 @@ private struct ChatFilters: View {
         let projects = choices(\.project)
         let computers = choices(\.computer)
         let agents = choices(\.agent)
-        if projects.count > 1 || computers.count > 1 || agents.count > 1 ||
-            scope.project != nil || scope.computer != nil || scope.agent != nil {
-            ScrollView(.horizontal) {
-                GlassEffectContainer(spacing: 4) {
-                    HStack(spacing: 8) {
-                        filter("All projects", projects, $scope.project)
-                        filter("All computers", computers, $scope.computer)
-                        filter("All agents", agents, $scope.agent)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 4)
+        ScrollView(.horizontal) {
+            GlassEffectContainer(spacing: 4) {
+                HStack(spacing: 8) {
+                    filter("All projects", projects, $scope.project)
+                    filter("All computers", computers, $scope.computer)
+                    filter("All agents", agents, $scope.agent)
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 4)
             }
-            .scrollIndicators(.hidden)
         }
+        .scrollIndicators(.hidden)
     }
 
     private func choices(_ key: KeyPath<Session, String?>) -> [String] {
