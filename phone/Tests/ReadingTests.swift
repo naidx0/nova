@@ -57,3 +57,16 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(readingOrder(rows)[2].fold, "Worked for 7 s")
     }
 }
+
+extension ReadingTests {
+    func testStreamingParagraphsKeepIdentityAndExactWords() {
+        let line = String(repeating: "雪 🌒  tide\t", count: 60)
+        let original = line + "\n\n" + line
+        let more = original + " brighter\n\n" + line
+        XCTAssertEqual(StreamingText.blocks(original).first, line)
+        XCTAssertEqual(StreamingText.blocks(more).first, line)
+        for text in [original, more, "a\n\n\nb\n\n", " ", "one\ntwo", ""] {
+            XCTAssertEqual(StreamingText.blocks(text).joined(separator: "\n\n"), text)
+        }
+    }
+}

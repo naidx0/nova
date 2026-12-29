@@ -35,6 +35,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
         CODE_SIGN_ENTITLEMENTS: Shared/Glance.entitlements
         OTHER_LDFLAGS: ["$(inherited)", "-lc++", "-lz", "-lresolv", "-framework", "SystemConfiguration", "-framework", "Security", "-framework", "Network"]
     dependencies:

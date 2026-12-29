@@ -123,3 +123,25 @@ func readingOrder(_ rows: [TalkRow]) -> [TalkRow] {
     }
     return result
 }
+
+enum StreamingText {
+    /// Paragraph separators are ASCII. Split at byte boundaries so intermediate
+    /// frames never have to segment the entire answer into grapheme clusters.
+    static func blocks(_ text: String) -> [String] {
+        let bytes = text.utf8
+        var parts = [String]()
+        var start = bytes.startIndex
+        var cursor = start
+        while cursor != bytes.endIndex, let lf = bytes[cursor...].firstIndex(of: 10) {
+            cursor = bytes.index(after: lf)
+            if cursor != bytes.endIndex && bytes[cursor] == 10 {
+                parts.append(String(decoding: bytes[start..<lf], as: UTF8.self))
+                cursor = bytes.index(after: cursor)
+                start = cursor
+            }
+        }
+        if parts.isEmpty { return [text] }
+        parts.append(String(decoding: bytes[start...], as: UTF8.self))
+        return parts
+    }
+}

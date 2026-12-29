@@ -7,9 +7,18 @@ struct AnswerText: View {
     let live: Bool?
 
     var body: some View {
-        // Keep typing on a single native Text layout. Do not reparse every prefix as Markdown.
-        if markdown && live == false && text.contains("\n") {
-            VStack(alignment: .leading, spacing: 10) {
+        // Completed paragraphs keep their layout as the last one grows.
+        if live == true && text.utf8.count > 1024 {
+            let blocks = StreamingText.blocks(text)
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(blocks.indices, id: \.self) { index in
+                    LiveParagraph(text: blocks[index]).equatable()
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("words." + rowID)
+        } else if markdown && live == false && text.contains("\n") {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(ReadingBlock.parse(text).enumerated()), id: \.offset) { _, block in
                     switch block {
                     case .words(let words): InlineWords(text: words)
@@ -33,11 +42,23 @@ struct AnswerText: View {
     }
 }
 
+private struct LiveParagraph: View, Equatable {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+    }
+}
+
 private struct InlineWords: View {
     let text: String
 
     var body: some View {
-        Text(attributed)
+        if text.contains(where: { #"*_`[<~\"#.contains($0) }) {
+            Text(attributed)
+        } else {
+            Text(verbatim: text)
+        }
     }
 
     private var attributed: AttributedString {

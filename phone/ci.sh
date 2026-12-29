@@ -51,6 +51,12 @@ import json,sys
 devices=json.load(sys.stdin)["devices"]
 print(next(d["udid"] for key in sorted(devices, reverse=True) if "iOS-26-" in key
            for d in devices[key] if d["name"]==sys.argv[1]))' "$2")
+    # Run only one simulator at a time on the shared Mac.
+    if [[ -s "$work/previous" ]]; then
+        previous=$(cat "$work/previous")
+        if [[ "$previous" != "$udid" ]]; then xcrun simctl shutdown "$previous"; fi
+    fi
+    echo "$udid" > "$work/previous"
     xcrun simctl bootstatus "$udid" -b
     build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$work/Derived" -parallel-testing-enabled NO)
     "${build[@]}" build-for-testing
