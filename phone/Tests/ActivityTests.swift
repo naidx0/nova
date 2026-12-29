@@ -2,6 +2,13 @@ import XCTest
 @testable import Nova
 
 final class ActivityTests: XCTestCase {
+    func testWorkingActivityIdentifiesTheComputerWithoutAStep() throws {
+        let json = #"{"id":"a","name":"Beacon","computer":"Studio","state":"working"}"#
+        let session = try JSONDecoder().decode(Session.self, from: Data(json.utf8))
+        XCTAssertEqual(session.activityTitle, "Studio, Beacon")
+        XCTAssertEqual(session.activityStep, "Working")
+    }
+
     @MainActor
     func testActivityAnswerCannotRepeatOrChangeQuestions() async throws {
         var commands = [String]()

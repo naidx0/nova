@@ -60,6 +60,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone.widget
         CODE_SIGN_ENTITLEMENTS: Shared/Glance.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NOVA_WIDGET"
         SKIP_INSTALL: YES
   NovaTests:
     type: bundle.unit-test

@@ -23,6 +23,7 @@ struct DecisionIntent: LiveActivityIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let message = await Self.respond?(reference, allow) ?? "Not sent. Open Nova."
+        #if !NOVA_WIDGET
         for activity in Activity<NovaActivity>.activities {
             var state = activity.content.state
             guard state.reference == reference else { continue }
@@ -30,6 +31,7 @@ struct DecisionIntent: LiveActivityIntent {
             state.feedback = message
             await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(45)))
         }
+        #endif
         return .result(dialog: "\(message)")
     }
 }

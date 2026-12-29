@@ -34,3 +34,17 @@ final class ActivityDecision {
         return desk.press(.init(action: .answerHome, thread: thread, ask: ask, picks: [allow ? 0 : 1]))
     }
 }
+
+extension Session {
+    var activityTitle: String {
+        guard let computer, !computer.isEmpty else { return name }
+        return computer + ", " + name
+    }
+
+    var activityStep: String {
+        guard let line, !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "Working"
+        }
+        return line
+    }
+}

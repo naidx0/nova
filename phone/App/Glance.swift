@@ -25,9 +25,9 @@ private struct Glance: ViewModifier {
             ?? desk.threads.first { $0.state == "working" }
         var state = LiveSession(counts: counts)
         if details, let session {
-            state.title = String(session.name.prefix(60))
-            let step = question?.row.wants ?? question?.row.text ?? session.line
-            state.detail = step.map { String($0.prefix(96)) }
+            state.title = String(session.activityTitle.prefix(60))
+            let step = question?.row.wants ?? question?.row.text ?? session.activityStep
+            state.detail = String(step.prefix(96))
         }
         return Update(state: state, question: details ? question?.id : nil)
     }
