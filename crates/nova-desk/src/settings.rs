@@ -1,0 +1,392 @@
+//! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
+
+use crate::{Desk, Fact, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
+use nova_model::{PageAnswer, Rights, tools::Set};
+
+const LINES: [(Lines, &str, &str); 3] =
+    [(Lines::One, "1", "One"), (Lines::Two, "2", "Two"), (Lines::Three, "3", "Three")];
+const HELPS: [(Help, &str, &str); 3] = [
+    (Help::Words, "help-words", "Tab finishes the word"),
+    (Help::Slips, "help-slips", "Put clear slips right"),
+    (Help::Next, "help-next", "Offer what to say next"),
+];
+
+/// One choice of what agents may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct May {
+    pub rights: Rights,
+    pub name: &'static str,
+    /// What holds now, in one word.
+    pub word: &'static str,
+    pub about: &'static str,
+}
+
+/// On hover of the first, for it is what one would not expect there.
+pub const STILL: &str = "What you allowed in an agent\u{2019}s own settings still runs without a question.";
+
+/// The last one is offered no more. Who has it sees it until they choose another.
+const RIGHTS: [May; 4] = [
+    May { rights: Rights::Asks, name: "Ask before commands", word: "Asks", about: "You say yes first" },
+    May { rights: Rights::Auto, name: "Auto", word: "Auto", about: "Agents decide what to ask" },
+    May { rights: Rights::All, name: "Bypass", word: "Bypass", about: "Nothing is asked" },
+    May { rights: Rights::Reads, name: "Only read", word: "Reads", about: "Nothing is changed" },
+];
+
+pub fn may(rights: Rights) -> &'static May {
+    RIGHTS.iter().find(|it| it.rights == rights).unwrap_or(&RIGHTS[0])
+}
+
+/// What one can choose, where this holds now.
+pub fn ways(now: Option<Rights>) -> impl Iterator<Item = &'static May> {
+    RIGHTS.iter().filter(move |it| it.rights != Rights::Reads || now == Some(Rights::Reads))
+}
+
+pub const SEARCH: &str = "search-with";
+pub const CALLS: &str = "calls";
+const CALLS_ALL: &str = "calls-for-all";
+pub const BEGINS: &str = "begins-with";
+const PAGES: &str = "agents-pages";
+pub const MAY: &str = "agents-may";
+pub const AGENTS_MAY: &str = "What agents may do";
+const VISITS: &str = "visits";
+pub const SIGN_INS: &str = "sign-ins";
+const USES: [(SignIns, &str, &str); 3] = [
+    (SignIns::Everywhere, "everywhere", "Everywhere"),
+    (SignIns::Ask, "ask", "Ask"),
+    (SignIns::Never, "never", "Never"),
+];
+const MARKS: &str = "bookmarks-bar";
+const ON: &str = "on";
+const OFF: &str = "off";
+
+/// How one chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Switch,
+    /// A few side by side.
+    Several,
+    Menu,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub key: &'static str,
+    /// Over which it stands on the page.
+    pub head: &'static str,
+    pub name: &'static str,
+    pub about: String,
+    pub way: Way,
+    /// What there is to choose from: a short name for the code, and the words for the person. Either of them sets it.
+    pub all: Vec<(String, String)>,
+    pub now: String,
+}
+
+impl Setting {
+    pub fn is_on(&self) -> bool {
+        self.now == ON
+    }
+
+    /// What it is, where its page is not around it.
+    pub fn whole(&self) -> String {
+        if self.head.ends_with(" shows") { format!("{} {}", self.head, self.name) } else { self.name.into() }
+    }
+
+    /// The words of a choice.
+    pub fn says<'a>(&'a self, to: &'a str) -> &'a str {
+        self.all.iter().find(|it| it.0 == to).map_or(to, |it| &it.1)
+    }
+}
+
+impl Desk {
+    pub fn black_frame(&self) -> bool {
+        self.taste.black_frame
+    }
+
+    /// The bookmarks stand under the address of a page.
+    pub fn has_marks_bar(&self) -> bool {
+        self.taste.marks_bar
+    }
+
+    /// Agents may look up where the person was on the web.
+    pub fn shows_visits(&self) -> bool {
+        self.taste.shows_visits
+    }
+
+    /// Whether agents work with the sign-ins of the person. A site that they answered for keeps its own.
+    pub fn sign_ins(&self) -> SignIns {
+        self.taste.sign_ins
+    }
+
+    pub fn signed(&self) -> &std::collections::BTreeMap<String, bool> {
+        &self.taste.signed
+    }
+
+    /// What the person says of one site, in every window. Nothing: it is as all others.
+    pub fn say_signed(&mut self, site: &str, open: Option<bool>) {
+        match open {
+            Some(open) => _ = self.taste.signed.insert(site.into(), open),
+            None => _ = self.taste.signed.remove(site),
+        }
+    }
+
+    pub fn settings(&self) -> Vec<Setting> {
+        let one = |key, head, name, about: &str, way, all: Vec<(String, String)>, now: String| Setting {
+            key,
+            head,
+            name,
+            about: about.into(),
+            way,
+            all,
+            now,
+        };
+        let switch = |key, head, name, about: &str, is: bool| {
+            let all = [ON, OFF].map(|it| (it.to_owned(), it.to_owned())).into();
+            one(key, head, name, about, Way::Switch, all, if is { ON } else { OFF }.into())
+        };
+        let same = |it: &str| (it.to_owned(), it.to_owned());
+        let sizes = SIZES.map(|it| same(&it.to_string())).into();
+        let lines = LINES.map(|(_, n, name)| (n.to_owned(), name.to_owned())).into();
+        let now = LINES.iter().find(|it| it.0 == self.lines()).map_or("", |it| it.1);
+        let way = self.searches().1;
+        let mut all = vec![
+            one("size", "Look", "Size in percent", "", Way::Several, sizes, self.size().to_string()),
+            one(
+                "frame",
+                "Look",
+                "Window frame",
+                "",
+                Way::Several,
+                [("gray", "Night"), ("black", "Ultra dark")].map(|(k, v)| (k.to_owned(), v.to_owned())).into(),
+                if self.black_frame() { "black" } else { "gray" }.into(),
+            ),
+            one("lines", "Look", "Lines per session", "", Way::Several, lines, now.into()),
+            switch("slim", "Look", "Slim list", "", self.slim()),
+            switch("number", "Look", "Number on the app icon", "", self.counts_at_icon()),
+            one(
+                PAGES,
+                "Pages",
+                "When agents use pages",
+                "",
+                Way::Several,
+                [(OFF, "In the background"), (ON, "Beside")].map(|(to, says)| (to.to_owned(), says.to_owned())).into(),
+                if self.taste.pages_beside { ON } else { OFF }.into(),
+            ),
+            switch(MARKS, "Pages", "Bookmarks under the address", "", self.has_marks_bar()),
+            switch(
+                VISITS,
+                "Pages",
+                "Agents may look up your browsing history",
+                "Names and addresses only",
+                self.shows_visits(),
+            ),
+            one(
+                SIGN_INS,
+                "Pages",
+                "Agents use your sign-ins",
+                "",
+                Way::Several,
+                USES.map(|(_, to, says)| (to.to_owned(), says.to_owned())).into(),
+                USES.iter().find(|it| it.0 == self.sign_ins()).map_or("", |it| it.1).into(),
+            ),
+            one(
+                SEARCH,
+                "Pages",
+                "Search the web with",
+                "",
+                Way::Menu,
+                WAYS.map(|it| same(it.0)).into(),
+                WAYS.iter().find(|it| it.1 == way).map_or(way, |it| it.0).into(),
+            ),
+        ];
+        // It is kept by Nova on each computer, so there is no such switch before one of them has said a word.
+        if self.own_novas().next().is_some() {
+            all.insert(
+                4,
+                switch(
+                    "names",
+                    "Look",
+                    "Name sessions automatically",
+                    "Uses a little of your plan",
+                    self.names_sessions(),
+                ),
+            );
+        }
+        if let Some(at) = here(self) {
+            let can = self.agents_at(at).unwrap_or_default().iter().filter(|it| it.usable());
+            if let Some(now) = self.begins_now(at) {
+                all.push(one(
+                    BEGINS,
+                    "Agents",
+                    "A new session begins with",
+                    "",
+                    Way::Menu,
+                    can.map(|it| same(&it.label)).collect(),
+                    now,
+                ));
+            }
+        }
+        if self.own_novas().next().is_some() {
+            all.push(switch("renews", "Agents", "Keep agents up to date", "", self.renews()));
+        }
+        all.push(switch(CALLS, "Notifications", "Say when something needs you", "", self.calls()));
+        let about = "";
+        all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
+        let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();
+        let costs = if whose.is_empty() { String::new() } else { words::costs(whose) };
+        all.extend(HELPS.map(|(help, key, name)| {
+            let about = if help == Help::Next { &*costs } else { "" };
+            switch(key, "While you write", name, about, self.helps(help))
+        }));
+        for (head, facts) in [
+            ("The line under the box shows", Fact::UNDER.as_slice()),
+            ("The line at the bottom shows", Fact::FOOT.as_slice()),
+        ] {
+            all.extend(facts.iter().map(|(fact, key, name)| switch(key, head, name, "", self.says(*fact))));
+        }
+        // First of all, for it says what agents do with everything else.
+        if let Some(may) = here(self).and_then(|at| self.rights_at(at)) {
+            let ways = ways(Some(may)).map(|it| (it.name.to_lowercase(), it.name.to_owned())).collect();
+            let now = self::may(may).name.to_lowercase();
+            all.insert(0, one(MAY, AGENTS_MAY, AGENTS_MAY, "", Way::Menu, ways, now));
+        }
+        all
+    }
+
+    pub fn setting(&self, key: &str) -> Option<Setting> {
+        self.settings().into_iter().find(|it| it.key == key)
+    }
+
+    /// The person sets it, with a press or with their yes. False: there is no such choice.
+    pub fn set(&mut self, key: &str, to: &str) -> bool {
+        let Some(it) = self.setting(key) else { return false };
+        let to = to.trim();
+        let same = |(short, says): &&(String, String)| short.eq_ignore_ascii_case(to) || says.eq_ignore_ascii_case(to);
+        let choice = it.all.iter().find(same).map(|it| it.0.clone());
+        let (at, known) = (here(self), choice.is_some());
+        let to = choice.unwrap_or_else(|| to.to_owned());
+        if known && to == it.now {
+            return true;
+        }
+        match key {
+            SEARCH => return self.search_with(WAYS.iter().find(|it| it.0 == to).map_or(&*to, |it| it.1)),
+            BEGINS => return at.is_some_and(|at| self.begin_as(at, &to)),
+            _ if !known => return false,
+            "size" => to.parse().into_iter().for_each(|to| self.show_size(to)),
+            "lines" => LINES.iter().filter(|it| it.1 == to).for_each(|it| self.show_lines(it.0)),
+            "frame" => {
+                self.taste.black_frame = to == "black";
+                self.stale = true;
+                self.show(crate::Show::Control);
+            }
+            PAGES => self.taste.pages_beside = to == ON,
+            MARKS => {
+                self.taste.marks_bar = to == ON;
+                self.stale = true;
+                self.show(crate::Show::Tabs);
+            }
+            VISITS => self.taste.shows_visits = to == ON,
+            SIGN_INS => USES.iter().filter(|it| it.1 == to).for_each(|it| self.taste.sign_ins = it.0),
+            "slim" => self.make_slim(!self.slim()),
+            "number" => self.number_or_not(),
+            "names" => self.name_or_not(),
+            "renews" => self.renew_or_not(),
+            CALLS => self.call_or_not(),
+            CALLS_ALL => self.call_for_all_or_not(),
+            MAY => {
+                if let Some(may) = ways(self.rights_everywhere()).find(|it| it.name.eq_ignore_ascii_case(&to)) {
+                    self.let_all(may.rights);
+                }
+            }
+            _ => {
+                HELPS.iter().filter(|it| it.1 == key).for_each(|it| self.help_or_not(it.0));
+                Fact::UNDER.iter().chain(&Fact::FOOT).filter(|it| it.1 == key).for_each(|it| self.say_or_not(it.0));
+            }
+        }
+        true
+    }
+
+    /// An agent sets it because the person asked for that. What an agent may do and where words are sent it only proposes.
+    pub(crate) fn sets(&mut self, key: Option<&str>, to: Option<&str>) -> Result<PageAnswer, String> {
+        let all = self.settings();
+        let says = |text| PageAnswer { ok: true, text, ..PageAnswer::default() };
+        let Some(key) = key else {
+            let line = |it: &Setting| {
+                let all: Vec<_> = it.all.iter().map(|it| it.1.as_str()).collect();
+                format!("{}: {} = {} ({})", it.key, it.whole(), it.says(&it.now), all.join(", "))
+            };
+            return Ok(says(all.iter().map(line).collect::<Vec<_>>().join("\n")));
+        };
+        let Some(it) = all.iter().find(|it| it.key.eq_ignore_ascii_case(key) || it.name.eq_ignore_ascii_case(key))
+        else {
+            return Err("There is no such setting. Without what you get all of them.".into());
+        };
+        let Some(to) = to.map(str::trim).filter(|it| !it.is_empty()) else {
+            return Ok(says(format!("{} is {}.", it.whole(), it.says(&it.now))));
+        };
+        let known = it.all.iter().find(|one| one.0.eq_ignore_ascii_case(to) || one.1.eq_ignore_ascii_case(&to));
+        let set =
+            |now: String, asks| Some(Set { key: it.key.into(), was: it.now.clone(), now, asks, name: String::new() });
+        if known.is_some_and(|one| one.0 == it.now) {
+            return Ok(says(format!("{} is {} already.", it.whole(), it.says(&it.now))));
+        }
+        if matches!(it.key, MAY | VISITS | SIGN_INS | "renews") || it.key == SEARCH && known.is_none() {
+            let fits = known.is_some()
+                || it.key == SEARCH && to.contains("%s") && words::address(&to.replace("%s", "")).is_some();
+            if !fits {
+                return Err(format!(
+                    "It can be: {}.",
+                    it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            let text = "Nothing changed yet. Only the person decides this: a button for it stands in your talk now. Say so in one sentence.";
+            return Ok(PageAnswer { set: set(known.map_or(to, |it| &it.0).into(), true), ..says(text.into()) });
+        }
+        if !self.set(it.key, to) {
+            return Err(format!(
+                "It can be: {}.",
+                it.all.iter().map(|it| it.1.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        let now = self.setting(it.key).map_or(String::new(), |it| it.now);
+        let text = format!(
+            "{} is {} now, it was {}. The person sees it in your talk and can take it back there.",
+            it.whole(),
+            it.says(&now),
+            it.says(&it.now)
+        );
+        Ok(PageAnswer { set: set(now, false), ..says(text) })
+    }
+
+    /// Who answers first: the program alone, or with the model that was chosen.
+    fn begins_now(&self, at: usize) -> Option<String> {
+        let agent = self.begins_with(at)?;
+        let agents = self.agents_at(at)?;
+        let it = agents.iter().find(|it| it.name == agent)?;
+        let pick = self.last_pick(at).filter(|p| **p != crate::models::first_of(it));
+        let named = pick.and_then(|p| Some((p, it.models.iter().find(|m| Some(&m.id) == p.model.as_ref())?)));
+        Some(named.map_or_else(
+            || it.label.clone(),
+            |(p, m)| format!("{} {}", m.label, p.effort.as_deref().unwrap_or("")).trim().to_owned(),
+        ))
+    }
+
+    /// The label of a program, or a model of any with its effort.
+    fn begin_as(&mut self, at: usize, to: &str) -> bool {
+        let agents = self.agents_at(at).unwrap_or_default();
+        let named = agents.iter().find(|it| it.label == to).or_else(|| agents.iter().find(|it| it.name == to));
+        let pick = if let Some(it) = named {
+            crate::models::first_of(it)
+        } else if let Ok(pick) = crate::here::meant(self.last_pick(at).cloned(), &models(agents), to) {
+            pick
+        } else {
+            return false;
+        };
+        if agents.iter().any(|it| it.name == pick.agent && it.incompatible) {
+            return false;
+        }
+        self.remember_pick(at, &pick);
+        [crate::Show::Control, crate::Show::Tabs].into_iter().for_each(|it| self.show(it));
+        self.stale = true;
+        true
+    }
+}

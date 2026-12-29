@@ -1,0 +1,493 @@
+//! What a guest's window gets. The door names one invitation, and no field that the window sends can change it. What is not
+//! for them is left out here, before there are any bytes: no name, no count, no place where something was.
+
+use super::*;
+use nova_link::Stream;
+use nova_model::{
+    Body, HostId, Person, PersonId, Who, Work, Workspace,
+    rooms::{DoRoom, See, SharedIs},
+};
+use rooms::Grant;
+use std::{
+    io,
+    sync::atomic::{AtomicBool, Ordering},
+    task::{Context, Poll},
+};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+/// Whoever comes with a key that opens nothing any more, or never did.
+pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
+
+pub fn forbidden() -> No {
+    no(NoCode::Forbidden, "This is not in the room.")
+}
+
+/// The one who sits at a window that came in by an invitation.
+pub struct Guest {
+    pub id: PersonId,
+    pub grant: Grant,
+    owner: Person,
+    /// A person gave the thread its name. Else that comes from its first words, which may be from before they came.
+    named: HashSet<ThingId>,
+    /// They go by themselves, so there is time for a last answer.
+    leaves: bool,
+    /// The terminals that are in the room for them.
+    terminals: Vec<ThingId>,
+    /// Those that were, until their window knows that they are not, and until the terminal does.
+    gone: Vec<ThingId>,
+    pub closed: Vec<ThingId>,
+    /// Counts what this window was sent. The host's own count would tell how much goes on elsewhere.
+    rev: Rev,
+    shut: Shut,
+}
+
+/// Once this is set no byte goes out any more, also not of a frame that is on its way.
+#[derive(Clone, Default)]
+pub struct Shut(Arc<AtomicBool>);
+
+struct Gate(Box<dyn Stream>, Shut);
+
+impl Shut {
+    pub fn gate(&self, stream: Box<dyn Stream>) -> Box<dyn Stream> {
+        Box::new(Gate(stream, self.clone()))
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.0.load(Ordering::Acquire) { Err(io::ErrorKind::PermissionDenied.into()) } else { Ok(()) }
+    }
+}
+
+impl AsyncRead for Gate {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        self.1.check()?;
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Gate {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        self.1.check()?;
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.1.check()?;
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.1.check()?;
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+fn names(w: &Write, grant: &Grant) -> nova_store::Result<HashSet<ThingId>> {
+    let mut named = HashSet::new();
+    for id in grant.sessions() {
+        if grant.cutoff(id) != Some(0) && w.renamed(id)? {
+            named.insert(id);
+        }
+    }
+    Ok(named)
+}
+
+/// Lets a guest in, when the invitation is good.
+pub fn enter(host: &Arc<Host>, id: PersonId, shut: Shut) -> Option<Guest> {
+    let ((grant, owner), named, terminals) = host
+        .write(Keep::Disk, |w| {
+            let came = rooms::enters(w, id)?;
+            let Some((grant, owner)) = came else { return Ok(None) };
+            let terminals = rooms::terminals(w, &grant)?;
+            let named = names(w, &grant)?;
+            Ok(Some(((grant, owner), named, terminals)))
+        })
+        .ok()??;
+    Some(Guest { id, grant, owner, named, leaves: false, terminals, gone: vec![], closed: vec![], rev: 0, shut })
+}
+
+/// The few requests that may enter the usual handlers. Answer the others here.
+pub fn pass(host: &Arc<Host>, window: u64, guest: PersonId, line: &Line, up: &Up) -> bool {
+    let answer = match up {
+        Up::Watch { .. } => return true,
+        Up::Open { .. } | Up::Close { .. } => return true,
+        Up::Do(it) => {
+            let leaves = matches!(it.act, Act::Room(DoRoom::Leave { .. }));
+            if let Some(guest) = host.core().windows.get_mut(&window).and_then(|w| w.guest.as_mut()) {
+                guest.leaves = leaves;
+            }
+            let done = Down::Done { id: it.id, outcome: host.act(it, true, Some(guest)) };
+            if leaves && matches!(done, Down::Done { outcome: Outcome::Ok, .. }) {
+                line.end(Out::words(&done).ok());
+                return false;
+            }
+            done
+        }
+        Up::Terminal { thing, up } => {
+            // Under the lock, so that it cannot be ended between the look and the word to the terminal.
+            let core = host.core();
+            let guest = core.windows.get(&window).and_then(|w| w.guest.as_ref());
+            if guest.is_some_and(|g| g.terminals.contains(thing)) {
+                host.look_at_terminal(&core, window, line, *thing, up.clone());
+            }
+            return false;
+        }
+        Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } } if thing.0.is_nil() => {
+            Down::Got { id: *id, got: Ok(Got::Older { items: vec![], older: false }) }
+        }
+        Up::Get { get: Get::Older { .. } | Get::Shared { .. }, .. } => return true,
+        Up::Get { id, get: Get::Agents } => Down::Got { id: *id, got: Ok(Got::Agents(vec![])) },
+        Up::Get { id, .. } => Down::Got { id: *id, got: Err(forbidden()) },
+        _ => return false,
+    };
+    say(line, &answer);
+    false
+}
+
+/// Somebody was let go, or may something else now. Before anything else goes out.
+pub fn look_again(core: &mut Core) {
+    let Core { store, windows, .. } = core;
+    for window in windows.values_mut() {
+        let Some(guest) = &mut window.guest else { continue };
+        let now = store.write(Keep::Soon, |w| {
+            let Some(grant) = rooms::grant(w, guest.id)? else { return Ok(None) };
+            Ok(Some((grant.owner(w)?, names(w, &grant)?, rooms::terminals(w, &grant)?, grant)))
+        });
+        match now {
+            Ok((Some((owner, named, terminals, grant)), _)) => {
+                for id in guest.grant.sessions().filter(|id| grant.cutoff(*id).is_none()) {
+                    window.open.remove(&id);
+                    guest.gone.push(id);
+                }
+                let over: Vec<_> = guest.terminals.iter().filter(|t| !terminals.contains(t)).copied().collect();
+                guest.gone.extend(&over);
+                guest.closed.extend(over);
+                guest.terminals = terminals;
+                (guest.grant, guest.owner, guest.named) = (grant, owner, named);
+            }
+            // Also when it cannot be read: not known is no.
+            _ => {
+                if !guest.leaves {
+                    guest.shut.0.store(true, Ordering::Release);
+                    window.line.end(None);
+                }
+                window.watches = false;
+                window.open.clear();
+            }
+        }
+    }
+}
+
+impl Guest {
+    pub fn welcome(&self, host: &Host) -> Down {
+        // Never reuse the full computer's cached views or point at its main agent.
+        let mut me = host.me.clone();
+        me.id = HostId(Uuid::new_v5(&me.id.0, self.id.0.as_bytes()));
+        me.name.clone_from(&self.owner.name);
+        Down::Welcome { protocol: PROTOCOL, host: me, start: host.start, nova: ThingId(Uuid::nil()) }
+    }
+
+    /// Whether what stands at this place of the talk is for them.
+    pub fn sees(&self, thing: ThingId, n: u64) -> bool {
+        self.grant.cutoff(thing).is_some_and(|after| n > after)
+    }
+
+    /// The rows that are for them, under the next number of their own.
+    pub fn rows(&mut self, all: &[Row]) -> (Rev, Vec<Row>) {
+        let rev = self.rev + 1;
+        let space = WorkspaceId(Uuid::new_v5(&self.id.0, b"shared"));
+        let mut visible: Vec<_> = self.gone.drain(..).map(|t| Row::Gone(Gone::Thing(t))).collect();
+        let mut sent_space = false;
+        for row in all {
+            match row {
+                Row::Thing(t) if self.grant.cutoff(t.id).is_some() && t.is_thread() => {
+                    let mut t = t.clone();
+                    (t.from, t.with, t.group, t.rights, t.pinned, t.rev) = (None, None, None, None, false, rev);
+                    t.workspace = space;
+                    if self.grant.space.is_some() {
+                        t.group = Some(self.owner.name.clone());
+                    }
+                    // A team's title can come from a goal approved before its first history item.
+                    if self.grant.cutoff(t.id) != Some(0)
+                        || self.grant.see == See::FromNow && (t.swarm.is_some() || t.lane.is_some())
+                    {
+                        t.asked = None;
+                        if !self.named.contains(&t.id) {
+                            t.name = "Room".into();
+                        }
+                    }
+                    (t.goal, t.call, t.swarm) = (None, None, None);
+                    if t.lane.take().is_some() {
+                        t.part = None;
+                    }
+                    (t.allowed, t.forbidden) = (false, None);
+                    t.times.later = None;
+                    // It counts what was said before they came, too.
+                    (t.fill, t.at_it, t.spoke) = (None, None, None);
+                    // How many sign-ins the owner has is theirs, too.
+                    (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
+                    t.only = None;
+                    // It can hold what came before they did, or what only the owner may answer.
+                    t.line = match t.mark {
+                        Mark::Working { work, .. } => match work {
+                            Work::Think => "Thinking",
+                            Work::Read => "Reading",
+                            Work::Write => "Editing",
+                            Work::Run => "Running",
+                            Work::Help => "Asking an agent",
+                        },
+                        _ => "",
+                    }
+                    .into();
+                    if !sent_space {
+                        let shared = Workspace::new(t.workspace, "Shared".into(), None, t.made);
+                        visible.push(Row::Workspace(Workspace { rev, ..shared }));
+                        sent_space = true;
+                    }
+                    visible.push(Row::Thing(t));
+                }
+                Row::Thing(t) if self.terminals.contains(&t.id) => {
+                    let mut t = t.clone();
+                    (t.from, t.with, t.group, t.pinned, t.rev, t.line) = (None, None, None, false, rev, String::new());
+                    t.workspace = space;
+                    visible.push(Row::Thing(t));
+                }
+                Row::Room(room) if self.grant.cutoff(room.thing).is_some() => {
+                    let mut room = room.clone();
+                    (room.rev, room.me, room.shared) = (rev, Some(self.id), vec![]);
+                    // That others see more would say that there is more.
+                    for g in &mut room.guests {
+                        g.see = See::FromNow;
+                        g.workspace &= g.who.id == self.id;
+                    }
+                    visible.push(Row::Room(room));
+                }
+                Row::Gone(Gone::Thing(id)) if self.grant.cutoff(*id).is_some() => visible.push(row.clone()),
+                _ => {}
+            }
+        }
+        if !visible.is_empty() {
+            self.rev = rev;
+        }
+        (self.rev, visible)
+    }
+
+    /// The same for what is in the thread. Places are counted from where they came in, and `Me` is them.
+    pub fn items(&mut self, items: Vec<Item>) -> (Rev, Vec<Item>) {
+        let rev = self.rev + 1;
+        let mine = items.into_iter().filter(|i| self.sees(i.thing, i.n));
+        let items = mine.map(|mut item| {
+            (item.rev, item.n) = (rev, item.n - self.grant.cutoff(item.thing).unwrap_or_default());
+            match &mut item.body {
+                Body::Said(said) => {
+                    said.files.clear();
+                    said.by = match &said.by {
+                        Who::Me => Who::Person(self.owner.clone()),
+                        Who::Person(by) if by.id == self.id => Who::Me,
+                        Who::Person(by) => Who::Person(by.clone()),
+                        Who::Agent(_) => {
+                            Who::Person(Person { id: PersonId(Uuid::nil()), name: "Another agent".into() })
+                        }
+                    };
+                }
+                // What a command printed can hold anything. That it ran is enough.
+                Body::Call(call) if call.board.is_none() => {
+                    call.out.clear();
+                    call.picture = None;
+                    if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
+                        call.result.clear();
+                    }
+                }
+                Body::Shared(it) if it.is != SharedIs::Terminal || !it.open => it.from = None,
+                Body::Speaks(who) => who.agent = nova_model::of_account(&who.agent).0.into(),
+                Body::Call(_) | Body::Did(_) | Body::Unknown(_) => {
+                    item.body = Body::Note("Only the owner can see this action.".into());
+                }
+                Body::Ask(a) if !a.is_for_a_room() => {
+                    item.body = Body::Note("The owner needs to review this request.".into());
+                }
+                _ => {}
+            }
+            item
+        });
+        let visible: Vec<_> = items.collect();
+        if !visible.is_empty() {
+            self.rev = rev;
+        }
+        (self.rev, visible)
+    }
+
+    /// Gives a window its part of the news. Nothing at all when there is none.
+    pub fn news(&mut self, line: &Line, down: &Down) -> bool {
+        let out = match down {
+            Down::Rows { rows, anew, .. } => {
+                let (rev, rows) = self.rows(rows);
+                if rows.is_empty() {
+                    return line.behind();
+                }
+                Out::words(&Down::Rows { rev, rows, anew: *anew })
+            }
+            Down::Items { thing, items, older, anew, .. } => {
+                let (rev, items) = self.items(items.clone());
+                if items.is_empty() {
+                    return line.behind();
+                }
+                Out::words(&Down::Items { thing: *thing, rev, items, older: *older, anew: *anew })
+            }
+            Down::Grow { thing, .. } if self.grant.cutoff(*thing).is_some() => Out::words(down),
+            _ => return line.behind(),
+        };
+        let Ok(out) = out else { return true };
+        line.news(out);
+        line.behind()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn invited(thing: ThingId) -> Guest {
+        use nova_model::rooms::May;
+        let grant = Grant {
+            thing,
+            space: None,
+            name: String::new(),
+            may: May::Read,
+            see: See::FromNow,
+            after: 1,
+            made: 0,
+            came: Some(0),
+        };
+        Guest {
+            id: PersonId::new(),
+            grant,
+            owner: Person { id: PersonId::new(), name: String::new() },
+            named: HashSet::new(),
+            leaves: false,
+            terminals: vec![],
+            gone: vec![],
+            closed: vec![],
+            rev: 0,
+            shut: Shut::default(),
+        }
+    }
+
+    #[test]
+    fn swarm_board_and_member_state_stay_private_after_an_invitation() {
+        use nova_model::{
+            Call, CallState, Tool,
+            swarm::{Entry, Lane, State, Swarm},
+        };
+        let thing = ThingId::new();
+        let mut guest = invited(thing);
+        let make = || Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, "Private".into(), 0);
+        let mut parent = make();
+        parent.swarm = Some(Box::new(Swarm {
+            words: "earlier goal".into(),
+            target: None,
+            patience: 2,
+            stale: 0,
+            reason: None,
+            members: vec![ThingId::new()],
+            until: 100,
+            lower: true,
+            attempts: 5,
+            tried: 0,
+            pending: None,
+            share: 5,
+            best: None,
+            final_requested: false,
+            final_score: None,
+            state: State::Working,
+        }));
+        let mut seat = make();
+        seat.part = Some("earlier part".into());
+        seat.lane = Some(Box::new(Lane { finding: Some("earlier finding 22".into()), ..Lane::default() }));
+        let old = "Reduce startup time for the December desktop preview on Windows";
+        parent.called_after(old, &[]);
+        assert_eq!(parent.asked.as_deref(), Some(old));
+        for row in [parent.clone(), seat] {
+            let (_, rows) = guest.rows(&[Row::Thing(row)]);
+            assert!(!rows.iter().any(|r| matches!(r,Row::Thing(it) if it.asked.is_some())));
+            assert!(
+                rows.iter().any(
+                    |r| matches!(r,Row::Thing(it) if it.swarm.is_none() && it.lane.is_none() && it.part.is_none())
+                )
+            );
+        }
+        // The first check can run before the board has any history at all.
+        guest.grant.after = 0;
+        let (_, rows) = guest.rows(&[Row::Thing(parent)]);
+        assert!(rows.iter().any(|r| matches!(r,Row::Thing(it) if it.name == "Room" && it.asked.is_none())));
+        guest.grant.after = 1;
+        let call = Call {
+            tool: Tool::Other("board".into()),
+            state: CallState::Done,
+            result: "earlier finding 22".into(),
+            board: Some(Box::new(Entry::Finding { who: thing, text: "earlier finding 22".into() })),
+            ..Call::default()
+        };
+        let (_, items) = guest.items(vec![Item {
+            id: ItemId::new(),
+            thing,
+            n: 2,
+            rev: 1,
+            at: 0,
+            run: None,
+            stands: None,
+            body: Body::Call(call),
+        }]);
+        assert!(matches!(&items[0].body,Body::Note(line) if !line.contains("earlier")));
+    }
+
+    #[test]
+    fn guest_sees_the_command_but_not_live_output_or_background_names() {
+        use nova_model::{Background, Call, CallState, Tool};
+        let thing = ThingId::new();
+        let mut guest = invited(thing);
+        let row = Thing {
+            rev: 1,
+            mark: Mark::Fresh,
+            background: Some(Background { count: 1, names: vec!["before the invitation".into()], serves: false }),
+            works: Some("/home/me/secret".into()),
+            branch: Some("secret".into()),
+            account: Some("claude@2".into()),
+            copy: Some(nova_model::Copied { folder: "/home/me/secret".into(), ..Default::default() }.into()),
+            ..Thing::new(thing, WorkspaceId::new(), Kind::Thread { pick: None }, String::new(), 0)
+        };
+        let (_, rows) = guest.rows(&[Row::Thing(row)]);
+        let bare = |t: &Thing| {
+            (&t.background, &t.works, &t.branch, &t.copy, &t.account) == (&None, &None, &None, &None, &None)
+        };
+        assert!(rows.iter().any(|row| matches!(row, Row::Thing(t) if bare(t))));
+        let who = nova_model::Pick { agent: "claude@2".into(), model: Some("opus".into()), effort: None };
+        let (_, items) = guest.items(vec![Item {
+            id: ItemId::new(),
+            thing,
+            n: 2,
+            rev: 1,
+            at: 0,
+            run: None,
+            stands: None,
+            body: Body::Speaks(who),
+        }]);
+        assert!(matches!(&items[0].body, Body::Speaks(who) if who.agent == "claude"));
+        for state in [CallState::Running, CallState::CutOff] {
+            let call = Call {
+                tool: Tool::Run,
+                target: "build".into(),
+                result: "private output".into(),
+                out: "private detail".into(),
+                state,
+                took: None,
+                ..Call::default()
+            };
+            let item =
+                Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
+            let (_, items) = guest.items(vec![item]);
+            assert!(
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.result.is_empty() && call.out.is_empty())
+            );
+        }
+    }
+}

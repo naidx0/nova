@@ -1,0 +1,83 @@
+[
+  {"id": "linear", "name": "Linear", "description": "Tickets and projects", "site": "linear.app", "auth": "oauth", "url": "https://mcp.linear.app/mcp",
+    "inbox": {"reader": "issues", "sites": ["linear.app"], "reply_to": "issueid", "reply_fields": ["body", "content", "text", "markdown"], "inspect_by": "id",
+      "tools": {
+        "issues": ["listissues"],
+        "mine": ["listmyissues"],
+        "steps": ["listissuestatuses"],
+        "comments": ["listcomments", "listissuecomments"],
+        "reply": ["savecomment", "createcomment"],
+        "inspect": ["getissue"],
+        "change": ["saveissue", "updateissue"]
+      }
+    }
+  },
+  {"id": "notion", "name": "Notion", "description": "Pages and notes", "site": "notion.so", "auth": "oauth", "url": "https://mcp.notion.com/mcp",
+    "inbox": {"reader": "pages", "sites": ["notion.com", "notion.so", "notion.site"], "reply_to": "pageid", "thread_by": "discussionid", "reply_fields": ["richtext", "content", "markdown", "text"], "inspect_by": "pageid",
+      "tools": {
+        "me": ["notiongetself", "getself"],
+        "people": ["notiongetusers", "getusers"],
+        "pages": ["notionsearch", "search"],
+        "comments": ["notiongetcomments", "getcomments"],
+        "reply": ["notioncreatecomment", "createcomment"],
+        "change": ["notionsetdiscussionresolved", "setdiscussionresolved"]
+      }
+    }
+  },
+  {"id": "gmail", "name": "Gmail", "description": "Mail", "site": "mail.google.com", "auth": "mailbox", "agents": "read_only"},
+  {"id": "github", "name": "GitHub", "description": "Code and reviews", "site": "github.com", "auth": "github"},
+  {"id": "granola", "name": "Granola", "description": "Notes of your meetings", "site": "granola.ai", "auth": "oauth", "url": "https://mcp.granola.ai/mcp"},
+  {"id": "wispr", "name": "Wispr Flow", "description": "Notes of your meetings", "site": "wisprflow.ai", "auth": "oauth", "url": "https://api.wisprflow.ai/connect/mcp"},
+  {"id": "slack", "name": "Slack", "description": "Messages", "site": "slack.com", "auth": "slack", "url": "https://slack.com/api",
+    "inbox": {"reader": "messages", "sites": ["slack.com"], "reply_to": "place", "reply_fields": ["text"],
+      "tools": {
+        "messages": ["slackforme"],
+        "thread": ["slackread"],
+        "reply": ["slacksay"]
+      }
+    }
+  },
+  {"id": "figma", "name": "Figma", "description": "Designs", "site": "figma.com", "auth": "oauth", "url": "https://mcp.figma.com/mcp"},
+  {"id": "stripe", "name": "Stripe", "description": "Payments", "site": "stripe.com", "auth": "oauth", "url": "https://mcp.stripe.com", "agents": "read_only"},
+  {"id": "sentry", "name": "Sentry", "description": "Errors in your programs", "site": "sentry.io", "auth": "oauth", "url": "https://mcp.sentry.dev/mcp",
+    "inbox": {"reader": "errors", "sites": ["sentry.dev", "sentry.io"], "scoped": true, "inspect_by": "issueid",
+      "tools": {
+        "organizations": ["findorganizations", "listorganizations"],
+        "errors": ["listissues", "searchissues"],
+        "inspect": ["getissuedetails"],
+        "change": ["updateissue"]
+      }
+    }
+  },
+  {"id": "vercel", "name": "Vercel", "description": "Sites and builds", "site": "vercel.com", "auth": "oauth", "url": "https://mcp.vercel.com",
+    "inbox": {"reader": "deployments", "sites": ["vercel.com", "vercel.app"], "scoped": true,
+      "tools": {
+        "teams": ["listteams"],
+        "projects": ["listprojects"],
+        "deployments": ["listdeployments"]
+      }
+    }
+  },
+  {"id": "supabase", "name": "Supabase", "description": "Databases", "site": "supabase.com", "auth": "oauth", "url": "https://mcp.supabase.com/mcp"},
+  {"id": "canva", "name": "Canva", "description": "Pictures and slides", "site": "canva.com", "auth": "oauth", "url": "https://mcp.canva.com/mcp"},
+  {"id": "huggingface", "name": "Hugging Face", "description": "Models and data", "site": "huggingface.co", "auth": "none", "url": "https://huggingface.co/mcp"},
+  {"id": "airtable", "name": "Airtable", "description": "Tables", "site": "airtable.com", "auth": "oauth", "url": "https://mcp.airtable.com/mcp"},
+  {"id": "cloudflare", "name": "Cloudflare", "description": "Sites and domains", "site": "cloudflare.com", "auth": "oauth", "url": "https://mcp.cloudflare.com/mcp", "alternates": {"https://bindings.mcp.cloudflare.com/mcp": "Cloudflare Workers Bindings"}},
+  {"id": "paypal", "name": "PayPal", "description": "Payments", "site": "paypal.com", "auth": "oauth", "url": "https://mcp.paypal.com/http", "alternates": {"https://mcp.paypal.com/mcp": "PayPal (earlier address)"}, "agents": "read_only"},
+  {"id": "intercom", "name": "Intercom", "description": "Customer chats", "site": "intercom.com", "auth": "oauth", "url": "https://mcp.intercom.com/mcp", "alternates": {"https://mcp.eu.intercom.com/mcp": "Intercom EU"}},
+  {"id": "netlify", "name": "Netlify", "description": "Sites and builds", "site": "netlify.com", "auth": "oauth", "url": "https://mcp.netlify.com/mcp", "alternates": {"https://netlify-mcp.netlify.app/mcp": "Netlify (earlier address)"}},
+  {"id": "posthog", "name": "PostHog", "description": "How a product is used", "site": "posthog.com", "auth": "oauth", "url": "https://mcp.posthog.com/mcp"},
+  {"id": "clickup", "name": "ClickUp", "description": "Tasks and projects", "site": "clickup.com", "auth": "oauth", "url": "https://mcp.clickup.com/mcp"},
+  {"id": "monday", "name": "monday", "description": "Tasks and projects", "site": "monday.com", "auth": "oauth", "url": "https://mcp.monday.com/mcp"},
+  {"id": "neon", "name": "Neon", "description": "Databases", "site": "neon.tech", "auth": "oauth", "url": "https://mcp.neon.tech/mcp"},
+  {"id": "webflow", "name": "Webflow", "description": "Sites", "site": "webflow.com", "auth": "oauth", "url": "https://mcp.webflow.com/mcp", "alternates": {"https://mcp.eu.webflow.com/mcp": "Webflow EU"}},
+  {"id": "square", "name": "Square", "description": "Payments and shops", "site": "squareup.com", "auth": "oauth", "url": "https://mcp.squareup.com/mcp", "agents": "read_only"},
+  {"id": "zapier", "name": "Zapier", "description": "Many services through one", "site": "zapier.com", "auth": "oauth", "url": "https://mcp.zapier.com/api/v1/connect"},
+  {"id": "context7", "name": "Context7", "description": "Docs of libraries", "site": "context7.com", "auth": "none", "url": "https://mcp.context7.com/mcp"},
+  {"id": "deepwiki", "name": "DeepWiki", "description": "What a repository does", "site": "deepwiki.com", "auth": "none", "url": "https://mcp.deepwiki.com/mcp"},
+  {"id": "atlassian", "name": "Jira", "description": "Tickets and pages", "site": "atlassian.net", "auth": "unavailable", "reason": "{} has no sign-in for Nova yet"},
+  {"id": "asana", "name": "Asana", "description": "Tasks and projects", "site": "asana.com", "auth": "unavailable", "reason": "{} has not approved Nova yet"},
+  {"id": "hubspot", "name": "HubSpot", "description": "Customers", "site": "hubspot.com", "auth": "unavailable", "reason": "{} has not approved Nova yet"},
+  {"id": "box", "name": "Box", "description": "Files", "site": "box.com", "auth": "unavailable", "reason": "{} has not approved Nova yet"},
+  {"id": "google-calendar", "name": "Google Calendar", "description": "Calendar", "site": "calendar.google.com", "auth": "unavailable", "reason": "Google has not approved Nova yet"}
+]

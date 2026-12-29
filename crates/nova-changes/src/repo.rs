@@ -1,0 +1,557 @@
+//! A folder, and how it looked at one moment.
+//!
+//! A moment is a tree of git's, made with an index and a store of objects that are Nova's own. The person's index, stash,
+//! branches and objects are only read. So a moment costs what changed since the last one, not what is in the folder.
+
+use crate::{
+    git::{Program, Result, complaint, no},
+    patch::{KINDS, OF_FILES},
+};
+use nova_model::{Ms, NoCode, files};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs::{self, File, Metadata},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::LazyLock,
+    time::{Duration, SystemTime},
+};
+use uuid::Uuid;
+
+/// A file larger than this is not copied. It is known by its size and time only.
+pub const LARGE: u64 = 32 << 20;
+/// The most that one moment copies.
+const ALL: u64 = 512 << 20;
+/// A folder without git is looked at only up to here: there is no index that would make a second look cheap.
+const FILES: usize = 20_000;
+pub const LOOK: Duration = Duration::from_secs(60);
+/// A helper writes to the project's Nova store. Undo still needs those objects after the copy goes.
+pub const OF: &str = "of";
+
+/// How the folder looked.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    pub tree: String,
+    pub head: Option<String>,
+    pub at: Ms,
+    /// Files as they lay there, where git keeps them in another form (line ends, filters).
+    pub raw: BTreeMap<String, String>,
+    /// Files that were too large to copy: their size and time.
+    pub large: BTreeMap<String, (u64, i64)>,
+    /// Files that could not be read.
+    pub locked: BTreeSet<String>,
+    /// Files that only a program of the folder's own settings can put in git's form. Nobody said yes to it.
+    #[serde(default)]
+    pub closed: BTreeSet<String>,
+}
+
+/// What tools build or get, and can again. Beside what is known by a mark (`Repo::is_left_over`).
+const BUILT: &str = " target node_modules .venv venv dist build .next .turbo .gradle .cache ";
+
+/// Nova's own index of a folder. Another name in each host: a git that the last one had started lives on for a moment, and what
+/// it puts in place under its old name can be what this host is just writing.
+static INDEX: LazyLock<PathBuf> = LazyLock::new(|| format!("index-{}", std::process::id()).into());
+
+pub struct Repo {
+    pub root: PathBuf,
+    /// Nothing when the folder is no repository.
+    pub git_dir: Option<PathBuf>,
+    /// Nova's own things about it.
+    pub own: PathBuf,
+    /// Git as the person would run it.
+    pub git: Program,
+    /// Git with Nova's index and objects. It also sees all objects of the repository.
+    pub mine: Program,
+    index: Option<PathBuf>,
+    /// Every file is stored in another form than it has in the folder, perhaps. Asked when it matters for the first time.
+    converts: Option<bool>,
+    known: Known,
+    /// In a copy: what lies there and git leaves out, and repositories in it. Not what tools built.
+    pub apart: Option<Vec<String>>,
+}
+
+/// What belongs to Nova's index as it is now.
+#[derive(Default)]
+struct Known {
+    /// The person's index that it was made from.
+    from: Option<(SystemTime, u64)>,
+    raw: BTreeMap<String, String>,
+    large: BTreeMap<String, (u64, i64)>,
+    /// The tree of it, as long as nothing was put into it since.
+    tree: Option<String>,
+}
+
+pub fn now() -> Ms {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as Ms)
+}
+
+/// Size and time: a file that has both as before is taken to be the same.
+fn stamp(about: &Metadata) -> (u64, i64) {
+    let time = about.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
+    (about.len(), time.map_or(0, |d| d.as_nanos() as i64))
+}
+
+/// Git writes paths as bytes; here they are words. A path that is not is not handled, and said to be so.
+fn words(path: &[u8]) -> Option<&str> {
+    std::str::from_utf8(path).ok()
+}
+
+/// Every record that ends with a zero.
+fn records(out: &[u8]) -> impl Iterator<Item = &[u8]> {
+    out.split(|b| *b == 0).filter(|r| !r.is_empty())
+}
+
+impl Repo {
+    /// Where Nova keeps its own things about the repository with this top folder.
+    pub fn own(root: &Path, home: &Path) -> PathBuf {
+        home.join(Uuid::new_v5(&Uuid::NAMESPACE_URL, root.to_string_lossy().as_bytes()).to_string())
+    }
+
+    pub fn open(folder: &Path, git: &Path, home: &Path) -> Result<Self> {
+        let plain = Program::new(git.into(), folder);
+        let ask =
+            "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
+        let ask: Vec<&str> = ask.split(' ').collect();
+        let said = plain.say(&ask, b"", LOOK)?;
+        let answer = String::from_utf8_lossy(&said.out).into_owned();
+        let mut lines = answer.lines().map(PathBuf::from);
+        let (root, git_dir, objects, index) = match (lines.next(), lines.next(), lines.next(), lines.next()) {
+            (Some(root), Some(git_dir), objects, index @ Some(_)) if said.status.success() => {
+                (root, Some(git_dir), objects, index)
+            }
+            _ if said.err.contains("not a git repository") => (folder.to_path_buf(), None, None, None),
+            _ => return no(NoCode::Failed, complaint(&said.err)),
+        };
+        let root = files::real(&root).unwrap_or(root);
+        // Beside the objects, also for a second checkout.
+        let settings = objects.as_ref().and_then(|it| it.parent()).map(|it| it.join("config"));
+        let own = Self::own(&root, home);
+        let project = fs::read_to_string(own.join(OF)).ok();
+        let store = project.as_ref().map_or_else(|| own.join("objects"), PathBuf::from);
+        let made = fs::create_dir_all(store.join("info")).and_then(|()| {
+            fs::write(own.join(KINDS), OF_FILES)?;
+            #[cfg(unix)]
+            fs::set_permissions(&own, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+            if let Some(objects) = objects.filter(|_| project.is_none()) {
+                fs::write(store.join("info/alternates"), format!("{}\n", objects.display()))?;
+            }
+            Ok(())
+        });
+        if let Err(e) = made {
+            return no(NoCode::Failed, format!("Nova cannot keep what changes in {}: {e}", own.display()));
+        }
+        let mut git = Program::new(git.into(), &root).with("GIT_LITERAL_PATHSPECS", "1");
+        if let (Some(dir), Some(settings)) = (&git_dir, settings) {
+            git = git.closes(dir, settings);
+            // Here, and not in the first turn. After this only when they change.
+            git.closed()?;
+        }
+        let mut mine = git
+            .clone()
+            .with("GIT_OBJECT_DIRECTORY", &store)
+            .with("GIT_INDEX_FILE", own.join(INDEX.as_path()))
+            .with("GIT_OPTIONAL_LOCKS", "1");
+        // Git for Windows starts another process in cmd. Only our plumbing can skip that wrapper.
+        #[cfg(windows)]
+        if let Some(cmd) = git.path.parent().filter(|path| path.ends_with("cmd"))
+            && let Some(bin) = cmd.parent().map(|p| p.join("mingw64/bin/git.exe")).filter(|p| p.is_file())
+        {
+            mine.path = bin;
+        }
+        for setting in
+            ["core.longpaths=true", "core.ignorecase=false", "core.looseCompression=1", "core.quotePath=true"]
+        {
+            mine.first.extend(["-c".to_owned(), setting.to_owned()]);
+        }
+        if git_dir.is_none() {
+            let dir = own.join("git");
+            if !dir.join("HEAD").is_file() {
+                Program::new(mine.path.clone(), &own).run(&["init", "--quiet", "--bare", "git"], b"")?;
+            }
+            mine = mine.with("GIT_DIR", &dir).with("GIT_WORK_TREE", &root);
+        }
+        // What it knew died with the last host.
+        for old in fs::read_dir(&own)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|it| it.file_name().to_string_lossy().starts_with("index"))
+        {
+            let _ = fs::remove_file(old.path());
+        }
+        let apart = project.map(|_| vec![]);
+        Ok(Self { root, git_dir, own, git, mine, index, converts: None, known: Known::default(), apart })
+    }
+
+    pub fn head(&self) -> Option<String> {
+        self.git_dir.as_ref()?;
+        self.git.word(&["rev-parse", "--verify", "--quiet", "HEAD"]).ok().filter(|h| !h.is_empty())
+    }
+
+    pub fn empty(&self) -> Result<String> {
+        self.mine.name(&["mktree"], b"")
+    }
+
+    /// Where a path of git's lies.
+    pub fn place(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    /// Something that a person has begun and not finished: only they can.
+    pub fn unfinished(&self) -> Option<&'static str> {
+        let dir = self.git_dir.as_ref()?;
+        let begun = [
+            ("MERGE_HEAD", "merge"),
+            ("rebase-merge", "rebase"),
+            ("rebase-apply", "rebase"),
+            ("CHERRY_PICK_HEAD", "cherry-pick"),
+            ("REVERT_HEAD", "revert"),
+        ];
+        begun.iter().find(|(name, _)| dir.join(name).exists()).map(|(_, what)| *what)
+    }
+
+    /// The person's index as a start: git sees at once which files are as they were. The copy must be as old as the
+    /// first, or a change made in the same moment would be missed.
+    pub fn copy_index(&self, to: &Path) -> std::io::Result<Option<(SystemTime, u64)>> {
+        let Some(index) = &self.index else { return Ok(None) };
+        let mut from = match File::open(index) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let about = from.metadata()?;
+        let mut all = Vec::with_capacity(about.len() as usize);
+        from.read_to_end(&mut all)?;
+        let mut copy = File::create(to)?;
+        copy.write_all(&all)?;
+        copy.set_modified(about.modified()?)?;
+        Ok(Some((about.modified()?, about.len())))
+    }
+
+    /// Looks at the whole folder.
+    pub fn moment(&mut self) -> Result<Moment> {
+        let mine = self.own.join(INDEX.as_path());
+        let seen =
+            self.index.as_ref().and_then(|i| fs::metadata(i).ok()).and_then(|m| Some((m.modified().ok()?, m.len())));
+        if !mine.is_file() {
+            self.known.tree = None;
+        }
+        if self.git_dir.is_none() {
+            small_enough(&self.root)?;
+        } else if !mine.is_file() || seen != self.known.from {
+            let _ = fs::remove_file(&mine);
+            let from =
+                self.copy_index(&mine).or_else(|e| no(NoCode::Failed, format!("Git's index cannot be read: {e}")))?;
+            self.known = Known { from, ..Known::default() };
+        }
+        let (head, mut changed, apart) = self.status()?;
+        let closed = self.closed(&changed)?;
+        changed.retain(|it| !closed.contains(it));
+        self.apart = self.apart.is_some().then_some(apart);
+        // Nova's index never has them, so each look finds all of them again.
+        self.known.large.clear();
+        let mut locked = BTreeSet::new();
+        let (mut take, mut budget) = (vec![], ALL);
+        for path in changed {
+            let about = match fs::symlink_metadata(self.place(&path)) {
+                Ok(about) => Some(about),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    locked.insert(path);
+                    continue;
+                }
+                // It is gone, and the index is told so.
+                Err(_) => None,
+            };
+            self.known.raw.remove(&path);
+            let size = about.as_ref().filter(|m| m.is_file()).map_or(0, Metadata::len);
+            if let Some(about) = about.filter(|_| size > LARGE || size > budget) {
+                self.known.large.insert(path, stamp(&about));
+            } else {
+                budget -= size;
+                take.push(path);
+            }
+        }
+        if !take.is_empty() {
+            self.known.tree = None;
+            self.take(&mut take, &mut locked)?;
+            self.keep_raw(&take)?;
+        }
+        let tree = match self.known.tree.take() {
+            Some(tree) => tree,
+            None => self.mine.word(&["write-tree", "--missing-ok"])?,
+        };
+        self.known.tree = Some(tree.clone());
+        let Known { raw, large, .. } = &self.known;
+        Ok(Moment { tree, head, at: now(), raw: raw.clone(), large: large.clone(), locked, closed })
+    }
+
+    /// Those of them that need a program of the folder's own. Without it git takes them for something else, and a commit would
+    /// have in it what was to stay out: a secret as it can be read.
+    fn closed(&self, paths: &[String]) -> Result<BTreeSet<String>> {
+        let filters = self.git.closed()?;
+        if filters.is_empty() || paths.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let ask: String = paths.iter().flat_map(|p| [p, "\0"]).collect();
+        let out = self.mine.run(&["check-attr", "-z", "--stdin", "filter"], ask.as_bytes())?;
+        let all: Vec<&str> = out.split(|b| *b == 0).filter_map(words).collect();
+        let of = all.as_chunks::<3>().0.iter().filter(|it| filters.contains(it[2]));
+        Ok(of.map(|it| it[0].to_owned()).collect())
+    }
+
+    /// Brings the whole folder from its last moment to this tree. The next moment begins anew.
+    pub fn turns(&self, tree: &str) -> Result<()> {
+        self.mine.run(&["read-tree", "--reset", "-u", tree], b"")?;
+        self.forget_index()
+    }
+
+    pub fn forget_index(&self) -> Result<()> {
+        fs::remove_file(self.own.join(INDEX.as_path()))
+            .or_else(|e| no(NoCode::Failed, format!("Nova's index stays: {e}")))
+    }
+
+    /// The last commit, the files that are not as Nova's index has them or that it does not have, and what is `apart`.
+    fn status(&self) -> Result<(Option<String>, Vec<String>, Vec<String>)> {
+        let ask = "status --porcelain=v2 --branch --no-ahead-behind -z --untracked-files=all --no-renames --ignore-submodules=dirty";
+        let ask = ask.split(' ').chain(self.apart.is_some().then_some("--ignored=matching"));
+        let said = self.mine.say(&ask.collect::<Vec<_>>(), b"", LOOK)?;
+        if !said.status.success() {
+            return no(NoCode::Failed, complaint(&said.err));
+        }
+        let (mut kept, mut apart) = (HashMap::new(), vec![]);
+        let mut path = |record: &[u8]| {
+            let parts = match record.first()? {
+                b'1' if record.get(3) != Some(&b'.') => 8,
+                b'u' => 10,
+                b'?' | b'!' => 1,
+                _ => return None,
+            };
+            let path = words(record.splitn(parts + 1, |b| *b == b' ').nth(parts)?)?;
+            // One that ends so is another repository inside of this one.
+            if record[0] == b'!' || path.ends_with('/') {
+                let built =
+                    path.split('/').any(|it| BUILT.contains(&format!(" {it} "))) || self.is_left_over(path, &mut kept);
+                apart.extend((parts == 1 && !built).then(|| path.to_owned()));
+                return None;
+            }
+            (parts > 1 || !self.is_left_over(path, &mut kept)).then(|| path.to_owned())
+        };
+        let head = records(&said.out).find_map(|r| words(r.strip_prefix(b"# branch.oid ")?));
+        let head = head.filter(|h| self.git_dir.is_some() && !h.starts_with('(')).map(str::to_owned);
+        let mut changed: Vec<_> = records(&said.out).filter_map(&mut path).collect();
+        // On a case-insensitive volume git reports the new spelling but can still open the old one.
+        let fresh: Vec<_> = records(&said.out).filter_map(|r| words(r.strip_prefix(b"? ")?)).collect();
+        for some in fresh.chunks(64) {
+            let names: HashMap<_, _> = some.iter().map(|p| (p.to_lowercase(), *p)).collect();
+            let mut ask = ["--no-literal-pathspecs", "ls-files", "-z", "--"].map(String::from).to_vec();
+            ask.extend(some.iter().map(|p| format!(":(icase,literal){p}")));
+            let index = self.mine.run(&ask, b"")?;
+            let gone = |old: &&str| {
+                names.get(&old.to_lowercase()).is_some_and(|new| {
+                    new != old
+                        && !self.place(old).is_symlink()
+                        && files::real(self.place(old))
+                            .is_ok_and(|it| files::bare(&it) == files::bare(&self.place(new)))
+                })
+            };
+            let gone: BTreeSet<_> = records(&index).filter_map(words).filter(gone).collect();
+            if !gone.is_empty() {
+                let paths: String = gone.iter().flat_map(|p| [*p, "\0"]).collect();
+                self.mine.run(&["update-index", "--force-remove", "-z", "--stdin"], paths.as_bytes())?;
+                changed.retain(|p| !gone.contains(p.as_str()));
+            }
+        }
+        Ok((head, changed, apart))
+    }
+
+    /// Something that a tool made for itself, in a file that is in no commit. Many tools leave a mark in the folder where
+    /// they do so. `kept` is what is known of folders already.
+    fn is_left_over(&self, path: &str, kept: &mut HashMap<String, bool>) -> bool {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if [".DS_Store", "Thumbs.db"].contains(&name) || name.ends_with(".pyc") {
+            return true;
+        }
+        let ends = folder.match_indices('/').map(|(at, _)| at).chain((!folder.is_empty()).then_some(folder.len()));
+        ends.map(|end| &folder[..end]).any(|folder| {
+            let name = folder.rsplit('/').next().unwrap_or(folder);
+            let tagged = || self.place(folder).join("CACHEDIR.TAG").is_file();
+            *kept
+                .entry(folder.to_owned())
+                .or_insert_with(|| ["node_modules", "__pycache__"].contains(&name) || tagged())
+        })
+    }
+
+    /// Brings Nova's index up to date for these.
+    fn take(&self, paths: &mut Vec<String>, locked: &mut BTreeSet<String>) -> Result<()> {
+        let take = |paths: &[String]| {
+            // Stream large files into a pack in one pass. Keep Git's normal threshold for diffs.
+            let ask = [
+                "-c",
+                "core.bigFileThreshold=8m",
+                "-c",
+                "pack.compression=1",
+                "update-index",
+                "-z",
+                "--add",
+                "--remove",
+                "--replace",
+                "--stdin",
+            ];
+            self.mine
+                .run(&ask, &paths.iter().flat_map(|p| [p.as_bytes(), b"\0"]).flatten().copied().collect::<Vec<_>>())
+        };
+        if take(paths).is_ok() {
+            return Ok(());
+        }
+        // One that another program holds would keep all others out.
+        paths.retain(|path| {
+            let place = self.place(path);
+            let held = fs::symlink_metadata(&place).is_ok_and(|m| m.is_file()) && File::open(&place).is_err();
+            if held {
+                locked.insert(path.clone());
+            }
+            !held
+        });
+        take(paths).map(drop)
+    }
+
+    pub fn converts(&mut self) -> Result<bool> {
+        if let Some(known) = self.converts {
+            return Ok(known);
+        }
+        let said = self.mine.say(&["config", "core.autocrlf"], b"", LOOK)?;
+        Ok(*self.converts.insert(matches!(said.out.trim_ascii(), b"true" | b"input")))
+    }
+
+    /// Keeps files as they lie there, when git's own copy of them is another.
+    fn keep_raw(&mut self, paths: &[String]) -> Result<()> {
+        let file = |p: &&str| fs::symlink_metadata(self.place(p)).is_ok_and(|m| m.is_file());
+        let mut files: Vec<&str> =
+            paths.iter().map(String::as_str).filter(|p| !p.contains(['\n', '\r']) && file(p)).collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        if !self.converts()? {
+            let ask =
+                ["check-attr", "-z", "--stdin", "text", "eol", "crlf", "filter", "ident", "working-tree-encoding"];
+            let out = self.mine.run(&ask, files.iter().flat_map(|p| [p, "\0"]).collect::<String>().as_bytes())?;
+            let all: Vec<&[u8]> = out.split(|b| *b == 0).collect();
+            let set: BTreeSet<&[u8]> = all
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|c| !matches!(c[2], b"unspecified" | b"unset"))
+                .map(|c| c[0])
+                .collect();
+            files.retain(|p| set.contains(p.as_bytes()));
+        }
+        if files.is_empty() {
+            return Ok(());
+        }
+        let list = files.iter().flat_map(|p| [p, "\n"]).collect::<String>();
+        // A file that went away in between spoils only this second copy.
+        if let Ok(out) = self.mine.run(&["hash-object", "-w", "--no-filters", "--stdin-paths"], list.as_bytes()) {
+            let ids = String::from_utf8_lossy(&out).lines().map(str::to_owned).collect::<Vec<_>>();
+            self.known.raw.extend(files.iter().map(|p| (*p).to_owned()).zip(ids));
+        }
+        Ok(())
+    }
+
+    /// Many objects at once.
+    pub fn objects<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut found = BTreeMap::new();
+        let ask: String = ids.collect::<BTreeSet<_>>().into_iter().flat_map(|id| [id, "\n"]).collect();
+        if ask.is_empty() {
+            return Ok(found);
+        }
+        let out = self.mine.run(&["cat-file", "--batch"], ask.as_bytes())?;
+        let mut rest = &out[..];
+        while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+            let head = String::from_utf8_lossy(&rest[..end]).into_owned();
+            rest = &rest[end + 1..];
+            let mut parts = head.split(' ');
+            let (Some(id), Some(_), Some(size)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            let Some(size) = size.parse::<usize>().ok().filter(|s| *s < rest.len()) else { continue };
+            found.insert(id.to_owned(), rest[..size].to_vec());
+            rest = &rest[size + 1..];
+        }
+        Ok(found)
+    }
+
+    pub fn size(&self, id: &str) -> u64 {
+        self.mine.word(&["cat-file", "-s", id]).ok().and_then(|s| s.parse().ok()).unwrap_or(0)
+    }
+
+    /// The object at a path of a tree.
+    pub fn in_tree(&self, tree: &str, path: &str) -> Option<String> {
+        let ask = ["rev-parse", "--verify", "--quiet", &format!("{tree}:{path}")];
+        self.mine.word(&ask).ok().filter(|id| !id.is_empty())
+    }
+
+    pub fn object(&self, id: &str) -> Result<Vec<u8>> {
+        self.mine.run(&["cat-file", "blob", id], b"")
+    }
+
+    /// An object in the form that it would have in the folder.
+    pub fn as_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {
+        self.mine.run(&["cat-file", "--filters", &format!("--path={path}"), id], b"")
+    }
+
+    /// Keeps these bytes in Nova's own store.
+    pub fn keep(&self, bytes: &[u8]) -> Result<String> {
+        self.mine.name(&["hash-object", "-w", "--no-filters", "--stdin"], bytes)
+    }
+
+    /// Many of them at once, in their order.
+    pub fn keeps<'a>(&self, all: impl Iterator<Item = &'a [u8]>) -> Result<Vec<String>> {
+        let folder = self.own.join("keeps");
+        let write = || -> std::io::Result<String> {
+            fs::create_dir_all(&folder)?;
+            let one = |(n, bytes)| {
+                fs::write(folder.join(format!("{n}")), bytes)
+                    .map(|()| format!("{}\n", folder.join(format!("{n}")).display()))
+            };
+            (0..).zip(all).map(one).collect()
+        };
+        let ask = write().or_else(|e| no(NoCode::Failed, format!("Nova could not write in its folder: {e}")))?;
+        let out = if ask.is_empty() {
+            vec![]
+        } else {
+            self.mine.run(&["hash-object", "-w", "--no-filters", "--stdin-paths"], ask.as_bytes())?
+        };
+        let _ = fs::remove_dir_all(folder);
+        Ok(String::from_utf8_lossy(&out).lines().map(str::to_owned).collect())
+    }
+
+    /// The name git would give a file with these bytes at this path.
+    pub fn name(&self, path: &str, bytes: &[u8]) -> Result<String> {
+        self.mine.name(&["hash-object", &format!("--path={path}"), "--stdin"], bytes)
+    }
+
+    /// One file as it is now, in git's form. Nothing when it is not there or too large.
+    pub fn version(&self, path: &str) -> Option<String> {
+        let place = self.place(path);
+        let about = fs::symlink_metadata(&place).ok().filter(|m| m.is_file() && m.len() <= LARGE)?;
+        let bytes = fs::read(&place).ok().filter(|b| b.len() as u64 >= about.len().min(1))?;
+        self.mine.name(&["hash-object", "-w", &format!("--path={path}"), "--stdin"], &bytes).ok()
+    }
+}
+
+fn small_enough(folder: &Path) -> Result<()> {
+    let (mut left, mut count, mut size) = (vec![folder.to_path_buf()], 0, 0);
+    while let Some(next) = left.pop() {
+        for entry in fs::read_dir(next).into_iter().flatten().flatten() {
+            let Ok(about) = entry.metadata() else { continue };
+            if about.is_dir() {
+                left.push(entry.path());
+            }
+            (count, size) = (count + 1, size + about.len());
+            if count > FILES || size > ALL {
+                let words = "This folder is no git repository, and too large to watch without one.";
+                return no(NoCode::Invalid, words);
+            }
+        }
+    }
+    Ok(())
+}

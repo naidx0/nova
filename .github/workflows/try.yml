@@ -1,0 +1,39 @@
+# One run of tests on GitHub's free machines (private/tools/free.py puts this beside the source, and only there).
+name: try
+on: { push: { branches: ["try/**"] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", RUST_BACKTRACE: "1" }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { include: [{"name": "windows window", "on": "windows-2025", "at": "window", "what": "", "part": "", "only": "test(/((^|::)protocol|_a_refresh|_a_refusal|_same_goal|_take_over|_the_board|_the_press|aged_bytes|an_hear_it|and_header|as_a_whole|as_deleted|by_command|d_an_agent|d_in_whole|d_keeps_the_draft|e_gets_one|ed_address|en_changes|end_button|er_message|esh_window|ession_too|ew_message|g_in_place|g_the_message|h_and_no_other|he_end_yet|her_source|ing_commas|inute_each|ject_alone|l_keeps_the_draft|lbox_login|m_the_connection_field|m_the_talk|m_their_names|med_winner|miliar_one|n_at_start|n_before_any_connection|n_the_connection_field|n_the_link|nd_sign_in|nother_computer|ns_by_itself|nto_a_chat|on_one_tab|or_attempt|or_finding|or_stopped|ores_worse|out_a_link|plan_meter|pps_config|r_requested|r_the_answer|ra_question|rd_arrives|rkers_only|rrow_board|rs_in_sight|rt_another|s_before_any_connection|s_in_the_window|s_them_all|same_draft|send_again|structions|t_finishes|the_search|ts_one_tab|ver_tables|ws_everything|y_a_command)$/)"}, {"name": "mac window", "on": "macos-15", "at": "window", "what": "", "part": "", "only": "test(/((^|::)protocol|_a_refresh|_a_refusal|_same_goal|_take_over|_the_board|_the_press|aged_bytes|an_hear_it|and_header|as_a_whole|as_deleted|by_command|d_an_agent|d_in_whole|d_keeps_the_draft|e_gets_one|ed_address|en_changes|end_button|er_message|esh_window|ession_too|ew_message|g_in_place|g_the_message|h_and_no_other|he_end_yet|her_source|ing_commas|inute_each|ject_alone|l_keeps_the_draft|lbox_login|m_the_connection_field|m_the_talk|m_their_names|med_winner|miliar_one|n_at_start|n_before_any_connection|n_the_connection_field|n_the_link|nd_sign_in|nother_computer|ns_by_itself|nto_a_chat|on_one_tab|or_attempt|or_finding|or_stopped|ores_worse|out_a_link|plan_meter|pps_config|r_requested|r_the_answer|ra_question|rd_arrives|rkers_only|rrow_board|rs_in_sight|rt_another|s_before_any_connection|s_in_the_window|s_them_all|same_draft|send_again|structions|t_finishes|the_search|ts_one_tab|ver_tables|ws_everything|y_a_command)$/)"}] } }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: tools
+        run: |
+          mkdir -p ~/.cargo/bin
+          case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
+          curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
+          cd ${{ matrix.at }} && rustc -V && cargo nextest --version && (nproc 2>/dev/null || sysctl -n hw.ncpu)
+      # Its own place for temporary files has a short name (RUNNER~1), as no person's has.
+      - if: runner.os == 'Windows'
+        run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
+      - name: build
+        if: ${{ !matrix.script }}
+        working-directory: ${{ matrix.at }}
+        run: cargo nextest run --locked --no-run ${{ matrix.what }}
+      - name: test
+        if: ${{ !matrix.script }}
+        working-directory: ${{ matrix.at }}
+        run: cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail ${{ matrix.what }} ${{ matrix.part }} -E '${{ matrix.only }}'
+      # A script of its own: what it puts into $OUT comes back.
+      - name: script
+        if: ${{ matrix.script }}
+        run: mkdir -p "$RUNNER_TEMP/out" && OUT="$RUNNER_TEMP/out" bash "${{ matrix.script }}"
+      - if: ${{ matrix.script && always() }}
+        uses: actions/upload-artifact@v4
+        with: { name: 'out-${{ strategy.job-index }}', path: "${{ runner.temp }}/out", if-no-files-found: ignore, retention-days: 1 }

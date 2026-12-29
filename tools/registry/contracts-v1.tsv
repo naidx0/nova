@@ -1,0 +1,482 @@
+source	published	url	wire	homepage	id	name	description
+ae.easyvoice/tts@1.0.0	2026-10-11	https://easyvoice.ae/api/mcp	Bearer	https://easyvoice.ae/tts-mcp-server	easyvoice	EasyVoice	Turn long scripts into spoken narration or podcasts
+ae.propick/propick@1.0.0	2026-08-25	https://propick.ae/mcp	Bearer	https://propick.ae	propick	Propick	Sync Dubai property listings and review import reports
+ai.51studio/studio@1.0.0	2026-12-15	https://mcp.51studio.ai	Bearer	https://51studio.ai/developers	51studio	51Studio	Plan video scripts, characters, shots and storyboards
+ai.aetherya/mcp@1.0.5	2026-10-19	https://mcp.aetherya.ai/mcp	Bearer	https://aetherya.ai	aetherya	Aetherya	Test copy and product ideas with simulated audiences
+ai.agentmash/agentmash@0.1.0	2026-10-19	https://agentmash.ai/mcp	Bearer	https://agentmash.ai	agentmash	AgentMash	Find saved links in your bookmark library
+ai.assetmonkey/game-assets@1.0.1	2026-12-10	https://assetmonkey.ai/mcp	Bearer	https://assetmonkey.ai	assetmonkey	AssetMonkey	Create game models, animated characters, textures and icons
+ai.ausvector/mcp@1.1.2	2026-12-12	https://mcp.ausvector.ai/mcp	Bearer	https://ausvector.ai	ausvector	Ausvector	Look up Australian addresses, business numbers and economic data
+ai.chronary/mcp@1.8.7	2026-12-19	https://api.chronary.ai/mcp	Bearer	https://docs.chronary.ai/mcp/overview	chronary	Chronary	Check calendar availability and schedule events
+ai.churchlatin/translator@1.0.0	2026-11-17	https://churchlatin.ai/mcp	Bearer	https://churchlatin.ai/	church-latin-ai	Church Latin AI	Translate text into ecclesiastical Latin
+ai.cleanvector/cleanvector@1.0.1	2026-09-18	https://cleanvector.ai/api/mcp	Bearer	https://cleanvector.ai/mcp	cleanvector	CleanVector	Create SVG icons and logos or turn images into vector art
+ai.deepinquiry/verified-facts@1.0.0	2026-10-15	https://www.deepinquiry.ai/mcp	X-API-Key	https://www.deepinquiry.ai/docs/mcp	deepinquiry	DeepInquiry	Find factual claims and inspect their sources
+ai.easy-peasy/mcp@1.3.2	2026-10-28	https://easy-peasy.ai/mcp	X-API-Key	-	easy-peasy-ai	Easy-Peasy.AI	Create images, videos and speech or transcribe audio
+ai.eggapi/eggapi@1.0.0	2026-11-23	https://api.eggapi.ai/mcp	Bearer	https://eggapi.ai/docs/mcp	eggapi	EggAPI	Compare image and video models, start jobs and collect results
+ai.exa/exa@3.7.0	2026-12-19	https://mcp.exa.ai/mcp	Public	https://exa.ai/mcp	exa	Exa	Search the web and read relevant passages from the results
+ai.giggy/speech@1.0.3	2026-11-09	https://giggy.ai/mcp	Bearer	https://giggy.ai/docs/speech-api	giggy	Giggy	Choose voices, generate speech and transcribe recordings
+ai.howseen/howseen-mcp@1.0.0	2026-10-20	https://app.howseen.ai/api/mcp	Bearer	https://howseen.ai/mcp	howseen	Howseen	See which sources AI answers cite when discussing your brand
+ai.hypaware/hypaware@1.43.0	2026-10-19	https://api.hypaware.ai/v1/mcp	Bearer	https://hypaware.ai	hypaware	HypAware	Search your team's coding history and review recommendations
+ai.inspectmind/checker@1.0.0	2026-11-07	https://api.inspectmind.ai/api/mcp	Bearer	https://www.inspectmind.ai/developers	inspectmind	InspectMind	Check construction drawings against codes and specifications
+ai.kooma/kooma@1.0.0	2026-08-25	https://mcp.kooma.ai/mcp	Bearer	https://developer.kooma.ai/docs/mcp	kooma	Kooma	Translate Bambara, transcribe recordings and generate speech
+ai.koppar/koppar@1.0.1	2026-10-17	https://app.koppar.ai/mcp	Bearer	https://docs.koppar.ai/agents/mcp	koppar	Koppar	Design circuit boards in KiCad and check schematics and routing
+ai.kreton/kreton@1.0.0	2026-12-16	https://api.kreton.ai/mcp	Bearer	https://kreton.ai/mcp	kreton	Kreton	Create product photos and publish them to your store
+ai.livecontext/livecontext@1.0.0	2026-11-04	https://livecontext.ai/mcp	X-API-Key	https://livecontext.ai	livecontext	LiveContext	Run workflows that connect agents, tables and external APIs
+ai.mappex/game-design-steam@1.0.0	2026-12-19	https://mappex.ai/api/mcp	Bearer	https://mappex.ai/features/mcp	mappex	Mappex	Research game mechanics, publishers and player feedback on Steam
+ai.markethq/mcp@1.1.0	2026-10-22	https://markethq.ai/api/mcp	Bearer	https://markethq.ai/docs	markethq	MarketHQ	Follow brand and competitor mentions in news and online communities
+ai.megalens/mcp@1.0.0	2026-09-22	https://megalens.ai/api/mcp	Bearer	https://megalens.ai/integrations	megalens	MegaLens	Compare code reviews from different AI models
+ai.mitosislabs/mitosis@1.0.0	2026-07-18	https://mitosislabs.ai/api/mcp	No auth	https://mitosislabs.ai	mitosis	Mitosis	Search product documentation and check platform status
+ai.mocop/mocop@1.1.0	2026-11-23	https://mocop.ai/mcp	No auth	https://mocop.ai	mocop	Mocop	Find APIs, MCP servers and agents
+ai.omnisignal/omnisignal@1.0.0	2026-08-05	https://mcp.omnisignal.ai/mcp	Bearer	https://www.omnisignal.ai	omnisignal	OmniSignal	Track competitors and plan a content calendar
+ai.openmark/openmark@1.0.0	2026-10-18	https://openmark.ai/mcp	Bearer	-	openmark	OpenMark	Compare the cost and results of a prompt across language models
+ai.openspeaker/mcp@1.0.0	2026-12-13	https://mcp.openspeaker.ai/mcp	Bearer	https://openspeaker.ai/mcp-server	openspeaker	OpenSpeaker	Create voiceovers, dub dialogue and transcribe recordings
+ai.phano/intelligence@1.0.0	2026-07-27	https://phano.ai/api/v1/mcp	Bearer	https://phano.ai/en/docs/platform	phano	Phano	Look up customer accounts for your support and sales teams
+ai.primaxiom.memory/reasongraph@0.6.6	2026-09-07	https://memory.primaxiom.ai/mcp	Bearer	https://memory.primaxiom.ai	reasongraph	ReasonGraph	Recall entities and cause-and-effect links from past sessions
+ai.quickcasa/quickcasa@1.0.0	2026-09-27	https://api.quickcasa.ai/v1/mcp	X-API-Key	https://mcp.quickcasa.ai	quickcasa	QuickCasa	Track leasing leads, follow-ups and available properties
+ai.removebackgrounds/mcp@1.0.0	2026-11-28	https://removebackgrounds.ai/mcp	No auth	https://removebackgrounds.ai/	removebackgrounds-ai	RemoveBackgrounds.ai	Find background removal tools and check their limits
+ai.replylayer/replylayer@0.15.1	2026-10-01	https://api.replylayer.ai/v1/mcp	Bearer	https://replylayer.ai/docs/mcp	replylayer	ReplyLayer	Review incoming and outgoing mail for an agent
+ai.seamtro.orbit/orbit@0.1.0	2026-10-21	https://orbit.seamtro.ai/mcp	Bearer	https://orbit.seamtro.ai	orbit-crm	Orbit CRM	Manage contacts, deals, tasks and customer activity
+ai.secapi/secapi@0.3.0	2026-07-13	https://api.secapi.ai/mcp	X-API-Key	https://secapi.ai	secapi	SecAPI	Search US securities filings, ownership records and fund letters
+ai.sentfrom/mcp@0.4.1	2026-09-30	https://api.sentfrom.ai/mcp	Bearer	https://docs.sentfrom.ai/guides/mcp	sentfromai	SentFromAI	Search mail threads, send replies and manage webhooks
+ai.seocluster/mcp@0.4.1	2026-11-26	https://seocluster.ai/api/mcp	Bearer	https://seocluster.ai/seo-mcp-server	seocluster	SEOcluster	Find pages competing for the same search terms
+ai.socialshot/socialshot@1.0.0	2026-11-09	https://api.socialshot.ai/mcp	Bearer	https://socialshot.ai/developers	socialshot	SocialShot	Turn product images into studio and lifestyle photos
+ai.sportapi/football@1.1.0	2026-10-22	https://sportapi.ai/mcp	X-API-Key	https://sportapi.ai/mcp-server	sportapi	SportAPI	Look up football fixtures, scores, lineups and standings
+ai.tenderhunt/agent@1.2.0	2026-12-04	https://tenderhunt.ai/mcp	Bearer	https://tenderhunt.ai	tenderhunt	TenderHunt	Find public tenders in Belarus and read procurement documents
+ai.thumbnailcreator/thumbnails@1.0.0	2026-09-26	https://thumbnailcreator.ai/api/mcp	Bearer	https://thumbnailcreator.ai/docs	thumbnailcreator	ThumbnailCreator	Compare YouTube thumbnail designs from different image models
+ai.unbidden/financemcp@0.2.0	2026-11-07	https://financemcp.unbidden.ai/mcp	X-API-Key	https://financemcp.unbidden.ai/	unbidden	Unbidden	Read US company filings and government economic data with citations
+ai.unraster/convert@1.0.1	2026-11-08	https://unraster.ai/mcp	Bearer	https://unraster.ai/docs/agents	unraster	Unraster	Convert chart and slide images to editable PowerPoint or SVG files
+ai.uxbert/cms@0.1.0	2026-07-22	https://cms-mcp.uxbert.ai/mcp	Bearer	https://cms.uxbert.ai	uxbert-labs	UXBERT Labs	Write and publish bilingual content and manage media
+ai.vexa/vexa@0.12.27	2026-09-06	https://api.cloud.vexa.ai/mcp	Bearer	https://docs.vexa.ai/vexa-mcp	vexa	Vexa	Read meeting transcripts by speaker from Meet, Teams and Zoom
+ai.webprompter/mcp-service@0.1.0	2026-11-09	https://mcp.webprompter.ai/mcp	X-API-Key	https://webprompter.ai	webprompter	WebPrompter	Deploy static sites and connect custom domains
+ai.wiamotion/wiamotion@1.0.0	2026-10-17	https://mcp.wiamotion.ai/mcp	Bearer	https://wiamotion.ai	wia-motion	WIA Motion	Create and track video campaigns from product photos
+app.busyblocks/busyblocks@0.1.164	2026-12-16	https://busyblocks.app/mcp	Bearer	https://busyblocks.app	busyblocks	BusyBlocks	Sync busy times across Google calendars
+app.busyboard/mcp@0.1.0	2026-08-11	https://busyboard.app/api/mcp	Bearer	https://busyboard.app	busyboard	BusyBoard	Find shared calendar openings and propose bookings for approval
+app.cleannoise/cleannoise@1.0.0	2026-12-10	https://www.cleannoise.app/api/mcp	Bearer	https://www.cleannoise.app/mcp	cleannoise	CleanNoise	Remove background noise from audio and video
+app.decknote/decknote@1.0.0	2026-10-12	https://decknote.app/api/v1/mcp	Bearer	https://decknote.app/for-ai-agents	decknote	Decknote	Move tasks between Kanban columns and mark work complete
+app.deepjuniku/deep-juniku@1.1.0	2026-10-24	https://deepjuniku.app/mcp	Bearer	https://deepjuniku.app/developers/en	deep-juniku	Deep Juniku	Create rigged 3D characters from text or images and export FBX files
+app.doorbase/market-data@2.0.0	2026-10-24	https://doorbase.app/mcp	No auth	https://doorbase.app	doorbase	Doorbase	Compare rents and vacancy rates by US ZIP code
+app.dotrelay/analytics@0.1.3	2026-12-17	https://api.dotrelay.app/mcp	Bearer	https://docs.dotrelay.app/docs/guides/agent-mcp-and-audit	dotrelay	DotRelay	Inspect website traffic, goals and conversion funnels
+app.getdevboard/devboard@1.0.0	2026-10-10	https://api.getdevboard.app/mcp	Bearer	https://getdevboard.app/mcp	devboard	devBoard	Track tasks, comments and time spent on work
+app.letterin/letterin@1.0.0	2026-10-01	https://letterin.app/api/mcp	Bearer	https://letterin.app	letterin	Letterin	Adapt a CV to a job posting and export it to Word or PDF
+app.lookoutseo/lookout@1.0.0	2026-12-08	https://lookoutseo.app/mcp	Bearer	https://lookoutseo.app/docs/connect-an-ai-tool	lookout	Lookout	Review search performance and suggested website fixes
+app.makestry/makestry-mcp@2.4.0	2026-12-06	https://makestry.app/mcp	Bearer	https://home.makestry.app/en/mcp/	makestry	Makestry	Search, read and draft unlocked notes
+app.mastheads/newsroom@1.0.1	2026-12-04	https://api.mastheads.app/v1/mcp	X-API-Key	https://mastheads.app/integrations	mastheads	Mastheads	Edit articles and review their sources and fact checks
+app.ofia/latex@1.0.0	2026-07-09	https://ofia.app/api/mcp	Bearer	https://ofia.app/developers	ofia	Ofia	Edit and compile LaTeX projects and export PDFs
+app.onesvibe/search@2.0.0	2026-11-30	https://onesvibe.app/api/mcp	No auth	https://onesvibe.app/for-agents	ones-vibe	One's Vibe	Explore a gallery of products built with AI
+app.origamipop/rent-roll-api@1.0.1	2026-12-12	https://api.origamipop.app/mcp	Bearer	https://origamipop.app/api/	origamipop	OrigamiPop	Convert rent rolls and operating statements to structured data
+app.pageradar/pageradar@1.0.0	2026-10-13	https://pageradar.app/api/mcp	Bearer	https://pageradar.app/api-docs	pageradar	PageRadar	Monitor web pages and compare changes over time
+app.pixfixer/tools@1.0.0	2026-12-10	https://pixfixer.app/mcp	Bearer	https://pixfixer.app/developers	pixfixer	PixFixer	Remove image backgrounds, enlarge images and transcribe audio
+app.refcat/refcat@1.0.0	2026-11-01	https://mcp.refcat.app/mcp	Bearer	https://refcat.app/en/guides/mcp	refcat	Refcat	Browse interface examples from apps, sites, games and emails
+app.rendrr/jobtrackr@1.0.0	2026-11-24	https://jobtrackr.rendrr.app/mcp	Bearer	https://jobtrackr.rendrr.app	jobtrackr	JobTrackr	Track job applications, notes and follow-up reminders
+app.ridedesk/docs@1.0.3	2026-08-19	https://ridedesk.app/api/mcp	No auth	https://ridedesk.app/developers	ridedesk-docs	RideDesk Docs	Look up booking API and widget documentation
+app.rowb.ladder/board@1.0.0	2026-09-25	https://ladder.rowb.app/mcp	Bearer	https://ladder.rowb.app	ladderboard	Ladderboard	Manage round-robin leagues and record match scores
+app.safeship/mcp@1.0.0	2026-08-03	https://mcp.safeship.app/mcp	X-API-Key	https://safeship.app/mcp	safeship	Safeship	Monitor APIs and check the JSON they return
+app.subvencioname/datos-publicos@1.0.0	2026-10-01	https://subvencioname.app/api/v1/mcp	Bearer	https://subvencioname.app/desarrolladores	subvencioname	Subvencióname	Find Spanish public grants, tenders and awarded contracts
+app.trendara/trendara@1.0.0	2026-10-30	https://trendara.app/api/mcp	Bearer	https://trendara.app	trendara	Trendara	Follow Spanish-language trends by country in Latin America
+app.ucad/ucad@1.0.1	2026-11-06	https://ucad.app/api/mcp	Bearer	https://ucad.app/mcp/	ucad	uCAD	Build 3D models to scale and view rendered previews
+app.wirelit/mcp@0.1.1	2026-12-14	https://mcp.wirelit.app/mcp	Bearer	https://wirelit.app/docs/mcp/	wirelit	Wirelit	Draw cloud architecture diagrams and illustrate how data moves
+app.ymove/exercise-api@1.1.3	2026-10-09	https://exercise-api.ymove.app/mcp	X-API-Key	https://ymove.app/exercise-api	your-move	Your Move	Find exercise videos, instructions and workout plans
+art.sprite-ai/sprite-ai@1.0.0	2026-09-17	https://www.sprite-ai.art/api/mcp	Bearer	https://www.sprite-ai.art/mcp	sprite-ai	Sprite AI	Create pixel art sprites, animations and game palettes
+at.recap/history@1.0.0	2026-12-14	https://recap.at/api/mcp	X-API-Key	https://recap.at/	recap	Recap	Explore historical events through open sources
+at.templo/cli@0.9.0	2026-12-14	https://mcp.templo.at/mcp	Bearer	https://docs.templo.at/guides/mcp	templo	Templo	Design document templates and fill them with data to make PDFs
+au.com.nempulse/nempulse@1.1.1	2026-10-04	https://nempulse.com.au/mcp	No auth	https://nempulse.com.au	nem-pulse	NEM Pulse	Track battery dispatch and revenue in Australia's electricity market
+au.com.zimqi/timesheets@1.0.0	2026-10-20	https://zimqi.com.au/mcp	Bearer	https://zimqi.com.au/integrations	zimqi	ZimQi	Schedule crews across sites and review timesheets
+br.com.codeatlas/mcp@1.0.0	2026-10-13	https://codeatlas.com.br/mcp	No auth	https://codeatlas.com.br/docs	codeatlas	CodeAtlas	Browse and search the service catalog
+br.com.divz/mcp@2.0.1	2026-12-04	https://mcp.divz.com.br/mcp	Bearer	https://divz.com.br/docs/mcp	divz	DIVZ	Manage PostgreSQL databases, run queries and apply migrations
+cc.autocaptions/autocaptions@1.0.0	2026-12-18	https://autocaptions.cc/mcp	Bearer	https://autocaptions.cc/video-editing-mcp	autocaptions	AutoCaptions	Add captions to videos and export subtitles and transcripts
+chat.vaki.desk/vaki-mcp@1.0.0	2026-12-07	https://desk.vaki.chat/mcp	Bearer	-	vaki	Vaki	Find Iceland tours, check availability and answer guest questions
+cloud.epok/epok@1.0.0	2026-11-25	https://mcp.epok.cloud/mcp	Bearer	https://epok.cloud/docs/agents	epok	Epok	Search logs, traces and metrics alongside alerts and incidents
+cn.tandiu/data@0.1.5	2026-11-22	https://www.tandiu.cn/mcp	No auth	https://www.tandiu.cn/en	tandiu	TANDIU	Compare language model prices and follow AI infrastructure in China
+co.axiom/mcp@1.0.0	2025-09-30	https://mcp.axiom.co/mcp	OAuth	https://axiom.co/docs/console/intelligence/mcp-server	axiom	Axiom	Query logs and datasets and manage dashboards and alerts
+co.cafedev/cafedev@1.0.0	2026-10-16	https://mcp.cafedev.co/mcp	No auth	https://cafedev.co	cafedev	CafeDev	Find technology jobs and employers in Latin America
+co.dealwize/dealwize@1.0.0	2026-09-04	https://api.dealwize.co/api/v1/mcp	Bearer	https://dealwize.co/mcp	dealwize	Dealwize	Review sales opportunities, stakeholders and next steps
+co.faxonline/fax@1.0.0	2026-12-19	https://faxonline.co/api/mcp	Bearer	https://faxonline.co/mcp	fax-online	Fax Online	Check fax status and prepare unsent PDF drafts
+co.gookit/label-api@1.0.0	2026-11-29	https://label-api.gookit.co/api/v1/mcp	Bearer	https://gookit.co/barcode-label-api/	gookit	Gookit	Generate printable barcode labels from JSON and reusable templates
+co.laboriq/mcp-server@1.0.2	2026-09-24	https://mcp.laboriq.co/mcp	X-API-Key	https://laboriq.co/mcp	laboriq	LaborIQ	Compare US median salaries by role and location
+co.mentorstack/mentorstack@1.0.1	2026-10-05	https://app.mentorstack.co/api/mcp	Bearer	https://www.mentorstack.co	mentorstack	MentorStack	Manage mentoring goals, meetings, messages and surveys
+co.promptui/promptui@0.2.0	2026-09-01	https://www.promptui.co/api/mcp	Bearer	https://www.promptui.co/docs/mcp	promptui	PromptUI	Build and deploy a web app from a description
+co.rakuda.atlas/atlas@0.6.0	2026-09-08	https://console.atlas.rakuda.co/mcp	Bearer	https://atlas.rakuda.co/developers	rakuda-atlas	RAKUDA Atlas	Find Japanese companies, departments and hiring activity
+co.subtraq/subtraq@1.0.0	2026-10-05	https://subtraq.co/api/mcp	Bearer	https://subtraq.co/en/developers	subtraq	Subtraq	Create short links and track clicks and sales
+co.uptimex/uptimex@1.0.0	2026-11-15	https://api.uptimex.co/mcp	Bearer	https://uptimex.co/developers/mcp-server	uptimex	UptimeX	Set up and manage uptime checks for websites and APIs
+co.vcbacked/startup-jobs@1.0.0	2026-12-04	https://app.vcbacked.co/api/mcp	Bearer	https://vcbacked.co/mcp	vcbacked	VCbacked	Find open roles at recently funded startups
+college.paper/paper@1.0.0	2026-12-11	https://www.paper.college/api/mcp	Bearer	https://paper.college/connect-claude	paper	Paper	Save research papers by DOI, arXiv link or PDF and browse your library
+com.2slides/2slides@1.0.0	2026-11-14	https://2slides.com/api/mcp	Bearer	https://2slides.com/api	2slides	2Slides	Generate presentations from files or topics and add narration
+com.abwatcher/abwatcher@1.0.0	2026-11-27	https://www.abwatcher.com/api/mcp	Bearer	https://www.abwatcher.com/docs/api	abwatcher	ABWatcher	Explore A/B tests and the tools brands use to run them
+com.adnome/google-ads@0.2.0	2026-12-03	https://adnome.com/api/mcp	Bearer	https://adnome.com/mcp	adnome	Adnome	Review Google Ads spending and queue keyword changes for approval
+com.affilitizer/affilitizer@1.0.0	2026-11-06	https://www.affilitizer.com/api/mcp	Bearer	https://www.affilitizer.com/mcp-docs	affilitizer	Affilitizer	Look up affiliate programs and networks by store domain
+com.africacompliancedata/africa-compliance-data@1.0.2	2026-11-16	https://api.africacompliancedata.com/mcp	X-API-Key	https://africacompliancedata.com	africa-compliance-data	Africa Compliance Data	Check public holidays, working days and tax rates across Africa
+com.agilemana/mcp@1.0.0	2026-12-08	https://agilemana.com/mcp	Bearer	https://agilemana.com/ai-agents	agilemana	AgileMana	Run planning poker and track action items from sprint reviews
+com.aicadapp/aicad@0.221.0	2026-12-02	https://aicadapp.com/mcp	Bearer	https://aicadapp.com	ai-cad	AI CAD	Inspect and edit layers, blocks and objects in DWG drawings
+com.aicdapi/records@1.0.0	2026-09-28	https://aicdapi.com/api/v1/mcp	Bearer	https://aicdapi.com/help/mcp-setup	aicd-api	AICD API	Search local government records for Dallas and Fort Worth
+com.airroi/mcp@1.0.1	2026-09-25	https://mcp.airroi.com	X-API-Key	https://www.airroi.com/mcp-server	airroi	AirROI	Compare short-term rental occupancy, nightly rates and revenue
+com.aiwatercolorgenerator/watercolor@1.1.0	2026-09-17	https://www.aiwatercolorgenerator.com/api/mcp	Bearer	https://www.aiwatercolorgenerator.com/docs/mcp	ai-watercolor-generator	AI Watercolor Generator	Create watercolor illustrations from prompts or photos
+com.allowancesapi/per-diem-allowances@1.0.0	2026-11-01	https://mcp.allowancesapi.com/mcp	X-API-Key	https://www.allowancesapi.com/mcp-server	allowances-api	Allowances API	Look up US government travel allowances and per diem rates
+com.anteproof/anteproof@0.1.2	2026-10-23	https://api.anteproof.com/mcp	X-API-Key	https://anteproof.com	anteproof	Anteproof	Track commit activity and release estimates for open source projects
+com.anythingmd/convert@0.1.0	2026-10-22	https://mcp.anythingmd.com/mcp	Bearer	https://docs.anythingmd.com/mcp/overview	anythingmd	AnythingMD	Convert PDFs, Office documents, spreadsheets and images to Markdown
+com.api-ninjas/mcp@1.0.0	2026-09-05	https://mcp.api-ninjas.com/mcp	X-API-Key	https://api-ninjas.com/mcp	api-ninjas	API Ninjas	Look up weather, geographic and financial data and process text
+com.api2cart/mcp@1.0.0	2026-08-18	https://mcp.api2cart.com/	Bearer	https://api2cart.com/	api2cart	API2Cart	Manage products, orders and customers across online stores
+com.apiclay/apiclay@1.0.0	2026-12-02	https://api.apiclay.com/v1/mcp	Bearer	https://apiclay.com/solutions/mcp-server	apiclay	ApiClay	Find APIs, inspect their data formats and compare prices
+com.apipick/apipick@1.0.1	2026-11-17	https://www.apipick.com/mcp	Bearer	-	apipick	apipick	Search the web, news, patents and academic papers with citations
+com.apiscreenshot/screenshot@1.1.0	2026-07-10	https://apiscreenshot.com/mcp	Bearer	https://apiscreenshot.com	api-screenshot	API Screenshot	Capture web pages as images or extract text and Markdown
+com.apixstar/reddit@1.0.0	2026-10-14	https://api.apixstar.com/mcp	Bearer	https://apixstar.com/	apixstar	Apixstar	Search public Reddit posts and read discussions
+com.arkanumdata/insider-trades@1.0.0	2026-11-16	https://arkanumdata.com/api/v1/mcp	X-API-Key	https://arkanumdata.com/developers	arkanum-data	Arkanum Data	Read insider transactions alongside their SEC filings
+com.arkrel/arkrel@1.0.0	2026-09-28	https://arkrel.com/mcp	Bearer	https://arkrel.com	arkrel	Arkrel	Extract fields and tables from documents and check the results
+com.artifactpublisher/mcp@0.1.0	2026-10-19	https://app.artifactpublisher.com/mcp	Bearer	https://artifactpublisher.com/docs/mcp/	artifact-publisher	Artifact Publisher	Share HTML for review, gather feedback and revoke access
+com.askrobots/search@1.0.0	2026-11-11	https://search.askrobots.com/api/v1/mcp	X-API-Key	https://search.askrobots.com/api	askrobots	AskRobots	Search an independent web index and review page text and links
+com.aurorainbox/aurora-inbox@1.0.0	2026-11-24	https://developers.aurorainbox.com/mcp	Bearer	https://www.aurorainbox.com	aurora-inbox	Aurora Inbox	Manage team conversations from WhatsApp, Messenger and Instagram
+com.awardclaw/award-travel@1.0.0	2026-10-16	https://www.awardclaw.com/api/mcp	Bearer	https://www.awardclaw.com/agents	awardclaw	AwardClaw	Find airline award seats and set trip alerts
+com.backresto/partner-api@0.1.0	2026-09-26	https://api.backresto.com/mcp	Bearer	https://developers.backresto.com/en/docs/mcp	backresto	BackResto	Read restaurant delivery, temperature and cleaning records
+com.bannx/mcp@1.0.0	2026-11-16	https://bannx.com/mcp	Bearer	https://bannx.com/products/mcp	bannx	Bannx	Turn brand templates into images, PDFs and videos
+com.beleeg/beleeg@0.9.0	2026-09-28	https://beleeg.com/api/mcp	Bearer	https://beleeg.com/mcp	beleeg	Beleeg	Organize league schedules, rosters, standings and scores
+com.bharatstockapi/bharatstock-mcp@0.1.5	2026-11-04	https://bharatstockapi.com/v1/mcp	Bearer	https://bharatstockapi.com/mcp	bharatstock	BharatStock	Look up Indian stock prices, market indices and mutual funds
+com.boathousecloud/boathouse@1.0.0	2026-09-17	https://mcp.boathousecloud.com/mcp	Bearer	https://boathousecloud.com	boat-house	Boat House	Deploy small apps with team access, custom domains and saved data
+com.bongoponji/bongoponji-panjika@1.0.0	2026-12-16	https://bongoponji.com/mcp	No auth	https://bongoponji.com/mcp-server/	bongoponji	Bongoponji	Look up Bengali dates, festivals and sunrise times in Kolkata
+com.bugquill/bugquill@2.0.0	2026-11-28	https://bugquill.com/api/mcp	Bearer	https://bugquill.com/mcp	bugquill	BugQuill	Turn product feedback into bug reports and publish changelogs
+com.cadencz/cadencz@1.0.0	2026-09-03	https://api.cadencz.com/mcp	Bearer	https://cadencz.com/mcp	cadencz	Cadencz	Draft, schedule and publish social media posts
+com.calderflow/calderflow@1.0.0	2026-11-15	https://www.calderflow.com/mcp	X-API-Key	https://www.calderflow.com	calderflow	CalderFlow	Describe a process to create editable flowcharts and timelines
+com.callaiapi/seo@1.0.0	2026-11-03	https://api.callaiapi.com/mcp	Bearer	https://callaiapi.com/en/integrations/seo-mcp	callai	CallAI	Compare search rankings, keyword difficulty and incoming links
+com.centipidbilling/billing@1.1.0	2026-09-24	https://mcp.centipidbilling.com/mcp	Bearer	https://docs.centipidbilling.com/reference/mcp-access	centipid	Centipid	Look up subscriber counts, payments and revenue for internet providers
+com.chartquery/mcp@0.1.0	2026-11-06	https://mcp.chartquery.com/	X-API-Key	https://www.chartquery.com	chartquery	ChartQuery	Generate charts, diagrams, barcodes and labels
+com.checknewbrands/mcp@2.0.0	2026-12-04	https://api.checknewbrands.com/mcp	Bearer	https://checknewbrands.com	checknewbrands	CheckNewBrands	Check domain names, social handles and trademarks
+com.chekzy/mcp@1.0.0	2026-12-01	https://chekzy.com/mcp	No auth	https://chekzy.com	chekzy	Chekzy	Search public US business registrations and licenses
+com.citlyze/citlyze@1.0.0	2026-08-11	https://app.citlyze.com/api/mcp	Bearer	https://www.citlyze.com	citlyze	Citlyze	Review how AI answers mention and cite your site
+com.commareports/comma@1.0.0	2026-10-04	https://commareports.com/api/mcp	Bearer	https://commareports.com/docs/mcp	comma	Comma	Publish HTML reports and collect comments on specific passages
+com.companydata/mcp@1.1.0	2026-10-09	https://companydata.com/mcp/	X-API-Key	https://companydata.com/product/mcp-server/	companydata	CompanyData	Find company records in national business registers
+com.completionkit/evals@1.0.0	2026-07-18	https://completionkit.com/mcp	Bearer	https://completionkit.com	completionkit	CompletionKit	Test prompts on a dataset and score the responses
+com.compsapi/ebay-sold-listings@1.0.2	2026-12-14	https://api.compsapi.com/mcp	Bearer	https://compsapi.com	compsapi	CompsAPI	Compare sold prices and current listings across online marketplaces
+com.connectmq/connectmq@1.0.0	2026-12-11	https://mcp.connectmq.com/mcp	Bearer	https://docs.connectmq.com	connectmq	ConnectMQ	Manage MQTT devices, topics, messages and alerts
+com.contextelite/earnings-calls@1.2.0	2026-12-08	https://contextelite.com/mcp	Bearer	https://contextelite.com/developers	context-elite	Context Elite	Search company earnings calls by business function
+com.conveythis/mcp@1.0.1	2026-11-27	https://mcp.conveythis.com/mcp	Bearer	https://www.conveythis.com/mcp/connect	conveythis	ConveyThis	Track website translations and manage glossary terms and rules
+com.cook-station/cook-station@1.0.0	2026-12-15	https://cook-station.com/api/mcp/	No auth	https://cook-station.com/mcp/	cook-station	Cook Station	Find Japanese recipes by ingredient and adjust serving sizes
+com.corpoapi/corpoapi@1.1.1	2026-12-07	https://mcp.corpoapi.com/mcp	X-API-Key	https://corpoapi.com	corpoapi	CorpoAPI	Look up company profiles, directors, filings and financial statements
+com.corridorterminal/terminal@2.0.0	2026-12-18	https://corridorterminal.com/api/mcp	X-API-Key	https://corridorterminal.com/developers	corridor-terminal	Corridor Terminal	Look up import duties by customs code and estimate landed costs
+com.dataopstech/newsnest@0.1.0	2026-12-03	https://mcp-aviary.dataopstech.com/mcp	Bearer	https://mcp-aviary.dataopstech.com/	newsnest	NewsNest	Find past global news reports and trace their sources
+com.dawnstats/dawnstats@1.0.1	2026-12-14	https://app.dawnstats.com/mcp	Bearer	https://dawnstats.com/features/analytics-api-mcp	dawnstats	DawnStats	Check websites for traffic spikes, drops and bot activity
+com.decisionpen/mcp@1.0.0	2026-11-14	https://mcp.decisionpen.com/mcp	Bearer	https://decisionpen.com/docs/context-engine-mcp	decisionpen	DecisionPen	Review architecture standards and draft decision records
+com.denki-tenken-note/denki-tenken-note@1.0.0	2026-10-24	https://denki-tenken-note.com/api/mcp	Bearer	https://denki-tenken-note.com/developers	denki-tenken-note	Denki Tenken Note	Manage schedules and reports for electrical inspections in Japan
+com.digitalocean/mcp@0.1.1	2026-11-13	https://mcp.digitalocean.com/mcp	OAuth	https://docs.digitalocean.com/reference/mcp/configure-mcp/	digitalocean	DigitalOcean	Deploy apps, manage cloud resources and investigate problems
+com.discoverlaunches/launches@1.0.0	2026-10-31	https://discoverlaunches.com/mcp	No auth	https://discoverlaunches.com	discoverlaunches	DiscoverLaunches	Explore new products from independent makers
+com.downtester/status@1.0.0	2026-08-12	https://dd-dp.downtester.com/v1/mcp	Bearer	https://www.downtester.com/docs/mcp	downtester	Downtester	Check service status, ongoing incidents and outage history
+com.doyouok/doyouok@1.0.1	2026-11-24	https://doyouok.com/mcp	Bearer	https://doyouok.com/docs/api	doyouok	Doyouok	Get alerts when scheduled tasks fail or miss a run
+com.dramapilot/dramapilot@1.0.0	2026-12-10	https://dramapilot.com/api/mcp	Bearer	https://dramapilot.com/mcp	dramapilot	DramaPilot	Turn an idea into scripts, storyboards and short video episodes
+com.drobber/drobber@1.0.0	2026-10-25	https://app.drobber.com/api/mcp	Bearer	https://drobber.com/integrations/claude/	drobber	Drobber	Reply to feedback on websites, documents, images and videos
+com.easyparser/easyparser@1.5.2	2026-12-12	https://mcp.easyparser.com/mcp	Bearer	https://easyparser.com	easyparser	Easyparser	Find product and seller information across Amazon marketplaces
+com.eleyed/redact@1.0.0	2026-09-10	https://eleyed.com/api/mcp	X-API-Key	https://eleyed.com	eleyed	Eleyed	Remove personal information from text before sharing it with a model
+com.elixirconf/async@1.0.0	2026-09-06	https://async.elixirconf.com/mcp	Bearer	https://async.elixirconf.com/developers	elixirconf	ElixirConf	Browse conference schedules and find starred talks
+com.emitd/emitd@1.0.1	2026-10-25	https://mcp.emitd.com/mcp	Bearer	https://emitd.com	emitd	Emitd	Send email, manage templates and track messages
+com.empryo/docs@1.0.0	2026-09-06	https://empryo.com/mcp	No auth	https://empryo.com/docs/agents/docs-mcp	empryo-docs	Empryo Docs	Search and read product documentation
+com.entityfeed/companies@0.1.0	2026-11-05	https://entityfeed.com/mcp	Bearer	https://entityfeed.com/	entityfeed	EntityFeed	Look up company records in Slovakia and Czechia with source links
+com.evenroo/evenroo@0.1.0	2026-12-02	https://evenroo.com/mcp	Bearer	https://evenroo.com/agents/	evenroo	Evenroo	Split group expenses and review outstanding balances
+com.expiryowl/expiryowl@1.0.0	2026-10-26	https://expiryowl.com/api/mcp	Bearer	https://expiryowl.com/docs/mcp	expiryowl	ExpiryOwl	Track domain renewals, certificate expiry and site uptime by client
+com.facturacobra/cobra@1.0.1	2026-12-15	https://mcp.facturacobra.com/mcp	Bearer	https://facturacobra.com/mcp	cobra	Cobra	Create invoices and withholding documents for Ecuador's tax system
+com.fashiolabs/fashio@0.1.1	2026-10-26	https://mcp.fashiolabs.com/mcp	Bearer	https://fashiolabs.com/mcp	fashio-ai	Fashio AI	Create product photos that show how garments fit
+com.fbaprepfinder/directory@1.0.0	2026-11-02	https://fbaprepfinder.com/api/mcp/	No auth	https://fbaprepfinder.com/	fba-prep-finder	FBA Prep Finder	Find Amazon fulfillment prep centers in four countries
+com.featq/featq@1.0.1	2026-10-21	https://featq.com/api/mcp	Bearer	https://featq.com	featq	FeatQ	Review feature requests ranked by customer votes
+com.fed-spend/fed-spend@2.0.0	2026-07-23	https://fed-spend.com/api/mcp	Bearer	https://fed-spend.com/mcp	fed-spend	Fed-Spend	Find US federal contracting opportunities and previous awards
+com.filingsift/mcp@1.0.0	2026-10-20	https://api.filingsift.com/mcp	Bearer	https://filingsift.com/api/	filingsift	FilingSift	Search SEC filings and trace results to source documents
+com.financialdatapi/mcp@1.1.0	2026-07-20	https://mcp.financialdatapi.com	X-API-Key	https://financialdatapi.com	financial-data-api	Financial Data API	Look up historical economic indicators and central bank rates
+com.firmsee/firmsee@1.7.0	2026-11-25	https://firmsee.com/api/mcp	X-API-Key	https://firmsee.com/mcp/	firmsee	Firmsee	Find European companies, financial records and public tenders
+com.fiscavo/fiscavo@1.0.0	2026-12-12	https://api.fiscavo.com/api/v1/mcp	Bearer	https://fiscavo.com/developers	fiscavo	Fiscavo	Manage clients, record invoice payments and download PDFs
+com.fixmygrill/mcp@1.0.0	2026-12-14	https://fixmygrill.com/mcp	No auth	https://fixmygrill.com/	fix-my-grill	Fix My Grill	Find repair guides and replacement parts for gas and pellet grills
+com.fixty/fixty@1.0.0	2026-11-02	https://api.fixty.com/api/mcp	Bearer	https://fixty.com/developers	fixty	Fixty	Track customers, repair jobs, estimates and invoices
+com.flitlink/flit@1.0.0	2026-08-24	https://flitlink.com/mcp	Bearer	https://flitlink.com	flit	Flit	Create short links and QR codes and track clicks
+com.formpaste/formpaste@1.0.0	2026-07-28	https://api.formpaste.com/mcp	Bearer	https://formpaste.com	formpaste	FormPaste	Build contact forms and review submissions
+com.framecrawl/framecrawl@1.0.0	2026-12-19	https://framecrawl.com/mcp/	Bearer	https://framecrawl.com/agents/	framecrawl	Framecrawl	Find embedded videos and transcribe selected clips with timestamps
+com.freightsidekick/freight-quotes@2.0.0	2026-10-23	https://mcp.freightsidekick.com/mcp	X-API-Key	https://freightsidekick.com/mcp	freight-sidekick	Freight Sidekick	Compare freight quotes in the US and Canada
+com.gachi-tokusuru/japan-data-api@1.0.1	2026-07-05	https://api.gachi-tokusuru.com/mcp	Bearer	https://api.gachi-tokusuru.com	gachi-data	Gachi Data	Look up station locations and accessibility information in Japan
+com.gangwayais/ais@1.0.0	2026-11-14	https://gangwayais.com/mcp	Bearer	https://gangwayais.com/docs/mcp/	gangway-ais	Gangway AIS	Track port calls and vessel waiting times at anchor
+com.getappniche/mcp@1.2.3	2026-12-04	https://api.getappniche.com/mcp	Bearer	https://getappniche.com/mcp	getappniche	GetAppNiche	Compare app store downloads, revenue, keywords and reviews
+com.getarbo/arbo@1.0.1	2026-10-01	https://getarbo.com/api/mcp	Bearer	https://getarbo.com	arbo	Arbo	Plan a site redesign and export page redirects
+com.getcuttr/cuttr@1.2.2	2026-12-02	https://skills.getcuttr.com/mcp	Bearer	https://getcuttr.com	cuttr	Cuttr	Edit phone footage into short videos for social media
+com.getinquira/inquira@1.0.1	2026-07-16	https://getinquira.com/api/mcp	Bearer	https://getinquira.com	inquira	Inquira	Create surveys, collect responses and analyze results
+com.getreceiptbook/receipt-book@1.1.0	2026-11-25	https://getreceiptbook.com/mcp	Bearer	https://getreceiptbook.com	receipt-book	Receipt Book	Prepare receipts for rent, lessons and services
+com.getscreenapi/screenapi@1.0.0	2026-12-03	https://getscreenapi.com/api/mcp	Bearer	https://getscreenapi.com/guides/screenshot-mcp-server	screenapi	ScreenAPI	Capture a web page or HTML as a screenshot or PDF
+com.getwayproof/wayproof@0.1.1	2026-12-20	https://getwayproof.com/mcp	Bearer	https://getwayproof.com/docs/mcp	wayproof	Wayproof	Review accessibility issues and rerun checks on user journeys
+com.gitlab/mcp@0.0.1	2025-10-02	https://gitlab.com/api/v4/mcp	OAuth	https://docs.gitlab.com/user/model_context_protocol/mcp_server/	gitlab	GitLab	Find projects, track issues and review merge requests
+com.gocosmik/cosmik@1.0.0	2026-07-23	https://gocosmik.com/api/mcp	No auth	https://gocosmik.com	gocosmik	GoCosmik	Find rocket launches, space news and space station passes
+com.gptbased/leaderboard@1.0.2	2026-12-10	https://gptbased.com/mcp	X-API-Key	https://gptbased.com/developers	gptbased	GPTBased	Compare language model rankings and usage prices
+com.handbookhub/handbookhub@1.0.0	2026-10-31	https://api.handbookhub.com/mcp	Bearer	https://handbookhub.com/mcp	handbookhub	HandbookHub	Search employee handbooks and find the source of a policy
+com.hotelsandpets/pet-friendly-hotels@1.0.0	2026-12-14	https://www.hotelsandpets.com/mcp	No auth	-	hotels-and-pets	Hotels and Pets	Find US hotels by pet rules, size limits and fees
+com.indexagentica/mcp@0.1.0	2026-10-02	https://mcp.indexagentica.com/mcp	No auth	https://indexagentica.com/agents/	index-agentica	Index Agentica	Browse a directory of agent tools, APIs, servers and skills
+com.itsbaba/hebrewcore@1.0.0	2026-09-25	https://hc.itsbaba.com/mcp	Bearer	https://hc.itsbaba.com	hebrewcore	HebrewCore	Translate Hebrew text with vowel marks and right-to-left formatting
+com.jilliondb/jilliondb@0.8.14	2026-11-11	https://jilliondb.com/mcp	Bearer	https://jilliondb.com	jilliondb	JillionDB	Review proposed database changes before an agent runs them
+com.jitprompt/jitprompt@1.0.0	2026-10-12	https://app.jitprompt.com/mcp	Bearer	https://www.jitprompt.com	jitprompt	jitprompt	Serve the relevant parts of project documentation to agents
+com.jobmise/jobmise-mcp@0.3.0	2026-12-06	https://jobmise.com/mcp	Bearer	https://jobmise.com	jobmise	JobMise	Review job applications and prepare for interviews
+com.jobven/jobven@1.0.0	2026-10-19	https://api.jobven.com/mcp	X-API-Key	https://jobven.com/docs/mcp	jobven	Jobven	Search job postings from employers' career sites
+com.kitsdeals/deals@1.0.0	2026-07-15	https://mcp.kitsdeals.com	No auth	https://kitsdeals.com	kitsdeals	KitsDeals	Search selected deals and watch prices
+com.knowalabs/knowa@1.1.0	2026-07-21	https://app.knowalabs.com/api/mcp	Bearer	https://knowalabs.com/docs/agents	knowa	Knowa	Search team documents, read Markdown and pin versions
+com.koboterminal/ngx@1.0.0	2026-11-18	https://koboterminal.com/mcp	X-API-Key	https://koboterminal.com/docs/mcp	kobo-terminal	Kobo Terminal	Look up Nigerian stock prices, company data and dividends
+com.kosmobids/mcp@1.0.0	2026-11-30	https://api.kosmobids.com/mcp	Bearer	https://kosmobids.com/mcp/	kosmobids	Kosmobids	Find public tenders, track opportunities and read bid documents
+com.lawdiver/lawdiver@1.0.2	2026-12-03	https://lawdiver.com/mcp	Bearer	https://lawdiver.com	lawdiver	LawDiver	Search US court opinions, statutes and regulations and check citations
+com.legalaimcp/directory@1.0.0	2026-07-28	https://legalaimcp.com/api/mcp	No auth	https://legalaimcp.com/mcp	legalaimcp	LegalAIMCP	Find AI tools and MCP servers for law firms
+com.linkbreakers/docs-mcp@1.0.0	2026-10-10	https://linkbreakers.com/mcp	No auth	https://linkbreakers.com	linkbreakers-docs	Linkbreakers Docs	Look up guides, pricing and QR code templates
+com.linkinseconds/mcp@1.0.0	2026-10-14	https://linkinseconds.com/api/mcp	Bearer	https://linkinseconds.com/docs/mcp	link-in-seconds	Link in Seconds	Share files by link and see how often people view them
+com.localselections/mcp@1.2.0	2026-09-25	https://localselections.com/api/mcp	Bearer	https://localselections.com	localselections	LocalSelections	Find nearby places and events or choose a film to watch
+com.mailganer/mcp@1.0.0	2026-12-14	https://mcp.mailganer.com/mcp	Bearer	https://mailganer.com/features/mcp	mailganer	Mailganer	Review email campaigns, audience segments and HTML templates
+com.manoonlabs/doxtract@1.2.0	2026-11-20	https://doxtract.manoonlabs.com/mcp	Bearer	https://doxtract.manoonlabs.com	doxtract	Doxtract	Extract tables from receipts, invoices and statements for review
+com.mapiron/maps@1.1.0	2026-11-09	https://api.mapiron.com/v1/mcp	Bearer	https://mapiron.com/docs/mcp	mapiron	MapIron	Geocode addresses and make static maps with OpenStreetMap data
+com.margeoapp/mcp@1.0.0	2026-09-23	https://margeoapp.com/mcp	Bearer	https://margeoapp.com	margeo	Margeo	Track inventory, sales and net margins for French resellers
+com.mascowiz/mascowiz@1.0.0	2026-10-15	https://mascowiz.com/mcp	Bearer	https://mascowiz.com/agents	mascowiz	Mascowiz	Make animated app mascots and export Lottie files or sprite sheets
+com.matchlightai/matchlight@1.0.0	2026-12-17	https://matchlightai.com/v1/mcp	Bearer	https://matchlightai.com	matchlight	Matchlight	Compare your resume with openings on company job boards
+com.mathfold/mathfold@1.0.0	2026-10-21	https://mathfold.com/mcp	Bearer	https://mathfold.com/developers	mathfold	Mathfold	Convert Markdown into PDFs or Word documents with editable equations
+com.maxoperf/maxoperf@1.0.0	2026-07-10	https://app.maxoperf.com/mcp	Bearer	https://maxoperf.com	maxoperf	MaxoPerf	Run browser performance and load tests
+com.md2doc/converter@1.0.0	2026-12-07	https://md2doc.com/mcp	No auth	https://md2doc.com	md2doc	MD2Doc	Convert Markdown to Word, PDF or HTML
+com.meltema/weather@1.0.0	2026-07-23	https://meltema.com/mcp	No auth	https://meltema.com	meltema-weather	Meltema Weather	Compare weather forecasts from different models for a location
+com.mentiondrop/mentiondrop@1.0.0	2026-08-09	https://www.mentiondrop.com/api/mcp	Bearer	https://www.mentiondrop.com	mentiondrop	MentionDrop	Track brand and competitor mentions on Reddit and in the news
+com.meshworq/meshworq@1.0.0	2026-11-16	https://app.meshworq.com/api/mcp	Bearer	https://meshworq.com	meshworq	Meshworq	Track open issues and review changes by risk
+com.metricstab/mcp@1.0.0	2026-11-29	https://metricstab.com/mcp/	Bearer	https://metricstab.com/docs/mcp-server/	metricstab	Metricstab	Read search performance reports, recommendations and test results
+com.microsoft/microsoft-learn-mcp@1.0.0	2025-11-21	https://learn.microsoft.com/api/mcp	Public	https://learn.microsoft.com/training/support/mcp	microsoft-learn	Microsoft Learn	Search Microsoft documentation and find code samples
+com.mintlify/searchmcp@1.0.0	2026-10-16	https://www.mintlify.com/docs/mcp	Public	https://www.mintlify.com/docs/ai/model-context-protocol	mintlify-docs	Mintlify Docs	Find guides to documentation setup, components and the command line
+com.multi-push/mcp@1.0.2	2026-12-04	https://multi-push.com/mcp	Bearer	https://multi-push.com/docs/mcp	multipush	MultiPush	Schedule social posts and review draft replies across networks
+com.musterwise/attendance@1.0.1	2026-12-04	https://musterwise.com/mcp	Bearer	https://musterwise.com	musterwise	Musterwise	Register visitors and check attendance and site inductions
+com.muxwall/muxwall@1.0.0	2026-12-03	https://app.muxwall.com/mcp	Bearer	https://muxwall.com	muxwall	Muxwall	Review dashboard metrics and see how they changed
+com.mycelhq/mycel@1.0.0	2026-10-23	https://app.mycelhq.com/api/mcp	Bearer	https://mycelhq.com	mycel	Mycel	Track client projects, deliverables and invoices
+com.nameonrecord/names@1.0.0	2026-12-19	https://nameonrecord.com/mcp/	Bearer	https://nameonrecord.com/names/	name-on-record	Name on Record	Check names across trademark, company and domain registers
+com.neaticons/icons@1.0.0	2026-11-04	https://mcp.neaticons.com/mcp	Bearer	https://neaticons.com/mcp	neat-icons	Neat Icons	Find interface icons by description and export SVG or React code
+com.needanai/catalog@1.0.1	2026-11-02	https://mcp.needanai.com/mcp	No auth	https://needanai.com/developers	needanai	NeedAnAI	Compare AI tools, prices and alternatives
+com.newopenjob/openjobs@1.1.1	2026-12-05	https://newopenjob.com/mcp	No auth	-	openjobs	OpenJobs	Find open positions listed on company career pages
+com.ocr-ai/ocr-ai@1.0.0	2026-11-04	https://ocr-ai.com/mcp	Bearer	https://ocr-ai.com	ocr-ai	OCR-AI	Extract Hebrew and English text and tables from images and PDFs
+com.offerlaneauto/motor-row@1.0.0	2026-10-29	https://offerlaneauto.com/mcp	No auth	https://offerlaneauto.com	motor-row	Motor Row	Find used cars at Indianapolis dealerships
+com.offiaxis/offiaxis@1.0.0	2026-12-19	https://offiaxis.com/api/mcp	Bearer	https://offiaxis.com/ai	offiaxis	OffiAxis	Track construction projects, crews, estimates and change orders
+com.onegoodarea/oga-mcp@1.0.15	2026-11-03	https://api.onegoodarea.com/mcp	Bearer	https://www.onegoodarea.com/docs/mcp	one-good-area	One Good Area	Find neighborhood data and track changes across Great Britain
+com.openlaborproject/auto-repair@1.0.0	2026-10-31	https://openlaborproject.com/api/mcp	X-API-Key	https://openlaborproject.com/mcp/	open-labor-project	Open Labor Project	Look up repair times, fault codes and vehicle specifications
+com.openplacesapi/places@0.1.1	2026-11-19	https://app.openplacesapi.com/mcp	Bearer	https://openplacesapi.com	open-places-api	Open Places API	Search for places using Overture map data
+com.osmanth/shop-search@0.2.1	2026-11-04	https://api.osmanth.com/mcp	X-API-Key	https://api.osmanth.com/	osmanth	Osmanth	Search product listings from Shopify stores and other retailers
+com.pagecanary/pagecanary@1.0.0	2026-10-19	https://www.pagecanary.com/mcp	Bearer	https://www.pagecanary.com/docs/mcp	pagecanary	PageCanary	Check sign-up and checkout flows for errors and broken links
+com.pageproofer/pageproofer@1.0.1	2026-10-08	https://app.pageproofer.com/mcp	Bearer	https://pageproofer.com/help/ai-agents/	pageproofer	PageProofer	Review and reply to feedback pinned to web pages
+com.parkinzi/parkinzi@0.3.1	2026-09-01	https://parkinzi.com/mcp	No auth	https://parkinzi.com/	parkinzi	Parkinzi	Find parking spaces and EV chargers in Saudi Arabia
+com.paychaserhq/invoice-chaser@1.1.0	2026-12-18	https://paychaserhq.com/mcp	No auth	https://paychaserhq.com	invoice-chaser	Invoice Chaser	Calculate freelance rates, invoice totals, late fees and budgets
+com.pdfbetter/pdfbetter@1.0.0	2026-10-18	https://pdfbetter.com/api/mcp/	Bearer	https://pdfbetter.com/integrations/mcp/	pdfbetter	PDFBetter	Fill, merge and split PDFs or extract text with page references
+com.pdfoven/pdfoven@0.2.0	2026-10-16	https://pdfoven.com/mcp	Bearer	https://pdfoven.com	pdfoven	PDFOven	Generate PDFs and images from HTML, Markdown or templates
+com.peopleanalyticstoolbox/toolbox@2026.9.8	2026-09-08	https://peopleanalyticstoolbox.com/api/mcp	Bearer	https://peopleanalyticstoolbox.com/agent-tools	people-analytics-toolbox	People Analytics Toolbox	Explore workforce metrics, job levels and pay models
+com.pingvera/monitoring@1.0.0	2026-07-23	https://app.pingvera.com/mcp	Bearer	https://pingvera.com	pingvera	PingVera	Track website uptime, incidents and certificate renewals
+com.playwrightgen/playwrightgen@1.0.0	2026-09-20	https://playwrightgen.com/api/mcp	Bearer	https://playwrightgen.com/mcp	playwrightgen	PlaywrightGen	Review Playwright tests and inspect evidence from each run
+com.plus234feed/mcp@2.1.1	2026-11-03	https://api.plus234feed.com/mcp	X-API-Key	https://www.plus234feed.com/mcp	plus234feed	Plus234Feed	Search Nigerian news archives, market data and public statistics
+com.posadita/booking@1.0.0	2026-10-15	https://mcp.posadita.com	No auth	https://posadita.com	posadita	Posadita	Check holiday rental availability and prices from hosts
+com.postpodai/postpod@1.0.3	2026-11-22	https://postpodai.com/api/mcp	Bearer	https://postpodai.com/developers	postpod	PostPod	Turn a script or source material into a podcast
+com.previewsend/previewsend@1.0.0	2026-10-12	https://previewsend.com/api/mcp	Bearer	https://previewsend.com/docs/mcp	previewsend	PreviewSend	Deploy a website preview and share it for client review
+com.prismareviews/reviews@1.0.7	2026-12-14	https://api.prismareviews.com/mcp	Bearer	https://prismareviews.com/docs/mcp	prisma-reviews	Prisma Reviews	Read and reply to reviews across travel platforms and app stores
+com.profitnod/profitnod@1.0.0	2026-12-15	https://profitnod.com/mcp	Bearer	https://profitnod.com	profitnod	ProfitNod	Compare Shopify order revenue with advertising costs by campaign
+com.proofite/proofite@1.4.0	2026-11-17	https://proofite.com/mcp	Bearer	-	proofite	Proofite	Read daily briefings and adjust the feeds and topics they cover
+com.proveuptime/proveuptime-mcp@1.0.0	2026-12-15	https://proveuptime.com/api/v1/mcp	Bearer	https://proveuptime.com/mcp	proveuptime	ProveUptime	Manage uptime checks and public status pages
+com.qrblox/mcp@0.1.0	2026-10-15	https://api.qrblox.com/mcp/v1	Bearer	https://docs.qrblox.com/mcp	qrblox	Qrblox	Create QR menus and track when people scan them
+com.qualiloop/qualiloop@0.5.0	2026-12-15	https://mcp.qualiloop.com/v1/mcp	Bearer	https://www.qualiloop.com	qualiloop	QualiLoop	Write tests, run release checks and review failures
+com.quicksnip/mcp@1.0.0	2026-09-22	https://quicksnip.com/api/mcp	Bearer	https://quicksnip.com/docs/mcp-server	quicksnip	QuickSnip	Browse your saved snippets
+com.racketplus/badminton@1.0.0	2026-11-12	https://www.racketplus.com/mcp/	Bearer	https://www.racketplus.com/en/mcp/tokens/	racketplus	RacketPlus	Compare badminton rackets and look up rankings and results
+com.railway/mcp@1.0.0	2026-04-22	https://mcp.railway.com/	OAuth	https://docs.railway.com/ai/mcp-server	railway	Railway	Manage projects, inspect environments and deploy services
+com.recastpro/recastpro@1.0.1	2026-12-15	https://recastpro.com/api/mcp	Bearer	https://recastpro.com/mcp	recastpro	RecastPro	Turn articles and videos into social posts and carousels
+com.receiptslab/mcp@1.0.0	2026-12-09	https://receiptslab.com/api/mcp	Bearer	https://receiptslab.com	receiptslab	ReceiptsLab	Import receipts and check which purchases were recorded
+com.reeltoscript/reeltoscript@1.0.0	2026-11-24	https://reeltoscript.com/api/mcp	Bearer	https://reeltoscript.com/mcp	reeltoscript	ReelToScript	Transcribe social videos and export timed subtitles
+com.remotejobsworkfromhome/remote-jobs@1.0.0	2026-12-07	https://remotejobsworkfromhome.com/mcp	No auth	https://remotejobsworkfromhome.com/tools/remote-jobs-mcp	remote-jobs-work-from-home	Remote Jobs Work From Home	Find remote jobs by country, salary, company and skills
+com.renderapi/renderapi@1.0.0	2026-12-20	https://renderapi.com/mcp	X-API-Key	https://renderapi.com/guides/mcp-server	renderapi	RenderApi	Create, test and publish PDF and email templates
+com.renewroster/renewroster@1.0.1	2026-10-30	https://app.renewroster.com/mcp	Bearer	https://renewroster.com/docs/mcp	renewroster	RenewRoster	Track domain and certificate renewals for agency clients
+com.repclose/repclose@1.0.0	2026-11-10	https://repclose.com/mcp	Bearer	https://repclose.com/docs/mcp	repclose	Repclose	Search customer accounts and read plans with dated sources
+com.resend/mcp@1.3.0	2026-12-18	https://mcp.resend.com/mcp	OAuth	https://resend.com/docs/mcp-server	resend	Resend	Send email, manage contacts and edit templates
+com.revisionme/revisionme@1.0.0	2026-10-10	https://api.revisionme.com/mcp	Bearer	https://revisionme.com/help/api	revisionme	Revisionme	Turn feedback from website visitors into development tasks
+com.rollry/studio@3.0.0	2026-12-04	https://rollry.com/api/mcp	Bearer	https://rollry.com/features/ai-mcp-studio	rollry	Rollry	Manage photography bookings, galleries, invoices and print orders
+com.rove-ski/snow-forecast@1.0.1	2026-11-06	https://rove-ski.com/mcp	Bearer	https://rove-ski.com/en/ai	rove	ROVE	Check snow forecasts for ski resorts in North America and Japan
+com.saybriefly/saybriefly@1.0.2	2026-10-02	https://mcp.saybriefly.com/mcp	Bearer	https://saybriefly.com	saybriefly	SayBriefly	Review client meetings, decisions and follow-up tasks
+com.saymetry/saymetry@1.0.0	2026-09-02	https://saymetry.com/api/mcp	No auth	https://saymetry.com/agents	saymetry	Saymetry	Compare how different AI assistants describe a business
+com.screenmocks/screenmocks@1.0.0	2026-08-25	https://www.screenmocks.com/api/mcp	Bearer	https://www.screenmocks.com/mcp	screenmocks	ScreenMocks	Design and localize screenshots for app stores
+com.sendquotenow/quote-engine@1.0.1	2026-11-23	https://sendquotenow.com/mcp	X-API-Key	https://sendquotenow.com	sendquotenow	SendQuoteNow	Create contractor estimates with PDF copies and approval pages
+com.seomely/seomely@1.0.0	2026-08-14	https://seomely.com/api/mcp	Bearer	https://seomely.com	seomely	Seomely	See which pages Google indexed and when they dropped out
+com.settosend/set-to-send@1.0.0	2026-12-14	https://settosend.com/api/mcp	Bearer	https://settosend.com/developers/mcp	set-to-send	Set to Send	Schedule Bluesky and Pinterest posts for review before publishing
+com.shareglint/mcp@1.0.0	2026-11-02	https://shareglint.com/mcp	Bearer	https://shareglint.com	shareglint	Shareglint	Generate social preview images from HTML templates
+com.shinapi/shinapi@1.0.0	2026-12-07	https://api.shinapi.com/mcp	Bearer	https://docs.shinapi.com	shinapi	ShinAPI	Search Japanese web pages and read excerpts with source links
+com.ship24/tracking-mcp@1.0.1	2026-08-27	https://api.ship24.com/mcp	Bearer	https://docs.ship24.com	ship24	Ship24	Track parcel deliveries and review carrier updates
+com.shortimize/mcp@1.0.1	2026-10-20	https://api.shortimize.com/mcp	Bearer	https://www.shortimize.com	shortimize	Shortimize	Compare view counts and audience growth across short videos
+com.singsk/uml-plantuml@1.1.0.2	2026-08-30	https://uml.singsk.com/mcp	No auth	https://uml.singsk.com/	singsk-plantuml	SingSK PlantUML	Validate and render diagrams written in PlantUML
+com.sketchlib/sketchlib@1.0.0	2026-10-02	https://sketchlib.com/mcp	Bearer	https://sketchlib.com	sketchlib	Sketchlib	Find 3D models and export them in GLB, FBX or USDZ format
+com.slidesfly/slidesfly@0.1.0	2026-07-28	https://slidesfly.com/api/mcp	Bearer	https://slidesfly.com/docs/mcp	slidesfly	Slidesfly	Publish and manage HTML presentations
+com.sortedstash/bookmarks@1.0.0	2026-12-10	https://sortedstash.com/api/mcp	Bearer	https://sortedstash.com/mcp-server	sortedstash	SortedStash	Find saved posts on X and export them to Obsidian
+com.sourceacts/mcp@1.0.0	2026-08-14	https://sourceacts.com/mcp	Bearer	https://sourceacts.com/docs	sourceacts	SourceActs	Search legal publications in the EU, UK and US and follow changes
+com.splixir/splixir@0.10.1	2026-12-07	https://mcp.splixir.com	Bearer	https://docs.splixir.com/reference/mcp/	splixir	Splixir	Process images, audio and videos in batches
+com.spriteship/spriteship@1.0.0	2026-08-14	https://spriteship.com/mcp	Bearer	https://spriteship.com	spriteship	SpriteShip	Build characters, tiles and animated art for 2D games
+com.srclog/srclog@1.0.0	2026-10-30	https://srclog.com/mcp	No auth	https://srclog.com/for-developers	srclog	SrcLog	Browse GitHub repositories by topic and find related projects
+com.srtmerger/subtitles@1.2.0	2026-12-05	https://www.srtmerger.com/api/mcp	Bearer	https://www.srtmerger.com/developers	srt-merger	SRT Merger	Merge, retime and check subtitle files
+com.stainora/stainora-patterns@1.0.0	2026-12-18	https://stainora.com/mcp	No auth	https://stainora.com/patterns/	stainora	Stainora	Find stained glass patterns and estimate material quantities
+com.statoss/mcp@1.0.0	2026-10-07	https://statoss.com/api/v1/mcp	Bearer	https://statoss.com/docs/agents	statoss	StatOSS	Check uptime, inspect status pages and open incidents
+com.steadydues/steady-dues@1.0.0	2026-11-19	https://steadydues.com/api/mcp	Bearer	https://steadydues.com/ai	steady-dues	Steady Dues	Find overdue invoices and draft reminders
+com.submitrax/mcp@1.0.0	2026-09-28	https://mcp.submitrax.com/mcp	Bearer	https://submitrax.com	submitrax	SubmitraX	Collect and export form submissions from static sites
+com.suidasu/suidasu@1.1.1	2026-11-18	https://api.suidasu.com/mcp	Bearer	https://www.suidasu.com/mcp	suidasu	Suidasu	Extract structured data from invoices, faxes and handwritten notes
+com.suitedforit/suited@1.0.0	2026-07-27	https://suitedforit.com/mcp	Bearer	https://suitedforit.com/docs/mcp	suited	Suited	Adapt a resume, cover letter and application answers to a vacancy
+com.syfert/legal-research@2.0.0	2026-11-06	https://mcp.syfert.com/mcp	Bearer	https://syfert.com/mcp/	syfert	Syfert	Check legal quotations and citations against US court opinions
+com.tallymeter/tallymeter@1.0.0	2026-07-11	https://tallymeter.com/mcp	Bearer	https://tallymeter.com	tallymeter	Tallymeter	Track time by person or agent and prepare invoices
+com.tarifftrust/tarifftrust@2.2.0	2026-12-05	https://api.tarifftrust.com/mcp/	Bearer	https://tarifftrust.com/api/mcp/	tarifftrust	TariffTrust	Look up US import duties by product code, origin and value
+com.taxvett/tax-number-validation@1.0.0	2026-12-15	https://api.taxvett.com/mcp	X-API-Key	https://taxvett.com	taxvett	TaxVett	Check business tax numbers and EU VAT registration status
+com.theaimeters/theaimeters@1.1.0	2026-11-12	https://www.theaimeters.com/mcp	No auth	https://www.theaimeters.com/	theaimeters	TheAIMeters	Explore data and sources on the environmental impact of AI
+com.thedailysmark/wrestling@1.0.0	2026-07-16	https://www.thedailysmark.com/mcp	No auth	https://www.thedailysmark.com/ai	the-daily-smark	The Daily Smark	Find wrestling news, events, TV schedules and podcasts
+com.thefinishgrid/finish-grid@1.0.1	2026-09-02	https://thefinishgrid.com/mcp	Bearer	https://thefinishgrid.com/developers	finish-grid	Finish Grid	Review today's plan and work through assigned tasks
+com.tidesatlas/tides@1.1.1	2026-11-04	https://tidesatlas.com/mcp	X-API-Key	https://tidesatlas.com/en/api/docs	tidesatlas	TidesAtlas	Look up tide times, sea temperatures and marine weather by port
+com.tlders/domain-prices@1.0.2	2026-09-28	https://www.tlders.com/api/mcp	Bearer	https://www.tlders.com/developers	tlders	TLDers	Check domain availability and compare prices across registrars
+com.tokencontroller/token-controller@1.0.0	2026-12-13	https://app.tokencontroller.com/api/v1/mcp	Bearer	https://docs.tokencontroller.com/reference/api/mcp	tokencontroller	TokenController	Review AI costs by feature, project, client or team member
+com.transkrio/transkrio@0.3.0	2026-11-08	https://api.transkrio.com/mcp	X-API-Key	https://transkrio.com	transkrio	Transkrio	Find transcripts and subtitles for videos and podcasts
+com.unfoldip/patent-search@1.0.2	2026-08-01	https://unfoldip.com/mcp	Bearer	https://unfoldip.com/features/mcp	unfoldip	UnfoldIP	Search US patents and read full claims with source links
+com.unprofane/unprofane@0.1.5	2026-10-24	https://api.unprofane.com/mcp	Bearer	https://unprofane.com/docs/mcp/	unprofane	Unprofane	Check text for abusive language and inspect flagged passages
+com.ursakai/ursakai@0.2.1	2026-12-01	https://www.ursakai.com/mcp	Bearer	https://www.ursakai.com	ursakai	Ursakai	Check factual claims and review supporting sources
+com.useclientproof/clientproof@1.0.0	2026-10-08	https://useclientproof.com/api/mcp	Bearer	https://useclientproof.com/mcp	clientproof	ClientProof	View client testimonials and embedded review widgets
+com.useishara/ishara@0.1.0	2026-11-19	https://useishara.com/mcp	Bearer	https://useishara.com	ishara	Ishara	Read and respond to proposed edits on live web pages
+com.usendata/yushan-data-mcp@1.0.1	2026-11-21	https://mcp.usendata.com/mcp	Bearer	https://mcp.usendata.com/	yushan-data	Yushan Data	Find company registrations, court records and patents in China
+com.useoctree/octree@1.0.0	2026-11-25	https://app.useoctree.com/api/mcp	Bearer	https://www.useoctree.com/developers	octree	Octree	Compile LaTeX documents to PDF and inspect errors
+com.vectorpanda/database@1.1.0	2026-09-07	https://www.vectorpanda.com/api/mcp	Bearer	https://www.vectorpanda.com	vector-panda	Vector Panda	Search vector collections and manage schemas, indexes and exports
+com.velrim/extract@0.1.0	2026-09-11	https://mcp.velrim.com/mcp	Bearer	https://velrim.com/docs/mcp	velrim	Velrim	Extract document fields against a JSON schema with confidence scores
+com.vendorsqueezer/workspace@1.0.0	2026-10-28	https://www.vendorsqueezer.com/mcp	Bearer	https://www.vendorsqueezer.com/product/mcp	vendor-squeezer	Vendor Squeezer	Track vendor contracts, spending and renewal deadlines
+com.vericto/mcp@1.2.0	2026-11-21	https://mcp.vericto.com/mcp	X-API-Key	https://vericto.com/docs/mcp	vericto	Vericto	Check SQL against database rules before running it
+com.verossimil/fixlore@0.6.1	2026-12-20	https://api.fixlore.verossimil.com/mcp	Bearer	https://www.verossimil.com/fixlore	fixlore	FixLore	Search a shared library of software problems and fixes
+com.verticalweather/vertical-weather@0.1.0	2026-09-25	https://api.verticalweather.com/mcp	X-API-Key	https://verticalweather.com/guide/mcp/	vertical-weather	Vertical Weather	Compare wind, temperature and humidity at different heights
+com.vibepptai/vibeppt@1.0.1	2026-12-10	https://vibepptai.com/mcp	Bearer	https://vibepptai.com/en/	vibeppt	VibePPT	Design slides and export PowerPoint files, images and PDFs
+com.vibeql/translate@1.0.0	2026-12-05	https://vibeql.com/mcp	Bearer	https://vibeql.com/mcp-server	vibeql	VibeQL	Translate text, documents and presentations while keeping their layout
+com.vigotime/tools@1.0.0	2026-08-17	https://mcp.vigotime.com	No auth	https://vigotime.com/de/mcp	vigotime	VigoTime	Calculate work hours, staffing and days off in Germany
+com.voicecape/voicecape@1.0.0	2026-12-20	https://api.voicecape.com/mcp	Bearer	https://voicecape.com/docs/mcp/	voicecape	Voicecape	Find meeting transcripts, summaries, decisions and action items
+com.wassenger/whatsapp@1.0.0	2026-10-25	https://api.wassenger.com/mcp	Bearer	https://wassenger.com/integrations/claude	wassenger	Wassenger	Manage WhatsApp Business conversations, templates and campaigns
+com.webtoappconvert/mcp@1.0.0	2026-11-22	https://api.webtoappconvert.com/mcp	X-API-Key	https://webtoappconvert.com/docs/mcp-server	webtoappconvert	WebToAppConvert	Turn a website into an Android app and download the build
+com.whatstask.agent/whatstask@0.1.1	2026-10-17	https://agent.whatstask.com/mcp	Bearer	https://agent.whatstask.com	whatstask	WhatsTask	Pick up team tasks, ask questions and submit work
+com.wikexa/knowledge@1.1.1	2026-08-04	https://wikexa.com/mcp	No auth	https://wikexa.com	wikexa	Wikexa	Search Wikipedia, Wikidata and Wiktionary as structured data
+com.wikimedia.enterprise/docs@2.1.0	2026-12-15	https://enterprise.wikimedia.com/mcp	Public	https://enterprise.wikimedia.com/docs/agents/	wikimedia-enterprise	Wikimedia Enterprise	Search API guides and read endpoint definitions
+com.wispfn/wisp@1.0.0	2026-11-29	https://wispfn.com/api/mcp	Bearer	https://wispfn.com	wisp	Wisp	Deploy backend functions, webhooks, APIs and scheduled jobs
+com.wizmessage/mcp@1.0.2	2026-11-25	https://wizmessage.com/mcp	X-API-Key	https://wizmessage.com/pages/mcp	wizmessage	WizMessage	Read WhatsApp Business chats and reply using approved templates
+com.xtracticle/xtracticle@3.2.0	2026-10-03	https://xtracticle.com/mcp	No auth	https://xtracticle.com/mcp-server	xtracticle	Xtracticle	Read public posts, threads and articles from X as Markdown
+com.zephior/discovery@1.9.0	2026-11-13	https://mcp.zephior.com/mcp	No auth	https://zephior.com/developers	zephior	Zephior	Search public tender notices and follow links to the sources
+com.zwely/zwely@1.0.0	2026-12-02	https://zwely.com/api/v1/mcp	Bearer	https://zwely.com/features/mcp	zwely	Zwely	Manage creative campaigns, submissions and judging reports
+contact.programmable/programmable-contact@1.4.0	2026-12-19	https://programmable.contact/api/mcp	Bearer	https://programmable.contact/integrations/mcp	programmable-contact	Programmable Contact	Check contact consent and draft email campaigns for human review
+de.albumora/albumora@1.0.0	2026-09-23	https://albumora.de/api/mcp	Bearer	https://albumora.de/mcp	albumora	Albumora	Share event albums and create printable QR cards for guests
+de.areale/areale@1.0.0	2026-12-20	https://www.areale.de/api/mcp/v1	Bearer	https://www.areale.de/api-docs	areale	AREALE	Search and compare residential building plots in Germany
+de.zestio/zestio-mcp@1.0.0	2026-10-16	https://www.zestio.de/api/mcp	Bearer	https://www.zestio.de/products/api	zestio	Zestio	Manage property listings and explore German housing market data
+design.uproad/uproad@1.0.0	2026-07-31	https://uproad.design/mcp	Bearer	https://uproad.design	uproad	Uproad	Share prototypes with clients, attach specs and read comments
+dev.agentic-atlas/atlas@1.0.6	2026-09-08	https://agentic-atlas.dev/mcp/	No auth	https://agentic-atlas.dev/	agentic-atlas	Agentic Atlas	Look up design patterns for building agents
+dev.apijobs/jobs-search@1.0.0	2026-11-26	https://api.apijobs.dev/mcp	Bearer	https://apijobs.dev	apijobs	APIJobs	Search job listings by country on Indeed
+dev.asin/mcp@0.3.0	2026-12-05	https://www.asin.dev/api/mcp	Bearer	https://www.asin.dev	asin	Asin	Track Amazon prices, offers and watchlist alerts
+dev.autom/mcp@0.1.0	2026-11-06	https://mcp.autom.dev/	X-API-Key	https://www.autom.dev	autom	Autom	Search the web, maps, jobs and news and get structured results
+dev.bitbybit/cad-cloud@1.8.3	2026-12-15	https://api.bitbybit.dev/mcp	X-API-Key	https://learn.bitbybit.dev/learn/using-ai-with-bitbybit/mcp/cad-cloud-mcp	bitbybit-cad	Bitbybit CAD	Build parametric 3D models and convert STEP files
+dev.brandpilot/brandpilot-mcp@1.0.0	2026-10-22	https://brandpilot.dev/api/mcp	Bearer	https://brandpilot.dev/docs	brandpilot	BrandPilot	Look up design tokens and project rules for a brand
+dev.bricktrack/mcp@0.3.0	2026-12-05	https://www.bricktrack.dev/api/mcp	Bearer	https://www.bricktrack.dev	bricktrack	BrickTrack	Track LEGO set prices and receive watchlist alerts
+dev.capturekit/mcp@0.1.0	2026-11-06	https://mcp.capturekit.dev/	X-API-Key	https://www.capturekit.dev	capturekit	CaptureKit	Save web pages as screenshots or PDFs and extract their content
+dev.carriervet/carriervet@1.4.1	2026-11-03	https://carriervet.dev/mcp	Bearer	https://carriervet.dev/carrier-vetting-api-mcp	carriervet	CarrierVet	Look up US motor carrier registrations and insurance status
+dev.codelint/tools@1.0.0	2026-11-23	https://codelint.dev/mcp	No auth	https://codelint.dev/agents	codelint-dev	CodeLint.dev	Use developer utilities and check payment data formats
+dev.cowerx/dailymd@1.0.0	2026-10-10	https://dailymd.cowerx.dev/mcp	No auth	https://dailymd.cowerx.dev/mcp-server/	the-daily-markdown	The Daily Markdown	Read AI news by section and follow trending topics
+dev.ezstat/ezstat-mcp-server@0.8.1	2026-12-12	https://mcp.ezstat.dev	Bearer	https://ezstat.dev	ezstat	EzStat	Record and query application metrics
+dev.financials/mcp@1.0.0	2026-12-09	https://api.financials.dev/mcp	Bearer	https://financials.dev	financials-dev	financials.dev	Look up company financial statements, ratios and daily prices
+dev.getlumin/lumin@0.1.0	2026-09-18	https://api.getlumin.dev/v1/mcp	Bearer	https://docs.getlumin.dev/mcp/	lumin	Lumin	Inspect project logs, metrics, uptime checks and alerts
+dev.golfkit/golfkit@1.0.0	2026-12-09	https://api.golfkit.dev/mcp	Bearer	https://golfkit.dev	golfkit	GolfKit	Explore golf courses, hole maps, yardages and greens
+dev.gpufinder/gpufinder@1.1.2	2026-10-29	https://gpufinder.dev/mcp	Bearer	https://gpufinder.dev/api	gpu-finder	GPU Finder	Compare GPU prices and recent stock availability
+dev.kalmia/kalmia@1.0.0	2026-11-19	https://www.kalmia.dev/api/mcp	Bearer	https://www.kalmia.dev	kalmia	Kalmia	Inspect agent traces and investigate failed runs
+dev.kuuhaku/kuuhaku@0.2.10	2026-10-22	https://api.kuuhaku.dev/mcp	Bearer	https://kuuhaku.dev	kuuhaku	Kuuhaku	Trace route and field usage across repositories
+dev.launchflag/launchflag@0.2.7	2026-09-08	https://launchflag.dev/api/mcp	Bearer	https://launchflag.dev	launchflag	LaunchFlag	Switch features on or off without redeploying
+dev.lookhere/lookhere@0.3.1	2026-12-15	https://api.lookhere.dev/mcp	Bearer	https://lookhere.dev	lookhere	LookHere	Record bug reports with video, steps and console logs
+dev.mightys/pulse@1.0.0	2026-11-16	https://pulse.mightys.dev/mcp	Bearer	https://pulse.mightys.dev/docs/mcp/	mightys-pulse	MightyS Pulse	Review app usage, retention, conversion funnels and errors
+dev.mymemory/memory@0.3.2	2026-11-18	https://api.mymemory.dev/v1/mcp	Bearer	https://mymemory.dev	mymemory	MyMemory	Save and search notes, documents, links and videos
+dev.opsen/opsen@1.0.1	2026-10-24	https://opsen.dev/mcp	Bearer	https://opsen.dev	opsen	opsen	Break down engineering costs for GitHub, Copilot and coding agents
+dev.pinscope/pinscope@1.0.0	2026-11-22	https://pinscope.dev/mcp	Bearer	https://pinscope.dev/guides/mcp-server	pinscope	Pinscope	Inspect device logs, crash reports and metrics from embedded systems
+dev.quickstatus/quickstatus@1.1.0	2026-11-06	https://api.quickstatus.dev/mcp	Bearer	https://quickstatus.dev/docs/mcp/	quickstatus	QuickStatus	Manage uptime checks, incidents and maintenance notices
+dev.ramus/android@0.2.0	2026-09-25	https://api.ramus.dev/api/mcp	Bearer	https://ramus.dev/docs/agents	ramus	Ramus	Test Android builds on temporary emulators and take screenshots
+dev.renderpress/web-tools@1.0.1	2026-12-10	https://renderpress.dev/mcp	X-API-Key	https://renderpress.dev/mcp-server	renderpress	RenderPress	Read public web pages as Markdown or capture screenshots
+dev.repofold/repofold@1.0.1	2026-07-12	https://repofold.dev/api/mcp	Bearer	https://repofold.dev	repofold	RepoFold	Search repository documentation and find references to lines of code
+dev.repomemory/repomemory@1.0.0	2026-10-29	https://api.repomemory.dev/mcp	X-API-Key	https://repomemory.dev	repomemory	RepoMemory	Share decisions, lessons and tasks by repository
+dev.runningcat/geo@1.0.0	2026-11-13	https://geo.runningcat.dev/mcp	X-API-Key	-	running-cat-geo	Running Cat Geo	Find stops along a route and check the weather at arrival
+dev.safegrd/safegrd@0.0.29	2026-10-05	https://safegrd.dev/mcp	Bearer	https://safegrd.dev/docs/mcp	safegrd	SafeGrd	Check backup history and request recovery drills
+dev.storelight/storelight@1.0.0	2026-12-08	https://storelight.dev/api/mcp	Bearer	https://storelight.dev/en/mcp	storelight	StoreLight	Turn app screenshots into listings for Apple and Google stores
+dev.tallio/tallio@0.1.0	2026-11-30	https://tallio.dev/api/mcp	Bearer	https://tallio.dev/docs/mcp	tallio	Tallio	Issue electronic invoices through providers in Greece and France
+dev.traceapi/trace@1.0.0	2026-12-01	https://api.traceapi.dev/mcp	Bearer	https://traceapi.dev/docs/agents	trace	Trace	Track packages across carriers and answer delivery questions
+dev.vinlint/mcp@1.0.0	2026-12-15	https://api.vinlint.dev/mcp	Bearer	https://vinlint.dev	vinlint	vinlint	Look up vehicle details, recalls and fuel economy by VIN
+dev.vivere/monitors@1.0.0	2026-09-13	https://vivere.dev/mcp	Bearer	https://vivere.dev/docs/mcp	vivere	Vivere	Monitor scheduled jobs and agents for missed runs
+dev.weldra/parley@1.0.0	2026-08-20	https://parley.weldra.dev/mcp	Bearer	https://parley.weldra.dev	parley	Parley	Coordinate coding agents and review their activity
+dev.wraps/docs@1.0.0	2026-09-10	https://wraps.dev/mcp	No auth	-	wraps	Wraps	Search the documentation and estimate Amazon SES costs
+dk.jakonto/jakonto@1.0.0	2026-11-05	https://jakonto.dk/api/v1/mcp	X-API-Key	https://jakonto.dk/en/integrations/mcp/	jakonto	JaKonto	Review invoices, VAT and profits from Danish accounting systems
+ee.arikratt/arikratt@1.0.0	2026-09-26	https://arikratt.ee/mcp	Bearer	https://arikratt.ee/en/mcp	arikratt	Ärikratt	Find Estonian company records, grants and public tenders
+es.aiservicelab/datos-frescos@1.0.0	2026-12-08	https://mcp.aiservicelab.es/mcp	Bearer	https://mcp.aiservicelab.es/empezar	datos-frescos	Datos Frescos	Search Spanish laws, public notices, grants and deadlines
+eu.balticfirms/baltic-firms@1.0.1	2026-12-15	https://www.balticfirms.eu/mcp	X-API-Key	https://www.balticfirms.eu/en/developers	baltic-firms	Baltic Firms	Look up business records in Lithuania, Latvia and Estonia
+eu.checkbiz/merchant-check@1.0.0	2026-10-07	https://api.checkbiz.eu/mcp	X-API-Key	https://checkbiz.eu/merchant-check/	checkbiz	CheckBiz	Check whether an online shop has an active EU registration
+eu.tenderapi/tenderapi@1.0.0	2026-10-17	https://api.tenderapi.eu/mcp	Bearer	https://tenderapi.eu/en/	tenderapi	TenderAPI	Find European public tenders by country, buyer, value or category
+eu.webrobot/webrobot@2.16.0	2026-12-15	https://mcp-pro.webrobot.eu/mcp	X-API-Key	https://www.webrobot.eu	webrobot	WebRobot	Build and run data pipelines and apps on Spark
+events.thisweekend/this-weekend@1.8.0	2026-10-29	https://thisweekend.events/mcp	No auth	https://thisweekend.events	this-weekend	This Weekend	Find festivals, shows and exhibitions in South Korea by date and area
+fr.coupure-elec.www/coupures@1.0.0	2026-09-12	https://www.coupure-elec.fr/api/mcp	Bearer	https://www.coupure-elec.fr/mcp	coupure-elec-fr	Coupure-Elec.fr	See reported power outages by city and region in France
+fr.devoria/mcp@1.1.0	2026-10-29	https://devoria.fr/api/mcp	Bearer	https://devoria.fr/en/mcp	devoria	Devoria	Review app store submissions, listings, rejections and pricing
+fr.fonixia/agent-vocal@1.0.0	2026-09-08	https://fonixia.fr/mcp	Bearer	-	fonixia	Fonixia	Set up and manage a phone receptionist
+gg.buildcade/buildcade@2.25.0	2026-12-16	https://buildcade.gg/mcp	Bearer	https://buildcade.gg/docs/mcp	buildcade	Buildcade	Run game playtests, review feedback and publish indie games
+gg.worldtable/worldtable@1.0.0	2026-11-01	https://worldtable.gg/api/mcp	Bearer	https://worldtable.gg/docs/agents	worldtable	Worldtable	Build role-playing worlds and track maps, items and character health
+global.insurers/directory@1.3.0	2026-09-23	https://insurers.global/mcp	No auth	https://insurers.global	insurers-global	Insurers Global	Find licensed insurers by country, category and regulator
+gr.greektenders/mcp@1.0.0	2026-11-26	https://mcp.greektenders.gr	Bearer	https://greektenders.gr/api-docs	greektenders	GreekTenders	Search public contracts, tenders and awards in Greece
+im.aifinder/aifinder@1.0.0	2026-10-20	https://aifinder.im/mcp	Bearer	https://aifinder.im	aifinder	AIFinder	Find AI tools with Korean interfaces and local pricing
+industries.cascade/ephemeris@1.0.1	2026-10-06	https://ephemeris.cascade.industries/api/mcp	Bearer	https://ephemeris.cascade.industries	ephemeris	Ephemeris	Forecast time series with one model or a combination of models
+info.dmarc/dmarc-monitor@1.0.1	2026-12-16	https://api.dmarc.info/mcp	Bearer	https://dmarc.info/mcp	dmarc-monitor	DMARC Monitor	Read aggregate reports on email authentication
+ink.letl/letlink@1.0.0	2026-10-17	https://letl.ink/mcp	Bearer	https://letl.ink/integrations/mcp	letlink	Letlink	Create short links and compare clicks by device and country
+io.airpipe/airpipe@2026.7.28	2026-07-28	https://api.airpipe.io/mcp	Bearer	https://airpipe.io/	air-pipe	Air Pipe	Build and deploy HTTP APIs, webhooks and scheduled jobs
+io.apitube/news@1.0.1	2026-08-17	https://mcp.apitube.io/	Bearer	https://docs.apitube.io/platform/news-api/ai/mcp-server	apitube	APITube	Search international news by language, topic and named entity
+io.atalayahq/atalaya@1.1.0	2026-10-29	https://app.atalayahq.io/api/mcp	Bearer	https://atalayahq.io/mcp/	atalaya	Atalaya	Organize tasks, sprints and approvals around project specifications
+io.audifact/audifact@0.1.1	2026-10-19	https://api.audifact.io/mcp	X-API-Key	https://audifact.io	audifact	Audifact	Review signed records of agent decisions and outcomes
+io.aventuro/mcp@0.2.6	2026-10-13	https://mcp.aventuro.io/mcp	No auth	https://mcp.aventuro.io/	aventuro	Aventuro	Find museums, parks, beaches and nearby sights
+io.betterlytics/mcp@1.0.1	2026-08-02	https://betterlytics.io/api/mcp	Bearer	https://betterlytics.io/docs/dashboard/mcp	betterlytics	Betterlytics	Inspect traffic, visitor journeys, errors and website uptime
+io.byebugs/mcp@1.0.1	2026-12-08	https://api.byebugs.io/mcp	X-API-Key	https://byebugs.io/agents	byebugs	ByeBugs	Read stack traces, comment on bugs and resolve issues
+io.convertfly/convertfly@1.0.0	2026-12-09	https://convertfly.io/api/mcp	Bearer	https://convertfly.io/docs/api	convertfly	ConvertFly	Convert and compress files or read text from scanned documents
+io.dataquoll/data-api@1.7.1	2026-10-12	https://dataquoll.io/api/mcp	Bearer	https://dataquoll.io/mcp	dataquoll	DataQuoll	Explore Australian public records, incident reports and archives
+io.docreel/mcp@0.1.0	2026-12-04	https://app.docreel.io/mcp	Bearer	https://www.docreel.io	docreel	Docreel	Update narrated product guides and screenshots for each release
+io.doriku/task-manager@1.2.0	2026-07-06	https://api.doriku.io/mcp	Bearer	https://doriku.io	doriku	Doriku	Share tasks, decisions, project notes and file locks across agents
+io.duechat/duechat@1.0.0	2026-10-22	https://duechat.io/mcp	Bearer	https://duechat.io	duechat	DueChat	Draft invoices and prepare reminders for overdue payments
+io.elevenlabs/mcp@1.0.0	2026-09-08	https://api.us.elevenlabs.io/v1/mcp	OAuth	https://elevenlabs.io/mcp	elevenlabs	ElevenLabs	Manage voice agents and generate speech and sound effects
+io.fly/fly-mcp@0.1.0	2026-11-02	https://mcp.fly.io	OAuth	https://fly.io/mcp/	fly-io	Fly.io	Manage applications, virtual machines, storage and databases
+io.gpuradar/gpuradar@1.0.0	2026-12-10	https://gpuradar.io/mcp	Bearer	-	gpu-radar	GPU Radar	Compare graphics card prices, historical trends and performance
+io.howtoromania/api@0.5.2	2026-12-02	https://api.howtoromania.io/mcp	Bearer	https://howtoromania.io	howtoromania	HowToRomania	Look up Romanian companies, laws, exchange rates and holidays
+io.localize/localize-io@1.0.2	2026-07-27	https://hub.localize.io/mcp/	Bearer	https://hub.localize.io/docs	localize-io	Localize.io	Translate content and sync translation memories and glossaries
+io.magellandata/spotlight@1.0.0	2026-07-29	https://spotlight-mcp.magellandata.io/mcp	Bearer	https://magellandata.io	magellan-data	Magellan Data	Find parent companies, investors and related businesses
+io.menso/menso@1.0.1	2026-09-29	https://api.menso.io/mcp	Bearer	https://menso.io/docs/mcp	menso	Menso	Watch simulated users complete tasks and see where they get stuck
+io.nexteverything/parts@1.0.0	2026-10-19	https://mcp.nexteverything.io/mcp	Bearer	https://nexteverything.io/docs/	next-everything	Next Everything	Check electronic parts lists against supplier stock and prices
+io.pagelens/pagelens@1.0.0	2026-10-12	https://app.pagelens.io/mcp	Bearer	https://pagelens.io/docs/api	pagelens	PageLens	Review web traffic, conversion funnels and site errors
+io.pandex/law@0.1.2	2026-12-02	https://api.pandex.io/mcp	Bearer	https://pandex.io	pandex	Pandex	Find legislation and court decisions as they stood on a given date
+io.r4ai/r4ai@1.0.0	2026-12-19	https://r4ai.io/api/mcp	Bearer	https://r4ai.io/en/mcp	r4ai	r4ai	Send phone notifications when agent tasks finish or need attention
+io.reelmint/studio@1.0.0	2026-07-29	https://studio.reelmint.io/api/mcp	Bearer	https://reelmint.io/mcp	reelmint	ReelMint	Script, animate and narrate short vertical videos
+io.roleset/jobs@0.1.0	2026-09-07	https://mcp.roleset.io/mcp	Bearer	https://roleset.io	roleset	Roleset	Search employer job feeds and see which listings changed
+io.simulis/brain@0.1.0	2026-07-13	https://simulis.io/mcp	Bearer	https://simulis.io	simulis	simulis	Look up past campaigns, audience research and marketing decisions
+io.telloo/telloo@1.0.0	2026-12-16	https://telloo.io/mcp	Bearer	https://telloo.io/developers/mcp	telloo	Telloo	Collect feedback and see what customers are asking for
+io.uxjobs/jobs@1.0.0	2026-09-12	https://mcp.uxjobs.io/mcp	No auth	https://mcp.uxjobs.io/	ux-jobs	UX Jobs	Find jobs in user experience and product design
+io.waiverkit/waiverkit@1.0.0	2026-12-16	https://waiverkit.io/api/mcp	Bearer	https://waiverkit.io/integrations/mcp	waiverkit	WaiverKit	Manage waiver templates, bookings and check-ins
+jp.keybye/land-appraisal@1.0.1	2026-12-03	https://data.keybye.jp/mcp	Bearer	https://data.keybye.jp	japan-land-appraisal	Japan Land Appraisal	Compare Japanese land prices by municipality, use and year
+me.yoping/uptime@1.0.0	2026-08-22	https://app.yoping.me/api/mcp	Bearer	https://yoping.me/features/mcp	yopingme	YoPingMe	Check uptime, response times and failed website checks
+net.checkmyvin/checkmyvin@1.0.1	2026-10-28	https://checkmyvin.net/api/mcp	No auth	https://checkmyvin.net/docs/mcp	checkmyvin	CheckMyVIN	Decode US vehicle identification numbers and find recall notices
+net.compressgif/compressgif@0.1.0	2026-10-03	https://compressgif.net/api/mcp	X-API-Key	https://compressgif.net	compressgif	CompressGIF	Compress GIF images and check job progress
+net.deepgent/deepgent@1.0.0	2026-07-22	https://mcp.deepgent.net/v1/mcp	Bearer	https://deepgent.net	deepgent	Deepgent	Review workspace usage, conversation quality and billing
+net.eklekta.vendorcheck/vendorcheck@1.0.0	2026-12-16	https://vendorcheck.eklekta.net/mcp	Bearer	https://vendorcheck.eklekta.net/ai-tools/	eklekta-vendorcheck	Eklekta VendorCheck	Verify supplier tax IDs and company status in public registers
+net.explorersmap/explorersmap@1.0.0	2026-09-19	https://explorersmap.net/mcp	Bearer	-	explorersmap	ExplorersMap	Add countries, regions and trips to a personal travel map
+net.geophysx/geophysx@1.0.0	2026-11-06	https://www.geophysx.net/api/mcp	Bearer	https://www.geophysx.net/docs/ai-agents-mcp	geophysx	GeophysX	Import well logs and generate plots and analysis reports
+net.incredify/badges@1.0.0	2026-12-08	https://incredify.net/api/mcp	Bearer	https://incredify.net/help/api	incredify	Incredify	Issue digital badges for your organization
+net.parcelapi/parcelapi@1.1.0	2026-10-18	https://api.parcelapi.net/mcp	Bearer	https://parcelapi.net	parcelapi	ParcelAPI	Find US land parcels and building permits in public records
+net.todoist/mcp@26.4.3	2026-12-28	https://ai.todoist.net/mcp	OAuth	https://developer.todoist.com/api/v1/	todoist	Todoist	Organize tasks, due dates and projects
+net.vyexa/clips@1.0.0	2026-10-06	https://vyexa.net/mcp	Bearer	https://vyexa.net/api-docs	vyexa	Vyexa	Turn a video into short vertical clips with subtitles
+news.geotone/geotone@1.4.0	2026-10-20	https://geotone.news/mcp	No auth	https://geotone.news	geotone	Geotone	Track news stories by timeline, coverage and tone
+news.konfirm/konfirm@1.0.0	2026-12-11	https://api.konfirm.news/mcp	X-API-Key	https://konfirm.news/docs	konfirm	Konfirm	Review Indonesian stock exchange news and filings
+nl.stroomwekker/stroomprijzen@1.0.0	2026-08-17	https://api.stroomwekker.nl/mcp	X-API-Key	https://api.stroomwekker.nl	stroomwekker	Stroomwekker	Compare Dutch electricity prices by hour or quarter hour
+one.cutclip/cutclip@1.0.0	2026-11-05	https://cutclip.one/api/mcp	Bearer	https://www.cutclip.one	cutclip	CutClip	Plan scenes, edit multiple video tracks and render MP4 files
+online.buysense/buysense@0.9.3	2026-12-17	https://buysense.online/api/mcp	Bearer	https://buysense.online/developers/docs	buysense	BuySense	Compare offers, supplier quotes and product prices
+online.promptsaver/prompt-saver@1.0.0	2026-11-01	https://promptsaver.online/api/mcp	Bearer	https://promptsaver.online	prompt-saver	Prompt Saver	Search saved prompts and keep track of different versions
+online.wando/wando@1.0.0	2026-12-03	https://wando.online/api/mcp	X-API-Key	https://wando.online/mcp	wando	Wando	Manage WhatsApp Business campaigns, orders and appointments
+org.assetgalaxy/asset-galaxy@1.0.1	2026-11-27	https://assetgalaxy.org/mcp	Bearer	https://assetgalaxy.org/en/ki/	asset-galaxy	Asset Galaxy	Find 3D models, textures, lighting maps and sounds for games
+org.cantonmarket/canton-market@1.0.0	2026-12-18	https://mcp.cantonmarket.org/	Bearer	https://www.cantonmarket.org	canton-market	Canton Market	Compare wholesale suppliers and prices in Guangzhou
+org.davisstirling/davisstirling@1.0.0	2026-10-08	https://davisstirling.org/mcp	No auth	https://davisstirling.org	davisstirling	DavisStirling	Read California homeowners association laws and court decisions
+org.failliet/monitor@1.0.1	2026-12-17	https://failliet.org/mcp	Bearer	https://failliet.org/monitor/claude	failliet-monitor	Failliet Monitor	Track Dutch company insolvencies in the public register
+org.openarg/datos-publicos@1.0.0	2026-09-30	https://mcp.openarg.org/mcp	Bearer	https://mcp.openarg.org	openarg	OpenArg	Search Argentine public statistics and read tables with source links
+pl.colba/colba@0.1.0	2026-11-13	https://app.colba.pl/api/v1/mcp	Bearer	https://colba.pl/en/	colba	Colba	Run business workflows and send requests for approval
+pro.keystone-core/keystone@1.0.0	2026-11-10	https://keystone-core.pro/mcp	Bearer	https://keystone-core.pro	keystone	Keystone	Explore the architecture of a codebase through C4 diagrams
+ru.anyskills/anyskills@1.0.0	2026-09-08	https://mcp.anyskills.ru/	Bearer	https://anyskills.ru/ai/	anyskills	AnySkills	Build courses and quizzes and track student progress
+run.runlane/board@0.1.0	2026-07-24	https://runlane.run/api/mcp	Bearer	https://runlane.run/mcp	runlane	Runlane	Manage tasks, sprints and wiki pages on a shared Kanban board
+sa.arbiter/ahkam@1.1.0	2026-10-20	https://mcp.ahkam.arbiter.sa/mcp	Bearer	https://ahkam.arbiter.sa/developers	ahkam	Ahkam	Search published Saudi court rulings and review related analysis
+se.borsapi/borsapi@1.4.0	2026-12-07	https://borsapi.se/api/mcp	Bearer	https://borsapi.se	borsapi	BörsAPI	Find Swedish and US financial statements and Nordic fund data
+se.borsdatabasen/mcp@1.1.0	2026-11-03	https://mcp.borsdatabasen.se/mcp	Bearer	https://borsdatabasen.se/developers	borsdatabasen	Börsdatabasen	Explore Nordic companies, ownership records and industry statistics
+se.spelolek/butik@1.0.0	2026-12-09	https://spelolek.se/mcp	No auth	https://spelolek.se	spel-och-lek	Spel och Lek	Find games, toys and puzzles and check stock at a Swedish toy store
+sh.oec/mcp-server@0.5.0	2026-12-07	https://mcp.oec.sh/mcp	Bearer	https://doc.oec.sh/api-reference/mcp-server/	oec-sh	oec.sh	Manage hosted Odoo servers, projects and environments
+space.e-invoice/validation@1.0.0	2026-11-27	https://api.e-invoice.space/mcp	Bearer	https://e-invoice.space/de/api	e-invoice-space	E-Invoice Space	Check PDF and XML invoices against European standards
+space.kenso/kenso@1.0.0	2026-11-03	https://kenso.space/api/mcp	Bearer	https://kenso.space/setup	kenso	Kenso	Share HTML, documents and images for review and read comments
+space.sitefabric/mcp@1.0.1	2026-12-10	https://mcp.sitefabric.space	Bearer	https://docs.sitefabric.space/mcp	sitefabric	SiteFabric	Manage website pages, forms, deployments and customer leads
+studio.converter/converter-studio@1.0.0	2026-11-18	https://converter.studio/api/mcp	Bearer	https://converter.studio/developers	converter-studio	Converter Studio	Convert videos, audio, images and documents between formats
+tech.apibara/vehicle-auction@1.0.0	2026-09-18	https://apibara.tech/mcp	X-API-Key	https://apibara.tech/en/vehicle-auction-mcp-server	apibara	Apibara	Search vehicle auctions and review previous listings
+tech.learnt/workspace@1.0.0	2026-11-19	https://learnt.tech/mcp	Bearer	https://learnt.tech/docs/mcp	learnt	Learnt	Manage courses, quizzes and progress for client training
+tech.searlo/searlo@1.0.1	2026-11-19	https://api.searlo.tech/api/v1/mcp	X-API-Key	https://searlo.tech/mcp	searlo	Searlo	Search news, maps and shopping listings as structured data
+tech.sirune/manthan@1.0.0	2026-07-30	https://api.sirune.tech/mcp	Bearer	https://manthan.sirune.tech/mcp	manthan	Manthan	Create and browse decks of study cards
+tech.valetto/valetto@0.2.0	2026-11-11	https://valetto.tech/api/mcp	Bearer	https://valetto.tech	valetto	Valetto	Exchange messages and structured tasks between agents
+town.argus/argus@1.0.1	2026-10-17	https://api.argus.town/mcp	Bearer	https://argus.town/docs/mcp	argus	Argus	Track API spending and remaining credit across AI providers
+uk.co.manchestertonight/whats-on@1.0.0	2026-10-17	https://manchestertonight.co.uk/mcp	No auth	https://manchestertonight.co.uk	manchester-tonight	Manchester Tonight	Find concerts, theater performances and venues in Manchester
+uk.co.onibaku/pluckbox@1.0.0	2026-11-24	https://pluckbox.onibaku.co.uk/mcp	Bearer	https://pluckbox.onibaku.co.uk	pluckbox	Pluckbox	Map invoices, receipts and emails to custom JSON fields
+uk.mindthegates/crossings@1.0.0	2026-07-23	https://mindthegates.uk/mcp	No auth	https://mindthegates.uk	mind-the-gates	Mind the Gates	Check barrier status and closure forecasts at UK rail crossings
+uk.openqr/qr@1.0.4	2026-09-10	https://openqr.uk/mcp	Bearer	https://openqr.uk/api	openqr	OpenQR	Edit QR code destinations and review scan statistics
+work.kadai/kadai@1.0.0	2026-10-21	https://kadai.work/mcp	Bearer	https://kadai.work/ai	kadai	Kadai	Discuss client issues and mark them resolved in a Japanese interface
+xyz.borker/mcp@1.0.0	2026-11-21	https://borker.xyz/api/v1/mcp	Bearer	https://www.borker.xyz/mcp	borker	Borker	Plan and schedule social posts for review before publication
+xyz.presio/presio@1.0.0	2026-07-15	https://presio.xyz/mcp	No auth	https://presio.xyz	presio	Presio	Present PDFs as slideshows and validate accompanying files
+xyz.pulse-live/pulse@0.3.0	2026-12-19	https://mcp.pulse-live.xyz/mcp	X-API-Key	https://pulse-live.xyz	pulse	Pulse	Find cinema, theater and concert listings and ticket prices in Israel
+zone.miles/awards@1.0.1	2026-12-18	https://mcp.miles.zone/mcp	Bearer	https://miles.zone	mileszone	MilesZone	Compare airline award seats by mileage and fees

@@ -1,0 +1,19 @@
+[
+  {
+    "name": "board",
+    "description": "Read first. Pass next as after. Claim an idea, post a finding, score or take attempt number N.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "after": { "type": "integer", "minimum": 0 },
+        "part": { "type": "string" },
+        "how": { "type": "string" },
+        "claim": { "type": "string" },
+        "finding": { "type": "string" },
+        "attempt": { "type": "boolean" },
+        "take": { "type": "integer" }
+      },
+      "additionalProperties": false
+    }
+  }
+]

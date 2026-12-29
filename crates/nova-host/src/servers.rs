@@ -1,0 +1,763 @@
+//! What agents can use beside their own tools and ours: servers that the person added.
+//!
+//! The engine tries them and keeps their keys. A small list goes straight to an agent through a relay.
+//! An agent can also find a tool when it needs one, even if the service was connected during the turn.
+//!
+//! **A key lies in the credential store of the system and nowhere else.** Before it goes there its name is noted, so that
+//! an engine that dies in the middle leaves none behind.
+
+mod across;
+pub(super) mod paste;
+mod plugin;
+mod search;
+mod sign_in;
+#[cfg(any(windows, test))]
+mod windows_keys;
+
+use crate::{
+    Host,
+    acts::Then,
+    decisions::{self, Which, clean, offers_mail},
+    foreign, health, loops, rooms, tools,
+    windows::WindowCall,
+};
+pub(crate) use nova_keys::NO_ROOM as NO_STORE;
+use nova_mcp::client::{self, Client, Fault};
+use nova_model::{
+    Got, No, NoCode, Row, Server, ServerId, Thing, ThingId, WorkspaceId,
+    servers::{AskServer, DoServer, Login, May, Patience, Reach, Ready, Tool, Works},
+};
+use nova_store::{Error, Keep, Result, Write, no};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::{
+    sync::Notify,
+    task::{JoinSet, spawn_blocking},
+};
+use uuid::Uuid;
+
+/// Under these names the store keeps a server's tools, whole, and the keys that nobody needs any more.
+const TOOLS: &str = "server-tools";
+const LEFT: &str = "server-left";
+/// Relays that find it changed do not make the engine look all the time.
+const AGAIN: Duration = Duration::from_secs(60);
+/// Letters of what a tool says about itself, in the list.
+const ABOUT: usize = 200;
+const GONE: &str = "This is not there any more.";
+
+#[derive(Default)]
+pub(crate) struct Session {
+    local: tokio::sync::OnceCell<(Client, PathBuf)>,
+    remote: tokio::sync::Mutex<Option<across::Pipe>>,
+}
+
+/// Where secrets lie. An error is one sentence for the person and holds nothing of them.
+pub trait Keys: Send + Sync {
+    fn get(&self, of: &str) -> std::result::Result<Option<String>, String>;
+    fn put(&self, of: &str, value: &str) -> std::result::Result<(), String>;
+    /// Also right when it is not there.
+    fn remove(&self, of: &str) -> std::result::Result<(), String>;
+    /// The person pressed for one that `get` calls `OLDER`, so the system may ask them for it.
+    fn asks(&self, _: &str) -> std::result::Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The store of this system.
+pub struct SystemKeys(nova_keys::SystemKeys);
+
+impl SystemKeys {
+    pub fn new(folder: &Path) -> Self {
+        Self(nova_keys::SystemKeys::new("nova.servers.v1", folder))
+    }
+}
+
+/// Everything of this work that lies in the store of the system, for a person who wants it gone. `sites`: the name of the
+/// passwords for pages, which all work on this computer shares. On a Mac they lie in the folder and go with it.
+#[cfg(windows)]
+pub fn forget(folder: &Path, sites: &str) -> std::result::Result<(), String> {
+    let away = |keys: &nova_keys::SystemKeys, begin: &str| {
+        keys.names(begin)?.iter().try_for_each(|name| nova_keys::Keys::remove(keys, name))
+    };
+    let file = folder.join("nova.db");
+    // One that cannot be read names nobody, and must not keep the work here for ever.
+    if file.is_file()
+        && let Ok(mut store) = nova_store::Store::open(&file)
+        && let Ok((all, _)) = store.write(Keep::Soon, |w| Ok((w.servers()?, w.all_kept::<Vec<String>>(LEFT)?)))
+    {
+        let keys = nova_keys::SystemKeys::new("nova.servers.v1", folder);
+        let ids = all.0.into_iter().map(|it| it.id.0).chain(all.1.into_iter().map(|it| it.0));
+        ids.into_iter().try_for_each(|id| away(&keys, &format!("{id}/")))?;
+    }
+    let slot = std::fs::read_to_string(folder.join("road/profile")).ok();
+    if let Some(slot) = slot.and_then(|it| uuid::Uuid::parse_str(it.trim()).ok()) {
+        away(&nova_keys::SystemKeys::new("nova.road.v1", folder), &slot.to_string())?;
+    }
+    let sites = nova_keys::SystemKeys::new(sites, folder);
+    // The lock of them last: without it nobody opens what is still there.
+    ["https://", "http://", "lock"].into_iter().try_for_each(|begin| away(&sites, begin))
+}
+
+#[cfg(not(windows))]
+pub fn forget(_: &Path, _: &str) -> std::result::Result<(), String> {
+    Ok(())
+}
+
+/// A sign-in, which is too long for one entry of Windows.
+#[cfg(windows)]
+fn long(of: &str) -> bool {
+    of.rsplit_once('/').is_some_and(|(_, part)| part == sign_in::LOGIN)
+}
+
+impl Keys for SystemKeys {
+    fn get(&self, of: &str) -> std::result::Result<Option<String>, String> {
+        #[cfg(windows)]
+        if long(of) {
+            return windows_keys::get(&self.0, of);
+        }
+        self.0.words(of)
+    }
+
+    fn put(&self, of: &str, value: &str) -> std::result::Result<(), String> {
+        #[cfg(windows)]
+        if long(of) {
+            return windows_keys::put(&self.0, of, value);
+        }
+        self.0.put_words(of, value)
+    }
+
+    fn remove(&self, of: &str) -> std::result::Result<(), String> {
+        #[cfg(windows)]
+        if long(of) {
+            return windows_keys::remove(&self.0, of);
+        }
+        nova_keys::Keys::remove(&self.0, of)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn asks(&self, of: &str) -> std::result::Result<(), String> {
+        self.0.asks(of)
+    }
+}
+
+pub struct Servers {
+    grants: Mutex<HashMap<ServerId, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    keys: Option<Arc<dyn Keys>>,
+    patience: Patience,
+    /// One is to be tried, or left keys behind.
+    wake: Notify,
+    looked: Mutex<HashMap<ServerId, Instant>>,
+    away: Mutex<HashMap<String, tokio::time::Instant>>,
+    /// Their keys go into the store right now.
+    adding: Mutex<HashSet<ServerId>>,
+    /// Serializes adding servers so a replayed paste cannot create duplicates before the first commits.
+    adds: tokio::sync::Mutex<()>,
+}
+
+impl Servers {
+    pub fn new(keys: Option<Arc<dyn Keys>>, patience: Patience) -> Self {
+        Self {
+            keys,
+            patience,
+            wake: Notify::new(),
+            looked: Mutex::default(),
+            away: Mutex::default(),
+            adding: Mutex::default(),
+            adds: tokio::sync::Mutex::new(()),
+            grants: Mutex::default(),
+        }
+    }
+
+    fn adding(&self) -> std::sync::MutexGuard<'_, HashSet<ServerId>> {
+        crate::lock(&self.adding)
+    }
+
+    /// Something about a server has changed.
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    async fn keys<T: Send + 'static>(
+        &self,
+        does: impl FnOnce(&dyn Keys) -> std::result::Result<T, String> + Send + 'static,
+    ) -> std::result::Result<T, String> {
+        let keys = self.keys.clone().ok_or(NO_STORE)?;
+        spawn_blocking(move || does(&*keys)).await.unwrap_or_else(|_| Err(NO_STORE.into()))
+    }
+}
+
+/// Only a unique, visible choice from this computer can be named in a standing permission.
+pub(crate) fn operation(w: &Write, thing: ThingId, choice: &str) -> Result<Option<(String, String)>> {
+    let Some((service, key)) = choice.split_once('/') else { return Ok(None) };
+    let mut servers = w.servers()?.into_iter().filter(|it| it.name == service);
+    let Some(it) = servers.next() else { return Ok(None) };
+    if servers.next().is_some() || it.works != Works::Yes || !may(w, &service_owner(w, thing)?, &it)? {
+        return Ok(None);
+    }
+    let tools = w.kept::<Vec<Value>>(TOOLS, it.id.0)?.unwrap_or_default();
+    let mut matches = tools.iter().filter(|t| search::choice(it.id, t) == key);
+    let Some(tool) = matches.next() else { return Ok(None) };
+    let Some(name) = tool["name"].as_str() else { return Ok(None) };
+    if matches.next().is_some()
+        || name.is_empty()
+        || name.ends_with('…')
+        || clean(name, ABOUT) != name
+        || tools.iter().filter(|t| t["name"] == name).nth(1).is_some()
+        || !client::allowed(tool, it.only_reads() || health::reads(w, thing)?)
+    {
+        return Ok(None);
+    }
+    Ok(Some((it.name, name.into())))
+}
+
+/// A tool for the list.
+fn shown(tool: &Value) -> Tool {
+    let words = |name: &str| tool[name].as_str().unwrap_or_default();
+    let about = words("description").lines().find(|line| !line.trim().is_empty());
+    let clean = |text| clean(text, ABOUT);
+    Tool { name: clean(words("name")), about: clean(about.unwrap_or_default()), reads: client::allowed(tool, true) }
+}
+
+fn account(id: ServerId, name: &str) -> String {
+    format!("{id}/{name}")
+}
+
+pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
+    let id = act.id();
+    let Some(mut it) = w.server(id)? else { return Err(Error::No(no(NoCode::Missing, GONE))) };
+    match act {
+        DoServer::Switch { on, .. } => {
+            if !on && it.login == Some(Login::Waiting) {
+                sign_in::needed(w, &mut it, &Fault::SignIn.words())?;
+            }
+            // Who switches it on wants to know whether it works.
+            if *on && !it.on {
+                it.works = Works::Trying;
+            }
+            (it.trying, it.loading) = (None, false);
+            it.on = *on;
+        }
+        DoServer::SwitchIn { workspace, on, .. } => {
+            it.not_in.retain(|not| not != workspace);
+            if !on {
+                it.not_in.push(*workspace);
+            }
+        }
+        DoServer::Mail { on, .. } => it.mail = it.mail.map(|_| *on),
+        DoServer::Agents { on, .. } => (it.agents, it.inbox) = (*on, *on),
+        DoServer::Thinks { on, .. } => {
+            if *on && !it.is_post() {
+                return Err(Error::No(no(NoCode::Invalid, "No letters come from there.")));
+            }
+            // Those that came before have waited for this word.
+            if *on && !it.thinks {
+                crate::decisions::may_draft(w, id)?;
+            }
+            it.thinks = *on;
+        }
+        DoServer::May { may, .. } => {
+            if it.reach.mailbox().is_some() {
+                return Err(Error::No(no(NoCode::Invalid, "Letters go out only when you send them.")));
+            }
+            if *may > May::Reads && it.fixed_reads() {
+                return Err(Error::No(no(NoCode::Invalid, "Agents can only read at this service.")));
+            }
+            (it.presses, it.writes) = (*may > May::Reads, *may == May::Agents);
+            // The browser asks only for reading now.
+            if *may > May::Reads && it.login == Some(Login::Waiting) && !it.apart {
+                sign_in::needed(w, &mut it, "Sign in once more for that.")?;
+            }
+        }
+        DoServer::Try { .. } => {
+            if it.login != Some(Login::Waiting) {
+                (it.works, it.trying, it.loading) = (Works::Trying, None, false);
+            }
+        }
+        DoServer::SignOut { .. } => {
+            if it.login.is_none() {
+                return Err(Error::No(no(NoCode::Invalid, "You are not signed in.")));
+            }
+            sign_in::needed(w, &mut it, &Fault::SignIn.words())?;
+            if it.login != Some(Login::Saved) {
+                it.login = Some(Login::Needed);
+            }
+        }
+        DoServer::Drop { .. } => {
+            w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
+            sign_in::leave(w, id, &it.keys)?;
+            if it.login == Some(Login::Saved) {
+                sign_in::forget(w, id)?
+            }
+            crate::decisions::mailbox_goes(w, id)?;
+            w.delete_server(id)?;
+            return Ok(None);
+        }
+    }
+    w.put_server(it)?;
+    Ok(None)
+}
+
+pub(super) fn service_owner(w: &Write, thing: ThingId) -> Result<Thing> {
+    let owner = w.thing(thing)?.ok_or_else(|| Error::No(no(NoCode::Missing, GONE)))?;
+    if owner.lane.is_some() && (owner.copy.is_none() || !crate::board::allows_service(w, &owner)?)
+        || owner.copy.as_ref().is_some_and(|copy| copy.is != nova_model::Copying::There)
+    {
+        return tools::refuse(NoCode::Forbidden, search::CANCELLED);
+    }
+    Ok(owner)
+}
+
+/// Whether the agent of this thread may use it. Not where others are in the room: it reaches what is the owner's, and
+/// words of a guest come in many ways. And not the person's own letters and talks while they say no.
+fn may(w: &Write, owner: &Thing, it: &Server) -> Result<bool> {
+    Ok(enabled(it, owner.workspace) && rooms::table(w, owner.id)?.is_none())
+}
+
+pub(crate) fn enabled(it: &Server, space: WorkspaceId) -> bool {
+    it.serves(space)
+}
+
+fn put_in(text: &str, keys: &[(String, String)]) -> String {
+    keys.iter().fold(text.into(), |text, (name, value)| text.replace(&format!("${{{name}}}"), value))
+}
+
+/// What a pasted text would connect, before anything is added.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Looked {
+    pub name: String,
+    /// The program that would run on this computer. A key in it is only named.
+    pub runs: Option<String>,
+}
+
+pub fn look_at(text: &str) -> std::result::Result<Vec<Looked>, String> {
+    let of = |one: paste::Pasted| {
+        let runs = match one.reach {
+            Reach::Program { command, args } => Some([vec![command], args].concat().join(" ")),
+            Reach::Address(_) => None,
+        };
+        Looked { name: one.name, runs }
+    };
+    Ok(paste::read(text)?.into_iter().map(of).collect())
+}
+
+type Came<T> = std::result::Result<T, No>;
+
+fn failed(words: impl Into<String>) -> No {
+    no(NoCode::Failed, words)
+}
+
+impl Host {
+    pub async fn asked_of_servers(self: &Arc<Self>, ask: AskServer) -> Came<Got> {
+        match ask {
+            AskServer::Install { folder, id, selected } => self.install(folder, id, selected).await,
+            AskServer::RemovePlugin { id } => self.remove_plugin(id).await,
+            AskServer::Plugins => self.plugins(),
+            AskServer::Preview { folder } => self.preview(folder).await.map(|p| Got::Plugins(vec![p])),
+            AskServer::List { proof } => self.direct_tools(&proof).await.map(Got::DirectTools).map_err(crate::failed),
+            AskServer::SignIn { server } => self.sign_in(server).await.map(Got::Visit),
+            AskServer::Add { text, mail } => self.add_servers(&text, mail).await.map(Got::Added),
+        }
+    }
+
+    /// The person wants it to work again. What an older Nova left in the keychain comes over now, and the system asks them.
+    pub(crate) async fn opens_older(self: &Arc<Self>, id: ServerId) {
+        let names = self.write(Keep::Soon, |w| Ok(w.server(id)?.filter(|it| it.on).map(|it| it.keys)));
+        let Ok(Some(names)) = names else { return };
+        let asks = move |keys: &dyn Keys| {
+            let older = |of: &String| keys.get(of).is_err_and(|why| why == nova_keys::OLDER);
+            names.iter().map(|name| account(id, name)).filter(older).try_for_each(|of: String| keys.asks(&of))
+        };
+        // What came of it is said by the try behind this.
+        _ = self.servers.keys(asks).await;
+    }
+
+    /// Something was not as it should be there. It is tried again, but not all the time.
+    pub fn look_at_server(self: &Arc<Self>, id: ServerId) {
+        let mut looked = crate::lock(&self.servers.looked);
+        if looked.get(&id).is_none_or(|at| at.elapsed() > AGAIN) {
+            looked.insert(id, Instant::now());
+            drop(looked);
+            _ = self.write(Keep::Soon, |w| perform(w, &DoServer::Try { id }));
+        }
+    }
+
+    fn service_turn(&self, w: &Write, who: WindowCall<'_>) -> Result<()> {
+        if !self.wanted(w, who)? {
+            return tools::refuse(NoCode::Forbidden, search::CANCELLED);
+        }
+        Ok(())
+    }
+
+    async fn ready_for(self: &Arc<Self>, who: WindowCall<'_>, server: ServerId, refused: Option<Uuid>) -> Came<Ready> {
+        let thing = who.thing;
+        let off = "It is switched off for this session.";
+        let (it, reads, folder) = self
+            .write(Keep::Soon, |w| {
+                self.service_turn(w, who)?;
+                let it = w.server(server)?.ok_or(Error::No(no(NoCode::Missing, GONE)))?;
+                let owner = service_owner(w, thing)?;
+                if !may(w, &owner, &it)? {
+                    return Err(Error::No(no(NoCode::Forbidden, off)));
+                }
+                Ok((it, health::reads(w, thing)?, tools::works_in(self, w, &owner)?))
+            })
+            .map_err(crate::failed)?;
+        let ready = self.ready(&it, folder, reads || it.only_reads(), refused).await.map_err(failed)?;
+        let allowed = self
+            .write(Keep::Soon, |w| {
+                self.service_turn(w, who)?;
+                let Some(now) = w.server(server)? else { return Ok(false) };
+                let owner = service_owner(w, thing)?;
+                Ok(now.reach == it.reach
+                    && now.login == it.login
+                    && now.keys == it.keys
+                    && may(w, &owner, &now)?
+                    && tools::works_in(self, w, &owner)? == Path::new(&ready.folder)
+                    && (ready.reads || !(now.only_reads() || health::reads(w, thing)?)))
+            })
+            .map_err(crate::failed)?;
+        if !allowed {
+            return Err(no(NoCode::Forbidden, off));
+        }
+        Ok(ready)
+    }
+
+    /// With its keys put in.
+    async fn ready(
+        self: &Arc<Self>,
+        it: &Server,
+        folder: PathBuf,
+        reads: bool,
+        refused: Option<Uuid>,
+    ) -> std::result::Result<Ready, String> {
+        let (id, names, mailbox) = (it.id, it.keys.clone(), it.reach.mailbox().is_some());
+        let access = match it.login {
+            Some(Login::Saved) => Some(self.access(id, refused).await?),
+            _ if refused.is_some() => return Err(Fault::SignIn.words()),
+            _ => None,
+        };
+        let keys = if names.is_empty() {
+            vec![]
+        } else {
+            self.servers
+                .keys(move |keys| {
+                    let one = |name: String| {
+                        let missing = if mailbox {
+                            "Nova has no password for it any more.".into()
+                        } else {
+                            format!("{name} {}", nova_model::servers::NO_KEY)
+                        };
+                        let value = keys.get(&account(id, &name))?.ok_or(missing)?;
+                        Ok((name, value))
+                    };
+                    names.into_iter().map(one).collect::<std::result::Result<Vec<_>, String>>()
+                })
+                .await?
+        };
+        let folder = folder.display().to_string();
+        let fill = |text: &String| put_in(text, &keys).replace(paste::FOLDER, &folder);
+        let (reach, with) = match &self.starts_as(it) {
+            // This program itself, wherever it lies now.
+            Reach::Program { args, .. } if it.reach.mailbox().is_some() => {
+                let (me, words) = self.tools.as_ref().ok_or("Nova's own program is not here.")?;
+                args[3..].iter().try_for_each(|at| client::reaches(at.rsplit_once(':').map_or(at, |it| it.0)))?;
+                let front = words[..words.len().saturating_sub(1)].iter();
+                let args = front.chain(&args[1..]).cloned().collect();
+                (Reach::Program { command: me.display().to_string(), args }, keys.clone())
+            }
+            Reach::Program { command, args } => {
+                (Reach::Program { command: fill(command), args: args.iter().map(fill).collect() }, keys.clone())
+            }
+            Reach::Address(url) => {
+                let head = keys.iter().filter(|(name, _)| !url.contains(&format!("${{{name}}}")));
+                (Reach::Address(fill(url)), head.cloned().collect())
+            }
+        };
+        let tools = self.write(Keep::Soon, |w| w.kept(TOOLS, id.0)).ok().flatten().unwrap_or_default();
+        let secrets =
+            keys.into_iter().filter(|(name, value)| paste::private(name, value)).map(|(_, value)| value).collect();
+        Ok(Ready {
+            name: it.name.clone(),
+            reach,
+            with,
+            access,
+            secrets,
+            folder,
+            tools,
+            reads,
+            patience: self.servers.patience,
+        })
+    }
+
+    async fn add_servers(self: &Arc<Self>, text: &str, mail: bool) -> Came<Vec<ServerId>> {
+        let _one = self.servers.adds.lock().await;
+        let all = paste::read(text).map_err(|words| no(NoCode::Invalid, words))?;
+        let had = self.write(Keep::Soon, |w| w.servers()).map_err(crate::failed)?;
+        let owned = self.plugin_servers()?;
+        let (mut names, mut made, mut values) =
+            (had.iter().map(|it| it.name.clone()).collect::<HashSet<_>>(), vec![], vec![]);
+        names.insert(nova_mcp::NOVA.into());
+        for one in all {
+            // The same one again brings a new key, say.
+            let same = had
+                .iter()
+                .find(|it| !owned.contains(&it.id) && it.reach == one.reach && (one.guessed || it.name == one.name));
+            let more = (2..).map(|n| format!("{}-{n}", one.name));
+            let mut free = [one.name.clone()].into_iter().chain(more).filter(|name| !names.contains(name));
+            let name = same.map_or_else(|| free.next().unwrap_or_default(), |it| it.name.clone());
+            names.insert(name.clone());
+            let id = same.map_or_else(ServerId::new, |it| it.id);
+            let now = nova_store::now();
+            // Slack is connected so that agents know what was said there. A mailbox waits for a word of its own.
+            let slack = one.reach.is_slack();
+            let server = Server {
+                id,
+                rev: 0,
+                name,
+                reach: one.reach,
+                keys: one.keys.iter().map(|(name, _)| name.clone()).collect(),
+                login: None,
+                on: one.on,
+                not_in: same.map(|it| it.not_in.clone()).unwrap_or_default(),
+                works: Works::Trying,
+                tools: same.map(|it| it.tools.clone()).unwrap_or_default(),
+                mail: same.and_then(|it| it.mail).filter(|_| !mail).or(mail.then_some(true)),
+                agents: same.map_or(slack, |it| it.agents),
+                inbox: same.map_or(slack, |it| it.inbox),
+                thinks: same.is_some_and(|it| it.thinks),
+                writes: same.is_some_and(|it| it.writes),
+                presses: same.is_some_and(|it| it.presses),
+                apart: same.is_some_and(|it| it.apart),
+                brings: same.map(|it| it.brings.clone()).unwrap_or_default(),
+                trying: one.on.then(|| (now, now + self.servers.patience.start as nova_model::Ms)),
+                loading: false,
+                made: same.map_or(now, |it| it.made),
+            };
+            values.extend(one.keys.into_iter().map(|(name, value)| (account(id, &name), value)));
+            made.push((server, same.map(|it| it.keys.clone()).unwrap_or_default()));
+        }
+        let ids: Vec<ServerId> = made.iter().map(|(it, _)| it.id).collect();
+        if !values.is_empty() {
+            // Until the server is there its keys are left over, whatever happens in between.
+            let note = |w: &mut Write| {
+                for (it, _) in made.iter().filter(|(it, _)| !had.iter().any(|had| had.id == it.id)) {
+                    w.keep(LEFT, it.id.0, Some(&it.keys))?;
+                }
+                Ok(())
+            };
+            self.servers.adding().extend(&ids);
+            let noted = self.write(Keep::Disk, note);
+            let put = move |keys: &dyn Keys| values.iter().try_for_each(|(of, value)| keys.put(of, value));
+            let put = match noted {
+                Ok(()) => self.servers.keys(put).await,
+                Err(e) => Err(crate::failed(e).words),
+            };
+            if let Err(words) = put {
+                self.servers.adding().retain(|id| !ids.contains(id));
+                self.servers.wake();
+                return Err(failed(format!("{words} Nothing was added.")));
+            }
+        }
+        let added = self.write(Keep::Disk, |w| {
+            for (mut it, before) in made {
+                let mut left: Vec<String> = w.kept(LEFT, it.id.0)?.unwrap_or_default();
+                left.extend(before);
+                left.retain(|name| !it.keys.contains(name));
+                left.sort_unstable();
+                left.dedup();
+                w.keep(LEFT, it.id.0, Some(&left).filter(|left| !left.is_empty()))?;
+                if let Some(had) = w.server(it.id)?
+                    && had.login == Some(Login::Saved)
+                {
+                    if it.keys.is_empty() && had.reach == it.reach {
+                        it.login = had.login;
+                    } else {
+                        sign_in::forget(w, it.id)?;
+                    }
+                }
+                w.put_server(it)?;
+            }
+            Ok(())
+        });
+        self.servers.adding().retain(|id| !ids.contains(id));
+        self.servers.wake();
+        added.map(|()| ids).map_err(crate::failed)
+    }
+
+    pub async fn open_server(self: &Arc<Self>, it: &Server) -> std::result::Result<Client, Fault> {
+        let folder = self.folder.join("work");
+        _ = fs::create_dir_all(&folder);
+        let ready = self.ready(it, folder, false, None).await?;
+        let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
+        Client::opening(&ready, renew).await
+    }
+
+    /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
+    /// unless it runs an installer or keeps printing progress (up to five times `start`).
+    async fn try_server(self: Arc<Self>, mut it: Server) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let start = Duration::from_millis(self.servers.patience.start);
+        let span = || if start.as_secs() <= 1 { "a second".into() } else { format!("{} seconds", start.as_secs()) };
+        let folder = self.folder.join("work");
+        _ = fs::create_dir_all(&folder);
+        let rev = Arc::new(AtomicU64::new(it.rev));
+        let came = match tokio::time::timeout(start, self.ready(&it, folder, false, None)).await {
+            Ok(Ok(ready)) => {
+                let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
+                let (host, id, rev_loading) = (self.clone(), it.id, rev.clone());
+                let on_loading = Arc::new(move |left: Duration| {
+                    let want = rev_loading.load(Ordering::Relaxed);
+                    if let Ok(Some(next_rev)) = host.write(Keep::Soon, |w| {
+                        let Some(mut now) = w.server(id)?.filter(|now| now.rev == want && now.works == Works::Trying)
+                        else {
+                            return Ok(None);
+                        };
+                        let began = now.trying.map_or(w.now, |(b, _)| b);
+                        now.loading = true;
+                        now.trying = Some((began, w.now + left.as_millis() as nova_model::Ms));
+                        w.put_server(now)?;
+                        Ok(w.server(id)?.map(|s| s.rev))
+                    }) {
+                        rev_loading.store(next_rev, Ordering::Relaxed);
+                    }
+                });
+                Client::opening_with(&ready, renew, Some(on_loading)).await
+            }
+            Ok(Err(why)) => Err(Fault::Says(why)),
+            Err(_) => Err(Fault::Says(format!("It did not answer within {}.", span()))),
+        };
+        it.rev = rev.load(Ordering::Relaxed);
+        _ = self.checked(&it, came.as_ref());
+    }
+
+    /// Nova itself broke at it. It is not tried anew all the time, only when somebody asks for that.
+    fn not_tried(self: &Arc<Self>, id: ServerId) {
+        let Ok(Some(it)) = self.write(Keep::Soon, |w| w.server(id)) else { return };
+        if it.works == Works::Trying {
+            _ = self.checked(&it, Err(&Fault::Says("Nova could not try it. The log says why.".into())));
+        }
+    }
+
+    pub(crate) fn checked(self: &Arc<Self>, it: &Server, came: std::result::Result<&Client, &Fault>) -> Result<()> {
+        self.write(Keep::Disk, |w| {
+            // Changed meanwhile: it is tried once more, as it is now.
+            let Some(mut now) = w.server(it.id)?.filter(|now| now.rev == it.rev) else { return Ok(()) };
+            (now.trying, now.loading) = (None, false);
+            match came {
+                Ok(server) => {
+                    if now.login.is_some_and(Login::asks) {
+                        now.login = None
+                    }
+                    now.tools = server.tools.iter().map(shown).collect();
+                    // Mail comes to the Inbox when the person says so. What a service is connected for comes there at once.
+                    let comes = Which::of(&now).is_some();
+                    now.mail = (comes || offers_mail(&server.tools)).then(|| now.mail.unwrap_or(comes));
+                    now.works = Works::Yes;
+                    w.keep(TOOLS, it.id.0, Some(&server.tools))?;
+                }
+                Err(Fault::SignIn) => sign_in::needed(w, &mut now, &Fault::SignIn.words())?,
+                Err(fault) => now.works = Works::No(clean(&fault.clone().words(), 300)),
+            }
+            w.put_server(now)
+        })
+    }
+
+    async fn drop_keys(self: Arc<Self>, id: ServerId) {
+        let _guard = self.servers.grant(id).lock_owned().await;
+        if self.servers.adding().contains(&id) {
+            return;
+        }
+        let Ok(Some(names)) = self.write(Keep::Soon, |w| w.kept::<Vec<String>>(LEFT, id.0)) else { return };
+        let only = names.clone();
+        let gone = move |keys: &dyn Keys| names.iter().try_for_each(|name| keys.remove(&account(id, name)));
+        // A store that is locked now is asked again at the next start.
+        if self.servers.keys(gone).await.is_ok() {
+            _ = self.write(Keep::Disk, |w| {
+                let mut left: Vec<String> = w.kept(LEFT, id.0)?.unwrap_or_default();
+                left.retain(|name| !only.contains(name));
+                w.keep(LEFT, id.0, Some(&left).filter(|left| !left.is_empty()))
+            });
+        }
+    }
+}
+
+/// Sign-ins of an engine that died before a server was there. Only at its start: later one may be under way.
+pub fn cut(host: &Arc<Host>) {
+    _ = host.write(Keep::Disk, |w| {
+        for mut it in w.servers()?.into_iter().filter(|it| it.login == Some(Login::Waiting)) {
+            sign_in::needed(w, &mut it, "Sign-in did not finish. Try again.")?;
+            w.put_server(it)?;
+        }
+        Ok(())
+    });
+}
+
+/// Tries what is to be tried, each beside the others, and takes away keys that nobody needs.
+pub async fn keep(host: Arc<Host>) {
+    let (mut tries, mut at): (JoinSet<ServerId>, HashSet<ServerId>) = (JoinSet::new(), HashSet::new());
+    let mut attempted = HashSet::new();
+    loop {
+        let look = |w: &mut Write| Ok((w.servers()?, w.all_kept::<Vec<String>>(LEFT)?));
+        if let Ok((all, left)) = host.write(Keep::Soon, look) {
+            for it in all.iter().filter(|it| it.works == Works::Trying && it.login != Some(Login::Waiting)) {
+                if at.insert(it.id) {
+                    let (host, mut it) = (host.clone(), it.clone());
+                    let start = host.servers.patience.start as nova_model::Ms;
+                    if it.trying.is_none_or(|(_, until)| until <= nova_store::now())
+                        && let Ok(Some(stamped)) = host.write(Keep::Soon, |w| {
+                            let Some(mut now) =
+                                w.server(it.id)?.filter(|now| now.rev == it.rev && now.works == Works::Trying)
+                            else {
+                                return Ok(None);
+                            };
+                            now.trying = Some((w.now, w.now + start));
+                            w.put_server(now)?;
+                            w.server(it.id)
+                        })
+                    {
+                        it = stamped;
+                    }
+                    tries.spawn(async move {
+                        let id = it.id;
+                        if loops::whole(host.clone().try_server(it)).await.is_none() {
+                            host.not_tried(id);
+                        }
+                        id
+                    });
+                }
+            }
+            for (id, _) in left {
+                // Its sign-in can still be open. Only this service waits for it.
+                let id = ServerId(id);
+                if !attempted.contains(&id) && at.insert(id) {
+                    attempted.insert(id);
+                    let host = host.clone();
+                    tries.spawn(async move {
+                        loops::whole(host.drop_keys(id)).await;
+                        id
+                    });
+                }
+            }
+        }
+        loops::point(&host, "connections");
+        tokio::select! {
+            // Finishing a failed removal must not by itself start the same removal again.
+            () = host.servers.wake.notified() => attempted.clear(),
+            Some(done) = tries.join_next() => match done {
+                Ok(id) => _ = at.remove(&id),
+                Err(_) => {}
+            },
+        }
+    }
+}
+
+/// Whether a row is about what an agent may use.
+pub fn turns(row: &Row) -> bool {
+    matches!(row, Row::Server(_) | Row::Gone(nova_model::Gone::Server(_)) | Row::Room(_))
+}

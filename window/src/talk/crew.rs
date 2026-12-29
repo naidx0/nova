@@ -1,0 +1,936 @@
+//! Each helper keeps its sign. Above the box the signs open a floating view.
+//! In the talk a turn starts as one line, with details on request.
+
+use std::collections::HashMap;
+
+use nova_desk::{
+    Far, Helper, SWARM, View,
+    words::{self, Ends},
+};
+use nova_model::{CloseCopy, Copied, Fares, ItemId, Stage, ThingId};
+use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
+
+use crate::float::Under;
+use crate::news::News;
+use crate::nova::{Nova, now};
+use crate::press::{Press, focus, hand, item, opens, press, soon, taken};
+use crate::start::Icon;
+use crate::{clock, control, marks, rove, signs};
+
+/// The sessions whose helpers the person watches, the last one at the end.
+#[derive(Default)]
+pub struct Watched(Vec<ThingId>);
+
+/// Its name among what the window keeps, and of how many sessions.
+const PIECE: &str = "watched";
+const MOST: usize = 100;
+
+impl Watched {
+    pub fn knows(&mut self, kept: &[(String, Vec<u8>)]) {
+        self.0 =
+            kept.iter().find(|it| it.0 == PIECE).and_then(|it| serde_json::from_slice(&it.1).ok()).unwrap_or_default();
+    }
+}
+
+fn watch(nova: &mut Nova, thing: ThingId, on: bool) {
+    let all = &mut nova.my::<Watched>().0;
+    all.retain(|it| *it != thing);
+    if on {
+        all.push(thing);
+    }
+    all.drain(..all.len().saturating_sub(MOST));
+    let bytes = serde_json::to_vec(all).ok();
+    nova.keep(PIECE, bytes);
+    if !on {
+        left(nova, thing);
+    } else if nova.see::<Peeks>().over == Some(thing) {
+        nova.my::<Peeks>().over = None;
+    }
+}
+
+/// Whether one chose to watch or the pointer rests there: it folds.
+pub fn hides(nova: &mut Nova, thing: ThingId) {
+    watch(nova, thing, false);
+}
+
+/// The person watches who helps this one.
+pub fn watched(nova: &Nova, thing: ThingId) -> bool {
+    nova.see::<Watched>().0.contains(&thing)
+}
+
+/// So long the pointer rests on them before the glass opens, and is away from it before it closes, in milliseconds.
+const RESTS: f64 = 200.0;
+const LEAVES: f64 = 150.0;
+
+/// What is open only as long as the pointer is there, and of which helper one reads the last steps: `true` all of them.
+#[derive(Default)]
+struct Peeks {
+    over: Option<ThingId>,
+    /// The positions under the pointer when it came into the glass.
+    held: HashMap<ThingId, HashMap<String, usize>>,
+    reads: Option<(ThingId, bool)>,
+}
+
+/// A pane can go away without a pointer leave. Only the choice to watch belongs to the session.
+pub fn left(nova: &mut Nova, thing: ThingId) {
+    let peeks = nova.my::<Peeks>();
+    peeks.held.remove(&thing);
+    if peeks.over == Some(thing) {
+        peeks.over = None;
+    }
+    if read(nova).and_then(|it| nova.desk.thing(it)).and_then(|it| it.from) == Some(thing) {
+        show_steps(nova, None);
+    }
+}
+
+fn show_steps(nova: &mut Nova, helper: Option<(ThingId, bool)>) {
+    nova.my::<Peeks>().reads = helper;
+    nova.act(|d| d.peek(helper.map(|it| it.0)));
+}
+
+/// The one of whom one reads here, so that a step of it is seen.
+pub fn read(nova: &Nova) -> Option<ThingId> {
+    nova.see::<Peeks>().reads.map(|it| it.0)
+}
+
+/// One timer on the box. Moving between the line and the glass or closing by hand cancels it.
+pub fn pointed(doc: &mut Document, ev: &Event, thing: ThingId, on: Option<bool>) {
+    let Some(at) = doc.closest(ev.current, ".box-above") else { return };
+    if let Some(timer) = doc.take_state::<stencil_ui::TimerId>(at) {
+        doc.cancel_timer_for(at, timer);
+    }
+    let Some(on) = on else { return };
+    let timer = doc.after_for(at, if on { RESTS } else { LEAVES }, move |doc| {
+        soon(doc, move |n| {
+            if on && !shown(n, thing) {
+                n.my::<Peeks>().over = Some(thing);
+            }
+            if !on && n.see::<Peeks>().over == Some(thing) {
+                left(n, thing);
+            }
+        })
+    });
+    doc.set_state(at, timer);
+}
+
+/// The glass is there: the person chose to watch, or the pointer rests there.
+pub fn shown(nova: &Nova, thing: ThingId) -> bool {
+    watched(nova, thing) || nova.see::<Peeks>().over == Some(thing)
+}
+
+/// A press keeps a preview open. Only another press hides it.
+fn button(nova: &Nova, thing: ThingId) -> (bool, bool, &'static str) {
+    let (on, open) = (watched(nova, thing), shown(nova, thing));
+    (
+        on,
+        open,
+        if on {
+            "Hide who helps"
+        } else if open {
+            "Keep watching"
+        } else {
+            "Watch who helps"
+        },
+    )
+}
+
+fn toggle(doc: &mut Document, ev: &Event, thing: ThingId, on: bool) {
+    pointed(doc, ev, thing, None);
+    hand(doc, move |n| {
+        watch(n, thing, !on);
+        n.focus_box();
+    });
+}
+
+/// The sign, by which the keyboard finds it.
+pub fn switch(thing: ThingId) -> String {
+    format!("crew-{thing}")
+}
+
+pub fn changed(news: &News) -> bool {
+    news.own::<Watched>() || news.own::<Opened>() || news.own::<Peeks>()
+}
+
+pub struct Crew {
+    all: Vec<Helper>,
+    /// How each stands, in the order they were started. Nothing for fewer than a swarm.
+    field: Vec<Cell>,
+    /// The parts of the work that several do, when there is more than one, and which of them is open.
+    parts: Vec<String>,
+    opened: Option<String>,
+}
+
+/// What stands there: one that helps, or all of one part.
+enum Stand<'a> {
+    One(&'a Helper),
+    /// A member of the open part. A helper that needs the person stands on its own instead.
+    Of(&'a Helper),
+    Part(&'a str, Vec<&'a Helper>),
+}
+
+/// All that a card shows and does. While it is the same the card is not built again: with a hundred at work one of them takes
+/// a step twenty times in a second, and the other ninety-nine are as they were.
+#[derive(PartialEq)]
+enum Looks {
+    One(Box<(Helper, Fares, Option<Stops>, bool, Option<String>, Option<(Vec<String>, bool)>)>),
+    Part(Vec<(Fares, bool, bool, bool)>, bool),
+}
+
+/// Which part of its work a session has open here.
+#[derive(Default)]
+struct Opened(HashMap<ThingId, String>);
+
+impl Crew {
+    /// Nothing when none of them runs or wants something: what came of them stands in the talk. That one failed is said until
+    /// the person begins something else.
+    pub fn of(nova: &Nova, thing: ThingId) -> Option<Self> {
+        let mut all = nova.desk.helping(thing);
+        // What only runs on has a sign of its own.
+        all.retain(|it| it.runs.is_none());
+        if !all.iter().any(|it| it.stays(thing) || it.failed) {
+            return None;
+        }
+        if nova.desk.entry(thing).is_some_and(|it| it.away) {
+            all.iter_mut().for_each(|it| it.heard = None);
+        }
+        all.sort_by_key(|it| (it.since, it.thing));
+        let field = if all.len() >= SWARM { all.iter().map(Cell::of).collect() } else { vec![] };
+        Helper::in_order(&mut all, now());
+        all.sort_by_key(|it| it.thing != Some(thing));
+        if let Some(held) = nova.see::<Peeks>().held.get(&thing) {
+            all.sort_by_cached_key(|it| held.get(&it.key()).copied().unwrap_or(usize::MAX));
+        }
+        Some(Self { parts: parts(&all), all, field, opened: nova.see::<Opened>().0.get(&thing).cloned() })
+    }
+
+    /// Those that helped with one work, in its block in the talk, as they were sent.
+    pub fn of_job(all: Vec<Helper>) -> Self {
+        Self { all, field: vec![], parts: vec![], opened: None }
+    }
+
+    /// Those of a block that have a line: the first ones, and whoever needs the person or failed always among them.
+    fn in_block(&self) -> Vec<Stand<'_>> {
+        let calls = |it: &Helper| matches!(it.fares(now()), Fares::Needs | Fares::Stopped { failed: true });
+        let mut order: Vec<_> = (0..self.all.len()).collect();
+        order.sort_by_key(|n| !calls(&self.all[*n]));
+        order.truncate(LINES);
+        order.sort_unstable();
+        order.into_iter().map(|n| Stand::One(&self.all[n])).collect()
+    }
+
+    /// Several parts have a card each, and behind the open one stand those that do it. Whoever needs the person or failed
+    /// stands before them, whatever part it is of.
+    fn stands(&self) -> Vec<Stand<'_>> {
+        let calls = |it: &Helper| matches!(it.fares(now()), Fares::Needs | Fares::Stopped { failed: true });
+        let mut all: Vec<_> =
+            self.all.iter().filter(|it| calls(it) || !self.parts.contains(&it.part)).map(Stand::One).collect();
+        for part in &self.parts {
+            let its: Vec<_> = self.all.iter().filter(|it| it.part == *part).collect();
+            let open = if self.opened.as_ref() == Some(part) {
+                its.iter().copied().filter(|it| !calls(it)).collect()
+            } else {
+                vec![]
+            };
+            all.push(Stand::Part(part, its));
+            all.extend(open.into_iter().map(Stand::Of));
+        }
+        all
+    }
+
+    /// How many still run. It speaks only when somebody needs the person or failed, and never of those that are done. What the
+    /// session itself came to stands there in words.
+    pub fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, faces: bool) -> NodeId {
+        let (ends, needs) = (Ends::helpers(&self.all), self.all.iter().any(|it| it.asks));
+        let own = self.all.first().filter(|it| it.thing == Some(thing) && !needs && ends.over == ends.all);
+        let broke = ends.broke().filter(|_| !needs && own.is_none());
+        let (on, open, title) = button(nova, thing);
+        let stack = faces && own.is_none() && ends.over < ends.all;
+        let says = match (own, &broke) {
+            (Some(it), _) => it.does.clone(),
+            (_, Some(broke)) => broke.clone(),
+            _ if needs => words::in_short(&self.all),
+            _ if ends.over == ends.all => ends.halted().unwrap_or_default(),
+            _ if stack => String::new(),
+            _ => (ends.all - ends.over).to_string(),
+        };
+        let heard = format!(
+            "{}: {}",
+            self.called(nova, thing),
+            marks::listed(&[&words::in_short(&self.all), &broke.clone().unwrap_or_default()])
+        );
+        ui!(retain doc, at =>
+            <button id={switch(thing)} class="over-sign crew-switch digits" class:on={on && !nova.is_open_in_box(thing)} class:calls-you={needs} class:broke={broke.is_some()} aria-expanded={open.to_string()} aria-pressed={on.to_string()} title={title} aria-label={heard}
+                on:pointerenter={move |doc: &mut Document, ev: &mut Event| pointed(doc, ev, thing, Some(true))}
+                on:pointerleave={move |doc: &mut Document, ev: &mut Event| pointed(doc, ev, thing, None)}
+                on:click={move |doc: &mut Document, ev: &mut Event| toggle(doc, ev, thing, on)}>
+                if stack {
+                    {|doc: &mut Document, at| stack_of(doc, at, thing, &self.all, says.is_empty())}
+                } else { <i:{if own.is_some() { Icon::Goal } else { Icon::Users }}/> }
+                if !says.is_empty() { <span>{says}</span> }
+            </button>
+        )
+    }
+
+    /// Its sign has more to say than that they are at it: one failed.
+    pub fn says_more(&self) -> bool {
+        Ends::helpers(&self.all).failed > 0
+    }
+
+    fn called(&self, nova: &Nova, thing: ThingId) -> &'static str {
+        if nova.desk.nova() == Some(thing) { "What goes on" } else { "Who helps" }
+    }
+
+    /// All of them on one glass over the line, as long as the person wants to watch: how far they are in numbers, and under that
+    /// a line for each.
+    pub fn glass(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+        let keys: Vec<_> = self.all.iter().map(Helper::key).collect();
+        let (stands, ends) = (self.stands(), Ends::helpers(&self.all));
+        let works = ends.all - ends.over;
+        let since = self.all.iter().filter(|it| it.took.is_none()).map(|it| it.since).min();
+        let steps: usize = self.all.iter().map(|it| it.steps as usize).sum();
+        let files: usize = self.all.iter().filter_map(|it| it.copy.as_ref()).map(|it| it.changed as usize).sum();
+        let done = if ends.done() > 0 { format!("{} of {}", ends.done(), ends.all) } else { ends.all.to_string() };
+        let helpers = match (ends.done(), ends.all) {
+            (0, 1) => "helper",
+            (0, _) => "helpers",
+            (_, 1) => "helper done",
+            _ => "helpers done",
+        };
+        let counts = [(steps, "step", "steps"), (files, "file changed", "files changed")];
+        let sums = |doc: &mut Document, at: NodeId| {
+            ui!(retain doc, at =>
+                <div class="crew-sums digits">
+                    if self.all.iter().any(|it| it.thing != Some(thing)) { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &done)}</b><span>{helpers}</span></span> }
+                    if let Some(since) = since { <span class="crew-sum"><b>{|doc: &mut Document, at| clock::short(doc, at, since)}</b><span>"at work"</span></span> }
+                    for (count, one, more) in counts.into_iter().filter(|it| it.0 > 0), key = one { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &count.to_string())}</b><span>{if count == 1 { one } else { more }}</span></span> }
+                    <span class="with-grows"></span>
+                    if self.all.len() > 1 && nova.desk.nova() != Some(thing) {
+                        if works > 1 { <button id="crew-tell" class="icon mid" title="Tell all" aria-label="Tell all" on:click={press(move |n| control::tell_all(n, thing))}><i:{Icon::MessageSquare}/></button> }
+                        <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}><i:{Icon::List}/></button>
+                    }
+                </div>
+            )
+        };
+        ui!(retain doc, at =>
+            <div retain="fragment" class="crew-glass" class:gives-way={nova.is_open_in_box(thing)} role="group" aria-label={self.called(nova, thing)}
+                on:pointerenter={move |doc: &mut Document, _: &mut Event| {
+                    let held = keys.iter().cloned().zip(0..).collect();
+                    soon(doc, move |n| _ = n.my::<Peeks>().held.insert(thing, held));
+                }}
+                on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| _ = n.my::<Peeks>().held.remove(&thing))}
+                on:keydown={move |doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Escape) && doc.query_all(".sheet:not(.bye)").is_ok_and(|it| it.is_empty()) {
+                    taken(ev);
+                    pointed(doc, ev, thing, None);
+                    hand(doc, move |n| { watch(n, thing, false); n.later(move |doc, _| _ = focus(doc, &switch(thing))); });
+                } else {
+                    rove::along(doc, ev, ev.current, ".helper:not([disabled])", [&[Key::Up], &[Key::Down]]);
+                }}>
+                {|doc: &mut Document, at| super::head::draw(doc, at, thing, "who helps", None, &sums)}
+                if !self.field.is_empty() { {|doc: &mut Document, at| comb(doc, at, thing, &self.field)} }
+                <div class="crew-list scrolls">{|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands, true)}</div>
+            </div>
+        )
+    }
+
+    /// `glass`: a press reads the last steps there. In the talk it goes to its page.
+    fn cards(
+        &self,
+        doc: &mut Document,
+        at: NodeId,
+        nova: &Nova,
+        thing: ThingId,
+        stands: &[Stand],
+        glass: bool,
+    ) -> NodeId {
+        ui!(retain doc, at =>
+            <div class="crew-row">
+                for it in stands.iter(), key = it.key() { <div class="crew-card" class:crew-of={matches!(it, Stand::Of(_))} memo={self.looks(nova, thing, it)}>{|doc: &mut Document, at| match it {
+                    Stand::One(it) | Stand::Of(it) => helps(doc, at, nova, thing, it, glass),
+                    Stand::Part(part, its) => self.part(doc, at, thing, part, its),
+                }}</div> }
+            </div>
+        )
+    }
+
+    /// Under each other in the talk, a line for each, and of many the way to the others.
+    pub fn block(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+        let (stands, more) = (self.in_block(), self.all.len().saturating_sub(LINES));
+        // What they do begins in one column, behind the longest name.
+        let letters = stands.iter().map(|it| it.name().chars().count()).max().unwrap_or(0).min(28);
+        ui!(retain doc, at =>
+            <div retain="fragment" class="who-helps" style:--letters={letters} role="group" aria-label={self.called(nova, thing)}
+                on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".helper:not([disabled])", [&[Key::Up], &[Key::Down]])}>
+                {|doc: &mut Document, at| self.cards(doc, at, nova, thing, &stands, false)}
+                if more > 0 { <button class="act bare job-more digits" on:click={press(move |n| n.act_then_type(|d| d.view_beside(thing, View::Helpers(thing))))}>{format!("{more} more")}</button> }
+            </div>
+        )
+    }
+
+    fn looks(&self, nova: &Nova, thing: ThingId, it: &Stand) -> Looks {
+        match it {
+            Stand::One(it) | Stand::Of(it) => {
+                let copy = it.copy.as_ref().and(it.thing).and_then(|of| nova.desk.thing(of)).map(|it| it.name.clone());
+                Looks::One(Box::new((
+                    (*it).clone(),
+                    it.fares(now()),
+                    stops(nova, thing, it),
+                    gave_up(nova, thing, it),
+                    copy,
+                    steps(nova, it),
+                )))
+            }
+            Stand::Part(part, its) => Looks::Part(
+                its.iter().map(|it| (it.fares(now()), it.asks, it.took.is_some(), it.away.is_some())).collect(),
+                self.opened.as_deref() == Some(*part),
+            ),
+        }
+    }
+
+    /// All of one part as one card, with how many are done and no time, as for a swarm. A press shows who does it, behind it.
+    fn part(&self, doc: &mut Document, at: NodeId, thing: ThingId, part: &str, its: &[&Helper]) -> NodeId {
+        let open = self.opened.as_deref() == Some(part);
+        let works = its.iter().any(|it| works(it));
+        let ends = Ends::of(its.iter().map(|it| (it.fares(now()), it.took.is_some())));
+        let (done, broke, halted) = (ends.says(), ends.broke().unwrap_or_default(), ends.halted().unwrap_or_default());
+        let says = marks::listed(&[&done, &broke, &halted]);
+        // Who asks has a line of its own.
+        let of = its.iter().find(|it| it.took.is_none() && !it.asks).unwrap_or(&its[0]);
+        let sign = |doc: &mut Document, at| sign(doc, at, of);
+        let step = |doc: &mut Document, at| {
+            let mut lit = None;
+            let node = ui!(retain doc, at => <span class="helper-step digits"><span ref={&mut lit} class:shines={works}>{|doc: &mut Document, at| crate::count::bare(doc, at, &says)}</span></span>);
+            clock::passes(doc, lit, works);
+            node
+        };
+        let name = part.to_owned();
+        card(
+            doc,
+            at,
+            &Card {
+                id: None,
+                sign: &sign,
+                picture: None,
+                name: part,
+                kind: "",
+                step: &step,
+                time: None,
+                end: None,
+                acts: None,
+                under: None,
+                heard: marks::listed(&[part, &says, if open { "open" } else { "" }]),
+                title: format!("{part}\n{says}"),
+                class: if open { "crew-opened" } else { "" },
+                goes: Some(press(move |n| {
+                    let all = &mut n.my::<Opened>().0;
+                    if open {
+                        all.remove(&thing);
+                    } else {
+                        all.insert(thing, name.clone());
+                    }
+                })),
+            },
+        )
+    }
+}
+
+/// So many lines a block has in the talk.
+const LINES: usize = 8;
+
+/// So many signs lie over each other. A number says how many more are at work.
+const VISIBLE: usize = 3;
+/// So long the tick of one that is done stands there, and the model of one that begins, in milliseconds.
+const TICKS: f64 = 1_200.0;
+const NAMED: i64 = 4_000;
+
+/// Who was seen at work here, and since when each of them is done. Not every program says how long one took.
+#[derive(Default)]
+struct Stood(HashMap<String, Option<f64>>);
+
+/// Those at work, one over the other. Whoever needs the person is always among them, and one that is done has its tick
+/// before it goes. `counts`: no words beside them say already what matters most.
+fn stack_of(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Helper], counts: bool) -> NodeId {
+    let mut stood = doc.take_state::<Stood>(at).unwrap_or_default();
+    stood.0.retain(|key, _| all.iter().any(|it| it.key() == *key));
+    for it in all {
+        if it.took.is_none() {
+            stood.0.insert(it.key(), None);
+        } else if let Some(done) = stood.0.get_mut(&it.key()) {
+            done.get_or_insert(doc.now);
+        }
+    }
+    let (clock, now) = (doc.now, now());
+    let ticks = |it: &Helper| Some((*stood.0.get(&it.key())?)? + TICKS - clock).filter(|left| *left > 0.0);
+    let named = |it: &Helper| {
+        Some((it.since + NAMED - now) as f64).filter(|left| (1.0..=NAMED as f64).contains(left) && it.took.is_none())
+    };
+    let mut seen: Vec<_> = all.iter().filter(|it| it.took.is_none() || ticks(it).is_some()).collect();
+    seen.sort_by_key(|it| (!it.asks, it.since, it.thing));
+    let more = seen.iter().skip(VISIBLE).filter(|it| it.took.is_none()).count();
+    seen.truncate(VISIBLE);
+    // Whoever needs the person is what the line is about then.
+    let calls = all.iter().any(|it| it.asks || it.failed);
+    let by =
+        all.iter().filter(|_| !calls).filter(|it| !it.by.is_empty() && named(it).is_some()).max_by_key(|it| it.since);
+    let next = all.iter().filter_map(|it| ticks(it).or_else(|| named(it))).reduce(f64::min);
+    let node = ui!(retain doc, at =>
+        <span class="helper-stack">
+            <span class="stack-signs" style={format!("--of: {}", seen.len())}>
+                for (n, it) in seen.into_iter().enumerate(), key = it.key() {
+                    <span class="waits-one" style={format!("--n: {n}")} title={(!it.by.is_empty()).then(|| marks::listed(&[&it.does, &it.by]))} data-tab-thing={it.thing.map(|id| id.to_string())} exit={ExitTransition::class("bye")}>{|doc: &mut Document, at| sign(doc, at, it)}</span>
+                }
+            </span>
+            if counts && more > 0 { <span class="stack-more digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
+            if let Some(it) = by { <span class="stack-by" exit={ExitTransition::class("bye")}>{&it.by}</span> }
+        </span>
+    );
+    doc.set_state(at, stood);
+    if let Some(next) = next {
+        doc.debounce(node, next + 20.0, move |doc| hand(doc, move |n| n.changed(nova_desk::Show::Box(thing))));
+    }
+    node
+}
+
+/// What the session does while it only waits for them: their signs, since when, and for whom. A press opens the glass.
+/// `alone`: they have no other sign.
+pub fn waits(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    thing: ThingId,
+    all: &[Helper],
+    (since, says): (nova_model::Ms, &str),
+    alone: bool,
+) -> NodeId {
+    let (on, open, title) = button(nova, thing);
+    let (needs, mut lit) = (all.iter().any(|it| it.asks), None);
+    let node = ui!(retain doc, at =>
+        <div class="talk-does" class:calls-you={needs} role="status" aria-label={says}>
+            <button id={if alone { switch(thing) } else { format!("waits-{thing}") }} class="talk-runs" class:crew-switch={alone} aria-expanded={open.to_string()} aria-pressed={on.to_string()} title={title}
+                on:pointerenter={move |doc: &mut Document, ev: &mut Event| pointed(doc, ev, thing, Some(true))}
+                on:pointerleave={move |doc: &mut Document, ev: &mut Event| pointed(doc, ev, thing, None)}
+                on:click={move |doc: &mut Document, ev: &mut Event| toggle(doc, ev, thing, on)}>
+                {|doc: &mut Document, at| stack_of(doc, at, thing, all, true)}
+                <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
+                if needs { <span class="talk-says fades">{says}</span> } else { <span ref={&mut lit} class="talk-says brief fades">{says}</span> }
+            </button>
+        </div>
+    );
+    clock::shine(doc, lit, clock::Light::Words);
+    node
+}
+
+/// What the one whose line was pressed did last, and whether one reads all of it.
+fn steps(nova: &Nova, it: &Helper) -> Option<(Vec<String>, bool)> {
+    let (id, all) = nova.see::<Peeks>().reads.filter(|read| it.thing == Some(read.0))?;
+    Some((nova.desk.steps_of(id), all))
+}
+
+/// So many of its steps are there at once.
+const LAST: usize = 3;
+
+/// The parts of the work that several do, when there is more than one. They stay where they are, whoever of them asks.
+pub fn parts(all: &[Helper]) -> Vec<String> {
+    let mut parts: Vec<String> = vec![];
+    for it in all {
+        if !it.part.is_empty()
+            && !parts.contains(&it.part)
+            && all.iter().filter(|other| other.part == it.part).count() > 1
+        {
+            parts.push(it.part.clone());
+        }
+    }
+    if parts.len() < 2 {
+        parts.clear();
+    }
+    parts.sort_by_key(|part| all.iter().filter(|it| it.part == *part).map(|it| (it.since, it.thing)).min());
+    parts
+}
+
+impl Stand<'_> {
+    fn name(&self) -> &str {
+        match self {
+            Self::One(it) | Self::Of(it) => &it.does,
+            Self::Part(part, _) => part,
+        }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            Self::One(it) | Self::Of(it) => it.key(),
+            Self::Part(part, _) => format!("part {part}"),
+        }
+    }
+}
+
+/// What draws one part of a card.
+pub type Part<'a> = &'a dyn Fn(&mut Document, NodeId) -> NodeId;
+
+/// One thing that goes on beside the talk, as a card in the row over the box: its sign and name with the time at the end, and
+/// under that what it does now.
+pub struct Card<'a> {
+    pub id: Option<String>,
+    pub sign: Part<'a>,
+    /// A small picture of it, 44 by 28, in the place of the sign.
+    pub picture: Option<Part<'a>>,
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub step: Part<'a>,
+    pub time: Option<Part<'a>>,
+    /// Comes with the pointer, in the place of the time.
+    pub end: Option<Part<'a>>,
+    /// What one can do with what came of it, behind the step.
+    pub acts: Option<Part<'a>>,
+    /// What it did last, under its line, when that opens. `Some(None)`: it is closed.
+    pub under: Option<Option<Part<'a>>>,
+    pub heard: String,
+    pub title: String,
+    /// `calls-you`, `silent`, `broke`.
+    pub class: &'a str,
+    pub goes: Option<Press>,
+}
+
+pub fn card(doc: &mut Document, at: NodeId, it: &Card) -> NodeId {
+    #[cfg(test)]
+    crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
+    let goes = it.goes.clone().unwrap_or_else(|| press(|_| ()));
+    ui!(retain doc, at =>
+        <div class={format!("helps {}", it.class)}>
+            <button id={it.id.clone()} class="helper" title={it.title.clone()} aria-label={it.heard.clone()} disabled={it.goes.is_none()} aria-expanded={it.under.map(|it| it.is_some().to_string())} on:click={Press::clone(&goes)}>
+                if let Some(picture) = it.picture { <span class="helper-picture">{|doc: &mut Document, at| picture(doc, at)}</span> } else { <span class="helper-sign">{|doc: &mut Document, at| (it.sign)(doc, at)}</span> }
+                <span class="helper-says">
+                    <span class="helper-first">
+                        <span class="helper-name"><span class="fades">{it.name}</span>if !it.kind.is_empty() { <span class="helper-role">{it.kind}</span> }</span>
+                        if let Some(time) = it.time { <span class="helper-time">{|doc: &mut Document, at| time(doc, at)}</span> }
+                    </span>
+                    <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| (it.step)(doc, at)}</span>
+                </span>
+            </button>
+            if let Some(end) = it.end { <span class="helper-end">{|doc: &mut Document, at| end(doc, at)}</span> }
+            if let Some(acts) = it.acts { {|doc: &mut Document, at| acts(doc, at)} }
+            if let Some(under) = it.under { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, under.is_some(), |doc, at| under.map_or(at, |it| it(doc, at)))} }
+        </div>
+    )
+}
+
+fn works(it: &Helper) -> bool {
+    it.took.is_none() && !it.asks && it.away.is_none()
+}
+
+/// It is what the session itself worked towards, and it did not get there.
+fn gave_up(nova: &Nova, thing: ThingId, it: &Helper) -> bool {
+    it.thing == Some(thing)
+        && nova.desk.thing(thing).and_then(|it| it.goal.as_ref()).is_some_and(|it| it.is == Stage::Stopped)
+}
+
+/// A helper or what the session itself has, as such a card.
+fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helper, glass: bool) -> NodeId {
+    let (to, gave_up) = (it.thing.filter(|to| *to != thing), gave_up(nova, thing, it));
+    let open = steps(nova, it).filter(|_| glass);
+    let under = |doc: &mut Document, at| {
+        if let (Some(to), Some((all, whole))) = (to, &open) { did(doc, at, thing, to, all, *whole) } else { at }
+    };
+    let copy =
+        it.copy.as_ref().map(|copy| words::copied(copy, it.took.is_none(), it.no_env)).filter(|it| !it.is_empty());
+    let told = it.copy.as_ref().map(|copy| words::copy_told(copy)).unwrap_or_default();
+    let steps = if it.steps > 0 { words::many(it.steps as usize, "step", "steps") } else { String::new() };
+    // All of it, also what has no room in the card.
+    let does = does(it, copy.as_deref());
+    // Of a computer that is away the last thing known, too.
+    let said = if it.away.is_some() { marks::listed(&[&does, &it.line]) } else { does.clone() };
+    let ran = it.took.map(|took| format!("Took {}", words::counts(took))).unwrap_or_default();
+    let whole = if it.whole.is_empty() { &it.does } else { &it.whole };
+    let title = [marks::listed(&[whole, &it.role, &it.by, &steps, &ran]), said, told]
+        .into_iter()
+        .filter(|it| !it.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let stands = it.fares(now());
+    let stop = stops(nova, thing, it);
+    let (copied, time) = (it.waits() || it.undoes(), |doc: &mut Document, at| time(doc, at, it));
+    let sign = |doc: &mut Document, at| if gave_up { over(doc, at, true, false) } else { sign(doc, at, it) };
+    // Until a real step arrives the header already says that this group is working.
+    let role = glass && works(it) && does == words::AT_WORK && !it.role.is_empty();
+    let step = |doc: &mut Document, at| step(doc, at, it, if role { &it.role } else { &does });
+    let end = |doc: &mut Document, at| {
+        let Some(stop) = stop else { return at };
+        ui!(retain doc, at => <button class="icon helper-stop" title={words::STOP} aria-label={format!("Stop {}", it.does)} on:click={press(move |n| n.act_then_type(|d| stop.does(d)))}><i:stop/></button>)
+    };
+    let of = it.thing.zip(it.copy.as_ref()).filter(|_| copied);
+    let next = it.next(thing);
+    let acts = |doc: &mut Document, at| {
+        if let Some(id) = it.thing.filter(|_| !next.is_empty()) {
+            goes_on(doc, at, id, next, &it.does)
+        } else {
+            of.map_or(at, |(of, copy)| {
+                take_over(doc, at, nova, of, nova.desk.thing(of).map_or(&it.does, |it| &it.name), copy, "Look")
+            })
+        }
+    };
+    card(
+        doc,
+        at,
+        &Card {
+            id: None,
+            sign: &sign,
+            picture: None,
+            name: &it.does,
+            kind: if !it.by.is_empty() && works(it) {
+                &it.by
+            } else if role {
+                ""
+            } else {
+                &it.role
+            },
+            step: &step,
+            time: (!copied).then_some(&time as Part),
+            end: stop.is_some().then_some(&end as Part),
+            acts: (of.is_some() || !next.is_empty()).then_some(&acts as Part),
+            under: to.filter(|_| glass).map(|_| open.is_some().then_some(&under as Part)),
+            heard: marks::listed(&[&it.does, &it.role, &it.by, &does]),
+            title,
+            class: match stands {
+                Fares::Needs if it.asks => "calls-you",
+                Fares::Quiet => "silent",
+                Fares::Stopped { failed: true } => "broke",
+                Fares::Done | Fares::Stopped { .. } => "crew-over",
+                _ => "",
+            },
+            goes: to.map(|to| {
+                let open = open.is_some();
+                opens(move |n| {
+                    if glass && n.desk.in_a_tab().is_none() {
+                        show_steps(n, (!open).then_some((to, false)));
+                    } else {
+                        n.act_then_type(|d| d.look_beside(thing, to));
+                    }
+                })
+            }),
+        },
+    )
+}
+
+/// Its last steps under its line, all of them if one wants, and the way to its page.
+fn did(doc: &mut Document, at: NodeId, thing: ThingId, to: ThingId, all: &[String], whole: bool) -> NodeId {
+    let from = if whole { 0 } else { all.len().saturating_sub(LAST) };
+    ui!(retain doc, at =>
+        <div class="helper-did">
+            for (i, says) in all.iter().enumerate().skip(from), key = i { <p class="fades">{says}</p> }
+            <div class="helper-ways">
+                if from > 0 { <button class="act bare" on:click={press(move |n| show_steps(n, Some((to, true))))}>"More"</button> }
+                <button class="act bare" data-does="open" on:click={opens(move |n| {
+                    if n.desk.in_a_tab() != Some(false) { show_steps(n, None); }
+                    n.act_then_type(|d| d.look_beside(thing, to));
+                })}>"Open"</button>
+            </div>
+        </div>
+    )
+}
+
+/// What it does now or what came of it, in words.
+pub fn does(it: &Helper, copy: Option<&str>) -> String {
+    match copy {
+        _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if it.asks && it.took.is_none() => "Needs you".into(),
+        Some(copy) if it.took.is_some() => copy.into(),
+        _ if !it.line.is_empty() => it.line.clone(),
+        _ if it.took.is_none() => words::AT_WORK.into(),
+        _ if it.failed => "Did not get to its end".into(),
+        _ => "Done".into(),
+    }
+}
+
+/// Of one or several that work no more: nothing where nothing went wrong and not all is done.
+pub fn over(doc: &mut Document, at: NodeId, failed: bool, stopped: bool) -> NodeId {
+    if stopped && !failed {
+        ui!(retain doc, at => <i class="sign-shape"></i>)
+    } else {
+        signs::helper(doc, at, None, if failed { Far::Stopped } else { Far::Done })
+    }
+}
+
+/// So long ago at most it was done just now.
+const JUST: i64 = 2_000;
+
+/// Its own sign as long as it is at it, and what came of it then. A light goes over those at work, and once more over one that
+/// is done.
+pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
+    let fares = it.fares(now());
+    let far = match fares {
+        _ if it.asks => Far::Waits,
+        _ if it.took.is_some() && it.failed => Far::Stopped,
+        Fares::Stopped { failed: false } if it.took.is_some() => return signs::who(doc, at, it.who, true),
+        _ if it.took.is_some_and(|took| (0..JUST).contains(&(now() - it.since - took))) => return signs::done(doc, at),
+        _ if it.took.is_some() => Far::Done,
+        _ if it.away.is_some() || rests(fares) => return signs::who(doc, at, it.who, true),
+        _ => return signs::works(doc, at, it.who),
+    };
+    signs::helper(doc, at, it.thing, far)
+}
+
+fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
+    if let Some(took) = it.took {
+        ui!(retain doc, at => <span class="digits clock">{words::clock(clock::seconds(it.since, it.since + took))}</span>)
+    } else {
+        // Of a computer that is away one knows since when, and not what goes on there.
+        clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.1))
+    }
+}
+
+/// Its newest step, under the same light and at the same moment as the titles at the left, and since when nothing came of it.
+/// Around it stands `helper-now` as a recording of its own, with the edge where it fades: else the light draws the whole row anew.
+fn step(doc: &mut Document, at: NodeId, it: &Helper, does: &str) -> NodeId {
+    let (works, mut lit) = (works(it), None);
+    let quiet = it.heard.filter(|_| works);
+    let node = ui!(retain doc, at =>
+        <span class="helper-step" class:busy-step={it.busy}>
+            if let Some(heard) = quiet.filter(|_| !it.busy) { <span class="helper-quiet silences">{|doc: &mut Document, at| clock::quiet(doc, at, heard, false)}</span> }
+            <span ref={&mut lit} class:shines={works}>{does}</span>
+            if let Some(heard) = quiet.filter(|_| it.busy) { <span class="helper-quiet">{|doc: &mut Document, at| clock::quiet(doc, at, heard, true)}</span> }
+        </span>
+    );
+    clock::passes(doc, lit, works);
+    node
+}
+
+/// The same parts in one line over the box of its own page. Its name stands on top of that page.
+pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Helper) -> NodeId {
+    let away = nova.desk.entry(thing).is_some_and(|it| it.away);
+    let it = &Helper { heard: it.heard.filter(|_| !away), ..it.clone() };
+    let silent = it.fares(now()) == Fares::Quiet;
+    let does = does(it, None);
+    ui!(retain doc, at =>
+        <div class="helper-line helps" class:silent={silent} class:calls-you={it.asks}>
+            <span class="helper-sign">{|doc: &mut Document, at| sign(doc, at, it)}</span>
+            <span retain="fragment" class="helper-now fades">{|doc: &mut Document, at| step(doc, at, it, &does)}</span>
+            <span class="helper-time">{|doc: &mut Document, at| time(doc, at, it)}</span>
+        </div>
+    )
+}
+
+/// One of a swarm: its sign without the drawing, which nobody could tell apart at that size.
+#[derive(PartialEq)]
+struct Cell {
+    to: Option<ThingId>,
+    says: String,
+    who: usize,
+    fares: Fares,
+}
+
+impl Cell {
+    fn of(it: &Helper) -> Self {
+        Self { to: it.thing, says: marks::listed(&[&it.does, &does(it, None)]), who: it.who, fares: it.fares(now()) }
+    }
+}
+
+const ROWS: usize = 3;
+
+/// How all of a swarm stand, each in the place that it keeps. The pointer says who it is, and a press opens it.
+fn comb(doc: &mut Document, at: NodeId, thing: ThingId, all: &[Cell]) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="comb" style:--columns={all.len().div_ceil(ROWS)} role="group" aria-label="All of them"
+            on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".comb-one", [&[Key::Left, Key::Up], &[Key::Right, Key::Down]])}>
+            for (i, it) in all.iter().enumerate(), key = i {
+                <button class="comb-one" class:rests={rests(it.fares)} style={format!("--column: {}; --row: {}; --who: {}", (i / ROWS) as f32 + if i % ROWS == 1 { 0.5 } else { 0.0 }, i % ROWS, match it.fares {
+                    Fares::Needs => "var(--ask)".into(),
+                    Fares::Stopped { failed: true } => "var(--stopped)".into(),
+                    Fares::Done => "var(--good)".into(),
+                    _ => signs::ink(it.who),
+                })} title={it.says.clone()} aria-label={it.says.clone()} disabled={it.to.is_none()} on:click={opens({ let to = it.to; move |n| if let Some(to) = to { n.act_then_type(|d| d.look_beside(thing, to)) } })}><i:cell/></button>
+            }
+        </div>
+    )
+}
+
+/// It is not at work now: it waits, nothing was heard of it, or somebody stopped it.
+fn rests(it: Fares) -> bool {
+    matches!(it, Fares::Quiet | Fares::Waits | Fares::Stopped { failed: false })
+}
+
+/// How one that helps is ended alone.
+#[derive(Clone, Copy, PartialEq)]
+enum Stops {
+    /// It has a turn of its own.
+    Turn(ThingId),
+    /// It is a call within the program of this one.
+    Call(ThingId, ItemId),
+}
+
+impl Stops {
+    fn does(self, desk: &mut nova_desk::Desk) {
+        match self {
+            Self::Turn(thing) => desk.stop(thing),
+            Self::Call(of, call) => desk.stop_call(of, call),
+        };
+    }
+}
+
+fn stops(nova: &Nova, from: ThingId, it: &Helper) -> Option<Stops> {
+    if it.away.is_some() {
+        return None;
+    }
+    let id = it.thing.filter(|_| it.took.is_none())?;
+    if nova.desk.thing(id)?.inside {
+        nova.desk.stops_helper(id).map(|call| Stops::Call(from, call))
+    } else {
+        Some(Stops::Turn(id))
+    }
+}
+
+/// What now with one that failed, or that the person stopped.
+fn goes_on(doc: &mut Document, at: NodeId, id: ThingId, next: &[&'static str], name: &str) -> NodeId {
+    let (again, without) = (next[0], next.get(1).copied());
+    ui!(retain doc, at =>
+        <div class="helper-acts goes-on">
+            <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button>
+            if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}>{says}</button> }
+        </div>
+    )
+}
+
+/// What it changed is nowhere else, and does not come back.
+fn throws(nova: &mut Nova, of: ThingId, under: String, discard: CloseCopy) {
+    let sure = item(Icon::Trash, "Throw away what it changed", move |n| n.act_then_type(|d| d.close_copy(of, discard)));
+    nova.menu(Under::Node(under), "Throw away", vec![sure, item(Icon::Undo, "Keep it", |_| ())]);
+}
+
+/// What comes of the changes in its own copy, or takes them back.
+pub(super) fn take_over(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    of: ThingId,
+    name: &str,
+    copy: &Copied,
+    review: &str,
+) -> NodeId {
+    let (away, folder) = (format!("copy-{of}"), copy.folder.clone());
+    if let Some(taken) = copy.taken.filter(|_| copy.undoes()) {
+        return ui!(retain doc, at => <div class="helper-acts">
+            <button class="act" aria-label={format!("Take what {name} changed out of the project again")} on:click={press(move |n| n.act_then_type(|d| d.close_copy(of, CloseCopy::Undo(taken))))}>"Undo"</button>
+        </div>);
+    }
+    let discard = CloseCopy::Discard(copy.counted);
+    let changed = copy.changed > 0 || copy.stuck.is_some();
+    let can_take = nova.desk.thing(of).is_some_and(|it| it.lane.is_none());
+    // Also what cannot go along lies nowhere else.
+    let asks = changed || !copy.left.is_empty();
+    ui!(retain doc, at =>
+        <div class="helper-acts">
+            if changed && can_take {
+                <button class="act" aria-label={format!("Take over what {name} changed")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of)))}>"Take over"</button>
+            }
+            if changed {
+                <button class="act bare" aria-label={format!("Look at what {name} changed")} on:click={press(move |n| {
+                    // A decision elsewhere may have removed the copy since this button was drawn.
+                    if n.desk.thing(of).and_then(|row| row.copy.as_deref()).is_some_and(Copied::waits) {
+                        n.act(|d| d.go(View::Changes(of)));
+                    }
+                })}>{review}</button>
+            } else {
+                <button class="act bare" aria-label={format!("Open the copy of {name}")} on:click={press(move |n| n.file(folder.clone().into(), false))}>"Open its folder"</button>
+            }
+            <button id={away.clone()} class="act bare" aria-label={format!("Throw away the copy of {name}")} aria-haspopup={asks.then_some("menu")}
+                on:click={press(move |n| if asks { throws(n, of, away.clone(), discard) } else { n.act_then_type(|d| d.close_copy(of, discard)) })}>"Throw away"</button>
+        </div>
+    )
+}
