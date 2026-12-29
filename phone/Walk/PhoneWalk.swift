@@ -9,7 +9,28 @@ final class PhoneWalk: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func picture(_ name: String) {
+    private var step = "Launch" {
+        didSet { print("NOVA_STEP " + step) }
+    }
+
+    private struct FailedStep: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    // A failed XCTest assertion may return to an async caller. Throw explicitly
+    // so no later step can be labelled with a picture of the previous screen.
+    private func require(_ condition: Bool, line: UInt = #line) throws {
+        guard condition, (testRun?.failureCount ?? 0) == 0 else {
+            throw FailedStep(description: "\(step) failed at PhoneWalk.swift:\(line)")
+        }
+    }
+
+    private func picture(_ name: String) throws {
+        guard (testRun?.failureCount ?? 0) == 0 else { throw FailedStep(description: step) }
+        attach(name)
+    }
+
+    private func attach(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
@@ -17,17 +38,17 @@ final class PhoneWalk: XCTestCase {
     }
 
     // Lists can omit offscreen rows from the accessibility tree at large type.
-    private func reveal(_ element: XCUIElement, in list: XCUIElement, towardTop: Bool = false) {
+    private func reveal(_ element: XCUIElement, in list: XCUIElement, towardTop: Bool = false) throws {
         for _ in 0..<8 {
             if element.exists && element.isHittable { return }
             if towardTop { list.swipeDown(velocity: .slow) }
             else { list.swipeUp(velocity: .slow) }
         }
-        XCTAssertTrue(element.exists && element.isHittable)
+        try require(element.exists && element.isHittable)
     }
 
     // A floating toolbar can leave a sliver hittable while covering the tap point.
-    private func revealHome(_ element: XCUIElement, towardTop: Bool = false) {
+    private func revealHome(_ element: XCUIElement, towardTop: Bool = false) throws {
         let list = app.collectionViews.firstMatch
         for _ in 0..<12 {
             var down = towardTop
@@ -44,7 +65,7 @@ final class PhoneWalk: XCTestCase {
             let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.68 : 0.32))
             start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
-        XCTFail("Home target obscured: " + element.debugDescription)
+        try require(false)
     }
 
     private struct Witness: Decodable {
@@ -55,7 +76,7 @@ final class PhoneWalk: XCTestCase {
 
     private func witness(_ base: URL) async throws -> Witness {
         let (body, result) = try await URLSession.shared.data(from: base.appending(path: "proof"))
-        XCTAssertEqual((result as? HTTPURLResponse)?.statusCode, 200)
+        try require((result as? HTTPURLResponse)?.statusCode == 200)
         return try JSONDecoder().decode(Witness.self, from: body)
     }
 
@@ -63,7 +84,7 @@ final class PhoneWalk: XCTestCase {
         var request = URLRequest(url: base.appending(path: action))
         request.httpMethod = "POST"
         let (_, result) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((result as? HTTPURLResponse)?.statusCode, 200)
+        try require((result as? HTTPURLResponse)?.statusCode == 200)
     }
 
     private func words(_ text: String, live: Bool? = nil) -> XCUIElement {
@@ -74,14 +95,20 @@ final class PhoneWalk: XCTestCase {
         return app.descendants(matching: .any).matching(match).firstMatch
     }
 
+    private func draft(_ text: String) throws {
+        let value = NSPredicate(format: "identifier == 'message' AND value == %@", text)
+        let editor = app.descendants(matching: .any).matching(value).firstMatch
+        try require(editor.waitForExistence(timeout: 10))
+    }
+
     private func emptyLaunch() throws -> Double {
         app.launchEnvironment["NOVA_EMPTY"] = "1"
         app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
         app.launch()
         let marker = app.staticTexts["baseline.frame"]
-        XCTAssertTrue(marker.waitForExistence(timeout: 30))
+        try require(marker.waitForExistence(timeout: 30))
         let duration = try XCTUnwrap(Double(marker.label))
-        XCTAssertTrue(duration.isFinite && duration > 0)
+        try require(duration.isFinite && duration > 0)
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "NOVA_EMPTY")
         return duration
@@ -104,29 +131,39 @@ final class PhoneWalk: XCTestCase {
             let session = app.buttons.matching(NSPredicate(
                 format: "label CONTAINS %@ AND label CONTAINS %@", "Dock colours", "Studio"
             )).firstMatch
-            XCTAssertTrue(session.waitForExistence(timeout: 30))
-            XCTAssertFalse(app.buttons["pair"].exists)
+            try require(session.waitForExistence(timeout: 30))
+            try require(!app.buttons["pair"].exists)
             // Verify the restored desk becomes live without another invitation.
             let connected = app.buttons.matching(NSPredicate(
                 format: "label CONTAINS %@ AND label CONTAINS %@ AND NOT (label CONTAINS 'Connecting') AND NOT (label CONTAINS 'Offline')",
                 "Dock colours", "Studio"
             )).firstMatch
-            XCTAssertTrue(connected.waitForExistence(timeout: 40))
-            XCTAssertTrue(app.buttons["home.allow"].waitForExistence(timeout: 40))
+            try require(connected.waitForExistence(timeout: 40))
+            try require(app.buttons["home.allow"].waitForExistence(timeout: 40))
             let proof = try await witness(base)
-            XCTAssertEqual(proof.paired, 1)
-            XCTAssertEqual(proof.sent, before.sent)
-            XCTAssertEqual(proof.allowed, before.allowed)
-            XCTAssertTrue(proof.relay)
+            try require(proof.paired == 1)
+            try require(proof.sent == before.sent)
+            try require(proof.allowed == before.allowed)
+            try require(proof.relay)
             app.terminate()
         }
     }
 
     func testAtTheDesk() async throws {
+        do {
+            try await walk()
+        } catch {
+            attach("21 \(step)Failure")
+            throw error
+        }
+    }
+
+    private func walk() async throws {
         let environment = ProcessInfo.processInfo.environment
         let control = try XCTUnwrap(environment["NOVA_WALK_URL"])
         struct Endpoint: Decodable { let relay: String }
-        let route = try XCTUnwrap(URL(string: control)).appending(path: "relay")
+        let base = try XCTUnwrap(URL(string: control))
+        let route = base.appending(path: "relay")
         let (data, _) = try await URLSession.shared.data(from: route)
         app.launchEnvironment["NOVA_TEST_RELAY"] = try JSONDecoder().decode(Endpoint.self, from: data).relay
         app.launchEnvironment["NOVA_FIXTURE"] = control
@@ -144,192 +181,256 @@ final class PhoneWalk: XCTestCase {
             app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
         }
         app.launch()
+        step = "Pair"
         let join = app.buttons["pair"]
-        XCTAssertTrue(join.waitForExistence(timeout: 20))
-        picture("01 Pair")
-        app.buttons["pair.manual"].tap()
-        XCTAssertTrue(app.secureTextFields["pair.link"].waitForExistence(timeout: 10))
-        picture("18 PairingLink")
-        app.buttons["Cancel"].tap()
+        try require(join.waitForExistence(timeout: 20))
+        try require(join.isHittable)
+        try picture("01 Pair")
+
+        step = "Camera"
         join.tap()
-        let session = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@ AND NOT (label CONTAINS 'Connecting')",
-                                                        "Harbour lights", "Studio")).firstMatch
-        guard session.waitForExistence(timeout: 40),
-              session.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
-            picture("20 PairFailure")
-            XCTFail("A connected session never appeared after scanning")
+        let preview = app.descendants(matching: .any)["camera.preview"]
+        let manual = app.buttons["pair.camera.manual"]
+        try require(preview.waitForExistence(timeout: 12))
+        try require(manual.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        try require(app.frame.intersects(preview.frame))
+        try picture("20 Camera")
+
+        let scan = environment["NOVA_CASE"] == "scan"
+        if scan {
+            step = "Scan"
+            let feed = app.buttons["fixture.scan"]
+            try require(feed.waitForExistence(timeout: 10))
+            feed.tap()
+        } else {
+            step = "PairingLink"
+            manual.tap()
+            let link = app.secureTextFields["pair.link"]
+            try require(link.waitForExistence(timeout: 10))
+            try require(preview.waitForNonExistence(timeout: 10))
+            app.buttons["Cancel"].tap()
+            let pasteLink = app.buttons["pair.manual"]
+            try require(pasteLink.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            pasteLink.tap()
+            try require(link.waitForExistence(timeout: 10))
+            let paste = app.buttons["fixture.paste"]
+            try require(paste.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            try require(link.isHittable)
+            try picture("18 PairingLink")
+            step = "Pair"
+            paste.tap()
+        }
+        let session = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@ AND NOT (label CONTAINS 'Connecting') AND NOT (label CONTAINS 'Offline')",
+            "Harbour lights", "Studio"
+        )).firstMatch
+        try require(session.waitForExistence(timeout: 40))
+        try require(session.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        try require(!join.exists && !preview.exists)
+        try picture("02 Sessions")
+        if scan {
+            let proof = try await witness(base)
+            try require(proof.paired == 1 && proof.sent == 0 && proof.relay)
             return
         }
-        picture("02 Sessions")
+        step = "Computers"
         app.buttons["Computers"].tap()
-        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 10))
-        picture("19 Computers")
+        try require(app.navigationBars["Computers"].waitForExistence(timeout: 10))
+        let computer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Studio")).firstMatch
+        try require(computer.waitForExistence(timeout: 10))
+        try picture("19 Computers")
+        step = "Message"
         app.navigationBars.buttons.element(boundBy: 0).tap()
         session.tap()
         let field = app.descendants(matching: .any)["message"]
-        XCTAssertTrue(field.waitForExistence(timeout: 12))
+        try require(field.waitForExistence(timeout: 12))
         field.tap()
         field.typeText("say Back at the gate")
-        XCTAssertTrue(app.buttons["send"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
-        picture("03 Message")
+        try require(app.buttons["send"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        try draft("say Back at the gate")
+        try picture("03 Message")
+        step = "Reply"
         print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         app.buttons["send"].tap()
         let response = words("Back at the gate", live: false)
-        XCTAssertTrue(response.waitForExistence(timeout: 20))
-        picture("04 Reply")
+        try require(response.waitForExistence(timeout: 20))
+        try require(response.isHittable)
+        try picture("04 Reply")
 
         // Count turns on the other side while the encrypted connection is still alive.
-        let base = try XCTUnwrap(URL(string: control))
         let proof = try await witness(base)
-        XCTAssertEqual(proof.paired, 1)
-        XCTAssertEqual(proof.sent, 1)
-        XCTAssertTrue(proof.relay)
-        XCTAssertGreaterThan(proof.up, 0)
-        XCTAssertGreaterThan(proof.down, 0)
+        try require(proof.paired == 1)
+        try require(proof.sent == 1)
+        try require(proof.relay)
+        try require(proof.up > 0)
+        try require(proof.down > 0)
         print("Host saw \(proof.paired) pairing, \(proof.sent) turn, relay \(proof.relay), up \(proof.up), down \(proof.down).")
 
+        step = "Stream"
         field.tap()
         field.typeText("Check the beacon")
         app.buttons["send"].tap()
-        XCTAssertTrue(words("The beacon", live: true).waitForExistence(timeout: 20))
-        picture("05 Stream")
+        try require(words("The beacon", live: true).waitForExistence(timeout: 20))
+        try require(words("The beacon", live: true).isHittable)
+        try picture("05 Stream")
+        step = "Permission"
         try await post("continue", on: base)
-        XCTAssertTrue(words("The beacon is offline.").waitForExistence(timeout: 20))
+        try require(words("The beacon is offline.").waitForExistence(timeout: 20))
         let allow = app.buttons["Allow"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 20))
-        reveal(allow, in: app.scrollViews.firstMatch, towardTop: true)
-        picture("06 Permission")
+        try require(allow.waitForExistence(timeout: 20))
+        try reveal(allow, in: app.scrollViews.firstMatch, towardTop: true)
+        try picture("06 Permission")
         allow.tap()
-        XCTAssertTrue(words("Heard Allow").waitForExistence(timeout: 20))
+        try require(words("Heard Allow").waitForExistence(timeout: 20))
 
+        step = "Steer"
         field.tap()
         field.typeText("Try the east pier")
         let steer = app.buttons["steer"]
-        XCTAssertTrue(steer.waitForExistence(timeout: 10))
-        picture("07 Steer")
+        try require(steer.waitForExistence(timeout: 10))
+        try draft("Try the east pier")
+        try require(steer.isHittable)
+        try picture("07 Steer")
+        step = "Stopped"
         steer.tap()
-        XCTAssertTrue(words("And: Try the east pier").waitForExistence(timeout: 20))
+        try require(words("And: Try the east pier").waitForExistence(timeout: 20))
         let stop = app.buttons["stop"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        try require(stop.waitForExistence(timeout: 10))
         print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         stop.tap()
-        XCTAssertTrue(stop.waitForNonExistence(timeout: 20))
-        picture("08 Stopped")
+        try require(stop.waitForNonExistence(timeout: 20))
+        try require(app.staticTexts["You stopped it."].waitForExistence(timeout: 10))
+        try picture("08 Stopped")
         let actions = try await witness(base)
-        XCTAssertEqual(actions.sent, 2)
-        XCTAssertEqual(actions.allowed, 1)
-        XCTAssertEqual(actions.steered, 1)
-        XCTAssertEqual(actions.stopped, 1)
+        try require(actions.sent == 2)
+        try require(actions.allowed == 1)
+        try require(actions.steered == 1)
+        try require(actions.stopped == 1)
 
+        step = "Offline"
         try await post("pause", on: base)
         let offline = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Offline")).firstMatch
-        XCTAssertTrue(offline.waitForExistence(timeout: 40))
+        try require(offline.waitForExistence(timeout: 40))
         field.tap()
         field.typeText("Check again")
         app.buttons["send"].tap()
         let queued = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'sent.' AND label == %@", "Check again")
         ).firstMatch
-        XCTAssertTrue(queued.waitForExistence(timeout: 10))
-        picture("09 Offline")
+        try require(queued.waitForExistence(timeout: 10))
+        try require(offline.exists && queued.isHittable)
+        try picture("09 Offline")
         let paused = try await witness(base)
-        XCTAssertEqual(paused.sent, 2)
+        try require(paused.sent == 2)
+        step = "Reconnected"
         try await post("resume", on: base)
-        XCTAssertTrue(words("The light is back.", live: false).waitForExistence(timeout: 40))
-        XCTAssertTrue(offline.waitForNonExistence(timeout: 10))
+        try require(words("The light is back.", live: false).waitForExistence(timeout: 40))
+        try require(offline.waitForNonExistence(timeout: 10))
         let lastReply = words("The light is back.", live: false)
-        XCTAssertLessThanOrEqual(lastReply.frame.maxY, field.frame.minY)
-        XCTAssertTrue(lastReply.isHittable)
-        picture("10 Reconnected")
+        try require(lastReply.frame.maxY <= field.frame.minY)
+        try require(lastReply.isHittable)
+        try picture("10 Reconnected")
         let ended = try await witness(base)
-        XCTAssertEqual(ended.sent, 3)
-        XCTAssertEqual(ended.paired, 1)
-        XCTAssertTrue(ended.relay)
+        try require(ended.sent == 3)
+        try require(ended.paired == 1)
+        try require(ended.relay)
 
+        step = "New"
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let newSession = app.buttons["newSession"]
-        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+        try require(newSession.waitForExistence(timeout: 10))
         newSession.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        try require(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("Check the tide")
-        XCTAssertTrue(app.buttons["send"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
-        picture("11 New")
+        try require(app.buttons["send"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        try draft("Check the tide")
+        try picture("11 New")
         app.buttons["send"].tap()
-        XCTAssertTrue(words("High tide at noon.", live: false).waitForExistence(timeout: 20))
+        try require(words("High tide at noon.", live: false).waitForExistence(timeout: 20))
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+        try require(newSession.waitForExistence(timeout: 10))
 
+        step = "Home"
         // A different session on the computer needs permission while the phone stays on Home.
         try await post("permission", on: base)
         let homeAllow = app.buttons["home.allow"]
-        XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
-        revealHome(homeAllow)
-        picture("12 Home")
+        try require(homeAllow.waitForExistence(timeout: 20))
+        try revealHome(homeAllow)
         let list = app.collectionViews.firstMatch
         if environment["NOVA_LARGE_TEXT"] == "1" {
-            XCTAssertLessThanOrEqual(list.frame.maxY, newSession.frame.minY)
+            try require(list.frame.maxY <= newSession.frame.minY)
         }
         let target = homeAllow.frame
         let bounds = list.frame
-        XCTAssertTrue(bounds.contains(CGPoint(x: target.midX, y: target.midY)))
+        try require(bounds.contains(CGPoint(x: target.midX, y: target.midY)))
+        try picture("12 Home")
         let center = CGVector(dx: target.midX - bounds.minX, dy: target.midY - bounds.minY)
         print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
         list.coordinate(withNormalizedOffset: .zero).withOffset(center).tap()
-        XCTAssertTrue(homeAllow.waitForNonExistence(timeout: 20))
-        XCTAssertTrue(newSession.exists)
+        try require(homeAllow.waitForNonExistence(timeout: 20))
+        try require(newSession.exists)
+        step = "Inbox"
         app.buttons["inbox"].tap()
         let card = app.buttons["inbox.row"].firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        try require(card.waitForExistence(timeout: 20))
         if card.value as? String == "Collapsed" { card.tap() }
         let primary = app.buttons["inbox.action"].firstMatch
-        XCTAssertTrue(primary.waitForExistence(timeout: 12))
+        try require(primary.waitForExistence(timeout: 12))
         let inboxList = app.collectionViews.firstMatch
-        reveal(primary, in: inboxList)
-        XCTAssertTrue(primary.label.contains("Go on"))
-        picture("13 Inbox")
-        reveal(card, in: inboxList, towardTop: true)
+        try reveal(primary, in: inboxList)
+        try require(primary.label.contains("Go on"))
+        try picture("13 Inbox")
+        step = "Cleared"
+        try reveal(card, in: inboxList, towardTop: true)
         card.press(forDuration: 0.8)
         let clear = app.buttons.matching(NSPredicate(format: "label == %@", "Clear")).firstMatch
-        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        try require(clear.waitForExistence(timeout: 5))
         clear.tap()
         let confirm = app.buttons["inbox.confirm"]
         if confirm.waitForExistence(timeout: 1) { confirm.tap() }
-        XCTAssertTrue(card.waitForNonExistence(timeout: 15))
-        picture("14 Cleared")
+        try require(card.waitForNonExistence(timeout: 15))
+        try require(app.buttons["Undo"].waitForExistence(timeout: 10))
+        try picture("14 Cleared")
         let final = try await witness(base)
-        XCTAssertEqual(final.allowed, 2)
-        XCTAssertEqual(final.sent, 5)
-        XCTAssertEqual(final.paired, 1)
-        XCTAssertTrue(final.relay)
+        try require(final.allowed == 2)
+        try require(final.sent == 5)
+        try require(final.paired == 1)
+        try require(final.relay)
 
+        step = "Sessions"
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+        try require(newSession.waitForExistence(timeout: 10))
         try await post("day", on: base)
-        revealHome(homeAllow, towardTop: true)
-        XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
-        picture("15 Sessions")
+        try revealHome(homeAllow, towardTop: true)
+        try require(homeAllow.waitForExistence(timeout: 20))
+        let map = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Harbour map")).firstMatch
+        try require(map.waitForExistence(timeout: 10))
+        try picture("15 Sessions")
+        step = "Changes"
         let dock = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Dock colours")).firstMatch
-        revealHome(dock)
+        try revealHome(dock)
         dock.tap()
         let changes = app.buttons["Changes"]
-        XCTAssertTrue(changes.waitForExistence(timeout: 15))
+        try require(changes.waitForExistence(timeout: 15))
         changes.tap()
-        XCTAssertTrue(app.navigationBars["Changes"].waitForExistence(timeout: 10))
-        picture("16 Changes")
+        try require(app.navigationBars["Changes"].waitForExistence(timeout: 10))
+        try picture("16 Changes")
 
         guard measure else { return }
+        step = "Logbook"
         app.buttons["Done"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        try require(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("Read the logbook")
         app.buttons["send"].tap()
         // Keep accessibility snapshots out of both 16-second windows and the calibration pause.
         try await Task.sleep(for: .seconds(42))
         let end = app.staticTexts["All harbour checks are complete and the log is closed."]
-        XCTAssertTrue(end.waitForExistence(timeout: 45))
-        XCTAssertTrue(stop.waitForNonExistence(timeout: 10))
-        picture("17 Logbook")
+        try require(end.waitForExistence(timeout: 45))
+        try require(stop.waitForNonExistence(timeout: 10))
+        try picture("17 Logbook")
+        step = "ColdStart"
         try await coldStarts(base)
     }
 }
