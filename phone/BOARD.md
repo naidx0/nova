@@ -4,8 +4,8 @@ APP: Linux x86_64, no local Xcode or simulator. Issue 650 accepts comments. Use 
 
 | Part | Owner | Try | Evidence and next step |
 |---|---|---|---|
-| 01 Road | Integration | 1 | Prior iOS build failed in desktop keyring. Exclude desktop control and use KeyStore callbacks. Check the simulator build first. |
-| 02 Engine | Fixture | 1 | Isolated relay and pretend host. Require one paired peer and one message at the host. |
-| 03 Bridge | Core | 1 | Share Rust row changes with the browser. Run the encrypted walk and reopen test. |
-| 04 App | Views | 1 | Connect native screens to the bridge. Record PhoneWalk on the Mac before widening scope. |
-| 05 Review | Independent critic | 0 | Awaiting first simulator evidence. All remaining GOAL checks open. |
+| 01 Road | Integration | 2 | iOS simulator dependency tree excludes nova-keys and keyring. Mac run 52477443354 on 24bc47b started, keep this run until it produces results. |
+| 02 Engine | Fixture | 2 | Real host and private relay passed in Rust. Independent server counts and Swift walk pending. |
+| 03 Bridge | Core | 2 | 2685328 passed both locked Rust walk tests on Linux in 17.04 s. Paired, sent, received and reopened. Rejected splice recovered without replay. |
+| 04 App | Views | 2 | 3a27eae passed 12 Swift tests. Focus, replacement frames and typed question targeting each failed before the fix. Core typechecked on Linux. Await first Xcode build. |
+| 05 Review | Independent critic | 1 | Static findings on stale rows, stuck frames, free answers and incomplete evidence addressed. No pictures yet. Next inspect four attachments and film. Two independent visual passes still required. |
