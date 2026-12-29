@@ -16,22 +16,22 @@ struct PairSheet: View {
     #if DEBUG && targetEnvironment(simulator)
     @Environment(\.fixtureCamera) private var fixtureCamera
     @Environment(\.scenePhase) private var phase
+    @State private var fixtureAction: PairingScreen?
     #endif
-    @State private var mode: PairMode
+    @State private var screen: PairingScreen
     @State private var enteredLink = ""
     @FocusState private var typingLink: Bool
     let initial: URL?
     @Environment(\.dismiss) private var dismiss
     @State private var invitation: Invitation?
     @State private var digits = ""
-    @State private var scanning = false
     @State private var problem: String?
     @FocusState private var enteringCode: Bool
     let submit: (String, String) -> Void
 
     init(initial: URL?, mode: PairMode, submit: @escaping (String, String) -> Void) {
         self.initial = initial
-        _mode = State(initialValue: initial == nil ? mode : .manual)
+        _screen = State(initialValue: PairingScreen(scan: mode == .scan, hasLink: initial != nil))
         let invitation = initial.flatMap { Invitation($0.absoluteString) }
         _invitation = State(initialValue: invitation)
         if initial != nil && invitation == nil {
@@ -42,32 +42,35 @@ struct PairSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if let invitation {
-                        Text("Enter the six digits shown on your computer.")
-                        SecureField("Six digits", text: $digits)
-                            .keyboardType(.numberPad)
-                            .textContentType(.oneTimeCode)
-                            .font(.title.monospacedDigit())
-                            .focused($enteringCode)
-                            .accessibilityIdentifier("digits")
-                            .onAppear { enteringCode = true }
-                        Button {
-                            submit(invitation.link, digits)
-                            digits = ""
-                            dismiss()
-                        } label: {
-                            Text("Pair").frame(maxWidth: .infinity, minHeight: 44)
+            Group {
+                if let invitation {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            Text("Enter the six digits shown on your computer.")
+                            SecureField("Six digits", text: $digits)
+                                .keyboardType(.numberPad)
+                                .textContentType(.oneTimeCode)
+                                .font(.title.monospacedDigit())
+                                .focused($enteringCode)
+                                .accessibilityIdentifier("digits")
+                                .onAppear { enteringCode = true }
+                            Button {
+                                submit(invitation.link, digits)
+                                digits = ""
+                                dismiss()
+                            } label: {
+                                Text("Pair").frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .disabled(!Invitation.accepts(digits))
                         }
-                        .buttonStyle(.glassProminent)
-                        .disabled(!Invitation.accepts(digits))
-                    } else {
-                        if mode == .scan { camera } else { manual }
+                        .padding(24)
                     }
-                    if let problem { Text(problem).foregroundStyle(Ink.stopped) }
+                } else if screen == .manual {
+                    ScrollView { manual.padding(24) }
+                } else {
+                    camera
                 }
-                .padding(24)
             }
             .navigationTitle("Pair a computer")
             .navigationBarTitleDisplayMode(.inline)
@@ -79,120 +82,210 @@ struct PairSheet: View {
         }
         .preferredColorScheme(.dark)
         .tint(Ink.words)
-        .task(id: mode) {
-            if mode == .scan && invitation == nil { await scan() }
+        .task(id: screen) {
+            if screen == .opening && invitation == nil { await openCamera() }
         }
-        .onChange(of: initial) { _, url in
-            if let url { receive(url.absoluteString) }
-        }
-    }
-
-    @ViewBuilder
-    private var camera: some View {
-        Text("Choose Add a device in Nova on your computer. Point the camera at the code.")
-        if scanning {
-            CodeScanner(found: receive, failed: unavailable)
-                .frame(height: 260)
-                .clipShape(.rect(cornerRadius: 20))
-                .accessibilityLabel("Point the camera at the code")
-        } else {
-            ProgressView("Opening camera")
-        }
-        Button("Paste a link") {
-            scanning = false
-            problem = nil
-            mode = .manual
-        }
-        .frame(minHeight: 44)
-    }
-
-    @ViewBuilder
-    private var manual: some View {
-        Text("Choose Add a device on your computer. Paste the pairing link first, then enter the six digits.")
-        SecureField("Pairing link", text: $enteredLink, prompt: Text("Pairing link").foregroundColor(Ink.quiet))
-            .keyboardType(.URL)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .textFieldStyle(.roundedBorder)
-            .focused($typingLink)
-            .accessibilityIdentifier("pair.link")
-            .submitLabel(.next)
-            .onSubmit { receive(enteredLink) }
-        HStack {
-            PasteButton(payloadType: String.self) { values in
-                if let link = values.first { receive(link) }
-            }
-            .tint(Color(white: 0.30))
-            .accessibilityLabel("Paste pairing link")
-            Spacer()
-            Button("Next") { receive(enteredLink) }
-                .disabled(enteredLink.isEmpty)
-        }
-        .controlSize(.large)
-        if DataScannerViewController.isSupported {
-            Button("Scan code", systemImage: "qrcode.viewfinder") {
-                typingLink = false
-                problem = nil
-                mode = .scan
-            }
-            .frame(minHeight: 44)
-        }
-    }
-
-    private func scan() async {
         #if DEBUG && targetEnvironment(simulator)
-        if let fixtureCamera {
-            do {
-                Startup.mark("FixtureRequested")
-                let scan = try await FixtureScanner.scan(fixtureCamera)
-                guard !Task.isCancelled, mode == .scan, invitation == nil else { return }
-                guard phase != .background else { return }
-                Startup.mark("FixtureQRRead")
-                receive(scan.link)
-                if let invitation, Invitation.accepts(scan.digits) {
-                    submit(invitation.link, scan.digits)
-                    dismiss()
-                }
-            } catch {
-                guard !Task.isCancelled, mode == .scan, invitation == nil else { return }
-                unavailable()
-                problem = "Couldn’t scan the pairing code."
+        .task(id: fixtureAction) {
+            if let fixtureAction, let fixtureCamera {
+                await useFixture(fixtureCamera, for: fixtureAction)
             }
+        }
+        #endif
+        .onChange(of: initial) { _, url in
+            if let url, invitation == nil {
+                screen = .manual
+                receive(url.absoluteString)
+            }
+        }
+    }
+
+    private var camera: some View {
+        VStack(spacing: 12) {
+            switch screen {
+            case .opening:
+                ProgressView("Opening camera")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .scanning:
+                preview
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(.rect(cornerRadius: 24))
+                Text("Scan the code in Nova on your computer")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+            case .failed:
+                ScrollView {
+                    VStack(spacing: 20) {
+                        Text("Couldn't read the code").font(.headline)
+                        Button("Try again") { screen.retry() }
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
+                            .accessibilityIdentifier("camera.retry")
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding()
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.center, for: .alignment)
+            case .manual:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 16)
+        .safeAreaInset(edge: .bottom, spacing: 4) {
+            Button("Paste a link") {
+                screen = .manual
+                #if DEBUG && targetEnvironment(simulator)
+                fixtureAction = nil
+                #endif
+            }
+            .frame(minHeight: 48)
+            .buttonStyle(.plain)
+            .foregroundStyle(Ink.words)
+            .accessibilityIdentifier("pair.camera.manual")
+        }
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if fixtureCamera != nil {
+            ZStack {
+                Ink.raised
+                    .accessibilityElement()
+                    .accessibilityLabel("Simulator camera")
+                    .accessibilityIdentifier("camera.preview")
+                Button("Scan", systemImage: "qrcode.viewfinder") { fixtureAction = .scanning }
+                    .font(.largeTitle)
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 52, minHeight: 52)
+                    .buttonStyle(.plain)
+                    .disabled(fixtureAction != nil)
+                    .accessibilityIdentifier("fixture.scan")
+            }
+        } else {
+            liveCamera
+        }
+        #else
+        liveCamera
+        #endif
+    }
+
+    private var liveCamera: some View {
+        CodeScanner(found: { link in
+            guard screen == .scanning else { return }
+            receive(link)
+        }, failed: {
+            if screen == .scanning && invitation == nil { screen = .failed }
+        })
+        .accessibilityLabel("Camera")
+        .accessibilityIdentifier("camera.preview")
+    }
+
+    private var manual: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SecureField("Pairing link", text: $enteredLink, prompt: Text("Pairing link").foregroundColor(Ink.quiet))
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+                .focused($typingLink)
+                .accessibilityIdentifier("pair.link")
+                .submitLabel(.next)
+                .onSubmit { receive(enteredLink) }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    paste
+                    Spacer()
+                    next
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    paste
+                    next
+                }
+            }
+            .controlSize(.large)
+            if let problem { Text(problem).foregroundStyle(Ink.stopped) }
+        }
+    }
+
+    private var next: some View {
+        Button("Next") { receive(enteredLink) }
+            .frame(minHeight: 44)
+            .disabled(enteredLink.isEmpty)
+    }
+
+    @ViewBuilder
+    private var paste: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if fixtureCamera != nil {
+            Button("Paste", systemImage: "doc.on.clipboard") { fixtureAction = .manual }
+                .buttonStyle(.bordered)
+                .disabled(fixtureAction != nil)
+                .accessibilityIdentifier("fixture.paste")
+        } else {
+            systemPaste
+        }
+        #else
+        systemPaste
+        #endif
+    }
+
+    private var systemPaste: some View {
+        PasteButton(payloadType: String.self) { values in
+            if let link = values.first { receive(link) }
+        }
+        .tint(Color(white: 0.30))
+        .accessibilityLabel("Paste pairing link")
+    }
+
+    private func openCamera() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if fixtureCamera != nil {
+            screen = .scanning
             return
         }
         #endif
         guard DataScannerViewController.isSupported else {
-            unavailable()
+            screen = .manual
             return
         }
-        let access = await AVCaptureDevice.requestAccess(for: .video)
-        guard !Task.isCancelled, mode == .scan, invitation == nil else { return }
-        guard access && DataScannerViewController.isAvailable else {
-            unavailable()
-            return
-        }
-        problem = nil
-        scanning = true
+        let granted = await AVCaptureDevice.requestAccess(for: .video)
+        guard !Task.isCancelled, screen == .opening, invitation == nil else { return }
+        screen = .camera(granted: granted, available: DataScannerViewController.isAvailable)
     }
 
     private func receive(_ link: String) {
         guard invitation == nil else { return }
-        guard let value = Invitation(link) else {
-            problem = "Use the pairing link from Nova."
+        guard let value = screen.receive(link) else {
+            if screen == .manual { problem = "Use the pairing link from Nova." }
             return
         }
         problem = nil
-        scanning = false
         enteredLink = ""
         typingLink = false
         invitation = value
     }
 
-    private func unavailable() {
-        scanning = false
-        mode = .manual
-        problem = nil
+    #if DEBUG && targetEnvironment(simulator)
+    private func useFixture(_ url: URL, for source: PairingScreen) async {
+        defer { if fixtureAction == source { fixtureAction = nil } }
+        do {
+            let result = try await FixtureScanner.read(url, scan: source == .scanning)
+            guard !Task.isCancelled, screen == source, invitation == nil, phase != .background else { return }
+            if source == .scanning { Startup.mark("FixtureQRRead") }
+            receive(result.link)
+            if let invitation, Invitation.accepts(result.digits) {
+                submit(invitation.link, result.digits)
+                dismiss()
+            }
+        } catch {
+            guard !Task.isCancelled, screen == source, invitation == nil else { return }
+            if source == .scanning { screen = .failed }
+            else { problem = "Couldn’t read the link." }
+        }
     }
+    #endif
 }
 
 private struct CodeScanner: UIViewControllerRepresentable {
@@ -230,7 +323,7 @@ private struct CodeScanner: UIViewControllerRepresentable {
         func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
                          allItems: [RecognizedItem]) {
             for case .barcode(let code) in addedItems {
-                if let link = code.payloadStringValue { owner.found(link) }
+                owner.found(code.payloadStringValue ?? "")
             }
         }
 
@@ -253,11 +346,12 @@ enum FixtureScanner {
         let link, digits: String
     }
 
-    static func scan(_ base: URL) async throws -> (link: String, digits: String) {
+    static func read(_ base: URL, scan: Bool) async throws -> (link: String, digits: String) {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         let (data, _) = try await session.data(from: base.appending(path: "invite"))
         let join = try JSONDecoder().decode(Join.self, from: data)
+        guard scan else { return (join.link, join.digits) }
         guard let invitation = Invitation(join.link) else { throw URLError(.badServerResponse) }
         return (try readPicture(invitation.fixtureQR), join.digits)
     }

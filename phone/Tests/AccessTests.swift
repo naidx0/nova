@@ -12,6 +12,45 @@ final class AccessTests: XCTestCase {
     private let first = String(repeating: "bc", count: 32)
     private let last = String(repeating: "a1", count: 16)
 
+    func testOpeningCameraIsSeparateFromScanning() {
+        XCTAssertEqual(PairingScreen(scan: true, hasLink: false), .opening)
+        XCTAssertEqual(PairingScreen(scan: true, hasLink: true), .manual)
+        XCTAssertEqual(PairingScreen(scan: false, hasLink: false), .manual)
+        XCTAssertEqual(PairingScreen.camera(granted: true, available: true), .scanning)
+    }
+
+    func testDeniedCameraGoesStraightToPaste() {
+        XCTAssertEqual(PairingScreen.camera(granted: false, available: false), .manual)
+        XCTAssertEqual(PairingScreen.camera(granted: false, available: true), .manual)
+    }
+
+    func testBusyCameraCanBeRetriedOrBypassed() {
+        var screen = PairingScreen.camera(granted: true, available: false)
+        XCTAssertEqual(screen, .failed)
+        screen.retry()
+        XCTAssertEqual(screen, .opening)
+        screen = .manual
+        screen.retry()
+        XCTAssertEqual(screen, .manual)
+    }
+
+    func testForeignCodeStopsScanningWithoutAnInvitation() {
+        var screen = PairingScreen.scanning
+        XCTAssertNil(screen.receive("https://phone.example/other"))
+        XCTAssertEqual(screen, .failed)
+        XCTAssertNil(screen.receive("nova://join/#" + first + "." + last))
+        screen.retry()
+        XCTAssertEqual(screen, .opening)
+        screen = .scanning
+        XCTAssertNotNil(screen.receive("nova://join/#" + first + "." + last))
+    }
+
+    func testBadPasteStaysOnLinkPage() {
+        var screen = PairingScreen.manual
+        XCTAssertNil(screen.receive("not an invitation"))
+        XCTAssertEqual(screen, .manual)
+    }
+
     func testScanAndLinkAgreeAndDoNotContactTheWebPage() throws {
         let fragment = "#" + first + "." + last
         let direct = "nova://join/" + fragment

@@ -39,3 +39,29 @@ struct Invitation: Sendable {
         digits.utf8.count == 6 && digits.utf8.allSatisfy { (48...57).contains($0) }
     }
 }
+
+/// Only one camera state is visible. Late callbacks after a failure must
+/// wait for a fresh attempt, and a denied camera goes straight to the link.
+enum PairingScreen: Equatable {
+    case opening, scanning, failed, manual
+
+    init(scan: Bool, hasLink: Bool) {
+        self = scan && !hasLink ? .opening : .manual
+    }
+
+    static func camera(granted: Bool, available: Bool) -> Self {
+        guard granted else { return .manual }
+        return available ? .scanning : .failed
+    }
+
+    mutating func retry() {
+        if self == .failed { self = .opening }
+    }
+
+    mutating func receive(_ text: String) -> Invitation? {
+        guard self == .manual || self == .scanning else { return nil }
+        let invitation = Invitation(text)
+        if invitation == nil && self == .scanning { self = .failed }
+        return invitation
+    }
+}
