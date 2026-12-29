@@ -1,51 +1,28 @@
 import SwiftUI
 
-/// A computer or project can change the models on offer. The rows below always
-/// come from the same Rust projection as the composer's draft.
-struct NewWork: View {
+/// Keep the destination with the title. Each entry holds the exact address
+/// projected by Rust so equal project names on two computers remain distinct.
+struct WorkDestination: View {
     let desk: PhoneDesk
-    @Binding var choosing: Bool
-    @Environment(\.dynamicTypeSize) private var size
+    let places: WorkPlaces
+    let thread: String
 
     var body: some View {
-        if let thread = desk.current, desk.places != nil || desk.asksWho || desk.model != nil {
-            Group {
-                if size.isAccessibilitySize {
-                    Menu {
-                        options(thread)
-                    } label: {
-                        Label("Session settings", systemImage: "slider.horizontal.3")
-                            .labelStyle(.iconOnly).frame(minWidth: 48, minHeight: 48)
+        Menu {
+            if !places.projects.isEmpty {
+                Section("Project") {
+                    ForEach(places.projects) { project in
+                        Button {
+                            desk.press(project.select(thread: thread))
+                        } label: {
+                            Text(project.name)
+                            Text([project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
+                        }
+                        .accessibilityIdentifier("work.project")
                     }
-                    .accessibilityValue([desk.places?.computer, desk.places?.project, desk.model?.first]
-                        .compactMap { $0 }.joined(separator: ", "))
-                    .accessibilityIdentifier("work.settings")
-                } else {
-                    HStack(spacing: 12) { options(thread) }
                 }
             }
-            .padding(.horizontal, 6)
-            .font(.footnote)
-            .tint(Ink.quiet)
-            .disabled(desk.locked)
-            .onChange(of: desk.asksWho, initial: true) { _, asks in
-                if asks { showModels(thread) }
-            }
-            .sheet(isPresented: $choosing) {
-                ModelSheet(desk: desk, thread: thread)
-                    .presentationDetents([.medium, .large])
-            }
-        }
-    }
-
-    private func showModels(_ thread: String) {
-        choosing = desk.press(.init(action: .models, thread: thread))
-    }
-
-    @ViewBuilder
-    private func options(_ thread: String) -> some View {
-        if let places = desk.places {
-            Menu {
+            Section("Computer") {
                 ForEach(places.computers, id: \.n) { computer in
                     Button {
                         desk.press(computer.select(thread: thread))
@@ -53,52 +30,77 @@ struct NewWork: View {
                         Text(computer.name)
                         Text(computer.words)
                     }
+                    .accessibilityIdentifier("work.computer")
                 }
-            } label: {
-                WorkLabel(name: places.computer ?? "Computer", sign: "desktopcomputer")
             }
-            .accessibilityLabel("Computer")
-            .accessibilityValue(places.computer ?? "")
-            .accessibilityIdentifier("work.computer")
-
-            Menu {
-                ForEach(places.projects) { project in
-                    Button {
-                        desk.press(project.select(thread: thread))
-                    } label: {
-                        Text(project.name)
-                        Text([project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
-                    }
-                }
-            } label: {
-                WorkLabel(name: places.project, sign: "folder")
-            }
-            .accessibilityLabel("Project")
-            .accessibilityValue(places.project)
-            .accessibilityIdentifier("work.project")
+        } label: {
+            Label("Project and computer", systemImage: "folder")
+                .labelStyle(.iconOnly)
         }
-        if let names = desk.model {
-            let model = names.filter { !$0.isEmpty }.joined(separator: ", ")
-            Button {
-                showModels(thread)
-            } label: {
-                WorkLabel(name: model, sign: "cpu")
-            }
-            .accessibilityLabel("Agent and model")
-            .accessibilityValue(model)
-            .accessibilityIdentifier("work.model")
-        }
+        .accessibilityValue([places.computer, places.project].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityIdentifier("work.destination")
+        .disabled(desk.locked)
     }
 }
 
-private struct WorkLabel: View {
-    let name: String
-    let sign: String
+/// The draft and selected model come from the same Rust projection.
+struct NewWork: View {
+    let desk: PhoneDesk
+    @Binding var choosing: Bool
 
     var body: some View {
-        Label(name, systemImage: sign).fixedSize(horizontal: false, vertical: true)
-        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
+        if let thread = desk.current, desk.asksWho || desk.model != nil || choosing {
+            Group {
+                if let model = desk.model?.first, !model.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        modelButton(model, thread: thread)
+                        ScrollView(.horizontal) {
+                            modelButton(model, thread: thread)
+                        }
+                        .scrollIndicators(.hidden)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            }
+            .padding(.horizontal, 12)
+            .onChange(of: desk.asksWho, initial: true) { _, asks in
+                if asks && !choosing { showModels(thread) }
+            }
+            .sheet(isPresented: $choosing) {
+                ModelSheet(desk: desk, thread: thread)
+                    .presentationDetents([.medium, .large])
+                    .modifier(NovaSheetGlass())
+            }
+        }
+    }
+
+    private func modelButton(_ model: String, thread: String) -> some View {
+        Button {
+            showModels(thread)
+        } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: model)
+                Image(systemName: "chevron.down")
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(Ink.quiet)
+            .fixedSize()
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Agent and model")
+        .accessibilityValue((desk.model ?? []).filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityIdentifier("work.model")
+        .disabled(desk.locked)
+    }
+
+    private func showModels(_ thread: String) {
+        choosing = desk.press(.init(action: .models, thread: thread))
     }
 }
 

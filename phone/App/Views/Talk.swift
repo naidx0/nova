@@ -13,6 +13,10 @@ struct Talk: View {
     private var title: String { desk.places == nil ? desk.session?.name ?? "Nova" : "New session" }
 
     private var subtitle: Text {
+        if let places = desk.places {
+            let destination = [places.computer, places.project].compactMap { $0 }.joined(separator: ", ")
+            return Text(verbatim: destination)
+        }
         let session = desk.session
         let state: String
         if session?.state == "asks" {
@@ -22,9 +26,9 @@ struct Talk: View {
         } else if session?.state == "working" {
             state = "Working"
         } else {
-            state = desk.places == nil ? "Resting" : ""
+            state = "Resting"
         }
-        guard let computer = session?.computer ?? desk.places?.computer else { return Text(state) }
+        guard let computer = session?.computer else { return Text(state) }
         let machine = Image(systemName: "desktopcomputer")
         if let project = session?.project, !project.isEmpty {
             return Text("\(state)   \(machine) \(computer)   \(Image(systemName: "folder")) \(project)")
@@ -45,6 +49,13 @@ struct Talk: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(subtitle)
+        .toolbar {
+            if let places = desk.places, let thread = desk.current {
+                ToolbarItem(placement: .topBarTrailing) {
+                    WorkDestination(desk: desk, places: places, thread: thread)
+                }
+            }
+        }
     }
 
     // The transcript extends under the glass. Measure the readable end at

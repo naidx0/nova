@@ -81,7 +81,9 @@ struct Composer: View {
                         field(address)
                         HStack(spacing: 8) {
                             PhotoButton(desk: desk)
-                            if focused || desk.asksWho || choosing { NewWork(desk: desk, choosing: $choosing) }
+                            if focused || desk.asksWho || choosing {
+                                NewWork(desk: desk, choosing: $choosing)
+                            }
                             Spacer(minLength: 0)
                             action(address)
                         }
@@ -93,7 +95,9 @@ struct Composer: View {
                     }
                 }
             }
-            if !size.isAccessibilitySize && (focused || desk.asksWho || choosing) { NewWork(desk: desk, choosing: $choosing) }
+            if !size.isAccessibilitySize && (focused || desk.asksWho || choosing) {
+                NewWork(desk: desk, choosing: $choosing)
+            }
         }
         .onChange(of: desk.places != nil, initial: true) { _, fresh in
             if fresh { focused = true }
