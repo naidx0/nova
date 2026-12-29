@@ -10,6 +10,7 @@ enum Ink {
     static let blackRaised = Color(red: 24/255, green: 24/255, blue: 24/255)
     static let blackChosen = Color(red: 34/255, green: 34/255, blue: 34/255)
     static let words = Color(red: 245/255, green: 245/255, blue: 245/255)
+    static let words3 = Color(red: 166/255, green: 166/255, blue: 166/255)
     static let answer = Color(red: 237/255, green: 237/255, blue: 237/255)
     static let quiet = Color(red: 180/255, green: 180/255, blue: 180/255)
     static let step = Color(red: 168/255, green: 168/255, blue: 168/255)

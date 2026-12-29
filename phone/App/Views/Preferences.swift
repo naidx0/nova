@@ -122,7 +122,7 @@ struct UsageView: View {
                 Text("\(limit.percent)% used").monospacedDigit().foregroundStyle(Ink.words)
             }
             ProgressView(value: Double(limit.percent), total: 100)
-                .tint(Ink.answer)
+                .tint(limit.nearly == true ? Ink.words : Ink.words3)
                 .accessibilityHidden(true)
             if !limit.until.isEmpty {
                 Label(limit.until, systemImage: "arrow.clockwise")

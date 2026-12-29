@@ -10,12 +10,13 @@ final class ActivityTests: XCTestCase {
             "computers":[{"n":0,"name":"A","laptop":false,"deviceSign":"studio","words":"","reach":"Here"},
                          {"n":1,"name":"A","laptop":true,"deviceSign":"macbook","words":"","reach":"Here"}],
             "threads":[{"id":"1","name":"B","computer":"A","laptop":true,"deviceSign":"macbook","state":"working"}],
-            "limits":[{"provider":"Demo","computer":"A","laptop":false,"deviceSign":"studio","name":"Week","percent":4,"until":""}]
+            "limits":[{"provider":"Demo","computer":"A","laptop":false,"deviceSign":"studio","name":"Week","percent":94,"nearly":true,"until":""}]
         }}
         """#.utf8))
         XCTAssertEqual(desk.computers.map(\.deviceSign), ["studio", "macbook"])
         XCTAssertEqual(desk.threads[0].deviceSign, "macbook")
         XCTAssertEqual(desk.limits[0].deviceSign, "studio")
+        XCTAssertEqual(desk.limits[0].nearly, true)
     }
 
     func testWorkingActivityIdentifiesTheComputerWithoutAStep() throws {

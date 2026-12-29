@@ -138,4 +138,5 @@ struct PlanLimit: Decodable, Sendable {
     let computer: String?
     let deviceSign: String?
     let percent: Int
+    let nearly: Bool?
 }

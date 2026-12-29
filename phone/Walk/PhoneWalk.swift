@@ -247,6 +247,7 @@ final class PhoneWalk: XCTestCase {
         try reveal(options.element(boundBy: 1), in: inbox)
         try require(options.element(boundBy: 0).label.contains("Fastest"))
         try require(options.element(boundBy: 1).label.contains("Fewest changes"))
+        try require(options.element(boundBy: 1).frame.height >= 48)
         try picture("27 InboxActions")
         let letter = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "New gate for the island ferry")).firstMatch
         try reveal(letter, in: inbox)
@@ -311,6 +312,15 @@ final class PhoneWalk: XCTestCase {
         step = "Usage"
         app.buttons["usage"].tap()
         try require(app.navigationBars["Usage"].waitForExistence(timeout: 10))
+        if session == nil {
+            for amount in ["94% used", "39% used"] {
+                let usage = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", amount, amount)
+                let meter = app.descendants(matching: .any).matching(usage).firstMatch
+                try require(meter.waitForExistence(timeout: 15))
+                try require(meter.isHittable)
+            }
+            try require(!app.staticTexts["No plan limits reported yet."].exists)
+        }
         try picture("22 Usage")
         app.buttons["chats"].tap()
         if let session { try require(session.waitForExistence(timeout: 10)) }

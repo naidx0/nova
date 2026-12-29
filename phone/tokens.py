@@ -9,7 +9,7 @@ output = root / "App/Views/Ink.swift"
 colors = {
     "night": "navigation", "page": "page", "raised": "raised",
     "ultra": "black-frame", "blackRaised": "black-raised", "blackChosen": "black-chosen",
-    "words": "words", "answer": "answer", "quiet": "nav-meta", "step": "step",
+    "words": "words", "words3": "words3", "answer": "answer", "quiet": "nav-meta", "step": "step",
     "navQuiet": "nav-quiet", "navName": "nav-name", "navWorking": "nav-working",
     "working": "good", "ask": "ask", "stopped": "stopped", "onWhite": "on-white",
     "linear": "linear", "sentry": "sentry", "claude": "claude", "codex": "codex", "grok": "grok",

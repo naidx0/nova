@@ -226,7 +226,7 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
                 plan.limits.into_iter().map(move |limit| {
                     json!({
                         "provider":plan.name, "computer":plan.computer, "laptop":plan.laptop, "deviceSign":sign, "name":limit.name,
-                        "percent":limit.percent, "until":limit.until
+                        "percent":limit.percent, "until":limit.until, "nearly":limit.nearly
                     })
                 })
             })
