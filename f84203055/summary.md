@@ -1,0 +1,5 @@
+Simulator display callbacks {'stagesMS': {'FirstCoreResponse': 5770.270125000025, 'ContentAppeared': 6151.993749999974, 'FixtureRequested': 1372.8510416667632, 'FirstDisplayCallback': 6416.727374999937, 'DeskStarted': 5662.24529166675, 'GateReady': 1372.6805416665684, 'OpeningDesk': 5640.385041666605, 'AppInit': 33.62274999994952, 'FixtureReceived': 5640.36129166675}, 'launchToFrameMS': 9128.140291666568, 'liveUpdates': 196, 'emptyFrameMS': 1259.9553333332096, 'firstFrameRatio': 5.0928108298024135, 'words': 10000, 'finishedRowRedraws': 0, 'firstFrameMS': 6416.714166666679, 'stream': {'cadenceHz': 60.00000000005457, 'missed': 188, 'longestGapMS': 621.8051250000372, 'frames': 796, 'elapsedMS': 16405.699499999857}, 'closedBlocksRendered': 199, 'control': {'cadenceHz': 60.00000000005457, 'missed': 13, 'longestGapMS': 205.56937500009553, 'frames': 4, 'elapsedMS': 277.6338333333115}, 'closedBlockRedraws': 0}
+phone passed on iPhone 17 Pro Max. Ultra dark 0. Largest type 0.
+Cold launch took at least one second.
+Missed 188 display callbacks during streaming.
+Launch exceeded twice the empty SwiftUI control.
