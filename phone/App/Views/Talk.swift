@@ -89,6 +89,14 @@ struct Talk: View {
                     reading = false
                 }
             }
+            .onChange(of: desk.revision) { _, _ in
+                if follows && !reading { reader.scrollTo("talk.bottom", anchor: .bottom) }
+            }
+            .onScrollGeometryChange(for: CGSize.self) { geometry in
+                geometry.containerSize
+            } action: { _, _ in
+                if follows && !reading { reader.scrollTo("talk.bottom", anchor: .bottom) }
+            }
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottomTrailing) {
                 if !follows {
