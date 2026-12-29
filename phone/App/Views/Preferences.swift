@@ -155,6 +155,7 @@ private struct ComputerStatus: View {
 struct SettingsView: View {
     let desk: PhoneDesk
     let pair: (PairMode) -> Void
+    @Environment(\.dynamicTypeSize) private var size
     @AppStorage("liveDetails") private var liveDetails = false
     @AppStorage("ultraDark") private var ultra = false
 
@@ -176,17 +177,33 @@ struct SettingsView: View {
                 .accessibilityIdentifier("pair.more")
                 .disabled(desk.pairing)
             }
+            .listRowSeparator(.hidden)
             .listRowBackground(surface)
 
             Section {
-                Picker(selection: $ultra) {
-                    Label("Night", systemImage: "moon").tag(false)
-                    Label("Ultra dark", systemImage: "moon.fill").tag(true)
+                Menu {
+                    Picker("Appearance", selection: $ultra) {
+                        Label("Night", systemImage: "moon").tag(false)
+                        Label("Ultra dark", systemImage: "moon.fill").tag(true)
+                    }
                 } label: {
-                    Label("Appearance", systemImage: "circle.lefthalf.filled")
+                    let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) :
+                        AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        Label("Appearance", systemImage: "circle.lefthalf.filled")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 8) {
+                            Image(systemName: ultra ? "moon.fill" : "moon")
+                            Text(ultra ? "Ultra dark" : "Night")
+                            Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                        }
+                        .foregroundStyle(Ink.quiet)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .pickerStyle(.menu)
-                .frame(minHeight: 44)
+                .accessibilityLabel("Appearance")
+                .accessibilityValue(ultra ? "Ultra dark" : "Night")
             }
             .listRowBackground(surface)
 
