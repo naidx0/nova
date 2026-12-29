@@ -5,6 +5,7 @@ struct Composer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var composing: ComposerTarget?
+    @State private var choosing = false
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -41,7 +42,7 @@ struct Composer: View {
                         field(address)
                         HStack(spacing: 8) {
                             PhotoButton(desk: desk)
-                            if focused || desk.asksWho { NewWork(desk: desk) }
+                            if focused || desk.asksWho || choosing { NewWork(desk: desk, choosing: $choosing) }
                             Spacer(minLength: 0)
                             action(address)
                         }
@@ -54,7 +55,7 @@ struct Composer: View {
                     }
                 }
             }
-            if !size.isAccessibilitySize && (focused || desk.asksWho) { NewWork(desk: desk) }
+            if !size.isAccessibilitySize && (focused || desk.asksWho || choosing) { NewWork(desk: desk, choosing: $choosing) }
         }
         .onChange(of: desk.places != nil, initial: true) { _, fresh in
             if fresh { focused = true }

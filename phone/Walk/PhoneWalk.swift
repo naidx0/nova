@@ -90,9 +90,10 @@ final class PhoneWalk: XCTestCase {
         picture("18 PairingLink")
         app.buttons["Cancel"].tap()
         join.tap()
-        let session = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+        let session = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@ AND NOT (label CONTAINS 'Connecting')",
                                                         "Harbour lights", "Studio")).firstMatch
         XCTAssertTrue(session.waitForExistence(timeout: 40))
+        XCTAssertTrue(session.wait(for: \.isHittable, toEqual: true, timeout: 10))
         picture("02 Sessions")
         app.buttons["Computers"].tap()
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 10))

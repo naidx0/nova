@@ -4,7 +4,7 @@ import SwiftUI
 /// come from the same Rust projection as the composer's draft.
 struct NewWork: View {
     let desk: PhoneDesk
-    @State private var choosing = false
+    @Binding var choosing: Bool
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
