@@ -45,12 +45,17 @@ final class PhoneWalk: XCTestCase {
 
     func testAtTheDesk() async throws {
         let environment = ProcessInfo.processInfo.environment
-        let control = try XCTUnwrap(environment["NOVA_FIXTURE"])
+        let control = try XCTUnwrap(environment["NOVA_WALK_URL"])
         app.launchEnvironment["NOVA_FIXTURE"] = control
         print("Scenario " + (environment["NOVA_CASE"] ?? "default"))
         app.launchArguments += ["-ultraDark", environment["NOVA_ULTRA"] == "1" ? "YES" : "NO"]
         if environment["NOVA_LARGE_TEXT"] == "1" {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        let measure = environment["NOVA_CASE"] == "phone"
+        if measure {
+            app.launchEnvironment["NOVA_METRICS"] = "1"
+            app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
         }
         app.launch()
         let join = app.buttons["pair"]
@@ -134,5 +139,74 @@ final class PhoneWalk: XCTestCase {
         XCTAssertEqual(ended.sent, 3)
         XCTAssertEqual(ended.paired, 1)
         XCTAssertTrue(ended.relay)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let newSession = app.buttons["newSession"]
+        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+        newSession.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Check the tide")
+        picture("11 New")
+        app.buttons["send"].tap()
+        XCTAssertTrue(words("High tide at noon.", live: false).waitForExistence(timeout: 20))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+
+        // A different session on the computer needs permission while the phone stays on Home.
+        try await post("permission", on: base)
+        let homeAllow = app.buttons["home.allow"]
+        XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
+        picture("12 Home")
+        homeAllow.tap()
+        XCTAssertTrue(homeAllow.waitForNonExistence(timeout: 20))
+        XCTAssertTrue(newSession.exists)
+        app.buttons["inbox"].tap()
+        let card = app.buttons["inbox.row"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        if card.value as? String == "Collapsed" { card.tap() }
+        let clear = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "inbox.action", "Take it off this list"
+        )).firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 12))
+        picture("13 Inbox")
+        clear.tap()
+        let confirm = app.buttons["inbox.confirm"]
+        if confirm.waitForExistence(timeout: 1) { confirm.tap() }
+        XCTAssertTrue(card.waitForNonExistence(timeout: 15))
+        picture("14 Cleared")
+        let final = try await witness(base)
+        XCTAssertEqual(final.allowed, 2)
+        XCTAssertEqual(final.sent, 5)
+        XCTAssertEqual(final.paired, 1)
+        XCTAssertTrue(final.relay)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+        try await post("day", on: base)
+        XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
+        picture("15 Sessions")
+        let dock = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Dock colours")).firstMatch
+        for _ in 0..<5 where !dock.isHittable { app.swipeUp() }
+        XCTAssertTrue(dock.isHittable)
+        dock.tap()
+        let changes = app.buttons["Changes"]
+        XCTAssertTrue(changes.waitForExistence(timeout: 15))
+        changes.tap()
+        XCTAssertTrue(app.navigationBars["Changes"].waitForExistence(timeout: 10))
+        picture("16 Changes")
+
+        guard measure else { return }
+        app.buttons["Done"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Read the logbook")
+        app.buttons["send"].tap()
+        // Keep accessibility snapshots out of the measured ten-second stream.
+        try await Task.sleep(for: .seconds(11))
+        let end = app.staticTexts["All harbour checks are complete and the log is closed."]
+        XCTAssertTrue(end.waitForExistence(timeout: 45))
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 10))
+        picture("17 Logbook")
     }
 }

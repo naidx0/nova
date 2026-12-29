@@ -46,3 +46,60 @@ async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
         result.expect("host");
     }).await.expect("walk completed");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_window_requests_permission_and_reports_failure_after_allow() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
+    let addr = listener.local_addr().expect("port").to_string();
+    let walk = async {
+        let invite = call(&addr, "GET /invite").await;
+        let client = online(invite["relay"].as_str().expect("relay")).await.expect("phone");
+        let road = client.pair(invite["link"].as_str().expect("link"), invite["digits"].as_str().expect("digits"))
+            .await.expect("pair");
+        let mut phone = Window::new(road, Saved::new(), 47);
+        phone.until(|w| w.here() && w.agents && w.listed).await.expect("list");
+        let thread = *phone.desk.threads().iter().find(|id| phone.desk.thing(**id).is_some_and(|t| t.name == "Harbour lights")).expect("session");
+        call(&addr, "POST /permission").await;
+        phone.until(|w| !w.desk.questions(thread).is_empty()).await.expect("home notice");
+        let ask = phone.desk.questions(thread).into_iter().find(|q| q.open && q.wants.is_some()).expect("permission").id;
+        phone.desk.answer(thread, ask, nova_model::Answer::Allow);
+        phone.until(|w| w.desk.needs().iter().any(|need| matches!(need, nova_desk::Need::Decision(_))))
+            .await.expect("failure waiting in inbox");
+        let proof = call(&addr, "GET /proof").await;
+        assert_eq!(proof["allowed"], 1);
+        call(&addr, "POST /day").await;
+        phone.until(|w| w.desk.threads().len() == 5 && w.desk.threads().iter().any(|id|
+            w.desk.thing(*id).is_some_and(|t| t.name == "Harbour map") && !w.desk.questions(*id).is_empty()))
+            .await.expect("day loaded");
+        let dock = *phone.desk.threads().iter().find(|id| phone.desk.thing(**id).is_some_and(|t| t.name == "Dock colours")).expect("dock");
+        phone.open(dock).await.expect("dock loaded");
+        assert!(phone.view(dock).iter().any(|(own, text)| !own && text.contains("~~~diff")));
+        call(&addr, "POST /quit").await;
+        client.close().await;
+    };
+    timeout(Duration::from_secs(60), async {
+        let (result, _) = tokio::join!(serve(listener), walk);
+        result.expect("host");
+    }).await.expect("completed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_an_invitation_does_not_end_the_walk() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
+    let addr = listener.local_addr().expect("port").to_string();
+    // Queue a complete request, then reset the connection before serve can write a response.
+    let mut cancelled = TcpStream::connect(&addr).await.expect("connect");
+    cancelled.write_all(format!("GET /invite HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes()).await.expect("request");
+    #[allow(deprecated)]
+    cancelled.set_linger(Some(Duration::ZERO)).expect("reset");
+    drop(cancelled);
+    let walk = async {
+        let proof = call(&addr, "GET /proof").await;
+        assert_eq!(proof["paired"], 0);
+        call(&addr, "POST /quit").await;
+    };
+    timeout(Duration::from_secs(45), async {
+        let (result, _) = tokio::join!(serve(listener), walk);
+        result.expect("host");
+    }).await.expect("walk completed");
+}

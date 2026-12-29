@@ -17,6 +17,7 @@ struct HostWalk {
     }
 
     private enum Failure: Error {
+        case newSession, home, inbox, clear, day, changes, logbook
         case control, invitation, pairing, list, open, send, reply, witness, stream, permission, steer, stop, offline, reconnect
     }
 
@@ -130,6 +131,77 @@ struct HostWalk {
         let resumed: Proof = try await read(base.appending(path: "proof"))
         guard resumed.sent == 3, resumed.paired == 1, resumed.relay else { throw Failure.reconnect }
         print("The queued message arrived once on reconnection.")
+
+        desk.path = []
+        guard desk.press(.init(action: .new)) else { throw Failure.newSession }
+        try await wait(desk, for: .newSession) {
+            desk.current != nil && desk.current != thread && desk.reading && !desk.locked
+        }
+        let tide = desk.current
+        desk.edit("Check the tide")
+        desk.send()
+        try await wait(desk, for: .newSession) {
+            desk.session?.computer == "Studio" && desk.rows.contains { $0.live == false && $0.text == "High tide at noon." }
+        }
+        desk.path = []
+        guard desk.press(.init(action: .active, reading: false)) else { throw Failure.home }
+        try await post(base, "permission")
+        try await wait(desk, for: .home) { desk.needs.contains { $0.thread == thread } }
+        guard let question = desk.needs.first(where: { $0.thread == thread }),
+              let index = question.row.choices?.firstIndex(of: "Allow"),
+              desk.current == tide, !desk.reading,
+              desk.press(.init(action: .answerHome, thread: thread, ask: question.row.ask, picks: [index])) else {
+            throw Failure.home
+        }
+        try await wait(desk, for: .inbox) {
+            desk.needs.isEmpty && desk.inbox?.rows.contains { $0.seen != nil } == true && !desk.locked
+        }
+        let home: Proof = try await read(base.appending(path: "proof"))
+        guard home.allowed == 2, home.sent == 5, desk.current == tide, !desk.reading else { throw Failure.home }
+        print("A new session received a reply. Home answered a different session without switching.")
+
+        desk.showInbox()
+        guard let row = desk.inbox?.rows.first(where: { $0.seen != nil }) else { throw Failure.inbox }
+        if row.card == nil {
+            guard desk.press(.init(action: .turn, at: row.at)) else { throw Failure.inbox }
+            try await wait(desk, for: .inbox) {
+                desk.inbox?.rows.contains { $0.at == row.at && $0.card != nil } == true && !desk.locked
+            }
+        }
+        guard let open = desk.inbox?.rows.first(where: { $0.at == row.at }),
+              let clear = open.actions.first(where: { $0.words == "Take it off this list" }),
+              let command = clear.command(in: open, confirmed: true), desk.press(command) else { throw Failure.clear }
+        try await wait(desk, for: .clear) {
+            desk.inbox?.count.first == 0 && desk.inbox?.rows.contains { $0.at == row.at } == false
+        }
+        print("Cleared the engine failure from the Inbox.")
+
+        desk.path = []
+        try await post(base, "day")
+        try await wait(desk, for: .day) {
+            desk.threads.count == 6 && !desk.needs.isEmpty && desk.workingCount > 0
+        }
+        guard let dock = desk.threads.first(where: { $0.name == "Dock colours" }) else { throw Failure.day }
+        desk.open(dock.id)
+        try await wait(desk, for: .changes) {
+            desk.current == dock.id && desk.rows.contains { row in
+                guard row.md == true, row.live == false, let text = row.text else { return false }
+                return ReadingBlock.parse(text).contains(.diff("-let opacity = 0.4\n+let opacity = 1.0"))
+            }
+        }
+        print("Six sessions loaded. Read the finished diff from Dock colours.")
+
+        desk.edit("Read the logbook")
+        desk.send()
+        let page = { desk.rows.first { $0.md == true && $0.text?.hasPrefix("The pier lights") == true } }
+        try await wait(desk, for: .logbook) { page()?.live == true }
+        guard let partial = page() else { throw Failure.logbook }
+        try await wait(desk, for: .logbook) { page()?.live == false }
+        guard let final = page(), final.id == partial.id, let answer = final.text,
+              answer.count > (partial.text?.count ?? 0),
+              answer.hasSuffix("All harbour checks are complete and the log is closed."),
+              answer.split(whereSeparator: { $0.isWhitespace }).count == 10_000 else { throw Failure.logbook }
+        print("One live answer grew to exactly 10,000 words.")
     }
 
     static func main() async {

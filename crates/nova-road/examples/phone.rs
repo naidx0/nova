@@ -46,7 +46,7 @@ async fn online(url: &str) -> Trial<Device> {
     Ok(device)
 }
 
-async fn session(folder: &Path) -> Trial<()> {
+async fn session(folder: &Path) -> Trial<nova_model::ThingId> {
     let mut owner = Window::new(nova_link::Local::of(folder)?, Saved::new(), 31);
     owner.until(|w| w.listed && w.here() && w.agents).await.map_err(|_| "owner list")?;
     let id = owner.desk.new_tab(nova_desk::Strip::Agent);
@@ -56,6 +56,54 @@ async fn session(folder: &Path) -> Trial<()> {
         .until(|w| w.desk.thing(id).is_some_and(|t| t.rev > 0 && t.name == "Harbour lights"))
         .await
         .map_err(|_| "create remote thread")?;
+    Ok(id)
+}
+
+// The computer asks while the phone has a different conversation open.
+async fn permission(folder: &Path, id: nova_model::ThingId) -> Trial<()> {
+    let mut owner = Window::new(nova_link::Local::of(folder)?, Saved::new(), 32);
+    owner.until(|w| w.listed && w.here() && w.agents).await.map_err(|_| "owner list")?;
+    owner.open(id).await.map_err(|_| "read original session")?;
+    owner.say(id, "Verify the chart").map_err(|_| "request a check")?;
+    owner.until(|w| w.desk.questions(id).iter().any(|q| q.wants.is_some())).await.map_err(|_| "permission")?;
+    Ok(())
+}
+
+// Four more sessions beside the original one and the one started from the phone.
+async fn day(folder: &Path) -> Trial<()> {
+    let mut owner = Window::new(nova_link::Local::of(folder)?, Saved::new(), 33);
+    owner.until(|w| w.listed && w.here() && w.agents).await.map_err(|_| "owner list")?;
+    for (name, prompt) in [
+        ("Route notes", ""),
+        ("Departure board", "Check the ferry times"),
+        ("Dock colours", "Brighten the pier labels"),
+        ("Harbour map", "Refresh the map"),
+    ] {
+        let id = owner.desk.new_tab(nova_desk::Strip::Agent);
+        let pick = owner.desk.pick_of(id);
+        owner.desk.start(id, nova_model::Kind::Thread { pick }, name);
+        owner
+            .until(|w| w.desk.thing(id).is_some_and(|t| t.rev > 0 && t.name == name))
+            .await
+            .map_err(|_| "make session")?;
+        if prompt.is_empty() {
+            continue;
+        }
+        owner.say(id, prompt).map_err(|_| "seed a turn")?;
+        owner
+            .until(|w| match name {
+                "Departure board" => {
+                    w.desk.thing(id).is_some_and(|t| matches!(t.mark, nova_model::Mark::Working { .. }))
+                }
+                "Harbour map" => !w.desk.questions(id).is_empty(),
+                _ => {
+                    w.view(id).iter().any(|(own, text)| !own && text.contains("+let opacity = 1.0"))
+                        && w.desk.thing(id).is_some_and(|t| !matches!(t.mark, nova_model::Mark::Working { .. }))
+                }
+            })
+            .await
+            .map_err(|_| "reach requested state")?;
+    }
     Ok(())
 }
 
@@ -116,6 +164,27 @@ async fn request(socket: &mut TcpStream) -> Trial<String> {
     Ok(action.into())
 }
 
+// One answer in 200 increments. The last line is visible only when the entire log arrives.
+fn logbook() -> String {
+    let page = [
+        "The pier lights passed inspection before the first ferry arrived.",
+        "A second check confirmed full contrast in the dark theme.",
+        "The outer buoys remained visible even during the morning fog.",
+        "All four stations reported matching timings for the next crossing.",
+    ].join(" ");
+    let mut script = String::new();
+    for i in 1..=200 {
+        let start = if i == 1 { "say " } else { "sleep 50\nmore \\n\\n" };
+        let end = if i == 200 {
+            "\\nAll harbour checks are complete and the log is closed."
+        } else {
+            " The next crew will repeat these checks after high tide."
+        };
+        script.push_str(&format!("{start}{page}{end}\n"));
+    }
+    script
+}
+
 async fn serve(listener: TcpListener) -> Trial<()> {
     let first = relay((Ipv4Addr::LOCALHOST, 0).into()).await?;
     let address = first.http_addr().ok_or("no relay")?;
@@ -127,8 +196,14 @@ async fn serve(listener: TcpListener) -> Trial<()> {
     let turns = folder.join("turns");
     // Hold a real partial response until the walk has seen it, regardless of simulator speed.
     let plays = json!({
+        "Check the ferry times": "run cargo test --test departures ## Compare the island routes\nwait",
+        "Brighten the pier labels": "ran cargo test --test colours => 4 passed\nsay The pier labels now use full contrast.\\n\\n~~~diff\\n-let opacity = 0.4\\n+let opacity = 1.0\\n~~~",
+        "Refresh the map": "ask make map-tiles",
         "Check the beacon": "say The beacon\nhold\nmore \\sis offline.\nask cargo test --test beacon\nwait",
-        "Check again": "say The light is back."
+        "Check again": "say The light is back.",
+        "Read the logbook": logbook(),
+        "Check the tide": "say High tide at noon.",
+        "Verify the chart": "ask cargo test --test chart\nfail The tide table is missing."
     });
     std::fs::write(folder.join("plays.json"), plays.to_string())?;
     let options = Options {
@@ -141,7 +216,7 @@ async fn serve(listener: TcpListener) -> Trial<()> {
         keys: None,
     };
     let _host = Within::new(options, Some(Box::new(device.door())));
-    timeout(Duration::from_secs(20), session(&folder)).await??;
+    let harbour = timeout(Duration::from_secs(20), session(&folder)).await??;
     println!("http://{}", listener.local_addr()?);
     std::io::stdout().flush()?;
     loop {
@@ -155,6 +230,14 @@ async fn serve(listener: TcpListener) -> Trial<()> {
             "GET /proof" => proof(&device, &turns)?,
             "POST /continue" => {
                 std::fs::write(folder.join("go"), [])?;
+                json!(true)
+            }
+            "POST /day" => {
+                timeout(Duration::from_secs(20), day(&folder)).await??;
+                json!(true)
+            }
+            "POST /permission" => {
+                timeout(Duration::from_secs(15), permission(&folder, harbour)).await??;
                 json!(true)
             }
             "POST /pause" => {
@@ -178,9 +261,13 @@ async fn serve(listener: TcpListener) -> Trial<()> {
             "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
-        socket.write_all(headers.as_bytes()).await?;
-        socket.write_all(body.as_bytes()).await?;
-        socket.shutdown().await?;
+        // URLSession may cancel after sending its request. Only this connection is lost.
+        let response = async {
+            socket.write_all(headers.as_bytes()).await?;
+            socket.write_all(body.as_bytes()).await?;
+            socket.shutdown().await
+        };
+        let _ = timeout(Duration::from_secs(3), response).await;
         if action == "POST /quit" {
             break;
         }
