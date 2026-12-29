@@ -17,6 +17,32 @@ final class InboxTests: XCTestCase {
     ]}
     """#
 
+    func testDenialIsShownBesideApprovalWithItsOriginalRevision() throws {
+        let row = try JSONDecoder().decode(InboxRow.self, from: Data(#"""
+        {"at":"ask","seen":"v4","card":{
+            "title":"Beacon","from":"Studio","came":"","busy":false,"why":[],"speaks":[],
+            "buttons":[{"n":2,"words":"Allow","main":true},
+                       {"n":5,"words":"Do not allow","alternative":true},
+                       {"n":6,"words":"Later","quiet":true}]}}
+        """#.utf8))
+        XCTAssertEqual(row.primary?.label, "Allow")
+        XCTAssertEqual(row.alternative?.label, "Do not allow")
+        XCTAssertEqual(row.alternative?.command(in: row)?.button, 5)
+        XCTAssertEqual(row.alternative?.command(in: row)?.seen, "v4")
+        XCTAssertEqual(row.secondary.map(\.label), ["Later"])
+    }
+
+    func testConversationOpensWhileLettersStillExpand() throws {
+        let notice = try JSONDecoder().decode(InboxRow.self, from: Data(#"{"at":"talk 7-host","talk":"7-host","conversation":[{"id":5,"mine":false,"who":"Dock","text":"Tide?"}]}"#.utf8))
+        let row = try JSONDecoder().decode(InboxState.self, from: Data(sample.utf8)).rows[0]
+        XCTAssertEqual(notice.tap.action, .turn)
+        XCTAssertNil(notice.tap.thread)
+        XCTAssertEqual(notice.tap.at, "talk 7-host")
+        XCTAssertEqual(notice.conversation?.first?.text, "Tide?")
+        XCTAssertEqual(row.tap.action, .turn)
+        XCTAssertEqual(row.tap.at, "one")
+    }
+
     func testReplyAndConfirmationUseTheRevisionThatWasRead() throws {
         let state = try JSONDecoder().decode(InboxState.self, from: Data(sample.utf8))
         let row = try XCTUnwrap(state.rows.first)

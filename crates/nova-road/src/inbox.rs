@@ -8,7 +8,7 @@ use nova_desk::{
     through::{At, Row, Then, Through},
     words,
 };
-use nova_model::{Does, Kind, Ms, ThingId};
+use nova_model::{Answer, Does, Kind, Ms, ThingId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -125,6 +125,16 @@ impl Inbox {
         let action = serde_json::from_str(message).ok()?;
         d.nova()?;
         Some(match action {
+            Action::Turn { at } if of_talk(&at).is_some() => {
+                let id = of_talk(&at)?;
+                d.waiting().find(|it| it.id == id && it.card.is_none())?;
+                if d.came().talk.as_ref().is_some_and(|talk| talk.0 == id) {
+                    d.shut_talk();
+                } else {
+                    d.open_talk(id);
+                }
+                Then::Nothing
+            }
             Action::Turn { at } => {
                 let at = self.find(d, &at)?;
                 self.0.toggle(at);
@@ -197,6 +207,9 @@ impl Inbox {
         let talks = d.waiting().filter(|it| it.card.is_none()).map(|it| {
             let url = it.url.as_ref().filter(|it| it.starts_with("https://"));
             let mut row = json!({"at":format!("talk {}", it.id), "talk":it.id.to_string()});
+            if let Some((_, entries, _)) = d.came().talk.as_ref().filter(|talk| talk.0 == it.id) {
+                row["conversation"] = json!(entries);
+            }
             if let Some(it) = d.notice(About::Talk(it.id)) {
                 let answers = it.answers.iter().enumerate().filter_map(|(n, one)| match one.does {
                     notice::Act::Open => Some(json!({"words":one.words, "main":one.main, "url":url?})),
@@ -285,6 +298,7 @@ impl Inbox {
         // The quiet ones have one row together, in the width of a hand.
         let words = if matches!(it.does, Press::Own(..)) { "Answer in words" } else { &it.words };
         json!({"n":n, "words":words, "note":it.note, "main":it.main, "quiet":n >= card.answers.len(), "ticked":ticked,
+            "alternative":matches!(it.does, Press::Answer(_, _, Answer::Deny)),
             "final":final_one(d, &it.does), "url":leads(d, &it.does), "elsewhere":elsewhere(d, &it.does), "writes":begins})
     }
 

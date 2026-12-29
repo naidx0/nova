@@ -165,6 +165,15 @@ async fn home_receipt_waits_for_the_computer() {
     screen.press(json!({"action":"send","thread":id,"text":text}));
     screen.until("permission", |v| v["needs"][0]["row"]["ask"].is_string()).await;
     let ask = screen.view["needs"][0]["row"]["ask"].clone();
+    let approval = screen.view["inbox"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["notice"]["what"] == "May I run this?")
+        .expect("Inbox permission");
+    let answers = approval["notice"]["answers"].as_array().unwrap();
+    assert!(answers.iter().any(|it| it["words"] == "Allow" && it["main"] == true));
+    assert!(answers.iter().any(|it| it["words"] == "Do not allow" && it["alternative"] == true));
     screen.press(json!({"action":"active","reading":false}));
     screen.until("background", |_| true).await;
     screen.press(json!({"action":"answer_home","thread":id,"ask":ask,"picks":[1]}));

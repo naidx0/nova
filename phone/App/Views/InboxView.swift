@@ -11,13 +11,13 @@ struct InboxView: View {
                     InboxLine(row: row, desk: desk)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 14, trailing: 20))
+                        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                 }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background((ultra ? Ink.ultra : Ink.night).ignoresSafeArea())
+        .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
         .overlay {
             if desk.inbox?.rows.isEmpty != false {
                 ContentUnavailableView(desk.inbox == nil ? desk.reach : "All caught up",
@@ -68,12 +68,17 @@ private struct InboxLine: View {
                     }
                 }
             } else {
-                if row.talk != nil {
-                    header
-                } else {
-                    Button { turn() } label: { header }
-                        .accessibilityIdentifier("inbox.row")
-                        .accessibilityValue(row.card == nil ? "Collapsed" : "Expanded")
+                Button { turn() } label: { header }
+                    .accessibilityIdentifier("inbox.row")
+                    .accessibilityValue(row.card == nil && row.conversation == nil ? "Collapsed" : "Expanded")
+                if let conversation = row.conversation {
+                    ForEach(conversation) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.mine ? "You" : entry.who).font(.footnote).foregroundStyle(Ink.quiet)
+                            Text(entry.text).textSelection(.enabled)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
                 }
                 if let card = row.card { InboxDetails(card: card) }
                 if busy {
@@ -90,7 +95,26 @@ private struct InboxLine: View {
                         }
                     }
                     if let action = row.primary {
-                        primary(action)
+                        if let deny = row.alternative {
+                            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) :
+                                AnyLayout(HStackLayout(spacing: 10))
+                            layout {
+                                Button { choose(action) } label: {
+                                    Text(action.label).frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                .buttonStyle(.glassProminent)
+                                .tint(.white)
+                                .foregroundStyle(.black)
+                                .accessibilityIdentifier("inbox.action")
+                                Button { choose(deny) } label: {
+                                    Text(deny.label).frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                .buttonStyle(.glass)
+                                .accessibilityIdentifier("inbox.deny")
+                            }
+                        } else {
+                            primary(action)
+                        }
                     }
                 }
             }
@@ -120,7 +144,7 @@ private struct InboxLine: View {
     }
 
     private func turn() {
-        desk.press(.init(action: .turn, at: row.at))
+        desk.press(row.tap)
     }
 
     private func groupTitle(_ title: String) -> some View {
@@ -135,14 +159,15 @@ private struct InboxLine: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 5) {
             if let source = row.card?.from ?? row.notice?.who ?? row.who, !source.isEmpty {
-                Text(source).font(.subheadline).foregroundStyle(Ink.quiet)
+                Text(source).font(.footnote).foregroundStyle(Ink.quiet)
             }
-            Text(row.heading).font(.headline)
+            Text(row.heading).font(.body.weight(.medium))
             if let place = row.notice?.place, !place.isEmpty {
                 Text(place).font(.subheadline).foregroundStyle(Ink.quiet)
             }
-            if row.card == nil, let more = row.notice?.more ?? row.about, !more.isEmpty {
-                Text(more).font(row.notice?.runs == true ? .body.monospaced() : .body)
+            if row.card == nil, row.conversation?.isEmpty != false, let more = row.notice?.more ?? row.about, !more.isEmpty {
+                Text(more).font(row.notice?.runs == true ? .subheadline.monospaced() : .subheadline)
+                    .lineLimit(size.isAccessibilitySize || row.notice != nil ? nil : 2)
                     .foregroundStyle(Ink.quiet)
             }
         }

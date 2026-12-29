@@ -16,6 +16,15 @@ struct InboxRow: Decodable, Identifiable, Sendable {
     let who, what, about, title, chose: String?
     let notice: InboxNotice?
     let card: InboxCard?
+    let conversation: [Entry]?
+    struct Entry: Decodable, Sendable, Identifiable {
+        let id: Int64
+        let who, text: String
+        let mine: Bool
+    }
+    // Mailbox conversations have a desk address distinct from a coding session.
+    var tap: DeskCommand { .init(action: .turn, at: at) }
+
     var heading: String { card?.title ?? notice?.what ?? what ?? title ?? kind ?? "" }
     var actions: [InboxButton] { card?.buttons ?? notice?.answers ?? [] }
 
@@ -28,10 +37,11 @@ struct InboxRow: Decodable, Identifiable, Sendable {
             ?? actions.indices.first
     }
     var primary: InboxButton? { prominent.map { actions[$0] } }
+    var alternative: InboxButton? { actions.first { $0.alternative == true } }
     var secondary: [InboxButton] {
         let front = prominent
         return actions.enumerated().compactMap { index, action in
-            index != front && action.ticked == nil ? action : nil
+            index != front && action.ticked == nil && action.alternative != true ? action : nil
         }
     }
 }
@@ -61,7 +71,7 @@ struct InboxButton: Decodable, Sendable {
     let n: Int?
     let words: String
     let note, at, seen, url: String?
-    let main, quiet, ticked, final, elsewhere, turns: Bool?
+    let main, alternative, quiet, ticked, final, elsewhere, turns: Bool?
     let writes: [String]?
     var label: String { words == "Take it off this list" ? "Clear" : words }
 
