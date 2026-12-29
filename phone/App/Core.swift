@@ -12,14 +12,14 @@ import NovaCore
 
 // The Rust worker serializes store access. The fixture never touches the user's keychain.
 private final class Record {
-    let temporary: Bool
+    private let service: String?
     private var memory: Data?
-    init(temporary: Bool) { self.temporary = temporary }
+    init(service: String?) { self.service = service }
 
     #if canImport(Security)
-    private var item: [String: Any] {
+    private func item(_ service: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "app.nova.road",
+         kSecAttrService as String: service,
          kSecAttrAccount as String: "phone"]
     }
 
@@ -31,9 +31,9 @@ private final class Record {
         defer { startup.endInterval("Read identity", interval) }
         #endif
         var data = memory
-        if !temporary {
+        if let service {
             #if canImport(Security)
-            var query = item
+            var query = item(service)
             query[kSecReturnData as String] = true
             var result: CFTypeRef?
             let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -51,8 +51,9 @@ private final class Record {
     }
 
     func replace(_ data: Data) -> Bool {
-        if temporary { memory = data; return true }
+        guard let service else { memory = data; return true }
         #if canImport(Security)
+        let item = item(service)
         let fields: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -71,8 +72,8 @@ private final class Record {
 private final class Receiver {
     let record: Record
     let deliver: @MainActor @Sendable (DeskFrame?) -> Void
-    init(temporary: Bool, deliver: @escaping @MainActor @Sendable (DeskFrame?) -> Void) {
-        record = Record(temporary: temporary)
+    init(service: String?, deliver: @escaping @MainActor @Sendable (DeskFrame?) -> Void) {
+        record = Record(service: service)
         self.deliver = deliver
     }
 
@@ -120,9 +121,20 @@ final class Core {
 
     func start(relay: String?) throws {
         guard handle == nil else { return }
+        var service: String? = relay == nil ? "app.nova.road" : nil
         #if os(iOS)
-        let base = relay == nil ? URL.applicationSupportDirectory : URL.temporaryDirectory
-        var root = base.appending(path: relay == nil ? "Desk" : UUID().uuidString, directoryHint: .isDirectory)
+        var folder = relay == nil ? "Desk" : UUID().uuidString
+        #if DEBUG && targetEnvironment(simulator)
+        // Only the cold-start walk reuses its own protected directory and isolated
+        // simulator Keychain item. The profile name carries no identity material.
+        if relay != nil, let name = ProcessInfo.processInfo.environment["NOVA_WALK_PROFILE"],
+           let profile = UUID(uuidString: name) {
+            folder = "Walk-" + profile.uuidString
+            service = "app.nova.walk." + profile.uuidString
+        }
+        #endif
+        let base = service == nil ? URL.temporaryDirectory : URL.applicationSupportDirectory
+        var root = base.appending(path: folder, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.complete])
         var values = URLResourceValues()
@@ -135,7 +147,7 @@ final class Core {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
                                                attributes: [.posixPermissions: 0o700])
         #endif
-        let receiver = Receiver(temporary: relay != nil) { [weak self] frame in
+        let receiver = Receiver(service: service) { [weak self] frame in
             guard let self, let handle = self.handle else { return }
             do {
                 guard let frame else { throw CocoaError(.coderReadCorrupt) }

@@ -76,6 +76,7 @@ final class PhoneWalk: XCTestCase {
 
     private func emptyLaunch() throws -> Double {
         app.launchEnvironment["NOVA_EMPTY"] = "1"
+        app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
         app.launch()
         let marker = app.staticTexts["baseline.frame"]
         XCTAssertTrue(marker.waitForExistence(timeout: 30))
@@ -84,6 +85,41 @@ final class PhoneWalk: XCTestCase {
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "NOVA_EMPTY")
         return duration
+    }
+
+    // Two launches of the same binary per sample. Each starts from a terminated
+    // process. Only the paired launch opens the desk from the original walk.
+    private func coldStarts(_ base: URL) async throws {
+        let before = try await witness(base)
+        app.terminate()
+        for index in 1...3 {
+            print("Cold start pair \(index)")
+            app.launchEnvironment["NOVA_START_SAMPLE"] = "empty-\(index)"
+            app.launchEnvironment.removeValue(forKey: "NOVA_EMPTY_FRAME_MS")
+            let empty = try emptyLaunch()
+            app.launchEnvironment["NOVA_START_SAMPLE"] = "paired-\(index)"
+            app.launchEnvironment["NOVA_EMPTY_FRAME_MS"] = String(empty)
+            app.launchEnvironment["NOVA_LAUNCHED_AT"] = String(ProcessInfo.processInfo.systemUptime)
+            app.launch()
+            let session = app.buttons.matching(NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@", "Dock colours", "Studio"
+            )).firstMatch
+            XCTAssertTrue(session.waitForExistence(timeout: 30))
+            XCTAssertFalse(app.buttons["pair"].exists)
+            // Verify the restored desk becomes live without another invitation.
+            let connected = app.buttons.matching(NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@ AND NOT (label CONTAINS 'Connecting') AND NOT (label CONTAINS 'Offline')",
+                "Dock colours", "Studio"
+            )).firstMatch
+            XCTAssertTrue(connected.waitForExistence(timeout: 40))
+            XCTAssertTrue(app.buttons["home.allow"].waitForExistence(timeout: 40))
+            let proof = try await witness(base)
+            XCTAssertEqual(proof.paired, 1)
+            XCTAssertEqual(proof.sent, before.sent)
+            XCTAssertEqual(proof.allowed, before.allowed)
+            XCTAssertTrue(proof.relay)
+            app.terminate()
+        }
     }
 
     func testAtTheDesk() async throws {
@@ -101,6 +137,7 @@ final class PhoneWalk: XCTestCase {
         }
         let measure = environment["NOVA_CASE"] == "phone"
         if measure {
+            app.launchEnvironment["NOVA_WALK_PROFILE"] = UUID().uuidString
             app.launchEnvironment["NOVA_METRICS"] = "1"
             let empty = try emptyLaunch()
             app.launchEnvironment["NOVA_EMPTY_FRAME_MS"] = String(empty)
@@ -225,8 +262,16 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
         revealHome(homeAllow)
         picture("12 Home")
+        let list = app.collectionViews.firstMatch
+        if environment["NOVA_LARGE_TEXT"] == "1" {
+            XCTAssertLessThanOrEqual(list.frame.maxY, newSession.frame.minY)
+        }
+        let target = homeAllow.frame
+        let bounds = list.frame
+        XCTAssertTrue(bounds.contains(CGPoint(x: target.midX, y: target.midY)))
+        let center = CGVector(dx: target.midX - bounds.minX, dy: target.midY - bounds.minY)
         print("NOVA_SENT_AT \(Date().timeIntervalSince1970)")
-        homeAllow.tap()
+        list.coordinate(withNormalizedOffset: .zero).withOffset(center).tap()
         XCTAssertTrue(homeAllow.waitForNonExistence(timeout: 20))
         XCTAssertTrue(newSession.exists)
         app.buttons["inbox"].tap()
@@ -275,11 +320,12 @@ final class PhoneWalk: XCTestCase {
         field.tap()
         field.typeText("Read the logbook")
         app.buttons["send"].tap()
-        // Keep accessibility snapshots out of the measured ten-second stream.
-        try await Task.sleep(for: .seconds(11))
+        // Keep accessibility snapshots out of both 16-second windows and the calibration pause.
+        try await Task.sleep(for: .seconds(42))
         let end = app.staticTexts["All harbour checks are complete and the log is closed."]
         XCTAssertTrue(end.waitForExistence(timeout: 45))
         XCTAssertTrue(stop.waitForNonExistence(timeout: 10))
         picture("17 Logbook")
+        try await coldStarts(base)
     }
 }
