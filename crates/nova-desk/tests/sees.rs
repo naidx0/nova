@@ -10999,6 +10999,7 @@ fn without_a_local_table_the_model_list_has_no_chart() {
 
 #[test]
 fn intelligence_index_matches_versions_and_efforts() {
+    assert!(nova_desk::SHARED.contains(&"intelligence.csv"));
     let mut w = World::new(1);
     w.all[0].agents = agents();
     w.app

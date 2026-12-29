@@ -4,6 +4,7 @@ use crate::{Desk, Host, models::AGAIN, sorts::Named, words};
 
 /// UTF-8 with a header, then place, model, effort, score in percent and dollars per task.
 pub const SOURCE: &str = "comparison.csv";
+pub(crate) const INDEX: &str = "intelligence.csv";
 
 const NAMES: &[(&str, &str)] = &[
     ("Gemini Neon", "Gemini 4 Neon"),

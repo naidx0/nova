@@ -478,6 +478,7 @@ mod tests {
         s.run(200.0);
         assert_eq!(s.says(".chart-score"), "Artificial Analysis Intelligence Index");
         assert_eq!(s.all(".chart-dot").len(), 8);
+        assert_eq!(s.rect(s.one(".models"))[2], 754.0);
         let opus = s.window.nova.desk.choosing().unwrap().all.iter().position(|it| it.name == "Opus 5.6").unwrap();
         s.window.nova.act(|d| d.take_model(opus));
         for (step, score) in [(0, "64"), (4, "88")] {

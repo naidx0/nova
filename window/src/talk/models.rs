@@ -18,9 +18,11 @@ use crate::start::Icon;
 const NAME: &str = "Models";
 /// As in the sheet of styles: the names alone, and with the chart.
 const WIDE: f32 = 476.0;
-pub const BOTH: f32 = 754.0;
+pub const BOTH: f32 = 662.0;
+/// Leave room for the effort and index without taking it from the model name.
+const INDEX: f32 = 754.0;
 /// Of it the names, their air and the air of the sheet.
-pub const ALONE: f32 = 354.0;
+pub const ALONE: f32 = 262.0;
 /// In a window that is less high there is no room for a chart.
 pub const TALL: f32 = 640.0;
 /// Five points in a field of 16.
@@ -34,7 +36,7 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
     }
     nova.my::<chart::Over>().0 = None;
     let charts = nova.roomy && nova.tall && nova.desk.has_chart();
-    let wide = if charts { BOTH } else { WIDE };
+    let wide = if !charts { WIDE } else if nova.desk.uses_index() { INDEX } else { BOTH };
     let under = Under::Above { place: format!("paper-{thing}"), pressed: format!("model-{thing}"), wide };
     nova.sheet(under, NAME, move |_, at, _| Box::new(Models { charts, ..Models::new(at) }));
 }
@@ -112,7 +114,7 @@ impl Area for Models {
         }
         let over = nova.see::<chart::Over>().0.filter(|_| self.charts);
         ui!(retain doc, self.at =>
-            <div class="models" class:both={self.charts} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
+            <div class="models" class:both={self.charts} class:ranked={index} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
                 <div class="models-names">
                 if let Some(asks) = &c.asks { <p class="models-asks" role="status">{asks}</p> }
                 <label class="types models-find"><i:search/>

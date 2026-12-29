@@ -638,10 +638,10 @@ impl Desk {
         let mut kept: Vec<_> = kept.into_iter().collect();
         kept.sort_by_cached_key(|(name, bytes)| !(name.starts_with("host-") && is_here(bytes)));
         for (name, bytes) in kept {
-            if name == SOURCE || name == "intelligence.csv" {
+            if name == SOURCE || name == chart::INDEX {
                 let rows = chart::table(&bytes);
                 if !desk.index && !rows.is_empty() {
-                    desk.index = name != SOURCE;
+                    desk.index = name == chart::INDEX;
                     desk.tried = rows;
                 }
                 continue;
