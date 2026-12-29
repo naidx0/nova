@@ -281,13 +281,47 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
     }
 }
 
+/// A private test engine may stand in for a service without a program, credentials or a way to send.
+/// Each entry is (minutes ago, from, subject, body). The normal source sync owns IDs and acknowledges presses.
+#[cfg(feature = "pretend")]
+fn pretend_news(folder: &Path, name: &str) -> Option<Seen> {
+    if name != MAIL && !SERVICES.contains(&name) {
+        return None;
+    }
+    let data = fs::read(folder.join(format!("pretend-{name}.json"))).ok()?;
+    let rows: Vec<(u32, String, String, String)> = serde_json::from_slice(&data).ok()?;
+    let now = now();
+    let all = rows
+        .into_iter()
+        .map(|(minutes, from, title, text)| {
+            let key = format!("{from} {title}");
+            let mut card = Decision::new(DecisionId(Uuid::nil()), name, title, text, 0);
+            card.from = from;
+            card.choices.push(Way::new("Done", Does::Back));
+            let mut found = Found::new(key, card, vec![Deed::Nothing]);
+            found.at = Some(now - i64::from(minutes) * 60_000);
+            found
+        })
+        .collect();
+    Some(Seen { all, whole: true, ..Seen::default() })
+}
+
 async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<()> {
     let name = source.name();
     let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("nova source {name}").as_bytes());
     let (rules, before) =
         host.write(Keep::Soon, |w| Ok((w.rules()?, w.kept::<Value>(SOURCE, id)?.unwrap_or_default())))?;
     let (its, mut memory) = (source.clone(), before.clone());
-    let looked = spawn_blocking(move || (its.watch(&rules, &mut memory), memory)).await;
+    #[cfg(feature = "pretend")]
+    let folder = host.folder.clone();
+    let looked = spawn_blocking(move || {
+        #[cfg(feature = "pretend")]
+        if let Some(news) = pretend_news(&folder, name) {
+            return (Ok(news), memory);
+        }
+        (its.watch(&rules, &mut memory), memory)
+    })
+    .await;
     let Some((seen, memory)) = crate::loops::joined(looked) else { return Ok(()) };
     match seen {
         Ok(seen) => {

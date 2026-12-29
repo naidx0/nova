@@ -75,6 +75,10 @@ async fn a_second_window_requests_permission_and_reports_failure_after_allow() {
         let dock = *phone.desk.threads().iter().find(|id| phone.desk.thing(**id).is_some_and(|t| t.name == "Dock colours")).expect("dock");
         phone.open(dock).await.expect("dock loaded");
         assert!(phone.view(dock).iter().any(|(own, text)| !own && text.contains("~~~diff")));
+        assert!(phone.view(dock).iter().any(|(own, text)| {
+            !own && text.contains("+++ b/Views/Pier.swift\n@@ -17 +17 @@\n-let opacity = 0.4\n+let opacity = 1.0")
+                && text.contains("+++ b/Tests/PierTests.swift\n@@ -23 +23 @@\n-#expect(opacity == 0.4)\n+#expect(opacity == 1.0)")
+        }), "both hunks keep their file names and line ranges");
         call(&addr, "POST /quit").await;
         client.close().await;
     };
@@ -103,4 +107,42 @@ async fn cancelling_an_invitation_does_not_end_the_walk() {
         let (result, _) = tokio::join!(serve(listener), walk);
         result.expect("host");
     }).await.expect("walk completed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_inbox_walk_brings_questions_trouble_letters_and_issues_across_the_road() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
+    let addr = listener.local_addr().expect("port").to_string();
+    let walk = async {
+        let invite = call(&addr, "GET /invite").await;
+        let client = online(invite["relay"].as_str().expect("relay")).await.expect("phone");
+        let road = client.pair(invite["link"].as_str().expect("link"), invite["digits"].as_str().expect("digits"))
+            .await.expect("pair");
+        let mut phone = Window::new(road, Saved::new(), 49);
+        phone.until(|w| w.here() && w.agents && w.listed).await.expect("list");
+        assert!(phone.desk.inbox(&[]).is_empty());
+        call(&addr, "POST /inbox").await;
+        phone.until(|w| w.desk.inbox(&[]).len() == 12 && w.desk.decisions().filter(|it| {
+            it.source == "mail" && matches!(it.state, nova_model::Decided::Chosen { .. })
+        }).count() == 2).await.expect("a dozen cards and two acknowledged letters");
+        assert_eq!(phone.desk.came_in().len(), 8);
+        // The home list can arrive before the conversations that carry the actual questions.
+        phone.until(|w| w.desk.needs().iter().filter(|need| matches!(need, nova_desk::Need::Asks(id)
+            if !w.desk.questions(*id).is_empty())).count() == 2).await.expect("both questions");
+        assert!(phone.desk.needs().iter().any(|need| matches!(need, nova_desk::Need::Asks(id)
+            if phone.desk.questions(*id).iter().any(|q| q.wants.is_some()))));
+        for source in ["trouble", "mail", "linear"] {
+            assert!(phone.desk.decisions().any(|it| it.source == source), "missing {source}");
+        }
+        let mut through = nova_desk::through::Through::default();
+        through.turn(&phone.desk);
+        let cards = through.each(&phone.desk).into_iter().filter_map(|at| through.card(&phone.desk, at));
+        assert_eq!(cards.count(), 12);
+        call(&addr, "POST /quit").await;
+        client.close().await;
+    };
+    timeout(Duration::from_secs(60), async {
+        let (result, _) = tokio::join!(serve(listener), walk);
+        result.expect("host");
+    }).await.expect("completed");
 }

@@ -1,6 +1,8 @@
 //! An isolated computer for a simulator walk. Only the ephemeral loopback URL goes to stdout.
 //! The control socket offers a pairing code and counts. Every desk action crosses the real road.
 #![forbid(unsafe_code)]
+#[path = "phone/inbox.rs"]
+mod inbox;
 #[path = "../tests/support/mod.rs"]
 mod support;
 #[cfg(test)]
@@ -203,9 +205,15 @@ async fn serve(listener: TcpListener) -> Trial<()> {
     let folder = nova_model::files::real(room.path())?;
     let turns = folder.join("turns");
     // Hold a real partial response until the walk has seen it, regardless of simulator speed.
-    let plays = json!({
+    let mut plays = json!({
         "Check the ferry times": "run cargo test --test departures ## Compare the island routes\nwait",
-        "Brighten the pier labels": "ran cargo test --test colours => 4 passed\nsay The pier labels now use full contrast.\\n\\n~~~diff\\n-let opacity = 0.4\\n+let opacity = 1.0\\n~~~",
+        "Brighten the pier labels": concat!(
+            "ran cargo test --test colours => 4 passed\nsay The pier labels now use full contrast.\\n\\n",
+            "~~~diff\\n--- a/Views/Pier.swift\\n+++ b/Views/Pier.swift\\n@@ -17 +17 @@\\n",
+            "-let opacity = 0.4\\n+let opacity = 1.0\\n",
+            "--- a/Tests/PierTests.swift\\n+++ b/Tests/PierTests.swift\\n@@ -23 +23 @@\\n",
+            "-#expect(opacity == 0.4)\\n+#expect(opacity == 1.0)\\n~~~"
+        ),
         "Refresh the map": "ask make map-tiles",
         "Check the beacon": "say The beacon\nhold\nmore \\sis offline.\nask cargo test --test beacon\nwait",
         "Check again": "say The light is back.",
@@ -213,11 +221,14 @@ async fn serve(listener: TcpListener) -> Trial<()> {
         "Check the tide": "say High tide at noon.",
         "Verify the chart": "ask cargo test --test chart\nfail The tide table is missing."
     });
+    for (_, prompt, play) in inbox::TURNS {
+        plays[prompt] = play.into();
+    }
     std::fs::write(folder.join("plays.json"), plays.to_string())?;
     let options = Options {
         folder: folder.clone(),
         name: "Studio".into(),
-        limits: Limits::default(),
+        limits: Limits { mail: Duration::from_millis(350), ..Limits::default() },
         agents: vec![Arc::new(Pretend { log: turns.clone() })],
         tools: None,
         outside: vec![],
@@ -243,6 +254,10 @@ async fn serve(listener: TcpListener) -> Trial<()> {
             }
             "POST /day" => {
                 timeout(Duration::from_secs(20), day(&folder)).await??;
+                json!(true)
+            }
+            "POST /inbox" => {
+                timeout(Duration::from_secs(20), inbox::fill(&folder)).await??;
                 json!(true)
             }
             "POST /permission" => {
