@@ -1,0 +1,106 @@
+//! The view a phone gets, through an encrypted road to a real host with its own pretend agent.
+#![allow(clippy::unwrap_used)]
+#[path = "../../nova-road/tests/support/mod.rs"]
+mod support;
+
+use iroh::{Endpoint, RelayMode, RelayUrl, endpoint::presets};
+use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+use nova_host::{Limits, Options, Pretend, Within};
+use nova_phone::Phone;
+use nova_road::{Device, Identity};
+use serde_json::{Value, json};
+use std::{net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, time::timeout};
+
+struct Screen {
+    app: Phone,
+    next: mpsc::UnboundedReceiver<Value>,
+    serial: u64,
+    ack: u64,
+    view: Value,
+}
+
+impl Screen {
+    fn open(folder: &Path, relay: &str, keys: Arc<support::Memory>) -> Self {
+        let (write, next) = mpsc::unbounded_channel();
+        let app = Phone::open(folder.into(), Some(relay.into()), keys, move |text| {
+            write.send(serde_json::from_str(text).unwrap()).unwrap();
+        })
+        .unwrap();
+        Self { app, next, serial: 0, ack: 0, view: json!({"rows":[]}) }
+    }
+
+    fn press(&mut self, what: Value) {
+        self.serial += 1;
+        assert!(self.app.press(self.serial, what.to_string()));
+    }
+
+    async fn until(&mut self, label: &str, ready: impl Fn(&Value) -> bool) {
+        timeout(Duration::from_secs(40), async {
+            while self.ack < self.serial || !ready(&self.view) {
+                let event = self.next.recv().await.expect("phone still running");
+                self.ack = event["ack"].as_u64().unwrap();
+                for (key, change) in event["view"].as_object().unwrap() {
+                    if key == "rows" {
+                        let start = change["from"].as_u64().unwrap() as usize;
+                        let gone = change["gone"].as_u64().unwrap() as usize;
+                        let rows = self.view["rows"].as_array_mut().unwrap();
+                        rows.splice(start..start + gone, change["fresh"].as_array().unwrap().clone());
+                    } else {
+                        self.view[key] = change.clone();
+                    }
+                }
+                self.app.drawn();
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("waiting for {label}, ack {} of {}", self.ack, self.serial));
+    }
+}
+
+async fn host(path: &Path, relay: &str, name: &str, keys: Arc<support::Memory>) -> (Device, Within) {
+    let mode = RelayMode::Custom(relay.parse::<RelayUrl>().unwrap().into());
+    let builder = Endpoint::builder(presets::Minimal).clear_ip_transports();
+    let device = Identity::open(keys).unwrap().bind(builder, mode).await.unwrap();
+    timeout(Duration::from_secs(10), device.wait_online()).await.unwrap();
+    let options = Options {
+        folder: path.into(),
+        name: name.into(),
+        limits: Limits::default(),
+        agents: vec![Arc::new(Pretend { log: path.join("turns") })],
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let host = Within::new(options, Some(Box::new(device.door())));
+    (device, host)
+}
+
+#[tokio::test]
+async fn a_message_crosses_the_road_and_returns_once() {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let computer = tempfile::tempdir().unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let (desk, _host) = host(computer.path(), &url, "Studio", support::Memory::new()).await;
+    let keys = support::Memory::new();
+    let mut screen = Screen::open(phone.path(), &url, keys.clone());
+    let code = desk.invite().await.unwrap();
+    screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
+    screen.until("initial list", |v| v["reach"]=="Here" && v["nova"].is_string()).await;
+    screen.press(json!({"action":"new"}));
+    screen.until("new talk", |v| v["current"].is_string()).await;
+    let id = screen.view["current"].clone();
+    let text = "say The harbour is clear.";
+    screen.press(json!({"action":"edit", "thread":id, "text":text}));
+    screen.press(json!({"action":"send", "thread":id, "text":text}));
+    let replied = |v: &Value| v["rows"].as_array().unwrap().iter().any(|row| row["text"]=="The harbour is clear.");
+    screen.until("pretend answer", replied).await;
+    assert_eq!(screen.view["threads"][0]["computer"], "Studio");
+    drop(screen);
+    let mut again = Screen::open(phone.path(), &url, keys);
+    again.until("resume without a code", |v| v["reach"]=="Here" && replied(v)).await;
+    assert_eq!(again.view["rows"].as_array().unwrap().iter().filter(|r| r["text"]==text).count(),1);
+}

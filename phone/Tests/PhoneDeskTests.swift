@@ -1,0 +1,90 @@
+import XCTest
+@testable import Nova
+
+final class PhoneDeskTests: XCTestCase {
+    @MainActor
+    func testOnlyTheChangedRowsMoveAndNullClearsASelection() async throws {
+        let desk = PhoneDesk { _ in nil }
+        try desk.apply(frame(#"""
+        {"threads":[{"name":"Receipt","computer":"Studio","state":"working","id":"a"}],
+         "current":"a","draft":"hello","rows":{"from":0,"gone":0,"fresh":[
+           {"id":"1","by":"you","text":"How?"},
+           {"id":"2","text":"By","live":true,"md":true},
+           {"id":"3","note":"Done"}]}}
+        """#))
+        try desk.apply(frame(#"{"rows":{"from":1,"gone":1,"fresh":[{"id":"2","text":"By train."}]}}"#))
+        XCTAssertEqual(desk.rows.map(\.id), ["1","2","3"])
+        XCTAssertEqual(desk.rows[1].text, "By train.")
+        XCTAssertEqual(desk.threads.first?.computer, "Studio")
+        XCTAssertEqual(desk.current, "a")
+        XCTAssertEqual(desk.text, "hello")
+        try desk.apply(frame(#"{"current":null,"draft":"","rows":{"from":0,"gone":3,"fresh":[]}}"#))
+        XCTAssertNil(desk.current)
+        XCTAssertEqual(desk.text, "")
+        XCTAssertTrue(desk.rows.isEmpty)
+    }
+
+    @MainActor
+    func testRejectsABrokenSpliceWithoutShowingHalfAFrame() async throws {
+        let desk = PhoneDesk { _ in nil }
+        try desk.apply(frame(#"{"current":"a","draft":"safe"}"#))
+        for (from, gone) in [(-1, 0), (0, -1), (1, 0), (0, Int.max)] {
+            let bad = #"{"current":"b","draft":"wrong","rows":{"from":\#(from),"gone":\#(gone),"fresh":[]}}"#
+            XCTAssertThrowsError(try desk.apply(frame(bad)))
+        }
+        XCTAssertEqual(desk.current, "a")
+        XCTAssertEqual(desk.text, "safe")
+    }
+
+    @MainActor
+    func testSendUsesExactlyWhatWasOnScreenBehindSlowEdits() async throws {
+        var sent: [String] = []
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(frame(#"{"current":"a","draft":""}"#))
+        desk.edit("w")
+        desk.edit("wh")
+        desk.edit("why?")
+        desk.send()
+        desk.send()
+        try desk.apply(frame(#"{"draft":"w"}"#, ack: 1))
+        XCTAssertEqual(desk.text, "why?")
+        try desk.apply(frame(#"{"draft":"why?"}"#, ack: 2))
+        XCTAssertEqual(sent.count, 3)
+        XCTAssertEqual(try command(sent[1]), ["action":"edit", "thread":"a", "text":"why?", "was":"w"])
+        XCTAssertEqual(try command(sent[2]), ["action":"send", "thread":"a", "text":"why?"])
+        try desk.apply(frame(#"{"draft":""}"#, ack: 3))
+        XCTAssertEqual(desk.text, "")
+    }
+
+    @MainActor
+    func testDeletedSessionCannotSendItsWordsIntoAnother() async throws {
+        var sent: [String] = []
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(frame(#"{"current":"a","draft":"old"}"#))
+        desk.edit("private words")
+        desk.send()
+        try desk.apply(frame(#"{"current":"b","draft":"new"}"#, ack: 1))
+        XCTAssertEqual(desk.text, "new")
+        XCTAssertEqual(desk.unsaved, "private words")
+        XCTAssertEqual(sent.count, 1)
+    }
+
+    @MainActor
+    func testTheBridgeRefusingAnEditNeverClearsTheBox() async throws {
+        let desk = PhoneDesk { _ in nil }
+        try desk.apply(frame(#"{"current":"a","draft":"w"}"#))
+        desk.edit("whole")
+        desk.send()
+        try desk.apply(frame(#"{"reach":"Away"}"#))
+        XCTAssertEqual(desk.text, "whole")
+        XCTAssertNotNil(desk.note)
+    }
+
+    private func command(_ text: String) throws -> [String:String] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String:String])
+    }
+
+    private func frame(_ view: String, ack: UInt64 = 0) -> Data {
+        Data(#"{"ack":\#(ack),"paired":true,"pairing":false,"view":\#(view)}"#.utf8)
+    }
+}

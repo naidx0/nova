@@ -1,0 +1,74 @@
+import Foundation
+
+/// Rust omits what the phone already has. A null, unlike a missing field, closes the old selection.
+enum Change<Value: Decodable & Sendable>: Decodable, Sendable {
+    case same, set(Value?)
+
+    init(from decoder: Decoder) throws {
+        self = .set(try Value?(from: decoder))
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decode<T>(_ type: Change<T>.Type, forKey key: Key) throws -> Change<T> {
+        guard contains(key) else { return .same }
+        return .set(try decodeIfPresent(T.self, forKey: key))
+    }
+}
+
+struct DeskFrame: Decodable, Sendable {
+    let ack: UInt64
+    let paired, pairing: Bool
+    let note: String?
+    let view: DeskChanges
+}
+
+struct DeskChanges: Decodable, Sendable {
+    let threads: [Session]?
+    let computers: [Computer]?
+    let reach: String?
+    let current, nova: Change<String>
+    let model: Change<[String]>
+    let running, older, owner: Bool?
+    let draft: String?
+    let rows: RowChange?
+}
+
+struct Session: Decodable, Identifiable, Sendable {
+    let id, name, state: String
+    let computer, reach, line, project, helpers, stands: String?
+    let new, pinned, settled, laptop: Bool?
+    let then, since: Int64?
+}
+
+struct Computer: Decodable, Identifiable, Sendable {
+    let n: Int
+    let name, words, reach: String
+    var id: Int { n }
+}
+
+struct RowChange: Decodable, Sendable {
+    let from, gone: Int
+    let fresh: [TalkRow]
+
+    func range(in count: Int) throws -> Range<Int> {
+        guard from >= 0, from <= count, gone >= 0, gone <= count - from else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Invalid talk update"))
+        }
+        return from..<(from + gone)
+    }
+}
+
+struct TalkRow: Decodable, Identifiable, Sendable {
+    let id: String
+    let text, by, from, note: String?
+    let live, md: Bool?
+    let ask, why, wants, asked, answer, own: String?
+    let many: Bool?
+    let choices, notes: [String]?
+    let verb, thing, whole, out, line, fold, about, job, result, last: String?
+    let open, wrong: Bool?
+    let lines: [Int]?
+    let again, back, now: Bool?
+    let backs: String?
+}

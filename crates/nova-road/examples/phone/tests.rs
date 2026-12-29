@@ -1,0 +1,48 @@
+use super::*;
+use tokio::net::TcpStream;
+
+async fn call(base: &str, req: &str) -> Value {
+    let mut stream = TcpStream::connect(base).await.expect("control connection");
+    stream.write_all(format!("{req} HTTP/1.1\r\nHost: {base}\r\n\r\n").as_bytes()).await.expect("request");
+    let mut buf = String::new();
+    stream.read_to_string(&mut buf).await.expect("response");
+    assert!(buf.starts_with("HTTP/1.1 200 "));
+    assert!(buf.contains("Cache-Control: no-store\r\n"));
+    serde_json::from_str(buf.split_once("\r\n\r\n").expect("body").1).expect("JSON")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("control socket");
+    let addr = listener.local_addr().expect("port").to_string();
+    let host = serve(listener);
+    let walk = async {
+        let first = call(&addr, "GET /proof").await;
+        assert_eq!(first["paired"], 0);
+        assert_eq!(first["sent"], 0);
+        let invite = call(&addr, "GET /invite").await;
+        let client = online(invite["relay"].as_str().expect("relay")).await.expect("phone");
+        let road = client.pair(invite["link"].as_str().expect("link"), invite["digits"].as_str().expect("digits"))
+            .await.expect("pair");
+        let mut phone = Window::new(road, Saved::new(), 63);
+        phone.until(|w| w.here() && w.agents && w.listed).await.expect("list");
+        assert_eq!(phone.desk.computers()[0].name, "Studio");
+        let thread = *phone.desk.threads().iter().find(|id| phone.desk.thing(**id).is_some_and(|t| t.name == "Harbour lights")).expect("session");
+        phone.open(thread).await.expect("read session");
+        phone.say(thread, "say Back at the gate").expect("send");
+        phone.until(|w| w.has(thread, "Back at the gate")).await.expect("agent answer");
+        let proof = call(&addr, "GET /proof").await;
+        assert_eq!(proof["paired"], 1);
+        assert_eq!(proof["relay"], true);
+        assert_eq!(proof["sent"], 1);
+        assert!(proof["up"].as_u64().is_some_and(|n| n > 0));
+        assert!(proof["down"].as_u64().is_some_and(|n| n > 0));
+        assert!(proof.get("link").is_none() && proof.get("digits").is_none());
+        call(&addr, "POST /quit").await;
+        client.close().await;
+    };
+    timeout(Duration::from_secs(45), async {
+        let (result, _) = tokio::join!(host, walk);
+        result.expect("host");
+    }).await.expect("walk completed");
+}

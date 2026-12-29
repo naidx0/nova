@@ -1,0 +1,160 @@
+import Foundation
+import Observation
+
+@MainActor @Observable final class PhoneDesk {
+    enum Page: Hashable {
+        case talk, inbox, computers
+    }
+
+    private(set) var paired = false
+    private(set) var pairing = false
+    var note: String?
+    var unsaved: String?
+    var path: [Page] = []
+    private(set) var current: String?
+    private(set) var nova: String?
+    private(set) var threads: [Session] = []
+    private(set) var computers: [Computer] = []
+    private(set) var reach = "Connecting"
+    private(set) var owner = false
+    private(set) var model: [String]?
+    private(set) var running = false
+    private(set) var older = false
+    private(set) var rows: [TalkRow] = []
+    private(set) var text = ""
+    private(set) var revision: UInt64 = 0
+    var session: Session? { threads.first { $0.id == current } }
+    var reading: Bool { path.last == .talk }
+    var workingCount: Int { threads.count { $0.state == "working" } }
+    var waitingCount: Int { threads.count { $0.state == "asks" } }
+
+    @ObservationIgnored private let sendCommand: (String) -> UInt64?
+    @ObservationIgnored private var draft = ""
+    @ObservationIgnored private var ack: UInt64 = 0
+    @ObservationIgnored private var dirty = false
+    private var waiting: (serial: UInt64, command: DeskCommand)?
+    private var next: DeskCommand?
+    var locked: Bool { next != nil || (waiting != nil && waiting?.command.action != .edit) }
+
+    init(send: @escaping (String) -> UInt64?) {
+        sendCommand = send
+    }
+
+    func apply(_ envelope: Data) throws {
+        try apply(JSONDecoder().decode(DeskFrame.self, from: envelope))
+    }
+
+    func apply(_ frame: DeskFrame) throws {
+        guard frame.ack >= ack else { return }
+        let change = frame.view
+        if let splice = change.rows {
+            let range = try splice.range(in: rows.count)
+            rows.replaceSubrange(range, with: splice.fresh)
+            revision &+= 1
+        }
+        ack = frame.ack
+        if paired != frame.paired { paired = frame.paired }
+        if pairing != frame.pairing { pairing = frame.pairing }
+        if let value = frame.note { note = value }
+        if let value = change.threads { threads = value }
+        if let value = change.computers { computers = value }
+        if let value = change.reach { reach = value }
+        if let value = change.owner { owner = value }
+        if let value = change.running { running = value }
+        if let value = change.older { older = value }
+        if let value = change.draft { draft = value }
+        if case .set(let value) = change.model { model = value }
+        if case .set(let value) = change.nova { nova = value }
+        if case .set(let value) = change.current, value != current {
+            if (dirty || waiting?.command.action == .edit), !text.isEmpty { unsaved = text }
+            dirty = false
+            next = nil
+            current = value
+            text = draft
+            if value == nil { path.removeAll { $0 == .talk } }
+        }
+        receive()
+    }
+
+    func open(_ thread: String) {
+        if current == thread {
+            showTalk()
+        } else {
+            press(.init(action: .open, thread: thread))
+        }
+    }
+
+    func showInbox() { path = [.inbox] }
+
+    private func showTalk() {
+        if !reading { path.append(.talk) }
+    }
+
+    func edit(_ value: String) {
+        guard !locked, current != nil, text != value else { return }
+        text = value
+        dirty = true
+        flush()
+    }
+
+    func send(steer: Bool = false, ask: String? = nil) {
+        guard let current, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        press(.init(action: steer ? .steer : .send, thread: current, text: text, ask: ask))
+    }
+
+    @discardableResult
+    func press(_ command: DeskCommand) -> Bool {
+        guard !locked else { return false }
+        if waiting != nil || dirty {
+            next = command
+            flush()
+            return next != nil || waiting != nil
+        }
+        return issue(command)
+    }
+
+    @discardableResult
+    private func issue(_ command: DeskCommand) -> Bool {
+        guard let data = try? JSONEncoder().encode(command),
+              let serial = sendCommand(String(decoding: data, as: UTF8.self)) else {
+            note = "Nova is busy. Try again."
+            return false
+        }
+        waiting = (serial, command)
+        return true
+    }
+
+    // One edit can be crossing the bridge. Coalesce later typing, then dispatch the exact press it preceded.
+    private func flush() {
+        guard waiting == nil else { return }
+        if dirty, let current {
+            if issue(.init(action: .edit, thread: current, text: text, was: draft)) {
+                dirty = false
+            } else {
+                next = nil
+            }
+        } else if let command = next {
+            next = nil
+            issue(command)
+        }
+    }
+
+    private func receive() {
+        if let pending = waiting {
+            guard ack >= pending.serial else { return }
+            waiting = nil
+            let command = pending.command
+            switch command.action {
+            case .open where current == command.thread, .new where current != nil:
+                showTalk()
+            case .edit where command.thread == current && command.text != draft:
+                if !dirty, !text.isEmpty { unsaved = text }
+                next = nil
+            default:
+                break
+            }
+        }
+        if !dirty, text != draft { text = draft }
+        flush()
+    }
+}

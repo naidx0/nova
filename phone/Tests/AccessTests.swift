@@ -1,0 +1,38 @@
+import XCTest
+@testable import Nova
+
+final class AccessTests: XCTestCase {
+    private let first = String(repeating: "bc", count: 32)
+    private let last = String(repeating: "a1", count: 16)
+
+    func testScanAndLinkAgreeAndDoNotContactTheWebPage() throws {
+        let fragment = "#" + first + "." + last
+        let direct = "nova://join/" + fragment
+        XCTAssertEqual(Invitation(direct)?.link, direct)
+        XCTAssertEqual(Invitation("https://phone.example/open/" + fragment)?.link, direct)
+        XCTAssertEqual(Invitation(" \n" + direct + "  ")?.link, direct)
+        XCTAssertEqual(Invitation("https://phone.example/" + fragment.uppercased())?.link, direct)
+    }
+
+    func testOnlyACompleteDeviceInvitationCanBeUsed() {
+        let fragment = "#" + first + "." + last
+        for prefix in ["", "nova://other/", "nova://join/more", "http://phone.example/",
+                       "nova://join/?digits=1", "https://user@phone.example/", "file:///tmp/"] {
+            XCTAssertNil(Invitation(prefix + fragment))
+        }
+        for value in ["", fragment + "0", String(fragment.dropLast()),
+                      fragment.replacingOccurrences(of: ".", with: "x"), fragment + "#",
+                      fragment.replacingOccurrences(of: "b", with: "g")] {
+            XCTAssertNil(Invitation("nova://join/" + value))
+        }
+    }
+
+    func testCodeIsExactlySixASCIIDigitsAndNeverPartOfTheLink() {
+        let digits = String(repeating: "0", count: 6)
+        XCTAssertTrue(Invitation.accepts(digits))
+        for text in [digits + "1", "123", "abc123", "１２３４５６", digits + "\n"] {
+            XCTAssertFalse(Invitation.accepts(text))
+        }
+        XCTAssertNil(Invitation("nova://join/#" + first + "." + last + digits))
+    }
+}
