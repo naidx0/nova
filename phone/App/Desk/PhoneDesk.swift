@@ -6,7 +6,7 @@ import QuartzCore
 
 @MainActor @Observable final class PhoneDesk {
     enum Page: Hashable {
-        case talk, computers
+        case talk
     }
 
     private(set) var paired = false
@@ -14,7 +14,7 @@ import QuartzCore
     private(set) var pairing = false
     var note: String?
     var unsaved: String?
-    enum Destination: Hashable { case chats, inbox, usage }
+    enum Destination: Hashable { case chats, inbox, usage, settings }
     var section: Destination = .chats
     var path: [Page] = []
     private(set) var current: String?

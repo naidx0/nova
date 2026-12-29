@@ -39,11 +39,12 @@ struct ListTitle: ViewModifier {
 struct NovaView: View {
     @Bindable var desk: PhoneDesk
     let pair: (PairMode) -> Void
-    @State private var search = ""
+    @State private var scope = ChatScope()
+    @State private var searching = false
+    @FocusState private var searchFocus: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
-    @AppStorage("liveDetails") private var liveDetails = false
     @AppStorage("ultraDark") private var ultra = false
 
     var body: some View {
@@ -59,7 +60,6 @@ struct NovaView: View {
             .navigationDestination(for: PhoneDesk.Page.self) { page in
                 switch page {
                 case .talk: Talk(desk: desk).id(desk.current)
-                case .computers: computers
                 }
             }
         }
@@ -130,24 +130,16 @@ struct NovaView: View {
     // A session keeps its row identity when its question closes. Additional open
     // questions on the same session still get distinct cards.
     private var entries: [Entry] {
-        if !search.isEmpty {
-            return desk.threads.compactMap { session in
-                let terms = [session.name, session.computer, session.project, session.line]
-                guard terms.compactMap({ $0 }).contains(where: { $0.localizedStandardContains(search) }) else {
-                    return nil
-                }
-                return Entry(id: .session(session.id), session: session, question: nil)
-            }
-        }
+        let threads = scope.filter(desk.threads)
         var shown = Set<String>()
         let cards: [Entry] = desk.needs.compactMap { question in
-            guard let session = desk.threads.first(where: { $0.id == question.thread }),
+            guard let session = threads.first(where: { $0.id == question.thread }),
                   question.row.ask != nil else { return nil }
             let first = shown.insert(session.id).inserted
             return Entry(id: first ? .session(session.id) : .additionalQuestion(question.id),
                          session: session, question: question)
         }
-        let others = desk.threads.filter { !shown.contains($0.id) }
+        let others = threads.filter { !shown.contains($0.id) }
         let priority = ["asks", "working", "fresh"]
         let ordered = priority.flatMap { state in others.filter { $0.state == state } }
             + others.filter { !priority.contains($0.state) }
@@ -172,21 +164,6 @@ struct NovaView: View {
             }
         }
         .onChange(of: desk.section) { _, _ in minimized = false }
-        .toolbar {
-            if let nova = desk.nova {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { desk.open(nova) } label: { NovaFace().frame(width: 28, height: 28) }
-                        .accessibilityLabel("Nova")
-                        .disabled(desk.locked)
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: PhoneDesk.Page.computers) {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .accessibilityIdentifier("settings")
-            }
-        }
     }
 
     @ViewBuilder private var page: some View {
@@ -194,21 +171,34 @@ struct NovaView: View {
             switch desk.section {
             case .chats:
                 sessionList.modifier(ListTitle(title: "Chats"))
+                    .toolbar {
+                        if let nova = desk.nova {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { desk.open(nova) } label: { NovaFace().frame(width: 26, height: 26) }
+                                    .accessibilityLabel("Nova")
+                                    .disabled(desk.locked)
+                            }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(searching ? "Close search" : "Search chats",
+                                   systemImage: searching ? "xmark" : "magnifyingglass") {
+                                withAnimation(movement) {
+                                    searching.toggle()
+                                    if !searching { scope.query = "" }
+                                }
+                            }
+                            .accessibilityIdentifier("chats.search")
+                        }
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if searching { searchField }
+                    }
             case .inbox:
                 InboxView(desk: desk)
             case .usage:
-                List {
-                    StatusRows(desk: desk)
-                    if desk.limits.isEmpty {
-                        Text("No plan limits reported").foregroundStyle(Ink.quiet)
-                            .listRowBackground(Color.clear)
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
-                .modifier(ListTitle(title: "Usage"))
-                .onAppear { _ = desk.press(.init(action: .refreshPlans)) }
+                UsageView(desk: desk)
+            case .settings:
+                SettingsView(desk: desk, pair: pair)
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -223,11 +213,48 @@ struct NovaView: View {
         SessionDock(desk: desk, minimized: minimized)
     }
 
+    private var searchField: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").accessibilityHidden(true)
+            TextField("Search chats", text: $scope.query)
+                .focused($searchFocus)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onAppear { searchFocus = true }
+            if !scope.query.isEmpty {
+                Button("Clear search", systemImage: "xmark.circle.fill") { scope.query = "" }
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+        }
+        .frame(minHeight: 48)
+        .padding(.horizontal, 16)
+        .background(solid ? Ink.raised : .clear, in: .capsule)
+        .glassEffect(solid ? .identity : .regular, in: .capsule)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+
     private var sessionList: some View {
         let shown = entries
         return List {
             Section {
-                if search.isEmpty && (!desk.needs.isEmpty || desk.waitingCount > 0) {
+                ChatFilters(threads: desk.threads, scope: $scope)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                if shown.isEmpty && scope != ChatScope() {
+                    ContentUnavailableView {
+                        Label("No matching chats", systemImage: "magnifyingglass")
+                    } actions: {
+                        Button("Clear filters") { scope = ChatScope() }
+                            .buttonStyle(.glass)
+                    }
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+                if shown.contains(where: { $0.question != nil || $0.session.state == "asks" }) {
                     Text("Needs you")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Ink.quiet)
@@ -257,7 +284,7 @@ struct NovaView: View {
         }
         .animation(movement, value: desk.needs.map(\.id))
         .animation(movement, value: desk.threads.map(\.id))
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
+        .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
         .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
         .contentMargins(.bottom, 8, for: .scrollContent)
         .listStyle(.plain)
@@ -341,77 +368,55 @@ struct NovaView: View {
             }
         }
     }
+}
 
-    private var computers: some View {
-        List {
-            Section("Computers") {
-                ForEach(desk.computers) { computer in
-                    VStack(alignment: .leading) {
-                        Text(computer.name).font(.headline)
-                        Text(computer.reach == "Here" ? "Connected" : computer.reach)
-                            .font(.subheadline).foregroundStyle(Ink.quiet)
+private struct ChatFilters: View {
+    let threads: [Session]
+    @Binding var scope: ChatScope
+
+    var body: some View {
+        let projects = choices(\.project)
+        let computers = choices(\.computer)
+        let agents = choices(\.agent)
+        if projects.count > 1 || computers.count > 1 || agents.count > 1 ||
+            scope.project != nil || scope.computer != nil || scope.agent != nil {
+            ScrollView(.horizontal) {
+                GlassEffectContainer(spacing: 4) {
+                    HStack(spacing: 8) {
+                        filter("All projects", projects, $scope.project)
+                        filter("All computers", computers, $scope.computer)
+                        filter("All agents", agents, $scope.agent)
                     }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 4)
                 }
-                Button("Pair a computer") { pair(.scan) }.disabled(desk.pairing)
             }
-            Section {
-                Toggle("Session details and approvals", isOn: $liveDetails)
-            } header: {
-                Text("Live Activity")
-            } footer: {
-                Text("Shows names, steps and commands on the Lock Screen. Answers require authentication.")
-            }
-            Section("Appearance") {
-                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 16)) :
-                    AnyLayout(HStackLayout(spacing: 12))
-                layout {
-                    appearance("Night", dark: false)
-                    appearance("Ultra dark", dark: true)
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
+            .scrollIndicators(.hidden)
         }
-        .scrollContentBackground(.hidden)
-        .background((ultra ? Ink.ultra : Ink.night).ignoresSafeArea())
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.large)
     }
 
-    private func appearance(_ name: String, dark: Bool) -> some View {
-        let selected = dark == ultra
-        return Button {
-            withAnimation(movement) { ultra = dark }
-        } label: {
-            VStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 12) {
-                    NovaFace().frame(width: 24, height: 24)
-                    HStack {
-                        Image(systemName: "waveform")
-                        Capsule().frame(height: 6)
-                    }
-                    HStack {
-                        Image(systemName: "moon")
-                        Capsule().frame(height: 6).padding(.trailing, 22)
-                    }
-                    .foregroundStyle(Ink.quiet)
+    private func choices(_ key: KeyPath<Session, String?>) -> [String] {
+        Set(threads.compactMap { $0[keyPath: key] }.filter { !$0.isEmpty })
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    @ViewBuilder private func filter(_ title: String, _ names: [String], _ selection: Binding<String?>) -> some View {
+        if names.count > 1 || selection.wrappedValue != nil {
+            Menu {
+                Picker(title, selection: selection) {
+                    Text(title).tag(nil as String?)
+                    ForEach(names, id: \.self) { Text($0).tag(Optional($0)) }
                 }
-                .font(.caption)
-                .padding(18)
-                .frame(maxWidth: .infinity)
-                .background(dark ? Ink.ultra : Ink.night, in: .rect(cornerRadius: 14))
-                .padding(6)
-                .background(dark ? Ink.night : Color(white: 0.22), in: .rect(cornerRadius: 20))
-                .accessibilityHidden(true)
-                Label(name, systemImage: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.subheadline)
-                    .foregroundStyle(selected ? Ink.words : Ink.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
+            } label: {
+                HStack(spacing: 5) {
+                    Text(selection.wrappedValue ?? title)
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(selection.wrappedValue == nil ? Ink.quiet : Ink.words)
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.glass)
+            .frame(minHeight: 44)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

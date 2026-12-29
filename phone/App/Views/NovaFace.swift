@@ -3,12 +3,13 @@ import SwiftUI
 /// The soft outline and eye proportions from window/src/signs/face.rs.
 struct NovaFace: View {
     var lookingUp = false
+    var color: Color = .white
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
             let size = min(proxy.size.height, proxy.size.width)
-            Outline().fill(.white)
+            Outline().fill(color)
                 .overlay {
                     HStack(spacing: size * 0.156) {
                         ForEach(0..<2) { _ in
