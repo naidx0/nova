@@ -10997,6 +10997,28 @@ fn without_a_local_table_the_model_list_has_no_chart() {
     assert!(!w.app.desk.has_chart());
 }
 
+#[test]
+fn intelligence_index_matches_versions_and_efforts() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app
+        .disk
+        .insert("intelligence.csv".into(), b"header\n1,Claude Opus 5.6,low,64,4\n2,Claude Opus 5.6,max,88,16".to_vec());
+    w.app.disk.insert("comparison.csv".into(), include_bytes!("synthetic-comparison.csv").to_vec());
+    w.app.die();
+    let t = w.thread(0, "a");
+    w.app.desk.choose_model(t);
+    w.rest();
+    let dots = w.app.desk.chart();
+    assert_eq!(dots.len(), 1);
+    let opus = &dots[0];
+    assert_eq!(w.app.desk.choosing().unwrap().title(opus.model), "Opus 5.6");
+    assert_eq!(opus.at(0).0.score, 64.0);
+    assert_eq!(opus.at(4).0.score, 88.0);
+    assert!(!opus.at(2).1);
+    assert!(!opus.at(4).0.says.contains('%'));
+}
+
 /// One dot for a model however many ways lead to it, and none without a price or a score. The best are those that nobody
 /// beats in both.
 #[test]

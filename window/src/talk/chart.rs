@@ -449,6 +449,53 @@ mod tests {
     }
 
     #[test]
+    fn intelligence_index_beside_the_models() {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("agents.json"), crowd(8).to_string()).unwrap();
+            let folder = data.join("window");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("intelligence.csv"),
+                include_bytes!("../../../crates/nova-desk/tests/synthetic-comparison.csv"),
+            )
+            .unwrap();
+        });
+        s.until("a model", |s| !s.all(".model").is_empty());
+        s.press(".model");
+        s.until("its models", |s| s.each(".model-one").contains(&"Opus 5.6".into()));
+        // The first row appears during the sheet's opening scale transition.
+        s.run(200.0);
+        assert_eq!(s.says(".chart-score"), "Artificial Analysis Intelligence Index");
+        assert_eq!(s.all(".chart-dot").len(), 8);
+        let opus = s.window.nova.desk.choosing().unwrap().all.iter().position(|it| it.name == "Opus 5.6").unwrap();
+        s.window.nova.act(|d| d.take_model(opus));
+        for (step, score) in [(0, "64"), (4, "88")] {
+            s.window.nova.act(|d| d.take_effort(step));
+            s.run(500.0);
+            assert_eq!(s.says(".model-row.on .model-index"), score);
+        }
+        s.still("intelligence-index");
+        let sol = s.window.nova.desk.choosing().unwrap().all.iter().position(|it| it.name == "GPT-6.2 Sol").unwrap();
+        s.window.nova.act(|d| d.take_model(sol));
+        s.run(400.0);
+        assert_eq!(s.says(".model-row.on .model-index"), "46");
+        assert_eq!(s.each(".model-index")[0], "88");
+        let [left, top, width, height] = s.rect(s.one(".slider"));
+        let (y, pointer, mods, button) =
+            (top + height / 2.0, Pointer::default(), Modifiers::default(), PointerButton::Primary);
+        s.does(InputEvent::PointerDown { x: left + width - 12.0, y, button, clicks: 1, pointer, mods });
+        let x = left + width / 2.0;
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        s.run(48.0);
+        assert_eq!(s.says(".model-row.on .model-index"), "42");
+        assert_eq!(s.window.nova.desk.choosing().unwrap().effort, 4);
+        s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        s.run(400.0);
+        assert_eq!(s.window.nova.desk.choosing().unwrap().effort, 2);
+        s.still("intelligence-sol");
+    }
+
+    #[test]
     fn without_a_local_table_only_the_list_opens() {
         let mut s = Screen::with(|data| std::fs::write(data.join("agents.json"), crowd(8).to_string()).unwrap());
         s.until("a model", |s| !s.all(".model").is_empty());
