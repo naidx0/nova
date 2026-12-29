@@ -105,7 +105,7 @@ struct Composer: View {
     }
 
     private func field(_ address: ComposerTarget) -> some View {
-        let placeholder = desk.places == nil ? "Message" : "Ask anything"
+        let placeholder = desk.places == nil ? "Message" : "Describe the task"
         let hint = size.isAccessibilitySize && address.ask != nil ? "Reply" : address.placeholder ?? placeholder
         return TextField(hint, text: Binding(get: { desk.text }, set: { value in
             if !desk.locked && desk.text.isEmpty && !value.isEmpty { composing = address }

@@ -284,7 +284,9 @@ final class PhoneWalk: XCTestCase {
     }
 
     private func newChat() throws {
-        try require(app.staticTexts["work.prompt"].waitForExistence(timeout: 10))
+        let prompt = app.staticTexts["work.prompt"]
+        try require(prompt.waitForExistence(timeout: 10))
+        try require(prompt.label == "What’s next?")
         try require(app.descendants(matching: .any)["work.destination"].waitForExistence(timeout: 10))
         try require(app.descendants(matching: .any)["message"].exists)
         try picture("23 NewChat")

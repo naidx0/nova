@@ -52,53 +52,75 @@ struct NewChatPrompt: View {
     let places: WorkPlaces
     let thread: String
 
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        let destination = WorkDestination(desk: desk, places: places, thread: thread)
-        VStack(spacing: 4) {
-            Text("What should we build?")
-                .font(.title2.weight(.medium))
+        VStack(spacing: 8) {
+            if !type.isAccessibilitySize {
+                NovaFace(lookingUp: desk.locked)
+                    .frame(width: 52, height: 52)
+                    .padding(.bottom, 6)
+            }
+            Text("What’s next?")
+                .font(.title.bold())
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("work.prompt")
-            if !places.projects.isEmpty {
-                Menu {
-                    destination.projects
-                } label: {
-                    Text(verbatim: places.project)
-                        .font(.title2.weight(.semibold))
-                        .underline(color: Ink.quiet)
-                        .frame(minHeight: 44)
-                }
-                .accessibilityLabel("Project")
-                .accessibilityValue(places.project)
-                .accessibilityIdentifier("work.prompt.project")
-            }
-            if let computer = places.computer {
-                Menu {
-                    destination.computers
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "desktopcomputer")
-                            .imageScale(.small)
-                        Text("on \(computer)")
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Ink.quiet)
-                    .frame(minHeight: 44)
-                }
-                .accessibilityLabel("Computer")
-                .accessibilityValue(computer)
-                .accessibilityIdentifier("work.prompt.computer")
-                .disabled(places.computers.isEmpty)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { choices }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 4) { choices }
             }
         }
         .multilineTextAlignment(.center)
         .buttonStyle(.plain)
         .tint(Ink.words)
         .disabled(desk.locked)
+        .sensoryFeedback(.selection, trigger: [places.project, places.computer ?? ""])
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: places.project)
         .frame(maxWidth: .infinity)
         .padding(24)
+    }
+
+    @ViewBuilder private var choices: some View {
+        let destination = WorkDestination(desk: desk, places: places, thread: thread)
+        if !places.projects.isEmpty {
+            Menu {
+                destination.projects
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                    Text(verbatim: places.project).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                }
+                .font(.body.weight(.medium))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Project")
+            .accessibilityValue(places.project)
+            .accessibilityIdentifier("work.prompt.project")
+        }
+        if let computer = places.computer {
+            Menu {
+                destination.computers
+            } label: {
+                HStack(spacing: 6) {
+                    Text(verbatim: computer).fixedSize(horizontal: false, vertical: true)
+                    if !places.computers.isEmpty {
+                        Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                    }
+                }
+                .font(.body)
+                .foregroundStyle(Ink.quiet)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Computer")
+            .accessibilityValue(computer)
+            .accessibilityIdentifier("work.prompt.computer")
+            .disabled(places.computers.isEmpty)
+        }
     }
 }
 
