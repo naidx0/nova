@@ -1,0 +1,9 @@
+# One that hangs would hold a place in the line for ever.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# Each test starts an engine, agents and git. With one for each core of a Windows computer answers take over 15 s.
+[[profile.default.overrides]]
+platform = 'cfg(windows)'
+filter = 'all()'
+threads-required = 2

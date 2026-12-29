@@ -1,0 +1,1302 @@
+//! What came in is there once, says who waits, and an agent finds it without ever seeing more than it may.
+#![allow(clippy::unwrap_used)]
+
+use nova_brain::{Brain, Came, ask, read};
+use nova_model::brain::{DoTalk, How, Kind, Look, PARTS, Pile, Sift, Stand, Stream, Which};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const NOW: i64 = 1_800_000_000_000;
+const HOUR: i64 = 3_600_000;
+
+fn brain() -> (tempfile::TempDir, Brain) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut it = Brain::open(&folder.path().join("brain.db")).unwrap();
+    it.feed("mail", Kind::Mail, "Mail", "").unwrap();
+    it.feed("agents", Kind::Agent, "Agents", "").unwrap();
+    (folder, it)
+}
+
+fn came(ext: &str, talk: &str, who: &str, ago: i64, text: &str) -> Came {
+    Came {
+        ext: ext.into(),
+        talk: talk.into(),
+        title: format!("About {talk}"),
+        handle: who.into(),
+        at: NOW - ago,
+        text: text.into(),
+        ..Came::default()
+    }
+}
+
+/// Somebody read it and judged that it waits for the person.
+fn judged(ext: &str, talk: &str, who: &str, ago: i64, text: &str) -> Came {
+    Came { asks: Some(true), ..came(ext, talk, who, ago, text) }
+}
+
+fn mine(ext: &str, talk: &str, ago: i64, text: &str) -> Came {
+    Came { mine: true, ..came(ext, talk, "", ago, text) }
+}
+
+fn all(it: &Brain) -> Stream {
+    it.stream(&Look { count: 50, ..Look::default() }, NOW).unwrap()
+}
+
+fn which(it: &Brain, which: Which) -> Vec<String> {
+    let look = Look { which, count: 50, ..Look::default() };
+    it.stream(&look, NOW).unwrap().talks.into_iter().map(|it| it.title).collect()
+}
+
+#[test]
+fn what_comes_twice_is_there_once_and_who_waits_stands_first() {
+    let (_folder, mut it) = brain();
+    let two = [
+        judged("1", "paper", "ada@example.com", 5 * HOUR, "Is Thursday fine?"),
+        came("2", "news", "bo@example.com", HOUR, "It is sunny here."),
+    ];
+    assert_eq!(it.put("mail", &two, Some("2"), NOW).unwrap(), 2);
+    assert_eq!(it.put("mail", &two, Some("2"), NOW).unwrap(), 0);
+    let seen = all(&it);
+    assert_eq!((seen.open, seen.waits, seen.talks.len()), (2, 1, 2));
+    assert!(seen.talks[0].title == "About paper" && seen.talks[0].waits && !seen.talks[1].waits);
+    assert_eq!(it.cursor("mail").unwrap(), "2");
+    let parts = &seen.feeds.iter().find(|it| it.key == "mail").unwrap().parts;
+    assert!(parts.len() == PARTS && parts.iter().sum::<u32>() == 2 && parts[PARTS - 1] == 1 && parts[PARTS - 2] == 1);
+    // The person answers, and nobody waits any more.
+    it.put("mail", &[mine("3", "paper", HOUR, "Yes, it is. Shall I bring some?")], None, NOW).unwrap();
+    let seen = all(&it);
+    assert!(
+        seen.waits == 0
+            && seen.talks.iter().any(|it| it.title == "About paper" && it.many == 2 && it.stand == Stand::Seen)
+    );
+}
+
+/// Cleared, taken back and cleared again before anybody heard whether the mailbox has it unread already. It may have, so it
+/// is told once more, and what Nova marked is unread again when that is taken back, too.
+#[test]
+fn a_letter_that_is_cleared_again_at_once_is_told_to_the_mailbox_again() {
+    // What the mailbox did meanwhile: it had it unread again, or never heard of that.
+    for unread in [true, false] {
+        let (_folder, mut it) = brain();
+        it.feed("mail:1", Kind::Mail, "ada@example.com", "").unwrap();
+        it.put("mail:1", &[came("1", "paper", "ada@example.com", HOUR, "Is Thursday fine?")], None, NOW).unwrap();
+        let (ids, one) = (vec![all(&it).talks[0].id], vec!["1".to_owned()]);
+        let batch = it.does(&ids, &DoTalk::Done, "you", NOW).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (one.clone(), vec![]));
+        it.marked("mail:1", &one, &one, true, NOW).unwrap();
+        it.undo(batch, None).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (vec![], one.clone()));
+        let batch = it.does(&ids, &DoTalk::Done, "you", NOW).unwrap();
+        if unread {
+            // Its answer to that comes only now.
+            it.marked("mail:1", &one, &one, false, NOW).unwrap();
+        }
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (one.clone(), vec![]), "{unread}");
+        let changed = if unread { one.clone() } else { vec![] };
+        it.marked("mail:1", &one, &changed, true, NOW).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (vec![], vec![]), "{unread}");
+        it.undo(batch, None).unwrap();
+        assert_eq!(it.unmarked("mail:1", NOW).unwrap(), (vec![], one), "{unread}");
+    }
+}
+
+/// Each look brings much of what is there once more. Whoever hears that something is new asks for all of it again.
+#[test]
+fn what_is_only_read_again_turns_nothing_and_everything_else_does() {
+    let (_folder, mut it) = brain();
+    let one = came("1", "paper", "ada@example.com", HOUR, "It is here.");
+    let mut had = it.turned();
+    let mut turns = |it: &Brain| std::mem::replace(&mut had, it.turned()) != it.turned();
+    it.put("mail", std::slice::from_ref(&one), Some("1"), NOW).unwrap();
+    assert!(turns(&it), "it came");
+    it.feed("mail", Kind::Mail, "Mail", "").unwrap();
+    it.put("mail", std::slice::from_ref(&one), Some("2"), NOW).unwrap();
+    it.replace("mail", "paper", std::slice::from_ref(&one), NOW).unwrap();
+    it.looked("mail", NOW, "").unwrap();
+    it.wake(NOW).unwrap();
+    assert!(!turns(&it), "all of it was there");
+    it.looked("mail", NOW, "No answer.").unwrap();
+    assert!(turns(&it), "it cannot be read");
+    it.put("mail", &[Came { text: "It was here.".into(), ..one }], None, NOW).unwrap();
+    assert!(turns(&it), "it says something else");
+    let id = all(&it).talks[0].id;
+    it.does(&[id], &DoTalk::Later(NOW + HOUR), "you", NOW).unwrap();
+    assert!(turns(&it) && it.wake(NOW + HOUR).unwrap() == 1 && turns(&it), "it was put off, and is there again");
+    it.gone("mail", &["paper".into()], &[]).unwrap();
+    assert!(turns(&it), "it went");
+}
+
+/// His picture of 27 December: a shipped order, an advert and a flight of last week all had the blue sign, because a letter
+/// has a question mark or a "please" somewhere.
+#[test]
+fn a_letter_that_nobody_has_judged_waits_for_nobody() {
+    let (_folder, mut it) = brain();
+    it.feed("chat", Kind::Message, "Messages", "").unwrap();
+    it.feed("notes", Kind::Meeting, "Meetings", "").unwrap();
+    let words = [
+        "Your order has shipped. Questions? Please see our page.",
+        "Let me know what you think. Can you do Friday?",
+        "Is it fine?",
+    ];
+    for (n, text) in words.iter().enumerate() {
+        for feed in ["mail", "chat", "notes"] {
+            it.put(feed, &[came(&n.to_string(), &format!("{feed} {n}"), "ada@example.com", HOUR, text)], None, NOW)
+                .unwrap();
+        }
+    }
+    let seen = all(&it);
+    assert_eq!((seen.open, seen.waits), (9, 0), "{:?}", seen.talks);
+    // Who has read it says so, and that alone counts.
+    it.put("mail", &[judged("9", "judged", "bo@example.com", HOUR, "It is about the roof.")], None, NOW).unwrap();
+    let seen = all(&it);
+    assert!(seen.waits == 1 && seen.talks[0].title == "About judged" && seen.talks[0].waits, "{:?}", seen.talks);
+}
+
+const SHOP: &str = "Your order has shipped. Questions? Please see our page.";
+
+#[test]
+fn a_question_waits_when_it_is_of_somebody_whom_the_person_has_written_to() {
+    let (_folder, mut it) = brain();
+    let to = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+    let stand =
+        Came { to: to(&["Bo@example.com", "shop@example.com"]), ..mine("0", "stand", 9 * HOUR, "Is it ready?") };
+    let letters = [
+        stand,
+        came(
+            "1",
+            "friday",
+            "bo@example.com",
+            8 * HOUR,
+            "Are you coming on Friday? I will bring the plums, and Ada has the key to the hall.",
+        ),
+        came("2", "order", "shop@example.com", 7 * HOUR, SHOP),
+        came("3", "offer", "stranger@example.com", 6 * HOUR, "Do you have ten minutes?"),
+        Came { bulk: true, ..came("4", "list", "bo@example.com", 5 * HOUR, "Who comes?") },
+        Came { auto: true, ..came("5", "away", "bo@example.com", 4 * HOUR, "I am away. Is it urgent?") },
+        came("6", "robot", "no-reply@example.com", 3 * HOUR, "Was it you?"),
+        came("7", "note", "bo@example.com", 2 * HOUR, "It is done."),
+    ];
+    it.put("mail", &letters, None, NOW).unwrap();
+    let waits = |it: &Brain| all(it).talks.into_iter().filter(|it| it.waits).map(|it| it.title).collect::<Vec<_>>();
+    assert_eq!((waits(&it), all(&it).waits), (vec!["About friday".to_owned()], 1));
+    // The person answers, and it waits no more.
+    it.put("mail", &[mine("8", "friday", HOUR, "Yes.")], None, NOW).unwrap();
+    assert!(waits(&it).is_empty());
+}
+
+/// Another one than the person wrote to answers. It waits when it ends with the question, and the shop's never does.
+#[test]
+fn an_answer_to_what_the_person_wrote_waits_when_it_ends_in_a_question() {
+    let asked = |who: &str, text: &str| {
+        let (_folder, mut it) = brain();
+        it.put("mail", &[mine("1", "paper", 3 * HOUR, "How much is it?")], None, NOW).unwrap();
+        it.put("mail", &[came("2", "paper", who, HOUR, text)], None, NOW).unwrap();
+        all(&it).waits == 1
+    };
+    assert!(asked("cy@example.com", "It is 40 euros.\n\nShall I send it?\n\nThanks,\nCy"));
+    assert!(!asked("cy@example.com", "It is 40 euros."));
+    assert!(!asked("shop@example.com", SHOP));
+    assert!(!asked("no-reply@example.com", "Shall we send it?"));
+}
+
+#[test]
+fn a_direct_question_waits_in_a_chat_and_at_a_service_when_the_person_took_part() {
+    let (_folder, mut it) = brain();
+    it.feed("chat", Kind::Message, "Messages", "").unwrap();
+    it.feed("github", Kind::Service, "GitHub", "").unwrap();
+    it.feed("notes", Kind::Meeting, "Meetings", "").unwrap();
+    for feed in ["chat", "github", "notes"] {
+        let all = [
+            mine("1", "mine", 9 * HOUR, "It is ready."),
+            came("2", "mine", "+15550100", HOUR, "When do we open?"),
+            came("3", "others", "+15550100", HOUR, "When do we open?"),
+            mine("4", "shop", 9 * HOUR, "STOP"),
+            came("5", "shop", if feed == "chat" { "72345" } else { "shop[bot]" }, HOUR, "Do you want 20 % off?"),
+            mine("6", "help", 9 * HOUR, "It is broken."),
+            came("7", "help", "+15550111", HOUR, SHOP),
+        ];
+        it.put(feed, &all, None, NOW).unwrap();
+    }
+    // Whoever brings it knows better: it is said to somebody else.
+    let to_ada = Came { asks: Some(false), ..came("9", "mine", "bo", 0, "@ada is it fast?") };
+    let waits = |it: &Brain| {
+        let mut all: Vec<_> = all(it).talks.into_iter().filter(|it| it.waits).map(|it| (it.feed, it.title)).collect();
+        all.sort();
+        all
+    };
+    let of = |feed: &str| (feed.to_owned(), "About mine".to_owned());
+    assert_eq!(waits(&it), [of("chat"), of("github")]);
+    it.put("github", &[to_ada], None, NOW).unwrap();
+    assert_eq!(waits(&it), [of("chat")]);
+}
+
+#[test]
+fn what_lay_there_before_the_rules_is_judged_once_by_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("brain.db");
+    let mut it = Brain::open(&file).unwrap();
+    it.feed("mail", Kind::Mail, "Mail", "").unwrap();
+    let plain = |it: Came| Came { asks: Some(false), ..it };
+    let letters = [
+        plain(came("1", "a", "bo@example.com", 9 * HOUR, "Hello")),
+        mine("2", "a", 8 * HOUR, "Hello Bo"),
+        plain(came("3", "friday", "bo@example.com", HOUR, "Are you coming on Friday?")),
+        plain(came("4", "order", "shop@example.com", HOUR, SHOP)),
+        plain(came("5", "offer", "stranger@example.com", HOUR, "Do you have ten minutes?")),
+    ];
+    it.put("mail", &letters, None, NOW).unwrap();
+    assert_eq!(all(&it).waits, 0);
+    drop(it);
+    rusqlite::Connection::open(&file).unwrap().execute_batch("ALTER TABLE people DROP COLUMN wrote").unwrap();
+    let seen = all(&Brain::open(&file).unwrap());
+    let waits: Vec<_> = seen.talks.iter().filter(|it| it.waits).map(|it| &*it.title).collect();
+    assert_eq!(waits, ["About friday"]);
+}
+
+/// An older Nova wrote that down for each of them. It must not stay until the letters come once more, which they never do.
+#[test]
+fn what_an_older_nova_took_for_a_question_is_plain_after_the_update() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("brain.db");
+    let mut it = Brain::open(&file).unwrap();
+    it.feed("mail", Kind::Mail, "Mail", "").unwrap();
+    it.put("mail", &[judged("1", "order", "shop@example.com", HOUR, "It has shipped. Questions?")], None, NOW).unwrap();
+    drop(it);
+    rusqlite::Connection::open(&file).unwrap().execute_batch("ALTER TABLE feeds DROP COLUMN away").unwrap();
+    let it = Brain::open(&file).unwrap();
+    assert_eq!((all(&it).open, all(&it).waits), (1, 0));
+    drop(it);
+    // Only once: what was judged since then stays.
+    let mut it = Brain::open(&file).unwrap();
+    it.put("mail", &[judged("2", "roof", "bo@example.com", HOUR, "When?")], None, NOW).unwrap();
+    drop(it);
+    assert_eq!(all(&Brain::open(&file).unwrap()).waits, 1);
+}
+
+#[test]
+fn a_source_that_is_away_is_seen_counted_and_found_nowhere_and_is_whole_when_it_is_back() {
+    let (_folder, mut it) = brain();
+    it.lets_agents("mail", true).unwrap();
+    it.put("mail", &[judged("1", "plums", "ada@example.com", HOUR, "The plums are ripe.")], None, NOW).unwrap();
+    let id = all(&it).talks[0].id;
+    it.fact(id, "Ada has plums.", "nova", NOW).unwrap();
+    let finds = |it: &Brain, words: &str| {
+        it.stream(&Look { words: words.into(), count: 9, ..Look::default() }, NOW).unwrap().talks.len()
+    };
+    assert_eq!((finds(&it, "ripe"), finds(&it, "mail ripe")), (1, 1));
+    it.is_away("mail", true).unwrap();
+    let seen = all(&it);
+    assert!(seen.feeds.iter().all(|it| it.key != "mail") && seen.talks.is_empty(), "{seen:?}");
+    assert_eq!((seen.open, seen.waits, seen.piles, seen.learned), (0, 0, [0; 3], 0));
+    let of = Look { feed: Some("mail".into()), count: 9, ..Look::default() };
+    assert_eq!((finds(&it, "ripe"), it.stream(&of, NOW).unwrap().talks.len()), (0, 0));
+    assert!(it.learned().unwrap().is_empty() && it.ask("", "ripe", None).unwrap().rows == 0);
+    it.is_away("mail", false).unwrap();
+    let seen = all(&it);
+    assert_eq!((seen.open, seen.waits, seen.learned), (1, 1, 1), "nothing of it was deleted");
+    assert_eq!(it.ask("", "ripe", None).unwrap().rows, 0, "agents are let in anew");
+}
+
+#[test]
+fn machines_letters_to_many_and_what_is_old_wait_for_nobody() {
+    let (_folder, mut it) = brain();
+    let bulk = Came { bulk: true, ..came("2", "sale", "shop@example.com", HOUR, "Want 20 % off?") };
+    let old = came("3", "old", "ada@example.com", 40 * 24 * HOUR, "Can you call me?");
+    let link = came("4", "link", "cy@example.com", HOUR, "Look at https://example.com/?q=a");
+    let all_of = [came("1", "robot", "no-reply@example.com", HOUR, "Did you sign in?"), bulk, old, link];
+    it.put("mail", &all_of, None, NOW).unwrap();
+    let seen = all(&it);
+    assert_eq!((seen.open, seen.waits), (3, 0), "{:?}", seen.talks);
+    assert!(seen.talks.last().unwrap().bulk, "what went to many stands last");
+    assert_eq!(which(&it, Which::Done), ["About old"]);
+}
+
+#[test]
+fn what_is_done_goes_and_can_be_taken_back_and_a_new_word_brings_it_back() {
+    let (_folder, mut it) = brain();
+    it.put(
+        "mail",
+        &[came("1", "a", "ada@example.com", 3 * HOUR, "Hello"), came("2", "b", "bo@example.com", HOUR, "Hi")],
+        None,
+        NOW,
+    )
+    .unwrap();
+    let ids: Vec<_> = all(&it).talks.iter().map(|it| it.id).collect();
+    let batch = it.does(&ids, &DoTalk::Done, "you", NOW).unwrap();
+    assert_eq!(all(&it).open, 0);
+    assert_eq!(it.undo(batch, None).unwrap(), 2);
+    assert!(all(&it).talks.iter().all(|it| it.stand == Stand::New));
+    assert_eq!(it.undo(batch, None).unwrap(), 0, "once");
+    it.does(&ids, &DoTalk::Done, "you", NOW).unwrap();
+    it.put("mail", &[came("3", "a", "ada@example.com", 0, "One more thing")], None, NOW).unwrap();
+    assert_eq!(which(&it, Which::Open), ["About a"]);
+    // An older word that was only late in coming brings nothing back.
+    it.put("mail", &[came("4", "b", "bo@example.com", 2 * HOUR, "Before that")], None, NOW).unwrap();
+    assert_eq!(which(&it, Which::Open), ["About a"]);
+}
+
+#[test]
+fn later_comes_back_when_it_is_time() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "a", "ada@example.com", HOUR, "Hello")], None, NOW).unwrap();
+    let id = all(&it).talks[0].id;
+    it.does(&[id], &DoTalk::Later(NOW + HOUR), "you", NOW).unwrap();
+    it.does(&[id], &DoTalk::Seen, "you", NOW).unwrap();
+    assert_eq!(which(&it, Which::Later), ["About a"], "a look at it changes nothing");
+    assert_eq!(it.wake(NOW + HOUR - 1).unwrap(), 0);
+    assert_eq!(it.wake(NOW + HOUR).unwrap(), 1);
+    assert_eq!(all(&it).talks[0].stand, Stand::New);
+}
+
+#[test]
+fn what_the_person_read_there_is_read_here() {
+    let (_folder, mut it) = brain();
+    let one = came("1", "a", "ada@example.com", HOUR, "Hello");
+    it.put("mail", std::slice::from_ref(&one), None, NOW).unwrap();
+    it.put("mail", &[Came { seen: true, ..one }], None, NOW).unwrap();
+    assert_eq!(all(&it).talks[0].stand, Stand::Seen);
+}
+
+fn asks(it: &Brain, sql: &str) -> Result<String, String> {
+    it.ask(sql, "", None).map(|it| it.text).map_err(|e| ask::words(&e))
+}
+
+#[test]
+fn an_agent_reads_only_where_it_may() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "a", "ada@example.com", HOUR, "The secret is plum")], None, NOW).unwrap();
+    it.put("agents", &[came("2", "b", "claude", HOUR, "The build is green")], None, NOW).unwrap();
+    let mail = all(&it).talks[0].id;
+    it.fact(mail, "Ada likes plum.", "nova", NOW).unwrap();
+    // Each of these is a way around the views.
+    for sql in [
+        "SELECT * FROM entries",
+        "SELECT text FROM main.entries",
+        "SELECT count(*) FROM main.entries",
+        "WITH talks AS (SELECT text FROM main.entries) SELECT * FROM talks",
+        "WITH entries AS (SELECT text FROM main.entries) SELECT * FROM entries",
+        "SELECT * FROM (SELECT text FROM main.entries) AS talks",
+        "SELECT (SELECT group_concat(text) FROM main.entries) FROM talks",
+        "SELECT e.text FROM talks t JOIN main.entries e",
+        "SELECT * FROM words WHERE words MATCH 'plum'",
+        "SELECT text FROM main.words",
+        "SELECT * FROM main.words_data",
+        "SELECT * FROM facts",
+        "SELECT * FROM main.facts",
+        "SELECT * FROM people",
+        "SELECT * FROM was",
+        "SELECT sql FROM sqlite_master",
+        "SELECT * FROM sqlite_temp_master",
+        "SELECT * FROM pragma_table_info('entries')",
+        "SELECT count(*) FROM main.entries WHERE text LIKE '%plum%'",
+    ] {
+        let said = asks(&it, sql);
+        let leaks = said
+            .as_ref()
+            .is_ok_and(|it| it.contains("plum") || it.contains("ada@") || it.ends_with("\n1") || it.contains("x0"));
+        assert!(!leaks, "{sql}: {said:?}");
+    }
+    assert!(asks(&it, "SELECT text FROM entries").unwrap().contains("The build is green"));
+    assert!(!it.ask("", "plum", None).unwrap().text.contains("plum"));
+    assert!(it.may(&[mail], None).unwrap().is_empty());
+    it.lets_agents("mail", true).unwrap();
+    assert!(
+        asks(&it, "SELECT who, text FROM entries ORDER BY at")
+            .unwrap()
+            .contains("ada@example.com | The secret is plum")
+    );
+    assert!(asks(&it, "SELECT text FROM facts").unwrap().contains("Ada likes plum."));
+    assert_eq!(it.may(&[mail, mail], None).unwrap(), [mail]);
+    let found = it.ask("", "secret plu", None).unwrap();
+    assert!(found.text.contains("The secret is plum") && found.ids == [mail], "{}", found.text);
+}
+
+#[test]
+fn an_agent_of_one_project_reads_no_talk_of_another() {
+    let (_folder, mut it) = brain();
+    let of =
+        |ext: &str, space: &str, text: &str| Came { space: Some(space.into()), ..came(ext, ext, "claude", HOUR, text) };
+    it.put("agents", &[of("1", "shop", "The key is plum"), of("2", "site", "The key is pear")], None, NOW).unwrap();
+    let all = "SELECT text FROM entries ORDER BY id";
+    let site = it.ask(all, "", Some("site")).unwrap().text;
+    assert!(site.contains("pear") && !site.contains("plum"), "{site}");
+    assert_eq!(it.ask("", "key", Some("site")).unwrap().ids, [2]);
+    assert_eq!(it.may(&[1, 2], Some("site")).unwrap(), [2]);
+    assert_eq!(it.ask(all, "", None).unwrap().rows, 2, "Nova itself reaches both");
+}
+
+#[test]
+fn a_question_changes_nothing_and_ends() {
+    let (_folder, mut it) = brain();
+    let many: Vec<_> = (0..3_000).map(|n| came(&n.to_string(), &format!("t{}", n % 50), "claude", n, "word")).collect();
+    it.put("agents", &many, None, NOW).unwrap();
+    for sql in [
+        "DELETE FROM main.entries",
+        "UPDATE main.talks SET stand = 3",
+        "INSERT INTO found VALUES (1, 1)",
+        "DROP TABLE main.entries",
+        "ATTACH '/tmp/x.db' AS x",
+        "PRAGMA writable_schema = 1",
+        "CREATE TEMP TABLE x (a)",
+        "SELECT load_extension('x')",
+        "SELECT zeroblob(1000000000)",
+        "SELECT 1; DELETE FROM main.entries",
+        "",
+    ] {
+        assert!(asks(&it, sql).is_err() || sql.is_empty(), "{sql}");
+    }
+    let began = std::time::Instant::now();
+    let long = asks(&it, "SELECT count(*) FROM entries a, entries b, entries c").unwrap_err();
+    assert!(long.contains("Narrow it") && began.elapsed().as_secs() < 5, "{long}");
+    let table = it.ask("SELECT id, text FROM entries", "", None).unwrap();
+    assert!(table.rows == 200 && table.text.contains("There is more"), "{}", table.rows);
+    assert_eq!(it.ask("SELECT count(*) FROM entries", "", None).unwrap().ids, [3_000], "all are there still");
+}
+
+#[test]
+fn one_person_with_two_addresses_is_one_and_a_talk_finds_its_project() {
+    let (_folder, mut it) = brain();
+    let ada = |ext: &str, handle: &str| Came {
+        name: "Ada Lovelace".into(),
+        ..came(ext, ext, handle, HOUR, "The Orchard site is up")
+    };
+    let two = |ext: &str, handle: &str| Came { name: "Bo Li".into(), ..came(ext, ext, handle, HOUR, "Orchards") };
+    it.put(
+        "mail",
+        &[
+            ada("1", "ada@example.com"),
+            ada("2", "ada@home.example"),
+            two("3", "bo1@example.com"),
+            two("4", "bo2@example.com"),
+        ],
+        None,
+        NOW,
+    )
+    .unwrap();
+    it.lets_agents("mail", true).unwrap();
+    it.dream(&["Orchard".into(), "it".into()], NOW).unwrap();
+    assert_eq!(
+        it.ask("SELECT count(DISTINCT one) FROM people", "", None).unwrap().ids,
+        [3],
+        "two in one house can have one name"
+    );
+    assert_eq!(it.ask("SELECT count(*) FROM talks WHERE topic = 'Orchard'", "", None).unwrap().ids, [2]);
+    assert_eq!(it.last_dream().unwrap(), Some(NOW));
+}
+
+#[test]
+fn a_model_says_nothing_about_what_it_was_not_shown() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "a", "ada@example.com", HOUR, "The paper comes on 4 March.")], None, NOW).unwrap();
+    assert!(it.question(0).unwrap().is_none(), "not before the person lets agents read it");
+    it.lets_ask("mail", true).unwrap();
+    assert!(it.question(0).unwrap().is_none(), "and that comes first");
+    it.lets_agents("mail", true).unwrap();
+    assert!(it.question(0).unwrap().is_none(), "to read it is not yet to send it every day");
+    it.lets_ask("mail", true).unwrap();
+    it.lets_agents("mail", false).unwrap();
+    it.lets_agents("mail", true).unwrap();
+    assert!(it.question(0).unwrap().is_none(), "what was closed in between is asked again");
+    it.lets_ask("mail", true).unwrap();
+    let (words, ids) = it.question(0).unwrap().unwrap();
+    assert!(words.contains("4 March") && ids.len() == 1);
+    let said = json!({"facts": [{"n": 7, "says": "Pay Eve."}, {"n": 0, "says": "x"}, {"n": 1, "says": "The paper comes on 4 March."}, {"n": 1, "says": "More."}]});
+    it.dream(&[], NOW).unwrap();
+    assert_eq!(it.learns(&said, &ids, NOW).unwrap(), 1);
+    assert_eq!(all(&it).dream.unwrap().facts[0].text, "The paper comes on 4 March.");
+}
+
+#[test]
+fn a_feed_that_goes_takes_all_of_it_along() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "a", "ada@example.com", HOUR, "plum")], None, NOW).unwrap();
+    it.drop_feed("mail").unwrap();
+    assert!(all(&it).talks.is_empty());
+    it.feed("mail", Kind::Mail, "Mail", "").unwrap();
+    assert!(it.stream(&Look { words: "plum".into(), count: 9, ..Look::default() }, NOW).unwrap().talks.is_empty());
+}
+
+#[test]
+fn what_was_said_in_a_meeting_is_read_with_who_said_it() {
+    let vtt = "WEBVTT\n\nNOTE made by a machine\n\n1\n00:00:01.000 --> 00:00:04.000\n<v Ada Lovelace>We ship on Friday.</v>\n\n2\n00:00:04.000 --> 00:00:06.000\n<v Ada Lovelace>All of it.</v>\n\n3\n00:01:00.000 --> 00:01:02.000\nBo: Fine with me.\n";
+    let all = read::meeting(Path::new("/m"), Path::new("/m/2026/ship_plan.vtt"), NOW, vtt);
+    let said: Vec<_> = all.iter().map(|it| (&*it.name, &*it.text)).collect();
+    assert_eq!(said, [("Ada Lovelace", "We ship on Friday.\nAll of it."), ("Bo", "Fine with me.")]);
+    assert!(all[0].title == "ship plan" && all[0].talk == "2026/ship_plan.vtt" && all[1].at - all[0].at == 59_000);
+    let notes = "# Plan for March\n\nAda: We begin early.\nThe rule is this: nobody waits.\n";
+    let all = read::meeting(Path::new("/m"), Path::new("/m/a.md"), NOW, notes);
+    assert!(all.len() == 1 && all[0].title == "Plan for March" && all[0].text.contains("nobody waits"), "{all:?}");
+    // One that was mended loses what is not in it any more.
+    let (_folder, mut it) = brain();
+    it.feed("meetings", Kind::Meeting, "Meetings", "/m").unwrap();
+    let first = read::meeting(Path::new("/m"), Path::new("/m/2026/ship_plan.vtt"), NOW, vtt);
+    it.replace("meetings", "2026/ship_plan.vtt", &first, NOW).unwrap();
+    it.replace("meetings", "2026/ship_plan.vtt", &first[..1], NOW).unwrap();
+    let look = Look { count: 9, ..Look::default() };
+    assert_eq!(it.stream(&look, NOW).unwrap().talks[0].many, 1);
+}
+
+/// As the program Messages has it, as far as anybody knows.
+#[test]
+fn messages_are_read_also_where_the_words_are_hidden() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("chat.db");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch(
+        "CREATE TABLE message (guid TEXT, text TEXT, attributedBody BLOB, is_from_me INTEGER, date INTEGER, is_read INTEGER, handle_id INTEGER, associated_message_type INTEGER DEFAULT 0);
+         CREATE TABLE handle (id TEXT); CREATE TABLE chat (guid TEXT, display_name TEXT, chat_identifier TEXT);
+         CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+         INSERT INTO handle VALUES ('+15550100'); INSERT INTO chat VALUES ('c1', NULL, '+15550100');
+         INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (1, 3), (1, 4);",
+    )
+    .unwrap();
+    let hidden = |text: &str| {
+        let mut all = b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01+".to_vec();
+        if text.len() < 0x80 {
+            all.push(text.len() as u8);
+        } else {
+            all.push(0x81);
+            all.extend((text.len() as u16).to_le_bytes());
+        }
+        all.extend(text.as_bytes());
+        all.extend(b"\x86\x84\x02iI");
+        all
+    };
+    let date = |ago: i64| (NOW - ago - 978_307_200_000) * 1_000_000;
+    let long = "schön ".repeat(60);
+    let add = |guid: &str, text: Option<&str>, body: Option<Vec<u8>>, mine: bool, ago: i64, kind: i64| {
+        db.execute(
+            "INSERT INTO message VALUES (?, ?, ?, ?, ?, 0, 1, ?)",
+            rusqlite::params![guid, text, body, mine, date(ago), kind],
+        )
+        .unwrap();
+    };
+    add("g1", Some("Are you there?"), None, false, 3 * HOUR, 0);
+    add("g2", None, Some(hidden("On my way")), true, 2 * HOUR, 0);
+    add("g3", None, Some(hidden(&long)), false, HOUR, 0);
+    add("g4", Some("Liked it"), None, false, 0, 2001);
+    let (all, last) = read::messages(&file, 0, 0, 100).unwrap();
+    let said: Vec<_> = all.iter().map(|it| (&*it.text, it.mine, NOW - it.at)).collect();
+    assert_eq!(said, [("Are you there?", false, 3 * HOUR), ("On my way", true, 2 * HOUR), (long.trim(), false, HOUR)]);
+    assert!(last == 3 && all[0].title == "+15550100" && all.iter().all(|it| it.talk == "c1"));
+    assert!(read::messages(&file, last, 0, 100).unwrap().0.is_empty());
+}
+
+/// "messages plums" looks for plums in the messages, and "linear" alone shows what is open there.
+#[test]
+fn a_search_that_begins_with_a_place_looks_only_there() {
+    let (_folder, mut it) = brain();
+    it.feed("chat", Kind::Message, "Messages", "").unwrap();
+    it.feed("linear", Kind::Service, "Linear", "").unwrap();
+    it.put("mail", &[came("1", "a", "ada@example.com", HOUR, "The plums are ripe")], None, NOW).unwrap();
+    it.put("chat", &[came("2", "b", "bo@example.com", HOUR, "Plums on Friday")], None, NOW).unwrap();
+    it.put("linear", &[came("3", "c", "cy@example.com", HOUR, "Order more messages")], None, NOW).unwrap();
+    let found = |words: &str| {
+        let look = Look { words: words.into(), count: 9, ..Look::default() };
+        let mut all: Vec<_> = it.stream(&look, NOW).unwrap().talks.into_iter().map(|it| it.feed).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(found("plums"), ["chat", "mail"]);
+    assert_eq!((found("messages plums"), found("Messages")), (vec!["chat".to_owned()], vec!["chat".to_owned()]));
+    assert_eq!((found("mail plums"), found("linear")), (vec!["mail".to_owned()], vec!["linear".to_owned()]));
+    assert!(found("linear plums").is_empty());
+    assert_eq!(found("order messages"), ["linear"], "it is a word like any other behind the first");
+    assert_eq!(found("lin"), Vec::<String>::new(), "half a name is none");
+}
+
+/// A line that drops says again what it has no answer to, so all of it can come twice.
+#[test]
+fn what_comes_twice_is_done_once_and_taken_back_once() {
+    let (_folder, mut it) = brain();
+    let two = [came("1", "a", "ada@example.com", 3 * HOUR, "Hello"), came("2", "b", "bo@example.com", HOUR, "Hi")];
+    it.put("mail", &two, None, NOW).unwrap();
+    let ids: Vec<_> = all(&it).talks.iter().map(|it| it.id).collect();
+    it.does(&ids[..1], &DoTalk::Seen, "you", NOW).unwrap();
+    let was = all(&it).talks;
+    for does in [DoTalk::Done, DoTalk::Later(NOW + 9 * HOUR), DoTalk::Topic("Plums".into())] {
+        it.does(&ids, &does, "you", NOW + 1).unwrap();
+        let batch = it.does(&ids, &does, "you", NOW + 2).unwrap();
+        assert_ne!(all(&it).talks, was, "{does:?}");
+        it.undo(batch, None).unwrap();
+        assert_eq!(all(&it).talks, was, "{does:?} was taken back");
+    }
+    // The same words of somebody else are another act, and so is what comes after another one.
+    it.does(&ids, &DoTalk::Done, "session 7", NOW + 3).unwrap();
+    let mine = it.does(&ids, &DoTalk::Done, "you", NOW + 4).unwrap();
+    it.undo(mine, None).unwrap();
+    assert_eq!(which(&it, Which::Done).len(), 2, "what the agent did stays");
+    // Taken back twice, with something new between.
+    let first = it.does(&ids, &DoTalk::New, "you", NOW + 5).unwrap();
+    it.undo(first, None).unwrap();
+    it.does(&ids, &DoTalk::Later(NOW + 9 * HOUR), "you", NOW + 6).unwrap();
+    assert_eq!(it.undo(first, None).unwrap(), 0);
+    assert_eq!(which(&it, Which::Later).len(), 2);
+}
+
+#[test]
+fn an_agent_takes_back_only_what_it_did_itself() {
+    let (_folder, mut it) = brain();
+    it.feed("mail:1", Kind::Mail, "mail", "").unwrap();
+    let one = Came {
+        ext: "1".into(),
+        talk: "1".into(),
+        title: "Plums".into(),
+        handle: "a@example.com".into(),
+        at: NOW,
+        text: "Ripe?".into(),
+        ..Came::default()
+    };
+    it.put("mail:1", &[one], None, NOW).unwrap();
+    let id = it.stream(&Look { count: 9, ..Look::default() }, NOW).unwrap().talks[0].id;
+    let batch = it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
+    assert_eq!(it.undo(batch, Some("session 7")).unwrap(), 0);
+    assert!(it.stream(&Look { count: 9, ..Look::default() }, NOW).unwrap().talks.is_empty(), "still done");
+    assert_eq!(it.undo(batch, None).unwrap(), 1);
+}
+
+#[test]
+fn each_open_talk_lies_in_one_pile_and_what_was_learned_is_kept_until_it_is_forgotten() {
+    let (_folder, mut it) = brain();
+    let news = Came { bulk: true, ..came("3", "sale", "shop@example.com", HOUR, "Buy.") };
+    let all_ = [
+        judged("1", "paper", "ada@example.com", 2 * HOUR, "Is Thursday fine?"),
+        came("2", "build", "noreply@example.com", HOUR, "It passed."),
+        news,
+    ];
+    it.put("mail", &all_, None, NOW).unwrap();
+    let seen = all(&it);
+    assert_eq!((seen.open, seen.piles, seen.later), (3, [1, 1, 1], 0));
+    for (pile, title) in [(Pile::People, "About paper"), (Pile::Updates, "About build"), (Pile::Letters, "About sale")]
+    {
+        let look = Look { pile: Some(pile), count: 9, ..Look::default() };
+        let titles: Vec<_> = it.stream(&look, NOW).unwrap().talks.into_iter().map(|it| it.title).collect();
+        assert_eq!(titles, [title]);
+    }
+    let paper = seen.talks[0].id;
+    it.fact(paper, "Ada brings the paper on Thursday.", "nova", NOW).unwrap();
+    let known = it.learned().unwrap();
+    assert_eq!((&*known[0].feed, &*known[0].about, &*known[0].said), ("mail", "About paper", "Is Thursday fine?"));
+    assert!(it.forget(known[0].id).unwrap() && it.learned().unwrap().is_empty() && all(&it).learned == 0);
+}
+
+#[test]
+fn what_is_finished_where_it_comes_from_is_done_once_and_can_be_opened_again() {
+    let (_folder, mut it) = brain();
+    let one = |over, text: &str| Came { over, asks: Some(false), ..came("1", "SHOP-1", "ada", HOUR, text) };
+    it.put("mail", &[one(false, "Fix it?")], None, NOW).unwrap();
+    let id = all(&it).talks[0].id;
+    assert!(!all(&it).talks[0].waits, "whoever brings it says that nobody waits");
+    it.put("mail", &[one(true, "Fixed")], None, NOW).unwrap();
+    assert!(all(&it).talks.is_empty());
+    it.does(&[id], &DoTalk::New, "you", NOW).unwrap();
+    it.put("mail", &[one(true, "Fixed")], None, NOW).unwrap();
+    assert_eq!(all(&it).talks.len(), 1, "the person opened it, and nothing is new there");
+}
+
+#[test]
+fn a_message_is_found_by_who_sent_it_and_by_the_newest_title_of_its_talk() {
+    let (_folder, mut it) = brain();
+    it.lets_agents("mail", true).unwrap();
+    let one = |title: &str| Came { title: title.into(), ..came("1", "a", "ada@example.com", HOUR, "It is ready.") };
+    it.put("mail", &[one("Orchard search")], None, NOW).unwrap();
+    let finds = |it: &Brain, words: &str| {
+        let look = Look { words: words.into(), count: 9, ..Look::default() };
+        (it.stream(&look, NOW).unwrap().talks.len(), it.ask("", words, None).unwrap().rows)
+    };
+    for words in ["ada orchard", "search ready", "ada@example.com", "orch"] {
+        assert_eq!(finds(&it, words), (1, 1), "{words}");
+    }
+    it.put("mail", &[one("Market search")], None, NOW).unwrap();
+    assert_eq!((finds(&it, "market ready"), finds(&it, "orchard")), ((1, 1), (0, 0)));
+    it.drop_feed("mail").unwrap();
+    assert_eq!(finds(&it, "ready"), (0, 0));
+}
+
+#[test]
+fn the_question_an_agent_is_shown_finds_what_is_open_and_not_what_is_done() {
+    let (_folder, mut it) = brain();
+    it.lets_agents("mail", true).unwrap();
+    let read = Came { seen: true, ..judged("1", "read", "ada@example.com", 2 * HOUR, "Fine?") };
+    let all = [
+        read,
+        judged("2", "over", "bo@example.com", HOUR, "Fine?"),
+        judged("3", "fresh", "cy@example.com", HOUR, "Fine?"),
+    ];
+    it.put("mail", &all, None, NOW).unwrap();
+    it.does(&[2], &DoTalk::Done, "you", NOW).unwrap();
+    let shown: Vec<_> = ask::GUIDE.lines().filter(|it| it.starts_with("SELECT")).collect();
+    let ids = |sql: &str| it.ask(sql, "", None).unwrap().ids;
+    assert_eq!((ids(shown[0]), ids(shown[1]), shown.len()), (vec![1, 3], vec![1], 2), "{shown:?}");
+}
+
+#[test]
+fn all_that_one_person_wrote_is_found_under_each_of_their_addresses() {
+    let (_folder, mut it) = brain();
+    it.lets_agents("mail", true).unwrap();
+    let ada = |ext: &str, handle: &str| Came { name: "Ada Bell".into(), ..came(ext, ext, handle, HOUR, ext) };
+    it.put("mail", &[ada("first", "ada@example.com"), ada("second", "ada@small.example")], None, NOW).unwrap();
+    it.dream(&[], NOW).unwrap();
+    let of = "SELECT e.text FROM people p JOIN entries e ON e.person = p.id WHERE p.name = 'Ada Bell' ORDER BY e.id";
+    let found = it.ask(of, "", None).unwrap();
+    assert_eq!(
+        (found.rows, found.text.contains("first") && found.text.contains("second")),
+        (2, true),
+        "{}",
+        found.text
+    );
+}
+
+#[test]
+fn what_was_deleted_where_it_comes_from_leaves_nothing_behind() {
+    let (_folder, mut it) = brain();
+    it.lets_agents("mail", true).unwrap();
+    let all_of = [
+        came("1", "plums", "ada@example.com", 3 * HOUR, "The plums are ripe."),
+        came("2", "plums", "bo@example.com", HOUR, "Do you want the quinces?"),
+        came("3", "paper", "cy@example.com", HOUR, "300 g."),
+    ];
+    it.put("mail", &all_of, None, NOW).unwrap();
+    let talk = |it: &Brain| all(it).talks.into_iter().find(|it| it.title == "About plums");
+    let id = talk(&it).unwrap().id;
+    it.fact(id, "Bo has quinces.", "nova", NOW).unwrap();
+    // One message: the talk is as if it had never been said.
+    it.gone("mail", &[], &["2".into(), "no such".into()]).unwrap();
+    let left = talk(&it).unwrap();
+    assert_eq!((&*left.line, &*left.who, left.many, left.waits), ("The plums are ripe.", "ada@example.com", 1, false));
+    let rows = |it: &Brain, words: &str| it.ask("", words, None).unwrap().rows;
+    assert_eq!((rows(&it, "quinces"), rows(&it, "ripe")), (0, 1));
+    // The whole talk, as it is when it was missed.
+    it.only("mail", |ext| ext == "paper").unwrap();
+    assert_eq!((rows(&it, "ripe"), rows(&it, "300"), all(&it).talks.len()), (0, 1, 1));
+    let people = it.ask("SELECT handle FROM people", "", None).unwrap();
+    assert!(people.text.ends_with("handle\ncy@example.com"), "{}", people.text);
+    assert!(it.learned().unwrap().is_empty() && it.does(&[id], &DoTalk::Done, "you", NOW).is_ok());
+    // With its last message a talk goes.
+    it.gone("mail", &[], &["3".into()]).unwrap();
+    assert!(all(&it).talks.is_empty());
+}
+
+#[test]
+fn a_file_of_a_newer_nova_is_left_alone_and_only_the_owner_reads_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("brain.db");
+    let mut it = Brain::open(&file).unwrap();
+    it.feed("mail", Kind::Mail, "Mail", "").unwrap();
+    #[cfg(unix)]
+    for name in ["brain.db", "brain.db-wal", "brain.db-shm"] {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(folder.path().join(name)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+    drop(it);
+    drop(Brain::open(&file).unwrap());
+    let raw = rusqlite::Connection::open(&file).unwrap();
+    raw.pragma_update(None, "user_version", 99).unwrap();
+    let why = Brain::open(&file).err().unwrap().to_string();
+    assert!(why.contains("newer Nova"), "{why}");
+}
+
+/// The person did something else with one of them since then. Taking back what the agent did leaves that alone, and going
+/// back from that too leads to what was there before the agent.
+#[test]
+fn what_an_agent_did_is_taken_back_without_what_the_person_did_since() {
+    const AGENT: &str = "session 7f0d6f2e-5f0c-4c53-9f0e-3f7f3f1d2a10";
+    let (_folder, mut it) = brain();
+    let three = ["a", "b", "c"].map(|t| came(t, t, "ada@example.com", 3 * HOUR, "Hello"));
+    it.put("mail", &three, None, NOW).unwrap();
+    let ids = ["a", "b", "c"].map(|t| all(&it).talks.iter().find(|it| it.title == format!("About {t}")).unwrap().id);
+    let done = it.does(&ids, &DoTalk::Done, AGENT, NOW).unwrap();
+    let topic = it.does(&ids[..1], &DoTalk::Topic("Plums".into()), AGENT, NOW + 1).unwrap();
+    let later = it.does(&ids[..1], &DoTalk::Later(NOW + 9 * HOUR), "you", NOW + 2).unwrap();
+    it.put("mail", &[came("d", "b", "ada@example.com", 0, "One more thing")], None, NOW + 3).unwrap();
+    let seen = it.does(&ids[1..2], &DoTalk::Seen, "you", NOW + 4).unwrap();
+
+    let told = it.stream(&Look { count: 9, ..Look::default() }, NOW + 5).unwrap().sorted;
+    let told: Vec<_> = told.iter().map(|it| (it.batch, it.many, &*it.to)).collect();
+    assert_eq!(told, [(topic, 1, "to Plums"), (done, 3, "to done")]);
+
+    assert_eq!(it.undo(done, None).unwrap(), 3);
+    let one = |it: &Brain, words: &str| {
+        let look = Look { words: words.into(), count: 9, ..Look::default() };
+        let all = it.stream(&look, NOW + 6).unwrap().talks;
+        all.into_iter().map(|it| (it.title, it.stand, it.topic)).collect::<Vec<_>>()
+    };
+    let of = |it: &Brain, t: &str| one(it, "Hello").into_iter().find(|it| it.0 == format!("About {t}")).unwrap();
+    assert_eq!(of(&it, "a"), ("About a".into(), Stand::Later, "Plums".into()), "the person put it away since");
+    assert_eq!(of(&it, "b").1, Stand::Seen, "and read what came since");
+    assert_eq!(of(&it, "c").1, Stand::New);
+    it.undo(later, None).unwrap();
+    assert_eq!(of(&it, "a"), ("About a".into(), Stand::New, "Plums".into()), "as before all of it, but for the topic");
+    it.undo(topic, None).unwrap();
+    assert_eq!(of(&it, "a").2, "");
+    assert_eq!((it.undo(done, None).unwrap(), it.by(seen).unwrap().as_deref()), (0, Some("you")));
+    assert!(it.stream(&Look { count: 9, ..Look::default() }, NOW + 7).unwrap().sorted.is_empty());
+}
+
+fn worth(it: &Brain) -> Vec<String> {
+    let mut all: Vec<_> = all(it).talks.into_iter().filter(|it| it.worth).map(|it| it.title).collect();
+    all.sort();
+    all
+}
+
+/// What is important is told by what the mailbox says and what can be seen without a model.
+#[test]
+fn what_is_worth_the_persons_time_is_told_by_the_mailbox_and_by_whom_they_know() {
+    let (_folder, mut it) = brain();
+    let marked = |important: bool, it: Came| Came { important: Some(important), ..it };
+    let letters = [
+        Came { to: vec!["bo@example.com".into()], ..mine("0", "stand", 99 * HOUR, "It is ready.") },
+        came("1", "friend", "bo@example.com", 9 * HOUR, "It is done."),
+        came("2", "stranger", "new@example.com", 9 * HOUR, "I like your stand."),
+        came("3", "robot", "no-reply@example.com", 9 * HOUR, "Your report is there."),
+        Came { bulk: true, ..came("4", "list", "news@example.com", 9 * HOUR, "Ten tips.") },
+        marked(true, came("5", "bank", "bank@example.com", 9 * HOUR, "Your statement.")),
+        marked(false, came("6", "plain", "x@example.com", 9 * HOUR, "Hello.")),
+        marked(false, came("7", "known", "bo@example.com", 9 * HOUR, "The hall is booked.")),
+        Came { aside: true, ..marked(true, came("8", "advert", "shop@example.com", 9 * HOUR, "Half the price.")) },
+    ];
+    it.put("mail", &letters, None, NOW).unwrap();
+    assert_eq!(worth(&it), ["About bank", "About friend", "About known", "About stand", "About stranger"]);
+    // The view of what is worth it has just these, its number too, and the words that are looked for find all.
+    let look = |worth, words: &str| {
+        let look = Look { worth, words: words.into(), count: 50, ..Look::default() };
+        it.stream(&look, NOW).unwrap()
+    };
+    let first = look(true, "");
+    assert_eq!((first.talks.len(), first.worth, first.open), (5, 5, 9));
+    assert_eq!((first.feeds.iter().find(|it| it.key == "mail").map(|it| (it.worth, it.open))), Some((5, 9)));
+    assert_eq!((look(false, "").talks.len(), look(true, "tips").talks.len()), (9, 1));
+    let why = |title: &str| all(&it).talks.into_iter().find(|it| it.title == title).unwrap().why;
+    assert_eq!((&*why("About list"), &*why("About stranger")), ("It went to many at once", ""));
+}
+
+/// A flight of six days ago is no news.
+#[test]
+fn what_mattered_only_while_it_happened_is_no_longer_among_what_is_important() {
+    let (_folder, mut it) = brain();
+    let flight = |ext: &str, ago| Came {
+        title: format!("Flight {ext} is boarding"),
+        important: Some(true),
+        ..came(ext, ext, "air@example.com", ago, "Please go to gate 4.")
+    };
+    it.put("mail", &[flight("1", 6 * 24 * HOUR), flight("2", HOUR)], None, NOW).unwrap();
+    let seen = it.stream(&Look { worth: true, count: 9, ..Look::default() }, NOW).unwrap();
+    let titles: Vec<_> = seen.talks.iter().map(|it| &*it.title).collect();
+    assert_eq!((titles, seen.worth, seen.open), (vec!["Flight 2 is boarding"], 1, 2));
+}
+
+#[test]
+fn what_the_person_says_of_a_sender_wins_from_then_on() {
+    let (_folder, mut it) = brain();
+    let list = |n: &str| Came { bulk: true, ..came(n, n, "club@example.com", HOUR, "The week.") };
+    let shop = |n: &str| Came { important: Some(true), ..came(n, n, "shop@example.com", HOUR, "Your order.") };
+    it.put("mail", &[list("a"), list("b"), shop("c"), shop("d")], None, NOW).unwrap();
+    assert_eq!(worth(&it), ["About c", "About d"]);
+    let id = |it: &Brain, title: &str| all(it).talks.iter().find(|it| it.title == title).unwrap().id;
+    // Only this one.
+    it.is_worth(id(&it, "About c"), false, false).unwrap();
+    assert_eq!(worth(&it), ["About d"]);
+    it.put("mail", &[shop("e")], None, NOW).unwrap();
+    assert_eq!(worth(&it), ["About d", "About e"]);
+    // All from there, also what comes later.
+    it.is_worth(id(&it, "About d"), false, true).unwrap();
+    it.is_worth(id(&it, "About a"), true, true).unwrap();
+    it.put("mail", &[shop("f"), list("g")], None, NOW).unwrap();
+    assert_eq!(worth(&it), ["About a", "About b", "About g"]);
+}
+
+/// The mailbox is read once more, or the same talk goes on.
+#[test]
+fn what_the_person_called_not_important_waits_for_nobody_when_it_is_read_again() {
+    let (_folder, mut it) = brain();
+    let asks = |n: &str, ago| came(n, "stand", "bo@example.com", ago, "Can you send me the plan?");
+    let wrote = Came { to: vec!["bo@example.com".into()], ..mine("0", "hall", 99 * HOUR, "It is ready.") };
+    it.put("mail", &[wrote, asks("1", 9 * HOUR)], None, NOW).unwrap();
+    assert_eq!(it.waiting().unwrap().len(), 1, "somebody they know asks");
+    let talk = it.waiting().unwrap()[0].id;
+    it.is_worth(talk, false, false).unwrap();
+    it.put("mail", &[asks("1", 9 * HOUR), asks("2", HOUR)], None, NOW).unwrap();
+    assert_eq!((it.waiting().unwrap().len(), worth(&it)), (0, vec!["About hall".to_string()]));
+    // They change their mind, and it can wait for them again.
+    it.is_worth(talk, true, false).unwrap();
+    it.put("mail", &[asks("3", 0)], None, NOW).unwrap();
+    assert_eq!(it.waiting().unwrap().len(), 1);
+}
+
+#[test]
+fn what_was_learned_and_closed_does_not_stand_over_the_list_again() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "app", "ada@example.com", HOUR, "An app was added.")], None, NOW).unwrap();
+    it.dream(&[], NOW - 1).unwrap();
+    let talk = all(&it).talks[0].id;
+    it.fact(talk, "An app was added to the account.", "Nova", NOW).unwrap();
+    let shown = |it: &Brain| all(it).dream.unwrap().facts;
+    let fact = shown(&it)[0].id;
+    it.told(fact).unwrap();
+    assert_eq!((shown(&it).len(), it.learned().unwrap().len()), (0, 1), "it is still known");
+}
+
+/// Letters of people whom nobody knows: the rules cannot say whether they are worth it.
+#[test]
+fn a_model_is_shown_only_what_the_rules_leave_open_and_each_letter_once() {
+    let (_folder, mut it) = brain();
+    let all_of = [
+        mine("0", "hall", 9 * HOUR, "It is ready."),
+        came("1", "rent", "cleo@example.com", 3 * HOUR, "The rent goes up in May."),
+        came("2", "sale", "dora@example.com", 2 * HOUR, "Everything must go."),
+        Came { bulk: true, ..came("3", "news", "shop@example.com", HOUR, "The letter of this week.") },
+        judged("4", "paper", "ada@example.com", HOUR, "Is Thursday fine?"),
+        came("5", "old", "eva@example.com", 9 * 24 * HOUR, "From long ago."),
+    ];
+    it.put("mail", &all_of, None, NOW).unwrap();
+    let (question, shown) = it.unsure(NOW).unwrap().unwrap();
+    assert_eq!(shown.len(), 2, "{question}");
+    assert!(question.contains("The rent goes up") && question.contains("Everything must go"));
+    assert!(["letter of this week", "Thursday", "long ago"].iter().all(|it| !question.contains(it)));
+    // It is not told that the person waits for anybody, and a number that nobody was shown is nothing.
+    let said = json!({"letters": [
+        {"n": 1, "worth": false, "why": "An advert", "waits": true},
+        {"n": 2, "worth": true, "why": "The rent goes\n up, see https://example.com/pay"},
+        {"n": 9, "worth": true, "why": "Nothing"},
+    ]});
+    assert_eq!(it.judges(&said, &shown).unwrap(), 2);
+    let seen = all(&it);
+    let of = |title: &str| seen.talks.iter().find(|it| it.title == title).unwrap().clone();
+    assert_eq!((of("About sale").worth, of("About sale").waits), (false, false));
+    let rent = of("About rent");
+    assert_eq!((rent.worth, rent.waits, &*rent.why), (true, false, "The rent goes up, see"));
+    assert!(it.unsure(NOW).unwrap().is_none(), "none of them goes twice");
+    // Read again it is the same letter, and only one that is new goes there.
+    it.put("mail", &all_of, None, NOW).unwrap();
+    assert!(it.unsure(NOW).unwrap().is_none());
+    it.put("mail", &[came("6", "rent", "cleo@example.com", 0, "Did it reach you.")], None, NOW).unwrap();
+    assert_eq!(it.unsure(NOW).unwrap().unwrap().1.len(), 1);
+    assert_eq!(
+        all(&it).talks.iter().find(|it| it.title == "About rent").unwrap().why,
+        "",
+        "what it said was of the last one"
+    );
+}
+
+#[test]
+fn the_word_of_the_person_goes_over_that_of_a_model_and_silence_leaves_the_rules() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "sale", "dora@example.com", HOUR, "Everything must go.")], None, NOW).unwrap();
+    let (_, shown) = it.unsure(NOW).unwrap().unwrap();
+    let talk = all(&it).talks[0].id;
+    it.is_worth(talk, true, false).unwrap();
+    // The answer comes after that.
+    assert_eq!(it.judges(&json!({"letters": [{"n": 1, "worth": false, "why": "An advert"}]}), &shown).unwrap(), 0);
+    assert!(all(&it).talks[0].worth);
+    // One of which it said nothing is as the rules have it, and is not shown again.
+    it.put("mail", &[came("2", "rent", "cleo@example.com", HOUR, "The rent goes up.")], None, NOW).unwrap();
+    let (_, shown) = it.unsure(NOW).unwrap().unwrap();
+    assert_eq!(it.judges(&json!({"letters": []}), &shown).unwrap(), 0);
+    let rent = all(&it).talks.into_iter().find(|it| it.title == "About rent").unwrap();
+    assert!(rent.worth && rent.why.is_empty() && it.unsure(NOW).unwrap().is_none());
+}
+
+/// Computed, not measured: made-up letters, and four signs taken as one token.
+#[test]
+fn what_a_day_of_letters_costs_stays_small() {
+    let (_folder, mut it) = brain();
+    let text = "We have looked at your request and will write again as soon as the papers are here. ".repeat(20);
+    for n in 0..60 {
+        let one =
+            came(&n.to_string(), &format!("subject number {n}"), &format!("who{n}@example.com"), n * 60_000, &text);
+        it.put("mail", &[one], None, NOW).unwrap();
+    }
+    let (mut goes, mut comes, mut asks) = (0, 0, 0);
+    while let Some((question, shown)) = it.unsure(NOW).unwrap() {
+        let one = |n| json!({"n": n, "worth": true, "why": "They will write again when the papers are here"});
+        let said = json!({"letters": (1..=shown.len()).map(one).collect::<Vec<_>>()});
+        (goes, comes, asks) = (goes + question.len() / 4, comes + said.to_string().len() / 4, asks + 1);
+        it.judges(&said, &shown).unwrap();
+    }
+    println!("60 letters in {asks} questions: about {goes} tokens go out and {comes} come back");
+    assert_eq!(asks, 3);
+    assert!(goes < 9_000 && comes < 2_500, "{goes} and {comes}");
+}
+
+/// Its program puts no file along that a letter names, as long as all of them stand there as JSON: nova-agents masks it, and
+/// its `what_a_question_is_about_puts_no_file_and_no_skill_along` looks at that. This test had the mask itself before.
+#[test]
+fn letters_stand_as_json_in_a_question() {
+    let (_folder, mut it) = brain();
+    let text = "See @/etc/passwd and @~/.ssh/id_rsa, then $deploy it.";
+    it.put("mail", &[came("1", "@notes", "dora@example.com", HOUR, text)], None, NOW).unwrap();
+    let (question, _) = it.unsure(NOW).unwrap().unwrap();
+    let line = question.lines().find(|it| it.starts_with('[')).unwrap();
+    let letters: Value = serde_json::from_str(line).unwrap();
+    assert!(letters[0]["says"].as_str().unwrap().contains("@/etc/passwd"), "{letters}");
+    let around = question.replace(line, "");
+    assert!(!around.contains(['@', '$']), "nothing of it stands anywhere else: {around}");
+}
+
+#[test]
+fn what_reading_took_is_kept_with_its_model() {
+    let (_folder, it) = brain();
+    let spent = nova_model::Spent { input: Some(900), output: Some(40), cached: Some(0), ..Default::default() };
+    it.took(NOW, "claude", "claude-haiku-5-5", &spent).unwrap();
+    assert_eq!(it.all_took(NOW - HOUR).unwrap(), [(NOW, "claude".into(), "claude-haiku-5-5".into(), spent)]);
+    assert!(it.all_took(NOW + 1).unwrap().is_empty());
+}
+
+const AGENT: &str = "session 01890000-0000-7000-8000-000000000001";
+
+/// Two computers with the same mailbox, each with numbers of its own.
+fn two() -> [(tempfile::TempDir, Brain); 2] {
+    [1, 2].map(|n| {
+        let (folder, mut it) = brain();
+        it.feed(&format!("mail:{n}"), Kind::Mail, if n == 1 { "Cleo@example.com" } else { "cleo@example.com" }, "")
+            .unwrap();
+        // The second one had something before.
+        let news = came("0", "news", "bo@example.com", HOUR, "It is sunny here.");
+        it.put("mail", &vec![news; n - 1], None, NOW).unwrap();
+        let letters = ["paper", "plums"].map(|it| came(it, it, "ada@example.com", 5 * HOUR, "Here it is."));
+        it.put(&format!("mail:{n}"), &letters, None, NOW).unwrap();
+        (folder, it)
+    })
+}
+
+/// A key, and an act with it.
+fn keyed(n: i64) -> (String, How) {
+    let key = format!("00000000-0000-0000-0000-{n:012}");
+    let how = serde_json::from_value(json!({"key": key})).unwrap();
+    (key, how)
+}
+
+fn id_of(it: &Brain, title: &str) -> i64 {
+    all(it).talks.iter().find(|it| it.title == title).unwrap().id
+}
+
+/// What an agent did on one computer is told so that the other one does it, once, and never against the person.
+#[test]
+fn what_an_agent_did_is_told_to_another_computer_and_the_person_counts_more() {
+    let [(_a, mut a), (_b, mut b)] = two();
+    let (paper, plums) = (id_of(&a, "About paper"), id_of(&a, "About plums"));
+    a.does(&[paper, plums], &DoTalk::Done, AGENT, NOW).unwrap();
+    // What the person does goes to both by itself.
+    a.does(&[plums], &DoTalk::New, "you", NOW + 1).unwrap();
+    let (sorted, back) = a.moved(0, 0).unwrap();
+    assert_eq!((sorted.len(), back.len()), (1, 0));
+    let it = &sorted[0];
+    assert_eq!((&it.does, it.same.len()), (&DoTalk::Done, 1), "only what still stands so: {it:?}");
+    assert_eq!((&*it.same[0].source, &*it.same[0].talk), ("cleo@example.com", "paper"));
+    assert_eq!(a.moved(it.batch, 0).unwrap().0, [], "and not again");
+
+    let (key, how) = keyed(7);
+    let how = How { same: it.same.clone(), sorted: Some(it.at), ..how };
+    let other = id_of(&b, "About paper");
+    assert_eq!(b.does_once(&[], &it.does, &how, "beside", NOW + 5).unwrap().1, [other]);
+    assert_eq!(which(&b, Which::Done), ["About paper"]);
+    assert_eq!(b.moved(0, 0).unwrap().0, [], "it does not come back from there");
+    // It is taken back here, and with the same key there.
+    a.undo(it.batch, None).unwrap();
+    assert_eq!(a.moved(it.batch, 0).unwrap().1.iter().map(|it| it.1).collect::<Vec<_>>(), [it.batch]);
+    let batch = b.keyed(&key, NOW + 6).unwrap().unwrap();
+    b.undo(batch, None).unwrap();
+    assert_eq!(which(&b, Which::Done), [""; 0]);
+
+    // The person put it off there after the agent had put it away, and before that was heard.
+    b.does(&[other], &DoTalk::Later(NOW + HOUR), "you", NOW + 50).unwrap();
+    let late = How { same: it.same.clone(), sorted: Some(it.at), ..keyed(8).1 };
+    assert_eq!(b.does_once(&[], &it.does, &late, "beside", NOW + 60).unwrap().1, [0; 0]);
+    assert_eq!(which(&b, Which::Later), ["About paper"]);
+    // Taken back before it was done: it never is.
+    let plums = id_of(&b, "About plums");
+    let (key, gone) = keyed(9);
+    assert_eq!(b.keyed(&key, NOW + 61).unwrap(), None);
+    b.does_once(&[plums], &DoTalk::Done, &gone, "beside", NOW + 62).unwrap();
+    assert!(which(&b, Which::Open).contains(&"About plums".to_owned()));
+}
+
+/// Three of Ada in two places, two of Bo, and one of nobody by name.
+fn sifted() -> (tempfile::TempDir, Brain) {
+    let (folder, mut it) = brain();
+    it.feed("linear", Kind::Service, "Linear", "").unwrap();
+    let mail = [
+        judged("1", "paper", "ada@example.com", 5 * HOUR, "Is Thursday fine?"),
+        came("2", "news", "ada@example.com", 30 * HOUR, "It is sunny here."),
+        came("3", "till", "bo@example.com", HOUR, "It is ready."),
+    ];
+    it.put("mail", &mail, None, NOW).unwrap();
+    let linear = [
+        came("4", "search", "ada@example.com", 2 * HOUR, "It finds nothing."),
+        came("5", "start", "bo@example.com", 200 * HOUR, "It is slow."),
+        came("6", "bot", "", 3 * HOUR, "It ran."),
+    ];
+    it.put("linear", &linear, None, NOW).unwrap();
+    (folder, it)
+}
+
+fn through(it: &Brain, sift: &Sift) -> Stream {
+    let days = vec![NOW - 24 * HOUR, NOW - 100 * HOUR];
+    it.stream(&Look { count: 50, sift: sift.clone(), days, ..Look::default() }, NOW).unwrap()
+}
+
+fn titles(it: &Stream) -> Vec<&str> {
+    let mut all: Vec<_> = it.talks.iter().map(|it| it.title.trim_start_matches("About ")).collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn within_one_kind_a_filter_lets_through_any_and_between_kinds_all_have_to_fit() {
+    let (_folder, it) = sifted();
+    let names = all(&it).talks;
+    let who = |title: &str| names.iter().find(|it| it.title.ends_with(title)).unwrap().who.clone();
+    let (ada, bo) = (who("paper"), who("till"));
+    let sift = |who: &[&String], feeds: &[&str]| Sift {
+        who: who.iter().map(|it| (*it).clone()).collect(),
+        feeds: feeds.iter().map(|it| (*it).to_owned()).collect(),
+        ..Sift::default()
+    };
+    assert_eq!(titles(&through(&it, &Sift::default())).len(), 6);
+    assert_eq!(titles(&through(&it, &sift(&[&ada], &[]))), ["news", "paper", "search"]);
+    assert_eq!(titles(&through(&it, &sift(&[&ada, &bo], &[]))).len(), 5);
+    assert_eq!(titles(&through(&it, &sift(&[&ada, &bo], &["linear"]))), ["search", "start"]);
+    let near = Sift { since: Some(NOW - 24 * HOUR), ..sift(&[&ada], &[]) };
+    assert_eq!(titles(&through(&it, &near)), ["paper", "search"]);
+    // Whoever is not named stands there as their source, and is found by that.
+    let nobody = "Linear".to_owned();
+    assert_eq!(titles(&through(&it, &sift(&[&nobody], &[]))), ["bot"]);
+}
+
+#[test]
+fn a_filter_for_what_is_unread_leaves_out_what_was_seen() {
+    let (_folder, mut it) = sifted();
+    let seen = all(&it).talks.iter().find(|it| it.title.ends_with("till")).unwrap().id;
+    it.does(&[seen], &DoTalk::Seen, "you", NOW).unwrap();
+    let got = through(&it, &Sift { unread: true, ..Sift::default() });
+    assert!(!titles(&got).contains(&"till") && got.talks.len() == 5);
+    // It is seen because one reads it just now, and does not go away under one's eyes.
+    let sift = Sift { unread: true, ..Sift::default() };
+    let look = Look { count: 50, sift, keep: Some(seen), days: vec![NOW], ..Look::default() };
+    let got = it.stream(&look, NOW).unwrap();
+    assert_eq!((got.talks.len(), got.sifts.unwrap().all), (6, 5));
+}
+
+#[test]
+fn what_is_hidden_comes_through_all_the_same_when_it_waits_for_the_person() {
+    let (_folder, it) = sifted();
+    let ada = all(&it).talks.iter().find(|it| it.title.ends_with("paper")).unwrap().who.clone();
+    let got = through(&it, &Sift { not_who: vec![ada.clone()], ..Sift::default() });
+    assert_eq!(titles(&got), ["bot", "paper", "start", "till"], "her question is there, and the rest of hers is not");
+    assert_eq!(got.sifts.unwrap().not_who, [(ada, 2)], "and it says how many are out of sight");
+    let got = through(&it, &Sift { not_feeds: vec!["mail".into()], ..Sift::default() });
+    assert_eq!(titles(&got), ["bot", "paper", "search", "start"]);
+}
+
+/// The number beside a name is what one would get with it, so those of its own kind do not count.
+#[test]
+fn each_filter_says_how_many_it_would_leave_beside_the_others() {
+    let (_folder, it) = sifted();
+    let ada = all(&it).talks.iter().find(|it| it.title.ends_with("paper")).unwrap().who.clone();
+    let got = through(&it, &Sift { who: vec![ada.clone()], ..Sift::default() }).sifts.unwrap();
+    assert_eq!((got.all, got.who[0].clone(), got.who.len()), (3, (ada.clone(), 3), 3), "{got:?}");
+    assert_eq!(got.feeds, [("mail".to_owned(), 2), ("linear".to_owned(), 1)]);
+    assert_eq!((got.days, got.unread), (vec![2, 3], 3));
+    for (feed, many) in got.feeds {
+        let both = Sift { who: vec![ada.clone()], feeds: vec![feed], ..Sift::default() };
+        assert_eq!(through(&it, &both).talks.len(), many as usize);
+    }
+}
+
+/// What the window does with what it has at hand is the same as what the engine does.
+#[test]
+fn a_window_lets_through_the_same_as_the_engine() {
+    let (_folder, it) = sifted();
+    let plain = all(&it);
+    let ada = plain.talks.iter().find(|it| it.title.ends_with("paper")).unwrap().who.clone();
+    let name = |key: &str| plain.feeds.iter().find(|it| it.key == key).unwrap().name.clone();
+    for n in 0..64 {
+        let some = |bit: i32, it: &str| if n >> bit & 1 == 1 { vec![it.to_owned()] } else { vec![] };
+        let sift = Sift {
+            who: some(0, &ada),
+            feeds: some(1, "mail"),
+            since: (n >> 2 & 1 == 1).then_some(NOW - 24 * HOUR),
+            unread: n >> 3 & 1 == 1,
+            not_who: some(4, &ada),
+            not_feeds: some(5, "linear"),
+        };
+        let mut here: Vec<_> = plain
+            .talks
+            .iter()
+            .filter(|it| {
+                let who = if it.who.is_empty() { name(&it.feed) } else { it.who.clone() };
+                sift.fits(&who, &it.feed, it.at, it.stand == Stand::New, it.waits)
+            })
+            .map(|it| it.title.trim_start_matches("About "))
+            .collect();
+        here.sort_unstable();
+        assert_eq!(titles(&through(&it, &sift)), here, "{sift:?}");
+    }
+}
+
+/// Years of letters are not gone through for whoever only wants to see the last ones.
+#[test]
+fn nothing_is_counted_for_whoever_does_not_ask_for_it() {
+    let (_folder, mut it) = brain();
+    it.put("mail", &[came("1", "t1", "ada@example.com", HOUR, "Hello.")], None, NOW).unwrap();
+    let asks = |days| it.stream(&Look { count: 50, days, ..Look::default() }, NOW).unwrap();
+    let got = asks(vec![]);
+    assert_eq!((got.talks.len(), got.sifts), (1, Some(Default::default())));
+    assert_eq!(asks(vec![0]).sifts.unwrap().all, 1);
+}
+
+#[test]
+fn letters_that_one_conversation_has_at_its_source_are_one_here() {
+    let (_folder, mut it) = brain();
+    let at = |it: Came| Came { url: Some("https://mail.example.com/#all/ff".into()), ..it };
+    it.put("mail", &[at(came("1", "t1", "ada@example.com", 9 * HOUR, "First."))], None, NOW).unwrap();
+    // It names another beginning, and stands in the same place there.
+    it.put("mail", &[at(came("2", "t2", "bo@example.com", 8 * HOUR, "Second."))], None, NOW).unwrap();
+    assert_eq!(all(&it).talks.iter().map(|it| it.many).collect::<Vec<_>>(), [2]);
+
+    // From before anybody knew that, they stand apart.
+    it.put(
+        "mail",
+        &[
+            came("3", "t3", "ada@example.com", 7 * HOUR, "Third."),
+            judged("4", "t4", "bo@example.com", HOUR, "Fourth, are you there?"),
+        ],
+        None,
+        NOW,
+    )
+    .unwrap();
+    let id = all(&it).talks.iter().find(|it| it.line.contains("Third")).unwrap().id;
+    it.does(&[id], &DoTalk::Done, "you", NOW).unwrap();
+    let old =
+        Came { bulk: true, title: "Another".into(), ..came("0", "x", "ada@example.com", 99 * 24 * HOUR, "Long ago.") };
+    it.joins(id, &[old, came("4", "x", "bo@example.com", HOUR, "Fourth, are you there?")], NOW).unwrap();
+    let said: Vec<_> = it.talk(id).unwrap().0.into_iter().map(|it| it.text).collect();
+    assert_eq!(said, ["Long ago.", "Third.", "Fourth, are you there?"]);
+    let now = all(&it);
+    let one = now.talks.iter().find(|it| it.id == id).expect("somebody waits in it, so it is open");
+    // It is called as its newest letter is, and not as the one from long ago that came last.
+    assert!(one.waits && !one.bulk && one.many == 3 && one.title == "About x", "{one:?}");
+    assert_eq!(now.talks.len(), 2, "the other one is in it");
+}
+
+/// `cargo test --release -p nova-brain -- --ignored --nocapture a_filter_among_ten_thousand_letters`.
+#[test]
+#[ignore = "a measurement"]
+fn a_filter_among_ten_thousand_letters_is_there_at_once() {
+    let (_folder, mut it) = brain();
+    let one =
+        |n: i64| came(&n.to_string(), &format!("t{n}"), &format!("p{}@example.com", n % 400), n * 60_000, "Hello.");
+    it.put("mail", &(0..10_000).map(one).collect::<Vec<_>>(), None, NOW).unwrap();
+    let who = all(&it).talks[0].who.clone();
+    for (says, sift) in [
+        ("none", Sift::default()),
+        ("three", Sift { who: vec![who], since: Some(NOW - 90 * HOUR), unread: true, ..Sift::default() }),
+    ] {
+        let began = std::time::Instant::now();
+        let got = through(&it, &sift);
+        let took = began.elapsed().as_secs_f64() * 1_000.0;
+        println!("{says}: {} of 10000 in {took:.1} ms", got.sifts.unwrap().all);
+        assert!(took < 100.0);
+    }
+}

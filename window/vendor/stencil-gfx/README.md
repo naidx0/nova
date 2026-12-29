@@ -1,0 +1,20 @@
+# stencil-gfx
+
+`lib/gfx` of [StencilKit](https://github.com/stencil-hq/tern) (MIT, Stencil Labs, Inc.) at b95936d41, without its examples
+and its `tests` folder, but for the one file there that the unit tests need. `locales` and `build.rs` are as they are there.
+`Cargo.toml` names its dependencies itself, because it is no part of the kit's workspace here.
+
+`src` is theirs with these changes of ours. Each is a commit of its own with a test, and says `Nova:` where it stands, so that
+it can go to a newer kit, or to them.
+
+- A window at rest keeps the surface on the screen and lets go of the others after five seconds (`gpu/metal/pool.rs`, on a Mac).
+- Textures of a megabyte and more that nothing uses go after a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`).
+- The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
+- Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
+- A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac).
+  So what it draws into is BGRA there (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in
+  `node.rs`), for `stencil-model` knows no other.
+
+Its unit tests run with `cargo test --lib --features custom-gpu` in this folder; without that feature the nodes of others are
+left out, and so are their tests. One of theirs counts what the whole program sends to the graphics
+(`readback_only_target_reads_without_submitting_a_blit_buffer`), and can be red beside others and green alone.

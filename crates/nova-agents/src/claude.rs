@@ -1,0 +1,1516 @@
+//! Claude Code: `claude -p` with lines of JSON both ways, one process for many turns.
+
+use crate::{
+    Agent, Event, Help, Later, Session, Start,
+    limits::{thousandths, who},
+    logs::{self, Are, Logs},
+    process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
+    reads::{self, Read},
+    talk::{self, Desk, Form, Speak, begun, key, text},
+    words::{self, list},
+};
+use nova_model::health::{Amount, Span, Used, Who};
+use nova_model::{
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Rights, Slash, Spent,
+    Step, StepState, Tool, Wants, Why,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+const LABEL: &str = "Claude Code";
+
+pub struct Claude {
+    pub program: PathBuf,
+    /// Not the first sign-in: its folder.
+    home: Option<Home>,
+    /// When one of its talks last asked what is used of the plan. All of them spend the same one, and each question goes to
+    /// its maker: so one of them asks, and not more often than `OFTEN`.
+    plan_asked: PlanAsked,
+}
+
+type PlanAsked = Arc<Mutex<Option<Instant>>>;
+
+impl Claude {
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self { program: program.into(), home: None, plan_asked: PlanAsked::default() }
+    }
+}
+
+impl Default for Claude {
+    fn default() -> Self {
+        Self::new("claude")
+    }
+}
+
+/// https://code.claude.com/docs/en/env-vars
+const HOME: &str = "CLAUDE_CONFIG_DIR";
+const NOT: &[&str] =
+    &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_SECURESTORAGE_CONFIG_DIR"];
+
+impl Claude {
+    /// The same, only to ask it something.
+    fn asked(&self) -> Option<Program> {
+        self.found().map(Program::quietly)
+    }
+
+    fn found(&self) -> Option<Program> {
+        find(&self.program).map(|it| it.with(self.home.as_ref()))
+    }
+}
+
+/// `-p` is its mode for programs. Without the last flag nobody would be asked, and every question would fail.
+const TALK: &str = "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages \
+                    --replay-user-messages --forward-subagent-text --permission-prompt-tool stdio";
+
+fn args(more: &[&str]) -> Vec<String> {
+    TALK.split_whitespace().chain(more.iter().copied()).map(Into::into).collect()
+}
+
+impl Agent for Claude {
+    fn name(&self) -> &str {
+        "claude"
+    }
+
+    fn label(&self) -> String {
+        LABEL.into()
+    }
+
+    fn says_what_it_left(&self) -> bool {
+        true
+    }
+
+    fn keeps_to_the_folder(&self) -> bool {
+        true
+    }
+
+    fn waits_unseen(&self) -> bool {
+        true
+    }
+
+    fn program(&self) -> Option<&Path> {
+        Some(&self.program)
+    }
+
+    fn holds(&self, _: Rights) -> bool {
+        true
+    }
+
+    fn at(&self, home: &Path) -> Option<Arc<dyn Agent>> {
+        // What the person tells every session stands in the first one. This one points there, and nothing is copied.
+        let (file, first) = (home.join("CLAUDE.md"), env::var(HOME).unwrap_or_else(|_| "~/.claude".into()));
+        if home.is_dir() && !file.exists() {
+            _ = nova_first::whole(&file, format!("@{first}/CLAUDE.md\n").as_bytes());
+            let real =
+                first.strip_prefix("~/").and_then(|it| Some(env::home_dir()?.join(it))).unwrap_or_else(|| first.into());
+            for name in ["skills", "agents", "commands"] {
+                // Windows allows it only to some. Then `in_plugin` brings the skills.
+                #[cfg(unix)]
+                let _ = std::os::unix::fs::symlink(real.join(name), home.join(name));
+                #[cfg(windows)]
+                let _ = std::os::windows::fs::symlink_dir(real.join(name), home.join(name));
+            }
+        }
+        let home = Some(Home { word: HOME, folder: home.into(), not: NOT });
+        Some(Arc::new(Self { home, ..Self::new(&self.program) }))
+    }
+
+    fn logs(&self, home: &Path) -> Option<Logs> {
+        let own = home_of(self.home.as_ref(), HOME, ".claude")?;
+        let first = self.home.is_none() || own == home.join(".claude");
+        Some(Logs {
+            folders: vec![own.join("projects")],
+            are: Are::Lines(None, logs::claude),
+            keeps: Some(30),
+            counted: if first { crate::counted::counted(home) } else { vec![] },
+        })
+    }
+
+    fn signed_in(&self) -> Later<'_, Option<bool>> {
+        Box::pin(async {
+            let status = self.asked()?.print(&["auth", "status"], &env::temp_dir()).await?;
+            serde_json::from_str::<Value>(&status).ok()?["loggedIn"].as_bool()
+        })
+    }
+
+    fn look(&self) -> Later<'_, AgentInfo> {
+        Box::pin(async {
+            let can = Can {
+                steer: true,
+                take_back: true,
+                resume: true,
+                ask: true,
+                plan: true,
+                pictures: true,
+                shorten: true,
+                thinks: true,
+                offers: true,
+                ends_helper: true,
+                slashes: true,
+                names: true,
+                patient: true,
+                ..Can::default()
+            };
+            let mut info = crate::unasked("claude", LABEL, can, "2.1.354");
+            let Some(program) = self.asked() else { return info };
+            info.sign_in = self.help().sign_in.unwrap_or_default();
+            let here = env::temp_dir();
+            let (about, signed_in) = tokio::join!(timeout(LOOK, about(&program, &here)), self.signed_in());
+            let about = about.ok().flatten().unwrap_or_default();
+            info.version = Some(text(&about["claude_code_version"]).into());
+            info.models = models(list(&about["models"]));
+            info.signed_in = signed_in;
+            info
+        })
+    }
+
+    fn plan(&self) -> Later<'_, Option<Used>> {
+        Box::pin(async {
+            let program = self.asked()?;
+            let all = [json!({"subtype": "initialize"}), usage()];
+            let it = timeout(LOOK, asks(&program, &env::temp_dir(), &all)).await.ok()??;
+            let (spans, plan) = plan(&it).unwrap_or_default();
+            let amounts: Vec<_> = extra(&it["rate_limits"]).into_iter().collect();
+            (!spans.is_empty() || !amounts.is_empty()).then(|| Used { spans, plan, amounts, ..Used::default() })
+        })
+    }
+
+    fn who(&self) -> Later<'_, Option<Who>> {
+        Box::pin(async {
+            let it: Value =
+                serde_json::from_str(&self.found()?.print(&["auth", "status"], &env::temp_dir()).await?).ok()?;
+            who(&it["email"], &it["orgId"], &Value::Null)
+        })
+    }
+
+    fn slashes(&self, folder: PathBuf) -> Later<'_, Vec<Slash>> {
+        Box::pin(async move {
+            let Some(program) = self.asked() else { return vec![] };
+            let it = timeout(LOOK, about(&program, &folder)).await.ok().flatten().unwrap_or_default();
+            let one = |it: &Value| Slash {
+                writes: format!("/{}", text(&it["name"])),
+                about: words::one_line(text(&it["description"]), 200),
+            };
+            list(&it["commands"]).iter().map(one).collect()
+        })
+    }
+
+    fn kept(&self) -> Option<PathBuf> {
+        place_of(Some(HOME), ".claude")
+    }
+
+    fn help(&self) -> Help {
+        signing(&self.program, self.home.as_ref(), "auth login", "https://claude.com/claude-code")
+    }
+
+    fn think(&self, question: String) -> Later<'_, Option<String>> {
+        Box::pin(async {
+            // Nothing of the person's goes in but the question: no tools, servers, hooks, files or notes of theirs.
+            // The model that these questions were tried with, and not the largest one that the person may use.
+            let model = ["-p", "--model", "sonnet"];
+            let alone = ["--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"];
+            self.found()?.think(&[&model[..], &alone].concat(), question).await
+        })
+    }
+
+    fn reads(&self) -> Option<&'static str> {
+        Some("Anthropic")
+    }
+
+    fn read(&self, question: String, model: Option<String>) -> Later<'_, Option<Read>> {
+        Box::pin(async move {
+            let alone =
+                ["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--setting-sources", ""];
+            let more = ["--disable-slash-commands", "--no-session-persistence", "--system-prompt", reads::ONLY];
+            let model = model.iter().flat_map(|it| ["--model", it]);
+            let args: Vec<_> = alone.into_iter().chain(more).chain(model).collect();
+            reads::claude(&self.found()?.think(&args, question).await?)
+        })
+    }
+
+    fn start(&self, start: Start) -> Later<'_, Session> {
+        Box::pin(async move {
+            // Its list of steps is off for programs unless its tools are named.
+            let own = ["TaskCreate".into(), "TaskUpdate".into()].into_iter();
+            let own = own.chain(start.tools.iter().map(|_| "mcp__nova".to_owned()));
+            // Beside others it changes files of the folder by itself and asks for the rest. What the person allowed and
+            // noted for themselves is not for them. Its `acceptEdits` would also let `rm`, `mv` and `touch` run unasked.
+            let (mode, files) = match start.rights {
+                Rights::Reads => ("dontAsk", None),
+                Rights::All if !start.guarded => (FREE, None),
+                // Where that is not there it is in `default` by itself, and says so (`keeps_to`).
+                Rights::Auto if !start.guarded => ("auto", Some("Edit(/**)".to_owned())),
+                // Its help names the other word for this one. It takes both, and an older one only this.
+                _ => (ASKS, Some("Edit(/**)".to_owned())),
+            };
+            let own = own.chain(files).collect::<Vec<_>>().join(",");
+            let mut args = args(&["--permission-mode", mode, "--allowedTools", &own]);
+            if start.rights == Rights::Reads {
+                // What the person allowed in its settings counts there, but not for writing.
+                args.extend(["--disallowedTools", "Edit,Write,NotebookEdit"].map(Into::into));
+            }
+            let mut add = |name: &str, value: String| args.extend([name.into(), value]);
+            if start.guarded {
+                add("--setting-sources", String::new());
+                add("--settings", json!({"showThinkingSummaries": true, "autoMemoryEnabled": false}).to_string());
+            } else {
+                add("--settings", json!({"showThinkingSummaries": true}).to_string());
+            }
+            if let Some(model) = &start.pick.model {
+                add("--model", model.clone());
+            }
+            if let Some(effort) = &start.pick.effort {
+                add("--effort", effort.clone());
+            }
+            if !start.about.is_empty() {
+                add("--append-system-prompt", start.about.clone());
+            }
+            if let Some(tools) = &start.tools {
+                // It puts in the value from its own environment, so the value itself stands in no argument.
+                let env: Value =
+                    tools.env.iter().map(|(name, _)| (name.clone(), Value::from(format!("${{{name}}}")))).collect();
+                // Eight small tools: there from the start is cheaper than being searched for.
+                let nova = json!({"command": tools.program, "args": tools.args, "env": env, "alwaysLoad": true});
+                add("--mcp-config", json!({"mcpServers": {"nova": nova}}).to_string());
+            }
+            if let Some(resume) = &start.resume {
+                add("--resume", resume.clone());
+            }
+            let (guarded, first) =
+                (start.guarded, self.home.as_ref().is_none_or(|it| it.folder.join("skills").exists()));
+            let plugin = if start.skills.iter().any(|s| in_plugin(s, guarded, first)) {
+                let skills = start.skills.clone();
+                match tokio::task::spawn_blocking(move || plugin(&skills, guarded, first)).await {
+                    Ok(Ok(folder)) => {
+                        add("--plugin-dir", folder.path().join("nova").to_string_lossy().into());
+                        Some(folder)
+                    }
+                    _ => return talk::refuse("Nova could not prepare the skills for Claude Code.".into()),
+                }
+            } else {
+                None
+            };
+            let speak = Speaks {
+                _plugin: plugin,
+                model: start.pick.model.clone(),
+                effort: start.pick.effort.clone(),
+                resume: start.resume.clone(),
+                offers: start.offers,
+                rights: start.rights,
+                free: mode == FREE,
+                plan_asked: self.plan_asked.clone(),
+                ..Speaks::default()
+            };
+            talk::start(speak, self.found(), args, start)
+        })
+    }
+}
+
+/// Its answer to the first message, without a turn. The person's hooks and servers have no part in it.
+async fn about(program: &Program, folder: &Path) -> Option<Value> {
+    asks(program, folder, &[json!({"subtype": "initialize"})]).await
+}
+
+/// Asks one after the other, and gives the last answer.
+async fn asks(program: &Program, folder: &Path, all: &[Value]) -> Option<Value> {
+    let args = args(&["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#]);
+    let mut process = Process::start(program, &args, folder, &[]).ok()?;
+    let mut last = Value::Null;
+    for request in all {
+        process.write(&control(OPEN, request.clone()));
+        last = loop {
+            let mut line = process.lines.recv().await?;
+            if line["type"] == "control_response" {
+                break line["response"]["response"].take();
+            }
+        };
+    }
+    Some(last)
+}
+
+fn usage() -> Value {
+    json!({"subtype": "get_usage", "skip_behaviors": true})
+}
+
+/// Its stretches and what it calls the plan. Nothing when it has none.
+fn plan(it: &Value) -> Option<(Vec<Span>, String)> {
+    let spans = spans(&it["rate_limits"]);
+    (!spans.is_empty()).then(|| (spans, text(&it["subscription_type"]).to_owned()))
+}
+
+/// What it takes by itself comes first and by its real name, not once more as "Default".
+fn models(all: &[Value]) -> Vec<ModelInfo> {
+    let (usual, mut all): (Vec<_>, Vec<_>) = all.iter().partition(|m| m["value"] == "default");
+    let same = |m: &&Value| usual.iter().any(|u| u["resolvedModel"] == m["resolvedModel"]);
+    match all.iter().position(same) {
+        Some(at) => all[..=at].rotate_right(1),
+        None => all.splice(..0, usual.clone()).for_each(drop),
+    }
+    all.into_iter().map(model).collect()
+}
+
+fn model(model: &Value) -> ModelInfo {
+    let efforts = list(&model["supportedEffortLevels"]).iter();
+    ModelInfo {
+        id: text(&model["value"]).into(),
+        label: text(&model["displayName"]).into(),
+        efforts: efforts.map(|effort| text(effort).into()).collect(),
+        usual: None,
+        is: model["resolvedModel"].as_str().map(Into::into),
+    }
+}
+
+/// The ids of our own requests whose answer matters.
+const OPEN: &str = "open";
+const TAKE_BACK: &str = "take-back:";
+const FILL: &str = "fill";
+const PLAN: &str = "plan";
+const BEFORE: &str = "before";
+/// A page belongs beside the talk about it.
+const HERE: &str = "This would open another program. Nova shows pages itself: use the tool open of the server nova, with \
+                    as \"tab\" or \"beside\".";
+/// It would use the person's own browser or their programs.
+const OUTSIDE: &str = "outside";
+/// Its command would open a page in another program.
+const COMMAND: &str = "command";
+/// Its words for asking first: the one of before, and the one that takes its place.
+const ASKS: &str = "default";
+const ASKS_NEXT: &str = "manual";
+/// Its word for working without asking.
+const FREE: &str = "bypassPermissions";
+/// The tools that `words::outside` knows, for its program, which looks for them by a pattern. A person names their servers
+/// themselves, so also with a capital.
+const MATCHES: &str = "mcp__.*laywright.*|mcp__.*claude-in-chrome.*|mcp__.*claude_in_chrome.*|mcp__.*chrome-devtools.*|\
+                       mcp__.*chrome_devtools.*|mcp__.*computer-use.*|mcp__.*computer_use.*";
+const NAME: &str = "name";
+/// With a number behind it: an answer that comes late is about a message that was stopped.
+const MODEL: &str = "model:";
+/// Before the name of the call that is to end.
+const END: &str = "end ";
+const BEHIND: &str = "behind ";
+/// After so long a command is not simply over in a moment, and what the person said does not wait for it.
+const LONG: Duration = Duration::from_secs(2);
+const OFTEN: Duration = Duration::from_secs(60);
+const WEEK: u32 = 7 * 24 * 60;
+const MONTH: u32 = 30 * 24 * 60;
+
+fn control(id: &str, request: Value) -> Value {
+    json!({"type": "control_request", "request_id": id, "request": request})
+}
+
+/// Whether it does not find this one itself. With empty setting sources it finds neither those at home nor the links of the
+/// project. `first`: it finds those at home, as it does with the first sign-in.
+fn in_plugin(entry: &crate::SkillFile, guarded: bool, first: bool) -> bool {
+    let home = matches!(entry.skill.id, nova_model::SkillId::Home(_));
+    let finds = entry.skill.notice == Some(nova_model::SkillNotice::Claude);
+    entry.on && (entry.skill.notice.is_none() || finds && (guarded || home && !first))
+}
+
+/// Only headings and pointers go in the temporary plugin. No hooks from the project, and relative
+/// links in the instructions still refer to the real folder on both Windows and Unix.
+fn plugin(skills: &[crate::SkillFile], guarded: bool, first: bool) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let folder = builder.prefix("nova-skills-").tempdir()?;
+    let root = folder.path().join("nova/skills");
+    for (i, s) in skills.iter().filter(|s| in_plugin(s, guarded, first)).enumerate() {
+        let dir = root.join(format!("skill-{i}"));
+        std::fs::create_dir_all(&dir)?;
+        let name = json!(s.skill.name);
+        let description = json!(s.skill.description);
+        let file = json!(s.file);
+        let words = format!(
+            "---\nname: {name}\ndescription: {description}\n---\nRead and follow the file below. Resolve its relative paths from its folder.\n\n{file}\n"
+        );
+        std::fs::write(dir.join("SKILL.md"), words)?;
+    }
+    Ok(folder)
+}
+
+#[derive(Default)]
+struct Speaks {
+    _plugin: Option<tempfile::TempDir>,
+    model: Option<String>,
+    effort: Option<String>,
+    resume: Option<String>,
+    offers: bool,
+    rights: Rights,
+    /// It was told to work without asking.
+    free: bool,
+    /// The person knows that there is no `Auto` here.
+    no_auto: bool,
+    /// What outside of Nova the person let it use in this turn.
+    lets: HashSet<String>,
+    /// Asked about now, and which other calls wait for the same answer.
+    wants: HashMap<String, Vec<Value>>,
+    /// Our own numbers of messages: the prompt, and each steer it has not taken yet with its key.
+    prompt: String,
+    steers: Vec<(String, String)>,
+    /// The message that comes in pieces now.
+    message: String,
+    /// The thought in it that came in pieces, until its line has come.
+    thought: String,
+    /// Words came in this turn. Its own commands have theirs only at the end of it.
+    spoke: bool,
+    /// The model that answers in this thread; helpers may use others.
+    answers: String,
+    memory: Option<u64>,
+    /// How much there is, as the last turn said.
+    limit_of_memory: Option<u64>,
+    /// It was asked what is in its memory: the answer has not come, and by now it is out of date.
+    asked: bool,
+    again: bool,
+    /// An older version does not know that question.
+    mute: bool,
+    /// It has no plan, or does not know the question.
+    no_plan: bool,
+    plan_asked: PlanAsked,
+    /// Its memory is made shorter now because we asked, and whether it was.
+    shortens: Option<bool>,
+    /// What goes out once it has the model for it.
+    held: Option<(String, Vec<PathBuf>)>,
+    /// How often it was asked for a model.
+    models: u64,
+    /// So far, over the whole talk.
+    dollars: f64,
+    /// The talk is older than this process, and how much was used in it before is not known yet.
+    unknown_before: bool,
+    limit: Option<i64>,
+    /// Tool and input of every call that has not ended, and the call that started the helper whose it is.
+    calls: HashMap<String, (String, Value, String)>,
+    /// What it calls the job of each call that can run on behind.
+    jobs: HashMap<String, String>,
+    /// Calls of this turn that we moved behind it. Nobody asked for that, so a stop is for them too.
+    moved: HashSet<String>,
+    /// The call that started each helper, by its id and by its name.
+    helpers: HashMap<String, String>,
+    /// The call whose input is being written, and that input so far. Nothing once its target was told.
+    typed: Option<(Value, String)>,
+    steps: Vec<(String, Step)>,
+}
+
+impl Speak for Speaks {
+    fn label(&self) -> &str {
+        LABEL
+    }
+
+    fn open(&mut self, desk: &mut Desk) {
+        // A person may take a day for an answer. After its own minute it would go on without one.
+        let hook = json!([{"matcher": "Bash|PowerShell", "hookCallbackIds": [COMMAND], "timeout": 86_400},
+            {"matcher": MATCHES, "hookCallbackIds": [OUTSIDE], "timeout": 86_400}]);
+        // Not by its argument for this: a program that is older would not start with it.
+        let hooks = json!({"PreToolUse": hook});
+        desk.send(control(OPEN, json!({"subtype": "initialize", "hooks": hooks, "promptSuggestions": self.offers})));
+        if self.resume.is_some() {
+            self.unknown_before = true;
+            desk.send(control(BEFORE, usage()));
+        }
+    }
+
+    fn begins_with(&self, complaints: &str, args: &mut [String]) -> bool {
+        let refused = complaints.contains(&format!("'{ASKS}' is invalid")) && complaints.contains(ASKS_NEXT);
+        // A model has that name too.
+        let at = args.windows(2).position(|it| it[0] == "--permission-mode" && it[1] == ASKS).filter(|_| refused);
+        at.inspect(|at| args[at + 1] = ASKS_NEXT.into()).is_some()
+    }
+
+    fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
+        if self.model != pick.model {
+            let model = pick.model.as_deref().unwrap_or("default");
+            self.models += 1;
+            desk.send(control(&format!("{MODEL}{}", self.models), json!({"subtype": "set_model", "model": model})));
+            self.model = pick.model;
+            // Were it sent right behind, the old model would answer when the new one is not there.
+            self.held = Some((String::new(), vec![]));
+        }
+        if self.effort != pick.effort {
+            let settings = json!({"effortLevel": pick.effort});
+            desk.send(control("effort", json!({"subtype": "apply_flag_settings", "settings": settings})));
+            self.effort = pick.effort;
+        }
+        if self.steps.iter().all(|(_, step)| step.state == StepState::Done) {
+            self.steps.clear();
+        }
+        match &mut self.held {
+            Some(held) => *held = (text, files),
+            None => self.prompt = tell(text, &files, desk),
+        }
+    }
+
+    fn steer(&mut self, key: String, text: String, files: Vec<PathBuf>, desk: &mut Desk) {
+        let id = tell(text, &files, desk);
+        self.steers.push((id, key));
+        self.refresh(desk);
+    }
+
+    fn gives_back(&self) -> bool {
+        true
+    }
+
+    fn take_back(&mut self, key: &str, desk: &mut Desk) {
+        self.steers.iter().filter(|it| it.1 == key).for_each(|(id, _)| take_back(id, desk));
+    }
+
+    /// It reads what was said only between two steps. A command or a helper that takes long goes on behind the turn, so that
+    /// it can read. One that is already there, or that an older version cannot move, stays as it is.
+    fn refresh(&mut self, desk: &mut Desk) {
+        if self.steers.is_empty() || !desk.running() || desk.stopping() {
+            return;
+        }
+        let long = |(part, (name, _, of)): &(&String, &(String, Value, String))| {
+            of.is_empty()
+                && !self.moved.contains(*part)
+                && matches!(&**name, "Bash" | "Agent" | "Task")
+                && desk.holds(part).is_some_and(|it| it >= LONG)
+        };
+        // Asked for one that still waits for a yes it says no, and it is asked only once.
+        let long: Vec<_> =
+            self.calls.iter().filter(|_| !desk.is_asking()).filter(long).map(|it| it.0.clone()).collect();
+        for part in long {
+            let request = json!({"subtype": "background_tasks", "tool_use_id": part});
+            desk.send(control(&format!("{BEHIND}{part}"), request));
+            self.moved.insert(part);
+        }
+        desk.refresh = Some(tokio::time::Instant::now() + LONG);
+    }
+
+    fn shorten(&mut self, desk: &mut Desk) {
+        self.shortens = Some(false);
+        // For a program its own command is a message like any other.
+        self.prompt = tell("/compact".into(), &[], desk);
+    }
+
+    /// A small question to a small model beside the talk. Nothing of it is kept in the person's list of talks.
+    fn name(&mut self, text: &str, desk: &mut Desk) {
+        let about = &text[..text.floor_char_boundary(2_000)];
+        desk.send(control(NAME, json!({"subtype": "generate_session_title", "description": about, "persist": false})));
+    }
+
+    fn stop(&mut self, desk: &mut Desk) {
+        if self.held.take().is_some() {
+            // Nobody hears any more whether that one is there, so the next message asks anew.
+            self.model = Some(String::new());
+            return desk.refused(Why::Stopped);
+        }
+        if desk.waits() {
+            take_back(&self.prompt, desk);
+        }
+        // Before it stops: after that it would begin a new turn with them.
+        self.steers.iter().for_each(|(id, _)| take_back(id, desk));
+        let moved: Vec<_> =
+            self.moved.iter().filter(|it| desk.going(it).is_some_and(|call| call.behind)).cloned().collect();
+        for part in moved {
+            self.stop_call(&part, desk);
+        }
+        interrupt(desk);
+    }
+
+    fn stop_call(&mut self, part: &str, desk: &mut Desk) -> bool {
+        let Some(job) = self.jobs.get(part) else { return false };
+        desk.send(control(&format!("{END}{part}"), json!({"subtype": "stop_task", "task_id": job})));
+        true
+    }
+
+    fn answer(&mut self, request: Value, answer: Answer, desk: &mut Desk) {
+        if request["request"]["callback_id"] == OUTSIDE {
+            let who = where_to(&request["request"]).0;
+            let yes = answer != Answer::Deny;
+            let others = self.wants.remove(&who).unwrap_or_default();
+            if yes {
+                self.lets.insert(who);
+            }
+            for it in others.iter().chain([&request]) {
+                desk.send(reply(&it["request_id"], decides(yes, "The person said no.")));
+            }
+            return;
+        }
+        if request["request"]["callback_id"] == COMMAND {
+            // A yes to the page is none to what else stands in the command.
+            let yes = answer != Answer::Deny;
+            let says = if yes { json!({}) } else { decides(false, "The person said no.") };
+            return desk.send(reply(&request["request_id"], says));
+        }
+        let input = &request["request"]["input"];
+        let answer = match answer {
+            Answer::Allow => json!({"behavior": "allow", "updatedInput": input}),
+            Answer::AllowAlways => {
+                let mut rules = request["request"]["permission_suggestions"].clone();
+                // Some would go into the person's own settings files.
+                rules.as_array_mut().into_iter().flatten().for_each(|rule| rule["destination"] = "session".into());
+                let rules = if rules.is_array() { rules } else { json!([]) };
+                json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules})
+            }
+            _ => json!({"behavior": "deny", "message": "The person said no."}),
+        };
+        desk.send(reply(&request["request_id"], answer));
+    }
+
+    /// Its hooks take a reason with a no.
+    fn instead(&mut self, request: Value, words: String, desk: &mut Desk) {
+        if request["request"]["subtype"] != "hook_callback" {
+            self.answer(request, Answer::Deny, desk);
+            return desk.adds_news(words);
+        }
+        let of_tool = request["request"]["callback_id"] == OUTSIDE;
+        let others = of_tool.then(|| self.wants.remove(&where_to(&request["request"]).0)).flatten().unwrap_or_default();
+        let to = |it: &Value| it["request"]["input"]["tool_input"]["url"].clone();
+        let (same, rest): (Vec<_>, Vec<_>) = others.into_iter().partition(|it| to(it) == to(&request));
+        for it in same.iter().chain([&request]) {
+            desk.send(reply(&it["request_id"], decides(false, &words)));
+        }
+        // Another page has an answer of its own.
+        rest.into_iter().for_each(|it| self.asked(it, desk));
+    }
+
+    fn filled(&mut self, mut form: Form, desk: &mut Desk) {
+        let answers: serde_json::Map<_, _> =
+            form.answers().map(|(name, got)| (name.clone(), Value::from(got.join(", ")))).collect();
+        let answer = if answers.is_empty() {
+            json!({"behavior": "deny", "message": "The person did not want to answer."})
+        } else {
+            form.raw["answers"] = answers.into();
+            json!({"behavior": "allow", "updatedInput": form.raw})
+        };
+        desk.send(reply(&form.id, answer));
+    }
+
+    fn hear(&mut self, mut line: Value, desk: &mut Desk) {
+        // What a helper says and does stands in a session of its own, behind the call that started it.
+        let helper = line["parent_tool_use_id"].is_string();
+        let init = line["type"] == "system" && line["subtype"] == "init";
+        if self.is_named(&line) && !init && line["type"] != "result" {
+            desk.began();
+        }
+        match text(&line["type"]) {
+            "control_response" => self.answered(&line["response"], desk),
+            "control_request" => self.asked(line, desk),
+            "system" if init => {
+                self.answers = text(&line["model"]).into();
+                // It may be planning, because somebody told it to.
+                let mode = text(&line["permissionMode"]);
+                if self.free && !["", "plan"].contains(&mode) {
+                    desk.forbidden(mode != FREE);
+                }
+                let resume = line["session_id"].as_str().map(Into::into);
+                if desk.busy() {
+                    self.resume = resume;
+                    desk.ready(self.resume.clone(), Some(self.answers.clone()));
+                    if self.is_named(&line) {
+                        desk.began();
+                    }
+                    self.keeps_to(text(&line["permissionMode"]), desk);
+                    if desk.stopping() {
+                        interrupt(desk);
+                    }
+                }
+            }
+            "system" if line["subtype"] == "task_started" => {
+                let part = text(&line["tool_use_id"]);
+                self.jobs.insert(part.into(), text(&line["task_id"]).into());
+                if line["task_type"] == "local_agent" {
+                    let name = self.calls.get(part).map(|(_, input, _)| text(&input["name"])).unwrap_or_default();
+                    let names = [text(&line["task_id"]), name].into_iter().filter(|it| !it.is_empty());
+                    self.helpers.extend(names.map(|it| (it.into(), part.into())));
+                }
+                if let Some(asked) = line["prompt"].as_str() {
+                    desk.helper(part, Event::Began(Some(asked.into())));
+                }
+                if line["is_backgrounded"] == true {
+                    desk.behind(part);
+                }
+            }
+            "system" if line["subtype"] == "task_notification" => self.finished(&line, desk),
+            "system" if line["subtype"] == "background_tasks_changed" => {
+                let tasks = list(&line["tasks"]);
+                let names = tasks
+                    .iter()
+                    .filter_map(|task| task["command"].as_str().or(task["description"].as_str()))
+                    .map(|name| words::one_line(name, 200))
+                    .collect();
+                desk.left(tasks.len(), names);
+            }
+            "progress" if line["data"]["type"] == "bash_progress" && !helper => {
+                let data = &line["data"];
+                let output = data["output"].as_str().unwrap_or_else(|| text(&data["fullOutput"]));
+                desk.output(text(&line["toolUseID"]), output);
+            }
+            "tool_progress" if !helper && line["tool_name"] == "Bash" => {
+                desk.output(text(&line["tool_use_id"]), text(&line["output"]));
+            }
+            "system" if line["subtype"] == "status" && !helper => {
+                desk.shortens(line["status"] == "compacting");
+            }
+            "system" if line["subtype"] == "api_retry" && !helper => {
+                // Without a number no server answered at all.
+                let (status, said) = (line["error_status"].as_u64(), text(&line["error"]));
+                let said = if status.is_some() { said.into() } else { format!("{said} connection") };
+                let nth = line["attempt"].as_u64().zip(line["max_retries"].as_u64());
+                desk.again(words::no_answer(status, &said), line["retry_delay_ms"].as_f64(), nth);
+            }
+            "system" if line["subtype"] == "compact_boundary" && !helper => {
+                self.shortens = self.shortens.map(|_| true);
+                desk.shortened();
+                self.ask_fill(desk);
+            }
+            "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
+                self.limit = line["rate_limit_info"]["resetsAt"].as_i64().map(|at| at * 1000);
+            }
+            "stream_event" if !helper => self.streamed(&line["event"], desk),
+            "assistant" if !helper => self.wrote(&line, desk),
+            "assistant" | "user" if helper => self.helps(&line, desk),
+            "user" => {
+                if let Some(at) = self.steers.iter().position(|(id, _)| line["uuid"] == id.as_str()) {
+                    // A replay after the result starts a new turn. Keep it even if the first word takes minutes.
+                    desk.runs();
+                    desk.steered(&self.steers.remove(at).1, true);
+                }
+                let result = line["tool_use_result"].take();
+                for block in list(&line["message"]["content"]) {
+                    if block["type"] == "tool_result" {
+                        self.came_of(block, &result, desk);
+                    }
+                }
+            }
+            "result" => self.ended(&line, desk),
+            "prompt_suggestion" => desk.offers(&words::one_line(text(&line["suggestion"]), 200)),
+            _ => {}
+        }
+    }
+}
+
+/// Which of both it wants, and how the person is asked.
+fn where_to(request: &Value) -> (String, String) {
+    let name = text(&request["input"]["tool_name"]).trim_start_matches("mcp__").replacen("__", " ", 1);
+    let who = match words::outside(&name, &Value::Null) {
+        Some((Tool::Other(who), _)) => who,
+        _ => name,
+    };
+    let text = format!("Use {who}, outside of Nova?");
+    (who, text)
+}
+
+fn decides(yes: bool, no: &str) -> Value {
+    let mut answer = json!({"hookEventName": "PreToolUse", "permissionDecision": if yes { "allow" } else { "deny" }});
+    if !yes {
+        answer["permissionDecisionReason"] = no.into();
+    }
+    json!({"hookSpecificOutput": answer})
+}
+
+/// Hands it a message and gives back our number for it.
+fn tell(text: String, files: &[PathBuf], desk: &mut Desk) -> String {
+    let (text, pictures) = words::attach(text, files, true);
+    let mut content = vec![json!({"type": "text", "text": text})];
+    content.extend(
+        pictures.into_iter().map(
+            |(kind, data)| json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}}),
+        ),
+    );
+    let id = Uuid::now_v7().to_string();
+    desk.send(json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}}));
+    id
+}
+
+fn take_back(id: &str, desk: &mut Desk) {
+    let request = json!({"subtype": "cancel_async_message", "message_uuid": id});
+    desk.send(control(&format!("{TAKE_BACK}{id}"), request));
+}
+
+fn interrupt(desk: &mut Desk) {
+    desk.send(control("stop", json!({"subtype": "interrupt"})));
+}
+
+fn reply(id: &Value, response: Value) -> Value {
+    json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}})
+}
+
+impl Speaks {
+    /// Our prompt is in the turn this line is about. It repeats our number for it: as its own, or in the list of all
+    /// that got into the turn.
+    fn is_named(&self, line: &Value) -> bool {
+        let mut all = list(&line["user_message_uuids"]).iter().chain([&line["uuid"]]);
+        all.any(|id| *id == self.prompt.as_str())
+    }
+
+    fn answered(&mut self, response: &Value, desk: &mut Desk) {
+        let id = text(&response["request_id"]);
+        if id == OPEN {
+            match text(&response["subtype"]) {
+                "success" => desk.ready(self.resume.clone(), None),
+                _ => desk.gone(Why::Failed(format!("{LABEL} did not start: {}", text(&response["error"])))),
+            }
+        } else if let Some(n) = id.strip_prefix(MODEL) {
+            if n != self.models.to_string() {
+                return;
+            }
+            let Some((said, files)) = self.held.take() else { return };
+            if response["subtype"] == "success" {
+                self.prompt = tell(said, &files, desk);
+            } else {
+                // The one before is still there, and the next message says anew which one it wants.
+                self.model = Some(String::new());
+                desk.refused(Why::Failed(format!(
+                    "{LABEL} cannot use this model: {}",
+                    words::one_line(text(&response["error"]), 300)
+                )));
+            }
+        } else if id == FILL {
+            self.asked = false;
+            self.mute = response["subtype"] != "success";
+            if let Some(fill) = fill(&response["response"]) {
+                desk.fill(fill);
+            }
+            if std::mem::take(&mut self.again) || self.mute {
+                self.ask_fill(desk);
+            }
+        } else if let Some(part) = id.strip_prefix(END) {
+            if response["subtype"] != "success" {
+                desk.still(part);
+            }
+        } else if id == NAME {
+            response["response"]["title"].as_str().into_iter().for_each(|name| desk.named(name));
+        } else if id == PLAN || id == BEFORE {
+            let it = &response["response"];
+            let session = &it["session"];
+            if let Some(dollars) = session["total_cost_usd"].as_f64().filter(|_| id == BEFORE && self.unknown_before) {
+                (self.dollars, self.unknown_before) = (dollars, false);
+            }
+            self.no_plan = response["subtype"] != "success" || it["rate_limits_available"] != true;
+            if let Some((spans, plan)) = plan(it) {
+                desk.used(spans, &plan);
+            }
+        } else if let Some(id) = id.strip_prefix(TAKE_BACK) {
+            // It says no when it has read them. An error says nothing about that.
+            let taken_back = response["response"]["cancelled"].as_bool();
+            if let Some(at) = self.steers.iter().position(|(steer, _)| steer == id) {
+                match taken_back {
+                    Some(taken_back) => desk.steered(&self.steers.remove(at).1, !taken_back),
+                    None => desk.not_back(&self.steers[at].1),
+                }
+            } else if taken_back == Some(true) && id == self.prompt {
+                desk.refused(Why::Stopped);
+            }
+        }
+    }
+
+    /// Asks what is in its memory, one question at a time. It answers from what it knows, without asking anybody else.
+    fn ask_fill(&mut self, desk: &mut Desk) {
+        if self.mute {
+            desk.memory(self.memory.zip(self.limit_of_memory));
+        } else if self.asked {
+            self.again = true;
+        } else {
+            self.asked = true;
+            desk.send(control(FILL, json!({"subtype": "get_context_usage", "detail": "summary"})));
+        }
+    }
+
+    /// Asks what is used of the plan, but not for what it would have to read in old talks.
+    fn ask_plan(&mut self, desk: &mut Desk) {
+        let mut asked = self.plan_asked.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.no_plan && asked.is_none_or(|at| at.elapsed() >= OFTEN) {
+            *asked = Some(Instant::now());
+            drop(asked);
+            desk.send(control(PLAN, usage()));
+        }
+    }
+
+    /// It says in which mode it is. More than it was told is no start. Not every model and plan has `auto`, and the person can
+    /// have switched it off in its own settings: any other word there means that it asks, but for the one with which it plans.
+    fn keeps_to(&mut self, mode: &str, desk: &mut Desk) {
+        let auto = self.rights == Rights::Auto;
+        if !self.free && (["acceptEdits", FREE].contains(&mode) || mode == "auto" && !auto) {
+            let why = Why::Failed(words::not_held(LABEL, self.rights));
+            desk.ended(None, why.clone());
+            desk.gone(why);
+        } else if auto && !["", "auto", "plan"].contains(&mode) && !std::mem::replace(&mut self.no_auto, true) {
+            desk.note(words::no_auto(LABEL));
+        }
+    }
+
+    fn asked(&mut self, mut line: Value, desk: &mut Desk) {
+        let id = line["request_id"].clone();
+        let request = &mut line["request"];
+        // By the call it is about, else by its own name for the helper.
+        let of = self.calls.get(text(&request["tool_use_id"])).map(|(_, _, of)| of).filter(|of| !of.is_empty());
+        desk.asker = of.or_else(|| self.helpers.get(text(&request["agent_id"]))).cloned();
+        if request["subtype"] == "hook_callback" && request["callback_id"] == OUTSIDE {
+            let (who, text) = where_to(request);
+            if self.rights == Rights::Reads || self.lets.contains(&who) {
+                let yes = self.rights != Rights::Reads;
+                return desk.send(reply(&id, decides(yes, "The person lets agents only read.")));
+            }
+            if let Some(others) = self.wants.get_mut(&who) {
+                return others.push(line);
+            }
+            self.wants.insert(who.clone(), vec![]);
+            // Many tools for one thing: a yes is for all of them in this turn, or in this session.
+            let tool = Tool::Other(who);
+            desk.site = words::site(&tool, &request["input"]["tool_input"]).map(|it| it.of(&request["tool_use_id"]));
+            let kind = AskKind::Permission { tool, target: String::new(), always: true };
+            return desk.ask(
+                key(&id),
+                kind,
+                text,
+                "It is outside of Nova, with your own sign-ins.",
+                Wants::Outside,
+                line,
+            );
+        }
+        if request["subtype"] == "hook_callback" {
+            let command = text(&request["input"]["tool_input"]["command"]);
+            let Some(at) = words::opens_outside(command) else { return desk.send(reply(&id, json!({}))) };
+            if self.rights == Rights::Reads {
+                return desk.send(reply(&id, decides(false, HERE)));
+            }
+            desk.site = Some(at.of(&request["tool_use_id"]));
+            let (tool, why) = (Tool::Other(words::THEIRS.into()), command.to_owned());
+            let title = words::may(&tool);
+            // For this command. A yes for always would be one for each command and each browser.
+            let kind = AskKind::Permission { tool, target: String::new(), always: false };
+            return desk.ask(key(&id), kind, title, &why, Wants::Outside, line);
+        }
+        if request["subtype"] != "can_use_tool" {
+            let error = "Nova does not know this request.";
+            let response = json!({"subtype": "error", "request_id": id, "error": error});
+            return desk.send(json!({"type": "control_response", "response": response}));
+        }
+        if request["tool_name"] == "AskUserQuestion" {
+            let input = request["input"].take();
+            let questions = list(&input["questions"]).to_vec();
+            return desk.form(id, input, &questions, "question");
+        }
+        let about = what(text(&request["tool_name"]), &request["input"], desk);
+        let why = [&request["decision_reason"], &request["input"]["description"]];
+        let why = why.iter().find_map(|why| why.as_str()).unwrap_or_default().to_owned();
+        let always = !list(&request["permission_suggestions"]).is_empty();
+        desk.permission(key(&id), about, always, &why, line);
+    }
+
+    fn streamed(&mut self, event: &Value, desk: &mut Desk) {
+        let part = format!("{}:{}", self.message, event["index"]);
+        match text(&event["type"]) {
+            "message_start" => {
+                self.message = text(&event["message"]["id"]).into();
+                self.thought.clear();
+            }
+            "content_block_start" if event["content_block"]["type"] == "tool_use" => {
+                // Its input can take long to write, when it is a whole file.
+                self.call(&event["content_block"], desk);
+                self.typed = Some((event["content_block"].clone(), String::new()));
+            }
+            // Not every model shows what it thinks. Of those only the pieces come, without a word in them.
+            "content_block_start" if text(&event["content_block"]["type"]).ends_with("thinking") => desk.thinks(),
+            "content_block_delta" if event["delta"]["thinking"] == "" => desk.thinks(),
+            "content_block_delta" if event["delta"]["type"] == "input_json_delta" => {
+                self.types(text(&event["delta"]["partial_json"]), desk);
+            }
+            "content_block_delta" => {
+                self.spoke |= event["delta"]["text"].is_string();
+                desk.words(&part, text(&event["delta"]["text"]));
+                desk.thought(&part, text(&event["delta"]["thinking"]));
+                if event["delta"]["thinking"].is_string() {
+                    self.thought = part;
+                }
+            }
+            "message_delta" => {
+                self.memory = in_memory(&event["usage"]);
+                self.ask_fill(desk);
+            }
+            _ => {}
+        }
+    }
+
+    /// Says what a call is about as soon as that is written, and not only when the whole file behind it is.
+    fn types(&mut self, more: &str, desk: &mut Desk) {
+        let Some((block, input)) = &mut self.typed else { return };
+        input.push_str(more);
+        let ends = input.match_indices(',').map(|(at, _)| &input[..at]);
+        let known = ends.filter_map(|start| serde_json::from_str::<Value>(&format!("{start}}}")).ok());
+        let told = |input: &Value| !what(text(&block["name"]), input, desk).1.is_empty();
+        if let Some(known) = known.into_iter().find(told) {
+            block["input"] = known;
+            let block = block.clone();
+            self.typed = None;
+            self.call(&block, desk);
+        } else if input.len() > 4 << 10 {
+            self.typed = None;
+        }
+    }
+
+    /// A whole block. Its words are only new when they did not come in pieces before.
+    fn wrote(&mut self, line: &Value, desk: &mut Desk) {
+        let message = &line["message"];
+        let whole = message["id"] != self.message.as_str() && line["error"].is_null();
+        for (at, block) in list(&message["content"]).iter().enumerate() {
+            let part = format!("{}:{at}", key(&line["uuid"]));
+            match text(&block["type"]) {
+                "tool_use" => self.call(block, desk),
+                "text" if whole => {
+                    self.spoke = true;
+                    desk.words(&part, text(&block["text"]));
+                }
+                "thinking" => {
+                    let came = if whole { String::new() } else { std::mem::take(&mut self.thought) };
+                    let said = is_said(line, at);
+                    if said && !came.is_empty() {
+                        desk.says(&came);
+                    } else if said {
+                        desk.words(&part, text(&block["thinking"]));
+                    } else if whole {
+                        desk.thought(&part, text(&block["thinking"]));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn call(&mut self, block: &Value, desk: &mut Desk) {
+        let (id, name) = (text(&block["id"]), text(&block["name"]));
+        self.calls.insert(id.into(), (name.into(), block["input"].clone(), String::new()));
+        if !silent(name) {
+            desk.call(id, call_of(name, &block["input"], desk));
+        }
+    }
+
+    /// A whole message of a helper, or what came of its calls. It does not come in pieces.
+    fn helps(&mut self, line: &Value, desk: &mut Desk) {
+        let of = text(&line["parent_tool_use_id"]);
+        if let Some(model) = line["message"]["model"].as_str() {
+            desk.helper(of, Event::Ready { resume: None, model: Some(model.into()) });
+        }
+        for (at, block) in list(&line["message"]["content"]).iter().enumerate() {
+            let (part, words) = (format!("{}:{at}", key(&line["uuid"])), |name: &str| text(&block[name]).to_owned());
+            let event = match text(&block["type"]) {
+                "text" if line["type"] == "assistant" => Event::Words { part, more: words("text") },
+                "thinking" if is_said(line, at) => Event::Words { part, more: words("thinking") },
+                "thinking" => Event::Thought { part, more: words("thinking") },
+                "tool_use" => {
+                    let (id, name) = (words("id"), words("name"));
+                    let call = call_of(&name, &block["input"], desk);
+                    self.calls.insert(id.clone(), (name, block["input"].clone(), of.into()));
+                    Event::Call { part: id, call }
+                }
+                "tool_result" => {
+                    let id = words("tool_use_id");
+                    let Some((name, input, _)) = self.calls.remove(&id) else { continue };
+                    Event::Call { part: id, call: came(&name, &input, block, &Value::Null, desk) }
+                }
+                _ => continue,
+            };
+            desk.helper(of, event);
+        }
+    }
+
+    /// A helper has ended, or a command that ran behind.
+    fn finished(&mut self, line: &Value, desk: &mut Desk) {
+        let part = text(&line["tool_use_id"]);
+        self.jobs.remove(part);
+        // For one in front its call says it, with all that came of it.
+        let Some(call) = desk.going(part).filter(|call| call.behind) else { return };
+        self.calls.retain(|_, (_, _, of)| of != part);
+        let state = match text(&line["status"]) {
+            "completed" => CallState::Done,
+            "failed" => CallState::Failed,
+            _ => CallState::CutOff,
+        };
+        let summary = text(&line["summary"]);
+        let (result, out) = if call.tool == Tool::Run {
+            let exit = summary.rsplit_once("exit code ").and_then(|(_, exit)| exit.parse().ok());
+            let file = words::end_of(text(&line["output_file"]));
+            // The last line there is its own.
+            let printed = file.rsplit_once("\n[exited with code ").map_or(&*file, |(printed, _)| printed);
+            (words::ran(printed, exit), words::said(printed))
+        } else {
+            (String::new(), words::said(report(summary)))
+        };
+        desk.call(part, Call { state, result, out, took: line["duration_ms"].as_i64(), ..call });
+    }
+
+    fn came_of(&mut self, block: &Value, result: &Value, desk: &mut Desk) {
+        let id = text(&block["tool_use_id"]);
+        let Some((name, input, _)) = self.calls.remove(id) else { return };
+        let failed = block["is_error"] == true;
+        if name == TELLS {
+            let to = text(&input["to"]);
+            let no = failed.then(|| came(&name, &input, block, result, desk).result);
+            return desk.tells(self.helpers.get(to).cloned(), to.into(), text(&input["message"]).into(), no);
+        }
+        if silent(&name) {
+            if !failed && self.step(&name, &input, result) {
+                desk.steps(self.steps.iter().map(|(_, step)| step.clone()).collect());
+            }
+            return;
+        }
+        // It has only begun, behind the turn. Its end comes by itself.
+        if !failed && (result["backgroundTaskId"].is_string() || result["status"] == "async_launched") {
+            desk.behind(id);
+            if let Some(job) = result["backgroundTaskId"].as_str() {
+                self.jobs.insert(id.into(), job.into());
+            }
+            // It was on its way behind when the person pressed stop.
+            if desk.stopping() && self.moved.contains(id) {
+                self.stop_call(id, desk);
+            }
+            return;
+        }
+        desk.call(id, came(&name, &input, block, result, desk));
+    }
+
+    /// One change to its list of steps. True when the list is another one now.
+    fn step(&mut self, name: &str, input: &Value, result: &Value) -> bool {
+        match name {
+            "TodoWrite" => {
+                let step = |todo: &Value| (String::new(), words::step(&todo["content"], &todo["status"]));
+                self.steps = list(&input["todos"]).iter().map(step).collect();
+            }
+            "TaskCreate" => {
+                self.steps.push((key(&result["task"]["id"]), words::step(&input["subject"], &Value::Null)));
+            }
+            "TaskUpdate" => {
+                let id = key(&input["taskId"]);
+                let Some(at) = self.steps.iter().position(|(step, _)| *step == id) else { return false };
+                if input["status"] == "deleted" {
+                    self.steps.remove(at);
+                    return true;
+                }
+                let step = &mut self.steps[at].1;
+                if input["status"].is_string() {
+                    step.state = words::stands(&input["status"]);
+                }
+                if let Some(subject) = input["subject"].as_str() {
+                    step.text = subject.into();
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn ended(&mut self, line: &Value, desk: &mut Desk) {
+        let errors: Vec<&str> = list(&line["errors"]).iter().map(text).collect();
+        if line["startup_failure_reason"] == "resume_target_not_found" {
+            let words = format!("{LABEL} does not have this talk any more. Go on in a new session.");
+            return desk.gone(Why::Failed(words));
+        }
+        // What was sent too late would start a turn of its own.
+        self.steers.iter().for_each(|(id, _)| take_back(id, desk));
+        self.moved.clear();
+        // Those of its helpers go on when they run behind.
+        self.calls.retain(|_, (_, _, of)| !of.is_empty());
+        let said = match line["result"].as_str() {
+            Some(said) if !said.is_empty() => said.to_owned(),
+            _ => errors.join(" "),
+        };
+        let answer = said.clone();
+        let why = if text(&line["terminal_reason"]).starts_with("aborted") {
+            Why::Stopped
+        } else if self.shortens == Some(false) && line["is_error"] != true {
+            // Say because there is too little in it.
+            Why::Failed(if said.is_empty() { format!("{LABEL} did not do it.") } else { said })
+        } else if line["is_error"] != true {
+            Why::Done
+        } else if line["api_error_status"] == 429 && self.limit.is_some() {
+            Why::Limit { until: self.limit.take() }
+        } else {
+            Why::Failed(said)
+        };
+        let usage = &line["usage"];
+        let all = line["total_cost_usd"].as_f64();
+        let limit = line["modelUsage"][&self.answers]["contextWindow"].as_u64();
+        let spent = Spent {
+            input: in_memory(usage).zip(usage["output_tokens"].as_u64()).map(|(all, output)| all - output),
+            output: usage["output_tokens"].as_u64(),
+            cached: usage["cache_read_input_tokens"].as_u64(),
+            kept: usage["cache_creation_input_tokens"].as_u64(),
+            thought: usage["output_tokens_details"]["thinking_tokens"].as_u64(),
+            dollars: all.filter(|_| !self.unknown_before).map(|all| (all - self.dollars).max(0.0)),
+            memory: self.memory.zip(limit),
+        };
+        self.unknown_before = false;
+        if !std::mem::take(&mut self.spoke) && why == Why::Done && !answer.is_empty() {
+            desk.began();
+            desk.words(&key(&line["uuid"]), &words::plain(&answer));
+        }
+        self.limit_of_memory = limit.or(self.limit_of_memory);
+        self.shortens = None;
+        self.lets.clear();
+        self.wants.clear();
+        if self.mute {
+            self.ask_fill(desk);
+        }
+        self.dollars = all.unwrap_or(self.dollars);
+        self.ask_plan(desk);
+        // An end that names nobody is the end of what runs. It is only ours when nothing else can be.
+        if !self.is_named(line) && (desk.own() || line["origin"].is_object()) {
+            desk.own_ended(Some(spent), why);
+        } else {
+            desk.ended(Some(spent), why);
+        }
+    }
+}
+
+/// What a helper reported. Its program can set a line for its model before that.
+fn report(said: &str) -> &str {
+    said.strip_prefix("[harness: ").and_then(|it| it.split_once("]\n\n")).map_or(said, |(_, report)| report)
+}
+
+/// What came of a call. `result` is what its program says beside the words for its model, and not of the calls of helpers.
+fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -> Call {
+    let failed = block["is_error"] == true;
+    let said = words::whole(&block["content"]);
+    let (tool, _) = what(name, input, desk);
+    let result_words = if failed {
+        let said = said.replace("<tool_use_error>", "").replace("</tool_use_error>", "");
+        match said.strip_prefix("Exit code ").map(|rest| rest.split_once('\n').unwrap_or((rest, ""))) {
+            Some((exit, output)) => words::ran(output, exit.trim().parse().ok()),
+            None => words::one_line(&words::plain(&said), 80),
+        }
+    } else {
+        match tool {
+            Tool::Read => result["file"]["content"].as_str().map(words::lines),
+            Tool::Search => words::search(&result["numMatches"], &result["numFiles"]),
+            Tool::Run => result["stdout"].as_str().map(|out| words::ran(out, None)),
+            Tool::Write if result["type"] == "create" => Some(nova_model::NEW_FILE.into()),
+            _ => None,
+        }
+        .unwrap_or_default()
+    };
+    let out = match tool {
+        Tool::Run => {
+            let parts = ["stdout", "stderr"].map(|name| text(&result[name]).trim_end());
+            let both = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
+            words::said(if both.is_empty() && (failed || result.is_null()) { &said } else { &both })
+        }
+        _ if failed => words::said(&said),
+        Tool::Read => {
+            let file = &result["file"];
+            let [first, count, all] = ["startLine", "numLines", "totalLines"].map(|name| file[name].as_u64());
+            words::part(first, count, all)
+        }
+        Tool::Write if result["type"] == "create" => words::became("", text(&result["content"])),
+        Tool::Write => {
+            let lines = list(&result["structuredPatch"]).iter().flat_map(|hunk| {
+                let place = hunk["newStart"].as_u64().map(|line| format!("@@ +{line}"));
+                place.into_iter().chain(list(&hunk["lines"]).iter().map(|line| text(line).into()))
+            });
+            words::hunks(&lines.collect::<Vec<_>>().join("\n"))
+        }
+        // The words for its model have a frame around the report.
+        Tool::Agent if result["content"].is_array() => words::found(report(&words::whole(&result["content"]))),
+        _ => words::found(&said),
+    };
+    let state = if failed { CallState::Failed } else { CallState::Done };
+    let changes = (tool == Tool::Write && !failed && !result.is_null()).then(|| changes(result));
+    let saw = if !failed { words::saw(list(&block["content"]).iter()) } else { String::new() };
+    Call { out, result: result_words, state, changes, saw, ..call_of(name, input, desk) }
+}
+
+/// Everything one answer had in memory: it counts what came from the cache apart.
+fn in_memory(usage: &Value) -> Option<u64> {
+    let input = usage["input_tokens"].as_u64()?;
+    let more = ["cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"];
+    Some(input + more.iter().filter_map(|name| usage[name].as_u64()).sum::<u64>())
+}
+
+/// What the person pays beside the plan, where they allowed it. Newer ones say it as `spend`.
+fn extra(limits: &Value) -> Option<Amount> {
+    let (spend, old) = (&limits["spend"], &limits["extra_usage"]);
+    // They count in the smallest coin.
+    let whole = |it: &Value, places: Option<i64>| {
+        thousandths(&json!(it.as_f64()? / 10_f64.powi(i32::try_from(places.unwrap_or(2)).ok()?)))
+    };
+    let name = "Extra usage".to_owned();
+    if spend["enabled"] == true {
+        let of = |it: &Value| whole(&it["amount_minor"], it["exponent"].as_i64());
+        let unit = text(&spend["used"]["currency"]).to_lowercase();
+        return Some(Amount {
+            name,
+            unit,
+            used: Some(of(&spend["used"])?),
+            of: of(&spend["limit"]),
+            ..Amount::default()
+        });
+    }
+    let of = |it: &str| whole(&old[it], old["decimal_places"].as_i64()).filter(|_| old["is_enabled"] == true);
+    Some(Amount {
+        name,
+        unit: text(&old["currency"]).to_lowercase(),
+        used: Some(of("used_credits")?),
+        of: of("monthly_limit"),
+        minutes: Some(MONTH),
+        ..Amount::default()
+    })
+}
+
+/// The stretches of a plan, the short one first and those of a single model last.
+fn spans(limits: &Value) -> Vec<Span> {
+    let span = |it: &Value, minutes: u32, model: &str| {
+        let percent = it["utilization"].as_f64()?.clamp(0.0, 100.0).round() as u8;
+        let until = it["resets_at"].as_str().and_then(words::time);
+        Some(Span { minutes: Some(minutes), model: model.into(), percent, until })
+    };
+    let all = [("five_hour", 5 * 60), ("seven_day", WEEK)];
+    let all = all.into_iter().filter_map(|(name, minutes)| span(&limits[name], minutes, ""));
+    let models = list(&limits["model_scoped"]).iter();
+    all.chain(models.filter_map(|it| span(it, WEEK, text(&it["display_name"])))).collect()
+}
+
+/// What it says is in its memory. Its rows are estimates and the sum is counted, so the talk is what is left of it.
+fn fill(usage: &Value) -> Option<Fill> {
+    let (used, all) = (usage["totalTokens"].as_u64()?, usage["rawMaxTokens"].as_u64().or(usage["maxTokens"].as_u64())?);
+    let rows = || list(&usage["categories"]).iter().filter(|row| row["kind"] == "used");
+    // Without a name for each row nobody knows which one is the talk.
+    let known = rows().next().is_some() && rows().all(|row| row["id"].is_string());
+    let parts = known.then(|| {
+        let tokens = |row: &Value| row["tokens"].as_u64().unwrap_or(0);
+        let tools = rows().filter(|row| row["id"] != "messages").map(tokens).sum::<u64>().min(used);
+        let calls = usage["messageBreakdown"]["toolCallsByType"].as_array();
+        let read = |call: &&Value| matches!(text(&call["name"]), "Read" | "NotebookRead");
+        let files = calls.map(|calls| calls.iter().filter(read).filter_map(|call| call["resultTokens"].as_u64()).sum());
+        let files = files.map(|files: u64| files.min(used - tools));
+        Parts { talk: used - tools - files.unwrap_or(0), files, tools }
+    });
+    let itself = usage["isAutoCompactEnabled"] == true;
+    let shortens_at = usage["autoCompactThreshold"].as_u64().filter(|_| itself);
+    Some(Fill { used, all, parts, shortens_at, shortened: 0 })
+}
+
+/// Its tool to write to a helper. What came of it is told as a message.
+const TELLS: &str = "SendMessage";
+
+/// Since 2.1.358 what it says to the person between two steps has the form of a thought, and its line names those that are none.
+fn is_said(line: &Value, at: usize) -> bool {
+    list(&line["narration_block_indexes"]).iter().any(|it| it.as_u64() == Some(at as u64))
+}
+
+/// Told as a plan or a question, or of no interest to the person.
+fn silent(name: &str) -> bool {
+    matches!(
+        name,
+        TELLS | "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "AskUserQuestion" | "ToolSearch"
+    )
+}
+
+/// A call as it begins. One for a helper says of which kind.
+fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
+    let kind =
+        if matches!(name, "Agent" | "Task") { words::kind(text(&input["subagent_type"])) } else { String::new() };
+    let call = begun(what(name, input, desk));
+    let why = if call.tool == Tool::Run { words::one_line(text(&input["description"]), 120) } else { String::new() };
+    Call { kind, why, ..call }
+}
+
+/// The tool, and what it was used on.
+fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
+    let path = || ["file_path", "notebook_path", "path"].iter().find_map(|name| input[name].as_str());
+    let first = |names: &[&str]| words::one_line(names.iter().find_map(|name| input[name].as_str()).unwrap_or(""), 200);
+    let file = || path().map(|path| desk.folder.below(path)).unwrap_or_default();
+    match name {
+        "Read" | "NotebookRead" => (Tool::Read, file()),
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => (Tool::Write, file()),
+        "Glob" | "Grep" => (Tool::Search, first(&["pattern"])),
+        "Bash" | "PowerShell" | "Monitor" => (Tool::Run, text(&input["command"]).trim().into()),
+        "WebFetch" | "WebSearch" => (Tool::Web, first(&["url", "query"])),
+        "Agent" | "Task" => {
+            let [about, order] = ["description", "prompt"].map(|name| text(&input[name]));
+            // Neither is there while it is still being written.
+            let known = !about.is_empty() || !order.is_empty();
+            (Tool::Agent, if known { nova_model::job(about, order) } else { String::new() })
+        }
+        _ => {
+            let name = name.strip_prefix("mcp__").map_or_else(|| name.into(), |name| name.replacen("__", " ", 1));
+            if let Some(outside) = words::outside(&name, input).filter(|_| name.contains(' ')) {
+                return outside;
+            }
+            (Tool::Other(name), path().map_or_else(|| first(&["description"]), |path| desk.folder.below(path)))
+        }
+    }
+}
+
+fn changes(result: &Value) -> Changes {
+    if result["type"] == "create" {
+        return words::differ("", text(&result["content"]));
+    }
+    let lines = || list(&result["structuredPatch"]).iter().flat_map(|hunk| list(&hunk["lines"])).map(text);
+    let count = |sign: char| lines().filter(|line| line.starts_with(sign)).count() as u32;
+    Changes { files: 1, added: count('+'), removed: count('-') }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Event;
+
+    /// Seen of 2.1.358: with a line for its model before it, the report stood under the helper's own last words once more.
+    #[test]
+    fn a_helpers_report_is_what_the_helper_said() {
+        let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::new(Path::new("/work"))));
+        let input = json!({"description": "Pear", "prompt": "Look at the pear."});
+        let call = json!({"type": "tool_use", "id": "c1", "name": "Agent", "input": input});
+        speaks.hear(json!({"type": "assistant", "uuid": "a", "message": {"content": [call]}}), &mut desk);
+        let begun = json!([{"type": "tool_result", "tool_use_id": "c1", "content": "It works."}]);
+        speaks.hear(
+            json!({"type": "user", "uuid": "b", "message": {"content": begun}, "tool_use_result": {"status": "async_launched"}}),
+            &mut desk,
+        );
+        let line = "[harness: subagent output matched instruction-shaped pattern(s): settings-json.]";
+        speaks.hear(
+            json!({"type": "system", "subtype": "task_notification", "tool_use_id": "c1", "status": "completed",
+                "summary": format!("{line}\n\nThe pear [green] is ripe.\n\nNothing else."), "summary_is_report": true}),
+            &mut desk,
+        );
+        let last = desk
+            .told()
+            .iter()
+            .filter_map(|it| if let Event::Call { call, .. } = it { Some(call) } else { None })
+            .last();
+        let last = last.expect("its call");
+        assert_eq!((last.state, &*last.out), (CallState::Done, "The pear [green] is ripe.\n\nNothing else."));
+    }
+
+    /// The picture stands in the answer to its read. The file can be another one by the time somebody looks.
+    #[test]
+    fn a_picture_that_it_read_comes_with_the_call() {
+        let desk = Desk::new(words::Folder::new(Path::new("/work")));
+        let input = json!({"file_path": "/work/shot.png"});
+        let picture =
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        let block = json!({"type": "tool_result", "tool_use_id": "c1", "content": [picture]});
+        let call = came("Read", &input, &block, &Value::Null, &desk);
+        assert_eq!((&call.tool, &*call.target, &*call.saw), (&Tool::Read, "shot.png", "iVBORw0KGgo="));
+        let words = json!({"type": "tool_result", "tool_use_id": "c1", "content": "1\tone"});
+        assert_eq!(came("Read", &input, &words, &Value::Null, &desk).saw, "", "it gave none");
+        let given = came("mcp__cupshop__draw", &json!({}), &block, &Value::Null, &desk);
+        assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
+    }
+
+    /// A file is written for a minute; its name is there after a second.
+    #[test]
+    fn a_call_says_what_it_is_about_before_all_of_it_is_written() {
+        let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::new(Path::new("/work"))));
+        let block = json!({"type": "tool_use", "id": "c1", "name": "Write", "input": {}});
+        let mut hear = |event: Value| {
+            speaks.hear(json!({"type": "stream_event", "event": event}), &mut desk);
+            let last = desk.told().last();
+            if let Some(Event::Call { call, .. }) = last { call.target.clone() } else { panic!("{last:?}") }
+        };
+        let more = |json: &str| json!({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": json}});
+        assert_eq!(hear(json!({"type": "content_block_start", "index": 0, "content_block": block})), "");
+        assert_eq!(hear(more(r#"{"file_path": "/work/a, "#)), "");
+        assert_eq!(hear(more(r#"b.rs", "content": "one, two"#)), "a, b.rs");
+        assert_eq!(hear(more(", three")), "a, b.rs");
+    }
+}

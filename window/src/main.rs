@@ -1,0 +1,177 @@
+#![cfg_attr(not(any(debug_assertions, feature = "harness")), windows_subsystem = "windows")]
+//! `nova-window [--data <folder>] [--pretend]` is Nova's window on StencilKit. `nova-window host <folder>` is the
+//! engine, which lives on when the window closes; the window starts one when none answers. `nova-window mcp <folder>`
+//! gives an agent of that engine Nova's own tools. `nova-window nova://<id>` shows that thread. `nova-window shaders` compiles what the graphics card runs, once, for
+//! setup. How the window is made: `README.md`.
+
+#[cfg(test)]
+mod able_tests;
+mod alerts;
+mod all;
+mod areas;
+#[cfg(test)]
+mod at_once;
+#[cfg(windows)]
+mod beat;
+mod broke;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only looked at"))]
+mod brought;
+#[cfg(test)]
+mod busy;
+mod calls;
+mod canvas;
+#[cfg(windows)]
+mod card;
+mod changes;
+mod chart;
+mod clock;
+mod control;
+mod count;
+#[cfg(test)]
+mod crowd;
+mod devices;
+mod disk;
+mod drafts;
+mod elastic;
+mod engine;
+#[cfg(any(test, feature = "harness"))]
+mod eyes;
+mod files;
+mod find;
+mod first;
+mod float;
+mod flow;
+mod foot;
+mod fresh;
+mod gives;
+mod glide;
+mod grip;
+#[cfg(all(test, target_os = "macos"))]
+mod heap;
+mod helpers;
+#[cfg(test)]
+mod keyboard;
+mod keys;
+mod lately;
+mod left;
+#[cfg(windows)]
+mod letters;
+mod lost;
+mod marks;
+#[cfg(test)]
+mod menus;
+#[cfg(feature = "measure")]
+mod meter;
+mod moving;
+#[cfg(test)]
+mod near;
+mod news;
+mod nova;
+mod over;
+mod own;
+mod pace;
+mod pages;
+mod panes;
+mod plans;
+#[cfg(test)]
+mod plenty;
+mod plugs;
+mod press;
+mod reach;
+#[cfg(feature = "harness")]
+mod replay;
+mod rooms;
+mod rove;
+#[cfg(feature = "harness")]
+mod scene;
+#[cfg(test)]
+mod seldom;
+mod setup;
+mod shaders;
+mod shown;
+mod signs;
+#[cfg(test)]
+mod six;
+#[cfg(test)]
+mod slides;
+mod start;
+mod stood;
+mod talk;
+mod terminal;
+#[cfg(test)]
+mod tests;
+mod top;
+mod unroll;
+mod usage;
+mod windows;
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    // SAFETY: nothing else runs yet.
+    unsafe { nova_first::heard() };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let rest = args.iter().skip(1).cloned();
+    match args.first().map(String::as_str) {
+        Some("host") => {
+            #[cfg(target_os = "macos")]
+            if let [_, folder] = &args[..] {
+                setup::goes_with_the_app(folder.as_ref());
+            }
+            // A walk over two computers: keys that stay though the agent pretends, and only by a relay when it says so.
+            #[cfg(feature = "harness")]
+            if let Ok(way) = std::env::var("NOVA_ROAD") {
+                return nova_host::program_with_door(rest, move |folder, _| nova_road::host_by(folder, way == "relay"));
+            }
+            nova_host::program_with_door(rest, nova_road::host)
+        }
+        Some("mcp") => nova_mcp::program(rest),
+        Some(nova_windows::MAY_SEE) => ExitCode::from(u8::from(!nova_windows::allowed(nova_windows::Right::See))),
+        // Chrome starts it when a tab is lent.
+        Some(first) if nova_chrome::is_call(first) => windows::carry(),
+        Some(nova_setup::SHADERS) => match start::shaders_made(args.get(1).is_none_or(|a| a != "first")) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            // Somebody waits from here on.
+            nova_first::draws();
+            nova_desk::words::in_halves(nova_windows::in_halves());
+            // One that a program drives has a folder of its own and is asked for by nobody else. The kit starts this program
+            // again for what must not run in the window.
+            let helps = args.first().is_some_and(|a| stencil_window::cli::child_flag(a));
+            #[cfg(windows)]
+            if !helps {
+                nova_first::lends(std::time::Duration::from_secs(300));
+                card::ready();
+            }
+            if (cfg!(not(feature = "harness")) || pages::asks("one")) && !helps {
+                match setup::begin(&args, start::folder(&args)) {
+                    Ok(None) => {}
+                    Ok(Some(code)) => {
+                        // The window that this one started waits for what goes on here.
+                        #[cfg(windows)]
+                        card::drawn();
+                        return code;
+                    }
+                    Err(why) => {
+                        setup::trouble(&why);
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            // The kit asks for them only before a real window, and compiles them for half a minute before any other.
+            #[cfg(feature = "harness")]
+            start::gpu();
+            #[cfg(windows)]
+            if !helps {
+                card::hold();
+            }
+            start::main()
+        }
+    }
+}
