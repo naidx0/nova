@@ -109,9 +109,17 @@ struct NovaView: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 Button { pair(.scan) } label: {
-                    Label(desk.pairing ? "Pairing…" : "Pair a computer", systemImage: "qrcode.viewfinder")
-                        .font(.headline).foregroundStyle(.black)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    let title = desk.pairing ? "Pairing…" : "Pair a computer"
+                    ViewThatFits(in: .horizontal) {
+                        Label(title, systemImage: "qrcode.viewfinder").fixedSize()
+                        Text(title)
+                            .lineLimit(nil)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 8)
+                    }
+                    .font(.headline).foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.white)

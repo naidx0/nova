@@ -193,16 +193,30 @@ struct SettingsView: View {
                     let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) :
                         AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Label("Appearance", systemImage: "circle.lefthalf.filled")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Group {
+                            if size.isAccessibilitySize {
+                                Text("Appearance")
+                            } else {
+                                Label("Appearance", systemImage: "circle.lefthalf.filled")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 8) {
-                            Image(systemName: ultra ? "moon.fill" : "moon")
+                            if !size.isAccessibilitySize {
+                                Image(systemName: ultra ? "moon.fill" : "moon")
+                            }
                             Text(ultra ? "Ultra dark" : "Night")
-                            Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                                .font(size.isAccessibilitySize ? .subheadline : .body)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.footnote)
+                                .accessibilityHidden(true)
                         }
                         .foregroundStyle(Ink.quiet)
                     }
-                    .frame(minHeight: 44)
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Appearance")
