@@ -1,8 +1,9 @@
 //! Only this computer's window can ask its engine to pair. The remote stream never enters this listener.
 use crate::{
-    Device, Door, EndpointId, Identity, Invitation, KeyStore, Peer, RelayMode, Road, SystemStore,
+    Device, Door, EndpointId, Identity, Invitation, Peer, RelayMode, Road, SystemStore,
     dial::{JOIN_LIMIT, parse},
     exchange::refused,
+    keys::Temporary,
     wire::gone,
 };
 use iroh::{Endpoint, endpoint::presets};
@@ -174,18 +175,6 @@ impl nova_link::Road for Via {
                 Err(why) => Err(why),
             }
         })
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Temporary(Mutex<Option<Zeroizing<Vec<u8>>>>);
-impl KeyStore for Temporary {
-    fn read(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
-        Ok(self.0.lock().map_err(gone)?.clone())
-    }
-    fn replace(&self, bytes: &[u8]) -> io::Result<()> {
-        *self.0.lock().map_err(gone)? = Some(Zeroizing::new(bytes.to_vec()));
-        Ok(())
     }
 }
 

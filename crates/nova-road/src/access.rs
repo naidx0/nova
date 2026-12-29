@@ -444,7 +444,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_phone_gets_ten_minutes_and_a_guest_gets_three() -> io::Result<()> {
-        let identity = || Identity::open(Arc::new(crate::control::Temporary::default()));
+        let identity = || Identity::open(Arc::new(crate::keys::Temporary::default()));
         let host = identity()?;
         let id = host.id();
         let access = Access::new(host);
@@ -482,7 +482,7 @@ mod tests {
         };
         let (host, window) = (end().await, end().await);
         book.set_endpoint_info(EndpointAddr::new(host.id()).with_ip_addr(host.bound_sockets()[0]));
-        let access = Access::new(Identity::open(Arc::new(crate::control::Temporary::default()))?);
+        let access = Access::new(Identity::open(Arc::new(crate::keys::Temporary::default()))?);
         access.write(Change::Prepare(host.id()))?;
         access.write(Change::Remember(host.id()))?;
         let come = async { host.accept().await.expect("a call").await.expect("an answer") };

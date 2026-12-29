@@ -1,1 +1,264 @@
 //! The phone has one desk. Each computer speaks to it over its own road.
+mod ffi;
+mod store;
+#[allow(dead_code, unused_imports)]
+#[path = "../../nova-road/src/tab.rs"]
+mod tab;
+
+use iroh::{Endpoint, RelayMode, RelayUrl, endpoint::presets};
+use nova_desk::{Desk, Out, Reach, Show};
+use nova_model::{Down, HostId, Up};
+use nova_road::{Device, Identity, KeyStore, Road};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::{Notify, mpsc};
+use zeroize::Zeroizing;
+
+type Command = (u64, Zeroizing<String>);
+type Sender = mpsc::UnboundedSender<(Option<HostId>, Up)>;
+
+pub struct Phone {
+    input: Option<mpsc::Sender<Command>>,
+    drawn: Arc<Notify>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Phone {
+    pub fn open(
+        root: PathBuf,
+        relay: Option<String>,
+        keys: Arc<dyn KeyStore>,
+        show: impl Fn(&str) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let custom = relay.map(|url| url.parse::<RelayUrl>().map_err(|_| io::ErrorKind::InvalidInput)).transpose()?;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let (input, actions) = mpsc::channel(16);
+        let drawn = Arc::new(Notify::new());
+        let ready = drawn.clone();
+        let worker=thread::Builder::new().name("Nova desk".into()).spawn(move||{
+            let run=async {
+                let identity=Identity::open(keys)?;
+                let device=match custom {
+                    Some(url)=>identity.bind(Endpoint::builder(presets::Minimal).clear_ip_transports(),RelayMode::Custom(url.into())).await?,
+                    None=>identity.online(RelayMode::Default).await?,
+                };
+                let result=run(&root,&device,actions,ready,&show).await;
+                device.close().await;
+                result
+            };
+            if runtime.block_on(run).is_err() {
+                show(r#"{"ack":0,"paired":false,"pairing":false,"note":"Could not open or save Nova. Reopen the app.","view":{}}"#);
+            }
+        })?;
+        Ok(Self { input: Some(input), drawn, worker: Some(worker) })
+    }
+
+    pub fn press(&self, serial: u64, message: String) -> bool {
+        self.input.as_ref().is_some_and(|tx| tx.try_send((serial, Zeroizing::new(message))).is_ok())
+    }
+
+    pub fn drawn(&self) {
+        self.drawn.notify_one()
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        self.input.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
+}
+
+struct Links {
+    up: HashMap<String, Sender>,
+    down: mpsc::Sender<(String, Down)>,
+    wake: Arc<Notify>,
+}
+
+impl Links {
+    fn add(&mut self, desk: &mut Desk, name: String, road: Road) {
+        if self.up.contains_key(&name) {
+            return;
+        }
+        desk.link(&name);
+        let (up, mut down) = nova_link::connect_to(road, "iPhone", self.wake.clone());
+        self.up.insert(name.clone(), up);
+        let events = self.down.clone();
+        tokio::spawn(async move {
+            while let Some(event) = down.recv().await {
+                if events.send((name.clone(), event)).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn flush(&self, desk: &mut Desk, root: &Path, note: &mut Option<String>) -> io::Result<()> {
+        for out in tab::takes(desk) {
+            match out {
+                Out::Keep { name, bytes, now } => store::keep(root, &name, bytes.as_deref(), now)?,
+                Out::Say { road, up } => {
+                    if let Some(tx) = self.up.get(&road) {
+                        tx.send((desk.host_on(&road), up)).map_err(|_| io::ErrorKind::BrokenPipe)?;
+                    }
+                }
+                Out::Show(Show::Note(text)) => *note = Some(text),
+                Out::Show(_) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Local {
+    Pair { link: String, digits: String },
+    Active { reading: bool },
+}
+
+fn reach(state: Reach) -> &'static str {
+    match state {
+        Reach::Here => "Here",
+        Reach::Away => "Away",
+        Reach::Coming => "Connecting",
+    }
+}
+
+fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) -> io::Result<Value> {
+    let (mut view, changed) = tab::with_saved(desk, page);
+    if changed {
+        store::keep(root, "last-page", Some(page), false)?;
+    }
+    view["nova"] = json!(desk.nova());
+    view["inbox"] = json!(inbox.view(desk));
+    view["computers"] = Value::Array(
+        desk.own_computers()
+            .into_iter()
+            .map(|(n, c)| json!({"n":n,"name":c.name,"words":c.words,"reach":reach(c.reach)}))
+            .collect(),
+    );
+    if let Some(rows) = view["threads"].as_array_mut() {
+        for row in rows {
+            if let Ok(id) = serde_json::from_value(row["id"].clone())
+                && let Some(c) = desk.computer_for(id)
+            {
+                row["computer"] = json!(c.name);
+                row["reach"] = json!(reach(c.reach));
+            }
+        }
+    }
+    if let Some(c) = desk.front().thing().and_then(|id| desk.computer_for(id)) {
+        view["reach"] = json!(reach(c.reach));
+    }
+    Ok(view)
+}
+
+async fn run(
+    root: &Path,
+    device: &Device,
+    mut actions: mpsc::Receiver<Command>,
+    drawn: Arc<Notify>,
+    show: &impl Fn(&str),
+) -> io::Result<()> {
+    let mut parts = store::open(root)?;
+    let mut page =
+        parts.iter().position(|(name, _)| name == "last-page").map(|i| parts.swap_remove(i).1).unwrap_or_default();
+    let mut seed = [0; 16];
+    getrandom::fill(&mut seed).map_err(|_| io::ErrorKind::Other)?;
+    let mut desk = Desk::open(parts, now(), seed);
+    desk.called("iPhone");
+    desk.focus(false);
+    let (down, mut events) = mpsc::channel(256);
+    let mut links = Links { up: HashMap::new(), down, wake: Arc::default() };
+    for peer in device.devices()?.into_iter().filter(|p| p.outgoing) {
+        links.add(&mut desk, peer.id.to_string(), device.road(peer.id)?);
+    }
+    let mut joins = tokio::task::JoinSet::new();
+    for id in device.pending()? {
+        let device = device.clone();
+        joins.spawn(async move { device.resume_pair(id).await.map(|road| (id.to_string(), road)) });
+    }
+    let mut ack = 0;
+    let mut note = None;
+    let mut shown = Value::Null;
+    let mut waiting = false;
+    let mut changed = true;
+    let mut inbox = tab::Inbox::default();
+    let mut draft = tab::Draft::default();
+    loop {
+        links.flush(&mut desk, root, &mut note)?;
+        let until = inbox.turn(&desk);
+        if changed && !waiting {
+            draft.shown(&desk);
+            let view = projection(&desk, root, &mut page, &inbox)?;
+            let changes = tab::changes(&mut shown, view);
+            show(&json!({"ack":ack,"paired":!links.up.is_empty(),"pairing":!joins.is_empty(),"note":note.take(),"view":changes}).to_string());
+            waiting = true;
+            changed = false;
+        }
+        let delay = desk.due().into_iter().chain(until).min().map_or(60000, |due| (due - now()).clamp(1, 60000));
+        tokio::select! {
+            ()=drawn.notified(), if waiting => {
+                waiting=false;
+                continue;
+            }
+            command=actions.recv()=>{
+                let Some((serial,message))=command else {
+                    desk.leave();
+                    return links.flush(&mut desk,root,&mut note)
+                };
+                desk.time(now());
+                if serial!=ack+1 {return Err(io::ErrorKind::InvalidInput.into());}
+                ack=serial;
+                match serde_json::from_str::<Local>(&message){
+                    Ok(Local::Pair{link,digits}) if joins.is_empty()=>{
+                        let device=device.clone();
+                        let link=Zeroizing::new(link);
+                        let digits=Zeroizing::new(digits);
+                        joins.spawn(async move {
+                            let road=device.pair(&link,&digits).await?;
+                            // pair validated the native link and authenticated this endpoint.
+                            let id=link.split_once('#').and_then(|(_,s)|s.split_once('.')).ok_or(io::ErrorKind::InvalidInput)?.0;
+                            Ok((id.to_ascii_lowercase(),road))
+                        });
+                    }
+                    Ok(Local::Active{reading})=>desk.focus(reading),
+                    _=>{
+                        if !tab::act(&mut desk,&message) && !draft.finish(&mut desk,&message) && inbox.act(&mut desk,&message).is_none() {
+                            note=Some(tab::declined(&message).into());
+                        }
+                    }
+                }
+                links.wake.notify_waiters();
+            }
+            Some(result)=joins.join_next(), if !joins.is_empty()=>{
+                desk.time(now());
+                match result {
+                    Ok(Ok((name,road)))=>links.add(&mut desk,name,road),
+                    _=>note=Some("Could not pair. Check the code on your computer.".into()),
+                }
+            }
+            Some((road,event))=events.recv()=>{
+                desk.time(now());
+                desk.hear(&road,event);
+            }
+            ()=tokio::time::sleep(Duration::from_millis(delay as u64))=>desk.time(now()),
+        }
+        changed = true;
+    }
+}

@@ -2932,6 +2932,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-phone"
+version = "0.0.4"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "iroh",
+ "iroh-relay",
+ "nova-desk",
+ "nova-host",
+ "nova-link",
+ "nova-model",
+ "nova-road",
+ "postcard",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "nova-play"
 version = "0.0.4"
 dependencies = [

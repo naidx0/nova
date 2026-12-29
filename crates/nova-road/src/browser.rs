@@ -220,7 +220,7 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Identity, control::Temporary};
+    use crate::{Identity, keys::Temporary};
     use iroh::{Endpoint, EndpointAddr, address_lookup::memory::MemoryLookup, endpoint::presets};
     use nova_link::Door as _;
     use std::{cell::RefCell, sync::Arc, time::Duration};

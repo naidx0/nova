@@ -21,6 +21,8 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 zeroize = "1"
 getrandom = "0.4"
 base64 = "0.22"
+postcard = { version = "1", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [dev-dependencies]
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["server"] }

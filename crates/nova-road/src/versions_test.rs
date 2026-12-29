@@ -1,6 +1,6 @@
 //! Offer one transport version at a time on a private endpoint.
 use super::*;
-use crate::control::Temporary;
+use crate::keys::Temporary;
 use iroh::{EndpointAddr, address_lookup::memory::MemoryLookup};
 use nova_link::{Door as _, Road as _};
 

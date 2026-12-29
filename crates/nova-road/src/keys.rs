@@ -1,13 +1,26 @@
 //! One private record for the running host (or one window profile).
 use iroh::{EndpointId, SecretKey};
+#[cfg(not(target_os = "ios"))]
 use nova_keys::{Keys, SystemKeys};
 use nova_model::ThingId;
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path, sync::Arc};
+use std::{io, sync::Arc};
 use zeroize::Zeroizing;
 
 const LIMIT: usize = 2400; // Fits one Windows generic credential.
 const FORMAT: u8 = 3;
+
+#[derive(Default)]
+pub(crate) struct Temporary(std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>);
+impl KeyStore for Temporary {
+    fn read(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        Ok(self.0.lock().map_err(crate::wire::gone)?.clone())
+    }
+    fn replace(&self, bytes: &[u8]) -> io::Result<()> {
+        *self.0.lock().map_err(crate::wire::gone)? = Some(Zeroizing::new(bytes.to_vec()));
+        Ok(())
+    }
+}
 
 /// Replace the record as a whole. A locked or unavailable store must return an error.
 pub trait KeyStore: Send + Sync + 'static {
@@ -15,11 +28,13 @@ pub trait KeyStore: Send + Sync + 'static {
     fn replace(&self, bytes: &[u8]) -> io::Result<()>;
 }
 
+#[cfg(not(target_os = "ios"))]
 /// A profile in the store of the system, below the name `of`.
 pub struct SystemStore(SystemKeys, String);
 
+#[cfg(not(target_os = "ios"))]
 impl SystemStore {
-    pub fn new(of: &str, profile: &str, folder: &Path) -> io::Result<Self> {
+    pub fn new(of: &str, profile: &str, folder: &std::path::Path) -> io::Result<Self> {
         if profile.is_empty()
             || profile.len() > 80
             || !profile.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
@@ -35,6 +50,7 @@ impl SystemStore {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 impl KeyStore for SystemStore {
     fn read(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         self.0.read(&self.1).map_err(io::Error::other)

@@ -965,6 +965,18 @@ fn capture(desk: &Desk, owner: ThingId, thread: ThingId) -> Option<Vec<u8>> {
 /// What the page has to hear: every part that is another one than it has, and of a talk only the rows between those that
 /// are the same. What an agent wrote is made into a page here, so that nothing is made twice.
 pub fn news(shown: &mut Value, view: Value) -> Value {
+    let mut new = changes(shown, view);
+    if let Some(fresh) = new.get_mut("rows").and_then(|rows| rows["fresh"].as_array_mut()) {
+        for row in fresh.iter_mut().filter(|row| row["md"] == true) {
+            row["html"] = json!(talk::read(row["text"].as_str().unwrap_or_default(), row["live"] == true));
+            row["text"].take();
+        }
+    }
+    new
+}
+
+/// The same splice for native surfaces, with the original Markdown.
+pub fn changes(shown: &mut Value, view: Value) -> Value {
     let was = std::mem::replace(shown, view);
     let new =
         shown.as_object().into_iter().flatten().filter(|(key, value)| was[key.as_str()] != **value || was.is_null());
@@ -974,11 +986,7 @@ pub fn news(shown: &mut Value, view: Value) -> Value {
         let same = |(a, b): &(&Value, &Value)| a == b;
         let from = rows.iter().zip(old).take_while(same).count();
         let end = rows[from..].iter().rev().zip(old[from..].iter().rev()).take_while(same).count();
-        let mut fresh: Vec<_> = rows.drain(from..rows.len() - end).collect();
-        for row in fresh.iter_mut().filter(|row| row["md"] == true) {
-            row["html"] = json!(talk::read(row["text"].as_str().unwrap_or_default(), row["live"] == true));
-            row["text"].take();
-        }
+        let fresh: Vec<_> = rows.drain(from..rows.len() - end).collect();
         new["rows"] = json!({"from":from, "gone":old.len() - from - end, "fresh":fresh});
     }
     Value::Object(new)

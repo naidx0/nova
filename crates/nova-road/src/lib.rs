@@ -7,8 +7,10 @@ mod exchange;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 mod removal;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub use keys::SystemStore;
 #[cfg(not(target_arch = "wasm32"))]
-pub use keys::{Identity, KeyStore, Peer, SystemStore};
+pub use keys::{Identity, KeyStore, Peer};
 
 mod wire;
 pub use iroh::{EndpointId, RelayMode};
@@ -21,9 +23,9 @@ mod native;
 pub use access::{DEVICE_CODE, Invitation, Path, ROOM_CODE};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{Device, Door, Road};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod control;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub use control::{Control, host, host_by};
 
 #[cfg(any(test, target_arch = "wasm32"))]

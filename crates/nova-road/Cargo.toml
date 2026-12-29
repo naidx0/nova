@@ -34,9 +34,11 @@ js-sys = "0.3"
 # What an agent writes, as a page. The window has its own way for that, which draws with the graphics card.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 # One versioned record in the store of the system.
 nova-keys = { path = "../nova-keys" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 uuid.workspace = true
 # The Devices sheet can open a static site. Only the fragment goes to the page.
 qrcodegen = "1.8"
@@ -70,3 +72,7 @@ noq-udp = "=1.7.0"
 n0-watcher = "1"
 # Read what the phone would see with a different implementation.
 quircs = "0.10"
+
+[[example]]
+name = "phone"
+required-features = ["relay-test"]

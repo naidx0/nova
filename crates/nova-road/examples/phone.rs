@@ -1,0 +1,184 @@
+//! An isolated computer for a simulator walk. Only the ephemeral loopback URL goes to stdout.
+//! The control socket offers a pairing code and counts. Every desk action crosses the real road.
+#![forbid(unsafe_code)]
+#[path = "../tests/support/mod.rs"]
+mod support;
+#[cfg(test)]
+#[path = "phone/tests.rs"]
+mod tests;
+#[path = "../tests/simulated/window.rs"]
+#[allow(dead_code)]
+mod window;
+
+use iroh::{Endpoint, RelayMode, RelayUrl, endpoint::presets};
+use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+use nova_host::{Limits, Options, Pretend, Within};
+use nova_road::{Device, Identity};
+use serde_json::{Value, json};
+use std::{
+    error::Error,
+    io::Write,
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
+use window::{Saved, Window};
+
+type Trial<T> = Result<T, Box<dyn Error>>;
+
+async fn relay(address: SocketAddr) -> Trial<Server> {
+    let mut cfg = ServerConfig::default();
+    cfg.relay = Some(RelayConfig::new(address));
+    Ok(Server::spawn(cfg).await?)
+}
+
+async fn online(url: &str) -> Trial<Device> {
+    let mode = RelayMode::Custom(url.parse::<RelayUrl>()?.into());
+    let builder = Endpoint::builder(presets::Minimal).clear_ip_transports();
+    let device = Identity::open(support::Memory::new())?.bind(builder, mode).await?;
+    timeout(Duration::from_secs(15), device.wait_online()).await?;
+    Ok(device)
+}
+
+async fn session(folder: &Path) -> Trial<()> {
+    let mut owner = Window::new(nova_link::Local::of(folder)?, Saved::new(), 31);
+    owner.until(|w| w.listed && w.here() && w.agents).await.map_err(|_| "owner list")?;
+    let id = owner.desk.new_tab(nova_desk::Strip::Agent);
+    let pick = owner.desk.pick_of(id);
+    owner.desk.start(id, nova_model::Kind::Thread { pick }, "Harbour lights");
+    owner
+        .until(|w| w.desk.thing(id).is_some_and(|t| t.rev > 0 && t.name == "Harbour lights"))
+        .await
+        .map_err(|_| "create remote thread")?;
+    Ok(())
+}
+
+// Neither an invitation nor a session identifier belongs in the evidence.
+fn proof(device: &Device, turns: &Path) -> Trial<Value> {
+    let peers = device.devices()?;
+    let mut relay = false;
+    let (mut up, mut down) = (0, 0);
+    for peer in &peers {
+        if let Some(path) = device.path(peer.id)? {
+            relay |= path.relay;
+            up += path.received;
+            down += path.sent;
+        }
+    }
+    let log = match std::fs::read_to_string(turns) {
+        Ok(log) => log,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let sent = log.lines().filter(|l| l.starts_with("say ")).count();
+    Ok(json!({"paired":peers.len(),"sent":sent,"relay":relay,"up":up,"down":down}))
+}
+
+// Never serve a browser origin or a host name that resolves to the loopback address.
+async fn request(socket: &mut TcpStream) -> Trial<String> {
+    let mut buf = [0; 8192];
+    let mut n = 0;
+    while !buf[..n].ends_with(b"\r\n\r\n") {
+        let count = socket.read(&mut buf[n..]).await?;
+        if count == 0 {
+            return Err("incomplete request".into());
+        }
+        n += count;
+    }
+    let mut lines = std::str::from_utf8(&buf[..n])?.lines();
+    let action = lines.next().ok_or("missing request")?.strip_suffix(" HTTP/1.1").ok_or("version")?;
+    let local = socket.local_addr()?.to_string();
+    let mut host = false;
+    for (name, value) in lines.filter_map(|line| line.split_once(':')) {
+        if name.eq_ignore_ascii_case("Origin") {
+            return Err("browser origin".into());
+        }
+        if name.eq_ignore_ascii_case("Host") {
+            if host || value.trim() != local {
+                return Err("host".into());
+            }
+            host = true;
+        }
+    }
+    if !host {
+        return Err("no host".into());
+    }
+    Ok(action.into())
+}
+
+async fn serve(listener: TcpListener) -> Trial<()> {
+    let first = relay((Ipv4Addr::LOCALHOST, 0).into()).await?;
+    let address = first.http_addr().ok_or("no relay")?;
+    let mut server = Some(first);
+    let url = format!("http://{address}");
+    let device = online(&url).await?;
+    let room = tempfile::tempdir()?;
+    let folder = nova_model::files::real(room.path())?;
+    let turns = folder.join("turns");
+    let options = Options {
+        folder: folder.clone(),
+        name: "Studio".into(),
+        limits: Limits::default(),
+        agents: vec![Arc::new(Pretend { log: turns.clone() })],
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::new(options, Some(Box::new(device.door())));
+    timeout(Duration::from_secs(20), session(&folder)).await??;
+    println!("http://{}", listener.local_addr()?);
+    std::io::stdout().flush()?;
+    loop {
+        let (mut socket, _) = listener.accept().await?;
+        let Ok(Ok(action)) = timeout(Duration::from_secs(3), request(&mut socket)).await else { continue };
+        let body = match action.as_str() {
+            "GET /invite" => {
+                let invite = device.invite().await?;
+                json!({"relay":url,"link":invite.link(),"digits":invite.digits()})
+            }
+            "GET /proof" => proof(&device, &turns)?,
+            "POST /pause" => {
+                if let Some(active) = server.take() {
+                    active.shutdown().await?;
+                }
+                json!(true)
+            }
+            "POST /resume" => {
+                if server.is_none() {
+                    server = Some(relay(address).await?);
+                    timeout(Duration::from_secs(15), device.wait_online()).await?;
+                }
+                json!(true)
+            }
+            "POST /quit" => json!(true),
+            _ => continue,
+        }
+        .to_string();
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        socket.write_all(headers.as_bytes()).await?;
+        socket.write_all(body.as_bytes()).await?;
+        socket.shutdown().await?;
+        if action == "POST /quit" {
+            break;
+        }
+    }
+    device.close().await;
+    if let Some(active) = server {
+        active.shutdown().await?;
+    }
+    Ok(())
+}
+
+#[tokio::main(worker_threads = 2)]
+async fn main() -> Trial<()> {
+    serve(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?).await
+}
