@@ -64,8 +64,7 @@ struct Talk: View {
                                 .frame(width: 26, height: 26)
                                 .accessibilityHidden(true)
                         } else {
-                            AgentMark(agent: session.agent)
-                                .frame(width: 23, height: 23)
+                            NovaGlyph("chat", size: 23)
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             Text(verbatim: title).font(.subheadline.weight(.semibold))

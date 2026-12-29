@@ -54,8 +54,8 @@ struct SessionLabel: View {
             AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
         return HStack(alignment: .top, spacing: 10) {
             if !size.isAccessibilitySize {
-                AgentMark(agent: session.agent)
-                    .frame(width: 21, height: 21)
+                NovaGlyph("chat", size: 21)
+                    .foregroundStyle(Ink.navName)
                     .padding(5)
                     .background(Ink.words.opacity(0.06), in: .rect(cornerRadius: Ink.rowRadius))
                     .accessibilityHidden(true)

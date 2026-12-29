@@ -174,6 +174,7 @@ struct NewWork: View {
 
     private func modelLabel(_ model: String, showEffort: Bool) -> some View {
         HStack(spacing: 6) {
+            AgentMark(agent: desk.session?.agent)
             Text(verbatim: model).foregroundStyle(Ink.words)
             if showEffort, let effort = desk.model?.dropFirst().first, !effort.isEmpty {
                 Text(verbatim: effort)

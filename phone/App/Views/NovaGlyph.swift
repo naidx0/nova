@@ -20,7 +20,7 @@ struct NovaGlyph: View {
     }
 }
 
-/// The same agent should be recognizable on the list and in the conversation.
+/// Only identified providers have a mark beside the model.
 struct AgentMark: View {
     let agent: String?
 
@@ -30,14 +30,8 @@ struct AgentMark: View {
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
+                .frame(width: 16, height: 16)
                 .foregroundStyle(color)
-                .accessibilityHidden(true)
-        } else {
-            Image("nova-terminal")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(Ink.quiet)
                 .accessibilityHidden(true)
         }
     }
