@@ -22,6 +22,9 @@ import Observation
     private(set) var running = false
     private(set) var older = false
     private(set) var rows: [TalkRow] = []
+    let pictures = PictureRequests()
+    private(set) var attachments: [String] = []
+    private(set) var uploading: [String] = []
     private(set) var text = ""
     private(set) var revision: UInt64 = 0
     var session: Session? { threads.first { $0.id == current } }
@@ -76,10 +79,14 @@ import Observation
             if (dirty || waiting?.command.action == .edit), !text.isEmpty { unsaved = text }
             dirty = false
             next = nil
+            pictures.reset()
             current = value
             text = draft
             if value == nil { path.removeAll { $0 == .talk } }
         }
+        if let value = change.attachments { attachments = value }
+        if let value = change.uploading { uploading = value }
+        if let reply = frame.copy, reply.thread == current { pictures.deliver(reply) }
         receive()
     }
 
@@ -112,7 +119,7 @@ import Observation
     @discardableResult
     func press(_ command: DeskCommand) -> Bool {
         // Focus has no draft to reconcile. Its serial can pass a pending edit or send.
-        if command.action == .active { return issue(command) }
+        if command.action == .active || command.action == .small || command.action == .look { return issue(command) }
         guard !locked else { return false }
         if waiting != nil || dirty {
             next = command
@@ -129,7 +136,7 @@ import Observation
             note = "Nova is busy. Try again."
             return false
         }
-        if command.action != .active { waiting = (serial, command) }
+        if command.action != .active && command.action != .small && command.action != .look { waiting = (serial, command) }
         return true
     }
 

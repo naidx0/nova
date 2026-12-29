@@ -125,3 +125,35 @@ async fn a_rejected_frame_is_replaced_even_without_drawn() {
     assert_eq!(reset["view"]["saved"], false);
     screen.app.drawn();
 }
+
+#[tokio::test]
+async fn photo_reaches_the_computer_before_it_can_be_removed() {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let computer = tempfile::tempdir().unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let (desk, _host) = host(computer.path(), &url, "Studio", support::Memory::new()).await;
+    let mut screen = Screen::open(phone.path(), &url, support::Memory::new());
+    let code = desk.invite().await.unwrap();
+    screen.press(json!({"action":"pair","link":code.link(),"digits":code.digits()}));
+    screen.until("initial list", |v| v["reach"]=="Here" && v["nova"].is_string()).await;
+    screen.press(json!({"action":"new"}));
+    screen.until("new talk", |v| v["current"].is_string()).await;
+    let id = screen.view["current"].clone();
+    screen.press(json!({"action":"photo","thread":id,"data":"not a photo"}));
+    screen.until("bad input rejected", |_| true).await;
+    assert_eq!(screen.view["attachments"],json!([]));
+    assert_eq!(screen.view["uploading"],json!([]));
+    // A one-pixel black JPEG, with no metadata from a device.
+    let data = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
+    screen.press(json!({"action":"photo","thread":id,"data":data}));
+    screen.until("uploaded", |v| v["attachments"][0].is_string() && v["uploading"]==json!([])).await;
+    let name = screen.view["attachments"][0].clone();
+    screen.press(json!({"action":"detach","thread":id,"n":0,"name":"wrong.jpg"}));
+    screen.until("wrong attachment refused", |_| true).await;
+    assert_eq!(screen.view["attachments"][0],name);
+    screen.press(json!({"action":"detach","thread":id,"n":0,"name":name}));
+    screen.until("removed", |v| v["attachments"]==json!([])).await;
+}

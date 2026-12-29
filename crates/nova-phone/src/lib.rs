@@ -2,6 +2,7 @@
 mod failure;
 mod ffi;
 mod frames;
+mod photos;
 mod store;
 #[allow(dead_code, unused_imports)]
 #[path = "../../nova-road/src/tab.rs"]
@@ -9,7 +10,7 @@ mod tab;
 
 use iroh::{Endpoint, RelayMode, RelayUrl, endpoint::presets};
 use nova_desk::{Desk, Out, Reach, Show};
-use nova_model::{Down, HostId, Up};
+use nova_model::{Down, HostId, ThingId, Up};
 use nova_road::{Device, Identity, KeyStore, Road};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -144,6 +145,12 @@ enum Local {
     Pair { link: String, digits: String },
     Active { reading: bool },
     Resync,
+    Photo { thread: ThingId, data: String },
+    Detach { thread: ThingId, n: usize, name: String },
+    Look(photos::Request),
+    Small(photos::Request),
+    Send { thread: ThingId },
+    Steer { thread: ThingId },
 }
 
 fn reach(state: Reach) -> &'static str {
@@ -159,6 +166,11 @@ fn projection(desk: &Desk, root: &Path, page: &mut Vec<u8>, inbox: &tab::Inbox) 
     if changed {
         store::keep(root, "last-page", Some(page), false)?;
     }
+    let front = desk.front().thing();
+    view["attachments"] = json!(
+        front.into_iter().flat_map(|id| desk.paper(id).files).map(|file| desk.is_called(file)).collect::<Vec<_>>()
+    );
+    view["uploading"] = json!(front.into_iter().flat_map(|id| desk.gives(id)).collect::<Vec<_>>());
     view["nova"] = json!(desk.nova());
     view["inbox"] = json!(inbox.view(desk));
     view["computers"] = Value::Array(
@@ -209,6 +221,7 @@ async fn run(
     }
     let mut ack = 0;
     let mut note = None;
+    let mut pictures = photos::Pictures::default();
     let mut frames = frames::Frames::default();
     let mut changed = true;
     let mut inbox = tab::Inbox::default();
@@ -216,14 +229,15 @@ async fn run(
     loop {
         links.flush(&mut desk, root, &mut note)?;
         let until = inbox.turn(&desk);
-        if changed && !frames.waiting {
+        pictures.pump(&desk, &links, &frames.shown);
+        if (changed || pictures.ready()) && !frames.waiting {
             draft.shown(&desk);
             let view = projection(&desk, root, &mut page, &inbox)?;
             let full = frames.full();
             let changes = tab::changes(&mut frames.shown, view);
             let envelope = json!({
                 "ack":ack, "paired":!links.up.is_empty(), "pairing":!joins.is_empty(),
-                "note":note.take(), "full":full, "view":changes
+                "note":note.take(), "copy":pictures.take(), "full":full, "view":changes
             });
             show(&envelope.to_string());
             frames.waiting = true;
@@ -257,6 +271,17 @@ async fn run(
                     }
                     Ok(Local::Active{reading})=>desk.focus(reading),
                     Ok(Local::Resync)=>frames.resync(),
+                    Ok(Local::Photo{thread,data})=>{
+                        if let Err(reason)=photos::attach(&mut desk,thread,&data){note=Some(reason.into());}
+                    }
+                    Ok(Local::Detach{thread,n,name})=>{
+                        if let Err(reason)=photos::detach(&mut desk,thread,n,&name){note=Some(reason.into());}
+                    }
+                    Ok(Local::Small(request))=>pictures.add(request,true),
+                    Ok(Local::Look(request))=>pictures.add(request,false),
+                    Ok(Local::Send{thread}|Local::Steer{thread}) if desk.gives(thread).next().is_some()=>{
+                        note=Some("Wait for the photo to arrive.".into());
+                    }
                     _=>{
                         if !tab::act(&mut desk,&message) && !draft.finish(&mut desk,&message) && inbox.act(&mut desk,&message).is_none() {
                             note=Some(tab::declined(&message).into());
@@ -274,7 +299,7 @@ async fn run(
             }
             Some((road,event))=events.recv()=>{
                 desk.time(now());
-                desk.hear(&road,event);
+                if !pictures.hear(&road,&event){desk.hear(&road,event);}
             }
             ()=tokio::time::sleep(Duration::from_millis(delay as u64))=>desk.time(now()),
         }

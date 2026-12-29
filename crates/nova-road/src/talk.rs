@@ -33,6 +33,20 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
     let row = desk.row(thread, at)?;
     // The last of what agents said leads to all of it.
     let follows = (desk.follows_at(thread) == Some(row.id.item)).then(|| desk.follows(thread));
+    let reads = match &row.is {
+        Is::Work(it) if !it.shown => it.reads.as_slice(),
+        Is::Kind { reads, .. } | Is::Rest { reads, .. } => reads.as_slice(),
+        _ => &[],
+    };
+    let mut pictures = reads.iter().map(|shot| {
+        let name = if shot.name.is_empty() { desk.file_called(shot.path) } else { &shot.name };
+        json!({"name":name,"kind":"Picture","file":shot.kept})
+    }).collect::<Vec<_>>();
+    if let Is::Work(line) = &row.is && row.inside == 0 {
+        pictures.extend(line.pictures.iter().map(|(path, _, name)| {
+            json!({"name":name,"kind":"Picture","file":path})
+        }));
+    }
     let mut shown = match row.is {
         Is::Said(mut m) if m.to.is_some() => {
             let (to, more) = m.to.take().unwrap_or_default();
@@ -106,6 +120,13 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
         Is::End(words) => json!({"note":words}),
         Is::Speaks(who) => json!({"note":desk.speaker(thread, who).name}),
     };
+    if !pictures.is_empty() {
+        if let Some(made) = shown["made"].as_array_mut() {
+            made.extend(pictures);
+        } else {
+            shown["made"] = Value::Array(pictures);
+        }
+    }
     shown["id"] = json!(name(row.id));
     if row.inside > 0 {
         shown["inside"] = json!(row.inside);

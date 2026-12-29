@@ -21,6 +21,7 @@ struct DeskFrame: Decodable, Sendable {
     let full: Bool?
     let paired, pairing: Bool
     let note: String?
+    let copy: PictureReply?
     let view: DeskChanges
 }
 
@@ -33,6 +34,7 @@ struct DeskChanges: Decodable, Sendable {
     let model: Change<[String]>
     let running, older, owner: Bool?
     let draft: String?
+    let attachments, uploading: [String]?
     let rows: RowChange?
 }
 
@@ -73,4 +75,10 @@ struct TalkRow: Decodable, Identifiable, Sendable {
     let lines: [Int]?
     let again, back, now: Bool?
     let backs: String?
+    let changed, bare, opens: Bool?
+    let thread, times, sign, name: String?
+    let inside: Int?
+    let files: [TalkFile]?
+    let made: [TalkArtifact]?
+    let passed: [TalkPass]?
 }
