@@ -1,0 +1,256 @@
+//! What the graphics card runs is compiled once and kept, so that a start never waits for it twice.
+//!
+//! [`keep`] comes before the graphics card is opened, at every start. `nova-window shaders` is [`make`]: setup runs it with
+//! the program it copied, before anybody opens it, so that the first window finds everything there. On a Mac the system
+//! keeps them too, by the name in the bundle, so it has to be that very program.
+
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use stencil_ui::gfx::{self, Gpu, GpuOptions, gpu::cache};
+
+/// From now on what is compiled stays in a folder of this version in `root`. Of the others only the last one stays: a
+/// new version makes its own while this one still runs, and this one may be opened again before that. The kit's own marks
+/// stay, they remember a graphics driver that failed.
+pub fn keep(root: &Path, version: &str) {
+    let others = std::fs::read_dir(root).into_iter().flatten().flatten();
+    // The notes of `card` belong to no version.
+    let notes = |it: &std::ffi::OsStr| it.to_string_lossy().starts_with("drawn-");
+    let others = others
+        .filter(|it| it.file_name() != version && !cache::outlives_update(&it.file_name()) && !notes(&it.file_name()));
+    let mut others: Vec<_> = others.map(|it| (it.metadata().and_then(|it| it.modified()).ok(), it.path())).collect();
+    others.sort();
+    others.pop();
+    for (_, path) in others {
+        // One that is still in use goes at the next start.
+        let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+    }
+    gfx::set_shader_cache(root.join(version));
+}
+
+/// Puts the finished ones that this program brings along into the folder of its version, by the names they have on this
+/// computer. A new compiler changes every name. A rebuild can bring different shaders under the same version.
+/// True when they are there, and those are all: with Direct3D 11 the kit asks for the same ones on every card.
+#[cfg(windows)]
+pub fn give(dir: &Path) -> bool {
+    let Some(compiler) = compiler() else { return false };
+    let mark = dir.join("brought");
+    let expected = format!("{}\n{compiler}", env!("NOVA_SHADER_BUNDLE"));
+    if std::fs::read(&mark).is_ok_and(|given| given == expected.as_bytes()) {
+        return true;
+    }
+    let Some(all) = crate::brought::unpacked(include_bytes!("shaders.bin")) else { return false };
+    let mut whole = true;
+    for it in all {
+        let made_from = (&*it.source, &*it.entry, &*it.profile, it.flags, &*compiler);
+        let key = cache::Key::new("dxbc", &made_from);
+        key.store(dir, &it.code);
+        // The kit tells nobody when it could not be written, and compiles it at every start: up to 15 s for one.
+        whole &= key.path(dir).is_file();
+    }
+    whole && std::fs::write(mark, expected).is_ok()
+}
+
+/// What tells this compiler from another, word for word as the kit has it (`identity` in its `fxc.rs`): a test says when that
+/// is no longer so.
+#[cfg(windows)]
+fn compiler() -> Option<String> {
+    use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    use windows::core::w;
+    let mut path = [0; 1024];
+    // SAFETY: the system's own library, which the kit loads right after this and nobody lets go; it writes no more than fits.
+    let long = unsafe {
+        let it = LoadLibraryExW(w!("d3dcompiler_47.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        GetModuleFileNameW(Some(it), &mut path)
+    };
+    let path = String::from_utf16_lossy(path.get(..long as usize)?);
+    let is = std::fs::metadata(&path).ok()?;
+    Some(format!("{path} {} {:?}", is.len(), is.modified().ok()))
+}
+
+/// The kit gives the last ones that the first picture needs to its threads for what has time, and then the picture waits for
+/// them. Beside a busy build those had no turn for ten seconds. So they come first until that picture is there.
+#[cfg(target_os = "macos")]
+pub fn hurries(on: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use stencil_thread::{Qos, pool, set};
+    static HURRIES: AtomicBool = AtomicBool::new(false);
+    if HURRIES.swap(on, Relaxed) != on {
+        pool(Qos::Utility).spawn_broadcast(move |_| set(if on { Qos::Interactive } else { Qos::Utility }));
+    }
+}
+
+/// Compiles it without a window and waits until it is on the disk. Call [`keep`] first. Not `all`: only what the first
+/// picture needs. The window makes the rest after it is there, as the kit always does.
+pub fn make(options: GpuOptions, all: bool) -> Result<(), String> {
+    // With a mark the kit leaves the folder alone, and only the system keeps what is compiled.
+    let marked = cache::dir().and_then(Path::parent).is_none_or(|root| holds(root, "mark"));
+    // As the window does: what rolls the numbers has some of its own.
+    <stencil_effects::Effects as stencil_ui::Plugin>::register();
+    let gpu = Gpu::with_options(options).map_err(|e| e.to_string())?;
+    gpu.warm();
+    // A Mac writes everything at once at the end, and it is done in two seconds.
+    if all || !cfg!(windows) {
+        gpu.warm_background();
+    }
+    gpu.device.keep_pipelines();
+    drop(gpu);
+    // Metal writes when the last thread lets go of the card. A program that ends while it writes leaves a mark itself,
+    // and with that no later start uses the folder until the system is updated.
+    if cfg!(target_os = "macos") && !marked && !written(Duration::from_secs(20)) {
+        return Err("The shaders were not written.".into());
+    }
+    Ok(())
+}
+
+fn written(most: Duration) -> bool {
+    let Some(dir) = cache::dir() else { return false };
+    let until = Instant::now() + most;
+    while Instant::now() < until {
+        if holds(dir, "mtlar") && !dir.parent().is_some_and(|root| holds(root, "mark")) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+/// Whether a file of this kind is in the folder.
+fn holds(dir: &Path, kind: &str) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|it| it.path().extension().is_some_and(|e| e == kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep;
+
+    /// The kit finds what `give` put there and compiles nothing else. When this is red after a change of the kit:
+    /// `cargo run --example shaders -- src/shaders.bin`.
+    #[cfg(windows)]
+    #[test]
+    fn the_kit_finds_every_shader_that_was_brought() {
+        use std::{collections::BTreeSet, path::Path};
+        // The folder of the kit can be named once in a program, so this one is a program of its own.
+        const DIR: &str = "NOVA_TEST_BROUGHT";
+        if let Some(dir) = std::env::var_os(DIR) {
+            super::gfx::set_shader_cache(dir.into());
+            super::make(super::GpuOptions::default(), true).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let names = |dir: &Path| -> BTreeSet<_> {
+            let all = dir.read_dir().unwrap().map(|it| it.unwrap());
+            all.filter(|it| it.path().extension().is_some_and(|e| e == "dxbc"))
+                .map(|it| (it.metadata().unwrap().len(), it.path()))
+                .collect()
+        };
+        assert!(super::give(dir.path()));
+        let given = names(dir.path());
+        assert!(given.len() > 40, "{}", given.len());
+        // Of the three smallest, which take no time, at least one is asked for on every card.
+        given.iter().take(3).for_each(|(_, it)| std::fs::remove_file(it).unwrap());
+        let me = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shaders::tests::the_kit_finds_every_shader_that_was_brought"])
+            .env(DIR, dir.path())
+            .output()
+            .unwrap();
+        assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
+        let after = names(dir.path());
+        assert_eq!(after.difference(&given).count(), 0, "the kit compiled another one: they are to be written anew");
+        assert!(after.len() > given.len() - 3, "the kit does not look here");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_the_same_bundle_and_compiler_skip_giving_in_one_version() {
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let mark = dir.join("brought");
+        let compiler = super::compiler().unwrap();
+        // A previous build of this version knew only the compiler.
+        fs::write(&mark, &compiler).unwrap();
+        assert!(super::give(dir));
+        let name = dir
+            .read_dir()
+            .unwrap()
+            .map(|it| it.unwrap().path())
+            .find(|it| it.extension().is_some_and(|e| e == "dxbc"))
+            .expect("a compiler alone cannot identify the bundle");
+        let code = fs::read(&name).unwrap();
+        let marker = |bytes: &[u8]| {
+            let sum = bytes
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+            format!("{sum:016x}\n{compiler}")
+        };
+        let bytes = include_bytes!("shaders.bin");
+        let current = marker(bytes);
+        assert_eq!(fs::read_to_string(&mark).unwrap(), current);
+        fs::remove_file(&name).unwrap();
+        assert!(super::give(dir));
+        assert!(!name.exists(), "a warm start should leave the cache alone");
+
+        // Same length, same compiler, same folder. Only the bundled bytes differ.
+        let mut other = bytes.to_vec();
+        other[bytes.len() / 2] ^= 1;
+        let previous = marker(&other);
+        assert_ne!(previous, current);
+        for stale in [previous, format!("{current} changed compiler"), "broken".into()] {
+            fs::write(&mark, stale).unwrap();
+            assert!(super::give(dir));
+            assert_eq!(fs::read_to_string(&mark).unwrap(), current);
+            assert_eq!(fs::read(&name).unwrap(), code);
+            fs::remove_file(&name).unwrap();
+        }
+    }
+
+    /// Else every start from then on compiles it, for seconds.
+    #[cfg(windows)]
+    #[test]
+    fn one_that_could_not_be_written_is_given_again() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::give(dir.path()));
+        let name = dir
+            .path()
+            .read_dir()
+            .unwrap()
+            .map(|it| it.unwrap().path())
+            .find(|it| it.extension().is_some_and(|e| e == "dxbc"))
+            .unwrap();
+        std::fs::remove_file(dir.path().join("brought")).unwrap();
+        std::fs::remove_file(&name).unwrap();
+        // A folder stands where the file should be.
+        std::fs::create_dir(&name).unwrap();
+        assert!(!super::give(dir.path()));
+        std::fs::remove_dir(&name).unwrap();
+        assert!(super::give(dir.path()));
+        assert!(name.is_file());
+    }
+
+    #[test]
+    fn this_version_the_last_other_one_and_the_marks_stay() {
+        let root = std::env::temp_dir().join(format!("kit-shaders-{}", std::process::id()));
+        for name in ["1.0", "1.1"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("a.mtlar"), "compiled").unwrap();
+        }
+        std::fs::write(root.join("0f.mtlar.mark"), "").unwrap();
+        std::fs::write(root.join("drawn-1f"), "all").unwrap();
+        keep(&root, "1.1");
+        // The one that waits beside this one has made its own already.
+        assert!(root.join("1.0").exists());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(root.join("1.2")).unwrap();
+        std::fs::write(root.join("1.2/a.mtlar"), "compiled").unwrap();
+        keep(&root, "1.1");
+        let mut left: Vec<_> = root.read_dir().unwrap().map(|it| it.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["0f.mtlar.mark", "1.1", "1.2", "drawn-1f"]);
+        assert!(root.join("1.1/a.mtlar").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
