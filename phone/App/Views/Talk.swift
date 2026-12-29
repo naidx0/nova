@@ -56,21 +56,36 @@ struct Talk: View {
 private struct Composer: View {
     let desk: PhoneDesk
     @FocusState private var focused: Bool
+    @State private var composing: ComposerTarget?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(alignment: .bottom))
-        GlassEffectContainer(spacing: 4) {
-            controls(layout)
+        let address = composing ?? ComposerTarget(desk)
+        VStack(alignment: .leading, spacing: 6) {
+            if let prompt = address.prompt {
+                Label(prompt, systemImage: "arrowshape.turn.up.left.fill")
+                    .font(.footnote).foregroundStyle(Ink.ask).lineLimit(2)
+                    .padding(.horizontal, 12)
+            }
+            GlassEffectContainer(spacing: 4) {
+                controls(layout, address: address)
+            }
+        }
+        .onChange(of: desk.text.isEmpty) { _, empty in
+            if empty { composing = nil }
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .sensoryFeedback(.selection, trigger: desk.text.isEmpty) { !$0 && $1 && !focused }
     }
 
-    private func controls(_ layout: AnyLayout) -> some View {
+    private func controls(_ layout: AnyLayout, address: ComposerTarget) -> some View {
         layout {
-            TextField("Message", text: Binding(get: { desk.text }, set: { desk.edit($0) }), axis: .vertical)
+            TextField(address.placeholder ?? "Message", text: Binding(get: { desk.text }, set: { value in
+                if !desk.locked && desk.text.isEmpty && !value.isEmpty { composing = address }
+                desk.edit(value)
+            }), axis: .vertical)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .lineLimit(1...5)
@@ -90,10 +105,10 @@ private struct Composer: View {
                         .disabled(desk.text.isEmpty)
                 }
                 Button {
-                    desk.send()
+                    address.send(on: desk)
                     focused = false
                 } label: {
-                    Label("Send", systemImage: "arrow.up")
+                    Label(address.ask == nil ? "Send" : "Answer", systemImage: "arrow.up")
                         .foregroundStyle(.black).fontWeight(.bold)
                 }
                 .buttonStyle(.glassProminent)
@@ -115,8 +130,8 @@ private struct TalkItem: View {
     let desk: PhoneDesk
 
     var body: some View {
-        if let ask = row.ask, let choices = row.choices, !choices.isEmpty {
-            Question(row: row, ask: ask, choices: choices, desk: desk).id(ask)
+        if let ask = row.ask {
+            Question(row: row, ask: ask, choices: row.choices ?? [], desk: desk).id(ask)
         } else if let text = row.text {
             if row.by == "you" {
                 Text(verbatim: text)
@@ -192,7 +207,7 @@ private struct Question: View {
                 }
                 .accessibilityAddTraits(picks.contains(index) ? .isSelected : [])
             }
-            if row.many == true {
+            if row.many == true && !choices.isEmpty {
                 Button("Answer") {
                     desk.press(.init(action: .picks, thread: desk.current, ask: ask, picks: picks.sorted()))
                 }
