@@ -311,7 +311,7 @@ async fn run(
     let mut permission: Option<(ThingId, AskId, u32, Answer)> = None;
     let mut receipt = Value::Null;
     let mut changed = true;
-    let mut inbox = tab::Inbox::default();
+    let mut inbox = tab::Inbox::for_phone();
     let mut draft = tab::Draft::default();
     loop {
         links.flush(&mut desk, root, &mut note)?;

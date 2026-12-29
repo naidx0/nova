@@ -129,6 +129,10 @@ fn service(d: &Desk, source: &str, talk: Option<&One>) -> Option<Value> {
 }
 
 impl Inbox {
+    pub fn for_phone() -> Self {
+        Self(Through::for_phone())
+    }
+
     /// Before each view. Gives when something here is over though nothing happens.
     pub fn turn(&mut self, d: &Desk) -> Option<Ms> {
         self.0.turn(d)
@@ -286,7 +290,9 @@ impl Inbox {
             d.short(&card).into_iter().filter_map(|it| Some((buttons(&card).position(|all| all == it)?, &it.words)));
         let mut row = json!({"at":name, "seen":seen(&card), "who":card.who, "what":card.what, "service":source,
             "about":card.about, "then":then, "goes":card.busy, "short":short.collect::<Vec<_>>()});
-        if let At::Need(Need::Asks(id)) | At::Away(Need::Asks(id)) = at {
+        if let At::Need(need) | At::Away(need) = at
+            && let Some(id) = self.0.question_thread(d, need)
+        {
             row["questionThread"] = json!(id);
         }
         if self.0.open() == Some(at) {

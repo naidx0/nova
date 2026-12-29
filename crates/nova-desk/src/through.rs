@@ -138,6 +138,8 @@ pub struct Through {
     apart: Vec<Need>,
     /// They were many: they stand by kind until the person leaves, so that no line moves while they get fewer.
     kinds: bool,
+    /// On the phone a stopped session stands with the questions of agents.
+    group_agents: bool,
     /// A letter has its answer ready. Such do not hold up anybody, so they have a head of their own also when they are few.
     mail: bool,
     /// Only what needs the person shows, and not what only came in.
@@ -175,6 +177,33 @@ fn waits(at: At) -> bool {
 }
 
 impl Through {
+    pub fn for_phone() -> Self {
+        Self { group_agents: true, ..Self::default() }
+    }
+
+    fn groups_agent(&self, d: &Desk, need: Need) -> bool {
+        self.group_agents
+            && match need {
+                Need::Asks(_) | Need::Errand(_) => true,
+                // A service that is signed out also says "trouble", but has no session.
+                Need::Decision(id) => d.decision(id).is_some_and(|it| it.source == "trouble" && it.about.is_some()),
+                Need::Typed(_) => false,
+            }
+    }
+
+    fn kind(&self, d: &Desk, need: Need) -> &'static str {
+        if self.groups_agent(d, need) { "Needs you" } else { d.kind_of(need) }
+    }
+
+    /// The one session named on the question card. Several stopped sessions have no single name.
+    pub fn question_thread(&self, d: &Desk, need: Need) -> Option<ThingId> {
+        match need {
+            Need::Asks(id) => Some(id),
+            _ if self.groups_agent(d, need) => d.session_of(need).map(|it| it.id),
+            _ => None,
+        }
+    }
+
     pub fn at(&self) -> Option<At> {
         self.at
     }
@@ -224,10 +253,13 @@ impl Through {
             all.retain(|row| !d.is_news(row[0]));
         }
         if self.kinds {
-            let kinds: Vec<_> = all.iter().map(|row| d.kind_of(row[0])).collect();
-            all.sort_by_key(|row| kinds.iter().position(|kind| *kind == d.kind_of(row[0])));
+            let kinds: Vec<_> = all.iter().map(|row| self.kind(d, row[0])).collect();
+            all.sort_by_key(|row| {
+                let kind = self.kind(d, row[0]);
+                kinds.iter().position(|it| *it == kind)
+            });
         } else if self.mail {
-            all.sort_by_key(|row| self.headed(d.kind_of(row[0])));
+            all.sort_by_key(|row| self.headed(self.kind(d, row[0])));
         }
         all
     }
@@ -240,7 +272,7 @@ impl Through {
     fn lines(&self, d: &Desk) -> Vec<At> {
         let (mut all, mut head) = (vec![], None);
         for row in self.waiting(d) {
-            let kind = d.kind_of(row[0]);
+            let kind = self.kind(d, row[0]);
             if self.headed(kind) && head != Some(kind) {
                 all.push(At::Kind(kind));
                 head = Some(kind);
@@ -252,7 +284,7 @@ impl Through {
 
     /// What stands in this line, or under this head.
     pub fn needs(&self, d: &Desk, at: At) -> Vec<Need> {
-        let is = |row: &Vec<Need>| at_of(row) == Some(at) || At::Kind(d.kind_of(row[0])) == at;
+        let is = |row: &Vec<Need>| at_of(row) == Some(at) || At::Kind(self.kind(d, row[0])) == at;
         self.waiting(d).into_iter().filter(is).flatten().collect()
     }
 
@@ -432,8 +464,8 @@ impl Through {
 
     /// The page is no longer in front. What was typed stays.
     pub fn leave(&mut self) {
-        let Self { just, count, letters, ticks, .. } = std::mem::take(self);
-        *self = Self { just, count, letters, ticks, ..Self::default() };
+        let Self { just, count, letters, ticks, group_agents, .. } = std::mem::take(self);
+        *self = Self { just, count, letters, ticks, group_agents, ..Self::default() };
     }
 
     /// A row was pressed: it gets large, or small again.

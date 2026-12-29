@@ -222,6 +222,12 @@ final class PhoneWalk: XCTestCase {
         step = "Inbox"
         try await post("inbox", on: base)
         app.buttons["inbox"].tap()
+        // Record entry before any scrolling. The approval controls can be
+        // several cards below the header when earlier sessions need help.
+        let group = app.buttons["inbox.group.Needs you"]
+        try require(group.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        try require(app.navigationBars["Inbox"].exists)
+        try picture("13 Inbox")
         let card = app.buttons["inbox.row"].firstMatch
         try require(card.waitForExistence(timeout: 20))
         if card.value as? String == "Collapsed" { card.tap() }
@@ -231,7 +237,7 @@ final class PhoneWalk: XCTestCase {
         try reveal(denial, in: inbox)
         try require(denial.isHittable)
         try require(inbox.frame.maxY <= app.buttons["newSession"].frame.minY)
-        try picture("13 Inbox")
+        try picture("27 InboxActions")
         let options = app.buttons.matching(identifier: "inbox.option")
         try reveal(options.element(boundBy: 1), in: inbox)
         try require(options.element(boundBy: 0).label.contains("Fastest"))

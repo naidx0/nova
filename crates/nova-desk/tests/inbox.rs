@@ -814,6 +814,41 @@ fn under_the_head_of_its_kind_a_question_says_in_which_session_it_is() {
     assert_eq!(says(Need::Decision(cut)), "Shop | This was cut off | Prices, Nova ended in the middle of it | ");
     let review = t.needs(&w.app.desk, At::Kind("Reviews"))[0];
     assert_eq!(says(review), "tools | 0 | kim | ");
+
+    let d = &w.app.desk;
+    let (question, failure) = (Need::Asks(thread), Need::Decision(cut));
+    assert_eq!(t.needs(d, At::Kind("Questions of agents")), [question]);
+    assert_eq!(t.needs(d, At::Kind("Other things")), [failure]);
+    let mut phone = Through::for_phone();
+    phone.turn(d);
+    assert_eq!(phone.question_thread(d, failure), Some(stopped));
+    assert_eq!(t.question_thread(d, failure), None);
+    let group = At::Kind("Needs you");
+    let members = phone.needs(d, group);
+    assert_eq!(members.len(), 2);
+    let rows = phone.rows(d);
+    assert_eq!(rows.iter().filter(|row| **row == Row::At(group)).count(), 1);
+    for need in [question, failure] {
+        assert!(members.contains(&need));
+        assert!(rows.contains(&Row::At(At::Need(need))));
+        assert_eq!(phone.card(d, At::Need(need)), t.card(d, At::Need(need)));
+    }
+    phone.toggle(group);
+    phone.turn(d);
+    assert_eq!(phone.needs(d, group), members);
+    let folded = phone.rows(d);
+    assert_eq!(folded.len(), rows.len() - 2);
+    assert!(folded.contains(&Row::At(At::Need(review))));
+    assert!(!folded.contains(&Row::At(At::Need(failure))));
+    assert!(!folded.contains(&Row::At(At::Need(question))));
+    phone.leave();
+    phone.turn(d);
+    assert_eq!(phone.rows(d), rows);
+
+    let signed_out = w.put("trouble", "GitHub", "GitHub's program is not signed in", |_| {});
+    w.wait(&mut phone, 0);
+    assert_eq!(phone.needs(&w.app.desk, group), members);
+    assert_eq!(phone.needs(&w.app.desk, At::Kind("Other things")), [Need::Decision(signed_out)]);
 }
 
 /// Its row comes before its question does. Until that is here nobody says that it is something else.

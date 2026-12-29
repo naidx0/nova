@@ -152,10 +152,42 @@ async fn the_inbox_walk_brings_questions_trouble_letters_and_issues_across_the_r
         let cards = through.each(&phone.desk).into_iter().filter_map(|at| through.card(&phone.desk, at));
         assert_eq!(cards.count(), 12);
 
-        let mut inbox = projected::Inbox::default();
+        let mut web = projected::Inbox::default();
+        web.turn(&phone.desk);
+        let original = web.view(&phone.desk).expect("web inbox");
+        let mut inbox = projected::Inbox::for_phone();
         inbox.turn(&phone.desk);
         let page = inbox.view(&phone.desk).expect("phone inbox");
         let rows = page["rows"].as_array().expect("rows");
+        assert_eq!(page["count"], original["count"]);
+        assert_eq!(page["count"][0], 4);
+        let head = rows.iter().find(|row| row["kind"] == "Needs you").expect("shared heading");
+        assert_eq!(head["count"], 4);
+        assert_eq!(rows.iter().filter(|row| row["questionThread"].is_string()).count(), 4);
+        assert!(!rows.iter().any(|row| row["kind"] == "Questions of agents" || row["kind"] == "Other things"));
+
+        // A stopped session uses the same card as a question, with its own answers and address.
+        let stopped = rows.iter().find(|row| row["notice"]["sign"] == "stopped").expect("stopped session");
+        let thread = serde_json::from_value(stopped["questionThread"].clone()).expect("session id");
+        assert_eq!(stopped["notice"]["who"], phone.desk.thing(thread).expect("session").name);
+        let before = original["rows"].as_array().expect("web rows").iter()
+            .find(|row| row["at"] == stopped["at"]).expect("same address");
+        assert!(before["questionThread"].is_null());
+        assert_eq!(stopped["seen"], before["seen"]);
+        assert_eq!(stopped["notice"], before["notice"]);
+        let go = stopped["notice"]["answers"].as_array().expect("answers").iter()
+            .find(|button| button["words"] == "Go on").expect("retry");
+        let turn = json!({"action":"turn", "at":stopped["at"]});
+        inbox.act(&mut phone.desk, &turn.to_string()).expect("expand");
+        inbox.turn(&phone.desk);
+        let opened = inbox.view(&phone.desk).expect("after expanding");
+        let same = opened["rows"].as_array().expect("rows").iter()
+            .find(|row| row["at"] == stopped["at"]).expect("expanded card");
+        assert_eq!(same["seen"], stopped["seen"]);
+        assert_eq!(same["questionThread"], stopped["questionThread"]);
+        let n = go["n"].as_u64().expect("button index") as usize;
+        assert_eq!(same["card"]["buttons"][n]["words"], "Go on");
+
         for (key, name) in [("mail", "Mail"), ("linear", "Linear")] {
             let marked = rows.iter().filter(|row| {
                 row["service"]["key"] == key && row["service"]["name"] == name

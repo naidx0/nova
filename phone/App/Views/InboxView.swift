@@ -60,6 +60,7 @@ private struct InboxLine: View {
                             Image(systemName: open ? "chevron.down" : "chevron.right")
                         }
                     }
+                    .accessibilityIdentifier("inbox.group." + kind)
                     .accessibilityValue(open ? "Expanded" : "Collapsed")
                 } else {
                     groupTitle(kind)
