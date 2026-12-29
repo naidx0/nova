@@ -343,7 +343,27 @@ struct Question: View {
         }
     }
 
+    private var writing: Bool {
+        desk.composing?.answers(thread: homeThread ?? desk.current, ask: ask) == true
+    }
+
     var body: some View {
+        Group {
+            if homeThread == nil {
+                contents
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
+                    .modifier(QuestionCard())
+            } else {
+                contents
+            }
+        }
+        .onChange(of: writing, initial: true) { _, active in
+            if active { picks.removeAll() }
+        }
+    }
+
+    private var contents: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label {
                 Text(row.text ?? "Needs you")
@@ -374,30 +394,16 @@ struct Question: View {
                             answer([index])
                         }
                     } label: {
-                        HStack {
-                            if row.many == true {
-                                Image(systemName: picks.contains(index) ? "checkmark.circle.fill" : "circle")
-                                    .accessibilityHidden(true)
-                            }
-                            VStack(alignment: .leading) {
-                                Text(choices[index])
-                                if let notes = row.notes, notes.indices.contains(index), !notes[index].isEmpty {
-                                    Text(notes[index]).font(.footnote)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 14))
-                        .contentShape(Rectangle())
+                        QuestionChoice(number: index + 1, title: choices[index],
+                                       note: row.notes.flatMap { $0.indices.contains(index) ? $0[index] : nil },
+                                       selected: row.many == true ? !writing && picks.contains(index) : nil)
                     }
+                    .disabled(writing)
                     .accessibilityIdentifier(homeThread == nil ? choices[index] : "home." + choices[index].lowercased())
-                    .accessibilityAddTraits(picks.contains(index) ? .isSelected : [])
+                    .accessibilityAddTraits(!writing && picks.contains(index) ? .isSelected : [])
                 }
             }
-            if row.many == true && !choices.isEmpty {
+            if row.many == true && !choices.isEmpty && !writing {
                 Button {
                     answer(picks.sorted())
                 } label: {

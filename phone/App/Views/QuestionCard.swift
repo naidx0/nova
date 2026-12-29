@@ -19,6 +19,7 @@ struct QuestionHeader: View {
     let computer, deviceSign: String?
     let connection: String?
     var arrived: Date?
+    var sign = "asks"
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -26,8 +27,12 @@ struct QuestionHeader: View {
             AnyLayout(HStackLayout(alignment: .firstTextBaseline))
         layout {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                NovaGlyph("cell-asks", size: 20)
-                    .foregroundStyle(Ink.ask)
+                switch sign {
+                case "stopped": NovaGlyph("cell-error", size: 20).foregroundStyle(Ink.stopped)
+                case "limit": Image(systemName: "hourglass").foregroundStyle(Ink.quiet)
+                case "fresh": NovaGlyph("cell-done", size: 20).foregroundStyle(Ink.quiet)
+                default: NovaGlyph("cell-asks", size: 20).foregroundStyle(Ink.ask)
+                }
                 Text(name).foregroundStyle(Ink.words)
             }
             .font(.headline)
@@ -58,5 +63,45 @@ struct QuestionHeader: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([name, computer, connection, arrived?.formatted(date: .abbreviated, time: .shortened)]
             .compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+struct QuestionChoice: View {
+    let number: Int
+    let title: String
+    let note: String?
+    let selected: Bool?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(number, format: .number)
+                .font(.body.monospacedDigit().weight(.medium))
+                .foregroundStyle(Ink.quiet)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let note, !note.isEmpty {
+                    Text(note).font(.footnote).foregroundStyle(Ink.quiet)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let selected {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .accessibilityHidden(true)
+            }
+        }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .multilineTextAlignment(.leading)
+        .foregroundStyle(Ink.words)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+        .background(Color.white.opacity(0.09), in: .rect(cornerRadius: Ink.rowRadius))
+        .overlay {
+            if selected == true {
+                RoundedRectangle(cornerRadius: Ink.rowRadius).strokeBorder(Ink.ask, lineWidth: 2)
+            }
+        }
+        .contentShape(Rectangle())
     }
 }

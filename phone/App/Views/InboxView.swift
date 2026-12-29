@@ -85,7 +85,7 @@ private struct InboxLine: View {
                         QuestionHeader(name: session?.name ?? row.notice?.who ?? row.who ?? "Needs you",
                                        computer: session?.computer, deviceSign: session?.deviceSign,
                                        connection: session?.connectionLabel,
-                                       arrived: row.arrived)
+                                       arrived: row.arrived, sign: row.notice?.sign ?? session?.state ?? "asks")
                     } else {
                         InboxHeader(row: row)
                     }
@@ -114,28 +114,24 @@ private struct InboxLine: View {
                 if busy {
                     ProgressView("On its way")
                 } else {
-                    ForEach(Array(row.choices.enumerated()), id: \.offset) { _, action in
-                        toggle(action)
+                    ForEach(Array(row.choices.enumerated()), id: \.offset) { index, action in
+                        let selected = writing == nil && action.ticked == true
+                        Button { choose(action) } label: {
+                            QuestionChoice(number: index + 1, title: action.label, note: action.note, selected: selected)
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("inbox.choice")
                     }
-                    if row.choices.contains(where: { $0.ticked == true }), let seen = row.seen {
+                    if writing == nil, row.choices.contains(where: { $0.ticked == true }), let seen = row.seen {
                         Button {
                             desk.press(.init(action: .ticked, at: row.at, seen: seen))
                         } label: { mainLabel("Answer") }
-                        .buttonStyle(.glassProminent)
-                        .tint(.white)
-                    }
-                    ForEach(Array(row.options.enumerated()), id: \.offset) { _, option in
-                        Button { choose(option) } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(option.label)
-                                if let note = option.note, !note.isEmpty {
-                                    Text(note).font(.footnote).foregroundStyle(Ink.quiet)
-                                }
-                            }
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        }
                         .buttonStyle(.glass)
+                    }
+                    ForEach(Array(row.options.enumerated()), id: \.offset) { index, option in
+                        Button { choose(option) } label: {
+                            QuestionChoice(number: index + 1, title: option.label, note: option.note, selected: nil)
+                        }
                         .accessibilityIdentifier("inbox.option")
                     }
                     if let action = row.primary {
@@ -215,18 +211,16 @@ private struct InboxLine: View {
             .font(.body.weight(.semibold))
             .multilineTextAlignment(.center)
             .frame(minWidth: 88, minHeight: 44)
-            .foregroundStyle(.black)
+            .foregroundStyle(Ink.words)
     }
 
     @ViewBuilder private func primary(_ action: InboxButton) -> some View {
         if let address = action.url, let url = URL(string: address) {
             Link(destination: url) { mainLabel(action.label) }
-                .buttonStyle(.glassProminent)
-                .tint(.white)
+                .buttonStyle(.glass)
         } else {
             Button { choose(action) } label: { mainLabel(action.label) }
-                .buttonStyle(.glassProminent)
-                .tint(.white)
+                .buttonStyle(.glass)
                 .disabled(action.elsewhere == true)
                 .accessibilityIdentifier("inbox.action")
         }
@@ -235,25 +229,6 @@ private struct InboxLine: View {
         } else if let note = action.note, !note.isEmpty {
             Text(note).font(.footnote).foregroundStyle(Ink.quiet)
         }
-    }
-
-    private func toggle(_ action: InboxButton) -> some View {
-        Button { choose(action) } label: {
-            HStack {
-                Image(systemName: action.ticked == true ? "checkmark.circle.fill" : "circle")
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(action.label)
-                    if let note = action.note, !note.isEmpty {
-                        Text(note).font(.footnote).foregroundStyle(Ink.quiet)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .accessibilityAddTraits(action.ticked == true ? .isSelected : [])
-        .accessibilityIdentifier("inbox.choice")
     }
 }
 
@@ -307,6 +282,11 @@ private struct InboxWriting: View {
                 .accessibilityLabel("Reply")
                 .accessibilityIdentifier("inbox.reply")
                 .onAppear { focused = true }
+                .safeAreaInset(edge: .top, alignment: .leading) {
+                    if choice.row.questionThread != nil {
+                        Text("Your answer").font(.headline).padding(.horizontal)
+                    }
+                }
                 .navigationTitle(choice.row.heading)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

@@ -32,6 +32,10 @@ struct ComposerTarget {
         placeholder = question?.own
     }
 
+    func answers(thread: String?, ask: String) -> Bool {
+        self.thread == thread && self.ask == ask
+    }
+
     @MainActor
     func send(on desk: PhoneDesk) {
         guard thread == desk.current else { return }

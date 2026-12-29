@@ -79,8 +79,8 @@ struct Composer: View {
                         .padding(.horizontal, 12)
                 }
             }
-            if let prompt = address.prompt, focused && !desk.text.isEmpty {
-                Label(prompt, systemImage: "arrowshape.turn.up.left.fill")
+            if address.ask != nil && !desk.text.isEmpty {
+                Label(address.prompt.map { "Your answer to “\($0)”" } ?? "Your answer", systemImage: "arrowshape.turn.up.left.fill")
                     .font(.footnote).foregroundStyle(Ink.ask).lineLimit(2)
                     .padding(.horizontal, 12)
             }
