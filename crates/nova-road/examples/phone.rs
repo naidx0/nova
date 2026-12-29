@@ -48,11 +48,14 @@ async fn online(url: &str) -> Trial<Device> {
     Ok(device)
 }
 
-// Pretend accepts custom model names. Keep its normal agent and effort.
-fn conversation(mut pick: Option<nova_model::Pick>) -> nova_model::Kind {
-    if let Some(it) = &mut pick {
-        it.model = Some("Nova Code".into());
-    }
+// Give the single pretend agent a list a person could actually choose from.
+// Use the desk's own default on this computer, as for a new chat on the phone.
+fn models(folder: &Path) -> Trial<()> {
+    std::fs::write(folder.join("pretend-models"), "GPT-5.4\nGPT-5.4 mini\nGPT-5.3 Codex")?;
+    Ok(())
+}
+
+fn conversation(pick: Option<nova_model::Pick>) -> nova_model::Kind {
     nova_model::Kind::Thread { pick }
 }
 
@@ -224,6 +227,7 @@ async fn serve(listener: TcpListener) -> Trial<()> {
     for (_, prompt, play) in inbox::TURNS {
         plays[prompt] = play.into();
     }
+    models(&folder)?;
     std::fs::write(folder.join("plays.json"), plays.to_string())?;
     let options = Options {
         folder: folder.clone(),

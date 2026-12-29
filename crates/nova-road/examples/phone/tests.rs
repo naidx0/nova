@@ -31,7 +31,15 @@ async fn one_answer_crosses_the_private_relay_and_the_witness_counts_it_once() {
         phone.open(thread).await.expect("read session");
         phone.say(thread, "say Back at the gate").expect("send");
         phone.until(|w| w.has(thread, "Back at the gate")).await.expect("agent answer");
-        assert_eq!(phone.desk.pick_words(thread), ("Nova Code".into(), "High".into()));
+        assert_eq!(phone.desk.pick_words(thread), ("GPT-5.4".into(), "High".into()));
+        phone.desk.choose_model(thread);
+        let models = phone.desk.choosing().expect("model picker");
+        assert_eq!(models.chosen, Some(0));
+        assert_eq!(models.all[0].name, "GPT-5.4");
+        assert_eq!(models.all[1].name, "GPT-5.4 mini");
+        assert_eq!(models.efforts(), ["low", "high"]);
+        phone.desk.take_effort(0);
+        assert_eq!(phone.desk.pick_words(thread), ("GPT-5.4".into(), "Low".into()));
         let proof = call(&addr, "GET /proof").await;
         assert_eq!(proof["paired"], 1);
         assert_eq!(proof["relay"], true);

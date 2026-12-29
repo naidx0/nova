@@ -49,6 +49,7 @@
 //! A file `plays.json` beside the log says what it does at a sentence of a person, `{"Are we open on Sundays?": "say Yes."}`,
 //! so that a picture shows what people say and not the script behind it.
 //!
+//! For pictures, a file `pretend-models` beside the log can name the available models, one per line.
 //! Anything else is answered with a small show. The model `broken` cannot start, `lost` cannot open an old talk, and `slow`
 //! waits for a file `go` beside the log. A file `signed-out` or `absent` beside it makes it look that way; one signs in by
 //! taking the first away. With a file `cannot-steer` it hears nothing while it works, and with a file `leaves-out` it gives no words back. With a file `keeps` it keeps for good what it was told at its start, as an ACP agent does.
@@ -463,7 +464,13 @@ impl Pretend {
             label: "Pretend".into(),
             version: (!is("absent")).then(|| "1".into()),
             signed_in: Some(!is("signed-out")),
-            models: if is("absent") { vec![] } else { ["fine", "broken", "lost", "slow"].map(model).into() },
+            models: if is("absent") {
+                vec![]
+            } else if let Ok(names) = fs::read_to_string(self.log.with_file_name("pretend-models")) {
+                names.lines().filter(|name| !name.is_empty()).map(model).collect()
+            } else {
+                ["fine", "broken", "lost", "slow"].map(model).into()
+            },
             can: Can {
                 steer: !is("cannot-steer"),
                 take_back: !is("leaves-out"),
