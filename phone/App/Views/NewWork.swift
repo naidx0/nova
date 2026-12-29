@@ -70,10 +70,12 @@ struct NewChatPrompt: View {
                     .frame(width: 52, height: 52)
                     .padding(.bottom, 6)
             }
-            Text("What’s next?")
-                .font(.title.bold())
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("work.prompt")
+            if !type.isAccessibilitySize || desk.text.isEmpty {
+                Text("What’s next?")
+                    .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("work.prompt")
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) { choices }
                     .fixedSize(horizontal: true, vertical: false)
@@ -87,7 +89,7 @@ struct NewChatPrompt: View {
         .sensoryFeedback(.selection, trigger: [places.project, places.computer ?? ""])
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: places.project)
         .frame(maxWidth: .infinity)
-        .padding(24)
+        .padding(type.isAccessibilitySize && !desk.text.isEmpty ? 8 : 24)
     }
 
     @ViewBuilder private var choices: some View {

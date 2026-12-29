@@ -302,17 +302,40 @@ struct PermissionButtons: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) :
-            AnyLayout(HStackLayout(spacing: 10))
-        layout {
-            Button { choose(0) } label: { title(allow) }
-                .buttonStyle(.glassProminent)
-                .tint(.white)
-                .foregroundStyle(.black)
+        if size.isAccessibilitySize {
+            // The system pill in a List reserves one line even when its
+            // label wraps. Let each full-size label determine the hit area.
+            VStack(spacing: 10) {
+                Button { choose(0) } label: {
+                    title(allow)
+                        .padding(.vertical, 10)
+                        .foregroundStyle(Ink.onWhite)
+                        .background(Ink.words, in: .rect(cornerRadius: Ink.boxRadius))
+                        .contentShape(Rectangle())
+                }
                 .accessibilityIdentifier(allowID)
-            Button { choose(1) } label: { title(deny) }
-                .buttonStyle(.glass)
+                Button { choose(1) } label: {
+                    title(deny)
+                        .padding(.vertical, 10)
+                        .foregroundStyle(Ink.words)
+                        .modifier(FloatingSurface(shape: RoundedRectangle(cornerRadius: Ink.boxRadius), interactive: true))
+                        .contentShape(Rectangle())
+                }
                 .accessibilityIdentifier(denyID)
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            HStack(spacing: 10) {
+                Button { choose(0) } label: { title(allow) }
+                    .buttonStyle(.glassProminent)
+                    .tint(.white)
+                    .foregroundStyle(.black)
+                    .accessibilityIdentifier(allowID)
+                Button { choose(1) } label: { title(deny) }
+                    .buttonStyle(.glass)
+                    .accessibilityIdentifier(denyID)
+            }
         }
     }
 

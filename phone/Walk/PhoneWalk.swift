@@ -28,6 +28,9 @@ final class PhoneWalk: XCTestCase {
     private func picture(_ name: String) throws {
         guard (testRun?.failureCount ?? 0) == 0 else { throw FailedStep(description: step) }
         attach(name)
+        // A timed-out screenshot can return a 1x1 placeholder and set an
+        // XCTest failure. Attribute it to this step before advancing.
+        try require((testRun?.failureCount ?? 0) == 0)
     }
 
     private func attach(_ name: String) {
@@ -545,6 +548,10 @@ final class PhoneWalk: XCTestCase {
         let list = app.collectionViews.firstMatch
         if environment["NOVA_LARGE_TEXT"] == "1" {
             try require(list.frame.maxY <= newSession.frame.minY)
+            let deny = app.buttons["home.do not allow"]
+            try require(deny.waitForExistence(timeout: 10))
+            try require(deny.frame.height >= 72)
+            try require(homeAllow.frame.maxY < deny.frame.minY)
         }
         let target = homeAllow.frame
         let bounds = list.frame
