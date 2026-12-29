@@ -156,7 +156,9 @@ final class PhoneWalk: XCTestCase {
             )).firstMatch
             try require(connected.waitForExistence(timeout: 40))
             try require(app.buttons["home.allow"].waitForExistence(timeout: 40))
-            let proof = try await witness(base)
+            // A terminated process leaves an old route until the new one is selected.
+            // Check the counts throughout the wait, then require the active relay.
+            let proof = try await reconnectedWitness(base)
             try require(proof.paired == 1)
             try require(proof.sent == before.sent)
             try require(proof.allowed == before.allowed)
@@ -538,11 +540,15 @@ final class PhoneWalk: XCTestCase {
         let clear = app.buttons.matching(NSPredicate(format: "label == %@", "Clear")).firstMatch
         try require(clear.waitForExistence(timeout: 5))
         clear.tap()
+        // The engine offers Undo for five seconds. Inspect it before XCTest
+        // spends that interval collecting diagnostics for an absent dialog.
+        let undo = app.buttons["Undo"]
         let confirm = app.buttons["inbox.confirm"]
-        if confirm.waitForExistence(timeout: 1) { confirm.tap() }
-        try require(card.waitForNonExistence(timeout: 15))
-        try require(app.buttons["Undo"].waitForExistence(timeout: 10))
+        if !undo.exists && confirm.exists { confirm.tap() }
+        try require(undo.exists || undo.waitForExistence(timeout: 10))
+        try require(undo.isHittable)
         try picture("14 Cleared")
+        try require(card.waitForNonExistence(timeout: 15))
         let final = try await reconnectedWitness(base)
         try require(final.allowed == 2)
         try require(final.sent == 5)
