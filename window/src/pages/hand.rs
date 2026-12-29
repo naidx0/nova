@@ -137,6 +137,7 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
         text,
         pictures: it.pictures,
         seen: it.seen,
+        sign_in: it.sign_in,
         signed,
         extended,
         set: None,

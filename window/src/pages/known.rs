@@ -45,6 +45,9 @@ pub struct Visit {
     /// The person marked it, in this folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mark: Option<String>,
+    /// They did so in Nova, whatever another browser knew of it before or after.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    starred: bool,
     /// Something of it came over from another browser, and so much is the person's own in Nova.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     own: Option<Own>,
@@ -185,6 +188,11 @@ impl Known {
             if brought && it.own.is_none() && it.times > 0 && is_none(&it.parts) && it.icon.is_none() {
                 it.own = Some(Own::default());
             }
+            // So stood a bookmark whose history was removed. Those of Nova itself were in no folder at first, and were opened.
+            let in_folder = it.mark.as_ref().is_some_and(|it| !it.is_empty());
+            if brought && it.own.is_none() && it.times == 0 && in_folder && !it.starred {
+                it.own = Some(Own::default());
+            }
             it.lowers();
         }
         let icons = kept.iter().filter_map(|(name, png)| Some((name.strip_prefix(ICON)?.to_owned(), pixels(png)?)));
@@ -252,6 +260,8 @@ impl Known {
         for page in all {
             let address = || page.address.clone();
             let it = self.all.entry(address()).or_insert_with(|| Visit { address: address(), ..Visit::default() });
+            // Until this was written down one could tell it only as long as nothing came over.
+            it.starred |= it.mark.is_some() && it.own.is_none();
             it.own = Some(it.own());
             (it.times, it.last) = (it.times.max(page.times), it.last.max(page.last));
             it.mark = it.mark.take().or(page.folder);
@@ -277,7 +287,8 @@ impl Known {
         self.all.retain(|_, it| {
             let Some(own) = it.own else { return true };
             gone.push(it.clone());
-            (it.times, it.last, it.own) = (own.times, own.last, None);
+            // A bookmark that was never opened here still came from there.
+            (it.times, it.last, it.own) = (own.times, own.last, (own.times == 0).then_some(own));
             it.times > 0 || it.mark.is_some()
         });
         self.folders.take();
@@ -322,6 +333,14 @@ impl Known {
             sites.into_iter().map(|it| it.1.address.clone()).collect()
         });
         all.iter().filter_map(|it| self.all.get(it))
+    }
+
+    /// A bookmark that the person made in Nova, or opened there since it came over. The visit may stand under a shorter
+    /// address, or under the safe one that the site led to.
+    pub fn is_theirs(&self, it: &Visit) -> bool {
+        let safe = it.address.replacen("http://", "https://", 1);
+        let been = |at: &str| self.all.get(key(at)).is_some_and(|it| it.own().times > 0);
+        it.starred || it.own.is_none() || it.own().times > 0 || been(&it.address) || been(&safe)
     }
 
     pub fn is_marked(&self, address: &str) -> bool {
@@ -396,6 +415,7 @@ impl Known {
         let new = || Visit { address: address.into(), title: title.into(), ..Visit::default() };
         let it = self.all.entry(address.into()).or_insert_with(new);
         it.mark = on.then(String::new);
+        it.starred = on;
         it.lowers();
         self.folders.take();
         if !on && it.times == 0 {

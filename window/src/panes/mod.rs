@@ -30,6 +30,8 @@ mod holds;
 
 /// A talk beside its side, and the side: no narrower than this.
 pub const WITH_SIDE: (f32, f32) = (480.0, 328.0);
+/// Three sessions beside each other, or more: each no narrower than this.
+const EACH: f32 = 420.0;
 /// In a window that is narrower the side lies over its talk.
 pub const OVER: f32 = 900.0;
 
@@ -99,18 +101,27 @@ fn stood(doc: &Document, pane: NodeId, words: bool) -> Stood {
 #[cfg(test)]
 thread_local! { pub static FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-// A middle column gives four points to each divider.
-fn needs(nova: &Nova, room: f32) -> impl Fn(&Pane) -> f32 + Copy + '_ {
+/// So many sessions have room beside each other, also when one fills it now: the list comes back with the others.
+pub fn most_beside(nova: &Nova) -> usize {
+    let list = if nova.narrow { 0.0 } else { nova.left_wide() };
+    let room = nova.wide - list - BESIDE - reach::panel(nova);
+    ((room + GAP) / (EACH + GAP)) as usize
+}
+
+// A middle column gives four points to each divider. Of three sessions or more in `shown` none gives its room to a page.
+fn needs<'a>(nova: &'a Nova, room: f32, shown: &Tab) -> impl Fn(&Pane) -> f32 + Copy + use<'a> {
     let tab = nova.desk.tab();
+    let sessions = shown.sessions_beside();
+    let least = if sessions > 2 && shown.panes().len() > sessions { EACH + GAP } else { 368.0 };
     move |p: &Pane| match p.view {
         _ if tab.is_some_and(|t| !t.tools(p.id).is_empty()) => {
             if nova.wide < OVER { room } else { WITH_SIDE.1 }
         }
         View::Thing(id) if talks(nova, id) && nova.desk.aside(p.id) == Some(Aside::Shown) => {
-            if tab.is_some_and(|t| t.full.is_some() || t.panes().len() > 2) { 368.0 } else { WITH_SIDE.0 }
+            if tab.is_some_and(|t| t.full.is_some() || t.panes().len() > 2) { least } else { WITH_SIDE.0 }
         }
-        View::New(_) => 368.0,
-        View::Thing(id) if talks(nova, id) => 368.0,
+        View::New(_) => least,
+        View::Thing(id) if talks(nova, id) => least,
         _ => 328.0,
     } / room.max(1.0)
 }
@@ -142,9 +153,9 @@ impl Panes {
             - reach::panel(nova);
         // A narrow window has eight points free on both sides. The list already occupies the left margin otherwise.
         let across = room + if nova.narrow || nova.large() { 0.0 } else { 8.0 };
-        let needs = needs(nova, room);
         let folded = crate::first::folded(nova);
-        let (shown, behind) = tab.map(|t| t.fitting(|tab| folded.is_some() || tab.fit_width(needs))).unzip();
+        let (shown, behind) =
+            tab.map(|t| t.fitting(|tab| folded.is_some() || tab.fit_width(needs(nova, room, tab)))).unzip();
         let behind = behind.unwrap_or_default();
         // The command centre is in no tab.
         let whole = Place { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
@@ -226,7 +237,7 @@ impl Panes {
                         {|doc: &mut Document, at| host(doc, at, key(pane), words(nova, pane.view).then(|| wide(pane.area, across)), &mut hosts)}
                     </section>
                 }
-                for (line, ends) in shown.iter().filter(|_| folded.is_none()).flat_map(|t| t.dividers().into_iter().map(|it| (it, if it.down { (0.0, 1.0) } else { t.ends(&it, needs) }))), key = line.id {
+                for (line, ends) in shown.iter().filter(|_| folded.is_none()).flat_map(|t| t.dividers().into_iter().map(|it| (it, if it.down { (0.0, 1.0) } else { t.ends(&it, needs(nova, room, t)) }))), key = line.id {
                     <div class="between" style={between(line)}>
                         {|doc: &mut Document, at| divider(doc, at, line, ends)}
                     </div>
@@ -618,6 +629,9 @@ fn split(nova: &mut Nova, id: PaneId, side: Side) {
     });
 }
 
+/// One name for it, wherever it stands.
+pub const BESIDE_IT: &str = "New session beside";
+
 const HIDES: &str = "Hide the side";
 const SHOWS: &str = "Show the side";
 
@@ -642,7 +656,7 @@ fn turns(nova: &mut Nova, id: PaneId, shown: bool, waiting: Option<PaneId>) {
         // Fitting keeps the pane with the keyboard. Move it only if the requested side would be left behind.
         if let Some(side) = side
             && crate::first::folded(nova).is_none()
-            && tab.fitting(|t| t.fit_width(needs(nova, room))).1.iter().any(|p| p.id == side)
+            && tab.fitting(|t| t.fit_width(needs(nova, room, t))).1.iter().any(|p| p.id == side)
         {
             nova.act(|d| d.focus_pane(side));
         }
@@ -694,13 +708,19 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
         thing
             .filter(|it| keep::can(nova, *it))
             .map(|it| item(Icon::FileText, keep::NAME, move |n| keep::open(n, it, format!("more-{id}")))),
+        thing.and_then(|it| crate::talk::may::line(nova, it, format!("more-{id}"))),
         thing
             .filter(|it| nova.desk.thing(*it).is_some_and(|it| it.allowed))
             .map(|it| item(Icon::Undo, words::DISALLOW, move |n| n.act(|d| d.disallow(it)))),
     ];
     let place = [
-        Some(item(Icon::Split, "Split to the right", move |n| split(n, id, Side::Right)).keys(&here("Ctrl+D"))),
-        Some(item(Icon::SplitBelow, "Split below", move |n| split(n, id, Side::Down)).keys(&here("Ctrl+Shift+D"))),
+        // A press here has already brought this pane to the front, so what could not begin does not stand there.
+        nova.desk.has_room_beside().then(|| {
+            item(Icon::Split, BESIDE_IT, move |n| n.act_then_type(|d| d.begin_beside(Some(id)))).keys(&here("Ctrl+D"))
+        }),
+        Some(
+            item(Icon::SplitBelow, "New session below", move |n| split(n, id, Side::Down)).keys(&here("Ctrl+Shift+D")),
+        ),
         nova.desk
             .talk_of(id)
             .map(|_| item(Icon::Globe, "A page beside it", move |n| n.act_then_type(|d| d.open_tool(id, Opens::Page)))),

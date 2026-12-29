@@ -168,6 +168,35 @@ fn a_step_that_waits_says_what_an_answer_sets_free() {
     assert_eq!(w.app.desk.step_of(helper).unwrap().1.words, "Ask for the hours");
 }
 
+/// The list puts first what most hangs on. The key goes by how long each waits, whatever hangs on it.
+#[test]
+fn the_key_goes_to_who_waited_longest_and_not_to_what_the_list_puts_first() {
+    let mut w = World::new(&["Ask for the hours", "Build the page", "Test it", "Tell people"]);
+    let space = w.all[0].spaces()[0];
+    let asks = |w: &mut World, name: &str, from: Option<ThingId>| {
+        let thing = w.all[0].thread(space, name);
+        w.all[0].now += 1_000;
+        w.all[0].change(thing, |it| (it.from, it.mark) = (from, Mark::Asks));
+        thing
+    };
+    let longest = asks(&mut w, "Another session", None);
+    let home = w.home;
+    let helper = asks(&mut w, "Ask for the hours", Some(home));
+    let mut plan = w.kept();
+    plan.steps.iter_mut().for_each(|step| step.due = true);
+    (plan.steps[0].by, plan.steps[0].state, plan.steps[0].due) = (By::Helper(None), State::Waits, false);
+    plan.steps[0].thing = Some(helper);
+    w.says(plan);
+    w.rest();
+    assert_eq!(w.app.desk.needs(), [Need::Asks(helper), Need::Asks(longest)]);
+    let went = [(); 2].map(|()| {
+        w.app.desk.run(Command::Waiting);
+        w.rest();
+        w.app.desk.front()
+    });
+    assert_eq!(went, [longest, helper].map(View::Thing));
+}
+
 #[test]
 fn what_holds_up_most_comes_first_and_can_be_put_away_on_every_device() {
     let mut w = World::new(&["Ask for the hours", "Build the page", "Test it", "Tell people"]);
@@ -371,8 +400,11 @@ fn a_plan_that_waits_for_start_comes_at_the_box_until_the_talk_goes_on() {
     assert!(!comes(&world), "the person wrote it on its page");
     let did = |no: Option<&str>| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Plan,
             thing: Some(home),
             name: "Prices".into(),

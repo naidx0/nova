@@ -253,7 +253,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, through: &Through, at
             }
             if reply.is_none() && !card.busy {
                 <div class="need-acts" class:tall={card.tall}>
-                    <div class="need-answers" class:tall={card.tall} class:long={long}>
+                    <div class="need-answers" class:tall={card.tall} class:long={long} class:need-bare={card.allows}>
                         for (n, it) in card.answers.iter().enumerate(), key = key_of(&it.does, n) {
                             <div>{|doc: &mut Document, at| answer(doc, at, card, n, it, ticked.map(|it| it.1.contains(&(n as u32))))}</div>
                         }
@@ -321,7 +321,7 @@ fn answer(doc: &mut Document, at: NodeId, card: &Card, n: usize, it: &Button, ti
             role={if ticked.is_some() { "checkbox" } else { "button" }} aria-checked={ticked.map(|it| it.to_string())}
             on:click={press(move |n| presses(n, &button))}>
             <span class="need-answer-words"><span>{&it.words}</span>if !it.note.is_empty() { <span class="need-note">{&it.note}</span> }</span>
-            if n < 9 { <kbd>{(n + 1).to_string()}</kbd> }
+            if n < 9 && !card.allows { <kbd>{(n + 1).to_string()}</kbd> }
         </button>
     )
 }

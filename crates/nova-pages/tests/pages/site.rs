@@ -441,6 +441,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             <button onclick=\"opener.postMessage('ada','*');window.close()\">As Ada, in the window</button>")),
         "/shop-in" => ("Set-Cookie: wl=8c1; Max-Age=2592000; Path=/; HttpOnly\r\nLocation: /shop\r\n".into(), String::new()),
         // Another port is another site for Nova, and the engine gives it the same cookies.
+        "/in-a-shadow" => page("<h1>Till</h1><div id=till></div><script>const a=till.attachShadow({mode:'open'});a.innerHTML='<p>Whose?</p><div></div>';a.lastChild.attachShadow({mode:'open'}).innerHTML='<label>Password <input type=password></label>'</script>"),
+        "/around-a-form" => page(&format!("<h1>Around</h1><section id=card><h2>Card</h2><iframe title=Inside width=400 height=300 src='http://localhost:{port}/stays'></iframe></section>")),
         "/holds" => page(&format!("<h1>Around</h1><iframe title=Inside width=600 height=300 src='http://localhost:{port}/door'></iframe>")),
         "/frames" => page(&format!("<h1>Around</h1><iframe title=Inside width=600 height=300 src='http://127.0.0.1:{query}/home'></iframe>")),
         // Its form stays whatever is written, with a way out beside it.

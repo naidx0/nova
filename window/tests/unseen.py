@@ -1,5 +1,5 @@
 """The real window on a Mac where nobody sees it (`unseen.m`): start it, press in it, and take a picture of it."""
-import json, os, pathlib, re, shutil, signal, socket, subprocess, tempfile, time
+import atexit, contextlib, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORK = pathlib.Path(tempfile.mkdtemp(prefix="nova-unseen-"))
@@ -16,15 +16,51 @@ def until(so, most=10.0):
 def helper():
     made = WORK / "unseen.dylib"
     if not made.exists():
-        subprocess.run(["clang", "-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "QuartzCore", "-framework", "Carbon", "-framework", "Metal", HERE / "unseen.m", "-o", made], check=True)
+        subprocess.run(["clang", "-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "QuartzCore", "-framework", "Carbon", "-framework", "Metal",
+                        "-F/System/Library/PrivateFrameworks", "-framework", "SkyLight", HERE / "unseen.m", "-o", made], check=True)
     return made
+
+
+def locked():
+    said = subprocess.run(["ioreg", "-n", "Root", "-d1"], capture_output=True, text=True).stdout
+    if "IOConsoleUsers" not in said: raise SystemExit("the system does not say whether the screen is locked")
+    return '"CGSSessionScreenIsLocked"=Yes' in said
 
 
 def awake():
     """Behind a locked screen no window is drawn. Nobody unlocks it for a walk."""
-    said = subprocess.run(["ioreg", "-n", "Root", "-d1"], capture_output=True, text=True).stdout
-    if '"CGSSessionScreenIsLocked"=Yes' in said:
-        print("NOT RUN: the screen is locked"); raise SystemExit(3)
+    if locked(): print("NOT RUN: the screen is locked"); raise SystemExit(3)
+
+
+# Whether the screen was locked when a walk that measures began. None: this one does not measure.
+screen = None
+
+
+# It was locked or unlocked meanwhile, also when it is again as it was.
+turned = False
+
+
+def watches():
+    global turned
+    while not turned:
+        time.sleep(2)
+        try: turned = locked() != screen
+        except SystemExit: turned = True
+
+
+def measures():
+    """For a walk that measures and takes no picture of the screen: it goes on behind a locked one, and there the window is told to
+    draw by itself. It is in sight for the system in both, for one that is hidden draws nothing and looks cheap."""
+    global awake, screen
+    awake, screen = lambda: None, locked()
+    # Not tried yet behind a screen that is really locked. One that draws nothing there ends in NOT MEASURED.
+    if screen: os.environ.setdefault("NOVA_UNSEEN_LOCKED", "seen")
+    threading.Thread(target=watches, daemon=True).start()
+    print("measured", "behind a locked screen" if screen else "on an open screen", os.environ.get("NOVA_UNSEEN_LOCKED", ""), file=sys.stderr)
+
+
+# An installed Nova is told so by its description, or by the Nova that starts it (`nova_first::lean`).
+INSTALLED = {"MallocSpaceEfficient": "1"}
 
 
 # Every program with which Nova starts an agent, and `gh`, which has the person's account.
@@ -41,6 +77,19 @@ def stand_ins(at):
     return at
 
 
+UNITS = {"B": 1e-6, "KB": 1 / 1024, "MB": 1, "GB": 1024}
+
+
+def kinds(pid):
+    """What counts against a program, by kind, in MB, and all that `footprint` said of it."""
+    said = subprocess.run(["footprint", str(pid)], capture_output=True, text=True).stdout
+    line = r"^\s*([\d.]+) (B|KB|MB|GB)\s+[\d.]+ (?:B|KB|MB|GB)\s+[\d.]+ (?:B|KB|MB|GB)\s+\d+\s+(.+?)\s*$"
+    found = {kind: float(n) * UNITS[unit] for n, unit, kind in re.findall(line, said, re.M)}
+    # Nothing is no number: it would count as 0 MB.
+    if not found: raise SystemExit(f"NOT MEASURED: the system does not say what {pid} holds")
+    return found, said
+
+
 def ends(at):
     """Whatever still has this folder of a walk in its line, by its number. The folder is new each time, so it is ours alone."""
     said = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace").stdout
@@ -48,6 +97,18 @@ def ends(at):
         if re.search(re.escape(str(at)) + r"(?![\w.-])", line) and int(number) != os.getpid():
             try: os.kill(int(number), signal.SIGKILL)
             except OSError: pass
+
+
+tooks = []
+
+
+@atexit.register
+def verdict():
+    """The first thing that is registered is the last that runs, so whatever the walk tidies up is done."""
+    if not tooks: return
+    # Nobody may read any more what it says. It is red all the same.
+    try: sys.stdout.flush(); sys.stderr.flush()
+    finally: os._exit(1)
 
 
 class Nova:
@@ -61,8 +122,10 @@ class Nova:
         free = socket.socket(); free.bind(("127.0.0.1", 0)); port = free.getsockname()[1]; free.close()
         env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(helper()), "NOVA_UNSEEN_PIPE": str(pipe), **more}
         env["PATH"] = f"{stand_ins(self.at / 'agents')}:{env['PATH']}"
+        # With NOVA_UNSEEN_CHILDREN a Nova that this one starts writes there, too. Without, nothing is known of that one.
+        env["NOVA_UNSEEN_LOG"] = str(self.at / "log")
         words = [str(exe), *(["--control", str(port)] if drives else []), "--data", str(self.data), "--pretend"]
-        self.run = subprocess.Popen(words, stdout=open(self.at / "log", "wb"), stderr=subprocess.STDOUT, env=env)
+        self.run = subprocess.Popen(words, stdout=open(self.at / "log", "ab"), stderr=subprocess.STDOUT, env=env)
         self.pipe = open(pipe, "r+b", buffering=0)
         self.line = None
         if not drives:
@@ -90,6 +153,16 @@ class Nova:
             said = self.does(line)
             if not said.get("ok"): raise SystemExit(f"{line}: {said}")
         time.sleep(rest)
+
+    @contextlib.contextmanager
+    def draws(self, what, least=5):
+        """What is done within has to give `least` pictures a second. Else what was measured is worth nothing."""
+        look = lambda: (self.does("stats")["frames"], time.time())
+        many, at = look()
+        yield
+        now, then = look()
+        if now - many < least * (then - at): raise SystemExit(f"NOT MEASURED: {now - many} pictures in {then - at:.0f} s ({what})")
+        print(f"  drew {(now - many) / (then - at):.0f} pictures a second: {what}", file=sys.stderr, flush=True)
 
     def all(self, what): return self.does(f"tree {what}").get("nodes") or []
     def has(self, what): return any(it["rect"][2] > 0 for it in self.all(what))
@@ -122,7 +195,17 @@ class Nova:
         except subprocess.TimeoutExpired: self.run.kill()
         # Its engine outlives a window. This one is ours alone.
         ends(self.data)
+        self.took()
         shutil.rmtree(self.at, ignore_errors=True)
 
+    def took(self):
+        """Once it has ended: whether whoever sits at this Mac wrote into a window that they do not see. However the walk ends
+        after that, it is red."""
+        if (self.at / "log").exists() and (all_ := re.findall(r"^TOOK THE KEYBOARD (\d+)", self.log(), re.M)):
+            tooks.append(self)
+            print(f"NOT WELL: it took the keyboard of the person at this Mac: {', '.join(all_)}", flush=True)
+
     def __enter__(self): return self
-    def __exit__(self, *_): self.end()
+    def __exit__(self, kind, *_):
+        self.end()
+        if turned and not kind: raise SystemExit("NOT MEASURED: the screen was locked or unlocked on the way")

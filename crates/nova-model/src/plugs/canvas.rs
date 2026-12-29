@@ -205,7 +205,9 @@ fn line(it: &Value, by: &HashMap<&str, &Value>, frames: &[Frame], id: &impl Fn(&
         let frame = frames.iter().find(|one| one.edge.is_some() && one.edge == it.as_str());
         frame.map_or_else(|| id(it), |it| id(&it.id.into()))
     };
-    let form = is["form"].as_str().unwrap_or(kind);
+    // An arrow without a head is a line that stays at its shapes.
+    let is_bare = kind == "arrow" && ["start", "end"].iter().all(|it| is["heads"][it].is_null());
+    let form = if is_bare { "line" } else { is["form"].as_str().unwrap_or(kind) };
     let form = clip(FORMS.iter().find(|it| it.1 == form).map_or(form, |it| it.0), LETTERS);
     let mut out = format!("{} {form}", id(&it["id"]));
     if let Some(parent) = it.get("parent").filter(|it| !it.is_null()) {
@@ -238,9 +240,12 @@ fn line(it: &Value, by: &HashMap<&str, &Value>, frames: &[Frame], id: &impl Fn(&
         _ => {}
     }
     let words = [&is["label"]["text"], &is["label"], &is["text"]].into_iter().find_map(Value::as_str).unwrap_or("");
-    if !words.is_empty() {
-        let words: String = words.chars().take(WORDS).collect();
-        out += &format!(" {words:?}");
+    let some = |it: &str| it.chars().take(WORDS).collect::<String>();
+    // A box says its name in bold, and below it what is about it.
+    match words.split_once('\n').filter(|_| is["label"]["style"]["bold"] == true) {
+        Some((name, about)) => out += &format!(" {:?} about {:?}", some(name), some(about)),
+        None if !words.is_empty() => out += &format!(" {:?}", some(words)),
+        None => {}
     }
     out
 }
@@ -255,7 +260,8 @@ mod tests {
         let file = json!({"stencil": 3, "snapshot": {"format": 1, "shapes": [
             {"id": "aaaa111122223333", "index": "a2", "x": 180.4, "y": 50.0, "type": "arrow", "props": {
                 "start": {"point": [0.0, 0.0], "bind": {"target": "bbbb111122223333", "anchor": [0.5, 0.5]}},
-                "end": {"point": [100.0, 20.0]}, "stroke": {"color": "@0", "width": 2.0}, "label": "pays"}},
+                "end": {"point": [100.0, 20.0]}, "stroke": {"color": "@0", "width": 2.0}, "label": "pays",
+                "heads": {"end": "open"}}},
             {"id": "bbbb111122223333", "index": "a1", "x": 0.0, "y": 0.0, "type": "geo", "props": {
                 "form": "rect", "w": 180.0, "h": 100.0, "stroke": {"color": "#60a5fa", "width": 2.0}, "fill": "@8",
                 "label": {"text": "Check\nout"}}},
@@ -272,6 +278,30 @@ mod tests {
                 r#"bbbc text at 5,9 size 40,20 red "Later""#,
             ]
         );
+    }
+
+    /// Nova writes both into one box, the first line in bold. Whoever reads it hears which is which, and can name either.
+    #[test]
+    fn a_box_says_its_name_and_what_there_is_about_it() {
+        let geo = |id: &str, bold: bool, text: &str| {
+            json!({"id": id, "index": id, "x": 0.0, "y": 0.0, "type": "geo", "props": {"form": "rect", "w": 240.0,
+                "h": 100.0, "stroke": {"color": "@0", "width": 2.0}, "label": {"text": text, "style": {"bold": bold}}}})
+        };
+        let long = "it ".repeat(WORDS);
+        let shapes = [
+            geo("a000", true, "Till\nTakes the card\nand cash"),
+            geo("b000", true, "Till"),
+            geo("c000", false, "Till\nTakes the card"),
+            geo("d000", true, &format!("Till\n{long}")),
+        ];
+        let says = says(json!({"stencil": 3, "snapshot": {"format": 1, "shapes": shapes}}).to_string().as_bytes());
+        let says = says.unwrap();
+        let words: Vec<_> = says.lines().skip(1).map(|it| it.split_once(" size 240,100 ").unwrap().1).collect();
+        assert_eq!(
+            words[..3],
+            [r#""Till" about "Takes the card\nand cash""#, r#""Till""#, r#""Till\nTakes the card""#]
+        );
+        assert_eq!(words[3], format!("\"Till\" about {:?}", &long[..WORDS]));
     }
 
     /// A frame is one line, and each says on which it lies. What is in a group is told where it stands on the paper.
@@ -300,7 +330,11 @@ mod tests {
             geo("d001", Some("d000"), [20.0, 30.0, 50.0, 50.0], words("Part")),
             {"id": "e000", "index": "e000", "x": 0.0, "y": 0.0, "type": "arrow", "props": {
                 "start": {"point": [0.0, 0.0], "bind": {"target": "c000", "anchor": [0.5, 0.5]}},
-                "end": {"point": [1.0, 1.0], "bind": {"target": "a001", "anchor": [0.5, 0.5]}}}}
+                "end": {"point": [1.0, 1.0], "bind": {"target": "a001", "anchor": [0.5, 0.5]}},
+                "heads": {"end": "open"}}},
+            {"id": "f000", "index": "f000", "x": 0.0, "y": 0.0, "type": "arrow", "props": {
+                "start": {"point": [0.0, 0.0], "bind": {"target": "b000", "anchor": [0.5, 0.5]}},
+                "end": {"point": [1.0, 1.0], "bind": {"target": "c000", "anchor": [0.5, 0.5]}}}}
         ]}});
         let says = says(file.to_string().as_bytes()).unwrap();
         let lines: Vec<_> = says.lines().skip(1).collect();
@@ -313,6 +347,7 @@ mod tests {
                 "d000 group at 1000,500",
                 r#"d001 box in d000 at 1020,530 size 50,50 "Part""#,
                 "e000 arrow from c000 to a000",
+                "f000 line from b000 to c000",
             ]
         );
     }

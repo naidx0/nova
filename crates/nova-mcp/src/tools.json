@@ -143,7 +143,7 @@
   },
   {
     "name": "open",
-    "description": "Show the person a page or file, or a command or server that runs on (\"$ npm run dev\"): they do not see your shell.",
+    "description": "Show the person a page, file, session, mail:12, inbox, settings or server that runs on (\"$ npm run dev\"): they do not see your shell.",
     "inputSchema": {
       "type": "object",
       "properties": {

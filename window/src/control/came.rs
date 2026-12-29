@@ -18,7 +18,8 @@ use nova_desk::{
 use nova_model::brain::{
     DoFeed, DoTalk, Entry as Said, Feed, Kind, Look, Pull, Sorting, Stand, Talk, Which, repeats_from,
 };
-use nova_model::{Decided, DecisionId, MAIL, Ms, Server, ServerId, servers::DoServer};
+use nova_model::tools::Lead;
+use nova_model::{Decided, DecisionId, HostId, MAIL, Ms, Server, ServerId, servers::DoServer};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
 use stencil_window::system::{OpenDialog, Pick};
@@ -374,16 +375,22 @@ fn sees(nova: &mut Nova, worth: bool) {
         }
     });
     if worth {
-        nova.later(|doc, _| {
-            if let Some(field) = doc.get_element_by_id(FIND) {
-                doc.set_input_value(field, "");
-            }
-        });
+        empties(nova);
     }
+}
+
+/// Nothing is looked for any more, and the field says so.
+pub fn empties(nova: &mut Nova) {
+    nova.later(|doc, _| {
+        if let Some(field) = doc.get_element_by_id(FIND) {
+            doc.set_input_value(field, "");
+        }
+    });
 }
 
 fn finds(nova: &mut Nova, text: &str) {
     change(nova, |page, d| {
+        page.led = None;
         // It is looked for in what came in, and not among those that work.
         if !page.mail && !text.is_empty() {
             page.only = None;
@@ -461,19 +468,40 @@ pub fn knows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 
 /// Somebody waits with this, and one pressed the card that said so.
 pub fn comes_to(nova: &mut Nova, id: Id) {
-    let card = nova.desk.waiting_one(id).and_then(|it| it.card);
+    let one = nova.desk.waiting_one(id).map(|it| (it.card, it.title.clone()));
+    let (card, about) = one.unwrap_or_default();
+    let Some(card) = card else { return goes_to(nova, id, &about) };
     looks(nova, |it| it.words.clear());
-    let Some(card) = card else { return table::shows_beside(nova, Is::Talk(id)) };
     table::shows_beside(nova, Is::Asks(Asked::Need(Need::Decision(card))));
 }
 
 /// Where something was said. One that is not in the list is looked for by what it is about.
 fn goes_to(nova: &mut Nova, talk: Id, about: &str) {
     looks(nova, |it| it.words.clear());
-    if nova.desk.came().of(talk).is_none() {
-        return finds(nova, about);
-    }
-    table::shows_beside(nova, Is::Talk(talk));
+    change(nova, |page, d| {
+        page.led = Some((talk, about.to_owned()));
+        // What came last may be older than the letter, and with nothing to look for no other look follows.
+        if about.is_empty() && d.came().of(talk).is_none() {
+            d.look_at_came();
+        }
+    });
+}
+
+/// An agent leads to a letter, or to what is found with these words.
+pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
+    nova.act(|d| d.go(View::Control));
+    super::itself::on_page(nova, move |n| match (lead, on) {
+        (Some(Lead::Letter(at, about)), Some(on)) => {
+            let id = Id { on, n: at };
+            if n.desk.waiting_one(id).is_some_and(|it| it.card.is_some()) {
+                comes_to(n, id);
+            } else {
+                goes_to(n, id, &about);
+            }
+        }
+        (Some(Lead::Inbox(words)), _) if !words.is_empty() => looks(n, |it| it.words = words),
+        _ => {}
+    });
 }
 
 fn back(doc: &mut Document, at: NodeId) -> NodeId {

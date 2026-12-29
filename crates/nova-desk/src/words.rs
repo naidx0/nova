@@ -145,6 +145,8 @@ pub const AT_ITS_LIMIT: &str = "At its limit";
 pub const ANSWERED: &str = "That was answered already";
 pub const UNDO: &str = "Undo";
 pub const TAKEN_BACK: &str = "taken back";
+/// Of a drawing.
+pub const UNSEEN: &str = "new since you closed it";
 pub const OWN_WORDS: &str = "Or say it in your own words";
 /// The same where only a yes or a no counts.
 pub const INSTEAD: &str = "Or say what to do instead";
@@ -192,6 +194,8 @@ pub const NO_PLAN: &str = "Nothing known yet";
 pub const NO_PLAN_YET: &str = "Sign in to see your plan";
 /// Who is away. One sits at this computer, so of the two only Nova's engine can be gone there.
 pub const ENGINE: &str = "Nova's engine";
+/// In the note of an older engine, after the name of the agent.
+pub const RESTED: &str = " had nothing to do for a while, so Nova ended its program.";
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// The computer did not take what they chose, and a question is open.
@@ -549,6 +553,8 @@ pub fn named(did: &Did) -> String {
         return rest.split_once(": ").map_or_else(|| rest.into(), |(when, what)| format!("{what}, {when}"));
     }
     match &*did.name {
+        // The words of a letter, as they are.
+        name if did.leads.is_some() => name.into(),
         name if end_of(name).is_some() => GONE.into(),
         name if is_file => plugs::called(name).into(),
         name => by_name(without_scheme(name).unwrap_or(name)),
@@ -705,7 +711,9 @@ fn drew(all: &[&Did]) -> String {
     let more = if names.len() > 1 { format!(" and {} more", names.len() - 1) } else { String::new() };
     let what = shapes(of).map(|it| format!("{it} on ")).unwrap_or_default();
     let verb = if what.is_empty() && !well.is_empty() { "drew on" } else { deed(of[0]) };
-    format!("{} {what}{}{more}", verb.to_lowercase(), of[0].name)
+    let unseen = well.iter().filter_map(|it| it.drew.as_ref()).any(|it| it.unseen);
+    let unseen = if unseen { format!(", {UNSEEN}") } else { String::new() };
+    format!("{} {what}{}{more}{unseen}", verb.to_lowercase(), of[0].name)
 }
 
 /// Work in one sentence, each kind where it came first: "Read 6 files, ran 31 commands, changed 2 files". One thing alone
@@ -853,6 +861,8 @@ pub fn answers_next(name: &str) -> String {
 
 /// Under a message that the agent has or gets at once: it reads between two steps.
 pub const READS_SOON: &str = "Reads it after this step";
+/// Beside a message that waits for a command, whose name can be as long as a page.
+pub const AFTER_STEP: &str = "After this step";
 /// The same where nobody has seen yet when it reads.
 pub const SENT: &str = "Sent";
 /// Under one that was said into the work, once it is read.
@@ -1260,9 +1270,9 @@ pub fn into_it(ms: Ms) -> String {
     }
 }
 
-/// How old numbers are that one looks at.
+/// How old numbers are that one looks at. New ones say nothing.
 pub fn said(ms: Ms) -> String {
-    if ms < 60_000 { "Just now".into() } else { passed(ms) }
+    if ms < 60_000 { String::new() } else { passed(ms) }
 }
 
 /// From then on numbers are old.
@@ -1566,6 +1576,9 @@ pub fn drawing(shown: &str, waits: &str) -> Option<(usize, String)> {
     Some((from, ends.iter().rev().fold(code.to_owned(), |all, end| all + end)))
 }
 
+/// As many letters are as wide as the sign of a link.
+const SIGN: usize = 3;
+
 /// The longest word and the longest cell of each column of each table, in letters, by its rows so far. A cell that needs more
 /// gives its column some to spare, so that this is seldom, and none gets narrower again.
 pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
@@ -1586,8 +1599,11 @@ pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
             let letters = |it: &str| {
                 it.chars().count() + it.chars().filter(|c| c.is_uppercase() || "mw".contains(*c)).count().div_ceil(2)
             };
+            // The sign of a link stands before its first word and never without it.
+            let sign = if cell.contains("](") || cell.contains("://") { SIGN } else { 0 };
             let cell = nova_model::plain(cell);
-            let (word, long) = (cell.split_whitespace().map(letters).max().unwrap_or(0), letters(&cell).max(3));
+            let (word, long) =
+                (cell.split_whitespace().map(letters).max().unwrap_or(0) + sign, letters(&cell).max(3) + sign);
             match columns.get_mut(i) {
                 Some(it) => *it = [it[0].max(word), if long > it[1] { long + long / 4 } else { it[1] }],
                 None => columns.push([word, long + long / 4]),
@@ -1855,6 +1871,20 @@ fn goes_on(line: &str) -> bool {
     number || begins || ["- ", "* ", "+ ", "|", ">", "```", "---"].iter().any(|it| line.starts_with(it))
 }
 
+/// Where the pictures lie that an answer shows: `![The till](shots/till.png)`.
+pub(crate) fn pictures_in(text: &str) -> Vec<String> {
+    let to = |it: &str| {
+        let to = it.split_once("](")?.1;
+        let to = match to.strip_prefix('<') {
+            Some(to) => to.split_once('>')?.0,
+            // A title can stand behind it.
+            None => to.split([')', ' ', '\n']).next()?,
+        };
+        Some(nova_model::files::plain(to))
+    };
+    text.split("![").skip(1).filter_map(to).collect()
+}
+
 /// The file citations an agent put in an answer. Leave the stored words intact.
 pub fn citations(text: &str, live: bool) -> Cow<'_, str> {
     file_citations(text, live, false)
@@ -2046,6 +2076,58 @@ fn helpers(text: &str, who: impl Fn(&str) -> Option<(String, usize)>, copy: bool
         (done, at) = (end, end);
     }
     if done == 0 { Cow::Borrowed(text) } else { Cow::Owned(out + &text[done..]) }
+}
+
+/// A bare address in a table reads as its site and the first part behind it, or it takes the room of all other columns.
+pub fn short_links(text: &str) -> Cow<'_, str> {
+    if !text.contains("://") || !text.contains('|') {
+        return text.into();
+    }
+    let (mut out, mut code) = (String::with_capacity(text.len()), false);
+    for line in text.split_inclusive('\n') {
+        let row = line.trim_start();
+        code ^= row.starts_with("```") || row.starts_with("~~~");
+        if code || !row.starts_with('|') { out += line } else { short_in(line, &mut out) }
+    }
+    if out == text { text.into() } else { out.into() }
+}
+
+fn short_in(line: &str, out: &mut String) {
+    let mut done = 0;
+    for (at, _) in line.match_indices("http") {
+        let ends = |c: char| c.is_whitespace() || "|()[]<>\"`".contains(c);
+        let whole = line[at..].split(ends).next().unwrap_or_default();
+        let url = whole.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_']);
+        let Some(short) = short_address(url).filter(|_| at >= done && !in_code(&line[..at])) else { continue };
+        let (before, after) = (&line[done..at], &line[at + url.len()..]);
+        if line[at + whole.len()..].starts_with('(') {
+            continue;
+        }
+        // The agent wrote it as its own name.
+        let named = before.ends_with('[') && after.starts_with(&format!("]({url})"));
+        let pointed = before.ends_with('<') && after.starts_with('>');
+        let opens = before.rfind('[') > before.rfind(']');
+        if !named
+            && (opens
+                || before.ends_with("](")
+                || before.ends_with(|c: char| c.is_alphanumeric() || "/=\"".contains(c)))
+        {
+            continue;
+        }
+        let begins = before.len() - usize::from(named || pointed);
+        let name: String =
+            short.chars().flat_map(|c| "\\[]*_`<~".contains(c).then_some('\\').into_iter().chain([c])).collect();
+        *out += &format!("{}[{name}]({url})", &before[..begins]);
+        done = at + url.len() + if named { url.len() + 3 } else { usize::from(pointed) };
+    }
+    out.push_str(&line[done..]);
+}
+
+/// "x.com/someone" of a whole address.
+pub fn short_address(url: &str) -> Option<String> {
+    let (_, name) = address(url).filter(|_| url.starts_with("http://") || url.starts_with("https://"))?;
+    let path = url.split_once("://")?.1.split(['?', '#']).next()?.split('/').nth(1).filter(|it| !it.is_empty());
+    Some(path.map_or(name.clone(), |path| format!("{name}/{}", nova_model::clip(path, 24))))
 }
 
 /// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.

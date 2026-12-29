@@ -313,6 +313,33 @@ fn what_is_not_right_is_refused_and_changes_nothing() {
     refused(&Try::new(Wrong::Endless), No::Endless);
 }
 
+/// An hour without a right list is nobody's news, and a day is.
+#[test]
+fn a_refusal_counts_from_the_first_one_and_a_right_list_ends_it() {
+    let t = Try::new(Wrong::Nothing);
+    fs::create_dir_all(&t.home.places.root).unwrap();
+    let at = |hours: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(hours * 3600);
+    assert_eq!([100, 101, 123, 124, 200].map(|it| t.home.refused(true, at(it))), [false, false, false, true, true]);
+    assert!(!t.home.refused(false, at(201)));
+    assert_eq!([202, 225, 226].map(|it| t.home.refused(true, at(it))), [false, false, true]);
+    assert!(!t.home.refused(true, at(50)), "the clock was set back");
+    assert!(t.home.refused(true, at(74)));
+}
+
+#[test]
+fn it_says_which_version_comes_and_how_much_of_it_is_here() {
+    let t = Try::new(Wrong::Nothing);
+    let bytes = t.offer("0.3.0", |_| ());
+    let heard = std::cell::RefCell::new(vec![]);
+    let get = |url: &str, part: Option<(u64, u64)>| nova_setup::get(url, part);
+    let came = t.source.watch(&t.home, &get, &|_| (), &|version, part| heard.borrow_mut().push((version, part)));
+    assert_eq!(came, Ok(Some(Version(0, 3, 0))));
+    let heard = heard.into_inner();
+    assert_eq!(heard[0], (Version(0, 3, 0), 0));
+    assert!(heard.is_sorted_by_key(|it| it.1) && heard.iter().all(|it| it.1 < 100), "{heard:?}");
+    assert_eq!(heard.len() as u64, (bytes.len() as u64).div_ceil(1 << 20), "once for each piece");
+}
+
 #[test]
 fn an_empty_place_answers_with_words() {
     let t = Try::new(Wrong::Nothing);

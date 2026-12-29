@@ -9,7 +9,7 @@ use objc2::{msg_send, sel};
 use objc2_foundation::NSObjectProtocol;
 use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKMediaPlaybackState};
 
-use super::both::Page;
+use super::both::{Page, Timer};
 use super::view::Sheet;
 use crate::End;
 use crate::times::{FIRST_SEEN, Worked};
@@ -22,6 +22,15 @@ const AWAITS: u8 = 20;
 /// for one.
 const WAITS: u8 = 8;
 
+/// Until a page has answered for its last picture the engine has its clock of the screen run, and wakes the window with each of
+/// the ticks. What Nova asks before the sleep brings one more picture, and asleep a page answers nothing. So it says what it
+/// was asked so many milliseconds later, and sleeps at once then.
+const SETTLES: u32 = 250;
+/// Where the computer has much to do that is too short now and then. After this Nova looks whether the clock runs on, and gives
+/// the page twice as long, so often.
+const LOOKS: Duration = Duration::from_secs(1);
+const AGAIN: u8 = 5;
+
 /// Whether a quarter of the memory is free and the system asks nobody for some.
 pub fn has_room() -> bool {
     let says = |what: &std::ffi::CStr| {
@@ -33,6 +42,21 @@ pub fn has_room() -> bool {
     };
     says(c"kern.memorystatus_vm_pressure_level") == Some(1)
         && says(c"kern.memorystatus_level").is_some_and(|free| free >= 25)
+}
+
+/// Whether the engine has its clock of the screen run, for any page. That has a thread, and nothing else here has one of its
+/// name.
+fn ticks() -> bool {
+    // `PROC_PIDLISTTHREADS`
+    const THREADS: i32 = 6;
+    let (mut all, mut it) = ([0u64; 512], std::mem::MaybeUninit::<libc::proc_threadinfo>::zeroed());
+    let its = size_of_val(&it) as i32;
+    // SAFETY: of this program itself, with room for as much as is said. Numbers and a name, for which zeros are fine.
+    let threads = unsafe { libc::proc_pidinfo(libc::getpid(), THREADS, 0, all.as_mut_ptr().cast(), 8 * 512) };
+    all.iter().take(threads.max(0) as usize / 8).any(|thread| unsafe {
+        libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTHREADINFO, *thread, it.as_mut_ptr().cast(), its) == its
+            && it.assume_init_ref().pth_name.iter().map(|it| *it as u8).take(13).eq(*b"CVDisplayLink")
+    })
 }
 
 impl Page {
@@ -98,6 +122,9 @@ impl Page {
     pub fn wakes(&self, slept: bool) {
         self.waited.set(0);
         if slept {
+            if self.lent() {
+                self.counts_as_seen(true);
+            }
             self.halt(false, || {});
         }
     }
@@ -166,7 +193,8 @@ impl Page {
     fn keep(self: &Rc<Self>) {
         let page = self.same_profile();
         let ask = "({ origin: location.origin, all: { ...sessionStorage }, unsaved: globalThis.nova?.unsaved() })";
-        self.evaluate(ask, move |found| {
+        self.roused();
+        self.says_after(SETTLES, ask, move |found| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };
             // What stands in a frame of another site is not seen from here.
             if found["unsaved"] == false && !page.typed_inside.get() {
@@ -177,14 +205,36 @@ impl Page {
                 return page.rest();
             }
             page.keeps(found);
-            let weak = page.same_profile();
             // From here on the engine takes nothing but the end of it.
             page.asleep.set(Some(Instant::now()));
-            page.halt(true, move || {
-                // Somebody may have come meanwhile.
-                let Some(page) = weak().filter(|page| page.asleep.get().is_some()) else { return };
-                page.sleeps();
-            });
+            if page.lent() {
+                // As long as it counts as seen it draws on and on.
+                page.counts_as_seen(false);
+            }
+            page.waited.set(0);
+            page.falls_asleep(|page| page.sleeps());
+        });
+    }
+
+    fn falls_asleep(self: &Rc<Self>, done: impl Fn(&Rc<Self>) + 'static) {
+        let page = self.same_profile();
+        self.halt(true, move || {
+            // Somebody may have come meanwhile, here and below.
+            let Some(page) = page().filter(|page| page.asleep.get().is_some()) else { return };
+            done(&page);
+            page.up.upgrade().iter().for_each(|inner| inner.timer(page.id, Timer::Settled, LOOKS));
+        });
+    }
+
+    /// A while after it fell asleep.
+    pub fn settled(self: &Rc<Self>) {
+        let times = self.waited.get();
+        let Some(since) = self.asleep.get().filter(|_| times < AGAIN && ticks()) else { return };
+        self.waited.set(times + 1);
+        self.halt(false, || {});
+        let page = self.same_profile();
+        self.says_after(SETTLES << (times + 1), "0", move |_| {
+            page().filter(|page| page.asleep.get() == Some(since)).iter().for_each(|page| page.falls_asleep(|_| {}));
         });
     }
 

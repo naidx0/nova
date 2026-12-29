@@ -8,6 +8,7 @@ mod conversation;
 mod counted;
 mod limits;
 mod logs;
+pub mod makers;
 mod omp;
 pub mod process;
 mod reads;
@@ -70,10 +71,9 @@ pub fn told(agent: &dyn Agent, rights: Rights, guarded: bool) -> Rights {
     if rights == Rights::Auto && (guarded || !agent.holds(rights)) { Rights::Asks } else { rights }
 }
 
-/// Before it was asked. `tried` is the oldest version that Nova was tried with.
-fn unasked(name: &str, label: &str, can: Can, tried: &str) -> AgentInfo {
-    let (name, label, tried) = (name.into(), label.into(), tried.into());
-    AgentInfo { name, label, can, tried, says_who: true, ..AgentInfo::default() }
+/// Before it was asked.
+fn unasked(name: &str, label: &str, can: Can) -> AgentInfo {
+    AgentInfo { name: name.into(), label: label.into(), can, says_who: true, ..AgentInfo::default() }
 }
 
 pub trait Agent: Send + Sync {
@@ -268,6 +268,15 @@ pub struct Session {
     pub events: mpsc::Receiver<Event>,
 }
 
+impl Session {
+    /// Ends the program, and comes back once nothing of it is left.
+    pub async fn ends(self) {
+        let Self { tell, mut events } = self;
+        drop(tell);
+        while events.recv().await.is_some() {}
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tell {
     /// A prompt. The next one goes after its `Ended`. `key` is yours, a new one each time, best a UUID: `Began` and
@@ -283,6 +292,12 @@ pub enum Tell {
         key: String,
         text: String,
         files: Vec<PathBuf>,
+    },
+    /// To the helper that this call started, while it works: only when `Can::tells_helper`. As with `Steer`.
+    ToHelper {
+        key: String,
+        part: String,
+        text: String,
     },
     /// Not into the turn any more, if it has not read it yet: only when `Can::take_back`. Its `Event::Steered` says which.
     TakeBack {
@@ -327,7 +342,10 @@ pub enum Event {
     /// Without one it is a turn of its own: the agent woke by itself, say because a command it left running has ended.
     /// A prompt that waits meanwhile, or gets into that turn later, has a `Began` of its own. One turn runs at a time.
     Began(Option<String>),
-    /// Taken means that the agent reads it now, as far as its program says when. Not taken: the words did not reach the
+    /// What the person said to a helper itself, where it stands in its talk. Only within `Helper`.
+    Heard(String),
+    /// Taken means that the agent reads it now, as far as its program says when. Of words to a helper it comes only when that is
+    /// known: when their program ends before, nobody can say it. Not taken: the words did not reach the
     /// agent, because they came too late or were taken back, and can be said in the next turn.
     Steered {
         key: String,

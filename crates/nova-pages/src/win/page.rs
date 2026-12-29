@@ -10,6 +10,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{E_FAIL, HGLOBAL, HWND, POINT, RECT};
 use windows::Win32::Graphics::DirectComposition::{IDCompositionDevice, IDCompositionVisual};
+use windows::Win32::Storage::FileSystem::MoveFileW;
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
@@ -81,7 +82,8 @@ pub struct Own {
     less: Cell<bool>,
 }
 
-pub type File = ICoreWebView2DownloadOperation;
+/// And under which name it comes down, which is no other's.
+pub type File = (ICoreWebView2DownloadOperation, PathBuf);
 
 struct Control {
     by: ICoreWebView2CompositionController,
@@ -1486,29 +1488,32 @@ impl Page {
             let download = args.DownloadOperation()?;
             // The engine takes a broken one up again by itself, as a new one. The old one goes on for ever, with a reason.
             let uri = read(|p| download.Uri(p));
-            let broke = |it: &File| ask(|r| it.InterruptReason(r)).0 != 0 && read(|p| it.Uri(p)) == uri;
+            let broke = |(it, _): &File| ask(|r| it.InterruptReason(r)).0 != 0 && read(|p| it.Uri(p)) == uri;
             let again = self.no_more(|(_, it)| broke(it));
             let mut file =
                 again.as_ref().map_or_else(|| read(|p| args.ResultFilePath(p)).into(), |(file, _)| file.clone());
-            if again.is_some() {
-                args.SetResultFilePath(&HSTRING::from(file.as_os_str()))?;
-            } else if let Some(folder) = self.downloads() {
+            if again.is_none() {
+                let folder = self.downloads().or_else(|| file.parent().map(Path::to_path_buf)).unwrap_or_default();
                 let _ = std::fs::create_dir_all(&folder);
                 file = self.free_name(folder.join(file.file_name().unwrap_or_default()));
-                args.SetResultFilePath(&HSTRING::from(file.as_os_str()))?;
             }
+            // Under its own name it would look whole. Its kind stays, for whoever checks files by that. Each try has one of its
+            // own, so what the engine still says of an old one is not about this.
+            let part = file.with_file_name(format!(".nova-{}", uuid::Uuid::now_v7()));
+            let part = file.extension().map_or(part.clone(), |kind| part.with_extension(kind));
+            args.SetResultFilePath(&HSTRING::from(part.as_os_str()))?;
             args.SetHandled(true)?;
             self.from.borrow_mut().insert(file.clone(), uri);
-            self.loads.borrow_mut().push((file.clone(), download.clone()));
+            self.loads.borrow_mut().push((file.clone(), (download.clone(), part.clone())));
             if again.is_none() {
                 self.tell(News::Download { file: file.clone(), state: Download::Started });
             }
-            let (page, name, told) = (Rc::downgrade(self), file.clone(), Cell::new(0));
+            let (page, name, its, told) = (Rc::downgrade(self), file, part.clone(), Cell::new(0));
             let news = BytesReceivedChangedEventHandler::create(Box::new(move |download, _| {
                 let (came, all) =
                     download.map_or((0, 0), |d| (ask(|v| d.BytesReceived(v)), ask(|v| d.TotalBytesToReceive(v))));
                 let part = if all > 0 { (came * 100 / all).clamp(0, 99) as u8 } else { 0 };
-                if let Some(page) = page.upgrade().filter(|page| part > told.get() && page.awaits(&name)) {
+                if let Some(page) = page.upgrade().filter(|page| part > told.get() && page.awaits(&its)) {
                     told.set(part);
                     page.tell(News::Download { file: name.clone(), state: Download::Comes(part) });
                 }
@@ -1517,23 +1522,29 @@ impl Page {
             download.add_BytesReceivedChanged(&news, &mut 0)?;
             let page = Rc::downgrade(self);
             let news = StateChangedEventHandler::create(Box::new(move |download, _| {
-                // Without the old one nobody hears how the new one ends.
-                let _old = &again;
+                // It lives as long as this: without the old one nobody hears how the new one ends.
+                let old = again.as_ref().map(|(_, (_, part))| part);
                 let state = match download.map(|d| ask(|s| d.State(s))).unwrap_or_default() {
                     COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => Download::Done,
                     COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => Download::Stopped,
                     _ => return Ok(()),
                 };
-                page.upgrade().iter().for_each(|page| page.came_down(|(it, _)| *it == file, state));
+                // The engine need not say anything of the old one any more.
+                old.into_iter().for_each(|it| _ = std::fs::remove_file(it));
+                let page = page.upgrade();
+                match page.filter(|page| page.awaits(&part)) {
+                    Some(page) => page.came_down(|(_, (_, it))| *it == part, state),
+                    None => _ = std::fs::remove_file(&part),
+                }
                 Ok(())
             }));
             download.add_StateChanged(&news, &mut 0)
         }
     }
 
-    /// Whether this file is still wanted.
-    fn awaits(&self, file: &Path) -> bool {
-        self.loads.borrow().iter().any(|(it, _)| it == file)
+    /// Whether what comes down under this name is still wanted.
+    fn awaits(&self, part: &Path) -> bool {
+        self.loads.borrow().iter().any(|(_, (_, it))| it == part)
     }
 }
 
@@ -1625,7 +1636,13 @@ pub fn start(address: &str) {
 /// A page that was closed, as it was. Nobody has one here.
 pub enum Was {}
 
-pub fn cancel(download: File, _: PathBuf) {
+/// Unlike rename, this leaves a file that appeared meanwhile alone.
+pub fn moved(part: &Path, file: &Path) -> bool {
+    // SAFETY: both names outlive the call.
+    unsafe { MoveFileW(&HSTRING::from(part.as_os_str()), &HSTRING::from(file.as_os_str())) }.is_ok()
+}
+
+pub fn cancel((download, _): File, _: PathBuf) {
     // SAFETY: a live download on its own thread.
     let _ = unsafe { download.Cancel() };
 }

@@ -43,6 +43,10 @@ pub fn is_from(it: &Thing, said: &Said) -> bool {
 
 /// What was sent is on its way, and nothing at all has come back.
 pub const WAITS: &str = "Waiting for the model";
+/// How a turn ends when Nova itself broke in it.
+pub const BROKE: &str = "Nova broke here. Send again.";
+/// The same where no message was at work.
+pub const BROKEN: &str = "Nova broke here.";
 /// The turn begins once Nova has noted how the folder is, and that takes long.
 pub const LOOKS: &str = "Looking at the project";
 pub const SHORTENS: &str = "Shortening its memory";

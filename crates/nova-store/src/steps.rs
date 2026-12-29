@@ -108,6 +108,10 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
     };
     write("the last place", |w, thing, _| assert!(w.last(thing).unwrap() > 50));
     write("the newest items", |w, thing, _| assert_eq!(w.newest(thing, 0, 50).unwrap().len(), 50));
+    write("what changed", |w, thing, middle| {
+        let since = w.item(middle).unwrap().unwrap().rev - 1;
+        assert_eq!(w.changed(thing, since).unwrap().len(), 2);
+    });
     write("what is unfinished", |w, thing, _| assert_eq!(w.unfinished(thing).unwrap().len(), 1));
     write("threads at work", |w, _, _| assert_eq!(w.busy().unwrap().len(), 1));
     write("open decisions", |w, _, _| assert_eq!(w.open_decisions().unwrap().len(), 1));

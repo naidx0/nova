@@ -1153,6 +1153,23 @@ fn a_picture_in_an_answer_stands_there_without_a_copy_of_it() {
     s.until("it was read again", |s| there(s) == 1 && copies(&s.window.nova).len() == 1);
 }
 
+/// The words of one that is named are others once the answer is whole, and what came behind it was cut where it stood before.
+#[test]
+fn what_stands_behind_a_picture_that_an_answer_names_stays_in_one_piece() {
+    let mut s = Screen::new();
+    let there = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
+    let parts: Vec<_> = (1..9).map(|n| format!("Part {n}. The till takes the order once now.")).collect();
+    for (name, says) in [(&*there, "The window"), ("nowhere.png", "The window is not there")] {
+        s.press("#new-tab");
+        s.say(&format!("say Here it is.\\n\\n![The window]({name})\\n\\n{}", parts.join("\\n\\n")));
+        s.until("its end", |s| s.all(".answer.live").is_empty() && s.says(".answer").contains("Part 8"));
+        s.run(600.0);
+        let all = s.each(".answer p");
+        assert!(all[1].contains(says), "{all:?}");
+        assert_eq!(all[2..], parts);
+    }
+}
+
 /// One of a whole screen took forty times as much memory in a row as one sees of it, here and at the graphics card.
 #[test]
 fn a_picture_in_an_answer_has_as_many_dots_as_its_place() {

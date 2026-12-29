@@ -117,11 +117,11 @@ impl Asked {
         }
     }
 
-    /// What a key can answer. Of several things to tick none.
+    /// What a key can answer. Of several things to tick none, and nothing is allowed by a digit.
     pub fn by_key(&self, nova: &Nova) -> Option<ByKey> {
         let give = self.shown?;
         let (_, all) = asked(nova, give.to);
-        all.first().filter(|q| q.id == give.id && !q.many)?;
+        all.first().filter(|q| q.id == give.id && !q.many && !q.allows)?;
         Some(ByKey { give, since: self.since })
     }
 
@@ -166,9 +166,9 @@ fn gives<'a>(q: &'a Question) -> Vec<(&'a str, &'a str, Answer)> {
     vec![(words::ALLOW, "", Answer::Allow), (words::DENY, "", Answer::Deny)]
 }
 
-/// Whether its answers have numbers. A yes or a no is pressed or written out: only Nova itself takes a 1 for it.
+/// Whether its answers have numbers. To allow something is pressed or written out: a digit typed by habit runs nothing.
 fn has_numbers(nova: &Nova, thing: ThingId, q: &Question) -> bool {
-    !q.many && (q.wants.is_none() && q.choices.len() > 2 || nova.desk.nova() == Some(thing))
+    !q.many && !q.allows && (q.choices.len() > 1 || nova.desk.nova() == Some(thing))
 }
 
 /// The answer that is typed as it is called, or by its number. It lights up, and Enter gives it: not the digit itself, because
@@ -261,7 +261,7 @@ fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question
     let (id, many, leave_to, messenger) = (q.id, q.many, q.wants.is_some(), nova.desk.nova() == Some(give.thing));
     let ticks = nova.see::<Mine>().ticks.get(&id).cloned().unwrap_or_default();
     let all = gives(q);
-    let numbers = has_numbers(nova, give.thing, q) || by_key && !q.many;
+    let numbers = has_numbers(nova, give.thing, q) || by_key && !q.many && !q.allows;
     let lit = if own { typed(nova, give.thing, give.to, q) } else { None };
     let long = |says: &str| says.chars().count();
     let short = all.iter().all(|(says, why, _)| why.is_empty() && long(says) <= SHORT);

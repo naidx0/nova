@@ -62,7 +62,8 @@ pub struct Provider {
     pub whose: String,
     /// One can choose what it offers.
     pub usable: bool,
-    /// What is in the way: it is signed out, or old. And the one thing to do about that, where it can be done from here.
+    /// What is in the way: it is signed out, or does not say. And the one thing to do about that, where it can be done from
+    /// here.
     pub says: String,
     pub does: Option<(&'static str, Way)>,
 }
@@ -557,7 +558,6 @@ impl Desk {
             // Whether it could be newer is nothing for here, as long as it works.
             let says = match it.is() {
                 Is::SignedOut => "not signed in".into(),
-                Is::Old => format!("{}, Nova needs {}", it.version.as_deref().unwrap_or_default(), it.tried),
                 Is::Wrong => "has not answered yet".into(),
                 _ => String::new(),
             };

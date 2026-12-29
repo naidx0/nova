@@ -133,7 +133,8 @@ struct Both {
 }
 
 thread_local! {
-    static BOTH: RefCell<Both> = RefCell::default();
+    /// In a box: each of forty threads has room for what stands here itself, and only the first one uses it.
+    static BOTH: RefCell<Box<Both>> = RefCell::default();
 }
 
 impl Both {
@@ -143,7 +144,7 @@ impl Both {
 }
 
 fn both<T>(does: impl FnOnce(&mut Both) -> T) -> T {
-    BOTH.with_borrow_mut(does)
+    BOTH.with_borrow_mut(|it| does(it))
 }
 
 /// Nothing is lost with it but a place and a shortcut, so nobody is told when it cannot be written.

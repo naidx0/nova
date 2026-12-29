@@ -26,14 +26,17 @@ use nova_model::{
     given_name, place_of,
     plugs::{self, sets},
     routines::{A_DAY, DoRoutine, MINUTES, SAY_WHEN, When},
-    tools::{COMPUTER, ErrandState, NAMED, PROOF, ROUTINE, RoutineState, Set, When as Hurry, is, short},
+    tools::{COMPUTER, Drawn, ErrandState, NAMED, PROOF, ROUTINE, RoutineState, Set, When as Hurry, is, short},
 };
 use nova_store::{Chain, Error, Keep, News, Result, Wait, Write, no, now, step_of};
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::JoinHandle,
     time::Duration,
 };
@@ -94,7 +97,7 @@ pub const GUIDE: &str = include_str!("page.md");
 const DRAWS: &str = include_str!("canvas.md");
 const BEGINS: &str = "Steps that add something begin one.";
 /// As much of it as the first shapes need, said with the message of who chose the canvas. The answer to them brings the rest.
-const FIRST_SHAPES: &str = r#"`steps` is a JSON list of steps: [{"add": "box", "id": "pay", "at": [0, 0], "size": [180, 100], "words": "Payment", "color": "blue"}, {"add": "arrow", "from": "pay", "to": [380, 50], "words": "then"}]. Instead of box also round, diamond, triangle, database, pill, note, text. `id` is your own word for it. Leave 100 between shapes with an arrow. Begin with that: the answer says all else that you can draw."#;
+const FIRST_SHAPES: &str = r#"`steps` is a JSON list of steps: [{"add": "box", "id": "pay", "at": [0, 0], "words": "Payment", "about": "Takes the card", "color": "blue"}, {"add": "arrow", "from": "pay", "to": [380, 50], "words": "then"}]. Instead of box also round, diamond, triangle, database, pill, note, text. `words` is a short name, `about` what there is to say about it, `id` your own word for it. Leave 100 between shapes with an arrow. Begin with that: the answer says all else that you can draw."#;
 /// So much of sets goes to the window at once.
 const SETS: usize = 8 << 20;
 /// What is on a drawing is said there too, when it is no longer than this.
@@ -138,7 +141,8 @@ type Service = Arc<crate::servers::Session>;
 
 struct Run {
     thing: ThingId,
-    opened: (Option<nova_model::RunId>, usize),
+    /// In this turn: how many new ones, and whether one that nobody asked for stands beside.
+    opened: (Option<nova_model::RunId>, usize, bool),
     services: HashMap<ServerId, (WorkspaceId, Service)>,
     /// What it was told already about how to work on a page or in a window.
     guides: HashSet<&'static str>,
@@ -445,7 +449,7 @@ impl Host {
             proof.clone(),
             Run {
                 thing,
-                opened: (None, 0),
+                opened: (None, 0, false),
                 services: HashMap::new(),
                 guides: HashSet::new(),
                 read: HashMap::new(),
@@ -732,13 +736,9 @@ impl Host {
             Want::Start { .. } => self.start_other(active_call()?, it.want).map(only),
             Want::Plan { .. } => self.plan(thing, it.id, it.want).map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
-            Want::Open { what, asked, .. } if !reads && (plugs::of(&what).is_some() || can::is_canvas(&what)) => {
-                self.opens_canvas((thing, &proof, it.id), &what, asked).await.map(only)
+            Want::Open { what, read, asked, .. } => {
+                self.leads((thing, &proof, it.id), what, [read, asked, reads]).await.map(only)
             }
-            Want::Open { what, read, asked, .. } => match self.open(thing, &proof, it.id, what, (read, asked)).await {
-                Ok(opened) if read => Ok(only(self.opened(thing, &it.proof, it.id, opened).await)),
-                done => done.map(|(_, words)| only(words)),
-            },
             Want::Show { .. } => self.write(Keep::Disk, |w| show(w, thing, ItemId(it.id), it.want)).map(only),
             Want::TellPerson { words } => {
                 self.write(Keep::Disk, |w| tell_person(w, thing, ItemId(it.id), &words)).map(only)
@@ -1533,7 +1533,7 @@ impl Host {
     }
 
     /// Shows a drawing, also one that is not there yet, and says how to draw on it.
-    async fn opens_canvas(
+    pub(crate) async fn opens_canvas(
         self: &Arc<Self>,
         (thing, proof, id): (ThingId, &str, Uuid),
         what: &str,
@@ -2016,7 +2016,8 @@ impl Host {
             answer = answer => match answer {
                 Ok(_) if ended() => "Your turn has ended.",
                 Ok(answer) => {
-                    self.looked(id, answer.pictures.last().or(answer.seen.as_ref()), answer.drew.as_ref());
+                    let picture = answer.pictures.last().or(answer.seen.as_ref()).map(|it| (it, answer.sign_in));
+                    self.looked(id, picture, answer.drew.as_ref());
                     return Ok(answer);
                 }
                 Err(_) => closed,
@@ -2340,7 +2341,7 @@ impl Host {
     }
 
     /// `reads`: it is to be worked on, and not shown. `asked`: the person wants to see it.
-    async fn open(
+    pub(crate) async fn open(
         self: &Arc<Self>,
         thing: ThingId,
         proof: &str,
@@ -2374,16 +2375,7 @@ impl Host {
             }
             let me = self.me(w, thing)?;
             let person = matches!(kind, Kind::Page { .. }) && Self::has_person(w, thing)?;
-            if let Some(mut it) = opened::same_address(w, thing, &kind)? {
-                it.settle(false);
-                it.behind &= behind;
-                (it.wanted, it.person) = (asked, person);
-                w.put_thing(it.clone())?;
-                self.uses(w, needed, thing, &mut it)?;
-                did(w, &me, What::Opened, Some(it.id), &it.name)?;
-                let gone = self.makes_room(w, needed, thing, it.id)?;
-                return Ok((it, true, gone));
-            }
+            let found = opened::same_address(w, thing, &kind)?;
             let current = run(w, thing)?;
             let mut passes = self.passes.all();
             let Some(pass) = passes.get_mut(proof) else {
@@ -2392,22 +2384,55 @@ impl Host {
             // A command's open can arrive just after its turn ended.
             let turn = current.or(pass.ended);
             if pass.opened.0 != turn {
-                pass.opened = (turn, 0);
+                pass.opened = (turn, 0, false);
+            }
+            // What nobody asked for comes beside once in a turn, and never what the person closed.
+            let quiet = !asked && (pass.opened.2 || found.as_ref().is_some_and(|it| it.shut));
+            // What it works on is no more of that, unless the person closed it.
+            let extra = quiet && (!behind || found.as_ref().is_some_and(|it| it.shut));
+            // A command leaves that place to the page that it serves.
+            let takes = |it: &Thing| !asked && !it.behind && !command;
+            if let Some(mut it) = found {
+                let comes = it.settled || it.behind;
+                it.settle(false);
+                it.behind = if comes && quiet { true } else { it.behind && behind };
+                it.extra = it.behind && extra;
+                it.shut &= !asked;
+                (it.wanted, it.person) = (asked, person);
+                pass.opened.2 |= comes && takes(&it);
+                drop(passes);
+                w.put_thing(it.clone())?;
+                self.uses(w, needed, thing, &mut it)?;
+                put_did(
+                    w,
+                    &me,
+                    ItemId::new(),
+                    Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
+                )?;
+                let gone = self.makes_room(w, needed, thing, it.id)?;
+                return Ok((it, true, gone));
             }
             if pass.opened.1 >= opened::LOOP {
                 return self.loops(w, thing);
             }
             let mut it = Thing {
                 from: Some(thing),
-                behind,
+                behind: behind || quiet,
+                extra,
                 wanted: asked,
                 person,
                 ..Thing::new(ThingId(id), me.thing.workspace, kind, name, w.now)
             };
             w.put_thing(it.clone())?;
             self.uses(w, needed, thing, &mut it)?;
-            did(w, &me, What::Opened, Some(it.id), &it.name)?;
+            put_did(
+                w,
+                &me,
+                ItemId::new(),
+                Did { shown: !behind, ..step(What::Opened, Some(it.id), words::line(&it.name)) },
+            )?;
             pass.opened.1 += 1;
+            pass.opened.2 |= takes(&it);
             let gone = self.makes_room(w, needed, thing, it.id)?;
             Ok((it, false, gone))
         })?;
@@ -2417,13 +2442,18 @@ impl Host {
         if command {
             drop(self.read_terminal(ThingId(id)));
         }
-        let place = if it.behind { "" } else { " beside this session" };
+        let place = match it.behind {
+            false => " beside this session",
+            // It works there by itself.
+            true if behind => "",
+            true => opened::ROW,
+        };
         let gone = if gone.is_empty() { String::new() } else { format!(" Closed: {}.", opened::called(&gone)) };
         Ok((it.id, format!("Opened {}{place}.{loads}{gone}", opened::called(&[it]))))
     }
 
     /// With what stands on the page that was opened, so that nobody has to ask for it: one turn of a model less.
-    async fn opened(
+    pub(crate) async fn opened(
         self: &Arc<Self>,
         thing: ThingId,
         proof: &str,
@@ -2789,6 +2819,29 @@ impl Host {
     /// After each write, under the same lock: the windows hear of it, threads that got a message look at it, and whoever
     /// waited for a thread that now rests or is gone gets what came of it.
     pub fn after(self: &Arc<Self>, core: &mut Core, news: News) {
+        core.late.push(news);
+        self.tells_late(core);
+    }
+
+    /// In the order in which it was kept, also what is kept while something is told.
+    pub fn tells_late(self: &Arc<Self>, core: &mut Core) {
+        struct Over(Arc<AtomicBool>);
+        impl Drop for Over {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Relaxed);
+            }
+        }
+        if core.tells.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let _over = Over(core.tells.clone());
+        while let Some(first) = (0..core.late.len()).min_by_key(|at| core.late[*at].rev) {
+            let news = core.late.remove(first);
+            self.tells(core, news);
+        }
+    }
+
+    fn tells(self: &Arc<Self>, core: &mut Core, news: News) {
         // Most writes of a call that waits only look. If those woke it, it would never sleep.
         if news.rows.is_empty() && news.items.is_empty() {
             return;
@@ -3086,7 +3139,20 @@ pub fn did_set(w: &mut Write, me: &Me, what: What, thing: Option<ThingId>, name:
 
 /// One that went well, and shows and changed nothing.
 pub fn step(what: What, thing: Option<ThingId>, name: String) -> Did {
-    Did { drew: None, what, thing, name, no: None, picture: None, set: None, said: None, sorted: None }
+    Did {
+        drew: None,
+        what,
+        thing,
+        name,
+        no: None,
+        picture: None,
+        sign_in: None,
+        set: None,
+        said: None,
+        sorted: None,
+        leads: None,
+        shown: false,
+    }
 }
 
 fn sending(id: ItemId, text: &str, waits: bool) -> Sending {
@@ -3170,14 +3236,23 @@ pub fn put_did(w: &mut Write, me: &Me, id: ItemId, did: Did) -> Result<()> {
 
 impl Host {
     /// A look is over: its step in the talk names the file of what was seen, or none, so that it does not go on for ever.
-    fn looked(self: &Arc<Self>, id: Uuid, picture: Option<&String>, drew: Option<&nova_model::tools::Drew>) {
-        let path = picture.and_then(|it| self.keep_seen(id, it));
+    fn looked(
+        self: &Arc<Self>,
+        id: Uuid,
+        picture: Option<(&String, Option<bool>)>,
+        drew: Option<&nova_model::tools::Drew>,
+    ) {
+        let sign_in = picture.and_then(|it| it.1);
+        let path = picture.and_then(|it| self.keep_seen(id, it.0));
         let _ = self.write(Keep::Soon, |w| {
             if let Some(mut item) = w.item(ItemId(id))?
                 && let Body::Did(did) = &mut item.body
                 && (did.picture != path || did.drew.as_ref() != drew)
             {
-                (did.picture, did.drew) = (path, drew.cloned());
+                (did.picture, did.sign_in, did.drew) = (path, sign_in, drew.cloned());
+                if let (Some(drew), Some(page)) = (&mut did.drew, did.thing) {
+                    drew.unseen = drew.did != Drawn::Shown && w.thing(page)?.is_some_and(|it| it.shut);
+                }
                 w.put_item(item)?;
             }
             Ok(())

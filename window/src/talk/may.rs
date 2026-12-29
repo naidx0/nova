@@ -1,40 +1,28 @@
-//! What the agent of this session may do: a small sign at the box that says what holds now. It opens the choices for this
-//! session alone.
+//! What the agent may do in this session alone: a line behind its three dots. The box says nothing of it.
 
 use nova_desk::settings::{May, may, ways};
-use nova_model::{Rights, ThingId};
-use stencil_ui::{Document, NodeId, ui};
+use nova_model::{Kind, Rights, ThingId, of_account};
+use stencil_kit::MenuItem;
 
+use crate::control::may_one::icon;
 use crate::float::Under;
+use crate::left::change::guest;
 use crate::nova::Nova;
-use crate::press::{choice, press};
-use crate::start::Icon;
+use crate::press::{choice, item};
+use crate::rooms;
 
-fn id(thing: ThingId) -> String {
-    format!("may-here-{thing}")
+/// `under`: the three dots, where the choices open. Nova's own talk, a room and a helper inside of a program have no choice of
+/// their own.
+pub fn line(nova: &Nova, thing: ThingId, under: String) -> Option<MenuItem> {
+    let d = &nova.desk;
+    let it = d.thing(thing)?;
+    let own = matches!(it.kind, Kind::Thread { .. }) && !it.inside && d.nova() != Some(thing);
+    let now = d.rights_of(thing).filter(|_| own && !guest(nova, thing) && rooms::of(nova, thing).is_none())?;
+    let words = d.own_rights(thing).map_or("May: as in the settings".into(), |now| format!("May: {}", may(now).name));
+    Some(item(icon(now), words, move |n| opens(n, thing, under.clone())))
 }
 
-pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-    let now = nova.desk.holds_here(thing);
-    let own = nova.desk.own_rights(thing).is_some();
-    // What holds for this agent everywhere is known. The word is there for what holds only here, also when it can do no other.
-    let differs = nova.desk.usual_rights(thing) != now;
-    ui!(retain doc, at =>
-        <div class="may-place">
-            if let Some(now) = now {
-                <button id={id(thing)} class="act bare may-here" aria-haspopup="menu"
-                    title={if own { "What agents may do, just in this session" } else { "What agents may do" }}
-                    aria-label={format!("What agents may do: {}{}", may(now).name, if own { ", just in this session" } else { "" })}
-                    on:click={press(move |n| opens(n, thing))}>
-                    <i:{match now { Rights::All => Icon::MayAll, Rights::Auto => Icon::MayAuto, Rights::Asks => Icon::MayAsks, Rights::Reads => Icon::MayReads }}/>
-                    if differs { <span class="fades">{may(now).word}</span> }
-                </button>
-            }
-        </div>
-    )
-}
-
-fn opens(nova: &mut Nova, thing: ThingId) {
+fn opens(nova: &mut Nova, thing: ThingId, under: String) {
     let d = &nova.desk;
     let (Some(now), least) = (d.rights_of(thing), d.least_here(thing)) else { return };
     let (everywhere, asks) = (d.usual_rights(thing), d.asks_instead(thing));
@@ -47,6 +35,9 @@ fn opens(nova: &mut Nova, thing: ThingId) {
         let does = choice(it.name, now == it.rights, move |n| n.act_then_type(|d| d.let_here(thing, it.rights)));
         if about.is_empty() { does } else { does.detail(about) }
     };
-    let all = ways(Some(now)).filter(|it| it.rights >= least).map(one).collect();
-    nova.menu(Under::Node(id(thing)), "What agents may do in this session", all);
+    // Only what its program can be told, and what holds already.
+    let can = d.pick_of(thing).map_or(vec![], |it| d.agent_ways(d.host_for(thing), of_account(&it.agent).0));
+    let there = |it: Rights| can.contains(&it) || it == now || everywhere == Some(it);
+    let all = ways(Some(now)).filter(|it| it.rights >= least && there(it.rights)).map(one).collect();
+    nova.menu(Under::Node(under), "What agents may do in this session", all);
 }

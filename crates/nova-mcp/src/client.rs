@@ -225,7 +225,8 @@ impl Client {
         let (mut all, mut from) = (vec![], json!({}));
         for _ in 0..PAGES {
             let mut said = self.ask_with("tools/list", from, silent).await?;
-            all.extend(said["tools"].as_array_mut().map(std::mem::take).into_iter().flatten());
+            let tools = said.get_mut("tools").and_then(Value::as_array_mut);
+            all.extend(tools.map(std::mem::take).into_iter().flatten());
             match said["nextCursor"].as_str() {
                 Some(next) => from = json!({"cursor": next}),
                 None => break,
@@ -330,7 +331,8 @@ fn read(mut line: Value) -> Answer {
         let words = error["message"].as_str().filter(|words| !words.is_empty());
         return Err(Fault::Says(words.unwrap_or("The server says that this went wrong.").into()));
     }
-    Ok(line["result"].take())
+    // Not every address that answers is a server, so this may be a list or a word.
+    Ok(line.get_mut("result").map(Value::take).unwrap_or_default())
 }
 
 /// What a server asks of us, and our answer. Nothing for its news.
@@ -646,6 +648,43 @@ fn an_event_is_read_when_it_is_whole() {
     assert_eq!((line["id"].as_u64(), &two[6 + end..]), (Some(1), &b"data"[..]));
 }
 
+#[cfg(test)]
+fn garden(addr: std::net::SocketAddr, pasted: bool) -> Ready {
+    Ready {
+        name: "garden".into(),
+        reach: Reach::Address(format!("http://{addr}/mcp")),
+        with: if pasted { vec![("Authorization".into(), "Bearer".into())] } else { vec![] },
+        access: None,
+        secrets: vec![],
+        folder: String::new(),
+        tools: vec![],
+        reads: false,
+        patience: Patience { start: 3000, silent: 3000 },
+    }
+}
+
+/// Reading some of these broke the task that tries a server, and it tried it again at once, for ever.
+#[tokio::test]
+async fn an_address_that_is_no_server_is_told_by_any_answer() {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+    for said in ["[]", "\"All is well\"", "7", "null", "{}", "<html></html>"] {
+        let Ok(at) = TcpListener::bind("127.0.0.1:0").await else { panic!("no loopback port") };
+        let Ok(addr) = at.local_addr() else { panic!("no address") };
+        let ready = garden(addr, false);
+        let reply = async {
+            let Ok((mut stream, _)) = at.accept().await else { panic!("no request") };
+            _ = stream.read(&mut [0; 4096]).await;
+            let head = format!("Content-Type: application/json\r\nContent-Length: {}", said.len());
+            _ = stream.write_all(format!("HTTP/1.1 200 Here\r\n{head}\r\n\r\n{said}").as_bytes()).await;
+        };
+        let (opened, ()) = tokio::join!(Client::open(&ready), reply);
+        assert!(opened.is_err(), "{said}");
+    }
+}
+
 #[tokio::test]
 async fn only_a_challenge_without_a_pasted_key_offers_browser_sign_in() {
     use tokio::{
@@ -660,17 +699,7 @@ async fn only_a_challenge_without_a_pasted_key_offers_browser_sign_in() {
     ] {
         let Ok(at) = TcpListener::bind("127.0.0.1:0").await else { panic!("no loopback port") };
         let Ok(addr) = at.local_addr() else { panic!("no address") };
-        let ready = Ready {
-            name: "garden".into(),
-            reach: Reach::Address(format!("http://{addr}/mcp")),
-            with: if pasted { vec![("Authorization".into(), "Bearer".into())] } else { vec![] },
-            access: None,
-            secrets: vec![],
-            folder: String::new(),
-            tools: vec![],
-            reads: false,
-            patience: Patience { start: 3000, silent: 3000 },
-        };
+        let ready = garden(addr, pasted);
         let reply = async {
             let Ok((mut stream, _)) = at.accept().await else { panic!("no request") };
             _ = stream.read(&mut [0; 4096]).await;

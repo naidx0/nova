@@ -43,7 +43,7 @@ const RESTS: Duration = Duration::from_millis(250);
 const ALIVE: usize = 4;
 /// Pictures that are kept, and so many bytes of those that are unpacked.
 const KEPT: usize = 24;
-const WEIGH: usize = 64 << 20;
+const WEIGH: usize = 16 << 20;
 const LETTERS: &[u8] = include_bytes!("../../../assets/fonts/Geist.woff2");
 
 type Key = u64;

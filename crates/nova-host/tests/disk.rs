@@ -67,6 +67,31 @@ async fn a_full_disk_refuses_in_plain_words_and_loses_nothing() {
     assert_eq!(w.words(thing).last(), Some(&"good again"));
 }
 
+/// Nova breaks in a turn while the disk is full. The session says so as soon as there is room, at the latest.
+#[tokio::test]
+#[ignore = "needs a small disk of its own"]
+async fn a_session_that_breaks_on_a_full_disk_says_so_once_there_is_room() {
+    let disk = std::path::PathBuf::from(std::env::var_os("NOVA_SMALL_DISK").unwrap());
+    let (data, all) = (small(), disk.join("all-broke"));
+    let _host = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thing = w.thread().await;
+    w.say(thing, "say half\nsleep 500\nsay unseen\nwait").await;
+    w.until("the first half", |w| w.words(thing).last() == Some(&"half")).await;
+    fs::write(data.path().join("breaks-turns"), "1").unwrap();
+    fill(&all);
+    // The log of the store can still have room of its own for these few words. Then it says so at once. That it says so later
+    // when it has none is in `loops.rs`.
+    w.wait(2_500).await;
+    fs::remove_file(&all).unwrap();
+    // Also when somebody writes before Nova has said so.
+    w.say(thing, "say on").await;
+    let broke = Why::Failed("Nova broke here. Send again.".into());
+    w.until("it says so", |w| w.ends(thing).first() == Some(&broke) && !w.busy(thing)).await;
+    w.say(thing, "say good again").await;
+    w.until("it goes on", |w| w.words(thing).last() == Some(&"good again") && !w.busy(thing)).await;
+}
+
 #[tokio::test]
 #[ignore = "needs a small disk of its own"]
 async fn a_full_disk_and_a_lost_window_keep_the_same_message_id() {

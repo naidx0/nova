@@ -1,11 +1,16 @@
 //! What an agent works on without anybody looking: a page or a terminal that stands in no pane. The agent notices nothing of
 //! where it is. One press brings it beside its session, and the cross there puts it back.
 
-use nova_model::{Kind, ThingId};
+use nova_model::{Kind, Thing, ThingId};
 
 use crate::Desk;
 use crate::holds::GoesOn;
 use crate::places::View;
+
+/// Its agent works in it by itself, and did not open it for the person.
+fn works_in(it: &Thing) -> bool {
+    it.behind && !it.extra
+}
 
 impl Desk {
     /// What the agent of this session has in the background now, as it opened it.
@@ -45,19 +50,28 @@ impl Desk {
         self.places.tabs.iter().any(|tab| tab.views().into_iter().any(is_page))
     }
 
-    /// Whether what this agent opened for itself now begins there: as the person had it last in this session, else as the
-    /// settings say. What it opens to be seen never does.
+    /// Whether what this agent opened now begins there. A page that it works in: as the person had such a page last in this
+    /// session, else as its setting says. All else that it opens for them has a setting of its own. What they asked for never
+    /// does, and what its engine calls one too many, or closed by them, always.
     pub(crate) fn goes_behind(&self, by: ThingId, tool: ThingId) -> bool {
-        let Some(it) = self.thing(tool).filter(|it| it.kind.file().is_none()) else { return false };
-        it.behind && self.places.watches.get(&by).map_or(!self.taste.pages_beside, |watches| !watches)
+        let Some(it) = self.thing(tool) else { return false };
+        if works_in(it) {
+            return !self.places.watches.get(&by).copied().unwrap_or(self.taste.pages_beside);
+        }
+        it.extra || self.taste.no_opens && !it.wanted && it.from == Some(by)
     }
 
-    /// The person wants to see it: it stands in the side of its session, and so do the next ones.
+    /// How the person has the pages that this agent works in, from now on. What else it opened says nothing about them.
+    fn watches(&mut self, tool: ThingId, on: bool) {
+        if let Some(by) = self.thing(tool).filter(|it| works_in(it)).and_then(|it| it.from) {
+            self.places.watches.insert(by, on);
+        }
+    }
+
+    /// The person wants to see it: it stands in the side of its session, and so do the next ones that its agent works in.
     pub fn watch(&mut self, tool: ThingId) {
         self.places.behind.remove(&tool);
-        if let Some(by) = self.thing(tool).and_then(|it| it.from) {
-            self.places.watches.insert(by, true);
-        }
+        self.watches(tool, true);
         self.go(View::Thing(tool));
     }
 
@@ -68,9 +82,7 @@ impl Desk {
         self.places.take_out(&[tool], false);
         self.begin_anew(was);
         self.places.behind.insert(tool);
-        if let Some(by) = self.thing(tool).and_then(|it| it.from) {
-            self.places.watches.insert(by, false);
-        }
+        self.watches(tool, false);
     }
 
     /// The person closes it for good, also while its agent is at work.

@@ -13,7 +13,7 @@ use crate::{
     words::{self, Ends},
 };
 pub use nova_model::Wrote as File;
-use nova_model::files::{self, one_thing};
+use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
     NOT_ENDED, Plan, Sent, Since, ThingId, Tool, What, Who, Why, plain_line,
@@ -35,6 +35,8 @@ pub enum Part {
     Item,
     /// What came out of a turn to be looked at, right under its last words.
     Made,
+    /// The pictures that its agent looked at since it changed something last, while its steps are put away.
+    Saw,
     /// The files a turn changed, under its end.
     Files,
     /// Several that one turn put on the same work, by the first of them.
@@ -229,6 +231,8 @@ pub(crate) enum Made {
         about: String,
         open: bool,
     },
+    /// The places of the steps that saw them.
+    Saw(Vec<u64>),
     Files(Vec<File>),
     /// So many steps, the first place of each kind of them, and what they came to.
     Rest {
@@ -433,6 +437,22 @@ fn is_end(item: &Item) -> bool {
 /// It put another one on something, and hears what comes of it.
 fn starts(item: &Item) -> bool {
     matches!(&item.body, Body::Did(did) if did.what == What::Helper && did.said.is_some() && did.thing.is_some() && did.no.is_none())
+}
+
+fn what_of(item: &Item) -> Option<What> {
+    if let Body::Did(did) = &item.body { Some(did.what) } else { None }
+}
+
+/// The session that Nova put on something, or whose work it answers with.
+fn put_on(item: &Item) -> Option<ThingId> {
+    let Body::Did(did) = &item.body else { return None };
+    did.thing.filter(|_| matches!(did.what, What::Helper | What::Answers) && did.no.is_none())
+}
+
+/// Whether these words have a link to it.
+fn names(text: &str, thing: ThingId) -> bool {
+    let is = |id: &str| nova_model::tools::is(thing.0, id).then(|| (String::new(), 0));
+    matches!(words::helpers_by_name(text, is), std::borrow::Cow::Owned(_))
 }
 
 /// An agent made, changed or removed a routine.
@@ -843,6 +863,7 @@ impl Chat {
             | Part::Kind
             | Part::Item
             | Part::Made
+            | Part::Saw
             | Part::Files
             | Part::Job => (n, n),
         };
@@ -1111,10 +1132,12 @@ impl Chat {
             // Whom Nova put on something, what it does by itself and what it sees is told to the person, with a press that goes there.
             // The person sees it where it was said, and can take it back.
             Body::Did(did) if did.set.is_some() || did.sorted.is_some() || did.what == What::Removed => false,
+            Body::Did(did) if did.drew.as_ref().is_some_and(|it| it.went.is_some()) => false,
             // Several that help are one block, which stays when the steps are put away.
             Body::Did(_) if starts(item) && self.job(item.n).len() > 1 => false,
             Body::Did(did) => {
                 let told = matches!(did.what, What::Started | What::Helper | What::Routine | What::Answers)
+                    || did.shown
                     || has_picture(item);
                 !self.nova || did.no.is_some() || !told
             }
@@ -1341,6 +1364,51 @@ impl Chat {
         (first..self.end()).map_while(|n| self.at(n)).take_while(|i| !is_end(i)).filter(|i| starts(i)).collect()
     }
 
+    fn turn_around(&self, n: u64) -> impl Iterator<Item = &Item> {
+        let first = self.before(n).last().map_or(n, |i| i.n);
+        (first..self.end()).map_while(|n| self.at(n)).take_while(|i| !is_end(i))
+    }
+
+    /// Nova names the sessions it put on something in its words, by a link. Only what no words of the turn name stands
+    /// there by itself, and under them once there are some.
+    fn is_said(&self, item: &Item) -> bool {
+        let Some(to) = put_on(item).filter(|_| self.nova && !matches!(what_of(item), Some(What::Answers))) else {
+            return false;
+        };
+        self.turn_around(item.n)
+            .any(|i| matches!(&i.body, Body::Words { text, .. } if !is_blank(i) && (i.n > item.n || names(text, to))))
+    }
+
+    /// The sessions that belong to this turn of Nova, under its last words once it is over, when none of them names it.
+    pub(crate) fn unnamed(&self, words: u64) -> Vec<ThingId> {
+        if !self.nova || self.turn_of(words).is_none() {
+            return vec![];
+        }
+        let said: Vec<_> =
+            self.turn_around(words).filter(|i| matches!(i.body, Body::Words { .. }) && !is_blank(i)).collect();
+        if said.last().is_none_or(|i| i.n != words) {
+            return vec![];
+        }
+        let mut all: Vec<ThingId> = vec![];
+        for to in self.turn_around(words).filter(|i| i.n < words).filter_map(put_on) {
+            let is_named = said.iter().any(|i| matches!(&i.body, Body::Words { text, .. } if names(text, to)));
+            if !is_named && !all.contains(&to) {
+                all.push(to);
+            }
+        }
+        all
+    }
+
+    /// The message of the person that Nova's next words are about, by the line that quotes it, and where its work was done.
+    pub(crate) fn quoted(&self, quote: ItemId) -> Option<(Option<ItemId>, Option<ThingId>)> {
+        let item = self.item(quote)?;
+        let Body::Did(did) = &item.body else { return None };
+        let words = did.name.trim_end_matches(['.', '\u{2026}']);
+        let is = |i: &&Item| matches!(&i.body, Body::Said(it) if it.by == Who::Me && nova_model::plain_line(&it.text).starts_with(words));
+        let mut before = (self.from()..item.n).rev().map_while(|n| self.at(n));
+        Some((before.find(is).filter(|_| !words.is_empty()).map(|i| i.id), did.thing))
+    }
+
     /// All that the turn around `n` did with routines. It is one piece, where the first of it stands.
     pub(crate) fn routines(&self, n: u64) -> Vec<(ThingId, &nova_model::tools::Set)> {
         let first = self.before(n).last().map_or(n, |i| i.n);
@@ -1360,6 +1428,10 @@ impl Chat {
         }
         // Nobody said it, and who goes on says so.
         if matches!(&item.body, Body::Said(it) if it.takes_over(self.thing)) {
+            return true;
+        }
+        // Nobody could do anything with it. The engine says it no more, and older talks still hold it.
+        if matches!(&item.body, Body::Note(it) if it.contains(words::RESTED)) {
             return true;
         }
         let Body::Ask(Ask { kind, state: AskState::Answered(_), .. }) = &item.body else { return false };
@@ -1469,6 +1541,12 @@ impl Chat {
         if dirty.iter().any(|n| self.at(*n).is_some_and(starts)) {
             first = self.job(first).first().map_or(first, |i| i.n.min(first));
         }
+        // Words can name a session that Nova put on something further up.
+        if self.nova
+            && let Some(it) = self.before(first).filter(|i| put_on(i).is_some()).last()
+        {
+            first = it.n;
+        }
         // Of a turn that is over any part can change what is put away, and of the steps around it what is said again.
         let (from, to) = (self.turn_of(first), self.turn_of(last));
         let first = from.map_or_else(|| self.reach(first).0, |it| it.0);
@@ -1516,7 +1594,7 @@ impl Chat {
             let all = self.late.iter().filter(|it| it.0 == behind).filter_map(|it| self.at(it.1));
             let all = all.filter(|it| !self.is_at_the_box(it));
             let before = new.len();
-            new.extend((END + 3..).zip(all).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))));
+            new.extend((END + 4..).zip(all).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))));
             new.len() > before
         };
         let mut n = first.max(self.from());
@@ -1578,10 +1656,17 @@ impl Chat {
                 {
                     new.push(slot(n, END + 1, item.id, Part::Item, same(n)));
                 }
+                let saw = if closed { self.saw(item) } else { vec![] };
+                if !saw.is_empty() {
+                    let (id, clean) = (RowId { item: item.id, part: Part::Saw }, saw.iter().all(|n| same(*n)));
+                    let saw = Made::Saw(saw);
+                    new.push(slot(n, END + 2, item.id, Part::Saw, clean && made.get(&id) == Some(&saw)));
+                    now_made.push((id, saw));
+                }
                 let files = self.files(item);
                 if !files.is_empty() {
                     let (id, files) = (RowId { item: item.id, part: Part::Files }, Made::Files(files));
-                    new.push(slot(n, END + 2, item.id, Part::Files, made.get(&id) == Some(&files)));
+                    new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
                 }
             } else if starts(item)
@@ -1612,7 +1697,7 @@ impl Chat {
                         || is_plan(item)
                         || self.thinks == Some(item.id)
                 };
-                let hides = hides || self.is_at_the_box(item);
+                let hides = hides || self.is_at_the_box(item) || self.is_said(item);
                 // What is done again after a picture is said behind it.
                 stretch += u32::from(self.run.is_some_and(|it| it.0 == n));
                 if !hides && !is_blank(item) && !self.is_told(item) && !self.is_put_right(n) {
@@ -2442,10 +2527,12 @@ impl Chat {
     /// How the turn ended whose answer ends with this row: its last words, what it made, or the files under them.
     pub fn ended_with(&self, at: usize) -> Option<(&Item, &Ended)> {
         let words = |i: &Item| matches!(i.body, Body::Words { .. }) && !is_blank(i);
-        let bare = |i: &&Item| self.made(RowId { item: i.id, part: Part::Files }).is_none();
+        let none = |i: &Item, part| self.made(RowId { item: i.id, part }).is_none();
+        let bare = |i: &&Item| none(i, Part::Files) && none(i, Part::Saw);
         let (slot, item, _) = self.slot_item(at)?;
         let end = match slot.id.part {
             Part::Files => item,
+            Part::Saw => Some(item).filter(|i| none(i, Part::Files))?,
             Part::Made => Some(item).filter(bare)?,
             Part::Item if words(item) => {
                 let end = (item.n + 1..self.end()).filter_map(|n| self.at(n)).find(|i| words(i) || is_end(i))?;
@@ -2478,6 +2565,43 @@ impl Chat {
         let steps = ends.iter().filter_map(|id| self.item(*id)).flat_map(|end| self.before(end.n));
         let wrote = |i: &&Item| matches!(&i.body, Body::Call(call) if words::lines_of(call).is_some());
         steps.filter(wrote).map(|i| i.id).collect()
+    }
+
+    /// The places of the pictures that its agent looked at after the last change of the turn that ends here, oldest first:
+    /// each file once, none that the answer shows itself, and none of a page on which one signs in.
+    fn saw(&self, end: &Item) -> Vec<u64> {
+        let wrote =
+            |i: &&Item| matches!(&i.body, Body::Call(call) if call.tool == Tool::Write && call.changes.is_some());
+        let mut shown = self.whole_answer(end.id, str::to_owned).map_or_else(Vec::new, |it| words::pictures_in(&it));
+        if let Body::Ended(it) = &end.body {
+            shown.extend(it.made.iter().cloned());
+        }
+        // An answer often writes only the end of the path.
+        let ends = |path: &str, to: &str| {
+            let (path, to) = (files::names(path), files::names(to));
+            to.clone().next().is_some() && to.zip(path).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        };
+        let (mut all, mut paths) = (vec![], HashSet::new());
+        for item in self.before(end.n).take_while(|i| !wrote(i)).filter(|i| i.run == end.run) {
+            let Some(shot) = crate::row::seen(item) else { continue };
+            // A file that it read, or a page of which one knows that nobody signs in there. What another tool saw may be
+            // the same page under another name, and nobody says what is on it.
+            // Open: a sign-in still stands here on a picture that an agent saved with its own browser and then read, and on
+            // a page with its form in a closed shadow root, or with only a name or a QR code to ask for, when neither the field
+            // nor the address says so (`asksIn` in `nova-pages`).
+            let open = match &item.body {
+                Body::Did(did) => did.sign_in == Some(false),
+                Body::Call(call) => call.tool == Tool::Read && FileKind::of(&call.target) == FileKind::Picture,
+                _ => false,
+            };
+            // Looked at once more, it is the newer one that counts.
+            let new = shot.path.is_empty() || paths.insert(shot.path);
+            if open && new && !shown.iter().any(|it| ends(shot.path, it)) {
+                all.push(item.n);
+            }
+        }
+        all.reverse();
+        all
     }
 
     /// What the turn that ends here changed, by file, in the order it was touched.
@@ -2599,6 +2723,7 @@ mod tests {
         let plan = || {
             let (what, name) = (What::Plan, "First".into());
             Body::Did(Did {
+                sign_in: None,
                 what,
                 thing: None,
                 name,
@@ -2608,6 +2733,8 @@ mod tests {
                 drew: None,
                 said: None,
                 sorted: None,
+                leads: None,
+                shown: false,
             })
         };
         for seed in 1..=600_u64 {

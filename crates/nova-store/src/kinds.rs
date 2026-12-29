@@ -4,6 +4,7 @@ use crate::{Result, Write, missing};
 use nova_model::{
     Errand, ErrandId, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server, ServerId,
 };
+use rusqlite::{Connection, params};
 
 macro_rules! kinds {
     ($($kind:ident $id:ident: $one:ident $all:ident $put:ident $delete:ident,)*) => {
@@ -102,5 +103,44 @@ impl Write<'_> {
         all.retain(Memory::counts);
         all.sort_by_key(|it| std::cmp::Reverse(it.rev));
         Ok(all)
+    }
+}
+
+/// So many days are kept one by one.
+const GIVEN: i64 = 28;
+
+/// Of what is older only the sum stays. Done when the file is opened, so that no session waits for it. A day more than
+/// needed is kept: the day of the person can be behind that of the world.
+pub(crate) fn sums_given(db: &Connection, now: Ms) -> Result<()> {
+    let first = now.div_euclid(86_400_000) - GIVEN;
+    db.execute(
+        "INSERT INTO given SELECT memory, 0, agent, sum(times) FROM given WHERE day BETWEEN 1 AND ?1 - 1 GROUP BY memory, agent
+         ON CONFLICT DO UPDATE SET times = times + excluded.times",
+        [first],
+    )?;
+    db.execute("DELETE FROM given WHERE day BETWEEN 1 AND ?1 - 1", [first])?;
+    // Not when it is forgotten: that can be taken back.
+    db.execute(
+        "DELETE FROM given WHERE memory NOT IN (SELECT id FROM rows WHERE json >= '{\"memory\"' AND json < '{\"memory#')",
+        [],
+    )?;
+    Ok(())
+}
+
+impl Write<'_> {
+    /// A session of this agent was given this sentence. No window hears of it.
+    pub fn gave(&mut self, id: MemoryId, day: i64, agent: &str) -> Result<()> {
+        let sql = "INSERT INTO given VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1";
+        self.db.prepare_cached(sql)?.execute(params![id.0, day, agent])?;
+        Ok(())
+    }
+
+    /// How often sessions were given this sentence, by day and agent, the oldest first. Under day 0 the sum of what was
+    /// before.
+    pub fn given(&self, id: MemoryId) -> Result<Vec<(i64, String, u64)>> {
+        let sql = "SELECT day, agent, times FROM given WHERE memory = ? ORDER BY day, agent";
+        let mut all = self.db.prepare_cached(sql)?;
+        let all = all.query_map([id.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 }

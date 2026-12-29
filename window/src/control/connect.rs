@@ -421,7 +421,9 @@ pub fn cancel_in(nova: &mut Nova, thing: ThingId) {
     let server = service.and_then(|service| server_of(&nova.desk, service)).map(|it| it.id);
     change(nova, |page, d| {
         page.plugs.by.retain(|(it, ..)| *it != thing);
-        if let Some(id) = server {
+        // Another talk waits for the same sign-in.
+        let others = page.plugs.by.iter().any(|(at, it, _)| Some(*it) == service && d.thing(*at).is_some());
+        if let Some(id) = server.filter(|_| !others) {
             page.plugs.wants.retain(|(it, _)| *it != id);
             d.do_server(DoServer::SignOut { id });
         }
@@ -500,8 +502,8 @@ pub fn enter(nova: &mut Nova) {
     }
     match offer {
         Some(Offer::Service(it)) if it.takes(&words) && !wants_app(it) => plug(nova, &words),
-        // Its whole link says it as plainly as a yes.
-        Some(Offer::Service(it)) if words.starts_with("http") => starts(nova, it),
+        // Its whole link says it as plainly as a yes, but not to an app of one's own.
+        Some(Offer::Service(it)) if words.starts_with("http") && !wants_app(it) => starts(nova, it),
         Some(Offer::Service(it)) => connect(nova, it),
         Some(Offer::Plugin) => change(nova, |p, d| {
             p.plugs.toggled.clear();
@@ -563,6 +565,12 @@ pub fn through_app(nova: &mut Nova, url: &str, app: &str) {
     plug(nova, &serde_json::json!({"mcpServers": {"slack": one}}).to_string());
 }
 
+/// Whether a talk that is still there waits for an app of the person's own.
+pub fn waits_for_app(nova: &Nova) -> bool {
+    let page = nova.see::<Mine>().0.borrow();
+    page.plugs.by.iter().any(|(at, it, _)| wants_app(it) && nova.desk.thing(*at).is_some())
+}
+
 /// They made none, so nobody waits for it in a talk either.
 pub fn without_app(nova: &mut Nova) {
     change(nova, |page, _| page.plugs.by.retain(|(_, service, _)| !wants_app(service)));
@@ -590,6 +598,7 @@ pub fn connect(nova: &mut Nova, it: &'static Service) {
             does: Box::new(move |n, yes| {
                 yes.leaves(n);
                 starts(n, it);
+                slack::keeps(n);
             }),
             ..Ask::default()
         });

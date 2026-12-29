@@ -13,7 +13,7 @@ use web_time::Instant;
 use crate::{
 	BlendMode, Filter, Fragment, FragmentId, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData,
 	ImageFormat, ImageId, ImageRegion, Layer, Paint, PresentationMode, Presented, Radii, Rect,
-	Renderer, Sampling, Scene, Surface, canvas::LARGE_AGE,
+	Renderer, Sampling, Scene, Surface, canvas::LARGE_AGE, gpu::COPIES,
 };
 
 struct NoGlyphs;
@@ -509,6 +509,13 @@ fn what_others_draw_keeps_the_format_that_they_count_on() {
 	assert_eq!([it.pixels[1610].0, it.pixels[1670].0], [[255, 0, 0, 255], [0, 0, 255, 255]]);
 }
 
+/// The GPU has drawn everything it was asked for. On a busy computer it still
+/// has the surface of the frame before, and the next one goes into a new one.
+fn done(gpu: &Gpu) {
+	let scene = squares(&[0]);
+	Renderer::new(gpu).render_to_image(gpu, &scene, &mut NoGlyphs, 8, 8, 1.0, Rgba::WHITE);
+}
+
 /// Each surface has a mark of its own in a corner that no frame changes. It
 /// stays where only the change is drawn and copied, and goes with a frame that
 /// draws all.
@@ -522,8 +529,7 @@ fn a_frame_touches_nothing_but_what_changed() {
 		let (scene, surface) = (squares(colors), &mut window.surface);
 		let shown = renderer.render_surface(&gpu, surface, &scene, &mut NoGlyphs, 1.0, clear);
 		assert_eq!(shown, Presented::Shown);
-		// Done on the GPU too.
-		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut NoGlyphs, 8, 8, 1.0, clear);
+		done(&gpu);
 		window.front()
 	};
 	let corner = [SIZE[0] as usize - 1, SIZE[1] as usize - 1];
@@ -561,11 +567,32 @@ fn a_window_draws_into_the_surface_that_it_shows() {
 	for n in 0..4 {
 		let scene = squares(&[n]);
 		renderer.render_surface(&gpu, &mut window.surface, &scene, &mut NoGlyphs, 1.0, Rgba::WHITE);
+		done(&gpu);
 	}
 	renderer.trim_fragments();
 	let timings = renderer.frame_timings();
 	assert_eq!((timings.passes, timings.created), (1, 0), "one pass and no target");
 	assert_eq!(renderer.memory(0).root.frames, u64::from(SIZE[0] * SIZE[1] * 4));
+}
+
+/// The first copy makes the driver of a Mac's chip hold memory for copies, for
+/// a second after the last. So what a surface lacks is drawn into it.
+#[test]
+fn a_surface_gets_what_it_lacks_without_a_copy() {
+	let gpu = Gpu::new().unwrap();
+	let mut window = Window::new(&gpu);
+	let mut renderer = Renderer::new(&gpu);
+	let mut colors: Vec<u64> = (0..84).collect();
+	let (before, mut behind) = (COPIES.get(), 0);
+	for n in 0..12 {
+		// Another place each time.
+		colors[n * 7] = 500 + n as u64;
+		assert_eq!(window.draws(&gpu, &mut renderer, &squares(&colors)), Presented::Shown);
+		behind += usize::from(renderer.frame_timings().passes == 2);
+		done(&gpu);
+	}
+	assert!(behind >= 9, "{behind} of 12 frames found a surface that lacked something");
+	assert_eq!(COPIES.get() - before, 0, "copies");
 }
 
 fn weights(rows: [[f32; 3]; 3], bias: f32) -> Filter {

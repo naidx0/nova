@@ -62,6 +62,10 @@ pub(crate) trait Speak: Send + 'static {
     }
     /// This steer has no answer yet. Ends in `Desk::steered` too.
     fn take_back(&mut self, _key: &str, _desk: &mut Desk) {}
+    /// To the helper of this call alone. Ends in `Desk::steered`.
+    fn tell_helper(&mut self, key: String, _part: &str, _text: String, desk: &mut Desk) {
+        desk.steered(&key, false);
+    }
     /// Its memory is to become shorter. As with `say`, what comes of it ends in `Desk::ended` or `Desk::refused`.
     fn shorten(&mut self, desk: &mut Desk) {
         desk.refused(Why::Failed(format!("{} cannot do that when it is asked.", self.label())));
@@ -153,6 +157,8 @@ pub(crate) struct Desk {
     asks: HashMap<String, (AskKind, Value)>,
     forms: Vec<Form>,
     steers: Vec<String>,
+    /// Those of them that went to a helper.
+    to_helpers: HashSet<String>,
     /// What stands in them.
     texts: HashMap<String, String>,
     /// These the agent was told to leave out, and what became of them until it has read that.
@@ -557,7 +563,7 @@ impl Desk {
 
     /// Several questions at once. The host sees one after the other; the program gets all answers together. All agents
     /// write them alike, and `name` is what the answers are sorted by.
-    pub fn form(&mut self, id: Value, raw: Value, questions: &[Value], name: &str) {
+    pub fn form(&mut self, id: Value, raw: Value, questions: &[Value], name: &str, wants: Wants) {
         let mut form = Form { id, raw, names: vec![], labels: vec![], got: vec![None; questions.len()] };
         for (at, question) in questions.iter().enumerate() {
             let choice = |option: &Value| Choice {
@@ -573,7 +579,7 @@ impl Desk {
             // "Colour" under "Which colour should it have?" is one word too many.
             let head = text(&question["header"]);
             let said = text(&question["question"]).to_lowercase().contains(&head.to_lowercase());
-            self.ask(key, kind, words, if said { "" } else { head }, Wants::Word, Value::Null);
+            self.ask(key, kind, words, if said { "" } else { head }, wants, Value::Null);
         }
         self.forms.push(form);
     }
@@ -636,6 +642,7 @@ impl Desk {
     pub fn steered(&mut self, key: &str, taken: bool) {
         let Some(at) = self.steers.iter().position(|open| open == key) else { return };
         self.steers.remove(at);
+        self.to_helpers.remove(key);
         if key.starts_with(NEWS) {
             self.later.extend(self.texts.remove(key).filter(|_| !taken));
             return;
@@ -805,7 +812,9 @@ impl Desk {
         self.gone = true;
         self.own_ended(None, Why::CutOff);
         self.ended(None, Why::CutOff);
-        for key in std::mem::take(&mut self.steers).into_iter().filter(|it| !is_ours(it)) {
+        // The helper may have read what it was sent, so of that nothing is said.
+        let unknown = std::mem::take(&mut self.to_helpers);
+        for key in std::mem::take(&mut self.steers).into_iter().filter(|it| !is_ours(it) && !unknown.contains(it)) {
             self.events.push(Event::Steered { key, taken: false });
         }
         for (key, first) in std::mem::take(&mut self.outs) {
@@ -909,7 +918,9 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
         match begin(&args) {
             Ok(process) => {
                 let desk = Desk::new(Folder::new(&start.folder));
-                speak_with(process, (args, begin), speak, desk, tells, into).await;
+                let tree = speak_with(process, (args, begin), speak, desk, tells, into.clone()).await;
+                // As long as this holds `into`, whoever waits for its end does.
+                tree.gone().await;
             }
             Err(words) => _ = into.send(Event::Gone(Why::Failed(words))).await,
         }
@@ -924,7 +935,7 @@ async fn speak_with(
     mut desk: Desk,
     mut tells: mpsc::Receiver<Tell>,
     into: mpsc::Sender<Event>,
-) {
+) -> Arc<Tree> {
     // Said before the program was ready, or before the last turn was over. Without words: it is to shorten its memory.
     let mut waiting = VecDeque::new();
     let mut keep = None;
@@ -1005,11 +1016,11 @@ async fn speak_with(
         names = names.filter(|_| !desk.events.iter().any(|event| matches!(event, Event::Named(_))));
         for event in std::mem::take(&mut desk.events) {
             if into.send(event).await.is_err() {
-                return;
+                return process.tree.clone();
             }
         }
         if desk.gone {
-            return;
+            return process.tree.clone();
         }
         if pending.is_none() && !desk.busy() && desk.known.is_some() && !waiting.is_empty() {
             continue;
@@ -1020,9 +1031,9 @@ async fn speak_with(
         let prints = desk.printed.filter(|_| !desk.previews.is_empty());
         tokio::select! {
             biased;
-            () = into.closed() => return,
+            () = into.closed() => return process.tree.clone(),
             tell = tells.recv() => match tell {
-                None => return,
+                None => return process.tree.clone(),
                 Some(Tell::Say { key, text, files, pick }) => {
                     waiting.push_back((key, Some((nova_model::explained(text), files, pick))))
                 }
@@ -1043,6 +1054,11 @@ async fn speak_with(
                     } else {
                         desk.steered(&key, false);
                     }
+                }
+                Some(Tell::ToHelper { key, part, text }) => {
+                    desk.steers.push(key.clone());
+                    desk.to_helpers.insert(key.clone());
+                    speak.tell_helper(key, &part, nova_model::explained(text), &mut desk);
                 }
                 Some(Tell::TakeBack { key }) => desk.take_back(&key, &mut speak),
                 Some(Tell::Answer { key, answer }) if pending.is_some() && key == crate::END_PROGRAM => {
@@ -1145,7 +1161,8 @@ async fn speak_with(
                         && speak.begins_with(&process.complaints(), &mut args)
                         && let Ok(anew) = begin(&args)
                     {
-                        process = anew;
+                        let was = std::mem::replace(&mut process, anew).tree.clone();
+                        was.gone().await;
                         speak.open(&mut desk);
                         continue;
                     }
@@ -1189,7 +1206,7 @@ mod tests {
     fn a_heading_that_the_question_says_already_is_not_said_again() {
         let mut desk = Desk::default();
         let asks = |header: &str| json!({"question": "Which colour should it have?", "header": header, "options": []});
-        desk.form(json!(1), json!(null), &[asks("Colour"), asks("Look")], "question");
+        desk.form(json!(1), json!(null), &[asks("Colour"), asks("Look")], "question", Wants::Word);
         let whys: Vec<_> = desk
             .events
             .iter()
@@ -1202,7 +1219,7 @@ mod tests {
     fn answered(then: impl Fn(&mut Desk)) -> (Desk, Hears) {
         let (mut desk, mut hears) = (Desk::new(Folder::default()), Hears::default());
         let two = [json!({"id": "a", "options": [{"label": "x"}, {"label": "y"}]}), json!({"id": "b"})];
-        desk.form(json!(7), Value::Null, &two, "id");
+        desk.form(json!(7), Value::Null, &two, "id", Wants::Word);
         desk.permission("8".into(), (Tool::Run, "ls".into()), true, "", json!({"id": 8}));
         then(&mut desk);
         desk.answered("7/0", Answer::Picked(vec![1]), &mut hears);

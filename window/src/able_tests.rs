@@ -15,8 +15,8 @@ const CTRL: Modifiers = Modifiers { primary: true, secondary: false, shift: fals
 /// What each of them cannot, as its driver says it (`a_look_says_what_is_there` and
 /// `what_nova_offers_is_what_the_driver_does` in nova-agents), and one that can next to nothing.
 const CANNOT: [(&str, &str, &[&str]); 7] = [
-    ("claude", "Claude Code", &["leaves_out", "unseen"]),
-    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms"]),
+    ("claude", "Claude Code", &["leaves_out", "unseen", "tells_helper"]),
+    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms", "tells_helper"]),
     (
         "antigravity",
         "Antigravity",
@@ -33,13 +33,14 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "ends_helper",
             "names",
             "accounts",
+            "tells_helper",
             "patient",
         ],
     ),
     (
         "grok",
         "Grok Build",
-        &["take_back", "unseen", "alone", "rooms", "thinks", "offers", "names", "accounts", "patient"],
+        &["take_back", "unseen", "alone", "rooms", "thinks", "offers", "names", "accounts", "tells_helper", "patient"],
     ),
     (
         "omp",
@@ -72,6 +73,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "ends_helper",
             "names",
             "accounts",
+            "tells_helper",
             "patient",
         ],
     ),
@@ -98,6 +100,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "names",
             "accounts",
             "signs_out",
+            "tells_helper",
             "patient",
         ],
     ),
@@ -145,7 +148,7 @@ fn info<'a>(d: &'a Desk, agent: &str) -> &'a nova_model::AgentInfo {
 }
 
 /// What a program can say of itself, and where a screen offers that.
-const PLACES: [(&str, When, &str, Offered); 21] = [
+const PLACES: [(&str, When, &str, Offered); 22] = [
     ("steer", When::Never, "one can always write; the row says when it is read", nowhere),
     ("take_back", When::Works, "a press on what one said while it works, at the box, changes it", |s, thing, _| {
         s.types("say And the tea");
@@ -165,21 +168,16 @@ const PLACES: [(&str, When, &str, Offered); 21] = [
     ("shorten", When::Rests, "Shorten now, and /compact", |s, thing, _| s.window.nova.desk.can_shorten(thing)),
     ("holds_asks", When::Rests, "nothing warns when agents ask first", |s, _, _| is_held(s, Rights::Asks)),
     ("holds_reads", When::Rests, "nothing warns when agents only read", |s, _, _| is_held(s, Rights::Reads)),
-    (
-        "holds_auto",
-        When::Rests,
-        "the sign at the box says Auto, and Asks for one without a check of its own",
-        |s, _, _| {
-            s.window.nova.act(|d| d.let_agents(0, Rights::Auto));
-            s.run(400.0);
-            let its = s.window.ui.attr(s.one(".pane.on .may-here"), "aria-label").and_then(|it| it.text());
-            let says = its.unwrap_or_default().trim_start_matches("What agents may do: ").to_owned();
-            s.window.nova.act(|d| d.let_agents(0, Rights::All));
-            s.run(200.0);
-            assert!(["Auto", "Ask before commands"].contains(&&*says), "{says}");
-            says == "Auto"
-        },
-    ),
+    ("holds_auto", When::Rests, "Auto, behind the three dots of its session", |s, _, _| {
+        s.press(".pane.on [aria-label=More]");
+        s.run(400.0);
+        s.choose("May: as in the settings");
+        s.run(400.0);
+        let auto = s.each(".pop:not(.closing) .mi").iter().any(|it| it.trim().starts_with("Auto"));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        auto
+    }),
     ("alone", When::Never, "Nova takes one that can for what happens by itself", nowhere),
     ("rooms", When::Rests, "Invite somebody", |s, thing, _| rooms::invites(&s.window.nova, thing)),
     ("thinks", When::Never, "Nova asks whoever can, and nobody chooses that", nowhere),
@@ -190,6 +188,10 @@ const PLACES: [(&str, When, &str, Offered); 21] = [
     ("ends_helper", When::Works, "Stop at one helper", |s, thing, _| {
         let helper = s.window.nova.desk.helpers_of(thing)[0].thing.unwrap();
         s.window.nova.desk.can_stop(helper)
+    }),
+    ("tells_helper", When::Works, "what stands in the box of a helper goes at once", |s, thing, _| {
+        let d = &s.window.nova.desk;
+        d.hears_itself(d.helpers_of(thing)[0].thing.unwrap(), "Leave out the tea")
     }),
     ("slashes", When::Never, "what it lists is what stands there", nowhere),
     ("names", When::Rests, "Find a better name", |s, _, _| in_menu(s, "Find a better name")),
@@ -266,6 +268,40 @@ fn no_screen_offers_what_the_agent_of_that_talk_cannot_do() {
             s.until("it rests", |s| s.window.nova.desk.running().is_empty());
             s.run(500.0);
         }
+    }
+}
+
+/// Nobody stands between the person and a helper that hears them itself, so the note names that one and not its session.
+#[test]
+fn who_has_the_words_is_who_is_named() {
+    for (agent, helper) in [("omp", true), ("claude", false)] {
+        let mut s = screen(&[]);
+        s.window.nova.act(|d| d.begin_with(0, agent));
+        s.key(Key::Char('t'), CTRL);
+        s.run(300.0);
+        s.say("say I ask one.\nhelp a asks Explore | Check the prices | Read all of them.\nhelp a behind\nwait");
+        s.watch();
+        s.until("one works", |s| s.all(".helper").len() == 1);
+        s.run(300.0);
+        s.goes_to(s.one(".helper"));
+        s.until("its talk", |s| !s.all(".looks-on .field").is_empty());
+        s.press(".looks-on .field");
+        s.types("Leave out the tea");
+        s.key(Key::Enter, Modifiers::default());
+        let note = s.window.nova.note().unwrap_or_default().to_owned();
+        assert!(note.contains("has your words"), "{note}");
+        assert_eq!(note.contains("Check the prices"), helper, "{agent}: {note}");
+        // In the list beside the talk, in the box of that one and in the one for all.
+        let thing = s.window.nova.desk.things().find(|it| !it.inside && it.name.starts_with("Say I ask")).unwrap().id;
+        let one = s.window.nova.desk.helpers_of(thing)[0].thing.unwrap();
+        crate::helpers::goes(&mut s.window.nova, thing, one);
+        s.until("its box in the list", |s| !s.all(".helpers-below .looks-on .field, .helpers-below .field").is_empty());
+        s.run(400.0);
+        assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, one: {}", s.text());
+        crate::helpers::tells_all(&mut s.window.nova, thing);
+        s.until("the box for all", |s| !s.all(".helpers-all .field").is_empty());
+        s.run(400.0);
+        assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, all: {}", s.text());
     }
 }
 

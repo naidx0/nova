@@ -333,7 +333,6 @@ impl Host {
                 "A program of that name is there, but it does not answer as this agent does.".into()
             }
             Is::Wrong => "Its program answers, but does not say whether somebody is signed in.".into(),
-            Is::Old => format!("It works. Nova was tried with {}, and an older one may lack something.", info.tried),
             _ if info.signed_in == Some(true) => "Its program answers, and says that you are signed in.".into(),
             _ => "Its program answers.".into(),
         };
@@ -537,7 +536,7 @@ impl Host {
 
     async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
-        if let Some(mut said) = agent.plan().await {
+        if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
             for it in &mut said.others {
                 it.whose = self.whose(it).await;
             }
@@ -551,7 +550,7 @@ impl Host {
         let mut another = None;
         for key in self.sign_ins().into_iter().filter(|key| of_account(key).0 == name) {
             let Some(agent) = self.agent_of(&key) else { continue };
-            match agent.who().await.and_then(|it| it.same(who)) {
+            match self.asking(&*agent, agent.who()).await.and_then(|it| it.same(who)) {
                 Some(true) => return Whose::Same(key),
                 Some(false) => another = another.or(Some(true)),
                 None => another = Some(false),

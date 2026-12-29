@@ -10,9 +10,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
-use nova_model::{Body, ItemId, ThingId, Up, Who, Why, files::Files};
+use nova_model::{Body, HostId, ItemId, Ms, ThingId, Up, Who, Why, files::Files};
 use serde::{Deserialize, Serialize};
 
+use crate::habits::{Habits, Lesson, PIECE, asks_for_a_secret, cannot_be_taken_back, could_be_secret, plain};
 use crate::{Desk, Show};
 
 /// What a person can switch off.
@@ -36,13 +37,40 @@ pub struct Hint {
     pub rest: Option<String>,
 }
 
-/// So sure it has to be. Oh My Pi shows at 0.15 and is wrong nearly once a word; at 0.3 half as often, for a tenth less help.
-const SURE: f32 = 0.3;
+/// So sure it has to be. Oh My Pi shows at 0.15 and is wrong nearly once a word. Here half of what is shown is to be right.
+const SURE: f32 = 0.4;
 /// What changes by itself has to be right more than that.
 const CLEAR: f32 = 0.95;
 /// So much of the end of a talk is read, and longer texts in the box get no help.
 const READS: usize = 64 * 1024;
 const LONG: usize = 20_000;
+/// So many messages in a row in which nobody took what was offered.
+const PASSED: u8 = 10;
+const DAY: Ms = 24 * 3_600_000;
+/// So many sentences of other talks are read for words.
+const SENTENCES: usize = 400;
+const OFTEN: f32 = 1.8;
+const MOSTLY: f32 = 0.6;
+
+/// How often in a row something was passed over, and from when on it is offered again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Rests {
+    passed: u8,
+    from: Ms,
+}
+
+impl Rests {
+    /// True when it rests from now on, until the day of the person is over.
+    fn went(&mut self, taken: bool, now: Ms, ahead: Ms) -> bool {
+        self.passed = if taken { 0 } else { self.passed + 1 };
+        let rests = self.passed >= PASSED;
+        if rests {
+            *self = Self { passed: 0, from: (crate::table::day_of(now, ahead) + 1) * DAY - ahead };
+        }
+        rests
+    }
+}
 
 /// The words of a talk and the files of its project.
 #[derive(Default)]
@@ -51,15 +79,49 @@ pub struct Near {
     /// By how it is written in small letters: how much it counts, and how it is written.
     words: BTreeMap<String, (f32, String)>,
     files: Arc<Files>,
-    /// All that was said, a word after the other, the newest text first.
+    /// All that was said, the newest text first, and where each word of it stands there.
+    text: String,
     said: Vec<Word>,
+    /// Where each word with a follower stands, newest text first.
+    positions: BTreeMap<String, Vec<usize>>,
+    /// The sentences of the person here and elsewhere, in small letters and as they were written, and how much each counts.
+    own: Vec<(String, String, f32)>,
+    /// Whether they wrote in the language of the list last.
+    ours: Option<bool>,
 }
 
+/// There are ten thousand of them in a long talk.
 struct Word {
-    small: String,
-    word: String,
+    from: u32,
+    /// What is never offered has no letters.
+    long: u8,
     /// A sentence or a part of it ends here, or what follows is not offered.
     ends: bool,
+}
+
+/// Without the sentences that could hold a key or a password, and without what follows "the password is:" or one more line of
+/// a key.
+fn without_secrets(text: &str) -> impl Iterator<Item = &str> {
+    let mut follows = false;
+    text.lines().flat_map(sentences).filter(move |it| {
+        let it = it.trim();
+        let secret = could_be_secret(it);
+        let left_out = secret || follows;
+        follows = secret && (it.ends_with(':') || !it.contains(char::is_whitespace));
+        !left_out
+    })
+}
+
+/// The point in `cart.ts` ends none.
+fn sentences(line: &str) -> impl Iterator<Item = &str> {
+    let mut rest = line;
+    std::iter::from_fn(move || {
+        let mut ends = rest.match_indices(['.', '?', '!']).map(|(at, _)| at + 1);
+        let end = ends.find(|at| rest[*at..].starts_with(char::is_whitespace)).unwrap_or(rest.len());
+        let (one, more) = rest.split_at(end);
+        rest = more;
+        (!one.is_empty()).then_some(one)
+    })
 }
 
 impl Near {
@@ -86,19 +148,91 @@ impl Near {
                 left = left.saturating_sub(text.len());
                 more
             });
+        let mine = chat.into_iter().flat_map(crate::chat::Chat::newest).filter_map(|item| match &item.body {
+            Body::Said(said) if said.by == Who::Me => Some(nova_model::own_words(&said.text)),
+            _ => None,
+        });
+        let habits = desk.habits.get().filter(|_| desk.learns());
+        let project = desk.thing(thing).map(|it| it.workspace);
         let texts: Vec<(bool, &str)> = plan.map(|step| (false, step.text.as_str())).chain(talk).collect();
         self.files = desk.files(thing);
-        let of = (texts.len(), texts.iter().map(|(_, text)| text.len()).sum());
+        let of =
+            (texts.len() + habits.map_or(0, |it| it.news) * 10_000, texts.iter().map(|(_, text)| text.len()).sum());
         if self.of.replace(of) == Some(of) {
             return;
         }
         self.words.clear();
+        self.text.clear();
         self.said.clear();
         for (mine, text) in texts {
             let text = &text[..text.floor_char_boundary(READS)];
-            self.learn(text, mine);
+            for part in without_secrets(text) {
+                self.learn(part, mine);
+                self.follow(part);
+            }
+        }
+        let own = habits.map(|it| it.sentences(project, desk.now())).unwrap_or_default();
+        let mut mine = mine;
+        self.ours = mine.find_map(speaks_ours).or_else(|| habits?.newest().into_iter().find_map(speaks_ours));
+        for (text, _) in own.iter().take(SENTENCES) {
+            self.learn(text, true);
             self.follow(text);
         }
+        self.positions.clear();
+        for (at, it) in self.said.iter().enumerate().filter(|(_, it)| !it.ends) {
+            let word = &self.text[it.from as usize..][..usize::from(it.long)];
+            self.positions.entry(word.to_lowercase()).or_default().push(at);
+        }
+        self.own = own.into_iter().map(|(text, much)| (text.to_lowercase(), text.to_owned(), much)).collect();
+        self.own.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    }
+
+    /// A familiar message can start with one letter. For a recent one we need two.
+    fn whole(&self, before: &str) -> Option<Hint> {
+        if before.is_empty() || before.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let small = before.to_lowercase();
+        let from = self.own.partition_point(|it| it.0 < small);
+        let mut all = self.own[from..].iter().take_while(|it| it.0.starts_with(&small));
+        let first = all.next()?;
+        let (mut best, mut last, mut sum) = (first, first, first.2);
+        for it in all {
+            if it.2 > best.2 {
+                best = it;
+            }
+            sum += it.2;
+            last = it;
+        }
+        let typed = before.chars().count();
+        let least = if typed == 1 { OFTEN } else { 0.7 };
+        if best.2 < least || cannot_be_taken_back(&best.1) || could_be_secret(&best.1) {
+            return None;
+        }
+        // In sorted order, what the first and last share is common to them all.
+        let text = if best.2 >= sum * MOSTLY {
+            // A long request seen once is unlikely to repeat on just a few letters.
+            if best.2 < OFTEN && !before.contains(char::is_whitespace) && best.1.split_whitespace().nth(4).is_some() {
+                best.1.split_whitespace().next()?
+            } else {
+                best.1.as_str()
+            }
+        } else {
+            let same = first.0.bytes().zip(last.0.bytes()).take_while(|(a, b)| a == b).count();
+            let shared = &best.1[..best.1.floor_char_boundary(same)];
+            shared.rsplit_once(char::is_whitespace)?.0
+        };
+        let rest: String = text.chars().skip(typed).collect();
+        (rest.chars().count() >= 2).then(|| Hint {
+            over: before.len()..before.len(),
+            word: rest.clone(),
+            rest: Some(rest),
+        })
+    }
+
+    /// In the first words of a message nothing says which language it is. Then it is that of the last one.
+    fn in_ours(&self, before: &str) -> bool {
+        speaks_ours(before).or(self.ours).unwrap_or(true)
     }
 
     fn learn(&mut self, text: &str, mine: bool) {
@@ -126,11 +260,9 @@ impl Near {
                 // No code, no addresses, and nothing that could be a key.
                 let plain = word.len() <= 24 && is_word(word) && !word.is_empty() && !token.contains(['`', '*']);
                 let ends = !plain || !token.ends_with(char::is_alphanumeric);
-                self.said.push(Word {
-                    small: if plain { word.to_lowercase() } else { String::new() },
-                    word: word.into(),
-                    ends,
-                });
+                let (from, word) = (self.text.len() as u32, if plain { word } else { "" });
+                self.text.push_str(word);
+                self.said.push(Word { from, long: word.len() as u8, ends });
             }
             if let Some(last) = self.said.last_mut() {
                 last.ends = true;
@@ -168,26 +300,31 @@ impl Near {
             return None;
         }
         let long = last.len();
-        let mut found = (0..self.said.len().saturating_sub(long)).filter(|at| {
+        let word = |it: &Word| &self.text[it.from as usize..][..usize::from(it.long)];
+        let small = |it: &Word| word(it).chars().flat_map(char::to_lowercase);
+        let places = self.positions.get(last.last()?)?;
+        let mut found = places.iter().filter_map(|at| (at + 1).checked_sub(long)).filter(|at| {
             let (these, next) = (&self.said[*at..at + long], &self.said[at + long]);
-            these.iter().zip(last).all(|(it, word)| !it.ends && it.small == *word)
-                && !next.small.is_empty()
-                && next.small.starts_with(begins)
+            let mut letters = small(next);
+            these.iter().zip(last).all(|(it, word)| !it.ends && small(it).eq(word.chars()))
+                && next.long > 0
+                && begins.chars().all(|c| letters.next() == Some(c))
         });
         let first = found.next()?;
-        let next = &self.said[first + long].small;
-        let (same, other): (Vec<_>, Vec<_>) = found.partition(|at| self.said[at + long].small == *next);
+        let next = &self.said[first + long];
+        let (same, other): (Vec<_>, Vec<_>) = found.partition(|at| small(&self.said[at + long]).eq(small(next)));
         if other.len() > same.len() + 1 {
             return None;
         }
         let mut words = vec![];
-        for it in self.said[first + long..].iter().take(4).take_while(|it| !it.small.is_empty()) {
-            words.push(it.word.as_str());
+        for it in self.said[first + long..].iter().take(4).take_while(|it| it.long > 0) {
+            words.push(word(it));
             if it.ends {
                 break;
             }
         }
-        Some(words.join(" "))
+        let words = words.join(" ");
+        (!cannot_be_taken_back(&words) && !could_be_secret(&words)).then_some(words)
     }
 
     /// What begins like this, with how much it counts.
@@ -212,7 +349,16 @@ impl Near {
         if line.matches('`').count() % 2 == 1 {
             return self.rest(before, true);
         }
-        self.goes_on(before).or_else(|| self.rest(before, false)).or_else(|| self.right(before).map(|it| it.0))
+        self.whole(before)
+            .or_else(|| {
+                let (_, start) = before.rsplit_once(['.', '?', '!'])?;
+                let mut hint = self.whole(start.strip_prefix(' ')?)?;
+                hint.over = at..at;
+                Some(hint)
+            })
+            .or_else(|| self.goes_on(before))
+            .or_else(|| self.rest(before, false))
+            .or_else(|| self.right(before).map(|it| it.0))
     }
 
     /// The right word for the one that a space has just ended, when it can hardly have meant anything else.
@@ -235,34 +381,43 @@ impl Near {
         let last = before.rsplit(char::is_whitespace).next()?;
         let typed = last.trim_start_matches(['"', '\'', '(', '[', '{', '`', '*', '@']);
         let (small, from) = (typed.to_lowercase(), before.len() - typed.len());
-        if small.chars().count() < 2 || typed.starts_with('/') {
+        let typed_long = typed.chars().count();
+        if typed_long == 0 || typed.starts_with('/') || typed_long == 1 && (code || from == 0) {
             return None;
         }
         let plain = !code && is_word(typed);
         // Of each word that begins so how likely it is, and how it is written.
         let mut all: Vec<(Cow<str>, f32, &str)> = vec![];
-        if plain && reads_like_ours(&before[..from]) {
+        if plain && self.in_ours(&before[..from]) {
             let range = LIST.beginning(&small);
             let likely = LIST.likely(&before[..from], range.clone());
             let mass: f32 = likely.iter().sum();
             if mass > 0.0 {
-                all.extend(range.zip(likely).map(|(n, it)| (LIST.words[n].into(), it / mass, LIST.words[n])));
+                // One letter can match thousands. Only keep those that can win on their own.
+                let keep = |it: &(&u32, f32)| typed_long > 1 || it.1 >= SURE * mass;
+                let likely = LIST.starts[range].iter().zip(likely).filter(keep);
+                all.extend(likely.map(|(start, it)| (LIST.word(*start).into(), it / mass, LIST.word(*start))));
             }
         }
-        let far = all.len();
-        for (key, much, word) in self.beginning(&small) {
-            // The list has thousands that begin so and the talk a few. One that only the talk has is what it is about.
-            match all[..far].binary_search_by(|it| lower(&it.0).cmp(key.bytes())) {
-                Ok(n) => all[n].1 += much * 0.35,
-                Err(_) => all.push((key, much, word)),
+        if typed_long > 1 {
+            let far = all.len();
+            for (key, much, word) in self.beginning(&small) {
+                // The list has thousands that begin so and the talk a few. One that only the talk has is what it is about.
+                match all[..far].binary_search_by(|it| lower(&it.0).cmp(key.bytes())) {
+                    Ok(n) => all[n].1 += much * 0.35,
+                    Err(_) => all.push((key, much, word)),
+                }
             }
         }
         let sum: f32 = all.iter().map(|it| it.1).sum();
         let best = all.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
         let word = best.2;
-        let typed_long = typed.chars().count();
         // For one letter nobody goes to another key. A word that is whole is the likeliest when nothing is offered.
-        if best.1 / sum < SURE || word.chars().count() < typed_long + 2 {
+        if best.1 / sum < SURE
+            || word.chars().count() < typed_long + 2
+            || cannot_be_taken_back(word)
+            || could_be_secret(word)
+        {
             return None;
         }
         let rest: String = word.chars().skip(typed_long).collect();
@@ -295,7 +450,7 @@ impl Near {
         let begins =
             before[..from].trim_end().chars().next_back().is_none_or(|c| matches!(c, '.' | '!' | '?' | ':' | '\n'));
         let capital = typed.starts_with(char::is_uppercase);
-        if typed.chars().skip(1).any(char::is_uppercase) || capital && !begins || !reads_like_ours(&before[..from]) {
+        if typed.chars().skip(1).any(char::is_uppercase) || capital && !begins || !self.in_ours(&before[..from]) {
             return None;
         }
         let ended = end.len() < before.len();
@@ -326,7 +481,7 @@ impl Near {
         all.retain(|it| it.2);
         let sum: f32 = all.iter().map(|it| it.1).sum();
         let (word, likely, _) = all.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
-        if likely / sum < 0.6 {
+        if likely / sum < 0.6 || cannot_be_taken_back(&word) || could_be_secret(&word) {
             return None;
         }
         let word = if capital { word[..1].to_uppercase() + &word[1..] } else { word };
@@ -370,14 +525,14 @@ fn bare(word: &str) -> &str {
     word.trim_matches(around).trim_end_matches(['.', '/', '-'])
 }
 
-/// The list knows one language. Who writes another one gets the words of the talk and no others.
-fn reads_like_ours(before: &str) -> bool {
+/// The list knows one language. Who writes another one gets the words of the talk and no others. Nothing: too few to say.
+fn speaks_ours(before: &str) -> Option<bool> {
     let words = before.rsplit(|c: char| !c.is_alphabetic() && c != '\'').filter(|it| it.len() > 2).take(12);
     let (all, ours) = words.fold((0, 0), |(all, ours), word| {
         let small = word.to_lowercase();
         (all + 1, ours + u32::from(LIST.find(&small).is_some() || LIST.rare(&small)))
     });
-    all < 3 || ours * 10 >= all * 6
+    (all >= 3).then_some(ours * 10 >= all * 6)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -423,13 +578,15 @@ fn lower(word: &str) -> impl Iterator<Item = u8> {
     word.bytes().map(|b| b.to_ascii_lowercase())
 }
 
-/// What `tools/words.py` made.
+/// What `tools/words.py` made. It is read where it lies in the program: copies of it in the heap were 0.8 MB.
 struct List {
-    /// In the order of their small letters.
-    words: Vec<&'static str>,
+    /// One in each line, in the order of their small letters.
+    words: &'static str,
+    /// Where each of them begins there.
+    starts: Box<[u32]>,
     often: &'static [u8],
     /// Where the followers of each word begin; those of the beginning of a sentence come last.
-    begins: Vec<usize>,
+    begins: &'static [u8],
     followers: &'static [u8],
     together: &'static [u8],
     rare: &'static [u8],
@@ -444,13 +601,14 @@ static LIST: LazyLock<List> = LazyLock::new(|| {
         it
     };
     let number = |b: &[u8]| b.iter().rev().fold(0, |sum, b| sum << 8 | usize::from(*b));
-    let [words, pairs, rare, long] = [0; 4].map(|_| number(take(4)));
-    let words: Vec<_> = str::from_utf8(take(long)).unwrap_or_default().lines().take(words).collect();
-    let often = take(words.len() + 1);
-    let begins = take(4 * (words.len() + 2)).chunks(4).map(number).collect();
+    let [many, pairs, rare, long] = [0; 4].map(|_| number(take(4)));
+    let words = str::from_utf8(take(long)).unwrap_or_default();
+    let ends = words.match_indices('\n').map(|(n, _)| n as u32 + 1);
+    let starts = std::iter::once(0).chain(ends).take(many).collect();
+    let (often, begins) = (take(many + 1), take(4 * (many + 2)));
     let (followers, together, rare) = (take(2 * pairs), take(pairs), take(4 * rare));
-    let all = often[..words.len()].iter().map(|n| much(*n)).sum();
-    List { words, often, begins, followers, together, rare, all }
+    let all = often[..many].iter().map(|n| much(*n)).sum();
+    List { words, starts, often, begins, followers, together, rare, all }
 });
 
 /// Eight steps for each doubling.
@@ -460,13 +618,18 @@ fn much(step: u8) -> f32 {
 }
 
 impl List {
+    /// The one that begins here.
+    fn word(&self, start: u32) -> &'static str {
+        self.words[start as usize..].lines().next().unwrap_or_default()
+    }
+
     fn find(&self, small: &str) -> Option<usize> {
-        self.words.binary_search_by(|it| lower(it).cmp(small.bytes())).ok()
+        self.starts.binary_search_by(|it| lower(self.word(*it)).cmp(small.bytes())).ok()
     }
 
     fn beginning(&self, small: &str) -> Range<usize> {
-        let from = self.words.partition_point(|it| lower(it).lt(small.bytes()));
-        let many = self.words[from..].partition_point(|it| lower(it).take(small.len()).eq(small.bytes()));
+        let from = self.starts.partition_point(|it| lower(self.word(*it)).lt(small.bytes()));
+        let many = self.starts[from..].partition_point(|it| lower(self.word(*it)).take(small.len()).eq(small.bytes()));
         from..from + many
     }
 
@@ -476,13 +639,13 @@ impl List {
         let before = before.trim_end_matches([' ', '"', '(']);
         let last = before.rsplit(|c: char| !c.is_alphabetic() && c != '\'').next().unwrap_or("");
         let of = if before.is_empty() || before.ends_with(['.', '!', '?', '\n']) {
-            Some(self.words.len())
+            Some(self.starts.len())
         } else {
             self.find(&last.to_lowercase())
         };
         let Some(of) = of else { return out };
         let count = much(self.often[of]);
-        let (from, to) = (self.begins[of], self.begins[of + 1]);
+        let [from, to] = [of, of + 1].map(|n| u32::from_le_bytes(self.begins.as_chunks().0[n]) as usize);
         let follower = |n: usize| usize::from(u16::from_le_bytes(self.followers.as_chunks().0[n]));
         // What the list says about this word, and for all it does not say how common each is anywhere.
         let said: f32 = self.together[from..to].iter().map(|n| much(*n)).sum();
@@ -553,6 +716,11 @@ impl Desk {
     /// What could be said next in a talk that rests, and after which answer: yes to what that offers, or what its program
     /// thinks. That comes a moment later and never instead of ours, or it would change while one reads it.
     pub fn next(&self, thing: ThingId) -> Option<(ItemId, String)> {
+        self.next_with(thing).map(|(id, words, _)| (id, words))
+    }
+
+    /// The last says whether the agent's program guessed it.
+    fn next_with(&self, thing: ThingId) -> Option<(ItemId, String, bool)> {
         if !self.helps(Help::Next) || self.is_nova(thing) {
             return None;
         }
@@ -572,7 +740,134 @@ impl Desk {
             Body::Said(_) | Body::Ended(_) | Body::Ask(_) | Body::Words { .. } => Some(None),
             _ => None,
         })??;
-        Some((id, offered(answer).or_else(|| thinks?.clone())?))
+        if let Some(yes) = offered(answer) {
+            return Some((id, yes, false));
+        }
+        Some((id, thinks?.clone().filter(|_| !self.guesses_rest())?, true))
+    }
+
+    /// The guess that stands in the empty box as the first letter comes.
+    pub(crate) fn guess_seen(&self, thing: ThingId) -> Option<String> {
+        self.next_with(thing).filter(|it| it.2).map(|it| it.1)
+    }
+
+    /// A message goes. So many guesses passed over in a row, and the next ones rest until the day is over.
+    pub(crate) fn guess_was(&mut self, guess: Option<String>, says: &str) {
+        if self.taste.guess_rests.from != 0 && !self.guesses_rest() {
+            self.taste.guess_rests = Rests::default();
+            self.stale = true;
+            self.tells_guesses();
+        }
+        let Some(guess) = guess else { return };
+        // Who took it may have written on.
+        let taken = plain(says).starts_with(&plain(&guess));
+        self.stale = true;
+        if self.taste.guess_rests.went(taken, self.now, self.ahead) {
+            self.tells_guesses();
+        }
+    }
+
+    /// A word stands behind the caret of this box, or was taken there.
+    pub fn word_was(&mut self, thing: ThingId, taken: bool) {
+        if let Some(slip) = self.slips.get_mut(&thing.0) {
+            slip.word = Some(taken || slip.word == Some(true));
+        }
+    }
+
+    /// Whether one stood there since the box was empty.
+    pub fn word_seen(&self, thing: ThingId) -> bool {
+        self.slips.get(&thing.0).is_some_and(|it| it.word.is_some())
+    }
+
+    /// Whether the box offers words now.
+    pub fn offers_words(&self) -> bool {
+        self.helps(Help::Words) && self.now >= self.taste.word_rests.from
+    }
+
+    /// A message goes, and in it words were offered. As with the guesses.
+    pub(crate) fn words_were(&mut self, taken: bool) {
+        self.stale = true;
+        if self.taste.word_rests.went(taken, self.now, self.ahead) {
+            self.helps_anew();
+        }
+    }
+
+    /// Whether a program is asked to guess. It does that on the person's plan, so nobody asks for what is not shown.
+    pub(crate) fn wants_guesses(&self) -> bool {
+        self.helps(Help::Next) && !self.guesses_rest()
+    }
+
+    fn tells_guesses(&mut self) {
+        let wants = self.wants_guesses();
+        (0..self.hosts.len()).for_each(|h| self.tell(h, Up::Offers(wants)));
+    }
+
+    fn guesses_rest(&self) -> bool {
+        self.now < self.taste.guess_rests.from
+    }
+
+    /// The person sends what stands in the box now.
+    pub(crate) fn learns_from(&mut self, thing: ThingId) {
+        let Some(slip) = self.slips.get(&thing.0).filter(|_| self.learns() && !self.is_guest(thing)) else {
+            return;
+        };
+        if slip.text.is_empty() || slip.text != slip.hand || self.is_asked_for_a_secret(thing) {
+            return;
+        }
+        let text = slip.text.trim().to_owned();
+        let on = self.host_of(thing.0).and_then(|h| self.hosts[h].id);
+        let project = self.thing(thing).map(|it| it.workspace);
+        self.teaches(Lesson::Said { text, project, on, at: self.now() });
+    }
+
+    /// The last thing it says, or a question of it that is open. No list knows a password of plain words.
+    fn is_asked_for_a_secret(&self, thing: ThingId) -> bool {
+        let last = self.chat(thing).into_iter().flat_map(crate::chat::Chat::newest);
+        let mut last = last.take_while(|it| !matches!(&it.body, Body::Said(said) if said.by == Who::Me));
+        self.questions(thing).iter().any(|it| asks_for_a_secret(it.text))
+            || last.any(|it| matches!(&it.body, Body::Words { text, .. } if asks_for_a_secret(text)))
+    }
+
+    /// What was said to this computer goes with it.
+    pub(crate) fn forgets_habits_of(&mut self, host: HostId) {
+        if !self.habits_mut().is_empty() {
+            self.teaches(Lesson::Left(host));
+        }
+    }
+
+    /// Everything that was learned from the person goes, also from the disk.
+    pub fn forget_habits(&mut self) {
+        self.teaches(Lesson::Forgets);
+        self.show(Show::Control);
+    }
+
+    pub fn has_habits(&self) -> bool {
+        self.habits.get().is_some_and(|it| !it.is_empty())
+    }
+
+    fn teaches(&mut self, it: Lesson) {
+        self.habits_mut().takes(&it);
+        let bytes = serde_json::to_vec(self.habits_mut()).unwrap_or_default();
+        let now = matches!(it, Lesson::Forgets | Lesson::Left(_));
+        self.lessons.push(it);
+        self.outs.push(crate::Out::Keep { name: PIECE.into(), bytes: Some(bytes), now });
+    }
+
+    /// A thread reads them, and until it has nothing of them is offered.
+    pub(crate) fn reads_habits(&mut self, bytes: Option<Vec<u8>>) {
+        let Some(bytes) = bytes else {
+            _ = self.habits.set(Habits::default());
+            return;
+        };
+        let to = self.habits.clone();
+        std::thread::spawn(move || _ = to.set(serde_json::from_slice(&bytes).unwrap_or_default()));
+    }
+
+    pub(crate) fn habits_mut(&mut self) -> &mut Habits {
+        self.habits.wait();
+        let all = Arc::make_mut(&mut self.habits);
+        all.get_or_init(Habits::default);
+        all.get_mut().expect("it was just made")
     }
 
     /// Whether the box helps in this way.
@@ -594,9 +889,22 @@ impl Desk {
             self.taste.no_help.insert(help);
         }
         if help == Help::Next {
-            let wants = self.helps(help);
-            (0..self.hosts.len()).for_each(|h| self.tell(h, Up::Offers(wants)));
+            self.tells_guesses();
         }
+        self.helps_anew();
+    }
+
+    /// Whether words also come from what the person wrote before.
+    pub fn learns(&self) -> bool {
+        !self.taste.no_learning
+    }
+
+    pub fn learn_or_not(&mut self) {
+        self.taste.no_learning = !self.taste.no_learning;
+        self.helps_anew();
+    }
+
+    fn helps_anew(&mut self) {
         self.stale = true;
         self.show(Show::Control);
         let boxes: HashSet<_> = self.tabs().iter().filter_map(|tab| tab.main.thing()).collect();

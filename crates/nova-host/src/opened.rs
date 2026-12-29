@@ -17,6 +17,9 @@ const STAY: usize = 24;
 /// So many new ones in one turn are a loop that went wrong.
 pub const LOOP: usize = 200;
 
+/// What an agent hears of what does not come in sight by itself.
+pub const ROW: &str = " as a row in the talk: a press there leads to it";
+
 /// When its agent or the person last had something to do with it, and whether the person ever saw it.
 #[derive(Clone, Copy, Default)]
 pub struct Last {
@@ -92,11 +95,23 @@ impl Host {
     }
 
     /// The window says what it needs. Of whatever is not in it any more, this was the person's last look.
-    pub fn kept(&self, window: u64, keeps: Vec<ThingId>) {
+    pub fn kept(self: &Arc<Self>, window: u64, keeps: Vec<ThingId>) {
         let mut core = self.core();
         let Some(it) = core.windows.get_mut(&window) else { return };
-        let old = it.keeps.replace(keeps).unwrap_or_default();
+        let old = it.keeps.replace(keeps.clone()).unwrap_or_default();
         let at = now();
+        // They went back to what they had closed, so it is as any other again.
+        let shut = |w: &mut Write| {
+            for id in keeps.iter().filter(|it| !old.contains(it)) {
+                if w.thing(*id)?.is_some_and(|it| it.shut && !it.settled) {
+                    w.change_thing(*id, |it| (it.shut, it.behind, it.extra) = (false, false, false))?;
+                }
+            }
+            Ok(())
+        };
+        if let Ok(((), news)) = core.store.write(Keep::Soon, shut) {
+            self.after(&mut core, news);
+        }
         crate::lock(&self.used).extend(old.into_iter().map(|it| (it, Last { at, seen: true })));
     }
 

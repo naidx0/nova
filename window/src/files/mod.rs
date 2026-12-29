@@ -73,8 +73,8 @@ pub fn fine(nova: &Nova) -> f32 {
 }
 
 /// So much of pictures in tabs that nobody sees stays in memory, and as long as `lately`, so that going to and fro between them
-/// is quick.
-const HIDDEN: usize = 64 << 20;
+/// is quick: one as large as a whole screen, or two usual ones.
+const HIDDEN: usize = 32 << 20;
 
 /// What is open, and how each was left. A tab one comes back to stands where it stood.
 #[derive(Default)]
@@ -244,9 +244,9 @@ pub fn comes(nova: &mut Nova) {
     }
 }
 
-/// Of a closed file only stays how one left it. Pictures in tabs that nobody sees stay whole until they weigh more than
-/// `HIDDEN` together, and models and pictures until nobody saw them for a while. Then they go, and are read again when somebody
-/// looks.
+/// Of a closed file only stays how one left it. Of the pictures in tabs that nobody sees those stay whole that were seen last,
+/// as many as weigh `HIDDEN` together, and models and pictures until nobody saw them for a while. Then they go, and are read
+/// again when somebody looks.
 fn rests(nova: &mut Nova) {
     let (now, seen) = (nova.clock, nova.desk.tab().map(|it| it.panes()).unwrap_or_default());
     let hidden = |it: &ThingId| !seen.iter().any(|pane| pane.view == View::Thing(*it));
@@ -258,9 +258,13 @@ fn rests(nova: &mut Nova) {
     let over: Vec<_> = files.left.keys().filter(|it| gone(it)).copied().collect();
     let weighs = |it: &Open| it.got.as_ref().map_or(0, Got::weighs);
     let old = |it: &Open| now - it.seen > STAYS && matches!(it.got, Some(Got::Picture(_) | Got::Solid(_)));
-    let hidden: Vec<_> = files.open.iter().filter(|(id, _)| hidden(id)).collect();
-    let much = hidden.iter().map(|(_, it)| weighs(it)).sum::<usize>() > HIDDEN;
-    let heavy = hidden.into_iter().filter(|(_, it)| much && weighs(it) > 0 || old(it));
+    let mut hidden: Vec<_> = files.open.iter().filter(|(id, _)| hidden(id)).collect();
+    hidden.sort_by(|a, b| b.1.seen.total_cmp(&a.1.seen));
+    let mut all = 0;
+    let heavy = hidden.into_iter().filter(|(_, it)| {
+        all += weighs(it);
+        weighs(it) > 0 && all > HIDDEN || old(it)
+    });
     let heavy: Vec<_> = heavy.map(|(id, _)| *id).collect();
     if closed.is_empty() && over.is_empty() && heavy.is_empty() {
         return;

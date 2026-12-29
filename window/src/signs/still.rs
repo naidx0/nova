@@ -3,6 +3,8 @@
 use stencil_ui::color::Rgba;
 
 use super::cells::{self, STAYS, blunt};
+use super::gleam::HALF;
+use super::letters::Letters;
 use super::small::{Bit, dots};
 use crate::clock;
 use nova_desk::Shape;
@@ -49,13 +51,13 @@ impl Plays {
                 from..(to + 1).min(most)
             };
             for (row, column) in near(y, high).flat_map(|row| near(x, wide).map(move |column| (row, column))) {
-                let from = (column as f64 + 0.5 - x).hypot(row as f64 + 0.5 - y);
                 let covers = match &edge {
                     // As the kit draws a round one: by how far it is to its edge.
-                    None => (half - from + 0.5).clamp(0.0, 1.0),
-                    Some(_) if from > half + 0.75 => 0.0,
-                    Some(_) if from < half * 0.8 - 0.75 => 1.0,
-                    Some(edge) => covers([column as f64, row as f64], |dot| within(edge, dot)),
+                    None => {
+                        let from = (column as f64 + 0.5 - x).hypot(row as f64 + 0.5 - y);
+                        (half - from + 0.5).clamp(0.0, 1.0)
+                    }
+                    Some(edge) => in_cell(edge, [x, y], half, [column, row]),
                 };
                 let under = &mut all[row * wide + column];
                 *under += covers * light * (1.0 - *under);
@@ -88,10 +90,45 @@ pub fn lights(dots: f64, ink: Rgba) -> Vec<u8> {
     all
 }
 
+/// The dot in which something begins that lies at `at`, also where its numbers are a hair off.
+pub fn whole(at: f64) -> f64 {
+    (at + 0.01).floor()
+}
+
+/// Where a light shows that goes over the sign of a helper: on its cell, but for what the drawing covers that lies over the
+/// light. `size`, `inside` and the rest are those of `Plays::still`.
+pub fn lit(size: f64, inside: [f64; 2], [wide, high]: [usize; 2], drawing: &Letters) -> Vec<u8> {
+    let (middle, half) = (inside.map(|it| it + size / 2.0), HALF * size);
+    let edge = blunt(middle, half);
+    let of = &drawing.still;
+    let covered = |column: usize, row: usize| {
+        let [x, y] = [column as f64 - whole(inside[0]) - drawing.at[0], row as f64 - whole(inside[1]) - drawing.at[1]];
+        let there = (0.0..of.wide as f64).contains(&x) && (0.0..of.high as f64).contains(&y);
+        if there { f64::from(of.dots[4 * (y as usize * of.wide + x as usize) + 3]) / 255.0 } else { 0.0 }
+    };
+    let all = (0..high).flat_map(|row| (0..wide).map(move |column| (column, row)));
+    all.flat_map(|(column, row)| {
+        // What the drawing covers half is dark already, and a light over both adds more to it than one under the drawing. To
+        // this power it is as near as it gets in the colours of all helpers together.
+        let part = in_cell(&edge, middle, half, [column, row]) * (1.0 - covered(column, row)).powf(1.75);
+        [(part * 255.0).round() as u8; 4]
+    })
+    .collect()
+}
+
 /// As we paint them the light is all of its alpha.
-fn dot(ink: Rgba, part: f64) -> [u8; 4] {
+pub fn dot(ink: Rgba, part: f64) -> [u8; 4] {
     let [r, g, b] = [ink.r(), ink.g(), ink.b()].map(|it| f64::from(it) * part);
     [r, g, b, part].map(|it| (it * 255.0).round() as u8)
+}
+
+/// How much of this dot lies in a cell. Only at its edge that has to be looked at.
+fn in_cell(edge: &[[f64; 2]], [x, y]: [f64; 2], half: f64, [column, row]: [usize; 2]) -> f64 {
+    match (column as f64 + 0.5 - x).hypot(row as f64 + 0.5 - y) {
+        from if from > half + 0.75 => 0.0,
+        from if from < half * 0.8 - 0.75 => 1.0,
+        _ => covers([column as f64, row as f64], |dot| within(edge, dot)),
+    }
 }
 
 /// How much of a dot of the screen lies in it.

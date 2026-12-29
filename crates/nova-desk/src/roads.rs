@@ -13,6 +13,11 @@ impl Desk {
         self.hosts.iter().find(|h| h.road.as_deref() == Some(road))?.id
     }
 
+    /// The computer that this is on.
+    pub fn is_on(&self, thing: ThingId) -> Option<nova_model::HostId> {
+        self.hosts[self.host_of(thing.0)?].id
+    }
+
     /// The road to the computer that this is on, or that it is meant for. Nothing when no link was started to it.
     pub fn road_of(&self, thing: ThingId) -> Option<&str> {
         let h = self.rows.get(&thing.0).map(|r| r.h).or_else(|| self.slips.get(&thing.0).map(|s| s.h))?;
@@ -181,6 +186,7 @@ impl Desk {
         if let Some(id) = host.id.take() {
             self.taste.picks.remove(&id);
             self.forgets_came(id);
+            self.forgets_habits_of(id);
             self.outs.push(Out::Keep { name: format!("host-{id}"), bytes: None, now: false });
         }
         self.stale = true;

@@ -455,7 +455,8 @@ impl Tab {
     }
 
     /// The tab as it can be shown when only so much `fits`: with panes less, the farthest from the keyboard first, and
-    /// those that had to go. An empty one goes before any other.
+    /// those that had to go. An empty one goes before any other. Of three sessions or
+    /// more none goes before a page does.
     pub fn fitting(&self, fits: impl Fn(&mut Self) -> bool) -> (Self, Vec<Pane>) {
         let (mut tab, mut behind) = (self.clone(), vec![]);
         if let Some(full) = tab.full {
@@ -468,14 +469,19 @@ impl Tab {
             return (tab, gone);
         }
         while !fits(&mut tab) {
-            let all = tab.all_panes();
+            let (all, many) = (tab.all_panes(), tab.sessions_beside() > 2);
             let Some(at) = all.iter().find(|p| p.id == tab.at).map(|p| p.area) else { break };
             let far = |p: &Pane| (p.area.x - at.x).abs() + (p.area.y - at.y).abs();
             let empty = |p: &Pane| matches!(p.view, View::New(_));
             // No tool is left beside another session than its own: that one goes after it.
             let holds = |p: &Pane| all.iter().any(|it| tab.owner(it.id) == Some(p.id));
+            let waits = |p: &Pane| many && tab.owner(p.id).is_some();
             let order = |a: &&Pane, b: &&Pane| {
-                holds(b).cmp(&holds(a)).then(empty(a).cmp(&empty(b))).then(far(a).total_cmp(&far(b)))
+                holds(b)
+                    .cmp(&holds(a))
+                    .then(waits(a).cmp(&waits(b)))
+                    .then(empty(a).cmp(&empty(b)))
+                    .then(far(a).total_cmp(&far(b)))
             };
             let Some(goes) = all.iter().filter(|p| p.id != tab.at).max_by(order).copied() else { break };
             tab.cut(&|id, _| id == goes.id);
@@ -509,6 +515,15 @@ impl Tab {
     /// The tools in this pane, in their order. None when it is a pane of another kind.
     pub fn tools(&self, pane: PaneId) -> &[View] {
         self.tree.stacks().into_iter().find(|(id, _)| *id == pane && self.tooled(*id)).map_or(&[], |(_, views)| views)
+    }
+
+    /// How many stand beside each other, without what stands beside one of them as its own. Also while one fills the room.
+    pub fn sessions_beside(&self) -> usize {
+        let mut all: Vec<_> =
+            self.all_panes().into_iter().filter(|it| !self.tooled(it.id)).map(|it| it.area.x).collect();
+        all.sort_by(f32::total_cmp);
+        all.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+        all.len()
     }
 
     pub(crate) fn tooled(&self, pane: PaneId) -> bool {
@@ -1253,13 +1268,20 @@ impl Places {
                 }
                 tab.strip = strip;
             }
-            tab.tree.owned(new, View::Thing(thing));
-            if let Some(Tree::Pane { view, tabs, .. }) = tab.pane_of(new).and_then(|p| tab.tree.part(p)) {
-                tabs.iter_mut().chain([view]).filter(|v| **v == new).for_each(|v| *v = View::Thing(thing));
-            }
         }
+        self.becomes(new, View::Thing(thing));
         if let Some(id) = last {
             self.reorder(id, None);
+        }
+    }
+
+    /// Where this one stands is that one now.
+    pub fn becomes(&mut self, was: View, is: View) {
+        for tab in self.every().filter(|t| t.tree.any(&|v| v == was)) {
+            tab.tree.owned(was, is);
+            if let Some(Tree::Pane { view, tabs, .. }) = tab.pane_of(was).and_then(|p| tab.tree.part(p)) {
+                tabs.iter_mut().chain([view]).filter(|v| **v == was).for_each(|v| *v = is);
+            }
         }
     }
 

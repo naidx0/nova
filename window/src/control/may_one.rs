@@ -54,7 +54,7 @@ pub fn differs(d: &Desk, at: usize, agent: &str) -> &'static str {
     d.agent_choice(agent).filter(|it| d.rights_at(at).is_some_and(|all| all != *it)).map_or("", |it| may(it).name)
 }
 
-fn icon(rights: Rights) -> Icon {
+pub fn icon(rights: Rights) -> Icon {
     match rights {
         Rights::All => Icon::MayAll,
         Rights::Auto => Icon::MayAuto,

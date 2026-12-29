@@ -2,7 +2,7 @@
 
 mod ask;
 mod chart;
-mod compose;
+pub mod compose;
 pub mod crew;
 pub use ask::ByKey;
 pub use crew::Watched;
@@ -49,7 +49,7 @@ mod names_tests;
 pub use models::{Models, TALL, open as choose_model, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
-mod may;
+pub mod may;
 mod passed;
 mod prints;
 pub mod projects;
@@ -73,6 +73,8 @@ pub use compose::{send, send_as, turn as sends};
 pub use given::{listen, paste, put};
 pub use links::follow;
 pub use rows::say;
+#[cfg(test)]
+mod plain_tests;
 mod slider;
 #[cfg(test)]
 mod story_tests;
@@ -85,6 +87,8 @@ mod thinks;
 #[cfg(test)]
 mod thinks_tests;
 pub mod trace;
+#[cfg(test)]
+mod turns_tests;
 
 use std::cell::Cell;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -128,10 +132,23 @@ const FAR: f32 = 120.0;
 /// So much under a line that was pressed is seen at the least: three lines of what it opened.
 const SHOWS: f32 = 72.0;
 
+/// So long is a row lit that one was led to: `--meant`.
+const MEANT: f64 = 1_600.0;
+
 /// As high as `.work-line`. Inside the work that goes on it is 2 less.
 const LINE: f32 = 28.0;
 /// As `.inside-2`.
 const INSIDE: f32 = 25.0;
+
+/// The row that one was led to is lit for a moment, once it is drawn there.
+fn meant(doc: &mut Document, list: NodeId, id: RowId) {
+    doc.after_for(list, 60.0, move |doc| {
+        let is = |node: &NodeId| rows::line_of(doc, *node).is_some_and(|it| it.0 == id);
+        let Some(row) = doc.children(list).iter().copied().find(is) else { return };
+        doc.add_class(row, "is-meant");
+        doc.after_for(row, MEANT, move |doc| doc.remove_class(row, "is-meant"));
+    });
+}
 
 /// Of words about as much as their lines need, or a window full of long ones is made to find out that one of them fills it.
 fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
@@ -157,6 +174,7 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
         Some(Is::Made(ended)) => crate::files::row_height(ended),
+        Some(Is::Saw(_)) => 80.0,
         // It stands in the box.
         Some(Is::Ask(it)) if it.open => 0.0,
         _ => GUESS,
@@ -223,6 +241,8 @@ pub struct Talk {
     /// What waits at the box.
     waits: Option<NodeId>,
     asked: ask::Asked,
+    /// Where the key leads that goes through what waits, as it stands over the box.
+    leads: Option<nova_desk::Leads>,
     /// Where it stands.
     question: NodeId,
     /// The field and what stands behind its caret.
@@ -643,11 +663,16 @@ impl Area for Talk {
         let thing = self.thing;
         #[cfg(test)]
         crate::panes::tests::drew(thing);
+        let led = self.leads.clone();
         let mine = |show: &Show| match show {
-            Show::Rows { thing: it, .. } | Show::Chat(it) | Show::Box(it) | Show::Plan(it) => *it == thing,
+            Show::Rows { thing: it, .. }
+            | Show::At { thing: it, .. }
+            | Show::Chat(it)
+            | Show::Box(it)
+            | Show::Plan(it) => *it == thing,
             Show::Control | Show::Tabs | Show::Models | Show::Computers => true,
             // Only a new one offers what is in the list.
-            Show::List => nova.desk.rows(thing) == 0,
+            Show::List => nova.desk.rows(thing) == 0 || led != compose::leads(nova, thing),
             // One that it helps is settled, or is back: that is said here too.
             Show::Thing(it) => *it == thing || nova.desk.works_for(thing, *it),
             _ => false,
@@ -691,6 +716,7 @@ impl Area for Talk {
         }
         #[cfg(test)]
         crate::panes::tests::WORKED.set(crate::panes::tests::WORKED.get() + 1);
+        self.leads = compose::leads(nova, thing);
         let count = nova.desk.rows(thing);
         let looks = if news.own::<Looks>() { nova.see::<Looks>().0.filter(|it| it.0 == thing) } else { None };
         if let Some(line) = looks.and_then(|it| it.1) {
@@ -774,6 +800,9 @@ impl Area for Talk {
             {
                 self.eye.follows.set(false);
                 doc.reveal_item(self.list, *row, ScrollBlock::Center);
+                if let Some((id, _)) = nova.desk.row_ids(thing).nth(*row) {
+                    meant(doc, self.list, id);
+                }
             }
         }
         if grew {

@@ -533,6 +533,79 @@ impl Screen {
         *self.window.ui.query_all_in(node, what).unwrap().first().unwrap_or_else(|| panic!("no {what}"))
     }
 
+    /// The one line where the words of a column begin, and the one where what stands at its right ends. A sign may hang
+    /// left of the words. `but`: what stands in the middle, is a drawing, or is a column of its own.
+    pub fn one_edge(&mut self, column: NodeId, but: &str, about: &str) {
+        use stencil_ui::TextPos;
+        use stencil_ui::css::Property;
+        let (mut words, mut ends, mut all) = (vec![], vec![], vec![column]);
+        while let Some(node) = all.pop() {
+            let ui = &mut self.window.ui;
+            if node != column && !ui.node(node).is_text() && (ui.matches(node, but) || !ui.visible(node)) {
+                continue;
+            }
+            if ui.node(node).is_text() {
+                // What has a ground of its own begins and ends with that.
+                let ground = ui.inclusive_ancestors(node).find(|it| {
+                    !ui.node(*it).is_text()
+                        && ui.matches(*it, ".act:not(.bare), .act.asks, .plug-line > .act, .plug-kind > .act, .several")
+                });
+                let says = ui.text_content(node);
+                if says.trim().is_empty() {
+                    continue;
+                }
+                if let Some(ground) = ground {
+                    let it = ui.rect(ground).raw();
+                    words.push((it.x, it.y, it.y + it.h, says));
+                    continue;
+                }
+                let [from, to] = [0, says.len()].map(|at| TextPos::new(ui, node, at));
+                words.extend(ui.text_rects(from, to).iter().map(|it| (it.x, it.y, it.y + it.h, says.clone())));
+                continue;
+            }
+            let it = ui.rect(node).raw();
+            if ui.matches(node, ".icon > .ico") {
+                words.push((it.x, it.y, it.y + it.h, "a sign to press".into()));
+            }
+            if ui.matches(node, "input, textarea") {
+                let style = &ui.node(node).style().computed;
+                let air = style.length(Property::PaddingLeft).map_or(0.0, |it| it.resolve(&style.length_context(0.0)));
+                words.push((it.x + air, it.y, it.y + it.h, "a field".into()));
+            }
+            // A whole line is none of what stands at its end.
+            let line = ui.matches(node, ".settings-line");
+            if !line && ui.matches(
+                node,
+                ".act, .icon > .ico, .plug-end .ico, .centre-switch, .several, .settings-is, .settings-caps, .usage-until, .usage-does",
+            ) {
+                // One without a ground is seen where its words end.
+                let bare = ui.matches(node, ".act.bare") && !ui.matches(node, ".plug-line > .act, .plug-kind > .act");
+                let style = &ui.node(node).style().computed;
+                let air = style.length(Property::PaddingRight).map_or(0.0, |it| it.resolve(&style.length_context(0.0)));
+                let end = it.x + it.w - if bare { air } else { 0.0 };
+                ends.push((end, it.y, it.y + it.h, ui.text_content(node)));
+            }
+            all.extend(ui.children(node).iter().copied());
+        }
+        type Edge = (f32, f32, f32, String);
+        let beside = |a: &Edge, b: &Edge| a.1.max(b.1) + 2.0 < a.2.min(b.2);
+        let firsts: Vec<_> = words.iter().filter(|a| !words.iter().any(|b| b.0 < a.0 - 1.0 && beside(a, b))).collect();
+        assert!(!firsts.is_empty(), "{about}: nothing to see");
+        let apart = |all: &[&Edge], air: f32| all.iter().any(|it| (it.0 - all[0].0).abs() > air);
+        let says = |all: &[&Edge]| {
+            let mut all: Vec<_> = all.iter().map(|it| format!("{:.1} at {:.0}: {}", it.0, it.1, it.3)).collect();
+            all.sort();
+            all.join("\n")
+        };
+        assert!(!apart(&firsts, 1.0), "{about}: more than one left edge\n{}", says(&firsts));
+        // Only what stands at the right, and not what follows words in the middle of the line.
+        let r = self.window.ui.rect(column).raw();
+        let lasts = ends.iter().filter(|a| a.0 > r.x + r.w - 48.0);
+        let lasts: Vec<_> = lasts.filter(|a| !ends.iter().any(|b| b.0 > a.0 + 1.0 && beside(a, b))).collect();
+        // A sign has air of its own in its box: the cross of 16 has 4, the tick of 14 has 2.
+        assert!(!apart(&lasts, 2.5), "{about}: more than one right edge\n{}", says(&lasts));
+    }
+
     /// The words of each of them, from top to bottom.
     pub fn each(&self, what: &str) -> Vec<String> {
         self.all(what).into_iter().map(|it| self.window.ui.text_content(it)).collect()
@@ -1109,7 +1182,7 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " account-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-came helpers-pile hit kept-go kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
+        given-picture goes helper helpers-came helpers-pile hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
         part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
@@ -1944,6 +2017,38 @@ fn behind_other_windows_and_at_rest_nothing_wakes_it_and_what_comes_is_drawn() {
     assert!(!s.window.nova.unseen, "it is seen again");
 }
 
+/// A part of the kit whose sheet Nova does not have would stand there without its look. Each of those sheets is about classes of
+/// its own.
+#[test]
+fn nothing_in_nova_is_a_part_of_the_kit_whose_sheet_it_does_not_have() {
+    let has: Vec<_> = crate::start::of_the_kit().iter().map(|it| it.name).collect();
+    let others = stencil_kit::SHEETS.iter().filter(|it| !has.contains(&it.name));
+    let scopes = others.flat_map(|it| it.css.split("@scope (").skip(1)).map(|it| it.split(')').next().unwrap());
+    let classes: Vec<_> = scopes.flat_map(|it| it.split(',').map(|it| it.trim().rsplit('.').next().unwrap())).collect();
+    assert!(classes.len() > 20 && classes.contains(&"pf"), "{classes:?}");
+
+    let is = |line: &str, class: &str| {
+        let within = |it: &str| it.split('"').next().unwrap().split_whitespace().any(|it| it == class);
+        line.split("class=\"").skip(1).any(within)
+            || line.contains(&format!("class:{class}="))
+            || line.contains("_class(") && line.contains(&format!("\"{class}\""))
+    };
+    let (mut left, mut wrong) = (vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")], vec![]);
+    // It finds what stands there: written out, by the way, and put there later.
+    let mut known = vec!["bubble", "begins", "retina-type"];
+    while let Some(it) = left.pop() {
+        left.extend(it.read_dir().into_iter().flatten().map(|it| it.unwrap().path()));
+        if it.extension().is_some_and(|it| it == "rs") {
+            for line in std::fs::read_to_string(&it).unwrap().lines() {
+                known.retain(|class| !is(line, class));
+                wrong.extend(classes.iter().filter(|class| is(line, class)).map(|class| format!("{class}: {line}")));
+            }
+        }
+    }
+    assert!(known.is_empty(), "{known:?} were not found");
+    assert!(wrong.is_empty(), "its sheet belongs into `of_the_kit`:\n{}", wrong.join("\n"));
+}
+
 /// The system of a Mac says by itself when somebody can see the window again.
 #[test]
 fn on_another_desktop_no_clock_wakes_it_and_all_are_right_when_it_is_seen_again() {
@@ -2089,7 +2194,7 @@ fn a_new_tab_is_a_box_with_what_it_can_be_under_it_and_its_box_stands_still() {
     let first = place(&mut s);
     assert_eq!([first[2], first[3]], [592.0, 88.0]);
     let kinds = s.all(".kind").into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it))).collect::<Vec<_>>();
-    assert_eq!(kinds.iter().map(|it| &*it.0).collect::<Vec<_>>(), ["Page", "Agent", "Terminal", "Canvas", "Project"]);
+    assert_eq!(kinds.iter().map(|it| &*it.0).collect::<Vec<_>>(), ["Page", "Terminal", "Canvas", "Project"]);
     for (name, [_, y, _, high]) in &kinds {
         assert_eq!(
             [*high, *y],
@@ -2106,8 +2211,8 @@ fn a_new_tab_is_a_box_with_what_it_can_be_under_it_and_its_box_stands_still() {
     assert!(all.iter().all(|it| it[1] == all[0][1] && it[0] >= x && it[0] + it[2] <= x + w), "{all:?} under {x} {w}");
     s.window.ui.set_viewport(wide.w, wide.h, 1.0);
     s.run(200.0);
-    // The box is for an agent already, so its press is about which one.
-    s.press("#new-agent");
+    // The box is for an agent already, and which one stands in it.
+    s.press(".pane.on .model");
     s.run(200.0);
     assert_eq!(s.all(".models").len(), 1, "{}", s.text());
     s.key(Key::Escape, Modifiers::default());
@@ -2167,9 +2272,9 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
     assert!(s.all(".find").is_empty() && s.says(".answer").contains("The first talk"));
     s.press("#find");
     s.types("split");
-    assert_eq!(s.says(".hit.on .name"), "Split to the right");
+    assert_eq!(s.says(".hit.on .name"), "New session beside");
     s.key(Key::Down, Modifiers::default());
-    assert_eq!(s.says(".hit.on .name"), "Split below");
+    assert_eq!(s.says(".hit.on .name"), "New session below");
     s.key(Key::Enter, Modifiers::default());
     assert_eq!(s.all(".pane").len(), 2);
     // Nothing is left of it, and the words go into the box again.
@@ -2481,7 +2586,7 @@ fn what_else_a_pane_can_do_is_under_its_three_dots() {
         s.choose(says);
         s.run(200.0);
     };
-    choose(&mut s, "Split below");
+    choose(&mut s, "New session below");
     let [a, b] = [0, 1].map(|i| s.window.ui.rect(s.all(".pane")[i]).raw());
     assert!(b.y > a.y && a.x == b.x, "one over the other: {a:?} {b:?}");
     choose(&mut s, "Fill the room");

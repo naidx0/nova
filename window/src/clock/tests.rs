@@ -5,7 +5,7 @@ use nova_model::Ms;
 use stencil_effects::glyph::DocumentGlyphEffects;
 use stencil_ui::{Document, NodeId, Tag, ui};
 
-use super::{CROSSES, HOUR, MINUTE, PASSES, Passes, TOGETHER, Was, brief, lasts, turn};
+use super::{AT_REST, CROSSES, HOUR, MINUTE, PASSES, Passes, TOGETHER, Was, brief, lasts, turn};
 use crate::nova::WALL;
 use crate::tests::Screen;
 
@@ -131,7 +131,10 @@ fn many(doc: &mut Document, wall: Ms, ago: impl Iterator<Item = Ms>) -> Vec<(Nod
 
 /// How often a window wakes in so long with these, and that nothing in it is wrong for longer than it may be.
 fn wakes(ago: impl Iterator<Item = Ms>, long: Ms) -> usize {
-    let mut s = Screen::new();
+    wakes_in(&mut Screen::new(), TOGETHER, ago, long)
+}
+
+fn wakes_in(s: &mut Screen, together: Ms, ago: impl Iterator<Item = Ms>, long: Ms) -> usize {
     let wall = 1_800_000_000_000;
     WALL.set(Some(wall));
     let doc = &mut s.window.ui;
@@ -147,7 +150,7 @@ fn wakes(ago: impl Iterator<Item = Ms>, long: Ms) -> usize {
         // The moment before it wakes is the one in which they are wrong for longest.
         for (node, then) in &all {
             let (says, long) = (doc.text_content(*node), at - 1 - then);
-            assert!([long, long - TOGETHER - 1_000].iter().any(|it| words::ago(*it) == says), "{says} after {long} ms");
+            assert!([long, long - together - 1_000].iter().any(|it| words::ago(*it) == says), "{says} after {long} ms");
         }
         if at > wall + long {
             break;
@@ -173,6 +176,46 @@ fn a_window_wakes_for_a_time_only_when_one_changes_and_once_for_those_beside_eac
     let list = wakes(list, HOUR);
     println!("forty rows of a list: {list} times in an hour");
     assert!(list <= 220, "{list}");
+}
+
+/// Each picture there takes 90 MB for a moment.
+#[test]
+fn a_window_at_rest_wakes_twice_a_minute_for_all_its_times() {
+    let list = || (0..40).map(|n: Ms| n * MINUTE + n * 7_300 % MINUTE);
+    let mut s = Screen::new();
+    assert!(wakes_in(&mut s, TOGETHER, list(), 10 * MINUTE) > 30, "somebody was here a moment ago");
+    let mut s = Screen::new();
+    s.run(31_000.0);
+    let times = wakes_in(&mut s, AT_REST, list(), 10 * MINUTE);
+    assert!(times <= 21, "{times} times in ten minutes");
+}
+
+/// The engine says something, or the foot looks how busy the computer is: that wakes a window and draws nothing.
+#[test]
+fn in_a_window_at_rest_a_time_that_is_due_waits_for_the_others_whatever_wakes_it() {
+    for rests in [false, true] {
+        let mut s = Screen::new();
+        if rests {
+            s.run(31_000.0);
+        }
+        let wall = 1_800_000_000_000;
+        WALL.set(Some(wall));
+        let doc = &mut s.window.ui;
+        let root = doc.root();
+        doc.take_state::<Passes>(root);
+        // One changes in ten seconds, and the other in thirty.
+        let all = many(doc, wall, [50_000, 30_000].into_iter());
+        turn(doc);
+        let mut says = |after: Ms| {
+            WALL.set(Some(wall + after));
+            turn(doc);
+            [0, 1].map(|n: usize| doc.text_content(all[n].0) == "1 min")
+        };
+        assert_eq!(says(12_000), [!rests, false]);
+        assert_eq!(says(29_000), [!rests, false]);
+        assert_eq!(says(30_100), [true, true]);
+        WALL.set(None);
+    }
 }
 
 #[test]

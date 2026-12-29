@@ -33,7 +33,7 @@ pub const SHEET: Sheet = sheet!("usage.css");
 /// So many stand in a list. When there are more, a few of them do until one asks for the rest.
 const MOST: usize = 8;
 const FEW: usize = 5;
-/// The cards stand two beside each other, and the last one is as high as they are.
+/// So many cards show at once when there are more than `MOST`.
 const PLANS: usize = 6;
 const JOINS: (usize, usize) = (4, 3);
 /// So many have a line of their own under that of all together.
@@ -83,7 +83,6 @@ fn opened(nova: &mut Nova) {
     look(nova);
     nova.act(|d| {
         d.ask_spent();
-        d.ask_who_could_come();
     });
 }
 
@@ -158,8 +157,6 @@ impl Area for Page {
         let its = nova.see::<Provider>();
         let Seats { plans, besides, joins } = nova.desk.seats();
         let (first, rest) = plans.split_at(its.many("seats", plans.len()));
-        // An even number of cards leaves the last one a row of its own, and it takes all of that.
-        let wide = plans.len().is_multiple_of(2);
         let nobody = plans.is_empty() && besides.is_empty() && joins.iter().all(|it| !signs_in(it));
         ui!(retain doc, self.at =>
             <div class="usage scrolls soft-end">
@@ -167,19 +164,14 @@ impl Area for Page {
                     <div class="usage-head"><h2>"Limits"</h2>if !plans.is_empty() { <button id="usage-again" class="icon" title="Ask all again" aria-label="Ask all again" on:click={press(refresh)}><i:refresh-cw/></button> }</div>
                     <div class="usage-seats digits">
                         if plans.is_empty() { <p class="usage-none">{if joins.iter().any(signs_in) { words::NO_PLAN_YET.into() } else { nova.desk.no_plan() }}</p> }
-                        if !first.is_empty() || !joins.is_empty() {
-                            <div class="usage-plans">
-                                for it in first.iter(), key = it.id.clone() { <section class="usage-plan" aria-label={marks::listed(&[&it.name, &it.about])}>{|doc: &mut Document, at| card(doc, at, nova, it)}</section> }
-                                if !joins.is_empty() && rest.is_empty() { <section class="usage-plan usage-joins" class:usage-wide={wide} aria-label={ADD}>{|doc: &mut Document, at| add(doc, at, its, &joins, plans.is_empty())}</section> }
-                            </div>
-                        }
+                        if !first.is_empty() { {|doc: &mut Document, at| cards(doc, at, nova, its, first, if rest.is_empty() { &joins[..] } else { &[] })} }
                         if !rest.is_empty() {
                             {|doc: &mut Document, at| rolls(doc, at, its.is_whole("seats"), |doc, at| ui!(retain doc, at =>
-                                <div class="usage-plans">for it in rest.iter(), key = it.id.clone() { <section class="usage-plan" aria-label={marks::listed(&[&it.name, &it.about])}>{|doc: &mut Document, at| card(doc, at, nova, it)}</section> }</div>
+                                <div>{|doc: &mut Document, at| cards(doc, at, nova, its, rest, &[])}</div>
                             ))}
                             {|doc: &mut Document, at| more(doc, at, its, "seats", rest.len())}
                         }
-                        if !joins.is_empty() && !rest.is_empty() { <section class="usage-plan usage-joins usage-wide" aria-label={ADD}>{|doc: &mut Document, at| add(doc, at, its, &joins, false)}</section> }
+                        if !joins.is_empty() && (first.is_empty() || !rest.is_empty()) { <section class="usage-plan usage-joins usage-wide" aria-label={ADD}>{|doc: &mut Document, at| add(doc, at, its, &joins, plans.is_empty())}</section> }
                         if !besides.is_empty() && !(plans.is_empty() && joins.is_empty()) { <p class="usage-besides"><span>"Also set up"</span>for it in besides.iter(), key = it.says.clone() { <span class="usage-beside-one">{|doc: &mut Document, at| beside(doc, at, it)}</span> }</p> }
                     </div>
                     if was_used(nova, nobody) { {|doc: &mut Document, at| activity(doc, at, nova)} }
@@ -198,6 +190,54 @@ impl Area for Page {
         }
         self.next
     }
+}
+
+/// How high a card is, by its lines alone, in the measures of the sheet. What changes with a number is not in it, so that no
+/// card goes to the other side for that.
+fn high(it: &Seat) -> usize {
+    let lines = |limits: &[Limit], extras: &[Extra]| {
+        26 * (limits.len() + extras.len()) + groups(limits).iter().filter(|it| !it.0.is_empty()).count() * 28
+    };
+    let others = it.others.iter().map(|it| 28 + lines(&it.limits, &it.extras)).sum::<usize>();
+    let all = lines(&it.limits, &it.extras) + others;
+    all + if all == 0 { 48 } else { 62 }
+}
+
+/// All that there is to say stands in its head.
+fn bare(it: &Seat) -> bool {
+    it.limits.is_empty() && it.extras.is_empty() && it.others.is_empty() && it.no.is_empty()
+}
+
+/// Of a model with several stretches they stand together under its name. All others have none above them.
+fn groups(all: &[Limit]) -> Vec<(&str, &[Limit])> {
+    let name = |it: &Limit| if it.parts().1.is_empty() { 0 } else { it.parts().0.trim_end_matches(',').len() };
+    let same = |a: &Limit, b: &Limit| a.name[..name(a)] == b.name[..name(b)];
+    all.chunk_by(same).map(|all| (&all[0].name[..name(&all[0])], all)).collect()
+}
+
+/// Two columns, and each next card stands in the one that is less high by then. In a narrow window they are one again, by
+/// the place that each has.
+fn cards(doc: &mut Document, at: NodeId, nova: &Nova, its: &Provider, all: &[Seat], joins: &[Join]) -> NodeId {
+    let (mut columns, mut ends) = ([vec![], vec![]], [0, 0]);
+    for (place, it) in all.iter().map(Some).chain((!joins.is_empty()).then_some(None)).enumerate() {
+        let to = usize::from(ends[1] < ends[0]);
+        columns[to].push((place, it));
+        ends[to] += it.map_or(0, high) + 12;
+    }
+    ui!(retain doc, at =>
+        <div class="usage-plans">
+            for (n, column) in columns.iter().enumerate(), key = n {
+                <div class="usage-column">
+                    for (place, it) in column.iter(), key = it.map_or(ADD, |it| &*it.id).to_owned() {
+                        <section class="usage-plan" class:usage-joins={it.is_none()} style={format!("order: {place}")} aria-label={it.map_or(ADD.into(), |it| marks::listed(&[&it.name, &it.about]))}>{|doc: &mut Document, at| match it {
+                            Some(it) => card(doc, at, nova, it),
+                            None => add(doc, at, its, joins, false),
+                        }}</section>
+                    }
+                </div>
+            }
+        </div>
+    )
 }
 
 /// So many tokens in short, and to the last one for whoever points at it or hears it. Its digits roll where they stand.
@@ -704,16 +744,12 @@ fn card(doc: &mut Document, at: NodeId, nova: &Nova, it: &Seat) -> NodeId {
     let name = marks::listed(&[&it.name, &it.about]);
     ui!(retain doc, at =>
         <div>
-            <div class="usage-plan-head">
+            <div class="usage-plan-head" class:usage-bare={bare(it)}>
                 <span class="usage-ink"><i:{marks::agent(&it.agent)}/></span>
                 <b>{&it.name}</b>
                 if it.switches.is_some() { <span class="usage-uses" title="In use"><i:{Icon::Check12} class="small"/></span> }
                 <span class="usage-about" title={if it.switches.is_some() { format!("{}, in use", it.about) } else { it.about.clone() }}>{&it.about}</span>
-                <span class="usage-old" role={it.asks.then_some("status")}>if it.asks { "Asking" } else { {|doc: &mut Document, at| clock::said(doc, at, it.said)} }</span>
-                <button id={format!("plan-again-{}", it.id)} class="icon small" title="Ask again" aria-label={format!("Ask {name} again")} aria-busy={it.asks.to_string()} on:click={{
-                    let key = it.key.clone();
-                    press(move |n| { minute(n); n.act(|d| d.ask_plan(&key)); })
-                }}>if it.asks { {|doc: &mut Document, at| signs::ring(doc, at, false)} } else { <i:refresh-cw/> }</button>
+                <span class="usage-old" role={it.asks.then_some("status")}>if it.asks { "Asking" } else if !bare(it) { {|doc: &mut Document, at| clock::said(doc, at, it.said)} }</span>
                 {|doc: &mut Document, at| dots(doc, at, format!("plan-more-{}", it.id), it.at, &it.key, [&it.name, &name])}
             </div>
             <div class:usage-long={long(&it.limits)}>{|doc: &mut Document, at| stretches(doc, at, &it.limits)}</div>
@@ -728,7 +764,7 @@ fn card(doc: &mut Document, at: NodeId, nova: &Nova, it: &Seat) -> NodeId {
 
 /// Longer than a stretch of time is: the name of a model.
 fn long(all: &[Limit]) -> bool {
-    all.iter().any(|it| it.name.len() > 8)
+    all.iter().any(|it| it.parts().1.is_empty() && it.name.len() > 8)
 }
 
 /// What it counts in a unit of its own: credits, requests, money.
@@ -754,14 +790,17 @@ pub fn called(doc: &mut Document, at: NodeId, (name, stretch): (&str, &str)) -> 
 fn stretches(doc: &mut Document, at: NodeId, all: &[Limit]) -> NodeId {
     ui!(retain doc, at =>
         <div>
+            for (g, (model, all)) in groups(all).into_iter().enumerate(), key = g { <div class="usage-group">
+            if !model.is_empty() { <p>{model}</p> }
             for (n, one) in all.iter().enumerate(), key = n {
                 <div class="usage-limit" class:usage-nearly={one.nearly}>
-                    {|doc: &mut Document, at| called(doc, at, one.parts())}
+                    {|doc: &mut Document, at| called(doc, at, (if model.is_empty() { &one.name } else { &one.stretch }, ""))}
                     {|doc: &mut Document, at| pace::bar(doc, at, one, "usage-full", true)}
                     <span class="usage-of" title={one.even.as_ref().map_or("Used", |it| &it.says).to_owned()}>{if one.anew { String::new() } else { format!("{}%", one.percent) }}</span>
                     <span class="usage-until">{if one.anew { "new again" } else { &one.until }}</span>
                 </div>
             }
+            </div> }
         </div>
     )
 }
@@ -805,7 +844,7 @@ fn join(doc: &mut Document, at: NodeId, it: &Join) -> NodeId {
             press(move |n| match &it.does {
                 Joins::SignsIn(Some(account), _) => control::accounts::signs_in(n, it.at, &it.agent, account),
                 Joins::SignsIn(None, command) | Joins::Installs(command) => crate::first::go(n, command),
-                Joins::Back => n.act(|d| d.choose_program(it.at, &it.agent, None)),
+                Joins::Back => n.act(|d| d.take_in(&it.agent)),
             })
         }}>
             <span class="usage-ink"><i:{marks::agent(&it.agent)}/></span>

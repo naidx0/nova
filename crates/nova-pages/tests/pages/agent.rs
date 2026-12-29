@@ -51,6 +51,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_press_that_lands_elsewhere_is_felt_by_nothing", a_press_that_lands_elsewhere_is_felt_by_nothing),
     ("a_password_is_never_told", a_password_is_never_told),
     ("whoever_follows_sees_what_the_agent_sees", whoever_follows_sees_what_the_agent_sees),
+    ("a_picture_says_whether_one_signs_in_there", a_picture_says_whether_one_signs_in_there),
     ("a_cookie_stays_in_its_profile_also_after_a_restart", a_cookie_stays_in_its_profile_also_after_a_restart),
     ("a_new_window_can_talk_to_the_page_that_opened_it", a_new_window_can_talk_to_the_page_that_opened_it),
     ("files_go_both_ways", files_go_both_ways),
@@ -780,6 +781,34 @@ fn a_password_is_never_told() {
 }
 
 /// Only while somebody watches, at most two in a second, small, and with no password in it, also of a field that shows it.
+/// Such a picture stands nowhere by itself, so what is missed here is seen by whoever looks over a shoulder.
+#[cfg_attr(windows, test)]
+fn a_picture_says_whether_one_signs_in_there() {
+    let (_data, w) = world();
+    let mut wrong = vec![];
+    for (path, there, program, signs) in [
+        ("/links", "", "picture()", false),
+        ("/form", "Password", "picture()", true),
+        // In a shadow within a shadow.
+        ("/in-a-shadow", "Password", "picture()", true),
+        // In the frame of another site, in a part that is cut out.
+        ("/around-a-form", "Password", r##"picture("css=#card")"##, true),
+        // No field at all, but the address says it.
+        ("/sign-in", "Whose are you", "picture()", true),
+    ] {
+        let page = w.open(path);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !w.look(page, false).contains(there) {
+            assert!(std::time::Instant::now() < end, "{path}: no {there}");
+        }
+        let is = w.run(page, program);
+        if (is.pictures.len(), is.sign_in) != (1, Some(signs)) {
+            wrong.push(format!("{path}: {} pictures, {:?}, {}", is.pictures.len(), is.sign_in, is.text));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[cfg_attr(windows, test)]
 fn whoever_follows_sees_what_the_agent_sees() {
     let (_data, w) = world();
@@ -822,6 +851,11 @@ fn whoever_follows_sees_what_the_agent_sees() {
         let last = nova_pages::bytes(&w.ask(page, want).seen.expect("its last picture"));
         assert!(last.starts_with(&[0xff, 0xd8]) && last.len() < 400_000, "{}", last.len());
     }
+    // Whether one signs in on it, so that such a picture stands nowhere by itself.
+    let look = |page| w.ask(page, Want::Look { all: false, picture: true }).sign_in;
+    let plain = w.open("/links");
+    w.looks(plain);
+    assert_eq!((look(page), look(plain)), (Some(true), Some(false)));
     // The site shows the password. Its letters make no other picture, and those of the name do.
     let show = r#"press("Show")"#;
     let with = |name: &str, pass: &str| {

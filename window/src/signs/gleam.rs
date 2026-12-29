@@ -1,5 +1,6 @@
 //! The light over the sign of a helper that is at work. It goes with the light over the words of the same talk, one sign after
-//! the other, and then all of them rest: so it is seen in pictures that are drawn anyway.
+//! the other, and then all of them rest: so it is seen in pictures that are drawn anyway. Where the system plays the signs it
+//! has this light, too.
 
 use stencil_math::Affine2;
 use stencil_ui::color::Rgba;
@@ -7,7 +8,7 @@ use stencil_ui::gfx::{FillRule, Gradient, GradientGeometry, Paint, PathBuilder, 
 use stencil_ui::{Document, NodeId, PaintCx, Painted, css::Property, ui};
 
 use super::cells::{self, EARLY};
-use super::under;
+use super::{lent, under};
 use crate::clock;
 
 /// So long it is on its way over one of them.
@@ -16,9 +17,16 @@ pub const OVER: f64 = 520.0;
 const LATER: f64 = 60.0;
 const WAVE: usize = 7;
 /// How bright it is in its middle.
-const LIGHT: f32 = 0.62;
+const LIGHT: f64 = 0.62;
 /// How wide it is, measured by the sign.
 const WIDE: f64 = 0.9;
+/// So far it is from the middle of a sign to its corners, as own/cell.svg, whose corners are round.
+pub const HALF: f64 = 0.487;
+/// From one edge of the light to the other it is as bright as this at each step.
+const STEPS: usize = 8;
+fn bright(step: usize) -> f64 {
+    (0.5 - 0.5 * (step as f64 / STEPS as f64 * std::f64::consts::TAU).cos()) * LIGHT
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Goes {
@@ -63,12 +71,43 @@ pub fn over(doc: &mut Document, at: NodeId, goes: Goes) -> NodeId {
             },
         );
     }
+    if matches!(goes, Goes::Round(_)) {
+        lent::offers(doc, node);
+    }
     node
+}
+
+#[cfg(target_os = "macos")]
+impl Gleam {
+    /// Which helper it goes over again and again, and since which millisecond of the document.
+    pub fn round(&self, doc: &Document) -> Option<(usize, f64)> {
+        let Goes::Round(place) = self.goes else { return None };
+        Some((place, clock::began(doc).unwrap_or(0.0) + (place % WAVE) as f64 * LATER))
+    }
+}
+
+/// As a picture for a system that moves it. It lies aslant, so on its way to the lower right it looks as if it went to the
+/// right alone. `size`: how wide the sign is, in dots. `above`: so many lie over the sign in the picture, which is `high`.
+/// Then where it begins, measured from the sign, and how far it goes until it comes again.
+#[cfg(target_os = "macos")]
+pub fn passes(size: f64, above: f64, high: usize) -> (nova_windows::Still, [f64; 2]) {
+    let band = 2.0 * WIDE * size;
+    let wide = (band + size).ceil() as usize;
+    let dot = |x: usize, y: usize| {
+        let at = ((x + y + 1) as f64 - above - size) / band * STEPS as f64;
+        if !(0.0..STEPS as f64).contains(&at) {
+            return [0; 4];
+        }
+        let (step, near) = (at as usize, at.fract());
+        super::still::dot(Rgba::WHITE, bright(step) * (1.0 - near) + bright(step + 1) * near)
+    };
+    let dots = (0..high).flat_map(|y| (0..wide).flat_map(move |x| dot(x, y))).collect();
+    (nova_windows::Still { wide, high, dots }, [-band - size, (band + 2.0 * size) * clock::WORDS / OVER])
 }
 
 impl Painted for Gleam {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        if !cx.in_view(cx.content) || cx.doc.reduced_motion {
+        if !cx.in_view(cx.content) || cx.doc.reduced_motion || cx.doc.state::<lent::Lent>(cx.node).is_some() {
             return;
         }
         let held = under::holds(cx);
@@ -94,8 +133,7 @@ fn cell(cx: &mut PaintCx<'_>, turn: f64, paint: &Paint) {
     let rect = cx.content.raw();
     let size = f64::from(rect.w);
     let (sin, cos) = turn.sin_cos();
-    // As own/cell.svg, whose corners are round.
-    let edge = cells::blunt([0.0, 0.0], 0.487).map(|[x, y]| {
+    let edge = cells::blunt([0.0, 0.0], HALF).map(|[x, y]| {
         let [x, y] = [x * cos - y * sin + 0.5, x * sin + y * cos + 0.5];
         Vec2::new(rect.x + (x * size) as f32, rect.y + (y * size) as f32)
     });
@@ -108,15 +146,11 @@ fn cell(cx: &mut PaintCx<'_>, turn: f64, paint: &Paint) {
 
 /// From the upper left to the lower right, bright in its middle and gone at its edges.
 fn light(cx: &mut PaintCx<'_>, far: f64) {
-    const STEPS: usize = 8;
     let (rect, size) = (cx.content.raw(), f64::from(cx.content.raw().w));
     let middle = -WIDE / 2.0 + far * (1.0 + WIDE);
     let at = |along: f64| Vec2::new(rect.x + (along * size) as f32, rect.y + (along * size) as f32);
-    let stops = (0..=STEPS).map(|i| {
-        let along = i as f32 / STEPS as f32;
-        let bright = 0.5 - 0.5 * (f64::from(along) * std::f64::consts::TAU).cos();
-        Stop { offset: along, color: Rgba::WHITE.with_alpha(bright as f32 * LIGHT) }
-    });
+    let stops =
+        (0..=STEPS).map(|i| Stop { offset: i as f32 / STEPS as f32, color: Rgba::WHITE.with_alpha(bright(i) as f32) });
     let line = GradientGeometry::Linear { start: at(middle - WIDE / 2.0), end: at(middle + WIDE / 2.0) };
     let paint = Paint::Gradient(Gradient::new(line, stops.collect::<Vec<_>>()));
     cell(cx, 0.0, &paint);

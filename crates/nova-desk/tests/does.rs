@@ -5,9 +5,9 @@ use crate::world::*;
 use nova_desk::*;
 
 const TYPED: &[(&str, &str)] = &[
-    ("dark", "Look"),
-    ("dark mode", "Look"),
-    ("theme", "Look"),
+    ("dark", "Theme"),
+    ("dark mode", "Theme"),
+    ("theme", "Theme"),
     ("memory", "Memory"),
     ("rules", "Memory"),
     ("sign in github", "Connections"),
@@ -53,8 +53,8 @@ const TYPED: &[(&str, &str)] = &[
     ("search engine", "Search the web with"),
     ("autocomplete", "Tab finishes the word"),
     ("spelling", "Put clear slips right"),
-    ("side by side", "Split to the right"),
-    ("split", "Split to the right"),
+    ("side by side", "New session beside"),
+    ("split", "New session beside"),
     ("library", "Library"),
     ("reports", "Library"),
     ("badge", "Number on the app icon"),
@@ -84,6 +84,8 @@ fn what_one_would_type_for_it_brings_it_first() {
         }
     }
     assert!(wrong.is_empty(), "{} of {}\n{}", wrong.len(), TYPED.len(), wrong.join("\n"));
+    // So it was called until 0.0.7. Another one has the word in its own name.
+    assert!(app.desk.can_do("look").iter().any(|it| it.name == "Theme"));
     assert!(app.desk.can_do("").is_empty() && app.desk.can_do("xyzzy").is_empty());
 }
 

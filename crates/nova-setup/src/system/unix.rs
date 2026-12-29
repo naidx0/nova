@@ -54,10 +54,22 @@ pub fn unpack(file: &Path) -> io::Result<PathBuf> {
     }
     let to = file.with_extension("open");
     remove(&to)?;
-    if !nova_first::status(Command::new("/usr/bin/ditto").arg("-xk").arg(file).arg(&to))?.success() {
-        return Err(io::Error::other("it could not be unpacked"));
+    let said = nova_first::output(Command::new("/usr/bin/ditto").arg("-xk").arg(file).arg(&to))?;
+    if !said.status.success() {
+        // Half of it would take the last room there is.
+        remove(&to)?;
+        return Err(wrong(&said.stderr, "it could not be unpacked"));
     }
     Ok(to.join(PROGRAM))
+}
+
+/// What the system's program says of it. A disk that is full is the one thing that a person can mend.
+fn wrong(said: &[u8], else_: &'static str) -> io::Error {
+    if String::from_utf8_lossy(said).contains("No space left") {
+        io::ErrorKind::StorageFull.into()
+    } else {
+        io::Error::other(else_)
+    }
 }
 
 /// Whole or not at all: a copy beside it first, then its name in one step.
@@ -90,12 +102,7 @@ pub fn same(program: &Path, to: &Path) -> io::Result<()> {
         if !said.status.success() {
             // Half of it would take the last room there is.
             remove(&part)?;
-            let full = String::from_utf8_lossy(&said.stderr).contains("No space left");
-            return Err(if full {
-                io::ErrorKind::StorageFull.into()
-            } else {
-                io::Error::other("it could not be copied")
-            });
+            return Err(wrong(&said.stderr, "it could not be copied"));
         }
     }
     // Came from the internet: the person has just allowed it, and the system need not ask again.
@@ -180,4 +187,12 @@ fn a_copy_that_does_not_work_leaves_nothing() {
     fs::set_permissions(from.join("Contents/two"), fs::Permissions::from_mode(0o000)).unwrap();
     same(&from, &to).unwrap_err();
     assert_eq!(fs::read_dir(folder.path().join("b")).unwrap().count(), 0);
+}
+
+/// The words of `ditto` and `cp`. Everything else that hinders them nobody can name.
+#[test]
+fn a_disk_that_is_full_is_told_from_all_else() {
+    let kind = |said: &[u8]| wrong(said, "it could not be unpacked").kind();
+    assert_eq!(kind(b"ditto: Nova.app/Contents/MacOS/nova: No space left on device\n"), io::ErrorKind::StorageFull);
+    assert_eq!(kind(b"ditto: Couldn't read PKZip signature\n"), io::ErrorKind::Other);
 }

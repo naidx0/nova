@@ -7,6 +7,8 @@
   --canvas-halo: var(--page); --canvas-handle: var(--words); --canvas-pill: var(--raised); --canvas-pill-text: var(--words);
 }
 .canvas-place .cv-hint, .canvas-sketch .cv-hint { display: none; }
+.canvas-seen { position: absolute; inset: 0; pointer-events: none; }
+.canvas-beats { position: absolute; width: 0; height: 0; }
 /* Its dots are the paper of an empty one. What is drawn stands on calm ground. */
 .canvas:has(.canvas-begun) .canvas-place { --canvas-grid: transparent; }
 /* A sketch of what is proposed shows the drawing too, so that one lies unseen below it and has the pointer. */

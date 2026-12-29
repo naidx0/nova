@@ -321,7 +321,8 @@ impl Host {
     /// What the first of those agents says that says anything of use.
     pub async fn asks(self: &Arc<Self>, question: String) -> Option<Value> {
         for agent in self.for_nova().await {
-            if let Some(all) = agent.think(question.clone()).await.as_deref().and_then(object) {
+            let said = self.asking(&*agent, agent.think(question.clone())).await;
+            if let Some(all) = said.as_deref().and_then(object) {
                 return Some(all);
             }
         }
@@ -336,7 +337,7 @@ impl Host {
         if pick.is_some_and(|pick| pick.agent != agent.name()) {
             return None;
         }
-        agent.think(question).await.as_deref().and_then(object)
+        self.asking(&*agent, agent.think(question)).await.as_deref().and_then(object)
     }
 
     /// The agents that can work now, first the one that the person chose for Nova itself.

@@ -26,7 +26,8 @@ impl Home {
         for name in ["versions", "fetch"] {
             patient(|| gone(fs::remove_dir_all(root.join(name))))?;
         }
-        for name in ["now", "now.part", "said", "said.part", "seen", "seen.part", "stay", "starting", "lock"] {
+        for name in ["now", "now.part", "said", "said.part", "seen", "seen.part", "stay", "refused", "starting", "lock"]
+        {
             step();
             patient(|| gone(fs::remove_file(root.join(name))))?;
         }

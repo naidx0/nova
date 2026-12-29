@@ -1,9 +1,10 @@
-//! By which way a program came here that Nova can bring up to date: npm, a cask of Homebrew, or scoop. npm makes the new one
-//! beside the one that is there. The others change it themselves, so there Nova only says when, and keeps the one before for
-//! as long as nobody knows whether the new one works.
+//! By which way a program came here that Nova can bring up to date: npm, a cask of Homebrew, scoop, or the installer of its
+//! own maker. npm makes the new one beside the one that is there. The others change it themselves, so there Nova only says
+//! when, and keeps the one before for as long as nobody knows whether the new one works.
 
-use super::answers;
+use super::{answers, before};
 use nova_agents::{
+    makers,
     process::{self, Program},
     updates::{Package, Took},
 };
@@ -26,12 +27,16 @@ pub enum Says<'a> {
     Npm(&'a str),
     GitHub(&'a str),
     Python(&'a str),
+    /// The page of its own maker, by the name of the agent.
+    Maker(&'a str),
 }
 
 /// By their names in brew and scoop. Of any other nobody could say how old a release is.
-const KNOWN: [(&str, Says<'static>); 4] = [
+const KNOWN: [(&str, Says<'static>); 6] = [
     ("codex", Says::Npm("@openai/codex")),
     ("claude-code", Says::Npm("@anthropic-ai/claude-code")),
+    ("claude-code@latest", Says::Npm("@anthropic-ai/claude-code")),
+    ("devin-cli", Says::Maker("devin")),
     ("copilot-cli", Says::Npm("@github/copilot")),
     ("gh", Says::GitHub("cli/cli")),
 ];
@@ -44,6 +49,7 @@ enum By {
     Npm(Arc<Package>),
     Brew,
     Scoop,
+    Maker,
 }
 
 pub struct Put {
@@ -52,11 +58,41 @@ pub struct Put {
     /// All that is changed.
     pub folder: PathBuf,
     name: String,
+    /// Empty: only the program itself knows it.
     pub has: String,
     by: By,
 }
 
 impl Put {
+    /// The program that Nova starts under this name. `key`: whose it is.
+    pub fn here(key: &str, name: &Path) -> Option<Self> {
+        Self::of(&process::find(name)?.file()?).or_else(|| Self::by_its_maker(key, process::way(name)?))
+    }
+
+    /// One whose change did not come to its end. Nothing may lead to it any more. `keep`: what `notes` was told.
+    pub fn again(key: &str, file: &Path, keep: &Path) -> Option<Self> {
+        let theirs =
+            || Self { file: file.into(), folder: file.into(), name: key.into(), has: String::new(), by: By::Maker };
+        Self::of(file).or_else(|| before::has_kept(keep).then(theirs))
+    }
+
+    fn by_its_maker(key: &str, way: PathBuf) -> Option<Self> {
+        let folder = files::real(&way).ok().filter(|it| makers::put_it(key, it))?;
+        Some(Self { file: way, folder, name: key.into(), has: String::new(), by: By::Maker })
+    }
+
+    /// It becomes the new one while it is fetched, and nobody can say when.
+    pub fn at_once(&self) -> bool {
+        matches!(self.by, By::Maker)
+    }
+
+    /// Before `fetches` of such a one.
+    pub async fn notes(&self, keep: &Path) -> Result<(), String> {
+        let (way, file, keep) = (self.file.clone(), self.folder.clone(), keep.to_owned());
+        let done = spawn_blocking(move || before::keeps(&way, &file, &keep)).await.map_err(|e| e.to_string())?;
+        done.map_err(|e| e.to_string())
+    }
+
     pub fn of(file: &Path) -> Option<Self> {
         let file = shim(file).unwrap_or_else(|| file.into());
         let parts: Vec<&str> = file.iter().map(|it| it.to_str()).collect::<Option<_>>()?;
@@ -80,18 +116,22 @@ impl Put {
     pub fn says(&self) -> Option<Says<'_>> {
         match self.by {
             By::Npm(_) => Some(Says::Npm(&self.name)),
+            By::Maker => Some(Says::Maker(&self.name)),
             _ => KNOWN.iter().find(|it| it.0 == self.name).map(|it| it.1),
         }
     }
 
-    /// The one version that brew or scoop would bring now. They look for news themselves. npm brings any.
-    pub async fn offers(&self) -> Result<Option<String>, String> {
+    /// The one version that brew or scoop would bring now. They look for news themselves, unless Nova `only` wants to know.
+    /// npm brings any.
+    pub async fn offers(&self, only: bool) -> Result<Option<String>, String> {
         let version = match self.by {
-            By::Npm(_) => return Ok(None),
+            By::Npm(_) | By::Maker => return Ok(None),
             By::Brew => {
+                let still = [("HOMEBREW_NO_AUTO_UPDATE", "1")];
+                let quiet: Vec<_> = QUIET.into_iter().chain(still.into_iter().filter(|_| only)).collect();
                 let args = ["outdated", "--cask", "--greedy", "--json=v2", &self.name];
                 let said = program("brew")?
-                    .prints(&args, &std::env::temp_dir(), &QUIET, MAKES)
+                    .prints(&args, &std::env::temp_dir(), &quiet, MAKES)
                     .await
                     .ok_or("It did not answer.")?;
                 let said: Value = serde_json::from_str(&said).map_err(|e| e.to_string())?;
@@ -99,7 +139,9 @@ impl Put {
                 said["casks"][0]["current_version"].clone()
             }
             By::Scoop => {
-                does("scoop", &["update"]).await?;
+                if !only {
+                    does("scoop", &["update"]).await?;
+                }
                 let read = |file: PathBuf| -> Result<Value, String> {
                     serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
                 };
@@ -109,7 +151,7 @@ impl Put {
                     .to_owned();
                 let root = self.folder.ancestors().nth(2).unwrap_or(&self.folder);
                 read(root.join("buckets").join(from).join("bucket").join(format!("{}.json", self.name)))?["version"]
-                    .take()
+                    .clone()
             }
         };
         Ok(Some(version.as_str().unwrap_or(&self.has).into()))
@@ -145,6 +187,15 @@ impl Put {
                 });
                 return made.await.unwrap_or_else(|why| Took::Failed(why.to_string()));
             }
+            By::Maker => {
+                let env = makers::env(&self.name, &self.folder);
+                let env: Vec<_> = env.iter().map(|(name, is)| (*name, &**is)).collect();
+                let Some(it) = process::find(&self.file) else {
+                    return Took::Failed("It is not there any more.".into());
+                };
+                let done = it.quietly().tells(&["update"], &std::env::temp_dir(), &env, MAKES).await;
+                return done.map_or_else(why, |_| Took::New);
+            }
             By::Brew => ("brew", &["fetch", "--cask", &self.name][..]),
             By::Scoop => ("scoop", &["download", &self.name][..]),
         };
@@ -160,6 +211,7 @@ impl Put {
                 if kept.is_err() { kept } else { does("brew", &["upgrade", "--cask", &self.name]).await }
             }
             By::Scoop => does("scoop", &["update", &self.name]).await,
+            By::Maker => Ok(()),
         };
         done.map_or_else(why, |()| Took::New)
     }
@@ -177,6 +229,11 @@ impl Put {
                 does("ln", &["-sf", &self.file.to_string_lossy(), &to.to_string_lossy()]).await
             }
             By::Scoop => does("scoop", &["reset", &format!("{}@{}", self.name, self.has)]).await,
+            By::Maker => {
+                let keep = keep.to_owned();
+                let done = spawn_blocking(move || before::back(&keep)).await.map_err(|e| e.to_string())?;
+                done.map_err(|e| e.to_string())
+            }
         }
     }
 
@@ -197,6 +254,7 @@ impl Put {
             By::Npm(_) => format!("sudo npm install --global {name}@{version}"),
             By::Brew => format!("brew upgrade --cask {name}"),
             By::Scoop => format!("scoop update {name}"),
+            By::Maker => process::typed(&self.file, "update"),
         }
     }
 }
@@ -219,7 +277,7 @@ fn why(said: String) -> Took {
     let has = |all: &[&str]| all.iter().any(|it| said.contains(it));
     if has(&["ENOSPC", "No space left", "not enough space"]) {
         Took::NoRoom
-    } else if has(&["not writable", "Permission denied"]) {
+    } else if has(&["not writable", "Permission denied", "Access is denied", "EACCES"]) {
         Took::NoRights
     } else {
         Took::Failed(said)

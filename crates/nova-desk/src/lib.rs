@@ -28,6 +28,7 @@ mod folds;
 mod given;
 pub mod goals;
 mod groups;
+mod habits;
 mod health;
 mod held;
 mod here;
@@ -72,6 +73,7 @@ mod takes;
 mod taste;
 pub mod there;
 pub mod through;
+mod turns;
 mod usage;
 mod waits;
 pub mod went;
@@ -93,7 +95,7 @@ pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Trace};
 pub use keys::{Command, KEYS, Key, command};
-pub use line::{Meter, Number, load_meters, load_words, percent, size, speed};
+pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
 pub use made::Out as CameOut;
 pub use models::{Choosing, InList, Model, Move, Provider};
@@ -107,6 +109,7 @@ pub use short::{command as command_name, name as short_name, one as one_word};
 pub use steers::BOX_KEYS;
 pub use swap::{Speaker, Swap};
 pub use takes::{Taker, memory};
+pub use turns::Leads;
 pub use usage::{Even, Extra, Limit, Model as ModelUse, Much, Other, Plan as PlanUse, Series};
 pub use waits::Waits;
 
@@ -428,6 +431,7 @@ enum Asked {
     Skills(WorkspaceId),
     SkillLinks(WorkspaceId, String),
     Plans,
+    Renew,
     Spent,
     Logged,
     /// What takes that computer, or with true its disk.
@@ -508,6 +512,10 @@ pub struct Desk {
     edits: BTreeMap<ThingId, waits::Edit>,
     /// Escape was pressed in its box, and when.
     escaped: Option<(ThingId, Ms)>,
+    /// Where the key that goes through what waits led, and from where.
+    led: Option<turns::Led>,
+    /// What is sent from this new tab begins behind it, and the tab stays an empty one.
+    stays_new: Option<ThingId>,
     /// Which of the person's own words the arrow brought into the box.
     recalled: Option<(ThingId, ItemId)>,
     /// What was removed of those that wait, the last one last, and whether it is to come back once its agent has given it
@@ -545,6 +553,8 @@ pub struct Desk {
     list: List,
     /// The lists have to be made again.
     stale: bool,
+    /// So many sessions have room beside each other. None: nobody said how wide the window is.
+    most_beside: Option<usize>,
     /// Sessions that go on with more than the person said last, and when their turn began.
     as_begun: Vec<(ThingId, Ms)>,
     /// Something that is remembered came or went, so another computer may lack it.
@@ -553,6 +563,9 @@ pub struct Desk {
     choosing: Option<Choosing>,
     /// The favourites, the first one first.
     stars: Vec<models::Star>,
+    /// What this person wrote. It is read beside the window, which waits for nothing.
+    habits: std::sync::Arc<std::sync::OnceLock<habits::Habits>>,
+    lessons: Vec<habits::Lesson>,
     /// What lies over the window, and where the person was when it came: it goes when they go somewhere else.
     over: (Over, View),
     /// What opens now gets a tab of its own, and whether that is in front.
@@ -580,7 +593,7 @@ pub struct Desk {
     finds: String,
     hits: Vec<find::Place>,
     /// The item of a thread that the person wants to see.
-    seek: Option<(ThingId, ItemId)>,
+    seek: Option<(ThingId, find::Seek)>,
     /// Threads whose turn the person stopped, the last end there was then, when, and whether the host heard Stop.
     stopped: HashMap<ThingId, (Option<ItemId>, Ms, bool)>,
     /// The computer did not take the person's answer to this question, and which one is open in its place: mostly the same.
@@ -664,7 +677,7 @@ impl Desk {
         let luck = Luck([luck as u64, (luck >> 64) as u64]);
         let mut desk = Self { now, luck, stale: true, focus: true, ..Self::default() };
         let mut slips = vec![];
-        let mut taste = None;
+        let (mut taste, mut habits) = (None, None);
         // The computer that the window is at is the first, whatever its id is: most of what is for "this one" goes there.
         let mut kept: Vec<_> = kept.into_iter().collect();
         kept.sort_by_cached_key(|(name, bytes)| !(name.starts_with("host-") && is_here(bytes)));
@@ -675,6 +688,10 @@ impl Desk {
                     desk.index = name == chart::INDEX;
                     desk.tried = rows;
                 }
+                continue;
+            }
+            if name == habits::PIECE {
+                habits = Some(bytes);
                 continue;
             }
             let read = if name == "places" {
@@ -707,6 +724,7 @@ impl Desk {
                 desk.say_note(words::UNREADABLE);
             }
         }
+        desk.reads_habits(habits);
         let places = Some(desk.kept_places.clone()).filter(|it| !it.is_empty());
         if !desk.read_taste(taste.clone(), places.as_deref()) {
             desk.outs.push(Out::Keep { name: format!("unread-{}", taste::PIECE), bytes: taste, now: true });
@@ -921,6 +939,7 @@ impl Desk {
             // Whoever draws the line has these.
             Down::Busy(_) => {}
             Down::Jobs(all) => self.heard_jobs(h, all),
+            Down::Renewal(it) => self.heard_renewal(h, it),
             Down::Waits(all) => {
                 self.heard_asking(h, all);
                 self.asks_moved(h);
@@ -1111,7 +1130,7 @@ impl Desk {
         let it = &mut self.hosts[h];
         // After a break the link goes on by itself from where it was.
         let (watching, since) = (std::mem::replace(&mut it.watching, true), it.since);
-        if !watching && self.helps(Help::Next) {
+        if !watching && self.wants_guesses() {
             self.tell(h, Up::Offers(true));
         }
         self.hand_over(h);
@@ -1431,6 +1450,29 @@ impl Desk {
         if again {
             self.ask(h, Asked::Agents, Get::Agents);
         }
+    }
+
+    /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
+    fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
+        let mut agents = self.hosts[h].agents.clone();
+        let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
+        if !it.models.is_empty() {
+            agent.models = it.models;
+        }
+        let other = agent.version.as_ref() != Some(&it.version);
+        agent.version = Some(it.version);
+        (agent.newer, agent.renewing, agent.renewed) = (it.newer, it.renewing, it.renewed);
+        (agent.stuck, agent.renew) = (it.stuck, it.renew);
+        if other {
+            // That check was of the one before.
+            self.hosts[h].health.remove(&nova_model::health::Part::Agent(it.agent));
+        }
+        self.agents_came(h, u64::MAX, agents);
+        self.agents_in(h);
+        self.models_came();
+        self.show(Show::Models);
+        self.show_boxes();
+        self.show(Show::Control);
     }
 
     /// Another agent, or what is left of a plan, can be a way past a limit.
@@ -2171,7 +2213,7 @@ impl Desk {
     }
 
     /// What an agent opens lands in the side of its thread and never takes the keyboard. What Nova opens while its talk lies
-    /// over the window is a tab in front: there it has no side.
+    /// over the window is a tab in front: there it has no side. What only its row leads to is no tab there either.
     fn opened_by(&mut self, from: ThingId, id: ThingId) {
         let (view, over) = (View::Thing(id), self.reached == Some(from));
         if !over {
@@ -2184,6 +2226,10 @@ impl Desk {
             }
             self.back_beside(from, id);
             return self.shows_asked(id);
+        }
+        if self.goes_behind(from, id) {
+            self.places.behind.insert(id);
+            return;
         }
         self.places.open(view, self.strip(view), None, false);
     }
@@ -2301,6 +2347,31 @@ impl Desk {
             self.places.step_ends();
             self.places.go(id);
         }
+    }
+
+    pub fn set_most_beside(&mut self, most: usize) {
+        self.most_beside = Some(most);
+    }
+
+    /// Whether `begin_beside` begins one. In a narrow window a second one stands in the place of the first.
+    pub fn has_room_beside(&self) -> bool {
+        let now = self.tab().map_or(0, Tab::sessions_beside);
+        now < 2 || self.most_beside.is_none_or(|most| now < most)
+    }
+
+    /// A new session beside the one in this pane, or in front. A third one needs room for each session, and else nothing
+    /// happens, also not to what is in front. A side with pages gives way, as in a window that gets narrower: it waits
+    /// behind its session.
+    pub fn begin_beside(&mut self, pane: Option<PaneId>) {
+        if !self.has_room_beside() {
+            return;
+        }
+        // One that fills the room would leave no beside.
+        if let Some(tab) = self.places.here_mut() {
+            tab.full = None;
+        }
+        pane.into_iter().for_each(|it| self.focus_pane(it));
+        self.split(Side::Right);
     }
 
     /// Splits the pane with the keyboard. The new one is an empty page and has the keyboard.
@@ -2510,6 +2581,7 @@ impl Desk {
             Command::Control => self.go(View::Control),
             Command::Settings if self.over() == Over::Settings => self.put_over(Over::Nothing),
             Command::Settings => self.put_over(Over::Settings),
+            Command::Waiting => self.go_on_waiting(),
             Command::Usage => self.go(View::Usage),
             Command::Size(by) => self.resize(by.into()),
             Command::List => self.make_slim(!self.slim()),
@@ -2544,6 +2616,7 @@ impl Desk {
                 }
             }
             Command::Reopen => self.reopen(),
+            Command::Split(Side::Right) => self.begin_beside(None),
             Command::Split(side) => drop(self.split(side)),
             Command::LastTab => self.places.step(false),
             Command::LastTabBack => self.places.step(true),
@@ -3047,6 +3120,12 @@ impl Desk {
     /// What the agent of this session wrote, with its helpers by their names.
     pub fn by_name<'a>(&self, thing: ThingId, text: &'a str) -> std::borrow::Cow<'a, str> {
         words::helpers_by_name(text, |id| self.helper_name(thing, id))
+    }
+
+    /// The sessions that stand by themselves under this row of Nova's own talk, for its words do not name them.
+    pub fn unnamed(&self, thing: ThingId, row: usize) -> Vec<(ThingId, &str, usize)> {
+        let all = self.chat(thing).and_then(|c| Some(c.unnamed(c.slot_item(row)?.1.n))).unwrap_or_default();
+        all.into_iter().filter_map(|it| self.thing(it)).map(|it| (it.id, &*it.name, self.who(it))).collect()
     }
 
     fn helper_name(&self, thing: ThingId, id: &str) -> Option<(String, usize)> {

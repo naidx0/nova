@@ -141,6 +141,10 @@ const HOLLOW: &str = " what who whom whose how why whether should would could ca
     really actually even ever also maybe well wer wen wem was welche welcher welches wie wo wann warum wieso weshalb soll \
     sollen sollte sollten kann k\u{f6}nnen k\u{f6}nnte muss m\u{fc}ssen darf wird werden bekommen bekommt gibt geben ";
 
+/// These want another word too, and a cut name does not end on one: "Check my gmail for what", "The shop does".
+const WAITS: &str = " what who whom whose how why whether should would could can may might must shall will do does did \
+    don't doesn't didn't can't won't isn't aren't wasn't be been being am were had having no any some every each many much only ";
+
 /// At most so many words and letters.
 pub const WORDS: usize = 5;
 pub const LETTERS: usize = 36;
@@ -294,8 +298,11 @@ fn fit(words: &[String], most: usize) -> &[String] {
     // Cut within "the image viewer" it is better without all of that.
     let whole = is_small(&words[room]) || is_small(&words[room - 1]);
     let before = words[..room].iter().rposition(|word| is_small(word)).filter(|at| !whole && *at > 1);
+    let waits = |word: &String| {
+        WAITS.contains(&format!(" {} ", word.to_lowercase().replace('\u{2019}', "'"))) || is_small(word)
+    };
     let to = |end: usize| {
-        let last = words[..end].iter().rposition(|word| !is_small(word)).filter(|last| *last > 0);
+        let last = words[..end].iter().rposition(|word| !waits(word)).filter(|last| *last > 0);
         &words[..last.map_or(room, |last| last + 1)]
     };
     let short = to(before.unwrap_or(room));

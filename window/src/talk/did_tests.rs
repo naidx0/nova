@@ -13,7 +13,20 @@ fn call(tool: Tool, target: &str, state: CallState) -> Body {
 
 fn did(what: What, name: &str) -> Body {
     let name = name.into();
-    Body::Did(Did { what, thing: None, name, no: None, picture: None, set: None, drew: None, said: None, sorted: None })
+    Body::Did(Did {
+        what,
+        thing: None,
+        name,
+        no: None,
+        picture: None,
+        sign_in: None,
+        set: None,
+        drew: None,
+        said: None,
+        sorted: None,
+        leads: None,
+        shown: false,
+    })
 }
 
 /// One of each kind, as they come one after the other. Gmail as Claude Code has it and as Codex has it.

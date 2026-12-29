@@ -98,6 +98,8 @@ pub enum Is<'a> {
     },
     /// What came out of a turn to be looked at, each by its address.
     Made(&'a Ended),
+    /// The pictures that its agent looked at last, oldest first, while its steps are put away.
+    Saw(Vec<Shot<'a>>),
     /// Thin cards under a turn that is over.
     Files(&'a [File]),
     /// The whole plan is the page beside the thread.
@@ -203,6 +205,8 @@ pub struct Line<'a> {
     pub drew: Option<&'a nova_model::tools::Drew>,
     /// It sorted something in the Inbox: whether that was taken back, and until then the number that does it.
     pub sorted: Option<(bool, Option<i64>)>,
+    /// A press leads there, in the words of a `Lead`.
+    pub leads: Option<&'a str>,
 }
 
 /// A picture that an agent saw, as it was then.
@@ -243,7 +247,11 @@ impl<'a> Line<'a> {
     pub fn is_bare(&self) -> bool {
         let more = || {
             let about = self.whole.trim();
-            !about.is_empty() && about != self.thing || self.to.is_some() || self.set.is_some() || self.looks.is_some()
+            !about.is_empty() && about != self.thing
+                || self.to.is_some()
+                || self.leads.is_some()
+                || self.set.is_some()
+                || self.looks.is_some()
         };
         self.sorted.is_some()
             || self.out.trim().is_empty() && (self.thought || self.did.is_some() && !self.live && !more())
@@ -265,6 +273,8 @@ pub struct Question<'a> {
     pub why: &'a str,
     /// What it wants to do, when it asks for leave.
     pub wants: Option<Line<'a>>,
+    /// An answer gives a right, also where it is one of several choices, as for a sign-in.
+    pub allows: bool,
     /// What a yes for more than this once is called, when it can be given.
     pub always: Option<&'static str>,
     pub choices: &'a [Choice],
@@ -423,9 +433,11 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             wrong: words::why(did),
             set: did.set.as_ref(),
             drew: did.drew.as_ref(),
+            leads: did.leads.as_deref(),
             result: match did {
                 it if it.found_nothing() => nova_model::tools::NOTHING,
                 it if it.sorted.is_some_and(|it| it.back) => words::TAKEN_BACK,
+                it if it.drew.as_ref().is_some_and(|it| it.unseen) => words::UNSEEN,
                 _ => "",
             },
             sorted: did.sorted.map(|it| (it.back, Some(it.batch).filter(|_| !it.back && item.at > wall.now - BACK))),
@@ -576,6 +588,7 @@ pub(crate) fn question(ask: &Ask, sending: bool) -> Question<'_> {
         text: &ask.text,
         why: &ask.why,
         wants,
+        allows: !ask.is_for_a_room(),
         always,
         choices,
         many,
@@ -637,6 +650,7 @@ impl Chat {
             Some(Made::Older { steps, kinds, about }) => {
                 Is::Older { steps: *steps, kinds: self.signs(kinds, wall), about }
             }
+            Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
             Some(Made::Files(files)) => Is::Files(files),
             Some(Made::Chapter { name, wrong, figure, changes, open }) => {
                 Is::Chapter { name, wrong: *wrong, figure, changes: *changes, open: *open }

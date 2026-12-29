@@ -22,7 +22,7 @@ use super::frames::{self, Frame};
 use crate::tests::Screen;
 
 const NONE: Modifiers = Modifiers { shift: false, alt: false, primary: false, secondary: false, alt_right: false };
-const MAIN: Modifiers = Modifiers { primary: true, ..NONE };
+pub(super) const MAIN: Modifiers = Modifiers { primary: true, ..NONE };
 /// What was taken back is done again: each system has its own key for that.
 const AGAIN: (Key, Modifiers) = if cfg!(target_os = "macos") {
     (Key::Char('z'), Modifiers { shift: true, ..MAIN })
@@ -55,7 +55,7 @@ pub(super) fn ready(s: &mut Screen) {
     s.run(300.0);
 }
 
-fn here(s: &Screen) -> ThingId {
+pub(super) fn here(s: &Screen) -> ThingId {
     s.window.nova.desk.front().thing().expect("a drawing is in front")
 }
 
@@ -63,31 +63,31 @@ pub(super) fn view(s: &Screen) -> CanvasView {
     by_name(&s.window.ui, here(s)).expect("it has its surface")
 }
 
-fn view_of(s: &Screen, thing: ThingId) -> CanvasView {
+pub(super) fn view_of(s: &Screen, thing: ThingId) -> CanvasView {
     by_name(&s.window.ui, thing).expect("it has its surface")
 }
 
-fn count(s: &Screen) -> usize {
+pub(super) fn count(s: &Screen) -> usize {
     view(s).editor().doc().snapshot().shapes.len()
 }
 
 /// So far from its upper left corner.
-fn at(s: &mut Screen, x: f32, y: f32) -> (f32, f32) {
+pub(super) fn at(s: &mut Screen, x: f32, y: f32) -> (f32, f32) {
     let [left, top, ..] = s.rect(s.one(".canvas-place"));
     (left + x, top + y)
 }
 
-fn draws(s: &mut Screen, name: &str, from: (f32, f32), to: (f32, f32)) {
+pub(super) fn draws(s: &mut Screen, name: &str, from: (f32, f32), to: (f32, f32)) {
     s.press(&format!(".canvas-bar [aria-label=\"{name}\"]"));
     let (from, to) = (at(s, from.0, from.1), at(s, to.0, to.1));
     s.pulls(from, to);
 }
 
-fn lies(path: &Path) -> Option<Snapshot> {
+pub(super) fn lies(path: &Path) -> Option<Snapshot> {
     export::open(&std::fs::read(path).ok()?, &mut Ids::new(1)).ok()
 }
 
-fn holds(s: &mut Screen, path: &Path, count: usize) {
+pub(super) fn holds(s: &mut Screen, path: &Path, count: usize) {
     s.until("it lies there", |_| lies(path).is_some_and(|it| it.shapes.len() == count));
 }
 
@@ -653,7 +653,7 @@ fn an_agent_draws_with_its_hand_and_nothing_of_it_waits_for_the_hand() {
 }
 
 /// What the agent does with a drawing in one call.
-fn steps(file: &str, steps: serde_json::Value) -> String {
+pub(super) fn steps(file: &str, steps: serde_json::Value) -> String {
     format!("tool run {}", serde_json::json!({"page": file, "program": steps.to_string()}))
 }
 
@@ -997,6 +997,21 @@ fn two_calls_right_after_each_other_draw_on_the_same_drawing() {
     assert_eq!(lies(&file).unwrap().shapes.len(), 2);
 }
 
+/// One reads the part at the upper left first, whichever came last or lies behind all others.
+#[test]
+fn a_drawing_with_several_frames_is_called_after_the_first_one() {
+    let (mut s, _) = begun();
+    let thing = here(&s);
+    let steps = [("Order", 0), ("Pay", 900), ("Bake", 1_800)].map(|(name, x)| {
+        let it = serde_json::json!({"add": "frame", "at": [x, 0], "size": [800, 500], "words": name});
+        it.as_object().unwrap().clone()
+    });
+    let done = super::agent::draws(&mut s.window.ui, &s.window.nova, thing, &steps);
+    done.unwrap_or_else(|why| panic!("{why}"));
+    s.until("it has a name", |s| s.window.nova.desk.thing(thing).unwrap().name != "Drawing");
+    assert_eq!(s.window.nova.desk.thing(thing).unwrap().name, "Order");
+}
+
 /// Who draws wants to give it to somebody: it is found without a menu under the right button, and is as it looks here.
 #[test]
 fn a_drawing_goes_out_as_a_picture() {
@@ -1178,7 +1193,7 @@ fn how_an_empty_one_looks() {
 }
 
 /// Where this place of the paper is on the screen.
-fn seen(s: &mut Screen, x: f64, y: f64) -> (f32, f32) {
+pub(super) fn seen(s: &mut Screen, x: f64, y: f64) -> (f32, f32) {
     let to = view(s).editor().camera().to_view(DVec2::new(x, y));
     at(s, to.x as f32, to.y as f32)
 }
@@ -1200,7 +1215,7 @@ fn lies_at(s: &Screen, id: Id) -> DVec2 {
 }
 
 /// The line of a menu that begins so. Its key stands behind it.
-fn chooses(s: &mut Screen, says: &str) {
+pub(super) fn chooses(s: &mut Screen, says: &str) {
     let all = s.all(".pop:not(.closing) .mi");
     let line = all.into_iter().find(|it| s.window.ui.text_content(*it).starts_with(says));
     s.press_with(line.unwrap_or_else(|| panic!("no {says}")), PointerButton::Primary);
@@ -2143,10 +2158,13 @@ fn a_change_that_is_proposed_is_taken_or_left() {
     let new = sketched(&s);
     assert!(new.contains(&"Card".into()) && new.contains(&"Done".into()), "{new:?}");
     assert!(!new.contains(&"Pay".into()) && !new.contains(&"Ship".into()), "{new:?}");
-    assert!(s.text().contains("roposed"), "the talk says it");
     s.run(1_000.0);
     assert_eq!(shapes(&s), was);
     assert_eq!(lies(&file).unwrap().shapes, was);
+
+    // This agent repeats all that it was told, so what it did stands far above that.
+    s.wheel(".talk-scroll", -90_000.0);
+    s.until("the talk says it", |s| s.text().contains("Proposed"));
 
     // One only looks while it stands there.
     let (x, y) = at(&mut s, 30.0, 560.0);
@@ -2707,8 +2725,11 @@ fn an_agent_hears_that_its_words_are_too_small_to_read() {
     s.until("it hears so", |s| s.text().contains("Too small to read"));
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
     let ids: Vec<_> = Doc::new(shapes(&s)).paint_order().iter().map(ToString::to_string).collect();
-    let small =
-        |s: &Screen| super::agent::tiny(super::agent::room(&s.window.ui, thing), &Doc::new(shapes(s))).is_some();
+    let small = |s: &Screen| {
+        let (all, room) = (Doc::new(shapes(s)), view_of(s, thing).editor().view());
+        let own = all.paint_order().iter().copied().collect();
+        super::reads::says(Some(room), &all, &super::reads::New::all(&own), &own).contains("Too small to read")
+    };
     assert!(small(&s));
     s.say(&steps("Drawing", serde_json::json!([{"change": ids, "letters": 90}])));
     s.until("they can be read", |s| !small(s));
@@ -3055,7 +3076,7 @@ fn an_agent_uses_a_set_by_its_name_and_makes_one() {
 }
 
 /// A drawing on another computer, whose project lies there under the same path as one here.
-fn far_drawing(s: &mut Screen, work: &Path) -> ThingId {
+pub(super) fn far_drawing(s: &mut Screen, work: &Path) -> ThingId {
     use nova_model::{Down, Host, HostId, Kind, PROTOCOL, Profile, Row, StartId, Thing, Workspace, WorkspaceId, files};
     let mut space = Workspace::new(WorkspaceId::new(), "Shop".into(), Some(work.to_string_lossy().into()), 0);
     let kind =
@@ -3144,7 +3165,7 @@ fn how_the_sets_look() {
 }
 
 /// A drawing that the engine has only just made, with a file that has nothing on it, and one box for it from an agent.
-fn one_that_just_came(s: &Screen, work: &Path) -> (nova_model::Thing, nova_model::PageAsk, PathBuf) {
+pub(super) fn one_that_just_came(s: &Screen, work: &Path) -> (nova_model::Thing, nova_model::PageAsk, PathBuf) {
     use nova_model::{Kind as Page, PageAsk, PageWant, Profile};
     let file = work.join("Just.canvas.stx");
     std::fs::write(&file, export::file(&Doc::new(Snapshot::default()))).unwrap();

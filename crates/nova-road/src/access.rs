@@ -104,13 +104,19 @@ pub(crate) struct Live {
 impl Live {
     pub fn check(&self) -> io::Result<()> {
         if self.revoked.load(Ordering::Acquire) {
-            return Err(io::ErrorKind::PermissionDenied.into());
+            // With its reason: a window that opens just then would take it for silence.
+            return Err(crate::wire::no_entry());
         }
         Ok(())
     }
+    /// Why something failed on it. It can have been stopped here since the last check.
+    pub fn why(&self, error: io::Error) -> io::Error {
+        self.check().err().unwrap_or_else(|| crate::wire::why(&self.peer, error))
+    }
     fn stop(&self) {
         self.revoked.store(true, Ordering::Release);
-        self.peer.close(1u32.into(), b"");
+        // This arrives before the notice that it was removed does, which goes over another line.
+        self.peer.close(crate::wire::NO_ENTRY.into(), b"");
     }
 }
 

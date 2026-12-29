@@ -3,11 +3,13 @@
 //! computer: one that was just built runs where it lies.
 
 mod engine;
+pub mod known;
 #[cfg(target_os = "macos")]
 mod mac;
 mod off;
 mod one;
 mod place;
+mod stands;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -28,6 +30,7 @@ use crate::control::switch_line;
 use crate::nova::{HERE, Nova, Post};
 use crate::over;
 use crate::press::press;
+use crate::signs;
 use engine::Runs;
 pub use off::trouble;
 use one::One;
@@ -36,9 +39,10 @@ pub use one::report_release;
 pub use place::Here;
 use place::{Begun, Line, Look};
 pub use place::{data, here, settles, sites};
+use stands::{Does, Say, Small, State};
 
 pub const LINK: &str = "nova:";
-const NEWER: &str = "Update by itself";
+const NEWER: &str = "New versions come by themselves.";
 /// The button for what is new. It stands there in every copy of Nova, so whoever looks for updates is led to it.
 pub const NEWS: &str = "nova-news";
 const RELEASES: &str = "https://github.com/naidx0/nova/releases";
@@ -46,6 +50,8 @@ const RELEASES: &str = "https://github.com/naidx0/nova/releases";
 static WINDOWS: OnceLock<mpsc::Sender<(Post, bool)>> = OnceLock::new();
 /// So long the line at the bottom says what the update waits for.
 const ONCE: std::time::Duration = std::time::Duration::from_secs(20);
+/// So long it says that this one is new.
+const NEW: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the bottom line says about this program itself, and the link that somebody pressed in another one.
 #[derive(Default)]
@@ -60,8 +66,26 @@ pub struct Said {
     shown: bool,
     /// The engine has said what there is. A link can be what starts the window, and then it is there before that.
     listed: bool,
+    /// This version showed its first window just now, after an older one.
+    new: Option<Version>,
+    /// One that did not open here, and whether that was read, or said in a window before.
+    back: Option<(Version, bool)>,
     link: Option<String>,
     goes: Option<Goes>,
+}
+
+/// Before everything: the words that this program goes on with, or how it ends when it only answers.
+pub fn words(args: Vec<String>) -> Result<Vec<String>, ExitCode> {
+    let inner = |word: &str| {
+        ["host", "mcp", nova_windows::MAY_SEE, nova_setup::SHADERS].contains(&word)
+            || nova_chrome::is_call(word)
+            || stencil_window::cli::child_flag(word)
+    };
+    match known::answer(&args, inner) {
+        None => Ok(args),
+        Some(_) if place::is_handed(&args) => Ok(known::kept(&args)),
+        Some(answer) => Err(ExitCode::from(answer.says())),
+    }
 }
 
 /// Before anything else of the window: is this the program that should show it? If not, how it ends. `folder`: where it
@@ -132,53 +156,103 @@ fn waits(nova: &mut Nova, runs: Option<Runs>) {
     nova.my::<Said>().engine = runs;
 }
 
-/// What the update waits for, by name.
-fn waiting(nova: &Nova) -> Option<String> {
-    let works = nova.desk.things().filter(|it| it.busy() && matches!(it.kind, Kind::Thread { .. }));
-    let here = works.filter(|it| nova.desk.road_of(it.id) == Some(HERE));
-    Some(nova.see::<Said>().engine.as_ref()?.words(here.map(|it| it.name.clone()).collect()))
+/// How Nova stands, for the line at the bottom and for the settings.
+fn stands(nova: &Nova) -> stands::State {
+    let said = nova.see::<Said>();
+    let works = nova
+        .desk
+        .things()
+        .filter(|_| said.engine.is_some())
+        .filter(|it| it.busy() && matches!(it.kind, Kind::Thread { .. }));
+    let here = works.filter(|it| nova.desk.road_of(it.id) == Some(HERE)).map(|it| it.name.clone()).collect();
+    stands::state(said, place::looks(), place::mine(), here)
 }
 
-/// In the settings: what waits, and whether new versions come by themselves. The second only where they can come from.
+fn does(what: Does) -> impl Fn(&mut Nova) + Copy {
+    move |nova| match what {
+        Does::Update => change(nova),
+        Does::Finish => finish(nova),
+        Does::Check => checks(nova),
+        Does::News => news(nova, None),
+        Does::Tell => crate::broke::tell(nova),
+        Does::Seen => {
+            if let Some((_, seen)) = &mut nova.my::<Said>().back {
+                *seen = true;
+            }
+        }
+        Does::Get => crate::broke::opens(nova, format!("{RELEASES}/latest"), "The newest Nova"),
+    }
+}
+
+/// In the settings: how this Nova stands, and whether new versions come by themselves. The second only where they can come
+/// from.
 pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let (waits, looks, said) = (waiting(nova), place::looks(), nova.see::<Said>());
-    let ready = if let Line::Ready(version) = &said.line { Some(*version) } else { None };
-    let busy = matches!(said.look, Look::Looks | Look::Comes);
+    let state = stands(nova);
+    let (looks, (_, say)) = (place::looks(), state.says());
+    let ready = if let State::Ready(version) = state { Some(version) } else { None };
+    let id = say.does.map_or("", |it| match it {
+        Does::Update => "newer-opens",
+        Does::Finish => "update-now",
+        Does::Check => "newer-look",
+        Does::News => "newer-news",
+        Does::Tell => "newer-tells",
+        Does::Seen => "newer-seen",
+        Does::Get => "newer-gets",
+    });
+    let turns = say.small == Some(Small::Turns);
+    // Nothing beside it jumps for the moment in which there is nothing to press.
+    let rests = matches!(state.set(), State::Looks | State::Comes(..));
     ui!(retain doc, at =>
         <div>
             <div class="settings-line settings-told">
-                <span>{concat!("Nova ", env!("CARGO_PKG_VERSION"))}<span class="settings-about" role="status">{|doc: &mut Document, at| stands(doc, at, said, looks)}</span></span>
+                <span>{concat!("Nova ", env!("CARGO_PKG_VERSION"))}<span class="settings-about update-stands" role="status" title={say.tip.clone()}>
+                    if turns { <span class="update-turns">{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+                    <span class="update-words">{&say.words}</span>
+                    if let Some(Small::Ago(then)) = say.small { <span class="update-ago">"Checked "{|doc: &mut Document, at| clock::tells(doc, at, then, nova_desk::words::passed)}</span> }
+                    if let Some(Small::Under(words)) = say.small { <span class="update-under">{words}</span> }
+                </span></span>
                 <button id={NEWS} class="act bare" on:click={press(move |n| news(n, ready))}>"What is new"</button>
-                if ready.is_some() { <button id="newer-opens" class="act" title="Close this window and open the new version where you were" on:click={press(change)}>"Restart"</button> }
-                else if looks == Some(true) { <button id="newer-look" class="act" disabled={busy} on:click={press(checks)}>"Check"</button> }
-                else if looks.is_none() { <button id="newer-gets" class="act" on:click={press(|n| crate::broke::opens(n, format!("{RELEASES}/latest"), "The newest Nova"))}>"Get the newest"</button> }
+                for it in say.does, key = it.word() { <button id={id} class="act update-does" class:main={it == Does::Update} on:click={press(does(it))}>{it.word()}</button> }
+                if rests { <span class="act update-rests" aria-hidden="true">{Does::Check.word()}</span> }
             </div>
-            if let Some(words) = &waits { <div class="settings-line"><span>{words}</span><button id="update-now" class="act" on:click={press(finish)}>"Finish now"</button></div> }
             if let Some(looks) = looks { <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", (NEWER, None), ("newer", NEWER), looks, switch_updates)}</div> }
         </div>
     )
 }
 
-/// Whether this is the newest, in a few words.
-fn stands(doc: &mut Document, at: NodeId, said: &Said, looks: Option<bool>) -> NodeId {
-    let words = match (&said.line, said.look) {
-        _ if looks.is_none() => "This copy does not update itself".into(),
-        _ if looks == Some(false) => "Updates are off".into(),
-        (Line::Ready(version), _) => format!("Nova {version} is ready"),
-        (_, Look::Looks) => "Checking".into(),
-        (_, Look::Comes) => "Getting the new version".into(),
-        (Line::Refused(why), _) => why.clone(),
-        (_, Look::Away) => "No connection to check".into(),
-        (_, Look::Not) => "Checks every hour".into(),
-        (_, Look::Looked(then)) => {
-            return clock::tells(doc, at, then, |ms| format!("Up to date, checked {}", nova_desk::words::passed(ms)));
-        }
-    };
-    ui!(retain doc, at => <span>{words}</span>)
+/// The name of the line in the Mac's own menu Nova, where everybody looks for it.
+#[cfg(any(target_os = "macos", test))]
+pub const MENU: &str = "updates";
+
+/// The menus of the Mac's bar: what every program has, and under About whether there is a newer Nova.
+#[cfg(any(target_os = "macos", test))]
+pub fn bar(ready: Option<Version>) -> stencil_platform::Menu {
+    use stencil_platform::{Action, Menu, Submenu};
+    let words = ready.map_or_else(|| "Check for Updates…".into(), |version| format!("Update to {version}…"));
+    let mut bar = Menu::standard();
+    bar.items[0] = Submenu::app_menu(Menu::new().item(Action::new(MENU, words))).into();
+    bar
+}
+
+/// The version that a press on Update opens.
+#[cfg(any(target_os = "macos", test))]
+pub fn ready(nova: &Nova) -> Option<Version> {
+    if let Line::Ready(version) = nova.see::<Said>().line { Some(version) } else { None }
+}
+
+/// That line was pressed. The settings open where they say it, and it looks, unless one is here already.
+#[cfg(any(target_os = "macos", test))]
+pub fn asked(nova: &mut Nova) {
+    if ready(nova).is_none() && place::looks() == Some(true) {
+        checks(nova);
+    }
+    // Never to the button that stops the sessions.
+    crate::control::to_row(nova, ".settings-page .update-does:not(#update-now), .settings-page #newer".into());
 }
 
 /// What is new in the version that waits, or in this one.
 fn news(nova: &mut Nova, ready: Option<Version>) {
+    nova.my::<Said>().new = None;
     let version = ready.map_or_else(|| env!("CARGO_PKG_VERSION").to_owned(), Version::whole);
     crate::broke::opens(nova, format!("{RELEASES}/tag/v{version}"), "What is new in Nova");
 }
@@ -271,18 +345,31 @@ pub fn shown(nova: &mut Nova) {
     }
     let Some(here) = here() else { return };
     // The small window keeps the process alive. Only one downloader may append to the partial file.
+    if WINDOWS.get().is_some() {
+        // The first one says it at the bottom. This one knows it for the settings.
+        nova.my::<Said>().back = here.is_bad(None).map(|(version, _)| (version, true));
+    }
     let windows = WINDOWS.get_or_init(|| {
         let (send, receive) = mpsc::channel();
         let first = nova.post();
         std::thread::spawn(move || {
-            if let Some(words) = here.said() {
-                first.send(|nova| nova.tell(words));
-            } else if let Some(version) = here.is_new() {
-                first.send(move |nova| {
-                    nova.tell_with(format!("Nova is now {version}"), "What is new", |n| news(n, None));
+            let said = here.said();
+            let bad = here.is_bad(said.as_deref());
+            // Said once ever, so not asked for while something else is said.
+            let new = if said.is_none() { here.is_new() } else { None };
+            first.send(move |nova| {
+                nova.my::<Said>().back = bad.map(|(version, now)| (version, !now));
+                nova.my::<Said>().new = new;
+                if let Some(words) = said.filter(|_| !bad.is_some_and(|(_, now)| now)) {
+                    nova.tell(words);
+                }
+            });
+            if new.is_some() {
+                std::thread::spawn(move || {
+                    std::thread::sleep(NEW);
+                    first.send(|nova| nova.my::<Said>().new = None);
                 });
             }
-            drop(first);
             here.shown();
             place::look(here, receive, |post: &Post, how, line| {
                 post.send(move |nova| {
@@ -293,7 +380,7 @@ pub fn shown(nova: &mut Nova) {
                     }
                     said.look = how;
                     if let Some(line) = line {
-                        said.line = line;
+                        said.line.takes(line);
                     }
                 })
             });
@@ -358,29 +445,28 @@ fn go(nova: &mut Nova) {
     nova.act_then_type(|desk| desk.follow(from, &link));
 }
 
+/// Asked with every picture, and what comes of it is on the disk. Nearly always there is nothing.
+fn foot(nova: &Nova) -> Option<Say> {
+    (!stands::quiet(nova.see::<Said>())).then(|| stands(nova).says().0).flatten()
+}
+
 /// There is something to say beside the gear.
 pub fn says(nova: &Nova) -> bool {
-    let said = nova.see::<Said>();
-    said.engine.is_some() && !said.told || !matches!(said.line, Line::Nothing)
+    foot(nova).is_some()
 }
 
 /// Beside the gear, in the line at the bottom.
 pub fn lines(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let said = nova.see::<Said>();
-    let engine = waiting(nova).filter(|_| !said.told);
-    let ready = if let Line::Ready(version) = &said.line { Some(format!("Nova {version} is ready")) } else { None };
-    let refused = if let Line::Refused(why) = &said.line { Some(why) } else { None };
+    let Some(say) = foot(nova) else { return at };
+    let id = say.does.map_or("", |it| match it {
+        Does::Update => "ready",
+        Does::Finish => "engine-changes",
+        _ => "news-does",
+    });
     ui!(retain doc, at =>
         <div class="foot-news" role="status">
-            if let Some(words) = &ready {
-                <button id="ready" class="act bare" title="Close this window and open the new version where you were"
-                    on:click={press(change)}>{words}</button>
-            }
-            if let Some(words) = refused { <span class="foot-refused fades" title={words}>{words}</span> }
-            if let Some(words) = &engine {
-                <span class="foot-refused fades" title={words}>{words}</span>
-                <button id="engine-changes" class="act bare foot-still" on:click={press(finish)}>"Finish now"</button>
-            }
+            <span class="foot-refused fades" title={say.tip.clone()}>{&say.words}</span>
+            for it in say.does, key = it.word() { <button id={id} class="act foot-still" class:main={it == Does::Update} class:bare={it == Does::News} on:click={press(does(it))}>{it.word()}</button> }
         </div>
     )
 }

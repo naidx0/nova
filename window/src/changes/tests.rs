@@ -1481,6 +1481,17 @@ fn why_a_check_failed_stands_there_goes_to_the_agent_and_it_runs_again() {
     assert_eq!(s.window.nova.went, [JOB_PAGE]);
     does(&mut s, "Give it to the agent");
     let has = |s: &Screen, words: &str| s.all(".bubble").iter().any(|it| s.window.ui.text_content(*it).contains(words));
+    // While it answers the talk goes along with its end, away from what is scrolled to.
+    s.until("the agent has it", |s| has(s, "> ok 1 price") && s.window.nova.desk.running().is_empty());
+    s.run(600.0);
+    let more = s.all(".row-mine .under button").into_iter().find(|it| s.window.ui.text_content(*it) == "Show more");
+    let more = more.expect("it is long, and folded");
+    s.window.ui.scroll_into_view(more, stencil_ui::ScrollBlock::Center);
+    s.run(400.0);
+    s.press_with(more, PointerButton::Primary);
+    s.run(300.0);
+    let under = s.each(".row-mine .under button");
+    assert!(under.iter().any(|it| it == "Show less"), "it opens: {under:?} at {:?}", s.rect(more));
     s.until("the agent has all of it", |s| has(s, "> ok 1 price") && has(s, "> expected 1 payment, got 2"));
     assert!(!has(&s, "Why is the id made"), "only this one was given");
     assert_eq!(went(&s), "", "nothing goes out without a press");

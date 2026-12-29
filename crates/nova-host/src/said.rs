@@ -126,7 +126,7 @@ impl Host {
 
     /// What it does behind `/` in this folder. `typed`: somebody wants to know it now, so a talk may be opened for it.
     pub(crate) async fn behind(self: &Arc<Self>, agent: &dyn Agent, folder: PathBuf, typed: bool) -> Vec<Slash> {
-        let all = agent.slashes(folder.clone()).await;
+        let all = self.asking(agent, agent.slashes(folder.clone())).await;
         if !all.is_empty() {
             return all;
         }
@@ -135,9 +135,10 @@ impl Host {
         if !typed {
             return known().all;
         }
-        let _looks = self.looks.read().await;
-        let asks = self.one_asks(agent.name());
-        let _one = asks.lock().await;
+        let gate = self.gate(agent.name());
+        let _asks = gate.asks.read().await;
+        let one = self.one_asks(agent.name());
+        let _one = one.lock().await;
         let (known, version) = (known(), lock(&self.versions).get(agent.name()).cloned());
         // Before the first look nobody knows the version, and what lies there will do.
         if version.as_ref().is_none_or(|it| *it == known.version) && (0..OLD).contains(&(now() - known.at)) {

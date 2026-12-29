@@ -441,4 +441,6 @@ pub struct Answer {
     pub pictures: Vec<String>,
     /// What the page looked like for the talk, not for the model: a small JPEG in base64.
     pub seen: Option<String>,
+    /// Whether one signs in on what a picture shows.
+    pub sign_in: Option<bool>,
 }

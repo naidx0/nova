@@ -69,6 +69,8 @@ pub struct Control {
     pub sources: Mutex<Vec<Arc<dyn Source>>>,
     /// Changes when it is worth looking outside now.
     looks: looks::Sender<u64>,
+    /// How often a service was connected or tried again, by its name: whoever did that waits for what it brings.
+    tried: looks::Sender<HashMap<&'static str, u64>>,
     /// When rules were read for something, lately.
     sorted: Mutex<Vec<Ms>>,
     /// Held while an agent is asked something about what is remembered: many talks can be put away in one press.
@@ -78,6 +80,10 @@ pub struct Control {
 impl Control {
     pub fn look_again(&self) {
         self.looks.send_modify(|n| *n += 1);
+    }
+
+    pub fn was_tried(&self, name: &'static str) {
+        self.tried.send_modify(|all| *all.entry(name).or_default() += 1);
     }
 }
 

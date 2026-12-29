@@ -1150,9 +1150,7 @@ mod late_look {
             w.until("capabilities before startup", |w| !w.got.is_empty()).await;
             let Got::Agents(all) = &w.got[0] else { panic!("{:?}", w.got) };
             assert!(all.iter().any(|a| a.name == "made" && a.signed_in == Some(true)));
-            if automatic {
-                w.ok(Act::Renews { id: w.nova.unwrap(), on: true }).await;
-            }
+            w.ok(Act::Renews { id: w.nova.unwrap(), on: automatic }).await;
             let p = if let Some((_, programs)) = previous {
                 w.say(thing, "first question").await;
                 let mut first = programs.next().await;

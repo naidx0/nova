@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 autotests = false
+default-run = "nova-host"
 
 [features]
 # An agent, a server, a key store and a GitHub that only pretend. Never in what people get: `tools/pack.py` looks.
@@ -82,6 +83,13 @@ nova-windows = { path = "../nova-windows" }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+
+# Windows starts no script by its first line. A test there puts this before one.
+[[bin]]
+name = "pretend-starts"
+path = "tests/desk/starts.rs"
+test = false
+doc = false
 
 # One program for all tests: each one more is linked anew after every change, with the whole engine in it.
 [[test]]

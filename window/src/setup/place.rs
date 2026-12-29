@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -47,8 +47,10 @@ pub enum Line {
     Nothing,
     /// This one waits. A press and it is the window.
     Ready(Version),
-    /// Something was offered and not taken, and why.
-    Refused(String),
+    /// Something was offered and not taken, and why. `long`: for a day by now.
+    Refused { why: String, long: bool },
+    /// There is no room for it on the disk.
+    Full(String),
 }
 
 /// How far the look for a newer version is.
@@ -58,8 +60,8 @@ pub enum Look {
     #[default]
     Not,
     Looks,
-    /// One is there, and on its way here.
-    Comes,
+    /// One is there, and on its way here: so much of it, in percent.
+    Comes(Version, u8),
     /// Nobody answered.
     Away,
     Looked(Ms),
@@ -79,6 +81,24 @@ pub enum Begun {
 /// Whether a program that was started like this belongs into its place.
 pub fn settles(args: &[String]) -> bool {
     (PACKED || Places::is_try()) && !args.iter().any(|a| a == "--portable" || a == "--data")
+}
+
+/// Whether another Nova opened this one. It leaves nobody to answer, and starts it from its own place and in its own
+/// folder. One that has its work elsewhere starts a Mac's newer copy from anywhere, with the name of that folder.
+pub fn is_handed(args: &[String]) -> bool {
+    if !super::known::unheard() {
+        return false;
+    }
+    if !settles(args) {
+        return cfg!(target_os = "macos");
+    }
+    let Some(home) = Places::here().map(Home::new) else { return false };
+    std::env::current_exe().is_ok_and(|me| std::env::current_dir().is_ok_and(|at| handed(&home, &me, &at)))
+}
+
+fn handed(home: &Home, me: &Path, at: &Path) -> bool {
+    let real = |it: &Path| nova_model::files::real(it).ok();
+    real(at).is_some_and(|at| real(&home.places.root) == Some(at)) && home.is_home(me).unwrap_or(false)
 }
 
 /// Before anything else of the window: is this the program that should show it? `only` makes the way to be the only one.
@@ -142,7 +162,12 @@ pub fn stays_out() -> Option<&'static str> {
     OUT.get().map(String::as_str)
 }
 
-fn built() -> Version {
+/// What this one is. In a try it may say that it is another.
+pub fn mine() -> Version {
+    here().map_or_else(built, |it| it.id.version)
+}
+
+pub fn built() -> Version {
     env!("CARGO_PKG_VERSION").parse().expect("a version with three numbers")
 }
 
@@ -155,6 +180,12 @@ impl Here {
     /// For the first window of a newer version.
     pub fn is_new(&self) -> Option<Version> {
         self.home.is_new()
+    }
+
+    /// One that showed no window here, and whether these words for the person are about that.
+    pub fn is_bad(&self, words: Option<&str>) -> Option<(Version, bool)> {
+        let bad = self.home.is_bad()?;
+        Some((bad, words == Some(&*nova_setup::went_back(bad, self.id.version))))
     }
 
     /// The window is there.
@@ -177,7 +208,7 @@ impl Here {
     /// A launch while only the tray remains is a fresh start, including any update waiting on disk.
     pub fn replaces(&self, args: &[String], alone: bool) -> bool {
         if self.is_old() || alone && self.home.take().unwrap_or(false) {
-            CHANGES.get_or_init(|| args.iter().map(OsString::from).collect());
+            CHANGES.get_or_init(|| super::known::on(args.to_vec()).into_iter().map(OsString::from).collect());
             return true;
         }
         false
@@ -271,6 +302,20 @@ fn source(home: &Home) -> Option<Source> {
     Some(Source { from: from.into(), key: bytes(key)? })
 }
 
+/// One day of these, and the person hears of it: nothing new came. That the disk is full is said at once.
+fn refuses(no: &No) -> bool {
+    !matches!(no, No::Away(_) | No::Older(_) | No::Full)
+}
+
+impl Line {
+    /// What a look brought. What lies ready stays so when the next one goes wrong.
+    pub fn takes(&mut self, new: Self) {
+        if !matches!((&*self, &new), (Self::Ready(_), Self::Refused { .. } | Self::Full(_))) {
+            *self = new;
+        }
+    }
+}
+
 /// A window opened during a download gets its result. One opened later starts a fresh check.
 pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Look, Option<Line>)) {
     let Some(source) = source(&here.home) else { return };
@@ -285,21 +330,28 @@ pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Look
         if here.home.looks() {
             show(&window, Look::Looks, None);
         }
-        let comes = Cell::new(false);
-        let gets = |url: &str, part: Option<(u64, u64)>| {
-            if part.is_some() && !comes.replace(true) {
-                show(&window, Look::Comes, None);
+        let was = Cell::new(None);
+        let comes = |version, part| {
+            if was.replace(Some(part)) != Some(part) {
+                show(&window, Look::Comes(version, part), None);
             }
-            get(url, part)
         };
-        let looked = source.look(&here.home, &gets, &sleep);
+        let looked = source.watch(&here.home, &get, &sleep, &comes);
+        // Nobody who answered does not end a day in which nothing could be taken.
+        let refuses = looked.as_ref().is_err_and(refuses);
+        let long = !matches!(looked, Err(No::Away(_))) && here.home.refused(refuses, std::time::SystemTime::now());
+        if let Err(why) = &looked {
+            eprintln!("{why}");
+        }
         let at = crate::nova::now();
         let (how, line) = match looked {
             Ok(Some(version)) => (Look::Looked(at), Some(Line::Ready(version))),
-            Ok(None) => (Look::Looked(at), Some(Line::Nothing)),
+            // An older one is not taken, and that is nothing to tell anybody.
+            Ok(None) | Err(No::Older(_)) => (Look::Looked(at), Some(Line::Nothing)),
             // Nobody has to do anything about a line that is down, and what waits here already goes on waiting.
             Err(No::Away(_)) => (Look::Away, None),
-            Err(no) => (Look::Looked(at), Some(Line::Refused(no.to_string()))),
+            Err(no @ No::Full) => (Look::Looked(at), Some(Line::Full(no.to_string()))),
+            Err(no) => (Look::Looked(at), Some(Line::Refused { why: no.to_string(), long })),
         };
         // An explicit check can arrive while a previous one is finishing with updates off.
         let mut again = false;
@@ -320,9 +372,21 @@ pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Look
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::super::{Said, shown};
     use super::*;
+
+    /// This window has a place, and new versions could come to it. Nobody is asked: no look begins.
+    pub fn here_for_a_test(s: &crate::tests::Screen) {
+        let folder = s.folder().join("place");
+        // SAFETY: each test is a program of its own.
+        unsafe { std::env::set_var("NOVA_SETUP_TRY", &folder) };
+        let home = Home::new(Places::here().unwrap());
+        std::fs::create_dir_all(&home.places.root).unwrap();
+        std::fs::write(folder.join("source"), format!("http://127.0.0.1:9/\n{}\n", "00".repeat(32))).unwrap();
+        let id = Id { version: built(), sum: [0; 4] };
+        HERE.get_or_init(|| Here { home, me: PathBuf::new(), id, args: Vec::new() });
+    }
 
     #[test]
     fn why_it_is_not_in_its_place_is_said_with_what_to_do() {
@@ -330,6 +394,42 @@ mod tests {
         assert_eq!(full, "The disk is too full to install Nova. Make room and open it again");
         let other = no_place(&io::Error::other("Another program lies in there, so Nova cannot go there."));
         assert_eq!(other, "Nova could not be installed: Another program lies in there, so Nova cannot go there");
+    }
+
+    #[test]
+    fn a_day_counts_all_that_hinders_an_update_and_what_lies_ready_outlasts_it() {
+        for no in [No::Signature, No::Garbled, No::Endless, No::Later, No::Other, No::Disk("no right to".into())] {
+            assert!(refuses(&no), "{no}");
+        }
+        for no in [No::Away("nobody".into()), No::Older(built()), No::Full] {
+            assert!(!refuses(&no), "{no}");
+        }
+        let refused = || Line::Refused { why: "x".into(), long: false };
+        let mut line = Line::Ready(built());
+        line.takes(refused());
+        line.takes(Line::Full("x".into()));
+        assert!(matches!(line, Line::Ready(_)), "it is still on the disk");
+        line.takes(Line::Nothing);
+        line.takes(refused());
+        assert!(matches!(line, Line::Refused { .. }));
+    }
+
+    /// Not only while a version is new: an older file that somebody opens later hands its words on as well.
+    #[test]
+    fn only_a_nova_that_another_one_opened_goes_on_with_the_words_of_that_one() {
+        let folder = tempfile::tempdir().unwrap();
+        // SAFETY: each test is a program of its own.
+        unsafe { std::env::set_var("NOVA_SETUP_TRY", folder.path()) };
+        let home = Home::new(Places::here().unwrap());
+        let mine = nova_setup::exe(&home.program(Id { version: built(), sum: [0; 4] }));
+        let other = folder.path().join("downloaded");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "").unwrap();
+        std::fs::write(&other, "").unwrap();
+        let mine = nova_model::files::real(mine).unwrap();
+        assert!(handed(&home, &mine, &home.places.root));
+        assert!(!handed(&home, &mine, folder.path()), "somebody typed it, though an update may have stopped halfway");
+        assert!(!handed(&home, &other, &home.places.root), "it was never put there");
     }
 
     #[test]
@@ -351,7 +451,7 @@ mod tests {
         // Wait for the first pass while off, so a slow first check cannot pass for a wake.
         let state = s.window.nova.my::<Said>();
         state.shown = false;
-        state.line = Line::Refused("first pass".into());
+        state.line = Line::Refused { why: "first pass".into(), long: false };
         shown(&mut s.window.nova);
         s.until("first check finished", |s| matches!(s.window.nova.see::<Said>().line, Line::Nothing));
         assert_eq!(server.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
@@ -372,7 +472,7 @@ mod tests {
             true
         };
         s.until("a check without reopening Nova", away);
-        s.until("that nobody answered", |s| s.text().contains("No connection to check"));
+        s.until("that nobody answered", |s| s.text().contains("No connection. Nova tries again by itself"));
 
         // What waits here already goes on waiting when the line is down.
         s.press("#newer-look");
@@ -380,12 +480,59 @@ mod tests {
         s.until("the next check", away);
         s.until("its end", |s| s.window.nova.see::<Said>().look == Look::Away);
         s.run(48.0);
-        assert_eq!((s.says("#ready"), s.says("#newer-opens")), ("Nova 9.0.1 is ready".into(), "Restart".into()));
+        assert_eq!((s.says("#ready"), s.says("#newer-opens")), ("Update".into(), "Update".into()));
+        assert!(s.says(".foot-news").starts_with("Nova 9.0.1 is ready"));
         s.window.nova.my::<Said>().line = Line::Nothing;
         s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
         s.run(48.0);
-        assert!(s.text().contains("Up to date, checked just now"), "{}", s.text());
+        assert_eq!(s.says(".update-stands"), "You have the newest versionChecked just now");
         s.shots("updates", &[(1440.0, 900.0), (480.0, 800.0)], 300.0);
+    }
+
+    /// The list that people get lags behind a version that somebody has already. Both said that as if it was a fault.
+    #[test]
+    fn a_list_that_is_older_than_this_nova_is_no_news() {
+        use std::io::{Read, Write};
+        let folder = tempfile::tempdir().unwrap();
+        // SAFETY: each test is a program of its own.
+        unsafe { std::env::set_var("NOVA_SETUP_TRY", folder.path()) };
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let home = Home::new(Places::here().unwrap());
+        let id = Id { version: built(), sum: [0; 4] };
+        let program = nova_setup::exe(&home.program(id));
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(program, "").unwrap();
+        let key = [7; 32];
+        let public: String = nova_setup::public(&key).iter().map(|b| format!("{b:02x}")).collect();
+        let source = format!("http://{}/\n{public}\n", server.local_addr().unwrap());
+        std::fs::write(folder.path().join("source"), source).unwrap();
+        let list = nova_setup::signed(br#"{"version":"0.0.1","made":0,"files":[]}"#, &key);
+        let (asked, asks) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let (mut stream, mut heard) = (stream.unwrap(), vec![]);
+                while !heard.ends_with(b"\r\n\r\n") {
+                    let mut one = [0];
+                    stream.read_exact(&mut one).unwrap();
+                    heard.push(one[0]);
+                }
+                let _ = asked.send(String::from_utf8(heard).unwrap().lines().next().unwrap().to_owned());
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", list.len())
+                    .unwrap();
+                stream.write_all(&list).unwrap();
+            }
+        });
+        let mut s = crate::tests::Screen::new();
+        HERE.get_or_init(|| Here { home, me: std::env::current_exe().unwrap(), id, args: Vec::new() });
+        s.window.nova.my::<Said>().shown = false;
+        shown(&mut s.window.nova);
+        s.until("the look", |s| matches!(s.window.nova.see::<Said>().look, Look::Looked(_)));
+        s.run(48.0);
+        assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
+        s.press("#settings");
+        s.until("the settings", |s| !s.all("#newer-look").is_empty());
+        assert_eq!(s.says(".update-stands"), "You have the newest versionChecked just now");
+        assert!(asks.try_iter().all(|it| it.starts_with("GET /latest.txt ")), "nothing is fetched");
     }
 
     #[test]

@@ -661,6 +661,127 @@ fn the_system_keeps_the_signs_beside_the_settings() {
     assert_eq!(has(&mut s, &mut lends), [true; 2], "they are shut again");
 }
 
+/// The sign and the lit words of what an agent does stood on top of the menu that lay over them. What the system plays is over
+/// all that we draw, so it has none of them while anything floats there, in whichever layer.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_system_has_no_sign_that_something_floats_over() {
+    use super::lent::{Lends, Lent, May};
+    use stencil_ui::top_layer::{InputTrap, LayerTier::*};
+    crate::pages::tells();
+    let gpu = crate::tests::gpu();
+    // `None`: it only lies there, above all else.
+    let tiers = [StageOverlay, Sheet, Modal, Popover, Menu, Tooltip].map(Some).into_iter().chain([None]);
+    let grounds = ["background: #222", "background: #2228; backdrop-filter: blur(20px)", "backdrop-filter: blur(20px)"];
+    for (tier, ground) in tiers.flat_map(|tier| grounds.map(|it| (tier, it))) {
+        let mut doc = Document::new();
+        doc.set_viewport(300.0, 200.0, 2.0);
+        let (root, body) = (doc.root(), doc.body());
+        doc.set_state(root, May(true));
+        // A sign has its size only in a row.
+        let row = doc.create(stencil_ui::Tag::Div);
+        doc.append(body, row);
+        doc.set_style(row, "display: flex; padding: 20px");
+        let sign = super::cells(&mut doc, row, Shape::Run, 16);
+        let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+        let (mut lends, mut at) = (Lends::default(), 0.0);
+        let mut has = |doc: &mut Document, pictures: usize| {
+            for _ in 0..pictures {
+                at += 1000.0 / 120.0;
+                doc.update(at);
+                lends.looks(doc);
+                if doc.needs_paint() {
+                    doc.scene(&gpu, &mut renderer);
+                }
+            }
+            doc.state::<Lent>(sign).is_some()
+        };
+        assert!(has(&mut doc, 120), "{tier:?} {ground}: nothing lies over it");
+        let floats = doc.create(stencil_ui::Tag::Div);
+        doc.append(body, floats);
+        doc.set_style(floats, format!("position: fixed; left: 0; top: 0; width: 120px; height: 120px; {ground}"));
+        tier.into_iter().for_each(|tier| doc.show_top_layer(floats, tier, InputTrap::None));
+        assert!(!has(&mut doc, 1), "{tier:?} {ground}: with the first picture");
+        assert!(!has(&mut doc, 120), "{tier:?} {ground}: as long as it is there");
+        doc.set_style(floats, format!("position: fixed; left: 200px; top: 0; width: 50px; height: 50px; {ground}"));
+        assert!(has(&mut doc, 120), "{tier:?} {ground}: it is beside it");
+    }
+}
+
+/// The same in the window: the menus and lists that open over what moves, each over its own.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_moves_is_under_the_menus_of_the_window() {
+    use super::lent::{Lends, Lent, May};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let root = s.window.ui.root();
+    s.window.ui.set_state(root, May(true));
+    s.say(&format!("say Good\n{}run npm run build\nwait", crate::at_once::helpers(3)));
+    s.until("all at work", |s| s.all(".over-signs .gleam").len() == 3 && !s.all(".talk-says").is_empty());
+    let (thing, mut lends) = (s.window.nova.here().unwrap(), Lends::default());
+    // All that the system has, once it had time to get it.
+    let mut plays = |s: &mut Screen| -> Vec<NodeId> {
+        for picture in 0..240 {
+            s.frame();
+            lends.looks(&mut s.window.ui);
+            // What an agent does is another thing only once that was painted.
+            if picture % 20 == 0 {
+                s.image();
+            }
+        }
+        s.window
+            .ui
+            .native_slots()
+            .iter()
+            .map(|it| it.node)
+            .filter(|it| s.window.ui.state::<Lent>(*it).is_some())
+            .collect()
+    };
+    let has = |s: &Screen, all: &[NodeId], what: &str| {
+        all.iter().any(|it| s.window.ui.inclusive_ancestors(*it).any(|it| s.all(what).contains(&it)))
+    };
+    type Opens = fn(&mut Screen, &str);
+    let menu: Opens = |s, what| {
+        let sign = s.one(what);
+        let [x, y, ..] = s.rect(sign);
+        s.press_at(x + 2.0, y + 2.0, stencil_ui::PointerButton::Secondary);
+    };
+    let plus: Opens = |s, _| {
+        let thing = s.window.nova.here().unwrap();
+        s.press(&format!("#plus-{thing}"));
+    };
+    let names: Opens = |s, _| s.types("@");
+    for (what, opens, floats) in [
+        (".talk-now .talk-says", plus, ".pop"),
+        (".talk-now .talk-does .glyph", names, ".names"),
+        (".over-signs .gleam", names, ".names"),
+        (".session.busy .end .glyph", menu, ".pop"),
+        (".tab .glyph", menu, ".pop"),
+    ] {
+        let before = plays(&mut s);
+        assert!(has(&s, &before, what), "{what}: the system has it while nothing lies there");
+        opens(&mut s, what);
+        s.until(floats, |s| !s.all(floats).is_empty());
+        let after = plays(&mut s);
+        let over = s.all(floats)[0];
+        let [x, y, w, h] = s.rect(over);
+        let mut under = |all: &[NodeId]| {
+            let meets = |[a, b, c, d]: [f32; 4]| a < x + w && x < a + c && b < y + h && y < b + d;
+            all.iter().copied().filter(|it| meets(s.rect(*it))).collect::<Vec<_>>()
+        };
+        let (was, is) = (under(&before), under(&after));
+        assert!(has(&s, &was, what), "{what}: {floats} lies over it");
+        assert!(is.is_empty(), "{what}: {} shine through {floats}", is.len());
+        s.key(stencil_ui::Key::Escape, Default::default());
+        s.until("it is shut", |s| s.all(floats).is_empty());
+        if floats == ".names" {
+            s.backspace();
+        }
+    }
+    assert_eq!(s.window.nova.here(), Some(thing));
+}
+
 /// The light along the line is the system's too, in the same step, and comes back where it is.
 #[cfg(target_os = "macos")]
 #[test]
@@ -838,6 +959,135 @@ fn the_light_over_words_goes_to_the_system_until_they_are_others() {
     s.frame();
     lends.looks(&mut s.window.ui);
     assert!(s.window.ui.state::<Lent>(words).is_none() && inked(&mut s, &bare), "the computer saves power");
+}
+
+/// The light over the signs of helpers was the last thing for which Nova drew while they are at work. The system moves it,
+/// under their drawings as we do, and nobody can tell the two apart. Where something lies over one, that one is ours.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_system_has_the_light_over_helpers_and_it_looks_as_what_we_paint() {
+    use super::lent::{Lends, Lent, May};
+    use super::{Gleam, WHO, gleam, letters, still};
+    use crate::clock::WORDS;
+    use crate::tests::drawn;
+    use stencil_ui::gfx::{Gpu, Renderer};
+    fn goes(doc: &mut Document, lends: &mut Lends, gpu: &Gpu, renderer: &mut Renderer, seconds: u32) -> u32 {
+        let mut pictures = 0;
+        for _ in 0..seconds * 120 {
+            doc.update(doc.now + 1000.0 / 120.0);
+            lends.looks(doc);
+            if doc.needs_paint() {
+                doc.scene(gpu, renderer);
+                pictures += 1;
+            }
+        }
+        pictures
+    }
+    /// What a drawing covers where it is painted. It is what the system was given, but for a sample or two: the kit looks at
+    /// 16 of each dot, and one at the very edge falls to this side here and to the other there, wherever a sign stands.
+    fn painted(
+        bare: &stencil_ui::gfx::Image,
+        at: [f64; 2],
+        ink: [f32; 3],
+        read: &letters::Letters,
+    ) -> letters::Letters {
+        const DRAWN: f64 = 0x15 as f64;
+        let part = (0..3).max_by(|a, b| ink[*a].total_cmp(&ink[*b])).unwrap_or(0);
+        let ink = f64::from(ink[part]) * 255.0;
+        let mut still =
+            nova_windows::Still { wide: read.still.wide, high: read.still.high, dots: read.still.dots.clone() };
+        for (i, dot) in still.dots.chunks_mut(4).enumerate().filter(|(_, dot)| dot[3] > 0) {
+            let [x, y] = [0, 1].map(|k| (still::whole(at[k]) + read.at[k]) as usize);
+            let there = (y + i / read.still.wide) * bare.width as usize + x + i % read.still.wide;
+            let covers = (ink - f64::from(bare.pixels[there].0[part])) / (ink - DRAWN);
+            assert!((covers - f64::from(dot[3]) / 255.0).abs() <= 2.0 / 16.0 + 0.01, "{covers} and {dot:?} at {at:?}");
+            dot.fill((covers.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        letters::Letters { still, at: read.at }
+    }
+    letters::tells();
+    let gpu = crate::tests::gpu();
+    for scale in [1.0, 2.0] {
+        let (mut doc, mut renderer) = (helpers_at_work(0, false, false), Renderer::new(&gpu));
+        // The light of one shines into no other, and all of them are in sight.
+        let high = 24.25;
+        doc.set_viewport(200.0, high * WHO.len() as f32 + 40.0, scale);
+        let (root, body, mut lends) = (doc.root(), doc.body(), Lends::default());
+        doc.set_state(root, May(true));
+        // Not on whole dots.
+        doc.set_style(body, "margin: 0; padding: 9.5px 10.25px; background: #000");
+        for place in 0..WHO.len() {
+            let row = doc.create(stencil_ui::Tag::Div);
+            doc.set_style(row, &format!("height: {high}px"));
+            doc.append(body, row);
+            super::works(&mut doc, row, place);
+        }
+        let signs = doc.query_all(".gleam").unwrap();
+        let ours = |doc: &Document| signs.iter().map(|it| doc.state::<Lent>(*it).is_none()).collect::<Vec<_>>();
+        assert!(goes(&mut doc, &mut lends, &gpu, &mut renderer, 5) > 0);
+        assert_eq!(ours(&doc), vec![false; WHO.len()], "each has a drawing of its own");
+        assert_eq!(goes(&mut doc, &mut lends, &gpu, &mut renderer, 5), 0, "pictures for what the system plays");
+
+        let bare = drawn(&mut doc, &gpu, &mut renderer);
+        let drawings: Vec<_> = signs
+            .iter()
+            .map(|it| {
+                let (at, read) = (lends.out[it].at, letters::of(&mut doc, *it, lends.out[it]).expect("a drawing"));
+                let ink = doc.node(*it).style().computed.color(stencil_ui::css::Property::Color);
+                (at, painted(&bare, [at[0], at[1]], [ink.r(), ink.g(), ink.b()], &read))
+            })
+            .collect();
+        doc.set_state(root, May(false));
+        assert!(lends.looks(&mut doc));
+        let (mut most, mut sum, mut lit, mut dark) = (0.0_f64, 0.0, 0, 0);
+        let round = (doc.now / WORDS).ceil() * WORDS;
+        for step in 0..22 {
+            doc.update(round + f64::from(step) * 40.0);
+            let image = drawn(&mut doc, &gpu, &mut renderer);
+            for (sign, ([x, y, wide, _], drawing)) in signs.iter().zip(&drawings) {
+                let [x, y, wide] = [*x, *y, *wide];
+                let corner = [x, y].map(|it| still::whole(it) - 1.0);
+                let (inside, size) = ([x - corner[0], y - corner[1]], [wide as usize + 4; 2]);
+                let shows = still::lit(wide, inside, size, drawing);
+                let (light, [from, way]) = gleam::passes(wide, inside[1], size[1]);
+                let since = doc.painted::<Gleam>(*sign).unwrap().round(&doc).unwrap().1;
+                let from = inside[0] + from + way * (doc.now - since).rem_euclid(WORDS) / WORDS;
+                for (i, shows) in shows.chunks(4).enumerate() {
+                    let [column, row] = [i % size[0], i / size[0]];
+                    // Between two dots of the light the system takes both, as much of each as it is near.
+                    let at = column as f64 - from;
+                    let of = |at: f64| match (0.0..light.wide as f64).contains(&at) {
+                        true => f64::from(light.dots[4 * (row * light.wide + at as usize) + 3]) / 255.0,
+                        false => 0.0,
+                    };
+                    let (low, near) = (at.floor(), at - at.floor());
+                    let shines = (of(low) * (1.0 - near) + of(low + 1.0) * near) * f64::from(shows[3]) / 255.0;
+                    let there = (corner[1] as usize + row) * image.width as usize + corner[0] as usize + column;
+                    for part in 0..3 {
+                        let theirs = f64::from(bare.pixels[there].0[part]) * (1.0 - shines) + 255.0 * shines;
+                        let off = (theirs - f64::from(image.pixels[there].0[part])).abs();
+                        (most, sum) = (most.max(off), sum + off);
+                    }
+                    (lit, dark) = (lit + usize::from(shines > 0.4), dark + usize::from(shines == 0.0));
+                }
+            }
+        }
+        let usual = sum / (3 * (lit + dark)) as f64;
+        println!("at {scale}: {most} of 255 at most, {usual} usually, {lit} lit dots and {dark} without light");
+        assert!(lit > 1_000, "{lit} dots are lit");
+        assert!(most <= 26.0 && usual <= 2.0, "at {scale}: {most} of 255 at most, {usual} usually");
+
+        let over = doc.create(stencil_ui::Tag::Div);
+        doc.append(body, over);
+        doc.set_style(over, "position: absolute; left: 0; top: 0; width: 60px; height: 14px; background: #222");
+        doc.set_state(root, May(true));
+        goes(&mut doc, &mut lends, &gpu, &mut renderer, 5);
+        assert_eq!(ours(&doc).iter().position(|it| *it), Some(0));
+        assert_eq!(ours(&doc).iter().filter(|it| **it).count(), 1, "nobody waits for the one that is covered");
+        // One light by itself, in two or three rounds.
+        let pictures = goes(&mut doc, &mut lends, &gpu, &mut renderer, 5);
+        assert!((28..=60).contains(&pictures), "{pictures} pictures in five seconds");
+    }
 }
 
 /// "I do like the shimmer things, just make it happen much less often, but a brighter shimmer and slower." Then: "too long,

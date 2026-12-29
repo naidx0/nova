@@ -147,7 +147,7 @@ fn signs_out(command: String) -> MenuItem {
 
 /// The one that was removed last, for its way back.
 #[derive(Default)]
-struct Gone(Option<(usize, String)>);
+struct Gone(Option<String>);
 
 /// All that one does with a provider, the same behind each of its dots and in the same order. What it cannot do is not there.
 /// `key`: the agent with the account. `name`: of the agent.
@@ -207,9 +207,18 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
     });
 
     let there = info.filter(|it| it.version.is_some());
-    let update =
-        there.and_then(|it| Some(it.renew.clone()).filter(|it| !it.is_empty()).or_else(|| programs::updates(it)));
-    let update = update.map(|command| item(Icon::ArrowDown, "Update", move |n| first::go(n, &command)));
+    let update = there.filter(|it| !it.renewing).and_then(|it| {
+        if it.renew.is_empty() && !it.newer.is_empty() {
+            let name = it.name.clone();
+            return Some(item(Icon::ArrowDown, "Update", move |n| n.act(|d| d.renew(at, &name))));
+        }
+        let (words, command) = if it.renew.is_empty() {
+            (super::connected::LOOKS, programs::updates(it)?)
+        } else {
+            ("Update", it.renew.clone())
+        };
+        Some(item(Icon::ArrowDown, words, move |n| first::go(n, &command)))
+    });
     let kept = match &*id {
         "" => info.map(|it| PathBuf::from(&it.kept)).filter(|it| !it.as_os_str().is_empty()),
         _ => own.map(|_| nova.data.join(account_folder(&agent, &id))),
@@ -226,10 +235,11 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
                 n.act(|d| d.do_account(at, DoAccount::Remove { agent, account }));
             })
         }),
-        _ => local.then(|| {
+        // Of an account at another computer only that one can be meant, and it is removed there.
+        _ => (local || id.is_empty()).then(|| {
             let name = name.to_owned();
             let says = "Its program stays";
-            asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, at, &agent, &name))
+            asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
     let all =
@@ -247,12 +257,12 @@ fn asks(under: String, sure: String, stays: &'static str, does: impl Fn(&mut Nov
     })
 }
 
-fn forgets(nova: &mut Nova, at: usize, agent: &str, name: &str) {
-    nova.act(|d| d.choose_program(at, agent, Some("")));
-    nova.quiet::<Gone>().0 = Some((at, agent.to_owned()));
+fn forgets(nova: &mut Nova, agent: &str, name: &str) {
+    nova.act(|d| d.take_out(agent));
+    nova.quiet::<Gone>().0 = Some(agent.to_owned());
     nova.tell_undo(format!("{name} is removed. Its program stays"), |n| {
-        if let Some((at, agent)) = n.quiet::<Gone>().0.take() {
-            n.act(|d| d.choose_program(at, &agent, None));
+        if let Some(agent) = n.quiet::<Gone>().0.take() {
+            n.act(|d| d.take_in(&agent));
         }
     });
 }

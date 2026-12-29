@@ -84,6 +84,8 @@ pub use brings::{brings, ends, imported, marked, marks};
 pub use does::{opens as says_why, was_slow};
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
 pub use glass::tells;
+#[cfg(target_os = "macos")]
+pub use glass::{meet, shown};
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
 #[cfg(test)]
@@ -741,9 +743,13 @@ fn earlier(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 /// them, so that a page is there as quickly as any other. Who opens none has neither, and pays no memory for them.
 pub fn expects(nova: &mut Nova) {
     if !seen(nova).warmed {
-        warms_in(nova, 0.0);
+        warms_in(nova, FIRST);
     }
 }
+
+/// The engine holds the window for more than a tenth of a second when it begins. So the picture that answers the pointer goes
+/// first, and there is one between its two halves.
+const FIRST: f64 = 0.02;
 
 fn warms_in(nova: &mut Nova, time: f64) {
     let at = nova.clock + time;
@@ -757,11 +763,12 @@ fn warm(nova: &mut Nova) -> Option<f64> {
     if clock < at {
         return Some(at);
     }
-    web(nova).warm_at = None;
-    if start(nova) {
+    let begun = was.pages.is_some();
+    web(nova).warm_at = (start(nova) && !begun).then_some(clock + FIRST);
+    if begun {
         seen(nova).pages.iter().for_each(|pages| pages.warm());
     }
-    None
+    seen(nova).warm_at
 }
 
 /// So long it fades, in seconds.

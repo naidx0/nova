@@ -47,6 +47,13 @@ fn small(it: f32, many: f32) -> String {
     if it < 1.0 { format!("{:.0} MB", it * many) } else { size(it) }
 }
 
+/// What of the memory is Nova's own, what its web pages take, and what all that its agents run.
+fn parts(all: &[Takes]) -> [(&'static str, f32); 3] {
+    let sum = |of: fn(&By) -> bool| all.iter().filter(|it| of(&it.by)).fold(0.0, |all, it| all + it.size);
+    let agents = |by: &By| matches!(by, By::Session(_) | By::Job { .. });
+    [("Nova", sum(|by| *by == By::Nova)), ("Web pages", sum(|by| *by == By::Pages)), ("Agents", sum(agents))]
+}
+
 /// Gigabytes of memory, as the monitor writes them.
 pub fn memory(it: f32) -> String {
     small(it, 1024.0)
@@ -118,9 +125,6 @@ impl Desk {
         // Old numbers are not said, but their lines keep their place, so that nothing jumps when the new ones come.
         let last = self.last_takes(road, fact == Fact::Disk);
         let (takes, old) = (last.map(|it| it.0), last.is_some_and(|it| !it.1));
-        let sum = |of: fn(&By) -> bool| {
-            takes.unwrap_or_default().iter().filter(|it| of(&it.by)).fold(0.0, |all, it| all + it.size)
-        };
         let mut lines = match fact {
             Fact::Processor => {
                 let mut all: Vec<(String, f32)> = vec![];
@@ -142,12 +146,7 @@ impl Desk {
                 [line("Processor", percent(load.busy))].into_iter().chain(lines).collect()
             }
             Fact::Memory => {
-                let agents = |by: &By| matches!(by, By::Session(_) | By::Job { .. });
-                let parts = [
-                    ("Nova", sum(|by| *by == By::Nova)),
-                    ("Web pages", sum(|by| *by == By::Pages)),
-                    ("Agents", sum(agents)),
-                ];
+                let parts = parts(takes.unwrap_or_default());
                 let rest = (load.used - parts.iter().map(|it| it.1).sum::<f32>()).max(0.0);
                 let says = |it| if takes.is_some() { small(it, 1024.0) } else { String::new() };
                 let parts = parts.into_iter().chain([("Everything else", rest)]).map(|(name, it)| line(name, says(it)));
@@ -191,6 +190,14 @@ impl Desk {
             lines.iter_mut().skip(1).for_each(|it| it.words.clear());
         }
         lines
+    }
+
+    /// How much of the memory is Nova's own, how much its web pages take and how much its agents. One with nothing says
+    /// nothing, as in the card.
+    pub fn memory_parts(&self, road: &str) -> Vec<(&'static str, String)> {
+        let parts =
+            parts(self.takes_at(road, false).unwrap_or_default()).into_iter().map(|(name, it)| (name, memory(it)));
+        parts.filter(|it| !it.1.starts_with("0 ")).collect()
     }
 
     /// What Nova itself takes with its pages and all that its agents run: a part of the processor, and gigabytes. Nothing

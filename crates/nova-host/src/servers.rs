@@ -24,7 +24,7 @@ pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::client::{self, Client, Fault};
 use nova_model::{
     Got, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
-    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, Works},
+    servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, Went, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
 use serde_json::Value;
@@ -608,9 +608,10 @@ impl Host {
     }
 
     pub(crate) fn checked(self: &Arc<Self>, it: &Server, came: std::result::Result<&Client, &Fault>) -> Result<()> {
-        self.write(Keep::Disk, |w| {
+        let tried = self.write(Keep::Disk, |w| {
             // Changed meanwhile: it is tried once more, as it is now.
-            let Some(mut now) = w.server(it.id)?.filter(|now| now.rev == it.rev) else { return Ok(()) };
+            let Some(mut now) = w.server(it.id)?.filter(|now| now.rev == it.rev) else { return Ok(None) };
+            let tried = Which::of(&now).filter(|_| now.works == Works::Trying && came.is_ok());
             (now.trying, now.loading) = (None, false);
             match came {
                 Ok(server) => {
@@ -622,6 +623,10 @@ impl Host {
                     let comes = Which::of(&now).is_some();
                     now.mail = (comes || offers_mail(&server.tools)).then(|| now.mail.unwrap_or(comes));
                     now.works = Works::Yes;
+                    // What went wrong before is not so until it is read again.
+                    if tried.is_some() && now.brings.iter().any(|it| !matches!(it.went, Went::Well | Went::Lacks(_))) {
+                        now.brings.clear();
+                    }
                     w.keep(TOOLS, it.id.0, Some(&server.tools))?;
                 }
                 Err(Fault::SignIn) => {
@@ -631,8 +636,13 @@ impl Host {
                 }
                 Err(fault) => now.works = Works::No(clean(&fault.clone().words(), 300)),
             }
-            w.put_server(now)
-        })
+            w.put_server(now)?;
+            Ok(tried)
+        })?;
+        if let Some(which) = tried {
+            self.control.was_tried(which.name());
+        }
+        Ok(())
     }
 
     async fn drop_keys(self: Arc<Self>, id: ServerId) {

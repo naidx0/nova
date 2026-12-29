@@ -79,6 +79,9 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Valu
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
             json!({"name":it.name, "kind":it.is, "fact":fact, "old":it.old, "url":Some(it.url).filter(|it| on_the_net(it)), "file":files::file_path(it.url)})
         }).collect::<Vec<_>>()}),
+        Is::Saw(all) => {
+            json!({"made":all.iter().rev().take(3).rev().map(|it| json!({"name":it.name, "kind":"Picture", "file":it.kept})).collect::<Vec<_>>()})
+        }
         Is::Files(all) => json!({"files":all.iter().map(|it| (&it.path, it.added, it.removed)).collect::<Vec<_>>()}),
         Is::Plan { count, .. } => json!({"note":format!("{}, {count}", words::OWN_LIST)}),
         Is::Job { .. } => {
@@ -135,7 +138,7 @@ fn work(desk: &Desk, it: &Line) -> Value {
     let there = |id: &ThingId| desk.thing(*id).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
     json!({"verb":it.verb, "thing":it.thing, "times":(it.times > 1 && it.open).then(|| words::many(it.times, "run", "runs")),
         "lines":it.changes.map(|it| (it.added, it.removed)), "result":it.came(), "wrong":it.wrong.is_some(),
-        "thread":it.to.and_then(View::thing).filter(there), "open":it.open, "live":it.live, "bare":it.is_bare(),
+        "thread":it.to.and_then(View::thing).filter(there), "open":it.open, "live":it.live, "bare":it.is_bare() || it.leads.is_some(),
         "whole":Some(it.whole.trim()).filter(|whole| it.open && !whole.is_empty() && *whole != it.thing),
         "out":it.open.then(|| &out[out.ceil_char_boundary(out.len().saturating_sub(OUT))..]),
         "changed":it.changes.is_some(), "last":Some(it.last.join("\n")).filter(|it| !it.is_empty())})

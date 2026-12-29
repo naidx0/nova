@@ -2,7 +2,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, CALLS, SEARCH, Setting, TELLS_NOBODY, Way};
+use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
 use nova_desk::{BOX_KEYS, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
@@ -43,6 +43,10 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
                                     <div class="settings-own">{|doc: &mut Document, at| field(Field::Search, "Address, with %s for the words", if own(it) { &it.now } else { "" })(doc, at)}</div></div>
                             } else {
                                 {|doc: &mut Document, at| line(doc, at, nova, it, "")}
+                            }
+                            if it.key == LEARNS && nova.desk.has_habits() {
+                                <div class="settings-line"><span>"What it learned so far"</span>
+                                    <button id="forget-habits" class="act" on:click={press(|n| n.act(|d| d.forget_habits()))}>"Forget it"</button></div>
                             }
                         </div>
                     }

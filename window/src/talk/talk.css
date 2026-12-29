@@ -32,7 +32,7 @@
 .told-copy > :last-child, .told-copy.copied > :first-child { display: none; }
 .told-copy.copied > :last-child { display: block; }
 /* The files stand right under the words, and it under them. One points at any of it. */
-.row-told:hover .told, .row-answer:hover + .row-told .told, .row-answer:hover + .row-fold + .row-told .told, .row-made:hover + .row-told .told, .row-answer:hover + .row-made + .row-told .told { --points: 1; opacity: 1; transition: opacity var(--goes) var(--lands) var(--rests); }
+.row-told:hover .told, .row-answer:hover + .row-told .told, .row-answer:hover + .row-fold + .row-told .told, .row-made:hover + .row-told .told, .row-answer:hover + .row-made + .row-told .told, .row-answer:hover + .row-saw + .row-told .told, .row-saw:hover + .row-told .told { --points: 1; opacity: 1; transition: opacity var(--goes) var(--lands) var(--rests); }
 /* What was true then says when that was. The row itself knows that: asked for with :has(), each row that comes has all styled anew. */
 .row-large.row-told .told, .row-large.row-whole:not(.row-told) + .row-told .told { opacity: 1; }
 /* In Nova's talk a bubble takes the room a chart or cards need. */
@@ -177,7 +177,7 @@
 /* The buttons of a pane without a head lie over its upper corner. Where the column reaches there, one's own words end before, and so does the line
    that says all the work of a turn. */
 .row-mine, .row-rest { padding-right: max(28px, var(--clear, 0px) - max(0px, 50% - var(--words-wide) / 2 - 28px)); }
-.bubble { max-width: 78%; min-width: 0; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); user-select: text; }
+.bubble { max-width: var(--most, 78%); min-width: 0; padding: 9px 14px; border-radius: 18px; background: var(--raised); font: var(--talk); user-select: text; }
 /* The question that it answers, quietly above it. */
 .replies { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 78%; padding: 0 14px 6px; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
 .bubble p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -281,6 +281,10 @@
 .read-tiny:focus-visible { outline-offset: 2px; }
 .read-more { height: 40px; padding: 0 8px; font: var(--second); color: var(--words3); }
 .read-more:hover { color: var(--words); }
+/* Under an answer they begin where its words do. */
+.read-last { gap: 8px; padding: 6px 0 10px; }
+.read-last .read-tiny { width: 102px; height: 64px; }
+.read-last .read-more { align-self: flex-end; height: 28px; font: var(--second); color: var(--words3); }
 .read-gone { font: var(--second); color: var(--words3); }
 .if-few-shots { display: none; }
 @container pane (max-width: 640px) { .read-tiny.if-room, .if-wide-shots { display: none; } .if-few-shots { display: block; } }
@@ -494,8 +498,6 @@
 /* Where nobody can answer yet there is no box, and no list to go under it. */
 .fresh .dock-in.no-agent::before { display: none; }
 .fresh .dock::after { bottom: 0; height: 28px; margin-top: -28px; background: linear-gradient(to bottom, transparent, var(--page)); }
-/* What agents may do, offered once. */
-.may-once { display: flex; align-items: center; justify-content: center; gap: 10px; padding-top: 10px; font: var(--interface); color: var(--words3); }
 .now-ready { min-height: 32px; color: var(--words); }
 .now-ready > span { display: block; animation: appears var(--changes) var(--lands); }
 .minute .fresh-asks, .fresh .now-ready { margin-bottom: 22px; font: var(--hello); letter-spacing: -0.015em; text-align: center; }
@@ -548,7 +550,7 @@
 @starting-style { .over-crew, .over-slot > .over-sheet { opacity: 0; transform: none; } }
 :is(.over-crew, .over-slot > .over-sheet).bye { opacity: 0; transition-duration: var(--goes); }
 /* Keep the controls under the pointer when a list opens above them. */
-.talk-now { display: flex; align-items: center; gap: 16px; position: relative; height: 28px; margin: 0 40px 8px; font: var(--work); color: var(--words2); white-space: nowrap; }
+.talk-now { --to-talk: -28px; display: flex; align-items: center; gap: 16px; position: relative; height: 28px; margin: 0 40px 8px; font: var(--work); color: var(--words2); white-space: nowrap; }
 .talk-now .over-signs { margin-right: -8px; }
 /* Start is what one came for, and no answer among others. */
 .talk-now .plan-starts { flex: none; display: flex; gap: 4px; }
@@ -584,7 +586,7 @@
 /* The name of the command keeps its room: the time goes first, then all but the way that is left. */
 @container pane (max-width: 700px) { .talk-does:has(.talk-stays) .talk-since { display: none; } }
 @container pane (max-width: 420px) {
-  .talk-now { margin: 0 30px 8px; }
+  .talk-now { --to-talk: -18px; margin: 0 30px 8px; }
   .talk-why, .talk-does:has(.talk-stays) :is(.line-stop, .talk-runs > :first-child) { display: none; }
   .talk-now:has(.talk-stays) { gap: 4px; }
 }
@@ -607,6 +609,22 @@
 .over-sign.broke { color: var(--bad); }
 /* Without room the words of the step go, and the time: what is done now and the signs stay. */
 @container pane (max-width: 560px) { .talk-now { gap: 8px; } .talk-now:has(.over-signs):has(.talk-does) .step-now { min-width: 0; flex-shrink: 0; } .talk-now:has(.over-signs):has(.talk-does) .step-now .fades, .talk-now:has(.over-signs) .talk-since { display: none; } }
+/* Where the key goes that leads through what waits, and back. */
+.key-leads { display: flex; align-items: center; min-width: 0; height: 28px; color: var(--words3); }
+.key-leads .fades { margin-right: 0; }
+/* It ends where the talk does, and alone in its line it begins there too, over the words in the box. */
+.key-leads:last-child { margin-right: var(--to-talk); }
+.talk-now > .with-grows:first-child:has(+ .key-leads:last-child) { display: none; }
+.talk-now > .with-grows:first-child + .key-leads:last-child { flex: 1; justify-content: space-between; margin-left: var(--to-talk); }
+/* How many wait is said whole. Only the name of where the way leads back gives room. */
+.key-leads.calls-you { flex: none; color: var(--ask-words); }
+@container pane (max-width: 560px) { .talk-now:has(.calls-you):has(.talk-does) .step-now { min-width: 0; flex-shrink: 0; } .talk-now:has(.calls-you):has(.talk-does) .step-now .fades, .talk-now:has(.key-leads.calls-you) .talk-since { display: none; } }
+.key-leads:not(.calls-you):hover { color: var(--words); }
+.key-leads:focus-visible { outline-offset: 3px; border-radius: 4px; }
+@container pane (max-width: 560px) { .key-leads .tab-key { display: none; } .key-leads .fades { margin-right: -14px; } .talk-now > .with-grows:first-child + .key-leads:last-child .fades { margin-right: 0; } .talk-now > .with-grows:first-child + .key-leads:last-child .tab-key { display: block; } }
+/* Alone in the narrowest line the key goes first, and how many wait never gives room. */
+.talk-now > .with-grows:first-child + .key-leads.calls-you:last-child .fades { flex: none; }
+@container pane (max-width: 300px) { .talk-now > .with-grows:first-child + .key-leads:last-child .tab-key { display: none; } }
 /* Pages and commands: a menu, a line of 28 each. */
 .going { position: relative; display: flex; flex-direction: column; max-height: var(--half, 50vh); padding: 6px 4px; }
 .going-lines { min-height: 0; overflow-y: auto; }
@@ -793,9 +811,11 @@ a.named:hover { background: var(--pressed); }
 .agents-come { flex: 0 1 auto; min-width: 0; padding: 0 12px 0 10px; color: var(--words3); }
 .with-plus .ico { width: 20px; height: 20px; }
 .voice.on { color: var(--words); background: rgb(255 255 255 / 12%); }
+.model-sign { width: 14px; height: 14px; margin-right: 2px; }
+.model-opens { color: var(--words3); }
+/* What fades keeps room behind its last letter. The arrow stands 6 beside that. */
+.effort + .model-opens { margin-left: -4px; }
 /* The name of the model is never cut. How hard it thinks gives way first. */
-/* What the agent may do here. */
-.act.may-here { flex: 0 1 auto; min-width: 0; color: var(--words); }
 .act.model { flex: 0 1 auto; min-width: 0; }
 .model .effort { flex: 0 1 auto; margin-right: -14px; color: var(--words3); }
 .model-name { flex: none; white-space: nowrap; }
@@ -903,6 +923,9 @@ a.named:hover { background: var(--pressed); }
 .waits-says > .fades { flex: 1; }
 .waits-late .waits-says { color: var(--words3); }
 .waits-note, .waits-files { flex: none; font: var(--second); color: var(--words3); white-space: nowrap; }
+/* The message has the room: a third is the most that what stands beside it takes. */
+.waits-note { display: flex; max-width: 33%; }
+.waits-note.none { display: none; }
 .waits-files { display: flex; align-items: center; gap: 3px; }
 .waits-acts { flex: none; display: none; align-items: center; gap: 2px; }
 .waits-line:hover .waits-acts, .waits-line:focus-within .waits-acts { display: flex; }
@@ -1006,7 +1029,18 @@ a.named:hover { background: var(--pressed); }
 /* It stands in the line under the answer. */
 .in-line { display: none; }
 /* The wish that the next words are about, as one quotes it in a messenger. */
-.act.bare.answers-to { justify-content: flex-start; width: max-content; max-width: 88%; height: 24px; margin: 10px 0 2px 14px; padding: 0; font: var(--second); color: var(--words3); }
+.act.bare.answers-to { justify-content: flex-start; gap: 6px; width: max-content; max-width: calc(var(--most, 78%) - 4px); height: 24px; margin: 10px 0 2px; padding: 0; font: var(--second); color: var(--words3); }
+.answers-to .ico { flex: none; width: 14px; height: 14px; }
+.answers-to > .fades { padding-right: 32px; margin-right: 0; mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.act.bare.answers-to:hover { color: var(--words); }
+/* A session that no words name: as a link in them, on the same edge. */
+.act.bare.session-link { justify-content: flex-start; gap: 6px; width: max-content; max-width: 78%; height: 28px; padding: 0; font: var(--talk); color: var(--link); }
+.session-link .who { flex: none; }
+.session-link:hover .fades { text-decoration: underline; }
+.unnamed { min-width: 0; max-width: 100%; margin-left: 14px; }
+/* Where a press led to, for a moment. */
+.is-meant::before { content: ''; position: absolute; z-index: 1; inset: 0 14px; border-radius: 18px; background: var(--soft-on); pointer-events: none; opacity: 0; animation: meant var(--meant); }
+@keyframes meant { 0% { opacity: 0; } 12%, 55% { opacity: 1; } 100% { opacity: 0; } }
 .bubbles { display: grid; justify-items: start; gap: 4px; }
 .bubbles .bubble { animation: comes var(--comes) var(--lands); }
 .typing { display: flex; align-items: center; gap: 10px; max-width: 100%; height: 40px; font: var(--work); color: var(--words2); }
@@ -1156,7 +1190,7 @@ a.named:hover { background: var(--pressed); }
 /* All greys are lighter on glass, and the thing is still brighter than its verb. */
 .talk-on-glass .thing { color: var(--words); }
 .talk-on-glass .talk-end { padding-bottom: calc(var(--air, 106px) + var(--room, 0px) + 12px); }
-.talk-on-glass .bubble { max-width: 88%; }
+.talk-on-glass { --most: 88%; }
 .talk-on-glass .messenger .row-answer .bubble { background: rgb(255 255 255 / 6%); }
 .talk-on-glass .messenger .row-mine .bubble { background: rgb(255 255 255 / 14%); }
 .talk-on-glass .talk { --fades: 0px; }
@@ -1168,16 +1202,23 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .over-view { background: rgb(255 255 255 / 6%); backdrop-filter: none; }
 
 /* What Nova asks is said like the rest of it, and the answers stand under it. */
-.messenger .question-answers { padding-bottom: 12px; }
-.messenger .question-words { justify-items: start; }
-.messenger .asked { max-width: 88%; padding: 9px 14px; border-radius: 18px; background: var(--edge); font: var(--talk); color: var(--answer); }
-.talk-on-glass .question-in > * { margin: 0 16px; }
+.messenger .question-answers { padding: 0 4px 12px; }
+.messenger .question-words { justify-items: start; gap: 8px; }
+.messenger .question-words > :is(.why, .meant) { padding-left: 14px; }
+.messenger .question .output { max-width: var(--most, 78%); margin: 0; padding: 9px 14px; border-radius: 18px; }
+.messenger .asked { max-width: var(--most, 78%); padding: 9px 14px; border-radius: 18px; background: var(--edge); font: var(--talk); color: var(--answer); }
+.talk-on-glass .question-in > * { margin: 0 12px; }
 /* In the small window over every program bubbles and box have the same edges. Folded only the box is there. */
 .over .talk-on-glass .talk-row { padding-left: 8px; padding-right: 8px; }
 .over .talk-on-glass { --row-side: 8px; }
-/* What it did begins where its words do, also beside a bubble. */
-.messenger .talk-row:is(.row-work, .row-fold, .row-rest, .row-chapter, .row-hops, .row-kind, .row-asked) { padding-left: calc(var(--row-side, 28px) + 14px); }
-.over .talk-on-glass .question-in > * { margin: 0 8px; }
+/* A bubble and what lies there as one have one edge, and all else begins where the words in a bubble do, its sign first. */
+.messenger .talk-row:not(.row-answer, .row-mine, .row-said, .row-made, .row-saw, .row-passed, .row-shared) { padding-left: calc(var(--row-side, 28px) + 14px); }
+/* What has a ground of its own is a card: it has the edge, the corners and the room of a bubble, and is as wide as it needs. */
+.made-routine { display: flex; }
+.messenger .talk-row:has(> .made-routine) { padding-left: var(--row-side, 28px); padding-top: 6px; padding-bottom: 0; }
+.messenger .talk-row:has(> .made-routine) + .talk-row:is(.row-answer, .row-work) { padding-top: 8px; }
+.over .talk-on-glass .question-in > * { margin: 0; }
+.over .talk-on-glass :is(.question-words, .question-answers) { padding-left: 0; padding-right: 0; }
 .over .talk-on-glass .box { background: var(--box-small); }
 .folded .talk-scroll, .folded .question-place, .folded .to-end { display: none; }
 .talk-on-glass .asked { background: rgb(255 255 255 / 6%); }

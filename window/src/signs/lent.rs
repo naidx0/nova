@@ -1,6 +1,7 @@
-//! While nothing about them changes the system of a Mac plays the signs itself, and the light over what an agent does now, and
-//! Nova draws none of the pictures for that. They are ours again in the same picture in which anything about them changes:
-//! where they lie, what lies over them, what they show. Whatever is not known here means that we draw them.
+//! While nothing about them changes the system of a Mac plays the signs itself, and the lights over what an agent does now and
+//! over the signs of helpers, and Nova draws none of the pictures for that. They are ours again in the same picture in which
+//! anything about them changes: where they lie, what lies over them, what they show. Whatever is not known here means that we
+//! draw them.
 
 use stencil_ui::color::Rgba;
 use stencil_ui::{Document, NodeId, PaintCx};
@@ -47,16 +48,19 @@ mod mac {
 
     use nova_windows::{Plays as Player, Room, Still};
     use stencil_ui::color::Rgba;
+    use stencil_ui::gfx::Rect;
     use stencil_ui::{Document, NativeHole, NativeLayer, NativeView, NodeId};
     use stencil_window::{Extension, Host};
 
     use super::super::cells::{Cells, EARLY, Ring};
+    use super::super::gleam::{self, Gleam};
     use super::super::letters::{self, Letters};
     use super::super::small::Dots;
-    use super::super::still::{LIGHT, Plays, light, lights};
-    use super::super::under;
+    use super::super::still::{LIGHT, Plays, light, lights, lit, whole};
+    use super::super::{WHO, under};
     use super::{Lent, May};
     use crate::clock;
+    use crate::pages::{meet, shown};
 
     /// Nothing about them changes for so long before the system has them.
     const CALM: f64 = 250.0;
@@ -89,6 +93,8 @@ mod mac {
         Line,
         /// These words, their colour, and that of the light over them.
         Words(u64, Rgba, Rgba),
+        /// The light over the sign of a helper that has this drawing.
+        Gleam(usize),
     }
 
     /// All that what one sees of it follows from.
@@ -97,8 +103,8 @@ mod mac {
         what: What,
         /// In milliseconds of the document. Of a sign and of words: when it began. Of the line: when the light goes next.
         since: f64,
-        /// Left, top, width and height in dots of the window.
-        at: [f64; 4],
+        /// Left, top, width and height in dots of the window, from where the kit paints it.
+        pub at: [f64; 4],
         light: f32,
         dots: f64,
     }
@@ -142,7 +148,8 @@ mod mac {
         }
 
         /// All that move and can be seen, once nothing about any of them has changed for a while. One that is drawn brings
-        /// the pictures that the others would save, so it is all of them or none.
+        /// the pictures that the others would save, so it is all of them or none. Only the light over a helper needs none
+        /// for most of its time, so nobody waits for that.
         fn calm(&mut self, doc: &mut Document) -> Option<HashMap<NodeId, Looks>> {
             let may = doc.state::<May>(doc.root()).is_some_and(|it| it.0) && !doc.reduced_motion;
             if !may || doc.native_slots().iter().all(|it| it.view.downcast_ref::<Offered>().is_none()) {
@@ -151,16 +158,18 @@ mod mac {
             }
             doc.native_layers(&mut self.layers, &mut self.holes);
             let mut now = vec![];
-            for layer in &self.layers {
-                let ours = doc.native_slot(layer.node).is_some_and(|it| it.view.downcast_ref::<Offered>().is_some());
-                if !ours || layer.rect.is_none() || rests(doc, layer.node) || under::is(doc, layer.node) {
+            for (at, layer) in self.layers.iter().enumerate() {
+                if !ours(doc, layer) || layer.rect.is_none() || rests(doc, layer.node) || under::is(doc, layer.node) {
                     continue;
                 }
-                let Some(looks) = looks(doc, layer) else {
-                    self.seen.clear();
-                    return None;
-                };
-                now.push((layer.node, looks));
+                match looks(doc, layer, &self.layers[at + 1..], &self.holes) {
+                    Some(looks) => now.push((layer.node, looks)),
+                    None if doc.painted::<Gleam>(layer.node).is_some() => {}
+                    None => {
+                        self.seen.clear();
+                        return None;
+                    }
+                }
             }
             let since = |node, looks: &Looks| {
                 self.seen.iter().find(|it| (it.0, it.1) == (node, *looks)).map_or(doc.now, |it| it.2)
@@ -172,18 +181,36 @@ mod mac {
                 Some(was) => Looks { since: it.1.since, ..*was } == it.1 && (it.1.what == What::Line || *was == it.1),
                 None => doc.now - it.2 >= CALM,
             };
-            if now.len() > FEW || !self.seen.iter().all(calm) {
+            if now.len() > FEW || !self.seen.iter().all(|it| it.1.is_gleam() || calm(it)) {
                 return None;
             }
-            // Of words the system has to have the letters first. All are asked for at once.
-            let lack = now.iter().filter(|(node, it)| it.has_letters() && letters::of(doc, *node, *it).is_none());
-            (lack.count() == 0).then(|| now.into_iter().collect())
+            let mut goes: HashMap<_, _> = self.seen.iter().filter(|it| calm(it)).map(|it| (it.0, it.1)).collect();
+            // Of words, and of the drawing of a helper, the system has to have a picture first. All are asked for at once.
+            let mut lacks = false;
+            goes.retain(|node, it| {
+                let has = !it.has_letters() || letters::of(doc, *node, *it).is_some();
+                lacks |= !has && !it.is_gleam();
+                has
+            });
+            (!lacks).then_some(goes)
         }
     }
 
     impl Looks {
         fn has_letters(&self) -> bool {
-            matches!(self.what, What::Words(..))
+            matches!(self.what, What::Words(..) | What::Gleam(_))
+        }
+
+        fn is_gleam(&self) -> bool {
+            matches!(self.what, What::Gleam(_))
+        }
+
+        /// Of the light over a helper: all that the picture of the drawing follows from, wherever that stands.
+        pub fn drawing(&self) -> Option<Self> {
+            let [x, y, w, h] = self.at;
+            // The same place in another line is a hair off.
+            let at = [x - whole(x), y - whole(y), w, h].map(|it| (it * 32.0).round() / 32.0);
+            self.is_gleam().then(|| Self { since: 0.0, at, ..*self })
         }
     }
 
@@ -192,11 +219,22 @@ mod mac {
         doc.painted::<Ring>(node).is_some_and(|it| it.still) || doc.painted::<Cells>(node).is_some_and(|it| it.still)
     }
 
-    /// None when we have to draw it.
-    fn looks(doc: &Document, layer: &NativeLayer) -> Option<Looks> {
+    fn ours(doc: &Document, layer: &NativeLayer) -> bool {
+        doc.native_slot(layer.node).is_some_and(|it| it.view.downcast_ref::<Offered>().is_some())
+    }
+
+    /// None when we have to draw it. `later`: the layers that are painted after it.
+    fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[NativeHole]) -> Option<Looks> {
         let node = layer.node;
         let rect = layer.rect?;
-        if layer.clip.is_some() || layer.occluded() || layer.moving || layer.transform.is_some() {
+        let gleam = doc.painted::<Gleam>(node);
+        // The drawing of a helper lies over that light, in the same place.
+        let near = |a: &Rect| [a.x - rect.x, a.y - rect.y, a.w - rect.w, a.h - rect.h].iter().all(|it| it.abs() < 0.01);
+        // The kit tells apart what floats, as holes, and all that is glass, as layers like this one. Every menu is one of both.
+        let over = &holes[layer.holes.start..layer.occluders.end];
+        let glass = later.iter().filter(|it| !ours(doc, it)).filter_map(shown).any(|it| meet(it, rect));
+        let covered = glass || over.iter().any(|it| gleam.is_none() || !near(&it.rect));
+        if layer.clip.is_some() || covered || layer.moving || layer.transform.is_some() {
             return None;
         }
         // Words that fade at their end do so in the picture of their letters, too.
@@ -220,6 +258,10 @@ mod mac {
         } else if let Some(it) = doc.painted::<Cells>(node) {
             let (does, since) = it.round(now / 1000.0)?;
             (What::Sign(Plays::Cells(does), it.ink), since * 1000.0)
+        } else if let Some(it) = gleam {
+            // What is dimmed has its drawing dimmed, too.
+            let (place, since) = it.round(doc).filter(|_| layer.alpha >= 1.0)?;
+            (What::Gleam(place % WHO.len()), since)
         } else if words {
             let mut says = DefaultHasher::new();
             doc.text_content(node).hash(&mut says);
@@ -313,21 +355,34 @@ mod mac {
                 let lights = Still { wide: lights.len() / 4, high: 1, dots: lights };
                 player.shines(&letters.still, calm, &lights, room, [from, way], began, clock::WORDS / 1000.0);
             }
+            What::Gleam(_) => {
+                let Some(drawing) = letters else { return player.hide() };
+                let (inside, size, room) = around(it.at);
+                let shows = Still { wide: size[0], high: size[1], dots: lit(w, inside, size, drawing) };
+                let (light, [from, way]) = gleam::passes(w, inside[1], size[1]);
+                let takes = clock::WORDS / 1000.0;
+                player.shines(&shows, [0.0; 4], &light, room, [inside[0] + from, way], began, takes);
+            }
             What::Sign(plays, ink) => {
-                let (left, top) = (x.floor() - 1.0, y.floor() - 1.0);
-                let [wide, high] = [(x + w).ceil() + 1.0 - left, (y + h).ceil() + 1.0 - top];
+                let (inside, size, room) = around(it.at);
                 let (many, each) = plays.round();
-                let size = [wide as usize, high as usize];
-                let of = (plays, ink, w, [x - left, y - top], size);
+                let of = (plays, ink, w, inside, size);
                 let at = made.iter().position(|it| it.0 == of).unwrap_or_else(|| {
-                    let still = |n| Still { wide: size[0], high: size[1], dots: plays.still(n, w, of.3, size, ink) };
+                    let still = |n| Still { wide: size[0], high: size[1], dots: plays.still(n, w, inside, size, ink) };
                     made.truncate(KEEPS - 1);
                     made.insert(0, (of, (0..many).map(still).collect()));
                     0
                 });
-                player.turns(&made[at].1, each, room([left, top, wide, high]), began, it.light);
+                player.turns(&made[at].1, each, room, began, it.light);
             }
         }
+    }
+
+    /// The picture of a sign goes a dot beyond it on every side. Where the sign lies in there, how large that is, and where.
+    fn around([x, y, w, h]: [f64; 4]) -> ([f64; 2], [usize; 2], Room) {
+        let [left, top] = [x, y].map(|it| whole(it) - 1.0);
+        let [wide, high] = [(x + w).ceil() + 1.0 - left, (y + h).ceil() + 1.0 - top];
+        ([x - left, y - top], [wide as usize, high as usize], room([left, top, wide, high]))
     }
 
     fn room([x, y, w, h]: [f64; 4]) -> Room {

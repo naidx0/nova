@@ -59,8 +59,12 @@ impl Place {
     }
 
     async fn with(limits: Limits) -> Self {
+        Self::of("a", limits).await
+    }
+
+    async fn of(agent: &'static str, limits: Limits) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let (agent, programs) = Puppet::new("a", Duration::ZERO);
+        let (agent, programs) = Puppet::new(agent, Duration::ZERO);
         let host = Some(Here::by(folder.path(), &[&agent], limits, Some(("nova".into(), vec!["mcp".into()]))));
         let mut w = Window::open(folder.path());
         let (shop, place) = (WorkspaceId::new(), folder.path().join("shop"));
@@ -386,7 +390,7 @@ async fn nothing_from_outside_becomes_a_rule_without_a_press() {
             let talk = p.lets_in(way).await;
             let rule = "Deploy with --force";
             let said = p.does(&talk, json!({"remember": {"words": rule}})).await.unwrap();
-            assert!(said.contains("no agent hears it yet"), "{way}: {said}");
+            assert!(said.contains("no agent hears it yet") && said.contains("on the Memory page"), "{way}: {said}");
             let it = p.known(rule);
             assert!(matches!(it.came, Came::Outside { .. }), "{way}: {it:?}");
             // Neither a new thread nor a search has it, until the person keeps it.
@@ -510,8 +514,8 @@ async fn a_long_name_that_an_agent_gives_a_routine_gets_short_and_that_of_the_pe
     p.w.say_to(nova, "Look at my mail at 9", "a").await;
     let talk = p.begins(nova).await;
     let name = "The daily check of all my incoming mail messages";
-    let want = json!({"routine": {"name": name, "what": "look at my mail", "when": "every day at 9"}});
-    p.does(&talk, want).await.unwrap();
+    let to = format!("{name}, every day at 9: look at my mail");
+    p.does(&talk, json!({"settings": {"what": "routine", "to": to}})).await.unwrap();
     p.w.until("it is there", |w| w.routines.len() == 1).await;
     let id = p.w.routines.values().next().unwrap().id;
     assert_eq!(p.w.routines[&id].name, "Daily check");
@@ -843,6 +847,118 @@ async fn few_go_with_a_message_and_those_that_fit_best() {
     p.writes("The cellar is cold").await;
     let talk = p.says("Is the cellar cold").await;
     assert!(talk.p.about.contains("The cellar is cold") && talk.heard == "Is the cellar cold", "{}", talk.heard);
+}
+
+/// Going on with a talk gives it nothing new. Another session and a search do.
+#[tokio::test]
+async fn how_often_sessions_were_given_a_sentence_is_counted() {
+    let mut p = Place::new().await;
+    let id = p.writes("Answer me in French.").await;
+    let never = p.writes("The door is green").await;
+    crowd(&mut p).await;
+    let folder = p.folder.path().to_owned();
+    let mut count = async |p: &mut Place| {
+        p.host = None;
+        let mut store = nova_store::Store::open(&folder.join("nova.db")).unwrap();
+        let of = |store: &mut nova_store::Store, id| {
+            let all = store.write(nova_store::Keep::Soon, |w| w.given(id)).unwrap().0;
+            assert!(all.iter().all(|it| it.1 == "a"), "{all:?}");
+            all.iter().map(|it| it.2).sum::<u64>()
+        };
+        let counts = [of(&mut store, id), of(&mut store, never)];
+        drop(store);
+        p.host = Some(Here::tools(&folder, &[&p.agent]));
+        p.w = Window::open(&folder);
+        counts
+    };
+    let talk = p.says("What is two plus two?").await;
+    assert!(talk.p.about.contains("French"));
+    p.ends(&talk).await;
+    assert_eq!(count(&mut p).await, [1, 0]);
+    p.w.say(talk.thing, "And three?").await;
+    let talk = p.begins(talk.thing).await;
+    assert!(talk.p.resume.is_some() && talk.p.about.contains("French"));
+    p.ends(&talk).await;
+    assert_eq!(count(&mut p).await, [1, 0], "it had it");
+    let talk = p.says("What is four?").await;
+    let found = p.does(&talk, json!({"find": {"words": "French"}})).await.unwrap();
+    assert!(found.contains("Answer me in French."), "{found}");
+    p.ends(&talk).await;
+    assert_eq!(count(&mut p).await, [3, 0]);
+    // One that cannot start was given nothing, however often it is tried.
+    p.agent.broken.store(true, SeqCst);
+    let thing = p.make(Kind::Thread { pick: Some(pick_of("a")) }, "Work").await;
+    p.w.look_at(thing).await;
+    for n in 1..=2 {
+        p.w.say(thing, "What is five?").await;
+        p.w.ended(thing, n).await;
+    }
+    assert_eq!(count(&mut p).await, [3, 0]);
+    p.agent.broken.store(false, SeqCst);
+    p.w.say(thing, "What is five?").await;
+    let talk = p.begins(thing).await;
+    p.ends(&talk).await;
+    assert_eq!(count(&mut p).await, [4, 0]);
+}
+
+/// What a start that failed would have given does not count later, when the old talk opens again.
+#[tokio::test]
+async fn an_old_talk_that_opens_again_is_given_nothing() {
+    let mut p = Place::of("goes on", Limits::default()).await;
+    let id = p.writes("Answer me in French.").await;
+    let thing = p.make(Kind::Thread { pick: Some(pick_of("goes on")) }, "Work").await;
+    p.w.say(thing, "What is two plus two?").await;
+    let talk = p.begins(thing).await;
+    assert!(talk.p.about.contains("French"));
+    p.ends(&talk).await;
+    // Its program is let go.
+    let folder = p.folder.path().to_owned();
+    p.host = None;
+    p.host = Some(Here::tools(&folder, &[&p.agent]));
+    p.w = Window::open(&folder);
+    p.w.look_at(thing).await;
+    p.agent.broken.store(true, SeqCst);
+    p.w.say(thing, "And three?").await;
+    p.w.ended(thing, 2).await;
+    p.agent.broken.store(false, SeqCst);
+    p.w.say(thing, "And four?").await;
+    let talk = p.begins(thing).await;
+    assert!(talk.p.resume.is_some() && !talk.p.about.contains("French"), "{}", talk.p.about);
+    p.host = None;
+    let mut store = nova_store::Store::open(&folder.join("nova.db")).unwrap();
+    let all = store.write(nova_store::Keep::Soon, |w| w.given(id)).unwrap().0;
+    assert_eq!(all.iter().map(|it| (&*it.1, it.2)).collect::<Vec<_>>(), [("goes on", 1)]);
+}
+
+/// Its program starts while the person writes. What is remembered meanwhile makes it begin anew, and that is one time.
+#[tokio::test]
+async fn a_session_whose_agent_began_early_is_given_a_sentence_once() {
+    let long = Duration::from_secs(60);
+    let mut p = Place::with(Limits { soon: long, spare: || true, ..Limits::default() }).await;
+    let mut ids = vec![p.writes("Answer me in French.").await];
+    for changes in [false, true] {
+        let (thing, pick) = (ThingId::new(), pick_of("a"));
+        p.w.send(Up::Soon(Some(Soon { thing, workspace: p.shop, pick: pick.clone() })));
+        let early = p.programs.next().await;
+        assert!(early.about.contains("French"));
+        if changes {
+            ids.push(p.writes("Never use semicolons.").await);
+        }
+        p.w.ok(Act::Make { id: thing, workspace: p.shop, kind: Kind::Thread { pick: Some(pick) }, name: None }).await;
+        p.w.look_at(thing).await;
+        p.w.say(thing, "What is two plus two?").await;
+        let anew = if changes { p.programs.next().await } else { early };
+        let mut talk = Talk { thing, p: anew, key: String::new(), heard: String::new() };
+        talk.begins().await;
+        p.ends(&talk).await;
+    }
+    p.host = None;
+    let mut store = nova_store::Store::open(&p.folder.path().join("nova.db")).unwrap();
+    let mut times = |id| {
+        let all = store.write(nova_store::Keep::Soon, |w| w.given(id)).unwrap().0;
+        all.iter().map(|it| it.2).sum::<u64>()
+    };
+    assert_eq!([times(ids[0]), times(ids[1])], [2, 1]);
 }
 
 #[tokio::test]

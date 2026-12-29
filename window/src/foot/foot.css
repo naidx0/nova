@@ -9,6 +9,8 @@
 .foot-yours.longer { flex: 0 1 auto; width: auto; min-width: var(--left-wide); padding-right: 14px; }
 .foot-news { flex: 0 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; }
 .act.foot-still { flex: 0 1 auto; padding-right: 14px; }
+/* What one can press has a ground, so nobody takes it for more of the words before it. */
+.act.foot-still:not(.bare) { flex: none; padding: 0 12px; }
 .foot-refused { flex: 0 1 auto; min-width: 0; padding: 0 14px 0 8px; color: var(--words2); }
 .foot-number:hover, .foot-number[aria-expanded="true"] { background: var(--under); }
 .foot-space { flex: 1; }

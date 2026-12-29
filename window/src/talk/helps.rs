@@ -7,6 +7,7 @@ use stencil_ui::{Document, NodeId, ui};
 
 use super::names;
 use crate::nova::Nova;
+use crate::press::hand;
 use crate::start::Icon;
 
 /// With less room than this behind the caret nothing is offered.
@@ -28,6 +29,8 @@ struct Offers {
     slips: bool,
     long: usize,
     mended: Option<Mended>,
+    /// The text after what Nova itself puts into it for the person: a word that they took, or one put right.
+    puts: Option<String>,
 }
 
 /// A word that was put right by itself.
@@ -53,9 +56,39 @@ pub fn keep(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId, next
         .rev()
         .find_map(|i| nova.desk.row(thing, i).filter(|row| matches!(row.is, Is::Words { .. })).map(|row| row.id.item));
     if let Some(it) = doc.state_mut::<Offers>(field) {
-        (it.words, it.slips, it.next, it.after) =
-            (nova.desk.helps(Help::Words), nova.desk.helps(Help::Slips), next, after);
+        (it.words, it.slips, it.next, it.after) = (nova.desk.offers_words(), nova.desk.helps(Help::Slips), next, after);
     }
+}
+
+/// Puts this into the text of the box for the person.
+fn puts(doc: &mut Document, field: NodeId, over: std::ops::Range<usize>, word: &str) -> bool {
+    let mut text = doc.input_value(field).to_owned();
+    text.replace_range(over.clone(), word);
+    doc.state_mut::<Offers>(field).into_iter().for_each(|it| it.puts = Some(text.clone()));
+    doc.replace_misspelling(field, over, word)
+}
+
+/// Whether Nova itself put into the box what is new there.
+pub fn ours(doc: &mut Document, field: NodeId, text: &str) -> bool {
+    doc.state_mut::<Offers>(field).and_then(|it| it.puts.take()).is_some_and(|it| it == text)
+}
+
+/// The desk hears what stands in the box. By hand a letter comes after the other. What comes at once was pasted, let go
+/// there, brought back or filled in, and nobody learns from that.
+pub fn says(nova: &mut Nova, thing: ThingId, text: &str, ours: bool) {
+    let was = nova.desk.paper(thing).text.to_owned();
+    nova.act(|d| if ours || by_hand(&was, text) { d.typed_by_hand(thing, text) } else { d.typed(thing, text) });
+}
+
+/// Whether one letter at most is new.
+fn by_hand(was: &str, text: &str) -> bool {
+    let same = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| {
+        a.zip(b).take_while(|(a, b)| a == b).count()
+    };
+    let before = same(&mut was.chars(), &mut text.chars());
+    let left = was.chars().count().min(text.chars().count()) - before;
+    let after = same(&mut was.chars().rev(), &mut text.chars().rev()).min(left);
+    text.chars().count() - before - after <= 1
 }
 
 /// Something was typed.
@@ -88,7 +121,7 @@ fn mends(doc: &mut Document, field: NodeId) {
     }
     let Some((hint, was)) = hint.zip(was) else { return };
     let (from, after) = (hint.over.start, caret - hint.over.end);
-    if doc.replace_misspelling(field, hint.over, &hint.word) {
+    if puts(doc, field, hint.over, &hint.word) {
         let caret = from + hint.word.len() + after;
         put_caret(doc, field, caret);
         if let Some(it) = doc.state_mut::<Offers>(field) {
@@ -114,7 +147,7 @@ pub fn takes_back(doc: &mut Document, field: NodeId) -> bool {
     }
     let (over, was) = (it.from..it.from + it.is.len(), it.was.clone());
     let caret = caret - it.is.len() + was.len();
-    if !doc.replace_misspelling(field, over, &was) {
+    if !puts(doc, field, over, &was) {
         return false;
     }
     put_caret(doc, field, caret);
@@ -122,13 +155,14 @@ pub fn takes_back(doc: &mut Document, field: NodeId) -> bool {
 }
 
 /// Tab. False when nothing was offered, and then the keyboard goes on to what comes next.
-pub fn take(doc: &mut Document, field: NodeId) -> bool {
+pub fn take(doc: &mut Document, field: NodeId, thing: ThingId) -> bool {
     if doc.input_value(field).is_empty() {
         let next = doc.state::<Offers>(field).and_then(|it| it.next.clone());
         next.inspect(|(_, words)| doc.insert_input_text(field, words)).is_some()
     } else if let Some((hint, _)) = offered(doc, field) {
-        let puts = hint.puts(doc.input_value(field));
-        doc.replace_misspelling(field, hint.over, &puts)
+        let word = hint.puts(doc.input_value(field));
+        hand(doc, move |n| n.desk.word_was(thing, true));
+        puts(doc, field, hint.over, &word)
     } else {
         false
     }
@@ -200,6 +234,9 @@ impl Quiet {
             None => (None, if names::open(doc, field) { None } else { offered(doc, field) }),
             was => (was, None),
         };
+        if hint.is_some() && !nova.desk.word_seen(thing) {
+            hand(doc, move |n| n.desk.word_was(thing, false));
+        }
         if let Some([x, y, room]) = was.as_ref().map(|it| it.1).or(hint.as_ref().map(|it| it.1)) {
             let mut style = doc.style(quiet);
             style.var("--x", &format!("{x}px")).var("--y", &format!("{y}px")).var("--room", &format!("{room}px"));

@@ -211,6 +211,7 @@ impl Nova {
         own.my::<crate::control::goes::Allowed>().knows(&kept);
         own.my::<files::kept::Kept>().knows(&kept);
         own.my::<crate::canvas::Proposals>().knows(&kept);
+        own.my::<crate::canvas::replaced::Replaced>().knows(&kept);
         let blocks = crate::talk::chosen_blocks(&kept);
         let mut desk = Desk::open(kept, now(), uuid::Uuid::new_v4().into_bytes());
         desk.knows_blocks(blocks);
@@ -748,7 +749,8 @@ impl Nova {
                 }
                 down => {
                     if let Down::Here(it) = &down {
-                        control::shows(self, it);
+                        let on = self.desk.host_on(road);
+                        control::shows(self, on, it);
                     }
                     if let Down::Again { page } = down {
                         pages::anew(self, page);

@@ -107,6 +107,9 @@ pub struct Window {
     asked: Option<DialogId>,
     /// Nova's sign in the bar of the system.
     menus: stencil_window::Menus,
+    /// What the line about updates in the Mac's menu was made for.
+    #[cfg(target_os = "macos")]
+    bar: Option<Option<nova_setup::Version>>,
     #[cfg(feature = "measure")]
     meter: Option<crate::meter::Meter>,
 }
@@ -248,6 +251,9 @@ fn work(args: &[String]) -> Option<PathBuf> {
     stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs])
 )]
 pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
+    #[cfg(not(feature = "harness"))]
+    keeps_no_notes();
+    rules_go(Duration::from_secs(300));
     let here = setup::here();
     let data = work(args).ok_or("There is no folder for Nova to keep its work in.")?;
     // `<name>=<address>`, one or more: made-up services, for a walk that never leaves this computer.
@@ -295,6 +301,42 @@ pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
     Ok(window)
 }
 
+/// Of each language that code is written in the kit compiles hundreds of rules. What no line has needed from one of these times
+/// to the next goes, and the next line that needs it compiles it anew. No window has to draw for that.
+pub fn rules_go(often: Duration) {
+    let all = move || {
+        loop {
+            std::thread::sleep(often);
+            syntect::parsing::rests();
+        }
+    };
+    let _ = std::thread::Builder::new().name("rules".into()).stack_size(64 << 10).spawn(all);
+}
+
+/// The kit writes down what each picture took, 208 bytes for each of up to 36,000 in every window, for who builds an app and
+/// asks. Nobody asks this one. The record is handed only to what drives a window from outside, so this is such a thing, and
+/// does nothing else.
+#[cfg(not(feature = "harness"))]
+fn keeps_no_notes() {
+    use stencil_window::{Channel, ChannelHooks, set_channels};
+    static HOOKS: ChannelHooks = ChannelHooks {
+        attach: |_, _| {},
+        adopt: |_| {},
+        woke: |_| {},
+        pump: |window, _| forgets(window.perf()),
+        run: |_, _, line| Err(line.into()),
+    };
+    set_channels(|_| Channel { state: Box::new(()), hooks: &HOOKS });
+}
+
+/// The record begins anew after so many pictures.
+#[cfg(any(test, not(feature = "harness")))]
+pub fn forgets(perf: &mut stencil_window::perf::Perf) {
+    if perf.frames().is_multiple_of(512) {
+        perf.reset();
+    }
+}
+
 /// What a browser does by itself where a pixel is no whole number of points: a line is as many whole ones as fit into it,
 /// and words that would stand on half a one go down.
 pub fn whole_points(points: f32) -> String {
@@ -303,13 +345,21 @@ pub fn whole_points(points: f32) -> String {
     format!("--line-wide: {line}px; --half-down: {half}px")
 }
 
+/// The kit's sheets for what Nova has of it: menus, hints and the tabs of a text. Those of its settings, its browser, its grids
+/// and trees were a fifth of all rules, and took 1.5 MB.
+pub fn of_the_kit() -> Vec<Sheet> {
+    use stencil_kit::sheets::{BASE, CHROME_CONTROLS, CONTROLS};
+    let ours = THEME.tokens.iter().copied().chain([BASE]).chain(THEME.skins.iter().copied());
+    ours.chain([CONTROLS, CHROME_CONTROLS]).collect()
+}
+
 /// An empty document that looks as Nova does.
 pub fn paper() -> Document {
     // A document knows of no glass that is made known after it.
     <stencil_effects::Effects as stencil_ui::Plugin>::register();
     let mut ui = Document::new();
     stencil_window::perf::launch_mark("fonts_begin");
-    stencil_kit::install(&mut ui, &[&THEME]);
+    stencil_kit::install_with(&mut ui, &[&THEME], &of_the_kit());
     stencil_window::perf::launch_mark("fonts_installed");
     Theme::Dark.apply(&mut ui);
     stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
@@ -387,6 +437,8 @@ impl Window {
             lost: Lost::default(),
             asked: None,
             menus: if small { over::sign() } else { stencil_window::Menus::default() },
+            #[cfg(target_os = "macos")]
+            bar: None,
             #[cfg(feature = "measure")]
             meter: crate::meter::Meter::start(),
         }
@@ -603,6 +655,7 @@ impl Doc for Window {
             self.nova.changed(Show::Tabs);
             self.nova.changed(Show::List);
         }
+        self.nova.desk.set_most_beside(panes::most_beside(&self.nova));
         let larger = f32::from(size) / 100.0;
         let points = self.ui.scale * larger;
         let left = (self.nova.left_wide(), reach::panel(&self.nova));
@@ -712,7 +765,15 @@ impl Doc for Window {
         if self.nova.small {
             over::sync(&mut self.nova, host)
         } else if self.shown.is_some() {
-            setup::shown(&mut self.nova)
+            setup::shown(&mut self.nova);
+            #[cfg(target_os = "macos")]
+            {
+                let ready = setup::ready(&self.nova);
+                if self.bar != Some(ready) {
+                    self.bar = Some(ready);
+                    self.menus.set_bar(Some(setup::bar(ready)));
+                }
+            }
         }
         #[cfg(windows)]
         if self.shown.is_some() && !std::mem::replace(&mut self.has_card, true) {
@@ -801,6 +862,10 @@ impl Doc for Window {
     }
 
     fn menu_action(&mut self, what: &str) {
+        #[cfg(target_os = "macos")]
+        if what == setup::MENU {
+            return setup::asked(&mut self.nova);
+        }
         over::chosen(&mut self.nova, what);
     }
 

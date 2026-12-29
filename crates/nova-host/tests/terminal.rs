@@ -710,13 +710,14 @@ async fn two_windows_see_the_same_and_the_one_in_use_gives_the_size() {
     let mut two = Pane::by(Local::of(folder.path()).unwrap(), one.thing, large);
     two.until("its size", |p| p.copy.now.as_ref().is_some_and(|now| now.size == large)).await;
     two.write("stty size\r");
-    two.sees("\n40 120").await;
-    one.sees("\n40 120").await;
+    // Each with the prompt behind it: what is typed before the prompt comes stands in front of it, and the answer after it.
+    two.sees("\n40 120\n>").await;
+    one.sees("\n40 120\n>").await;
     one.write("stty size\r");
-    one.sees("\n24 80").await;
-    two.sees("\n24 80").await;
+    one.sees("\n24 80\n>").await;
+    two.sees("\n24 80\n>").await;
     two.write("echo from two\r");
-    one.sees("\nfrom two").await;
+    one.sees("\nfrom two\n>").await;
     one.wait(100).await;
     two.wait(100).await;
     assert_eq!(one.screen(), two.screen());
@@ -811,6 +812,46 @@ async fn a_flood_fills_nothing_and_does_not_hold_up_the_keyboard() {
     assert!(frames <= 4, "a window that says nothing got {frames} frames");
     // 100,000 rows of history and no more.
     assert!(after < before + 150, "{before} MB before, {after} MB after");
+}
+
+/// The emulator kept a thousand empty rows, 5 MB, from the first row on that did not fit any more. And each row that it wrote
+/// had memory of its own: 60,000 rows of a build were 18 MB more, for as long as the terminal was open.
+#[tokio::test]
+#[cfg(target_os = "macos")]
+async fn what_a_terminal_wrote_is_small_once_nothing_goes_on() {
+    let folder = tempfile::tempdir().unwrap();
+    // As the window starts it: only so the system takes back at once what a program does not need.
+    let mut program = std::process::Command::new(env!("CARGO_BIN_EXE_nova-host"));
+    nova_first::lean(program.env("SHELL", "/bin/sh"));
+    let host = Engine::launch(program, folder.path(), &["--pretend"]);
+    let mut window = Window::open(folder.path());
+    let thing = window.make(sh()).await;
+    let mut pane = Pane::by(Local::of(folder.path()).unwrap(), thing, Size { cols: 200, rows: 40 });
+    pane.sees("$").await;
+    // As the system counts it, in megabytes.
+    let holds = || {
+        // SAFETY: only numbers, and the system writes no more of them than there is room for.
+        let (done, takes) = unsafe {
+            let mut takes: libc::rusage_info_v2 = std::mem::zeroed();
+            (libc::proc_pid_rusage(host.pid() as i32, libc::RUSAGE_INFO_V2, (&raw mut takes).cast()), takes)
+        };
+        assert_eq!(done, 0);
+        takes.ri_phys_footprint as f64 / f64::from(1 << 20)
+    };
+    let before = holds();
+    let line = r#"print "   Compiling part-" i " v0.1.0 (/somewhere/crates/part-" i ")""#;
+    let mut more = vec![];
+    for (rows, most) in [(60, 1.5), (60_000, 3.0)] {
+        pane.write(&format!("awk 'BEGIN {{for (i=1; i<={rows}; i++) {line}; print \"wrote \" {rows}}}'\r"));
+        pane.sees(&format!("wrote {rows}")).await;
+        let until = Instant::now() + LONG_ENOUGH;
+        while holds() > before + most && Instant::now() < until {
+            pane.wait(100).await;
+        }
+        more.push(holds() - before);
+    }
+    println!("{before:.1} MB before, {more:.1?} more with 60 rows and with 60,000");
+    assert!(more[0] <= 1.5 && more[1] <= 3.0, "{more:.1?} MB more with 60 rows and with 60,000");
 }
 
 /// What tests type is no history of the person whose computer it is: theirs keeps only the last 500 lines.

@@ -3,11 +3,11 @@
 use crate::{
     Host,
     decisions::{self, shared, topics},
-    foreign,
+    foreign, routines,
     tools::{Me, data, did, folder_of, given, inside, key, plain, refuse, with_mark},
 };
 use nova_model::{
-    Came, Memory, MemoryId, Ms, NoCode, Thing, ThingId, Want, What, inert_but,
+    Came, Memory, MemoryId, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
     tools::{is, short},
 };
 use nova_store::{Result, Write};
@@ -40,7 +40,8 @@ const LOOKS: usize = 200_000;
 /// So long a message waits for the files that its sentences rest on.
 const SLOW: Duration = Duration::from_millis(300);
 const DOUBT: &str = ", perhaps no longer so: look at ";
-const ALL: &str = "This is about all projects. Only Nova, the main agent, or the person changes it.";
+const ALL: &str =
+    "This is about all projects. Only Nova, the main agent, changes it, or the person on the Memory page.";
 
 impl Host {
     pub fn remember(&self, w: &mut Write, thing: ThingId, id: Uuid, want: &Want) -> Result<String> {
@@ -109,7 +110,7 @@ impl Host {
             decisions::keeps(w, it)?;
             return Ok(format!(
                 "Noted, but no agent hears it yet: this talk had something from outside in it ({what}), and the person \
-                 did not say this in these words. They keep it or not, in their Inbox under Learned. Do not ask them for it."
+                 did not say this in these words. They keep it or not, on the Memory page. Do not ask them for it."
             ));
         }
         decisions::keeps(w, it)?;
@@ -152,7 +153,7 @@ impl Host {
                 NoCode::Forbidden,
                 format!(
                     "This talk had something from outside in it ({}), and the person did not just ask to forget this. \
-                     They can, in the settings under Memory.",
+                     They can, on the Memory page.",
                     plain(&what)
                 ),
             );
@@ -249,7 +250,13 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, to: &mut Text)
     }
     // How the person wants things holds for work in which no word of it comes up. A fact is found by its words.
     all.sort_by_key(|m| (!wish(&m.text), m.folder.is_none(), Reverse((m.made, m.id.0))));
-    let (lines, new) = tells(w, me, all, MEMORY, usize::MAX, to)?;
+    let mut had = HashSet::new();
+    if goes_on {
+        had = heard(w, me.thing.id, SINCE, agent)?;
+        had.extend(start);
+    }
+    let (lines, new, gives) = tells(w, me, all, MEMORY, usize::MAX, &had, to)?;
+    w.keep(GIVES, me.thing.id.0, Some(&gives).filter(|it| !it.is_empty()))?;
     hears(w, me, START, agent, new)?;
     if !goes_on {
         hears(w, me, SINCE, agent, HashSet::new())?;
@@ -274,7 +281,8 @@ pub fn fits(w: &mut Write, me: &Me, agent: &str, message: &str, to: &mut Text) -
     let more = best(&topics(message), all).into_iter().map(|it| it.1).filter(|m| !fits.contains(m)).collect::<Vec<_>>();
     fits.extend(more);
     fits.retain(|m| !start.contains(&wording(m)) && !since.contains(&wording(m)));
-    let (lines, new) = tells(w, me, fits, FIT, FITS, to)?;
+    let (lines, new, gives) = tells(w, me, fits, FIT, FITS, &start, to)?;
+    gave(w, agent, &gives)?;
     if lines.is_empty() {
         return Ok(());
     }
@@ -378,9 +386,10 @@ fn tells(
     all: Vec<Memory>,
     mut room: usize,
     most: usize,
+    had: &HashSet<Uuid>,
     to: &mut Text,
-) -> Result<(String, HashSet<Uuid>)> {
-    let (mut lines, mut new) = (vec![], HashSet::new());
+) -> Result<(String, HashSet<Uuid>, Vec<MemoryId>)> {
+    let (mut lines, mut new, mut given) = (vec![], HashSet::new(), vec![]);
     for memory in all {
         let line = format!("- {} ({})", plain(&memory.text), short(memory.id.0));
         let doubt = if let Came::Found { file, .. } = &memory.came { DOUBT.len() + file.len() } else { 0 };
@@ -393,14 +402,43 @@ fn tells(
             to.rests.push((line.clone(), me.folder.clone(), memory.came.clone()));
         }
         lines.push(line);
-        new.insert(wording(&memory));
-        used(w, &me.thing, memory)?;
+        // One that goes on with its talk had it before, and is not given it once more.
+        if new.insert(wording(&memory)) && !had.contains(&wording(&memory)) {
+            given.push(memory.id);
+        }
+        noted(w, &me.thing, memory)?;
     }
-    Ok((lines.join("\n"), new))
+    Ok((lines.join("\n"), new, given))
 }
 
-/// An agent of this thread got it. Not noted each time: every window hears of it.
+/// The agent of this thread looked it up.
 pub fn used(w: &mut Write, thing: &Thing, it: Memory) -> Result<()> {
+    let agent = w.turn(thing.id)?.map(|it| it.agent).unwrap_or_default();
+    gave(w, &agent, &[it.id])?;
+    noted(w, thing, it)
+}
+
+/// That it was given is counted, not that the agent went by it. A line about something made that names what was learned
+/// from it is not counted.
+fn gave(w: &mut Write, agent: &str, all: &[MemoryId]) -> Result<()> {
+    let day = routines::day_here(w.now);
+    all.iter().try_for_each(|id| w.gave(*id, day, of_account(agent).0))
+}
+
+/// The agent is there and has what it was to be told at its start. One that did not start was given nothing.
+pub fn began(w: &mut Write, thing: ThingId, agent: &str) -> Result<()> {
+    let Some(all) = w.kept::<Vec<MemoryId>>(GIVES, thing.0)? else { return Ok(()) };
+    w.keep::<Vec<MemoryId>>(GIVES, thing.0, None)?;
+    gave(w, agent, &all)
+}
+
+/// It goes on with a talk in which it was told all of it. What a start that failed would have given is not given now.
+pub fn gives_nothing(w: &mut Write, thing: ThingId) -> Result<()> {
+    w.keep::<Vec<MemoryId>>(GIVES, thing.0, None)
+}
+
+/// Not noted each time: every window hears of it.
+fn noted(w: &mut Write, thing: &Thing, it: Memory) -> Result<()> {
     if it.by.is_some() && w.now - it.used <= 3_600_000 {
         return Ok(());
     }
@@ -411,6 +449,8 @@ pub fn used(w: &mut Write, thing: &Thing, it: Memory) -> Result<()> {
 /// message since.
 const START: &str = "told";
 const SINCE: &str = "told_since";
+/// And what a start would give that has not come about yet.
+const GIVES: &str = "gives";
 type Told = HashMap<String, HashSet<Uuid>>;
 
 fn heard(w: &Write, thing: ThingId, when: &str, agent: &str) -> Result<HashSet<Uuid>> {

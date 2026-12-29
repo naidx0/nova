@@ -126,7 +126,7 @@ type MenuAction = fn(&mut Nova, ThingId);
 
 /// What its menu can do with it, before what it can do with every pane.
 pub const MENU: [(Icon, &str, &str, MenuAction); 5] = [
-    (Icon::Spark, "Give it to an agent", "Ctrl+Shift+A", |nova, thing| seen(nova).with(thing, Pages::gives)),
+    (Icon::Spark, "Give it to an agent", "Ctrl+Shift+J", |nova, thing| seen(nova).with(thing, Pages::gives)),
     (Icon::Search, "Find in the page", "Ctrl+F", find),
     (Icon::Network, "What this page does", "", does::opens),
     (Icon::Copy, "Copy the address", "", |nova, thing| {

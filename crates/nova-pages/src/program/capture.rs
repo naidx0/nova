@@ -15,11 +15,16 @@ enum Cut {
     Never,
     AfterLook,
     AfterShot,
+    /// Nobody cuts it, but the page puts its form away in the moment of the picture.
+    Swaps,
+    /// Nor here, but one frame lets nobody in.
+    Shut,
 }
 
 // Only the fake worker that handled back() arms this callback.
 thread_local! {
     static CUT_AFTER_LOOK: Cell<bool> = const { Cell::new(false) };
+    static SHOT: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(super) fn after_look(line: &Line) {
@@ -55,11 +60,17 @@ pub(crate) fn reply_to(page: &Arc<Shared>, method: &str, params: &Value) -> Valu
 
 fn reply(page: &Arc<Shared>, method: &str, params: &Value, cut: Cut) -> Value {
     match method {
+        "Page.getFrameTree" if cut == Cut::Shut => {
+            json!({"frameTree": {"frame": {"id": "main"}, "childFrames": [{"frame": {"id": "shut"}}]}})
+        }
+        "DOM.getFrameOwner" => json!({"backendNodeId": 7}),
+        "Page.createIsolatedWorld" if params["frameId"] == "shut" => json!({}),
         "Page.getFrameTree" => json!({"frameTree": {"frame": {"id": "main"}}}),
         "Page.createIsolatedWorld" => json!({"executionContextId": 1}),
         "Page.getLayoutMetrics" | "Runtime.releaseObjectGroup" => json!({}),
         "DOMSnapshot.captureSnapshot" => json!({"strings": [], "documents": []}),
         "Accessibility.getFullAXTree" => json!({"nodes": []}),
+        "Page.captureScreenshot" if cut == Cut::Swaps && !SHOT.replace(true) => json!({"data": PNG}),
         "Page.captureScreenshot" => match params["format"].as_str() {
             Some("jpeg") => json!({"data": JPEG}),
             Some("png") => json!({"data": PNG}),
@@ -71,6 +82,8 @@ fn reply(page: &Arc<Shared>, method: &str, params: &Value, cut: Cut) -> Value {
                 "nova.secrets([])" => json!([]),
                 "nova.rests()" | "nova.cover(true)" => Value::Null,
                 "nova.stands()" => json!(false),
+                "nova.asksIn()" if cut == Cut::Swaps && !SHOT.get() => json!(true),
+                "nova.asksIn()" => json!("https://shop.example/till"),
                 "[scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]" => json!([0, 0, 800, 600, 1]),
                 "nova.cover(false)" => {
                     // Both checks and the screenshot have returned. Cleanup is best effort.
@@ -119,7 +132,7 @@ fn capture(want: Want, cut: Cut) -> Answer {
     launch(&page, 1, want);
     let (run, end) = rx.recv_timeout(LIMIT).expect("A finished");
     assert_eq!(run, 1);
-    if cut == Cut::Never {
+    if matches!(cut, Cut::Never | Cut::Swaps | Cut::Shut) {
         assert_eq!(end, End::Done);
         return answer(&page, end);
     }
@@ -146,6 +159,13 @@ fn live_captures_reach_their_own_answer() {
     let explicit = capture(program("picture()"), Cut::Never);
     assert_eq!(explicit.pictures, [PNG]);
     assert_eq!(explicit.seen, None);
+}
+
+/// Whoever does not know says that one signs in there.
+#[test]
+fn a_form_that_goes_in_that_moment_and_a_frame_that_lets_nobody_in_count_as_a_sign_in() {
+    let all = [Cut::Never, Cut::Swaps, Cut::Shut].map(|how| capture(program("picture()"), how).sign_in);
+    assert_eq!(all, [Some(false), Some(true), Some(true)]);
 }
 
 #[test]

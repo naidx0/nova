@@ -171,6 +171,8 @@ struct Read {
     past: Vec<String>,
     /// More was touched than one look can look into. The next one goes on here.
     until: Option<Ms>,
+    /// What was said on these did not load. They are asked again, touched or not.
+    missed: Vec<String>,
 }
 
 /// What a source remembers.
@@ -183,6 +185,8 @@ struct Memory {
     last: Ms,
     /// What was seen, and when it came. 0: it was there before, so it is no news.
     had: BTreeMap<String, Ms>,
+    /// Issues on which nobody could read what was said.
+    missed: Vec<String>,
 }
 
 pub struct Service {
@@ -200,8 +204,16 @@ impl Service {
     async fn read(&self, host: &Arc<Host>, it: &Server, memory: &Memory) -> Result<Read, String> {
         let client = self.calls.client(host, it).await?;
         let (since, brings) = (memory.first - NEW, RefCell::default());
-        let asks =
-            Asks { calls: &self.calls, which: self.which, it, client: &client, since, last: memory.last, brings };
+        let asks = Asks {
+            calls: &self.calls,
+            which: self.which,
+            it,
+            client: &client,
+            since,
+            last: memory.last,
+            missed: &memory.missed,
+            brings,
+        };
         let read = match self.which {
             Which::Linear => asks.linear().await,
             Which::Notion => asks.notion().await,
@@ -248,9 +260,13 @@ impl Service {
         Handle::current().block_on(async {
             let client = self.calls.client(&host, &it).await?;
             let (which, brings) = (self.which, RefCell::default());
-            does(Asks { calls: &self.calls, which, it: &it, client: &client, since: 0, last: 0, brings }, to, text)
-                .await
-                .map_err(Fault::words)
+            does(
+                Asks { calls: &self.calls, which, it: &it, client: &client, since: 0, last: 0, missed: &[], brings },
+                to,
+                text,
+            )
+            .await
+            .map_err(Fault::words)
         })
     }
 }
@@ -337,7 +353,7 @@ impl Source for Service {
             mine.first = now;
         }
         let (mut came, mut whole, mut last) = (vec![], None::<HashSet<&'static str>>, now - MINUTE);
-        let mut past = vec![];
+        let (mut past, mut missed) = (vec![], vec![]);
         for it in all {
             if it.works != Works::Yes || !it.login.is_none_or(|login| login == Login::Saved) {
                 // Looked at again when it works. Until then what stood stands.
@@ -349,6 +365,7 @@ impl Source for Service {
                     host.inbox.keeps(self.which.name(), read.keeps);
                     came.extend(read.all);
                     past.extend(read.past);
+                    missed.extend(read.missed);
                     last = last.min(read.until.unwrap_or(last));
                     let its: HashSet<_> = read.whole.into_iter().collect();
                     whole = Some(whole.map_or(its.clone(), |all| &all & &its));
@@ -376,7 +393,7 @@ impl Source for Service {
                 }
                 stays
             });
-            mine.last = last;
+            (mine.last, mine.missed) = (last, missed);
         }
         if seen.whole || !begins {
             *memory = json!(mine);
@@ -385,12 +402,17 @@ impl Source for Service {
     }
 }
 
-/// How its calls went stands with the server. What was not asked this time stays as it was.
+/// How its calls went stands with the server. What was not asked this time stays as it was, but for two: what was well
+/// before does not hide what goes wrong now, and a tool that failed before says nothing after a good look.
 fn tells(host: &Arc<Host>, calls: &Calls, read: &Server, brings: Vec<Brings>) {
     // One that cannot be written now is written after the next look.
     let told = host.write(Keep::Soon, |w| {
         let Some(mut it) = w.server(read.id)? else { return Ok(None) };
         let (was, rev) = (it.brings.clone(), it.rev);
+        let wrong = |one: &Brings| !matches!(one.went, Went::Well | Went::Lacks(_));
+        let fails = |one: &Brings| wrong(one) && !matches!(one.went, Went::Strange(_));
+        let good = !brings.iter().any(wrong);
+        it.brings.retain(|had| good && !fails(had) || brings.iter().any(|new| new.what == had.what));
         for new in brings {
             match it.brings.iter_mut().find(|had| had.what == new.what) {
                 Some(had) => *had = new,
@@ -426,7 +448,13 @@ struct Asks<'a> {
     since: Ms,
     /// What was not touched since then was looked into already.
     last: Ms,
+    missed: &'a [String],
     brings: RefCell<Vec<Brings>>,
+}
+
+/// What a look can do without. Only a sign-in ends it.
+fn without<T: Default>(came: Result<T, Fault>) -> Result<T, Fault> {
+    came.or_else(|why| if matches!(why, Fault::SignIn) { Err(why) } else { Ok(T::default()) })
 }
 
 /// It has not what Nova reads there.
@@ -467,9 +495,9 @@ impl Asks<'_> {
         let came = self.calls.call(self.it, self.client, name, &given).await;
         match &came {
             Ok(_) => self.went(what, Some(name), Went::Well),
-            Err(Fault::Says(_)) => self.went(what, Some(name), Went::Refused),
-            // It is away, or one has to sign in again. That says nothing about the call.
-            Err(_) => {}
+            Err(Fault::Says(_) | Fault::Lost(_)) => self.went(what, Some(name), Went::Refused),
+            // The row asks for the sign-in.
+            Err(Fault::SignIn) => {}
         }
         came.map(|came| Some(body(&came)))
     }
@@ -663,6 +691,17 @@ impl Asks<'_> {
         Ok(Some((came, all)))
     }
 
+    /// The same for one of several: when it does not load the others come all the same. After a call that was lost no other
+    /// one waits as long for nothing.
+    async fn said_unless(&self, away: &mut bool, on: &str) -> Result<Option<(Value, Vec<Said>)>, Fault> {
+        if *away {
+            return Ok(None);
+        }
+        let said = self.said(on).await;
+        *away = matches!(said, Err(Fault::Lost(_)));
+        without(said)
+    }
+
     /// Of several calls of a kind the first that went wrong is told.
     fn went(&self, what: &str, tool: Option<&str>, went: Went) {
         let mut all = self.brings.borrow_mut();
@@ -779,17 +818,28 @@ impl Asks<'_> {
             ));
             open.push((touched, id, title, url, person(it, &["assignee"])));
         }
-        // At first the newest, later one after the other.
-        open.retain(|it| it.0 >= if self.last == 0 { self.since } else { self.last });
+        // At first the newest, later one after the other. Then those that did not load before.
+        let from = if self.last == 0 { self.since } else { self.last };
+        let (mut open, old): (Vec<_>, Vec<_>) = open.into_iter().partition(|it| it.0 >= from);
+        let before = |id: &str| self.missed.iter().position(|it| it == id);
+        let mut old: Vec<_> = old.into_iter().filter_map(|it| Some((before(&it.1)?, it))).collect();
+        old.sort_by_key(|it| it.0);
+        // Those that are not asked now stand before those that fail now, so each has its turn.
+        read.missed = old.iter().skip(INTO).map(|it| it.1.1.clone()).collect();
+        let old = old.into_iter().take(INTO).map(|it| it.1);
         open.sort_by_key(|it| if self.last == 0 { -it.0 } else { it.0 });
         read.until = open.get(INTO).filter(|_| self.last > 0).map(|it| it.0);
-        for (_, id, title, url, me) in open.into_iter().take(INTO) {
+        let mut away = false;
+        for (_, id, title, url, me) in open.into_iter().take(INTO).chain(old) {
             // Without knowing who the person is their own words would come in, too.
             let Some(me) = me else {
                 self.strange("comments", "assignee of an issue");
                 continue;
             };
-            let Some((_, all)) = self.said(&id).await? else { break };
+            let Some((_, all)) = self.said_unless(&mut away, &id).await? else {
+                read.missed.push(id);
+                continue;
+            };
             read.keeps.extend(
                 all.iter().map(|it| it.keeps(&id, &format!("{id} {title}"), &it.who, it.who == me, url.as_ref())),
             );
@@ -811,10 +861,8 @@ impl Asks<'_> {
             self.strange("me", "id");
             return Err(strange());
         };
-        let people = self
-            .ask("people", &["notiongetusers", "getusers"], &[], &[("pagesize", MOST.into())])
-            .await?
-            .unwrap_or_default();
+        let people = self.ask("people", &["notiongetusers", "getusers"], &[], &[("pagesize", MOST.into())]).await;
+        let people = without(people)?.unwrap_or_default();
         let people: HashMap<String, String> = self
             .listed("people", &people, &["results", "users"], &[], &[&["id", "user_id"], &["name"]])
             .into_iter()
@@ -823,7 +871,7 @@ impl Asks<'_> {
         let knows =
             [("query", "".into()), ("filters", json!({"edited_by_user_ids": ["me"]})), ("pagesize", INTO.into())];
         let pages = self.need("pages", &["notionsearch", "search"], &["filters"], &knows).await?;
-        let mut read = Read::default();
+        let (mut read, mut away) = (Read::default(), false);
         for it in self
             .listed("pages", &pages, &["results", "pages"], &[&["id"], &["url"]], &[&["title", "name"]])
             .into_iter()
@@ -831,7 +879,7 @@ impl Asks<'_> {
         {
             let (Some(id), Some(url)) = (text(it, &["id"]), link(it, &["url"])) else { continue };
             let title = text(it, &["title", "name"]).unwrap_or_default();
-            for it in self.said(&id).await?.iter().flat_map(|it| &it.1) {
+            for it in self.said_unless(&mut away, &id).await?.iter().flat_map(|it| &it.1) {
                 let name = people.get(&bare(&it.who)).map_or("Somebody", |name| name);
                 let mine = bare(&it.who) == bare(&me);
                 // Settled, it asks nothing. Another on the same page may.

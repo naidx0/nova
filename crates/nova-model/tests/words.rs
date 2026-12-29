@@ -368,6 +368,20 @@ fn what_people_say_first_becomes_what_it_is_about() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[test]
+fn a_name_never_ends_on_a_word_that_wants_another_one() {
+    for (said, name) in [
+        ("check my gmail for what is new", "Check my gmail"),
+        ("fail The shop does not answer", "Fail The shop"),
+        ("The till upstairs today doesn\u{2019}t print", "The till upstairs today"),
+        ("ask the baker how many loaves we need", "Ask the baker"),
+        // Nothing was cut here, and it ends as the person ended it.
+        ("find out how", "Find out how"),
+    ] {
+        assert_eq!(first_name(said, &[]).as_deref(), Some(name), "{said:?}");
+    }
+}
+
 /// Such a session is asked for its name once more, when there is an answer that says what it is about.
 #[test]
 fn words_that_say_nothing_are_known() {

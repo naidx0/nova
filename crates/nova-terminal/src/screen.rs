@@ -250,7 +250,7 @@ impl Screen {
         let all = u64::from(old.rows) * u64::from(1 + old.cols / self.size.cols);
         let top = self.history.end();
         let first = top.saturating_sub(u64::from(self.size.rows) * 2 + all).max(self.history.first);
-        let mut before: Vec<Cells> = (first..top).filter_map(|n| self.history.get(n)).map(|l| l.row).collect();
+        let mut before: Vec<Cells> = self.history.rows(first).map(|l| l.row).collect();
         before.extend(self.screen());
         let own = std::mem::take(&mut self.redraw.first);
         if own {
@@ -280,7 +280,7 @@ impl Screen {
             .get(rows)
             .filter(|_| cols > 0)
             .map(|row| Cells { wraps: true, ..row::wrap(std::slice::from_ref(row), cols).remove(0) });
-        before.into_iter().take(rows).skip(was).chain(begun).chain(after).for_each(|cells| self.history.push(cells));
+        before.into_iter().take(rows).skip(was).chain(begun).chain(after).for_each(|cells| self.history.push(&cells));
         self.era += 1;
     }
 
@@ -292,9 +292,25 @@ impl Screen {
             return;
         }
         for n in (1..=old as i32).rev() {
-            self.history.push(row::row(&grid[At(-n)], self.term.colors()));
+            self.history.push(&row::row(&grid[At(-n)], self.term.colors()));
         }
         self.term.grid_mut().clear_history();
+    }
+
+    /// The emulator makes 1,000 rows at once for what leaves the screen, some megabytes, and keeps them. After this it has
+    /// those on the screen.
+    pub fn rests(&mut self) {
+        self.term.grid_mut().truncate();
+    }
+
+    /// Whether `presses` has something to do.
+    pub fn is_loose(&self) -> bool {
+        self.history.is_loose()
+    }
+
+    /// Makes a piece of the history small. For when nothing else is to be done.
+    pub fn presses(&mut self) {
+        self.history.presses();
     }
 
     fn hear(&mut self) {
@@ -356,18 +372,21 @@ impl Screen {
         (0..i32::from(self.size.rows)).map(|i| row::row(&self.term.grid()[At(i)], self.term.colors()))
     }
 
+    fn numbered(&self) -> impl Iterator<Item = (u64, Cells)> {
+        (self.history.end()..).zip(self.screen())
+    }
+
     /// The end of the history and the screen, for a file.
     pub fn keep(&self) -> [Vec<Cells>; 2] {
         let mut screen: Vec<Cells> = self.screen().collect();
         screen.truncate(screen.iter().rposition(|r| !r.text.is_empty()).map_or(0, |at| at + 1));
-        let old = self.history.cells();
-        let skip = (old.len() + screen.len()).saturating_sub(KEEP);
-        [old.skip(skip).map(|(_, cells)| cells.clone()).collect(), screen]
+        let from = self.history.end().saturating_sub(KEEP.saturating_sub(screen.len()) as u64);
+        [self.history.rows(from).map(|line| line.row).collect(), screen]
     }
 
     /// What was kept, as it was.
     pub fn restore(&mut self, [old, screen]: [Vec<Cells>; 2], title: String, folder: Option<String>) {
-        old.into_iter().for_each(|cells| self.history.push(cells));
+        old.iter().for_each(|cells| self.history.push(cells));
         self.take(row::bytes(screen.iter()).as_bytes());
         self.answers.clear();
         (self.title, self.folder, self.copy, self.bells) = (title, folder, None, 0);
@@ -406,13 +425,17 @@ impl Screen {
         let from = top.saturating_sub(rows).max(self.history.first);
         let lines = self.lines();
         let mut before = std::mem::take(&mut self.shown).into_iter().peekable();
+        let mut past = None;
         for n in from..top + rows {
             while before.next_if(|s| s.line.n < n).is_some() {}
             let had = before.next_if(|s| s.line.n == n);
             let shown = if n < top {
                 match had {
                     Some(had) if had.old => had,
-                    had => self.shown(had, self.history.get(n).unwrap_or_else(|| unreachable!("it is in there")), true),
+                    had => {
+                        let line = past.get_or_insert_with(|| self.history.rows(n)).find(|line| line.n == n);
+                        self.shown(had, line.unwrap_or_else(|| unreachable!("it is in there")), true)
+                    }
                 }
             } else {
                 let i = n - top;
@@ -511,15 +534,13 @@ impl Screen {
     /// Rows of history, from a place that a window knows.
     pub fn past(&self, from: Spot, count: usize) -> Vec<Line> {
         let Some(n) = self.history.find(from, self.era, self.size.cols) else { return vec![] };
-        (n.max(self.history.first)..self.history.end()).take(count).filter_map(|n| self.history.get(n)).collect()
+        self.history.rows(n).take(count).collect()
     }
 
     /// The words between two places, at most so many bytes.
     pub fn words(&self, from: (u64, u16), to: (u64, u16)) -> String {
-        let screen: Vec<Cells> = self.screen().collect();
-        let end = self.history.end();
-        let rows = self.history.cells().chain(screen.iter().enumerate().map(|(i, r)| (end + i as u64, r)));
         let mut left = COPY;
+        let rows = self.history.rows(from.0).map(|line| (line.n, line.row)).chain(self.numbered());
         let rows = rows.skip_while(|(n, _)| *n < from.0).take_while(|(n, row)| {
             left = left.saturating_sub(row.text.len() + 1);
             *n <= to.0 && left > 0
@@ -537,24 +558,29 @@ impl Screen {
         let exact = text.chars().any(char::is_uppercase);
         let fold = |c: char| if exact { c } else { c.to_lowercase().next().unwrap_or(c) };
         let words: Vec<char> = text.chars().map(fold).collect();
-        let screen: Vec<Cells> = self.screen().collect();
-        let end = self.history.end();
-        let rows = self.history.cells().chain(screen.iter().enumerate().map(|(i, r)| (end + i as u64, r)));
-        let rows: Vec<(u64, &Cells)> = rows.collect();
-        let mut upto = rows.len();
-        while upto > 0 {
+        let plain: String = words.iter().collect();
+        let screen: Vec<_> = self.numbered().collect();
+        let mut rows = screen.into_iter().rev().chain(self.history.back().map(|line| (line.n, line.row))).peekable();
+        while let Some(last) = rows.next() {
             // A line with all its rows.
-            let mut from = upto - 1;
-            while from > 0 && rows[from - 1].1.wraps {
-                from -= 1;
+            let mut line = vec![last];
+            while let Some(row) = rows.next_if(|(_, cells)| cells.wraps) {
+                line.push(row);
+            }
+            // Most lines have nothing of it, and where a letter is a byte that is soon seen.
+            let mut all: String = line.iter().rev().map(|(_, cells)| &*cells.text).collect();
+            if !exact {
+                all.make_ascii_lowercase();
+            }
+            if all.is_ascii() && !all.contains(&plain) {
+                continue;
             }
             let mut letters: Vec<(char, u64, u16, u16)> = vec![];
-            for (n, cells) in &rows[from..upto] {
+            for (n, cells) in line.iter().rev() {
                 letters.extend(
                     cells.letters().filter_map(|l| Some((fold(l.text.chars().next()?), *n, l.col, l.col + l.cols))),
                 );
             }
-            upto = from;
             let mut end = letters.len();
             while let Some(start) = end.checked_sub(words.len()) {
                 if !letters[start..end].iter().map(|l| l.0).eq(words.iter().copied()) {

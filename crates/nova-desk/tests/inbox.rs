@@ -317,6 +317,65 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
     assert_eq!((card.answers.len(), card.quiets.len()), (2, 1), "{:?}", card.quiets);
 }
 
+/// A digit is typed by habit. It answers what an agent wants to know, and nothing that gives a right: no command, no
+/// sign-in, which has choices like any question, and nothing that Nova would do at a service from then on.
+#[test]
+fn a_digit_answers_a_question_and_gives_no_right() {
+    let options = || nova_model::SITE_MAY.map(|label| Choice { label: label.into(), note: String::new() }).into();
+    let choice = || AskKind::Choice { options: options(), many: false, free: false };
+    let runs = AskKind::Permission { tool: Tool::Run, target: "git push".into(), always: true };
+    for (kind, wants, answers) in [
+        (choice(), nova_model::Wants::Word, true),
+        (choice(), nova_model::Wants::Leave, false),
+        (runs, nova_model::Wants::Leave, false),
+    ] {
+        let mut w = World::new();
+        let space = w.all[0].space("Shop");
+        let thread = w.all[0].thread(space, "Refunds");
+        w.asks(thread, kind, |it| it.wants = wants);
+        assert!(w.card(Need::Asks(thread)).answers.len() > 1);
+        let mut t = Through::default();
+        w.wait(&mut t, 0);
+        w.key(&mut t, Go::Nth(0));
+        assert_eq!(w.app.desk.needs().is_empty(), answers, "{wants:?}");
+    }
+    let mut w = World::new();
+    let id = w.put("agents", "Refunds", "They have answered each other ten times", |it| {
+        it.choices = vec![Way::new("Let them go on", Does::Final), Way::new("Leave it", Does::Back)];
+    });
+    let mut t = Through::default();
+    w.wait(&mut t, 0);
+    w.key(&mut t, Go::Nth(0));
+    assert!(w.app.desk.decision(id).unwrap().state == Decided::Open);
+    // Nor does it send a letter, or merge.
+    for (source, title) in [(MAIL, "The printer"), ("github", "Merge the new page?")] {
+        let mut w = World::new();
+        let id = w.put(source, title, "All is ready", |it| {
+            if source == MAIL {
+                (it.replies, it.draft) = (true, "Yes, on Monday.".into());
+            }
+        });
+        let mut t = Through::default();
+        w.wait(&mut t, 0);
+        assert!(w.card(Need::Decision(id)).allows, "{title}");
+        told(&mut w);
+        for n in 0..3 {
+            w.key(&mut t, Go::Nth(n));
+        }
+        assert_eq!((told(&mut w), t.writes()), (vec![], None), "{title}");
+        assert!(w.app.desk.decision(id).unwrap().state == Decided::Open, "{title}");
+    }
+    let (mut w, mut t, id, _) = asked_in_linear(|_| {});
+    t.press(&mut w.app.desk, &Press::Write(id));
+    t.written(&mut w.app.desk, "Yes");
+    let at = At::Need(Need::Decision(id));
+    let card = t.card(&w.app.desk, at).unwrap();
+    assert!(matches!(card.answers[0].does, Press::Allow(..)), "{card:?}");
+    told(&mut w);
+    w.key(&mut t, Go::Nth(0));
+    assert_eq!(told(&mut w), []);
+}
+
 /// Where only a yes or a no counts, own words are a no and then what to do instead. They answer every question.
 #[test]
 fn own_words_to_something_that_wants_a_yes_are_a_no_and_then_a_message() {

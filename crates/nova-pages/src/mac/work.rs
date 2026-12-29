@@ -41,14 +41,7 @@ impl Inner {
     /// agent's may not take from the person.
     pub fn lend(&self, page: &Page, on: bool) {
         let Some(view) = page.view() else { return };
-        if view.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)) {
-            // SAFETY: the view knows it, and it wants yes or no.
-            unsafe {
-                let _: () = msg_send![&*view, _setWindowOcclusionDetectionEnabled: !on];
-            }
-            // It only takes note of that. With this it looks again whether it can be seen.
-            view.viewDidUnhide();
-        }
+        page.counts_as_seen(on);
         if view.respondsToSelector(sel!(_setShouldSuppressFirstResponderChanges:)) {
             // SAFETY: as above.
             unsafe {
@@ -73,5 +66,20 @@ impl Inner {
             page.sit();
         }
         old.iter().for_each(|window| window.close());
+    }
+}
+
+impl Page {
+    pub fn counts_as_seen(&self, on: bool) {
+        let Some(view) = self.view().filter(|it| it.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)))
+        else {
+            return;
+        };
+        // SAFETY: the view knows it, and it wants yes or no.
+        unsafe {
+            let _: () = msg_send![&*view, _setWindowOcclusionDetectionEnabled: !on];
+        }
+        // It only takes note of that. With this it looks again whether it can be seen.
+        view.viewDidUnhide();
     }
 }

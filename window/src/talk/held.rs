@@ -13,7 +13,7 @@ use crate::start::Icon;
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let line = nova.desk.held_back(thing);
     let forbidden = nova.desk.forbidden(thing).filter(|_| line.is_none());
-    let old = nova.desk.is_old(thing).filter(|_| line.is_none());
+    let newer = nova.desk.newer(thing).filter(|_| line.is_none());
     ui!(retain doc, at =>
         <div class="lacks-place">
             if let Some((it, rights, next)) = line {
@@ -32,12 +32,20 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 </div>
             }
             if let Some(says) = forbidden { <div class="lacks talk-forbidden" role="status"><span>{says}</span></div> }
-            if let Some((says, command)) = old {
-                <div class="lacks talk-old" role="status"><span class="lacks-says fades">{says}</span>
-                    <button class="act" data-does="update" on:click={press(move |n| crate::first::go(n, &command))}>"Update"</button></div>
+            if let Some((says, agent)) = newer {
+                <div class="lacks talk-newer" role="status"><span class="lacks-says fades">{says}</span>
+                    if let Some(agent) = agent {
+                        <button class="act" data-does="update" on:click={press(move |n| renews(n, thing, &agent))}>"Update"</button>
+                    }
+                </div>
             }
         </div>
     )
+}
+
+fn renews(nova: &mut Nova, thing: ThingId, agent: &str) {
+    let at = nova.desk.host_for(thing);
+    nova.act(|d| d.renew(at, agent));
 }
 
 /// It counts for all agents on that computer, so it says that and can be taken back.

@@ -1,7 +1,7 @@
 //! Nova's own activity monitor: what takes the computer in front, first what belongs to Nova, and the plans. A press on a
 //! number at the foot opens it there.
 
-use nova_desk::{Fact, Limit, Meter, Show, Taker, View, memory, percent, size};
+use nova_desk::{Fact, Limit, Meter, Show, Taker, View, memory, percent};
 use nova_model::health::By;
 use stencil_ui::{Document, ExitTransition, NodeId, ui};
 
@@ -20,6 +20,7 @@ use crate::signs;
 use crate::start::Icon;
 
 pub(crate) const NAME: &str = "Activity";
+const HIGHEST: &str = "Highest";
 const TABS: [(&str, &str, Fact); 5] = [
     ("activity-processor", "Processor", Fact::Processor),
     ("activity-memory", "Memory", Fact::Memory),
@@ -118,14 +119,14 @@ impl Area for Activity {
         let first = (!lines.is_empty()).then(|| lines.remove(0));
         let capacity = if fact == Fact::Memory { load.map_or(0.0, |it| it.all) } else { 1.0 };
         let plot = busy.plot(road, fact, true);
-        let side: Vec<(&'static str, String)> = match fact {
-            Fact::Processor => nova.desk.ours(road).map(|it| (super::OURS, percent(it[0]))),
-            Fact::Memory => nova.desk.ours(road).map(|it| (super::OURS, size(it[1]))),
-            _ => None,
-        }
-        .into_iter()
-        .chain(busy.peak(road, fact).filter(|_| plot.is_some()).map(|it| ("Highest", it)))
-        .collect();
+        let ours = match fact {
+            Fact::Processor => nova.desk.ours(road).map(|it| (super::OURS, percent(it[0]))).into_iter().collect(),
+            Fact::Memory => nova.desk.memory_parts(road),
+            _ => vec![],
+        };
+        // Beside the memory stand three numbers of Nova's already, and the line shows the highest one.
+        let peak = busy.peak(road, fact).filter(|_| plot.is_some() && fact != Fact::Memory).map(|it| (HIGHEST, it));
+        let side: Vec<(&'static str, String)> = ours.into_iter().chain(peak).collect();
         let full =
             load.and_then(|it| it.disk).filter(|_| fact == Fact::Disk).map(|[free, all]| 1.0 - free / all.max(0.1));
         let one = format!("{fact:?} {provider}");
@@ -170,7 +171,7 @@ fn now(doc: &mut Document, at: NodeId, it: &Meter, side: &[(&'static str, String
     ui!(retain doc, at =>
         <div class="foot-now">
             <div><p>{&it.name}</p><p class="foot-much"><b>{|doc: &mut Document, at| crate::count::awake(doc, at, much)}</b><span>{of}</span></p></div>
-            <dl>for (name, says) in side.iter(), key = *name { <div><dt class:foot-ours={*name == super::OURS}>{*name}</dt><dd>{|doc: &mut Document, at| crate::count::awake(doc, at, says)}</dd></div> }</dl>
+            <dl>for (name, says) in side.iter(), key = *name { <div><dt class:foot-ours={*name != HIGHEST}>{*name}</dt><dd>{|doc: &mut Document, at| crate::count::awake(doc, at, says)}</dd></div> }</dl>
             if let Some(full) = full { <div class="foot-line" aria-hidden="true"><div style={format!("width: {:.1}%", full.clamp(0.012, 1.0) * 100.0)}></div></div> }
         </div>
     )

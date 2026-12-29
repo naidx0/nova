@@ -52,7 +52,7 @@ impl World {
         id
     }
 
-    fn away(&mut self, at: usize) {
+    pub fn away(&mut self, at: usize) {
         self.app.cut(&mut self.all, at);
         self.act();
     }
@@ -82,7 +82,7 @@ impl World {
     }
 
     /// The strip on top: agents, then pages.
-    fn tabs(&self) -> [Vec<&str>; 2] {
+    pub fn tabs(&self) -> [Vec<&str>; 2] {
         let side = |strip| self.app.desk.tabs().iter().filter(|t| t.strip == strip).map(|t| t.look.name).collect();
         [side(Strip::Agent), side(Strip::Browser)]
     }
@@ -103,7 +103,7 @@ impl World {
     }
 
     /// The agent of this thread wants to know something.
-    fn asks(&mut self, at: usize, thing: ThingId, text: &str) -> AskId {
+    pub fn asks(&mut self, at: usize, thing: ThingId, text: &str) -> AskId {
         let id = self.all[at].id();
         let options = ["Keep", "Delete"].map(|l| Choice { label: l.into(), note: String::new() }).to_vec();
         let kind = AskKind::Choice { options, many: false, free: true };
@@ -133,7 +133,7 @@ impl World {
         self.act();
     }
 
-    fn press(&mut self, keys: &str) {
+    pub fn press(&mut self, keys: &str) {
         let held = |k: &str| keys.contains(k);
         let name = keys.rsplit('+').next().unwrap();
         let key = Key { ctrl: held("Ctrl"), cmd: false, shift: held("Shift"), alt: held("Alt"), name };
@@ -1068,8 +1068,11 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
     let ids: Vec<ItemId> = (0..2).map(|_| ItemId(w.all[0].id())).collect();
     let told = |id, line: &str, waits| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Asked,
             thing: Some(b),
             name: "Prices".into(),
@@ -1194,8 +1197,11 @@ fn several_that_help_are_one_block_in_the_talk() {
     let ids: Vec<ItemId> = (0..4).map(|_| ItemId(w.all[0].id())).collect();
     let starts = |n: usize| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Helper,
             thing: Some(who[n]),
             name: "Then".into(),
@@ -1348,8 +1354,11 @@ fn a_block_counts_and_opens_only_what_was_said_with_those_in_it() {
     for it in [till, prices] {
         let said = Some(Sending { id: ItemId::new(), line: "Look".into(), waits: true });
         let did = tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Helper,
             thing: Some(it),
             name: "Then".into(),
@@ -1450,8 +1459,11 @@ fn what_a_block_of_40_costs_while_words_stream() {
         w.all[0].add(
             a,
             Body::Did(tools::Did {
+                sign_in: None,
                 drew: None,
                 sorted: None,
+                leads: None,
+                shown: false,
                 what: tools::What::Helper,
                 thing: Some(*it),
                 name: "".into(),
@@ -1593,8 +1605,11 @@ fn an_opened_turn_shows_what_counts_of_a_tool() {
     };
     let seen = |name: &str, path: &str| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Looked,
             thing: None,
             name: name.into(),
@@ -1829,8 +1844,11 @@ fn what_was_decided_stands_between_the_chapters() {
     let words = |text: &str| Body::Words { text: text.into(), done: true };
     let starts = |id: ItemId, n: usize| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Helper,
             thing: Some(who[n]),
             name: "Then".into(),
@@ -2260,8 +2278,11 @@ fn what_an_agent_looked_at_is_behind_it_once_it_goes_on() {
     let run = Some(RunId(w.all[0].id()));
     let look = || {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Looked,
             thing: None,
             name: "The till".into(),
@@ -2340,8 +2361,11 @@ fn a_turn_has_one_line_for_all_that_was_done_in_it() {
     let run = Some(RunId(w.all[0].id()));
     let did = |what, name: &str| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what,
             thing: None,
             name: name.into(),
@@ -2435,7 +2459,20 @@ fn what_an_agent_opened_is_one_line_with_the_names_and_says_what_did_not_open() 
         w.all[0].now += 1_000;
         let (name, no) = (name.into(), no.map(Into::into));
         let what = tools::What::Opened;
-        let did = tools::Did { drew: None, sorted: None, what, thing, name, no, picture: None, set: None, said: None };
+        let did = tools::Did {
+            drew: None,
+            sorted: None,
+            leads: None,
+            shown: false,
+            what,
+            thing,
+            name,
+            no,
+            picture: None,
+            sign_in: None,
+            set: None,
+            said: None,
+        };
         let item = w.all[0].item(t, run, Body::Did(did));
         w.all[0].write(vec![], vec![item]);
         w.rest();
@@ -2517,11 +2554,14 @@ fn what_was_drawn_is_told_and_not_the_lines_of_its_file() {
     };
     let drew = |name: &str, count: usize| {
         let shapes = (0..count).map(|it| format!("a{it}")).collect();
-        let drew = tools::Drew { did: tools::Drawn::Added, name: name.into(), shapes };
+        let drew = tools::Drew { did: tools::Drawn::Added, name: name.into(), shapes, went: None, unseen: false };
         let (what, name) = (tools::What::Drew, "Launch".into());
         Body::Did(tools::Did {
+            sign_in: None,
             drew: Some(drew),
             sorted: None,
+            leads: None,
+            shown: false,
             what,
             thing: None,
             name,
@@ -2543,7 +2583,16 @@ fn what_was_drawn_is_told_and_not_the_lines_of_its_file() {
     w.all[0].write(vec![], vec![item]);
     w.rest();
     let Some(Is::Work(it)) = w.rows(t).into_iter().next() else { panic!("one step") };
-    assert_eq!((it.verb, &*it.thing), ("Drew", "Orders on Launch"));
+    assert_eq!((it.verb, &*it.thing, it.came()), ("Drew", "Orders on Launch", None));
+    // I had closed that drawing, so nobody else tells me.
+    let t = w.thread(0, "Closed");
+    let mut new = one.clone();
+    new.drew.as_mut().unwrap().unseen = true;
+    let item = w.all[0].item(t, run, Body::Did(new));
+    w.all[0].write(vec![], vec![item]);
+    w.rest();
+    let Some(Is::Work(it)) = w.rows(t).into_iter().next() else { panic!("one step") };
+    assert_eq!((&*it.thing, it.came()), ("Orders on Launch", Some("new since you closed it")));
     // When nothing came of it, the line says so, and why.
     for (no, why) in [
         ("It did not answer in time. Read it before you go on.", "took too long"),
@@ -2567,6 +2616,38 @@ fn what_was_drawn_is_told_and_not_the_lines_of_its_file() {
     assert_eq!((&*it.thing, it.changes), ("Launch", None));
 }
 
+/// What was cleared for it comes back with a press on its line, so that is not put away among the other steps.
+#[test]
+fn a_line_that_can_bring_something_back_stays_in_sight() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Launch plan");
+    let run = Some(RunId(w.all[0].id()));
+    for (name, went) in [("Supplier", None), ("Shop", Some(w.all[0].id())), ("Orders", None)] {
+        let drew = tools::Drew { name: name.into(), shapes: vec!["a1".into()], went, ..Default::default() };
+        let did = tools::Did {
+            sign_in: None,
+            leads: None,
+            shown: false,
+            drew: Some(drew),
+            sorted: None,
+            what: tools::What::Drew,
+            thing: None,
+            name: "Launch".into(),
+            no: None,
+            picture: None,
+            set: None,
+            said: None,
+        };
+        w.all[0].now += 1_000;
+        let item = w.all[0].item(t, run, Body::Did(did));
+        w.all[0].write(vec![], vec![item]);
+        w.rest();
+    }
+    let rows = w.rows(t);
+    let brings = |it: &&Is| matches!(it, Is::Work(it) if it.drew.is_some_and(|it| it.went.is_some()));
+    assert_eq!(rows.iter().filter(brings).count(), 1, "{rows:?}");
+}
+
 /// Several that did not open are one line too, and it does not say that they did.
 #[test]
 fn a_line_of_pages_that_did_not_open_says_so() {
@@ -2578,8 +2659,11 @@ fn a_line_of_pages_that_did_not_open_says_so() {
         let no = Some("This could not be opened.".into());
         let what = tools::What::Opened;
         let did = tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what,
             thing: None,
             name: name.into(),
@@ -2612,8 +2696,11 @@ fn what_is_done_again_and_again_is_said_once() {
     };
     let did = |name: &str| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: tools::What::Ran,
             thing: None,
             name: name.into(),
@@ -6071,7 +6158,20 @@ fn those_who_help_stand_open_while_they_work_and_fold_when_all_are_done() {
             let said = Some(Sending { id: ItemId::new(), line: "Look".into(), waits: true });
             let (drew, sorted, no, picture, set) = (None, None, None, None, None);
             let what = tools::What::Helper;
-            let did = tools::Did { drew, sorted, what, thing: Some(it), name: "Then".into(), no, picture, set, said };
+            let did = tools::Did {
+                sign_in: None,
+                drew,
+                sorted,
+                leads: None,
+                shown: false,
+                what,
+                thing: Some(it),
+                name: "Then".into(),
+                no,
+                picture,
+                set,
+                said,
+            };
             let it = w.all[0].item(a, run, Body::Did(did));
             w.all[0].write(vec![], vec![it]);
         }
@@ -6183,7 +6283,20 @@ fn one_block(many: usize) -> (World, ThingId, Vec<ThingId>) {
         let said = Some(nova_model::Sending { id: ItemId::new(), line: "Look".into(), waits: true });
         let (drew, sorted, no, picture, set) = (None, None, None, None, None);
         let what = tools::What::Helper;
-        let did = tools::Did { drew, sorted, what, thing: Some(*it), name: "Then".into(), no, picture, set, said };
+        let did = tools::Did {
+            sign_in: None,
+            drew,
+            sorted,
+            leads: None,
+            shown: false,
+            what,
+            thing: Some(*it),
+            name: "Then".into(),
+            no,
+            picture,
+            set,
+            said,
+        };
         let it = w.all[0].item(a, run, Body::Did(did));
         w.all[0].write(vec![], vec![it]);
     }
@@ -6283,7 +6396,20 @@ fn only_the_line_of_the_helper_who_asks_needs_the_person() {
         let said = Some(nova_model::Sending { id: ItemId::new(), line: "Look".into(), waits: true });
         let (drew, sorted, no, picture, set) = (None, None, None, None, None);
         let what = tools::What::Helper;
-        let did = tools::Did { drew, sorted, what, thing: Some(it), name: "Then".into(), no, picture, set, said };
+        let did = tools::Did {
+            sign_in: None,
+            drew,
+            sorted,
+            leads: None,
+            shown: false,
+            what,
+            thing: Some(it),
+            name: "Then".into(),
+            no,
+            picture,
+            set,
+            said,
+        };
         let it = w.all[0].item(t, run, Body::Did(did));
         w.all[0].write(vec![], vec![it]);
     }
@@ -8738,8 +8864,11 @@ fn a_line_about_another_thread_goes_there() {
     w.all[0].add(
         t,
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what,
             thing: Some(t),
             name,
@@ -8816,6 +8945,28 @@ fn nova_does_not_count_its_moments() {
     assert_eq!(folds(nova, 14), 1);
 }
 
+/// What it opened for me stands there however short it took. A page that it only read does not.
+#[test]
+fn nova_says_what_it_opened_for_me_and_not_what_it_read() {
+    let mut w = World::new(1);
+    let nova = w.all[0].make_nova();
+    w.app.desk.go(View::Thing(nova));
+    w.rest();
+    let run = Some(RunId(w.all[0].id()));
+    let opened = |name: &str, shown| {
+        let did = serde_json::json!({"what": "opened", "thing": null, "name": name, "no": null, "shown": shown});
+        Body::Did(serde_json::from_value(did).unwrap())
+    };
+    let ended = Body::Ended(Ended { why: Why::Done, took: 2_000, ..Ended::default() });
+    for body in [opened("Prices", false), opened("Plums", true), ended] {
+        let item = w.all[0].item(nova, run, body);
+        w.all[0].write(vec![], vec![item]);
+    }
+    w.rest();
+    let rows = format!("{:?}", w.rows(nova));
+    assert!(rows.contains("Plums") && !rows.contains("Prices"), "{rows}");
+}
+
 /// Nova's own talk is one between people: what it says, and one line of what it does now. All its steps are behind one line
 /// for the whole turn, also those between two things it said, and a step that it then did otherwise is in none. That line
 /// stands after what it said, and opens downwards.
@@ -8835,8 +8986,11 @@ fn in_novas_talk_the_steps_stand_behind_one_line_and_what_it_does_now_is_said_in
     };
     let did = |what, name: &str, no: Option<&str>| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what,
             thing: None,
             name: name.into(),
@@ -9223,7 +9377,6 @@ fn agents() -> Vec<AgentInfo> {
         signed_in: Some(true),
         models,
         can: Can { ends_helper: name == "claude", signs_out: ["claude", "codex"].contains(&name), ..Can::default() },
-        tried: String::new(),
         says_who: false,
         sign_in: String::new(),
         ..AgentInfo::default()
@@ -9368,7 +9521,7 @@ fn choosing_a_model_works_as_drawn() {
     assert_eq!(said.pick.as_ref().unwrap().model.as_deref(), Some("claude-opus-5-6"));
 }
 
-/// Six programs with twenty models each, of which the fourth is signed out and the third older than Nova can use.
+/// Six programs with twenty models each, of which the fourth is signed out. Of the third there is a newer one, and it works.
 fn six() -> Vec<AgentInfo> {
     let one = |(name, label): (&str, &str)| {
         let model = |n: usize| ModelInfo {
@@ -9383,7 +9536,7 @@ fn six() -> Vec<AgentInfo> {
             label: label.into(),
             version: Some("1.0.0".into()),
             signed_in: Some(name != "grok"),
-            tried: if name == "antigravity" { "1.2.0".into() } else { String::new() },
+            newer: if name == "antigravity" { "1.2.0".into() } else { String::new() },
             models: (1..=20).map(model).collect(),
             ..AgentInfo::default()
         }
@@ -9427,14 +9580,7 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
         c.rows().into_iter().filter_map(line).collect::<Vec<_>>()
     };
     let lines = |w: &World| says(w).into_iter().filter(|it| it.contains(':')).collect::<Vec<_>>();
-    let all = [
-        "Claude Code: ",
-        "Codex: ",
-        "Antigravity: 1.0.0, Nova needs 1.2.0",
-        "Grok Build: not signed in",
-        "OMP: ",
-        "Devin: ",
-    ];
+    let all = ["Claude Code: ", "Codex: ", "Antigravity: ", "Grok Build: not signed in", "OMP: ", "Devin: "];
     assert_eq!(lines(&w), all);
     let of = |w: &World, name: &str| says(w).iter().filter(|it| it.starts_with(name) && !it.contains(':')).count();
     assert!(of(&w, "Codex") > 0, "the one of the chosen model is open: {:?}", says(&w));
@@ -9580,6 +9726,40 @@ fn where_nobody_chose_a_model_the_one_that_answers_is_named_and_marked() {
     });
     w.rest();
     assert_eq!(w.app.desk.paper(other).model, "Codex");
+}
+
+/// Whole it took the room of all other columns, and its end was cut.
+#[test]
+fn a_bare_address_in_a_table_reads_as_its_site_and_the_first_part() {
+    let row = |cell: &str| format!("| Link |\n|---|\n| {cell} |\n");
+    let long = "https://www.x.com/some_one/status/20057?s=20";
+    let short = format!(r"[x.com/some\_one]({long})");
+    for (written, reads) in [
+        (long.to_owned(), short.clone()),
+        (format!("<{long}>"), short.clone()),
+        (format!("[{long}]({long})"), short.clone()),
+        (format!("See {long}, or {long}."), format!("See {short}, or {short}.")),
+        ("https://a.example.com/".into(), "[a.example.com](https://a.example.com/)".into()),
+        ("http://localhost:5173/shop".into(), "[localhost:5173/shop](http://localhost:5173/shop)".into()),
+    ] {
+        assert_eq!(words::short_links(&row(&written)), row(&reads));
+    }
+    // It has a name, is code, or ends in something that belongs to it.
+    let stays = [
+        format!("[here]({long})"),
+        format!("[at {long}]({long})"),
+        format!("`{long}`"),
+        "https://a.example.com/b_(c)".into(),
+    ];
+    for it in stays {
+        assert_eq!(words::short_links(&row(&it)), row(&it));
+    }
+    assert_eq!(words::short_links(long), long, "only in a table");
+    let code = format!("```\n| {long} |\n```\n");
+    assert_eq!(words::short_links(&code), code);
+    // Its sign needs room, too.
+    let of = |cell: &str| words::columns(&row(cell))[0][0][0];
+    assert_eq!(of("[abcdef](https://a.example.com)"), of("abcdef") + 3);
 }
 
 /// The columns of a table are as wide as its words, by whole rows and by a part of one, and none ever gets narrower.
@@ -10584,9 +10764,11 @@ fn nothing_stays_of_a_room_that_i_left() {
 fn nothing_stays_of_a_computer_that_i_took_away() {
     let (mut w, there) = two(false);
     let here = w.thread(0, "Mine");
+    w.app.desk.typed_by_hand(here, "stays with this one");
+    w.app.desk.send(here, None);
     w.app.desk.go(View::Thing(there));
     w.away(1);
-    w.app.desk.typed(there, "goes out when it is back");
+    w.app.desk.typed_by_hand(there, "goes out when it is back");
     w.app.desk.send(there, None);
     w.app.flush();
     w.app.desk.forget_computer(&road(1));
@@ -10598,6 +10780,8 @@ fn nothing_stays_of_a_computer_that_i_took_away() {
     assert_eq!(desk.own_computers().len(), 1);
     let kept: Vec<_> = w.app.disk.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
     assert!(!kept.iter().any(|k| k.contains("Refunds") || k.contains("goes out when")));
+    let learned = String::from_utf8_lossy(&w.app.disk["habits"]);
+    assert!(learned.contains("stays with this one"), "what was said to the others is still known: {learned}");
 }
 
 /// The list at the left, a line for each. A group that is folded has a plus, and one that waits an exclamation mark.
@@ -12108,8 +12292,11 @@ fn looks_with_pictures_fold_into_one_row_newest_first() {
     let page = w.all[0].id();
     let did = |what, name: &str, pic: Option<&str>| {
         Body::Did(tools::Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what,
             thing: Some(ThingId(page)),
             name: name.into(),
@@ -12305,6 +12492,146 @@ fn what_an_agent_works_on_stays_behind_until_i_want_to_see_it_and_goes_back_with
     w.all[0].put(Thing { from: Some(b), behind: true, ..new });
     w.rest();
     assert_eq!((w.tools().concat(), w.app.desk.behind(b)), (vec![View::Thing(id)], vec![]));
+}
+
+/// What nobody asked for is only a row when I want nothing beside, or when its engine says that it is one too many. What I
+/// asked for comes all the same.
+#[test]
+fn what_i_did_not_ask_for_stands_beside_only_when_i_let_it() {
+    let mut w = World::new(1);
+    let a = w.thread(0, "a");
+    let space = w.all[0].spaces()[0];
+    w.app.desk.go(View::Thing(a));
+    w.all[0].change(a, |t| t.mark = Mark::Working { work: Work::Think });
+    w.rest();
+    let opens = |w: &mut World, url: &str, behind: bool, wanted: bool| {
+        let id = ThingId(w.all[0].id());
+        let kind = Kind::Page { url: url.into(), profile: Profile::Agents };
+        let new = Thing::new(id, space, kind, url.into(), w.all[0].now);
+        w.all[0].put(Thing { from: Some(a), behind, wanted, ..new });
+        w.rest();
+        View::Thing(id)
+    };
+    let first = opens(&mut w, "https://one.example", false, false);
+    opens(&mut w, "file:///shop/map.md", true, false);
+    assert_eq!(w.tools().concat(), [first], "a file that is one too many");
+    let it = w.app.desk.setting("agents-open").unwrap();
+    assert_eq!((&*it.name, &*it.now), ("Agents open things", "on"), "that is how it comes");
+    assert!(w.app.desk.set("agents-open", "As a row"));
+    opens(&mut w, "https://two.example", false, false);
+    opens(&mut w, "file:///shop/notes.md", false, false);
+    assert_eq!(w.tools().concat(), [first]);
+    let asked = opens(&mut w, "https://three.example", false, true);
+    assert_eq!((w.tools().concat(), w.app.desk.front()), (vec![first, asked], View::Thing(a)));
+}
+
+/// The pages that an agent works in are one thing, and what it opens for me another. Each setting counts for its own.
+#[test]
+fn where_agents_work_and_where_they_open_things_are_two_settings() {
+    for (works, opens) in [("Beside", "Beside"), ("Beside", "As a row"), ("In the background", "Beside")] {
+        let mut w = World::new(1);
+        let a = w.thread(0, "a");
+        let space = w.all[0].spaces()[0];
+        w.app.desk.go(View::Thing(a));
+        w.all[0].change(a, |t| t.mark = Mark::Working { work: Work::Think });
+        w.rest();
+        assert!(w.app.desk.set("agents-pages", works) && w.app.desk.set("agents-open", opens));
+        let mut comes = |behind: bool, extra: bool| {
+            let id = ThingId(w.all[0].id());
+            let kind = Kind::Page { url: format!("https://{id}.example"), profile: Profile::Agents };
+            let new = Thing::new(id, space, kind, "page".into(), w.all[0].now);
+            w.all[0].put(Thing { from: Some(a), behind, extra, ..new });
+            w.rest();
+            w.tools().concat().contains(&View::Thing(id))
+        };
+        let all = [comes(true, false), comes(false, false), comes(true, true)];
+        assert_eq!(all, [works == "Beside", opens == "Beside", false], "{works}, {opens}");
+    }
+}
+
+/// That I looked at one page my agent works in, or put it away, says nothing about what it opens for me.
+#[test]
+fn a_look_at_a_page_that_an_agent_works_in_counts_only_for_such_pages() {
+    for opens in ["Beside", "As a row"] {
+        let mut w = World::new(1);
+        let a = w.thread(0, "a");
+        let space = w.all[0].spaces()[0];
+        w.app.desk.go(View::Thing(a));
+        w.all[0].change(a, |t| t.mark = Mark::Working { work: Work::Think });
+        w.rest();
+        assert!(w.app.desk.set("agents-open", opens));
+        let comes = |w: &mut World, behind: bool, extra: bool| {
+            let id = ThingId(w.all[0].id());
+            let kind = Kind::Page { url: format!("https://{id}.example"), profile: Profile::Agents };
+            let new = Thing::new(id, space, kind, "page".into(), w.all[0].now);
+            w.all[0].put(Thing { from: Some(a), behind, extra, ..new });
+            w.rest();
+            (id, w.tools().concat().contains(&View::Thing(id)))
+        };
+        let all = |w: &mut World| [(true, false), (false, false), (true, true)].map(|it| comes(w, it.0, it.1).1);
+        // To look at what is only a row says nothing about the pages that it works in.
+        let (extra, _) = comes(&mut w, true, true);
+        w.app.desk.watch(extra);
+        assert_eq!(all(&mut w), [false, opens == "Beside", false], "a row was pressed, {opens}");
+        let (works, _) = comes(&mut w, true, false);
+        w.app.desk.watch(works);
+        assert_eq!(all(&mut w), [true, opens == "Beside", false], "it was watched, {opens}");
+        w.app.desk.shut_tool(View::Thing(works));
+        assert_eq!(all(&mut w), [false, opens == "Beside", false], "it was put away, {opens}");
+    }
+}
+
+/// My agent opens again what I closed: it stays closed, also after I looked at a page that it works in.
+#[test]
+fn what_i_closed_stays_closed_after_i_watched_another_page() {
+    let mut w = World::new(1);
+    let a = w.thread(0, "a");
+    let space = w.all[0].spaces()[0];
+    w.app.desk.go(View::Thing(a));
+    w.all[0].change(a, |t| t.mark = Mark::Working { work: Work::Think });
+    w.rest();
+    let [closed, works] = [false, true].map(|behind| {
+        let id = ThingId(w.all[0].id());
+        let kind = Kind::Page { url: format!("https://{id}.example"), profile: Profile::Agents };
+        let new = Thing::new(id, space, kind, "page".into(), w.all[0].now);
+        w.all[0].put(Thing { from: Some(a), behind, ..new });
+        w.rest();
+        id
+    });
+    w.app.desk.end_tool(View::Thing(closed));
+    w.rest();
+    w.app.desk.watch(works);
+    // So its engine says it.
+    w.all[0].change(closed, |t| (t.settled, t.shut, t.behind, t.extra) = (false, true, true, true));
+    w.rest();
+    w.app.desk.hear(&road(0), Down::Again { page: closed });
+    assert!(!w.app.desk.thing(closed).unwrap().settled, "it is open again for its agent");
+    assert!(!w.tools().concat().contains(&View::Thing(closed)));
+    assert!(w.app.desk.behind(a).contains(&closed), "a row leads to it");
+}
+
+/// Under the glass it is the same: a tab for what I asked for, and none for what is to be a row.
+#[test]
+fn what_nova_opens_under_its_talk_goes_by_the_same_settings() {
+    let mut w = World::new(1);
+    let nova = w.all[0].make_nova();
+    let (shop, space) = (w.thread(0, "Shop"), w.all[0].spaces()[0]);
+    w.app.desk.go(View::Thing(shop));
+    w.app.desk.reach(true);
+    w.rest();
+    assert!(w.app.desk.set("agents-open", "As a row"));
+    let mut opens = |wanted: bool| {
+        let id = ThingId(w.all[0].id());
+        let kind = Kind::Page { url: format!("https://{id}.example"), profile: Profile::Agents };
+        let new = Thing::new(id, space, kind, "page".into(), w.all[0].now);
+        w.all[0].put(Thing { from: Some(nova), wanted, ..new });
+        w.rest();
+        (id, w.app.desk.front(), w.app.desk.tabs().len())
+    };
+    let (_, front, tabs) = opens(false);
+    assert_eq!((front, tabs), (View::Thing(shop), 1));
+    let (asked, front, tabs) = opens(true);
+    assert_eq!((front, tabs), (View::Thing(asked), 2));
 }
 
 /// Told by a person, 26 December: an agent works in one session, one goes to another fast, and its page stands beside that chat.
@@ -12517,6 +12844,136 @@ fn host_choices_survive_close_go_out_once_in_order_and_report_refusals() {
     assert!(w.app.notes.iter().any(|n| n == "No such program."), "notes: {:?}", w.app.notes);
 }
 
+/// A window at the first of two computers. Both have Claude Code and Codex, each with a plan of its own.
+fn two_with_plans() -> World {
+    let mut w = World::new(2);
+    w.all.iter_mut().for_each(|c| c.agents = agents());
+    w.app = App::here(2, 1);
+    w.rest();
+    w.plans();
+    w
+}
+
+impl World {
+    fn plans(&mut self) {
+        let now = self.app.desk.now();
+        for at in 0..2 {
+            let used = |agent: &str| Used {
+                agent: agent.into(),
+                at: now,
+                plan: ["max", "pro"][at].into(),
+                spans: vec![Span {
+                    model: String::new(),
+                    minutes: Some(10_080),
+                    percent: 12 + at as u8,
+                    until: Some(now + 7_200_000 * (at as i64 + 1)),
+                }],
+                ..Used::default()
+            };
+            let road = self.app.road(at);
+            self.app.desk.hear(&road, Down::Plans(vec![used("claude"), used("codex")]));
+        }
+    }
+
+    /// How many cards it has, whether the page offers to bring it back, and where it is taken out.
+    fn claude(&self) -> (usize, bool, Vec<bool>) {
+        let seats = self.app.desk.seats();
+        let cards = seats.plans.iter().filter(|it| it.agent == "claude").count();
+        let back = seats.joins.iter().any(|it| it.agent == "claude" && it.does == nova_desk::seats::Joins::Back);
+        assert!(seats.besides.iter().all(|it| it.key != "claude") || cards > 0);
+        assert_eq!(
+            self.app.desk.plan_limits().iter().filter(|it| it.agent == "claude").count(),
+            cards,
+            "at the foot too"
+        );
+        (cards, back, self.all.iter().map(|c| c.agents[0].out).collect())
+    }
+}
+
+/// "i liked remove omp and its not gone": another computer had it, so its card stayed.
+#[test]
+fn what_is_removed_goes_from_all_my_computers_and_one_undo_brings_it_back_everywhere() {
+    let mut w = two_with_plans();
+    assert_eq!(w.claude(), (2, false, vec![false, false]));
+    w.app.desk.take_out("claude");
+    let (cards, back, _) = w.claude();
+    assert_eq!((cards, back), (0, true), "at once");
+    w.rest();
+    assert_eq!(w.claude(), (0, true, vec![true, true]));
+    assert!(w.app.desk.seats().plans.iter().any(|it| it.agent == "codex"), "and only that one");
+    w.app.desk.take_in("claude");
+    w.rest();
+    assert_eq!(w.claude(), (2, false, vec![false, false]));
+}
+
+#[test]
+fn a_computer_that_is_away_hears_of_a_removal_when_it_is_back_also_in_the_next_window() {
+    let mut w = two_with_plans();
+    w.away(1);
+    w.app.desk.take_out("claude");
+    w.act();
+    assert_eq!(w.claude().0, 0, "its old numbers are nobody's");
+    w.app.close_and_open(&mut w.all);
+    assert!(!w.all[1].agents[0].out, "it has not heard of it");
+    w.rest();
+    w.plans();
+    assert_eq!(w.claude(), (0, true, vec![true, true]));
+    // Taken back before that one came again, nothing is out there in the end.
+    w.app.desk.take_in("claude");
+    w.rest();
+    w.away(1);
+    w.app.desk.take_out("claude");
+    w.app.desk.take_in("claude");
+    w.act();
+    w.rest();
+    assert_eq!(w.claude(), (2, false, vec![false, false]));
+}
+
+/// As it is today for whoever removed it before it went from all of them.
+#[test]
+fn what_is_out_here_has_no_card_here_whatever_another_computer_says() {
+    let mut w = two_with_plans();
+    let it = &mut w.all[0].agents[0];
+    (it.out, it.version) = (true, None);
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.plans();
+    assert_eq!(w.claude(), (0, true, vec![true, false]));
+    // Where it was never taken out nobody touches its program: that may be one that the person showed.
+    w.app.ups.clear();
+    w.app.desk.take_in("claude");
+    w.rest();
+    let told = w.app.ups.iter().filter(|up| matches!(up, Up::Do(Do { act: Act::Program { .. }, .. }))).count();
+    assert_eq!((told, w.claude()), (1, (2, false, vec![false, false])));
+}
+
+/// Devin stood there twice, "Install" and "Also set up", and nothing said that the second was on another computer.
+#[test]
+fn what_is_only_on_another_computer_is_said_with_the_name_of_that() {
+    let mut w = World::new(2);
+    let devin = |version: Option<&str>| AgentInfo {
+        name: "devin".into(),
+        label: "Devin".into(),
+        version: version.map(Into::into),
+        signed_in: version.map(|_| true),
+        ..AgentInfo::default()
+    };
+    w.all[0].agents = vec![devin(None)];
+    w.all[1].agents = [vec![devin(Some("1"))], agents()].concat();
+    w.app = App::here(2, 1);
+    w.rest();
+    let now = w.app.desk.now();
+    let spans = vec![Span { model: String::new(), minutes: Some(300), percent: 4, until: Some(now + 7_200_000) }];
+    let used = Used { agent: "claude".into(), at: now, plan: "max".into(), spans, ..Used::default() };
+    w.app.desk.hear(&road(1), Down::Plans(vec![used]));
+    let on = w.app.desk.nick(1);
+    let seats = w.app.desk.seats();
+    assert_eq!(seats.plans[0].about, format!("Max, on {on}"));
+    assert_eq!(seats.joins.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Devin"]);
+    let besides: Vec<_> = seats.besides.iter().map(|it| it.says.clone()).collect();
+    assert!(besides.contains(&format!("Devin on {on}")), "{besides:?}");
+}
+
 /// What agents may do was chosen again at the computer while this device was away. The choice from here comes too late.
 #[test]
 fn a_choice_of_rights_that_comes_too_late_says_so_and_shows_what_counts() {
@@ -12607,4 +13064,21 @@ fn stopping_does_not_get_stuck_after_unlink_refusal_or_unloaded_next_turn() {
     });
     w.rest();
     assert!(!w.app.desk.stopping(behind), "new turn on unloaded session must clear stopping");
+}
+
+/// It stood under an answer that was fine, and nobody could do anything with it.
+#[test]
+fn the_note_of_a_program_that_rested_is_not_shown_and_what_ended_with_it_is() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "a");
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    let old = "Codex had nothing to do for a while, so Nova ended its program. If it left something running, that has ended too.";
+    w.all[0].add(t, Body::Words { text: "It is done.".into(), done: true });
+    w.all[0].add(t, Body::Note(old.into()));
+    w.all[0].add(t, Body::Note("Ended with it: npm run dev".into()));
+    w.rest();
+    let ends: Vec<_> =
+        w.rows(t).iter().filter_map(|it| if let Is::End(it) = it { Some(it.clone()) } else { None }).collect();
+    assert_eq!(ends, ["Ended with it: npm run dev"]);
 }

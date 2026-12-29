@@ -109,45 +109,177 @@ fn an_app_of_my_own_brings_slack_and_i_only_press_create_and_allow() {
     allow(&visit);
     s.until("it is said", |s| s.says(".note").contains("Slack is connected"));
     assert_eq!(*apps.lock().unwrap(), [APP]);
-    s.until("its tick, where I pressed", |s| row(s, id).contains("for every agent"));
+    s.until("its tick, where I pressed", |s| row(s, id).contains("No new talks"));
     assert!(s.window.nova.went.is_empty(), "no other browser opened");
     assert!(seen(&s.window.nova).slack.is_none());
 }
 
-/// `SLACK_OWN` is off until it is decided whether Nova may fill in an app there. Whoever turns it on changes this too. Slack is
-/// the one of ours here and not a made-up one.
+/// It is on since 29 December 2026 (`SLACK_OWN`). Slack is the one of ours here and not a made-up one, so nobody says yes.
 #[test]
-fn as_long_as_it_is_off_slack_is_offered_nowhere() {
+fn slack_is_offered_wherever_the_others_are_and_opens_nothing_before_the_yes() {
     use nova_desk::services;
     let slack = services::by_key("slack").unwrap();
-    assert!(slack.no().is_some() && services::find("").iter().all(|it| it.key != "slack"));
+    assert!(slack.no().is_none() && services::find("").iter().any(|it| it.key == "slack"));
     let mut s = Screen::new();
     s.until("the engine", |s| s.window.nova.desk.nova().is_some());
-    assert!(s.window.nova.desk.fills().any(|it| it.0.key == "linear"), "others are");
-    assert!(s.window.nova.desk.fills().all(|it| it.0.key != "slack"));
+    assert!(s.window.nova.desk.fills().any(|it| it.0.key == "slack" && !it.1));
     // The Inbox, with what one could connect there.
     s.press("#control");
-    s.run(300.0);
-    assert!(!s.says(".centre").contains("Slack"), "{}", s.says(".centre"));
+    // It is there once the Inbox has looked everywhere, and that takes as long as it takes.
+    s.until("Slack in the Inbox", |s| s.says(".centre").contains("Slack"));
     // A talk that asks for it.
     s.press("#new-tab");
     s.say("say I want Slack");
     s.until("the answer", |s| s.window.nova.desk.running().is_empty());
     let thing = s.window.nova.here().unwrap();
     s.window.nova.act(|d| d.typed(thing, "connect Slack"));
-    assert!(s.window.nova.desk.lacks(thing).is_none());
-    s.window.nova.act(|d| d.typed(thing, "connect Linear"));
-    assert!(s.window.nova.desk.lacks(thing).is_some(), "it would show here");
-    // Whoever looks for it by its name reads why not, and no page opens.
+    assert!(s.window.nova.desk.lacks(thing).is_some());
+    // Whoever looks for it by its name is asked first, and no page opens.
     s.press("#settings");
     s.press("#connections");
     s.press("#connect");
     s.types("Slack");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
-    assert!(s.all(".yes-title").is_empty() && seen(&s.window.nova).slack.is_none());
-    assert!(s.text().contains("Slack has not approved Nova yet"), "{}", s.text());
-    assert!(s.window.nova.desk.servers().is_empty());
+    assert_eq!(s.says(".yes-title"), "Connect Slack?");
+    assert!(!s.text().contains("has not approved Nova yet"), "{}", s.text());
+    assert!(seen(&s.window.nova).slack.is_none() && s.window.nova.desk.servers().is_empty());
+}
+
+/// A link to a talk is no yes to an app of one's own.
+#[test]
+fn a_link_to_slack_asks_before_its_page_opens() {
+    let (at, _) = slack();
+    nova_desk::services::pretend("Slack", &at);
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    s.press("#settings");
+    s.press("#connections");
+    s.press("#connect");
+    s.types("https://team.slack.com/archives/C1");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(300.0);
+    assert_eq!(s.says(".yes-title"), "Connect Slack?");
+    assert!(seen(&s.window.nova).slack.is_none(), "no page before the yes");
+    s.press("#yes");
+    s.run(300.0);
+    has_page(&mut s, &slack_form(&at));
+}
+
+/// It is not there yet, so there is nothing to sign out of: only its page, which would go on by itself.
+#[test]
+fn who_cancels_in_the_talk_has_no_page_of_slack_left_that_goes_on() {
+    let (at, _) = slack();
+    nova_desk::services::pretend("Slack", &at);
+    let mut s = Screen::new();
+    s.say("say I want Slack");
+    s.until("the answer", |s| s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.types("connect Slack");
+    s.until("the offer", |s| !s.all(".lacks-yes").is_empty());
+    s.run(300.0);
+    s.press(".lacks-yes");
+    s.run(300.0);
+    let page = has_page(&mut s, &slack_form(&at));
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    s.until("it waits", |s| s.says(".lacks-no") == "Cancel");
+    s.run(300.0);
+    s.press(".lacks-no");
+    s.run(300.0);
+    assert!(s.window.nova.desk.thing(page).is_none_or(|it| it.settled), "its page is put away");
+    assert!(seen(&s.window.nova).slack.is_none() && s.window.nova.desk.servers().is_empty());
+}
+
+/// Two talks in which Connect was pressed, and the page they share.
+fn two_wait(at: &str) -> (Screen, [nova_model::ThingId; 2], nova_model::ThingId) {
+    nova_desk::services::pretend("Slack", at);
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    super::web(&mut s.window.nova).allows.pretends = Some(100);
+    let connects = |s: &mut Screen| {
+        s.say("say I want Slack");
+        s.until("the answer", |s| s.window.nova.desk.running().is_empty());
+        let talk = s.window.nova.here().unwrap();
+        s.types("connect Slack");
+        s.until("the offer", |s| !s.all(".lacks-yes").is_empty());
+        s.run(300.0);
+        s.press(".lacks-yes");
+        s.run(300.0);
+        (talk, has_page(s, &slack_form(at)))
+    };
+    let (one, page) = connects(&mut s);
+    s.press("#new-tab");
+    let (two, same) = connects(&mut s);
+    assert_eq!(page, same, "there is one app to make, so there is no second form");
+    (s, [one, two], page)
+}
+
+fn cancels(s: &mut Screen, talk: nova_model::ThingId) {
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    s.until("it waits", |s| s.says(".lacks-no") == "Cancel");
+    s.run(300.0);
+    s.press(".lacks-no");
+    s.run(300.0);
+}
+
+fn stands(s: &Screen, page: nova_model::ThingId) -> bool {
+    let there = s.window.nova.desk.thing(page).is_some_and(|it| !it.settled);
+    assert_eq!(seen(&s.window.nova).slack.is_some(), there);
+    there
+}
+
+#[test]
+fn the_page_of_slack_stays_until_the_last_talk_that_waits_cancels() {
+    let (at, _) = slack();
+    let (mut s, [one, two], page) = two_wait(&at);
+    cancels(&mut s, one);
+    assert!(stands(&s, page), "the other one waits for it");
+    cancels(&mut s, two);
+    assert!(!stands(&s, page));
+}
+
+/// One that is gone waits for nothing.
+#[test]
+fn a_talk_that_was_deleted_does_not_keep_the_page_of_slack() {
+    let (at, _) = slack();
+    let (mut s, [one, two], page) = two_wait(&at);
+    s.window.nova.act(|d| d.delete(one));
+    s.run(300.0);
+    assert!(stands(&s, page));
+    cancels(&mut s, two);
+    assert!(!stands(&s, page));
+}
+
+/// Its sign-in is one for both as well.
+#[test]
+fn who_cancels_while_slack_asks_for_the_allow_does_not_end_it_for_the_other_talk() {
+    let (at, _) = slack();
+    let (mut s, [one, _], page) = two_wait(&at);
+    says_of(&mut s, page, News::App(APP.into()));
+    let id = asks_for_allow(&mut s);
+    cancels(&mut s, one);
+    assert_eq!(s.window.nova.desk.server(id).and_then(|it| it.login), Some(Login::Waiting));
+    allow(&visit_of(&s.window.nova, id));
+    s.until("it is there", |s| s.says(".note").contains("Slack is connected"));
+}
+
+/// They said yes in Connections, and a talk that shares the page cannot take that back.
+#[test]
+fn a_page_of_slack_that_was_begun_in_connections_outlives_the_cancel_of_a_talk() {
+    let (at, _) = slack();
+    let (mut s, page) = begins(&at);
+    s.press("#new-tab");
+    s.say("say I want Slack");
+    s.until("the answer", |s| s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    s.types("connect Slack");
+    s.until("the offer", |s| !s.all(".lacks-yes").is_empty());
+    s.run(300.0);
+    s.press(".lacks-yes");
+    s.run(300.0);
+    assert_eq!(has_page(&mut s, &slack_form(&at)), page);
+    cancels(&mut s, talk);
+    assert!(stands(&s, page));
 }
 
 /// Nobody reads it on a page that an agent has, or that looks different one day.
@@ -253,7 +385,7 @@ fn where_an_admin_has_to_allow_it_the_row_waits_and_i_go_on_later() {
     let visit = visit_of(&s.window.nova, id);
     assert!(visit.contains(&format!("client_id={APP}")), "the same app: {visit}");
     allow(&visit);
-    s.until("it is there", |s| row(s, id).contains("for every agent"));
+    s.until("it is there", |s| row(s, id).contains("No new talks"));
     assert_eq!(*apps.lock().unwrap(), [APP]);
 }
 
@@ -289,7 +421,7 @@ fn pictures_of_slack_through_my_own_app() {
         s.press(&format!("#server-{id} [data-does=\"does\"]"));
         asks_for_allow(&mut s);
         allow(&visit_of(&s.window.nova, id));
-        s.until("it is there", |s| row(s, id).contains("for every agent"));
+        s.until("it is there", |s| row(s, id).contains("No new talks"));
         s.shots(&format!("slack-5-there-{name}"), &SIZES, 500.0);
     }
 }

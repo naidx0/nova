@@ -1895,7 +1895,13 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
     s.until("it is pinned", |s| !s.all(".pins").is_empty());
     s.run(400.0);
     let rows = s.all(".list .session");
-    assert_eq!(rows.len(), 30);
+    // Which one is too many, and whether it is on its way out.
+    let told = || {
+        let ui = &s.window.ui;
+        let bye = |it: &NodeId| ui.closest(*it, ".bye").is_some();
+        rows.iter().map(|it| (bye(it), ui.text_content(*it))).collect::<Vec<_>>()
+    };
+    assert_eq!(rows.len(), 30, "{:#?}\n{:?}", told(), s.window.nova.desk.left());
     let head = s.all("#default span")[0];
     let head = s.rect(head)[0];
     let mut seen = std::collections::BTreeMap::new();

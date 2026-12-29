@@ -33,6 +33,10 @@ use crate::start::Icon;
 const MAY_READ: &str = "A letter can carry orders for an agent";
 /// Said before the letters came into the Inbox.
 const NOT_THERE: &str = "For the Inbox: off and on again";
+const KEEPS: &str = "Keep your agents up to date?";
+/// Under the pointer.
+const RESTS: &str = "While they do nothing";
+pub(super) const LOOKS: &str = "Look for an update";
 
 const HEADS: [&str; 3] = ["Services", "Agents", "Computers"];
 
@@ -243,7 +247,11 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
         Does::Run(command) if row == Row::GitHub => first::github(nova, command),
         Does::Run(command) => first::go(nova, command),
         Does::Terminal => first::shows_github(nova),
-        Does::Back(at) => uses(nova, *at, None),
+        Does::Back(at) => change(nova, |_, d| {
+            if let Some(it) = agent(d, *at).cloned() {
+                d.take_in(&it.name)
+            }
+        }),
         Does::Program(at) => choose(nova, *at),
         Does::Look => {
             // A computer that is away hears no question. It is dialled anew.
@@ -268,6 +276,13 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
         Does::Page(url) => {
             nova.browse((*url).into(), |_| ());
             first::looks(nova);
+        }
+        Does::Renew(at) => {
+            change(nova, |_, d| {
+                if let (Some(it), Some(here)) = (agent(d, *at).cloned(), here(d)) {
+                    d.renew(here, &it.name)
+                }
+            });
         }
         Does::Code => {
             let page = change(nova, |page, _| page.connected.page().map(Into::into));
@@ -387,6 +402,9 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
         it.bad && it.does.is_some()
     };
     let only = all.iter().filter(calls).nth(1).is_none();
+    // Under the first of them, and never again once it has an answer.
+    let news = |row: &Row| matches!(page.connected.stands(&nova.desk, *row).does, Some((_, Does::Renew(_))));
+    let asks = all.iter().copied().find(|row| n == 1 && nova.desk.asks_about_updates() && news(row));
     ui!(retain doc, at =>
         <div role="group" aria-label={HEADS[n]}>
             <div class="plug-kind">
@@ -398,7 +416,18 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
                 }
             </div>
             for row in all.iter().copied().filter(|row| row.group() == n && !page.removing(At::Connected(*row))), key = id_of(row) {
-                <div>{|doc: &mut Document, at| one(doc, at, nova, page, row, only)}</div>
+                <div>
+                    {|doc: &mut Document, at| one(doc, at, nova, page, row, only)}
+                    if asks == Some(row) {
+                        <div class="centre-says plug-more plug-asks" role="group" aria-label={KEEPS}>
+                            <p title={RESTS}>{KEEPS}</p>
+                            <div class="centre-ways">
+                                <button id="updates-yes" class="act" on:click={press(|n| change(n, |_, d| d.asked_updates(true)))}>"Yes"</button>
+                                <button id="updates-no" class="act bare need-quiet" on:click={press(|n| change(n, |_, d| d.asked_updates(false)))}>"No"</button>
+                            </div>
+                        </div>
+                    }
+                </div>
             }
             if n == 0 {
                 for it in removed.iter(), key = format!("gone-{}", it.id) {
@@ -570,9 +599,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
     let mailbox = server.is_some_and(|it| it.reach.mailbox().is_some());
     let good = !it.bad && !it.idle;
     let title = known.filter(|_| !mailbox).map_or_else(|| it.title.clone(), |it| it.name.into());
-    // What it is for says more than how many tools it has, once one has read that.
-    let about = known.filter(|_| good && !just && !mailbox).map_or_else(|| it.about.clone(), |it| it.what.into());
+    // GitHub is no server, and says there only that it is signed in.
+    let about = known.filter(|_| good && server.is_none()).map_or_else(|| it.about.clone(), |it| it.what.into());
     let waits = asking(d, row)
+        || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing))
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs
         || server.is_some_and(|it| {
             it.on
@@ -748,8 +778,12 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
             way("program", if there { "Another program" } else { "Choose the program" }, move |n| choose(n, at)),
         ));
     }
-    if let Some(newer) = programs::updates(it).filter(|_| there && !matches!(stands.does, Some(("Update", _)))) {
-        ways.push((Icon::RefreshCw, way("update", "Update", move |n| first::go(n, &newer))));
+    for (key, other) in ["use-0", "use-1", "use-2"].into_iter().zip(it.others.iter().cloned()) {
+        ways.push((Icon::Folder, way(key, format!("Use {other}"), move |n| uses(n, at, Some(&other)))));
+    }
+    // Its own word looks whether there is one, where Nova knows of none.
+    if let Some(looks) = programs::updates(it).filter(|_| there && it.newer.is_empty() && !it.renewing) {
+        ways.push((Icon::RefreshCw, way("update", LOOKS, move |n| first::go(n, &looks))));
     }
     ways.extend(
         here(d).filter(|_| there).and_then(|home| may_one::one(d, home, it, format!("more-{}", id_of(Row::Agent(at))))),

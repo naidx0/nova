@@ -92,6 +92,10 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     if to.starts_with('#') || to.starts_with("nova:") {
         return;
     }
+    // Where only the first part of an address stands, all of it is copied.
+    if words::short_address(&to).is_some_and(|it| it == doc.text_content(at)) {
+        doc.set_copy_text(at, Some(to.clone().into()));
+    }
     let (site, path) = leads(&to);
     let icon = path.map_or(Icon::Globe, |it| if it.ends_with('/') { Icon::Folder } else { files::icon_of(&it) });
     let sign =

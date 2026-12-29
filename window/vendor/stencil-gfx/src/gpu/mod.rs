@@ -169,6 +169,12 @@ pub type Stamp<'a, B = Native> = types::Stamp<'a, Front<B>>;
 /// A texel copy between textures ([`Commands::copy`]).
 pub type TextureCopy<'a, B = Native> = types::TextureCopy<'a, Front<B>>;
 
+#[cfg(test)]
+thread_local! {
+	/// Nova: how many of those this thread has asked for.
+	pub static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A device a backend can open ([`Adapter::list`]).
 #[derive(Debug)]
 pub struct Adapter<B: Backend = Native>(B::Adapter);
@@ -1301,6 +1307,8 @@ impl<B: Backend> Commands<B> {
 				&& within(copy.dst_layer, copy.layers, copy.dst.layers.unwrap_or(1)),
 			format_args!("texture copy: not made for it, or outside a texture"),
 		);
+		#[cfg(test)]
+		COPIES.set(COPIES.get() + 1);
 		let (Some(commands), Some(src), Some(dst)) = (&mut self.raw, &copy.src.raw, &copy.dst.raw)
 		else {
 			return;

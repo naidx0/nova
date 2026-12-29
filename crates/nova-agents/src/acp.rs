@@ -190,9 +190,10 @@ impl Agent for Acp {
 
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
-            let mut info = crate::unasked(&self.name, &self.label, Can::default(), "");
+            let mut info = crate::unasked(&self.name, &self.label, Can::default());
             info.says_who = false;
             let Some(program) = find(&self.program).map(Program::quietly) else { return info };
+            (info.program, info.others) = crate::process::several(&self.program);
             info.version = Some(String::new());
             info.sign_in = self.help().sign_in.unwrap_or_default();
             // One that says nothing at all is silent, whatever its number is. One that ends at once may only be too old.
@@ -396,7 +397,7 @@ struct Empty {
 
 impl Empty {
     fn new(program: &Program, args: &[String], folder: &Path) -> Option<Self> {
-        let process = Process::start(program, args, folder, &[]).ok()?;
+        let process = Process::asks(program, args, folder).ok()?;
         Some(Self { process, next: 0, offers: Value::Null })
     }
 
@@ -1230,7 +1231,7 @@ impl Speaks {
             "session/request_permission" => desk.send(chosen(&id, None)),
             method if method.ends_with("/ask_user_question") && desk.busy() && !desk.stopping() => {
                 self.took(desk);
-                desk.form(id, Value::Null, list(&params["questions"]), "question");
+                desk.form(id, Value::Null, list(&params["questions"]), "question", Wants::Word);
             }
             "elicitation/create" if params["mode"] == "form" && desk.busy() && !desk.stopping() => {
                 self.took(desk);
@@ -1240,7 +1241,14 @@ impl Speaks {
                     all if all.is_empty() => {
                         desk.send(json!({"jsonrpc": "2.0", "id": id, "result": {"action": "decline"}}));
                     }
-                    all => desk.form(id, form.clone(), &all, "id"),
+                    all => {
+                        // Devin asks its own questions so, and none of those is a yes or no.
+                        let ticks = form["properties"]
+                            .as_object()
+                            .is_some_and(|all| all.values().any(|it| it["type"] == "boolean"));
+                        let wants = if ticks { Wants::Leave } else { Wants::Word };
+                        desk.form(id, form.clone(), &all, "id", wants);
+                    }
                 }
             }
             "elicitation/create" => desk.send(json!({"jsonrpc": "2.0", "id": id, "result": {"action": "cancel"}})),

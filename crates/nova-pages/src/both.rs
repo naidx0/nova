@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 use nova_model::files;
 use serde_json::Value;
 
+#[cfg(target_os = "macos")]
+use super::files::moved;
+#[cfg(windows)]
+use super::page::moved;
 use super::page::{File, Own, Was, cancel, program_for, start};
 use super::{Inner, Pages, Up, safely};
 use crate::hand::{may, seen};
@@ -89,6 +93,12 @@ pub enum Timer {
     /// Whether a site keeps something of the person that would go with the engine. Of no page.
     #[cfg(target_os = "macos")]
     Kept,
+    /// The program of the page that is kept ready.
+    #[cfg(target_os = "macos")]
+    Begins,
+    /// Whether nothing of a page that fell asleep is on its way to the screen any more.
+    #[cfg(target_os = "macos")]
+    Settled,
     /// Whether its next picture is due.
     #[cfg(windows)]
     Seen,
@@ -508,7 +518,14 @@ impl Pages {
             if let Some(run) = accepted {
                 self.cut_run(id, run);
             }
-            fails(Answer { end: End::Failed, text: STUCK.into(), now: None, pictures: Vec::new(), seen: None });
+            fails(Answer {
+                end: End::Failed,
+                text: STUCK.into(),
+                now: None,
+                pictures: Vec::new(),
+                seen: None,
+                sign_in: None,
+            });
         }
         accepted
     }
@@ -605,7 +622,14 @@ impl Inner {
     }
 
     pub fn ask(self: &Rc<Self>, id: PageId, ask: Ask, done: Done, accepted: &mut Option<u64>) {
-        let refuse = |end, words: &str| Answer { end, text: words.into(), now: None, pictures: Vec::new(), seen: None };
+        let refuse = |end, words: &str| Answer {
+            end,
+            text: words.into(),
+            now: None,
+            pictures: Vec::new(),
+            seen: None,
+            sign_in: None,
+        };
         let Some(page) = self.page(id) else { return done(refuse(End::Gone, "This page is closed.")) };
         // Whatever the window thinks: no agent meets an extension, nor what one writes into a page.
         if page.has_extensions() {
@@ -838,6 +862,11 @@ impl Inner {
             Timer::Cancelled => page.did_not_come(),
             #[cfg(target_os = "macos")]
             Timer::Kept => {}
+            // The engine starts it with the first question. An empty address would stay behind as a way back.
+            #[cfg(target_os = "macos")]
+            Timer::Begins => page.evaluate("0", |_| {}),
+            #[cfg(target_os = "macos")]
+            Timer::Settled => page.settled(),
             #[cfg(windows)]
             Timer::Seen => page.rang(),
             #[cfg(windows)]
@@ -1134,16 +1163,39 @@ impl Page {
     pub fn came_down(&self, is: impl Fn(&(PathBuf, File)) -> bool, state: Download) {
         let Some((file, load)) = self.no_more(is) else { return };
         #[cfg(target_os = "macos")]
-        let state = super::files::finish(load.2, &file, state);
+        let part = load.2;
         #[cfg(windows)]
-        drop(load);
-        if state == Download::Done {
-            self.from.borrow_mut().remove(&file);
-        }
+        let part = load.1;
+        let named = (state == Download::Done).then(|| self.gets_name(&part, &file)).flatten();
+        let (file, state) = match named {
+            Some(named) => {
+                self.from.borrow_mut().remove(&file);
+                (named, Download::Done)
+            }
+            None => {
+                let _ = std::fs::remove_file(part);
+                (file, Download::Stopped)
+            }
+        };
         let words = if state == Download::Done { "Downloaded" } else { "The download stopped" };
         self.shared.happened(format!("{words}: {}", file.display()));
         self.tell(News::Download { file, state });
         self.rest();
+    }
+
+    /// All of it came down, so it is kept: beside a file that took its name meanwhile under the next one, and where no name
+    /// can be had under the one that it came down with. `None`: somebody took it away.
+    fn gets_name(&self, part: &Path, file: &Path) -> Option<PathBuf> {
+        for _ in 0..5 {
+            let free = self.free_name(file.into());
+            if moved(part, &free) {
+                return Some(free);
+            }
+            // Another program can look through it for a moment.
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Where nobody can say whether it is there, it is not taken for gone: that would delete it.
+        (!matches!(part.try_exists(), Ok(false))).then(|| part.into())
     }
 
     /// It is not in the list any more when the engine says that it ended, so nobody hears of it.

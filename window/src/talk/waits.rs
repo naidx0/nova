@@ -255,6 +255,14 @@ fn says(nova: &Nova, text: &str, files: &[String]) -> String {
     }
 }
 
+/// What there is to know of it. The message itself has the room.
+fn noted(doc: &mut Document, at: NodeId, it: &Waits) -> NodeId {
+    let says = it.note.as_deref().unwrap_or_default();
+    ui!(retain doc, at =>
+        <span class="waits-note" role="status" title={if it.short.is_some() { says } else { "" }}><span class="fades">{it.short.unwrap_or(says)}</span></span>
+    )
+}
+
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, moves: bool) -> NodeId {
     let (item, says) = (it.item, says(nova, it.text, it.files));
     let changes = it.changes;
@@ -279,7 +287,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
                 }}
                 on:click={press(move |n| edit(n, thing, item))}><span class="fades">{&says}</span></button>
             if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
-            if let Some(note) = &it.note { <span class="waits-note" role="status">{note}</span> }
+            if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
             <span class="waits-acts">
                 if it.now { <button class="act bare waits-now" title={words::WHAT_NOW} on:click={press(move |n| now(n, thing, item))}>{words::SEND_NOW}</button> }
                 <button id={format!("waits-more-{item}")} class="icon small waits-more" title="More" aria-label={format!("More for {says}")} aria-haspopup="menu"
@@ -297,7 +305,7 @@ fn changed_late(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, lat
         <div class="waits-line waits-changed" role="status">
             <span class="waits-grip none" aria-hidden="true"></span>
             <span class="waits-says" title={late.text.clone()}><span class="fades">{&says}</span></span>
-            <span class="waits-note">{words::CHANGED_LATE}</span>
+            <span class="waits-note"><span class="fades">{words::CHANGED_LATE}</span></span>
             <span class="waits-acts">
                 <button class="act bare waits-goes-late" aria-label={format!("Send {says}")} on:click={press(move |n| n.act_then_type(|d| _ = d.late_goes(thing, true)))}>"Send"</button>
                 <button class="act bare waits-drops-late" aria-label={format!("Take away {says}")} on:click={press(move |n| {
@@ -331,7 +339,7 @@ fn changes(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Wai
                         on:click={press(move |n| super::models::open_waiting(n, thing))}><span class="fades">{&model}</span>if !effort.is_empty() { <span class="effort">{&effort}</span> }</button>
                 }
                 <span class="with-grows"></span>
-                if let Some(note) = &it.note { <span class="waits-note" role="status">{note}</span> }
+                if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
                 <span class="waits-ends">
                     <button class="act bare waits-cancel" title="Escape" on:click={press(move |n| n.act_then_type(|d| d.let_go(thing)))}>{words::CANCEL}</button>
                     <button class="act pill waits-keep" title="Enter" on:click={press(move |n| keeps(n, thing))}>"Keep"</button>

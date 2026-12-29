@@ -278,16 +278,6 @@ impl Desk {
         says
     }
 
-    /// What holds here now: an agent without a mode of its own for that is told to ask, also one that cannot and so is held
-    /// back. An older engine says neither of anybody.
-    pub fn holds_here(&self, thing: ThingId) -> Option<Rights> {
-        let rights = self.rights_of(thing)?;
-        let pick = self.pick_of(thing);
-        let all = self.agents(thing).filter(|all| all.iter().any(|it| it.can.holds_asks || it.can.holds_reads));
-        let it = pick.zip(all).and_then(|(pick, all)| all.iter().find(|it| it.name == of_account(&pick.agent).0));
-        Some(if rights == Rights::Auto && it.is_some_and(|it| !it.can.holds_auto) { Rights::Asks } else { rights })
-    }
-
     /// The agent of this session has no mode in which it decides by itself what is risky.
     pub fn asks_instead(&self, thing: ThingId) -> Option<String> {
         let pick = self.pick_of(thing)?;
@@ -314,6 +304,25 @@ impl Desk {
         true
     }
 
+    /// The newer program of this agent comes now, or as soon as nothing works with the one it has. The engine says how it goes.
+    pub fn renew(&mut self, at: usize, agent: &str) {
+        self.ask(at, Asked::Renew, Get::Renew(agent.into()));
+    }
+
+    /// Whether to ask in the row of an update if they shall come by themselves: once, of somebody who has that off.
+    pub fn asks_about_updates(&self) -> bool {
+        !self.taste.asked_updates && !self.renews()
+    }
+
+    /// `yes`: from now on they come by themselves.
+    pub fn asked_updates(&mut self, yes: bool) {
+        if yes && !self.renews() {
+            self.renew_or_not();
+        }
+        (self.taste.asked_updates, self.stale) = (true, true);
+        self.show(Show::Control);
+    }
+
     /// The person showed where the program of an agent is, or wants it looked for. Empty: Nova does not use it any more, and
     /// new sessions begin with another. It is asked at once.
     pub fn choose_program(&mut self, at: usize, agent: &str, file: Option<&str>) {
@@ -325,6 +334,44 @@ impl Desk {
             self.taste.picks.remove(&id);
         }
         self.check_now(at, Part::Agent(agent.into()));
+    }
+
+    /// The person does not want this one any more, on any computer of their own. One that is away hears of it when it is back.
+    pub fn take_out(&mut self, agent: &str) {
+        for h in self.own_with(agent) {
+            self.choose_program(h, agent, Some(""));
+        }
+    }
+
+    /// And wants it again, wherever it was taken out. Another program that they showed on one of them stays.
+    pub fn take_in(&mut self, agent: &str) {
+        for h in self.own_with(agent) {
+            if self.is_out(h, agent) {
+                self.choose_program(h, agent, None);
+            }
+        }
+    }
+
+    /// Those that know this agent, or did not say yet whom they know.
+    fn own_with(&self, agent: &str) -> Vec<usize> {
+        let knows = |h: &usize| self.agents_at(*h).is_none_or(|all| all.iter().any(|it| it.name == agent));
+        self.own_computers().into_iter().map(|it| it.0).filter(knows).collect()
+    }
+
+    /// Whether it was taken out of Nova there: by what is still on its way to that computer, else as that says.
+    pub(crate) fn is_out(&self, h: usize, agent: &str) -> bool {
+        let on_its_way = self.slips.values().filter(|it| it.h == h).flat_map(|it| &it.acts);
+        let on_its_way = on_its_way.filter(|it| !it.done && it.no.is_none()).filter_map(|it| match &it.act {
+            Act::Program { agent: of, file } if of == agent => Some((it.seq, file.as_deref() == Some(""))),
+            _ => None,
+        });
+        if let Some((_, out)) = on_its_way.max_by_key(|it| it.0) {
+            return out;
+        }
+        match self.health(h, &Part::Agent(agent.into())) {
+            Some((_, it)) => it.is == Is::Unused,
+            None => self.agents_at(h).is_some_and(|all| all.iter().any(|it| it.name == agent && it.out)),
+        }
     }
 
     pub(crate) fn tell_do(&mut self, at: usize, act: Act) -> ActId {
@@ -347,6 +394,8 @@ impl Desk {
             return;
         }
         let came = match got {
+            // An engine from before had a number of its own for this.
+            Ok(Got::Checked(it)) if it.is == Is::Old => Health { is: Is::Good, ..it },
             Ok(Got::Checked(it)) => it,
             Ok(_) => return,
             Err(no) => Health {
@@ -358,15 +407,18 @@ impl Desk {
                 breaks: vec![],
             },
         };
-        let is = came.is;
+        let (is, version) = (came.is, came.version.clone());
         let there = !matches!(is, Is::Missing | Is::Unused);
         if part == Part::Github && crate::connected::here(self) == Some(h) && self.taste.github != there {
             (self.taste.github, self.stale) = (there, true);
         }
         self.hosts[h].health.insert(part.clone(), Checked { asked: None, came: Some((self.now, came)), id });
         // What the boxes and the list of models go by is from before.
+        // One that was taken out has none in the list, however often it is asked.
+        let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
+        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || !it.stuck.is_empty();
         if let Part::Agent(name) = &part
-            && self.hosts[h].agents.iter().any(|it| it.name == *name && (!agrees(is, it) || !it.stuck.is_empty()))
+            && self.hosts[h].agents.iter().any(|it| it.name == *name && before(it))
         {
             self.ask(h, Asked::Agents, Get::Agents);
         }
@@ -379,9 +431,13 @@ impl Desk {
         for it in agents.iter().filter(|it| !it.silent()) {
             if let Some(checked) = host.health.get_mut(&Part::Agent(it.name.clone()))
                 && checked.id < ask
-                && checked.came.as_ref().is_some_and(|(_, came)| !agrees(came.is, it))
+                && let Some((_, came)) = &mut checked.came
             {
-                checked.came = None;
+                if agrees(came.is, it) {
+                    it.version.iter().filter(|it| !it.is_empty()).for_each(|it| came.version.clone_from(it));
+                } else {
+                    checked.came = None;
+                }
             }
         }
     }

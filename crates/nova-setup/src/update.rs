@@ -29,6 +29,7 @@ const PROGRAM: u64 = 1 << 30;
 const AHEAD: u64 = 3600;
 /// One request fetches this much, and then the line is free for a moment for whatever the person does.
 const PIECE: u64 = 1 << 20;
+const DAY: Duration = Duration::from_secs(24 * 3600);
 const PAUSE: Duration = Duration::from_millis(400);
 
 /// Where updates come from, and whose word counts.
@@ -81,6 +82,7 @@ pub enum No {
     Later,
     Older(Version),
     Other,
+    Full,
     Disk(String),
 }
 
@@ -101,13 +103,14 @@ impl fmt::Display for No {
                 format!("The list of new versions offers Nova {version}, which is older than this one.")
             }
             Self::Other => "What came is not the Nova that was signed. It was thrown away.".into(),
+            Self::Full => "A new Nova could not be kept: the disk is full. Nova tries again within the hour.".into(),
             Self::Disk(why) => format!("A new Nova could not be kept: {why}."),
         })
     }
 }
 
 fn disk(e: io::Error) -> No {
-    No::Disk(e.to_string())
+    if e.kind() == io::ErrorKind::StorageFull { No::Full } else { No::Disk(e.to_string()) }
 }
 
 /// What a request brings: whether the server starts where it was asked to, and the bytes.
@@ -135,6 +138,17 @@ impl Source {
     /// Looks once. When there is a newer version, fetches it slowly and puts it beside the one that runs. Gives the
     /// version that is ready, or nothing when this is the newest.
     pub fn look(&self, home: &Home, get: Get, pause: &dyn Fn(Duration)) -> Result<Option<Version>, No> {
+        self.watch(home, get, pause, &|_, _| ())
+    }
+
+    /// The same. `comes` hears which version is on its way, and how much of it is here, in percent.
+    pub fn watch(
+        &self,
+        home: &Home,
+        get: Get,
+        pause: &dyn Fn(Duration),
+        comes: &dyn Fn(Version, u8),
+    ) -> Result<Option<Version>, No> {
         if !home.looks() {
             return Ok(None);
         }
@@ -169,7 +183,8 @@ impl Source {
             return Err(No::Garbled);
         }
         let part = home.fetch(&file.sha256).map_err(disk)?;
-        if !self.fetch(home, file, &part, get, pause)? {
+        let here = |have: u64| comes(version, u8::try_from(have * 100 / file.size).unwrap_or(100));
+        if !self.fetch(home, file, &part, get, pause, &here)? {
             return Ok(None);
         }
         let bytes = fs::read(&part).map_err(disk)?;
@@ -182,13 +197,22 @@ impl Source {
     }
 
     /// Goes on where the last time ended, one piece after another.
-    fn fetch(&self, home: &Home, file: &Entry, part: &Path, get: Get, pause: &dyn Fn(Duration)) -> Result<bool, No> {
+    fn fetch(
+        &self,
+        home: &Home,
+        file: &Entry,
+        part: &Path,
+        get: Get,
+        pause: &dyn Fn(Duration),
+        here: &dyn Fn(u64),
+    ) -> Result<bool, No> {
         let url = format!("{}{}", self.from, file.name);
         while home.looks() {
             let have = fs::metadata(part).map_or(0, |m| m.len());
             if have >= file.size {
                 return Ok(true);
             }
+            here(have);
             let last = (have + PIECE).min(file.size) - 1;
             let reply = get(&url, Some((have, last))).map_err(No::Away)?;
             step();
@@ -233,6 +257,23 @@ impl Home {
             }
         }
         Ok(folder.join(sum))
+    }
+
+    /// Whether nothing of what was offered could be taken for a whole day. `refused`: so it was just now.
+    pub fn refused(&self, refused: bool, now: SystemTime) -> bool {
+        let file = self.places.root.join("refused");
+        if !refused {
+            let _ = fs::remove_file(file);
+            return false;
+        }
+        let now = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        let since = fs::read_to_string(&file).ok().and_then(|it| it.parse().ok()).map(Duration::from_secs);
+        // A clock that was set back begins the day anew.
+        let Some(since) = since.filter(|it| *it <= now) else {
+            let _ = fs::write(file, now.as_secs().to_string());
+            return false;
+        };
+        now - since >= DAY
     }
 
     /// The person can say that Nova should not look for new versions.

@@ -126,6 +126,26 @@ fn what_is_only_read_again_turns_nothing_and_everything_else_does() {
     assert!(turns(&it), "it went");
 }
 
+/// Two answers in the same second. Before, the talk said the first and then the second with each look, and every window drew
+/// all it had for it.
+#[test]
+fn of_two_that_came_in_one_moment_the_second_stays_the_last_word() {
+    let (_folder, mut it) = brain();
+    let two = [
+        came("1", "paper", "ada@example.com", HOUR, "It is here."),
+        came("2", "paper", "bo@example.com", HOUR, "I have it."),
+    ];
+    it.put("mail", &two, Some("1"), NOW).unwrap();
+    let had = it.turned();
+    let line = |it: &Brain| all(it).talks[0].line.clone();
+    it.put("mail", &two, Some("1"), NOW).unwrap();
+    assert_eq!((line(&it).as_str(), it.turned()), ("I have it.", had), "both were read again");
+    it.put("mail", &two[..1], None, NOW).unwrap();
+    assert_eq!((line(&it).as_str(), it.turned()), ("I have it.", had), "the first alone");
+    it.put("mail", &[came("3", "paper", "ada@example.com", HOUR, "Good.")], None, NOW).unwrap();
+    assert_eq!(line(&it), "Good.", "one more of that moment");
+}
+
 /// His picture of 27 December: a shipped order, an advert and a flight of last week all had the blue sign, because a letter
 /// has a question mark or a "please" somewhere.
 #[test]

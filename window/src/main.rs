@@ -113,7 +113,14 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     // SAFETY: nothing else runs yet.
     unsafe { nova_first::heard() };
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // One that a program drives has many words of its own.
+    if cfg!(not(feature = "harness")) {
+        args = match setup::words(args) {
+            Ok(args) => args,
+            Err(code) => return code,
+        };
+    }
     let rest = args.iter().skip(1).cloned();
     match args.first().map(String::as_str) {
         Some("host") => {

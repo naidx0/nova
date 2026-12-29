@@ -19,6 +19,10 @@ struct Omp {
     own: bool,
     prompt: Value,
     text: String,
+    /// What the helper was told last.
+    told: String,
+    /// What it was asked and has not answered yet.
+    kept: Vec<Value>,
     queue: Vec<String>,
     asked: bool,
     updates: bool,
@@ -63,6 +67,8 @@ fn main() {
         own: false,
         prompt: Value::Null,
         text: String::new(),
+        told: String::new(),
+        kept: vec![],
         queue: vec![],
         asked: false,
         updates: false,
@@ -235,6 +241,39 @@ impl Omp {
             "task": "x", "progress": {"id": id, "cost": dollars}}}));
     }
 
+    /// Its helper hears the person. The rest of the prompt says how it answers.
+    fn listens(&self) -> bool {
+        self.text.starts_with("listens")
+    }
+
+    /// The person speaks to its helper.
+    fn hears(&mut self, line: Value) {
+        let how = self.text.strip_prefix("listens ").unwrap_or_default().to_owned();
+        // It has the first words, and answers with the second.
+        if how == "slowly" && self.kept.is_empty() {
+            return self.kept.push(line);
+        }
+        self.told = line["message"].as_str().unwrap_or_default().into();
+        let kept = std::mem::take(&mut self.kept);
+        match &*how {
+            "late" => self.kept.push(line),
+            // Nobody hears whether it had them.
+            "and ends" => std::process::exit(0),
+            // It says neither yes nor no.
+            "oddly" => send(json!({"id": line["id"], "type": "response", "command": "steer_subagent"})),
+            "refuses" => {
+                Self::fail(&line, "Subagent not running");
+                kept.iter().for_each(|it| self.talk_of_a_helper(it));
+            }
+            "early" => {
+                kept.iter().for_each(|it| self.talk_of_a_helper(it));
+                Self::reply(&line, Value::Null);
+            }
+            _ => kept.iter().chain([&line]).for_each(|it| Self::reply(it, Value::Null)),
+        }
+        Self::costs("Fox", 0.0);
+    }
+
     /// The talk of a helper, as far as it goes: it ends while its last words are asked for.
     fn talk_of_a_helper(&mut self, line: &Value) {
         let from = line["fromByte"].as_u64().unwrap_or(0);
@@ -243,6 +282,10 @@ impl Omp {
         let ls = json!({"type": "toolCall", "id": "l1", "name": "bash", "arguments": {"command": "ls"},
             "intent": "Counting: the files"});
         let messages = match from {
+            0 if self.listens() => json!([{"role": "user", "content": "Count the files."}]),
+            10 if self.listens() && !self.told.is_empty() => {
+                json!([{"role": "user", "content": self.told}, says(json!([{"type": "text", "text": "Without it."}]))])
+            }
             0 if self.text.starts_with("sends") => json!([{"role": "user", "content": "Look at the pear."}]),
             _ if self.text != "peek" => json!([]),
             0 => json!([{"role": "user", "content": "Count the files."},
@@ -252,7 +295,17 @@ impl Omp {
                 says(json!([{"type": "text", "text": "Three."}]))]),
             _ => json!([]),
         };
-        Self::reply(line, json!({"fromByte": from, "nextByte": 20.min(from + 10), "messages": messages}));
+        let next = if messages == json!([]) { from } else { from + 10 };
+        Self::reply(line, json!({"fromByte": from, "nextByte": next, "messages": messages}));
+        if self.listens() && (from, next) == (10, 20) {
+            Self::helper("Fox", "completed", json!({"description": "Count"}));
+            Self::came("h1", "task", "done", json!({"results": []}), false);
+            self.over("completed", Value::Null);
+            // It ends and never said that it took the words.
+            if !self.kept.is_empty() {
+                std::process::exit(0);
+            }
+        }
         if self.text == "peek" && from == 0 {
             Self::costs("Fox", 0.0);
             Self::helper("Fox", "completed", json!({"description": "Count"}));
@@ -311,7 +364,7 @@ impl Omp {
                 let message = json!({"role": "assistant", "content": [{"type": "text", "text": "all at once"}]});
                 send(event("message_end", json!({"messageId": "w1", "message": message})));
             }
-            "peek" => {
+            it if it == "peek" || it.starts_with("listens") => {
                 self.began();
                 self.call("h1", "task", json!({"tasks": []}));
                 helper("Fox", "started", json!({"description": "Count"}));
@@ -554,6 +607,14 @@ impl Fake for Omp {
                 Self::helper("job", "aborted", json!({"description": "Pear"}));
                 Self::came("h1", "task", "done", json!({"results": []}), false);
                 return Some(In::Answer(String::new()));
+            }
+            "steer_subagent" if line["subagentId"] != "Fox" => Self::fail(&line, "Subagent not running"),
+            "steer_subagent" => self.hears(line),
+            // Its first words are read only once the person has spoken.
+            "get_subagent_messages"
+                if self.told.is_empty() && matches!(&*self.text, "listens refuses" | "listens early") =>
+            {
+                self.kept.push(line);
             }
             "get_subagent_messages" => self.talk_of_a_helper(&line),
             _ => Self::reply(&line, Value::Null),

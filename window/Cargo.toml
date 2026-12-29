@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [package]
 name = "nova-window"
 description = "Nova's window: it draws what `nova-desk` knows and hands presses over."
-version = "0.0.7"
+version = "0.0.8"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -55,6 +55,8 @@ stencil-platform = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4
 stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-math = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", features = ["system", "tray"] }
+# The kit colours code with it. Nova tells it when to let go of rules.
+syntect = { version = "5.3", default-features = false, features = ["parsing"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
@@ -111,6 +113,7 @@ windows = { version = "0.62", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Threading",
@@ -204,7 +207,8 @@ package.quick-xml.opt-level = "s"
 android-activity = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 khronos-egl = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 merman-render = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
-syntect = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+# The rules that code gets its colours by, with two changes of ours: `vendor/syntect/README.md`.
+syntect = { path = "vendor/syntect" }
 tracing-core = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 x11rb = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 

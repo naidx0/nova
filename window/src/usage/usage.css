@@ -24,13 +24,16 @@
 .usage-head > .icon { flex: none; margin-right: -9px; }
 .usage-counts { font: var(--second); color: var(--words3); }
 .usage-counts { display: flex; flex-wrap: wrap; gap: 4px 18px; min-height: 16px; margin: 6px 0 0; }
+/* Its squares hang before the line of the words. */
+.usage-where { margin-left: -15px; }
 /* What was in Nova has the ink of its part of the line below, and what was elsewhere the other one. */
 .usage-in-nova::before, .usage-elsewhere::before, .usage-unsure::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 2px; background: var(--words2); }
 .usage-elsewhere::before, .usage-unsure::before { background: var(--words3); opacity: 0.55; }
 
 /* What an agent took, what a model did and what a plan has used are read in the same way: whose it is, a line as long as the
    part, the number. */
-.usage-providers { margin: 24px -10px 0; }
+/* The signs hang before the line on which every word of the page begins. */
+.usage-providers { margin: 24px -10px 0 -35px; }
 .usage-provider { display: grid; grid-template-columns: 15px 250px minmax(0, 1fr) auto 12px; text-align: left; }
 .usage-who, .usage-made { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .usage-who > .fades, .usage-made > .fades { flex: 0 1 auto; }
@@ -60,7 +63,7 @@
 .usage-is-kept { background: color-mix(in srgb, var(--words3) 65%, var(--page)); }
 .usage-is-wrote { background: var(--words); }
 .usage-is-thought { background: var(--idle); }
-.usage-words { display: grid; grid-template-columns: repeat(5, auto); justify-content: start; gap: 12px 36px; margin-top: 14px; }
+.usage-words { display: grid; grid-template-columns: repeat(5, auto); justify-content: start; gap: 12px 36px; margin: 14px 0 0 -15px; }
 .usage-word { font: var(--second); color: var(--words3); }
 .usage-word > span { white-space: nowrap; }
 /* What stands beside the number goes under it where there is no room. */
@@ -75,10 +78,10 @@
 .usage-breakdown { margin-top: 32px; }
 .usage-breakdown > .several { width: max-content; }
 .usage-list { margin-top: 10px; }
-.usage-list .usage-more { margin-left: 15px; }
+.usage-list .usage-more { margin-left: -10px; }
 /* No line: the longest is that of the first one, and not of all. */
-.usage-each { display: grid; grid-template-columns: 15px 250px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; height: 32px; padding-right: 22px; font: var(--interface); }
-.usage-each.usage-of-day { grid-template-columns: 275px minmax(0, 1fr) auto; }
+.usage-each { display: grid; grid-template-columns: 15px 250px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; height: 32px; margin-left: -25px; padding-right: 22px; font: var(--interface); }
+.usage-each.usage-of-day { grid-template-columns: 250px minmax(0, 1fr) auto; margin-left: 0; }
 .usage-to-end .usage-each { padding-right: 0; }
 .usage-full.usage-beside { background: none; }
 .usage-beside > div { min-width: 2px; }
@@ -89,48 +92,50 @@
 .usage-more { width: max-content; margin: 2px 0 0 25px; }
 
 .usage-seats { margin: 18px 0 44px; }
-.usage-plans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.usage-plans { display: flex; align-items: flex-start; gap: 12px; }
+.usage-column { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .usage-seats > .rolls > .rolled > .usage-plans { padding-top: 12px; }
 .usage-plan { min-width: 0; padding: 12px 12px 16px 18px; border-radius: var(--r-pane); background: var(--edge); }
+/* In a card the sign hangs, too: its name, its stretches and what they are of begin on one line. */
+.usage-limit, .usage-extra, .usage-theirs > p, .usage-group > p, .usage-no { margin-left: 24px; }
 .usage-plan-head { display: flex; align-items: center; gap: 9px; min-height: 24px; margin-bottom: 10px; }
+.usage-plan-head.usage-bare { margin-bottom: -4px; }
 .usage-plan-head > b { flex: none; font: var(--name); color: var(--words); }
 .usage-uses { flex: none; margin-right: -4px; color: var(--words2); }
 .usage-about { flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--second); color: var(--words3); }
 .usage-old { flex: none; font: var(--second); color: var(--words3); }
 .usage-plan-head > .icon { color: var(--words3); }
 .usage-plan-head > .icon:hover, .usage-plan-head > .icon:focus-visible { color: var(--words); }
-.usage-plan-head > .icon + .icon { margin-left: -7px; }
 .usage-limit { display: grid; grid-template-columns: 64px minmax(0, 1fr) 34px 98px; align-items: center; column-gap: 10px; height: 26px; padding-right: 6px; font: var(--second); color: var(--words2); }
 .usage-long .usage-limit { grid-template-columns: 144px minmax(0, 1fr) 34px 98px; }
 .usage-limit .fades { margin-right: 0; }
 .usage-extra { display: grid; grid-template-columns: minmax(0, 1fr) auto 98px; align-items: center; column-gap: 10px; height: 26px; padding-right: 6px; font: var(--second); color: var(--words2); }
 .usage-extra > .usage-of { white-space: nowrap; }
-.usage-theirs > p { display: flex; flex-wrap: wrap; gap: 0 8px; margin: 10px 0 2px; font: var(--second); color: var(--words3); }
-.usage-no { margin: 8px 0 0; font: var(--second); color: var(--words3); }
+.usage-theirs > p, .usage-group > p { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 10px; margin-bottom: 2px; font: var(--second); color: var(--words3); }
+.usage-group:first-child > p { margin-top: 0; }
+.usage-no { margin-top: 8px; font: var(--second); color: var(--words3); }
 .usage-of { text-align: right; color: var(--words); }
 .usage-until { white-space: nowrap; text-align: right; color: var(--words3); }
 /* What is nearly used up is the brightest of them. */
 .usage-limit .usage-full div { background: var(--words3); }
 .usage-nearly .usage-full div { background: var(--words); }
 .usage-nearly { color: var(--words); }
-/* Who could come too is the last card, beside one or below them all. */
-.usage-plans > .usage-wide { grid-column: 1 / -1; }
 .usage-more + .usage-joins { margin-top: 6px; }
-.usage-none + .usage-plans { margin-top: 16px; }
-.usage-joins { align-self: start; padding-bottom: 12px; }
+.usage-none + .usage-joins { margin-top: 16px; }
+.usage-joins { padding-bottom: 12px; }
 .usage-joined { margin: 0 0 0 -10px; }
 .usage-wide .usage-joined { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
 .usage-wide .usage-joined.usage-only { grid-template-columns: minmax(0, 1fr); }
 .usage-join-line { display: flex; align-items: center; }
-.usage-join { flex: 1; min-width: 0; text-align: left; }
+.usage-join { flex: 1; min-width: 0; gap: 9px; padding-right: 6px; text-align: left; }
 .usage-dots { flex: none; color: var(--words3); }
 .usage-dots:hover, .usage-dots:focus-visible { color: var(--words); }
 .usage-join .usage-more-of { margin-left: 8px; }
 .usage-does { flex: none; font: var(--second); color: var(--words3); }
 .usage-join:hover .usage-does, .usage-join:focus-visible .usage-does { color: var(--words); }
-.usage-joins .usage-more { margin-left: 15px; }
-.usage-seats > .usage-more { margin: 6px 0 0 8px; }
-.usage-besides { display: flex; gap: 10px; margin: 18px 0 0; padding-left: 18px; font: var(--second); color: var(--words3); }
+.usage-joins .usage-more { margin-left: 14px; }
+.usage-seats > .usage-more { margin: 6px 0 0 -10px; }
+.usage-besides { display: flex; gap: 10px; margin: 18px 0 0; font: var(--second); color: var(--words3); }
 .usage-besides { flex-wrap: wrap; row-gap: 4px; align-items: center; }
 .usage-beside-one > span { display: flex; align-items: center; gap: 6px; }
 .usage-besides > span:first-child { flex: none; color: var(--words2); }
@@ -142,11 +147,13 @@
   .usage-model, .usage-each.usage-of-day { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto; }
 }
 @container pane (max-width: 640px) {
-  .usage-in { width: calc(100% - 40px); }
+  .usage-in { width: calc(100% - 72px); }
   .usage-cost, .usage-share { display: none; }
   .usage-numbers { grid-template-columns: 58px; }
   .usage-words { grid-template-columns: repeat(2, auto); justify-content: start; column-gap: 40px; }
-  .usage-plans, .usage-wide .usage-joined { grid-template-columns: minmax(0, 1fr); }
+  .usage-plans { flex-direction: column; align-items: stretch; }
+  .usage-column { display: contents; }
+  .usage-wide .usage-joined { grid-template-columns: minmax(0, 1fr); }
 }
 @container pane (max-width: 480px) {
   .usage-provider { grid-template-columns: 15px minmax(0, 1fr) auto 12px; }
@@ -159,4 +166,5 @@
   .usage-words { grid-template-columns: auto; }
   .usage-limit, .usage-long .usage-limit { grid-template-columns: minmax(0, 1fr) 34px 98px; }
   .usage-limit > :nth-child(2) { display: none; }
+  .usage-extra { grid-template-columns: minmax(0, 1fr) auto minmax(0, 98px); }
 }

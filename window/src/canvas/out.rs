@@ -12,10 +12,12 @@ use stencil_canvas::model::Id;
 use stencil_canvas::view::{CanvasView, Export, ImageFormat, MenuCommand, menu_items};
 use stencil_kit::{MenuData, MenuItem};
 use stencil_ui::picture::Picture;
+use stencil_ui::text::FontSystem;
 use stencil_ui::{ClipboardData, Document};
 use stencil_window::system::{FileFilter, SaveDialog};
 
-use super::{around, by_name, frames, list, sets};
+use super::agent::Letters;
+use super::{around, by_name, frames, list, names, sets, sight};
 use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{Press, hand, press};
@@ -82,11 +84,11 @@ fn prints(doc: &mut Document, view: &CanvasView, thing: ThingId) {
         let frame = frames::chosen(&it);
         (frame.map(|frame| frames::called(it.doc(), &frame)), frame.and_then(|it| it.name))
     };
-    let made = goes(view, |all, ids, options| {
+    let made = goes(doc, view, |all, ids, options, fonts| {
         // Half of the line of a frame lies outside of it, and its name stands over it.
         let frame = options.frame.map(|it| around(&[it, name.map_or(it, |name| all.bounds(name))]).unwrap_or(it));
         let frame = frame.map(|it| it.outset(LINE));
-        export::svg(all, ids, false, &export::Options { background: false, frame, ..*options }, &mut doc.fonts)
+        export::svg(all, ids, false, &export::Options { background: false, frame, ..*options }, fonts)
     });
     hand(doc, move |n| {
         let Ok(svg) = made else { return n.tell("There is nothing to print.") };
@@ -188,22 +190,29 @@ pub fn is_of_the_window(written: &str) -> bool {
     })
 }
 
-/// What goes out: a frame alone is cut at its edge and has all that is there, and else what is chosen or all of it.
-fn goes<R>(view: &CanvasView, does: impl FnOnce(&Doc, Option<&[Id]>, &export::Options) -> R) -> R {
+/// What goes out, as it is seen close up: a frame alone is cut at its edge and has all that is there, and else what is chosen
+/// or all of it.
+fn goes<R>(
+    doc: &mut Document,
+    view: &CanvasView,
+    does: impl FnOnce(&Doc, Option<&[Id]>, &export::Options, &mut FontSystem) -> R,
+) -> R {
     let (it, options) = (view.editor(), export::Options::default());
+    let is = sight::whole(it.doc(), false, &mut Letters(&mut doc.fonts));
     if let Some(frame) = frames::chosen(&it) {
-        return does(it.doc(), None, &export::Options { frame: Some(frame.lies), ..options });
+        return does(&is, None, &export::Options { frame: Some(frame.lies), ..options }, &mut doc.fonts);
     }
-    let all = frames::with_theirs(&it);
-    does(it.doc(), (!all.is_empty()).then_some(&all[..]), &options)
+    let mut all = frames::with_theirs(&it);
+    all.extend(all.clone().into_iter().flat_map(names::texts).filter(|it| is.shape(*it).is_some()));
+    does(&is, (!all.is_empty()).then_some(&all[..]), &options, &mut doc.fonts)
 }
 
 pub fn svg(doc: &mut Document, view: &CanvasView) -> Result<String, ExportError> {
-    goes(view, |all, ids, options| export::svg(all, ids, true, options, &mut doc.fonts))
+    goes(doc, view, |all, ids, options, fonts| export::svg(all, ids, true, options, fonts))
 }
 
 pub fn picture(doc: &mut Document, view: &CanvasView) -> Result<Picture, ExportError> {
-    goes(view, |all, ids, options| export::picture(all, ids, true, options, &mut doc.fonts, export::SCALE))
+    goes(doc, view, |all, ids, options, fonts| export::picture(all, ids, true, options, fonts, export::SCALE))
 }
 
 pub fn copies_as(doc: &mut Document, view: &CanvasView, format: ImageFormat) {

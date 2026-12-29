@@ -186,16 +186,18 @@ impl Afar {
 
 #[test]
 fn only_those_in_sight_are_asked_for_two_at_a_time_and_nothing_moves_when_they_come() {
-    for (many, shown) in [(0, 0), (1, 1), (5, 5), (200, 8)] {
+    // The last ones stand under the answer before anybody opens its steps, so they are asked for first, and what came for
+    // there is not asked for once more by the row. Of two hundred the row shows the first ones, so two more come.
+    for (many, shown, under) in [(0, 0, 0), (1, 1, 0), (5, 5, 0), (200, 8, 2)] {
         let mut a = read(many);
         assert_eq!(a.s.all(".read-tiny").len(), shown, "{many}: their room is there at once");
         let (was, asked) = (a.stands(), far::asked(&a.s.window.nova));
         assert_eq!(asked.len(), shown.min(2), "{many}");
         if shown > 1 {
-            let newest = [shown - 1, shown - 2].map(|n| kept(a.steps[n]));
-            assert_eq!(asked.iter().map(|it| it.1.clone()).collect::<Vec<_>>(), newest, "from the end of the row");
+            let newest = [many - 1, many - 2].map(|n| kept(a.steps[n]));
+            assert_eq!(asked.iter().map(|it| it.1.clone()).collect::<Vec<_>>(), newest, "from the end");
         }
-        assert_eq!(a.gives_all(), (shown, shown.min(2)), "{many}: each once");
+        assert_eq!(a.gives_all(), (shown + under, shown.min(2)), "{many}: each once");
         assert_eq!((a.tiny(), a.stands()), (shown, was), "{many}");
         // Away and back: they are still here.
         let talk = a.talk;
@@ -205,6 +207,18 @@ fn only_those_in_sight_are_asked_for_two_at_a_time_and_nothing_moves_when_they_c
         a.s.run(300.0);
         assert_eq!((a.gives_all().0, a.tiny()), (0, shown), "{many}: nothing is asked for twice");
     }
+}
+
+/// One that is higher than wide fills its place under the answer with dots of its own.
+#[test]
+fn a_high_one_of_another_computer_is_sharp_under_the_answer() {
+    let mut a = read(1);
+    let (id, _) = far::asked(&a.s.window.nova)[0].clone();
+    let it = png(300, 480);
+    a.gives(id, 0, it.len() as u64, &it);
+    a.s.until("the tiny one", |s| drawn(s, ".read-tiny .seen-stage") == 1);
+    let all = sees::copies(&a.s.window.nova);
+    assert!(all.len() == 2 && all.contains(&[204, 128]), "{all:?}");
 }
 
 #[test]

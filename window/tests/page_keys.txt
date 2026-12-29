@@ -16,7 +16,8 @@ Cmd+G           | next     | next       | next       | nothing
 Cmd+Shift+G     | before   | before     | before     | nothing
 Cmd+R           | again    | again      | again      | nothing
 Cmd+Shift+R     | afresh   | afresh     | afresh     | nothing
-Cmd+Shift+A     | gives    | gives      | gives      | nothing
+Cmd+Shift+J     | gives    | gives      | gives      | nothing
+Cmd+Shift+A     | waits    | waits      | waits      | waits
 Cmd+L           | address  | address    | address    | nothing
 mac Cmd+[       | back     | back       | back       | nothing
 mac Cmd+]       | forward  | forward    | forward    | nothing

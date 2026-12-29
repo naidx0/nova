@@ -219,10 +219,14 @@ impl Inbox {
         }
     }
 
-    /// All that a source read. Its next look says what is new since then.
+    /// All that a source read. Its next look says what is new since then, and what it reads again takes the place of what
+    /// was not written yet.
     pub fn keeps(&self, source: &str, all: Vec<Came>) {
         if !all.is_empty() {
-            crate::lock(&self.kept).entry(source.into()).or_default().extend(all);
+            let mut kept = crate::lock(&self.kept);
+            let had = kept.entry(source.into()).or_default();
+            had.retain(|it| all.iter().all(|new| new.ext != it.ext));
+            had.extend(all);
         }
     }
 
@@ -303,6 +307,8 @@ impl Inbox {
                 if let Ok(open) = brain.open_to_agents() {
                     *crate::lock(&self.open) = open;
                 }
+                // Else as much of the file stays in memory as the largest thing that was ever done with it took.
+                brain.rests();
                 came
             }
             Err(why) => Err(no(NoCode::Failed, why.clone())),
@@ -372,7 +378,8 @@ impl Host {
             let Ok(Some((question, shown))) = self.inbox.with(|b| b.unsure(now())) else { return };
             // Each question costs something: should this break before the answer is kept, it is not asked again at once.
             self.inbox.silent.store(now(), Relaxed);
-            let Some(it) = self.in_use(agent).read(question, pick.model.clone()).await else { return };
+            let agent = self.in_use(agent);
+            let Some(it) = self.asking(&*agent, agent.read(question, pick.model.clone())).await else { return };
             let model = it.model.or(pick.model.clone()).unwrap_or_default();
             _ = self.inbox.with(|b| b.took(now(), &pick.agent, &model, &it.spent));
             // What it says after the person chose otherwise counts no more.
@@ -553,22 +560,22 @@ impl Host {
     }
 
     /// What the sources of the cards read at their last look, all of it and not only what became a card. Nobody else looks
-    /// into the Inbox between taking it and having it there: the card is there already. What breaks is there the next time.
-    fn from_cards(&self) -> Result<(), No> {
-        let mut kept = crate::lock(&self.inbox.kept);
-        while let Some(one) = kept.first_entry() {
-            let source = one.key();
+    /// into the Inbox between taking it and having it there: the card is there already. What cannot be written says so at
+    /// its source, holds up no other and comes with the next look.
+    fn from_cards(&self) {
+        crate::lock(&self.inbox.kept).retain(|source, all| {
             let name = nova_model::begins_large(source).replace("Github", "GitHub");
-            self.inbox.with(|b| {
+            let done = self.inbox.with(|b| {
                 // People write there, and a talk is a talk.
                 let kind = if source == SLACK { Kind::Message } else { Kind::Service };
                 b.feed(source, kind, &name, "")?;
-                b.put(source, one.get(), None, now())?;
+                b.put(source, all, None, now())?;
                 b.looked(source, now(), "")
-            })?;
-            one.remove();
-        }
-        Ok(())
+            });
+            let Err(no) = done else { return false };
+            _ = self.inbox.with(|b| b.looked(source, now(), &no.words));
+            true
+        });
     }
 
     /// The same, and what became of the cards. And mail of
@@ -579,7 +586,7 @@ impl Host {
         let rows = self.core().store.rows(0).map_err(|e| e.to_string())?;
         let cards: Vec<_> =
             rows.iter().filter_map(|row| if let Row::Decision(it) = row { Some(it) } else { None }).collect();
-        self.from_cards().map_err(why)?;
+        self.from_cards();
         // One that was answered as a card is done here, too.
         let open: HashMap<String, (DecisionId, String)> = cards
             .iter()
@@ -977,7 +984,7 @@ impl Host {
         let done = spawn_blocking(move || match it {
             AskBrain::Look(look) => {
                 // What has a card is found, however short ago somebody looked.
-                _ = host.from_cards();
+                host.from_cards();
                 // Whoever looks sees what an agent said just now.
                 if now() - host.inbox.near.load(Relaxed) > NEAR {
                     host.inbox.near.store(now(), Relaxed);
@@ -1154,7 +1161,7 @@ impl Host {
         }
         self.mailboxes();
         // It finds what the person sees as a card.
-        self.from_cards().map_err(nova_store::Error::No)?;
+        self.from_cards();
         let space = self.space_of(&me);
         Ok((me, space))
     }
@@ -1187,7 +1194,26 @@ impl Host {
         if table.rows == 0 {
             return Ok(format!("Nothing came in that fits. Fewer words, or none, find more.{not}"));
         }
-        Ok(format!("{}\n`inbox` with an id gives all of it.{not}", data("the person's inbox", &table.text)))
+        Ok(format!(
+            "{}\n`inbox` with an id gives all of it, `open` with mail:id leads the person there.{not}",
+            data("the person's inbox", &table.text)
+        ))
+    }
+
+    /// What this one is about, when who asks may read it.
+    pub fn letter(self: &Arc<Self>, thing: ThingId, id: i64) -> nova_store::Result<String> {
+        let (_, space) = self.asks_inbox(thing)?;
+        let title = self.inbox.with(|b| b.title(id, space.as_deref())).map_err(nova_store::Error::No)?;
+        let Some(title) = title else {
+            let not = self.not_open()?;
+            return refuse(
+                NoCode::Missing,
+                format!("There is no such letter that you may read. `inbox` gives each its number.{not}"),
+            );
+        };
+        // Its words stand in the talk now, and anybody can have written them.
+        self.write(Keep::Soon, |w| foreign::comes(w, thing, "your inbox"))?;
+        Ok(words::line(&title))
     }
 
     /// All that was said in one of them, the last of it when that is too long.
@@ -1252,7 +1278,7 @@ impl Host {
         const FEW: &str = "SELECT t.id, t.source, t.title, e.who, datetime(e.at/1000,'unixepoch','localtime'), substr(e.text, 1, 160)
             FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind <> 'agent' ORDER BY e.at DESC LIMIT 6";
         self.mailboxes();
-        _ = self.from_cards();
+        self.from_cards();
         let Ok(brain) = self.inbox.with(|b| b.beside()) else { return vec![] };
         let found = brain.ask(FEW, words, None);
         // The first line has the names of the columns.
@@ -1367,6 +1393,32 @@ pub struct Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Once the first letters of a mailbox had come, 16 MB of the file stayed in memory as long as the engine ran.
+    #[test]
+    fn letters_that_came_do_not_stay_in_memory() {
+        let folder = tempfile::tempdir().unwrap();
+        let inbox = Inbox::open(folder.path());
+        let words = "Some words that somebody wrote. ".repeat(250);
+        let letter = |n: usize| Came {
+            ext: format!("e{n}"),
+            talk: format!("t{n}"),
+            title: format!("Letter {n}"),
+            handle: "ann@example.com".into(),
+            at: now(),
+            text: format!("{n} {words}"),
+            ..Came::default()
+        };
+        let all: Vec<_> = (0..1_500).map(letter).collect();
+        let comes = |b: &mut Brain| {
+            b.feed("mail:a", Kind::Mail, "a", "")?;
+            b.put("mail:a", &all, None, now())
+        };
+        assert_eq!(inbox.with(comes).unwrap(), all.len());
+        // SAFETY: it takes nothing and says a number.
+        let holds = unsafe { rusqlite::ffi::sqlite3_memory_used() };
+        assert!(holds < 2 << 20, "{holds} bytes");
+    }
 
     #[test]
     fn a_plan_is_used_up_until_its_stretch_begins_anew_and_only_for_whom_it_counts() {

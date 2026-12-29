@@ -191,6 +191,20 @@ impl World {
         }
     }
 
+    /// How often something reached the window's loop in this time.
+    pub fn woken(&self, time: Duration) -> usize {
+        let end = Instant::now() + time;
+        let left = || end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero());
+        let turns = std::iter::from_fn(|| {
+            let end = NSDate::dateWithTimeIntervalSinceNow(left()?.as_secs_f64());
+            // SAFETY: the plain loop of this thread. It comes back when it did something, or at the end.
+            Some(autoreleasepool(|_| {
+                NSRunLoop::currentRunLoop().runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &end)
+            }))
+        });
+        turns.count()
+    }
+
     pub fn heard(&self, id: PageId, so: impl Fn(&News) -> bool) -> bool {
         self.news.borrow().iter().any(|(page, news)| *page == id && so(news))
     }

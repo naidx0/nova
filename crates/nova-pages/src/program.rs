@@ -99,6 +99,7 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             now: board.now.take(),
             pictures: std::mem::take(&mut board.pictures),
             seen: board.shot.take(),
+            sign_in: board.sign_in.take(),
         }
     })
 }

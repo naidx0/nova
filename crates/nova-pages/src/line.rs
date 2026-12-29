@@ -152,6 +152,8 @@ pub struct Board {
     pub lines: Vec<String>,
     pub pictures: Vec<String>,
     pub shot: Option<String>,
+    /// Whether one signs in on a page that it made a picture of. `None`: it made none.
+    pub sign_in: Option<bool>,
     /// What the program did to the page so far, and what it is at now.
     pub did: nova_program::Did,
 }
@@ -170,6 +172,7 @@ impl Board {
         self.lines.clear();
         self.did = Default::default();
         self.pictures.clear();
+        self.sign_in = None;
         fresh
     }
 

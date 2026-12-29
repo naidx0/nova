@@ -20,6 +20,14 @@ pub(crate) struct Looked {
     found: Vec<Found>,
 }
 
+/// What the person wants to see of a talk, which may not have been read so far back yet.
+#[derive(Clone, Copy)]
+pub(crate) enum Seek {
+    Item(ItemId),
+    /// The message that this line quotes.
+    Wish(ItemId),
+}
+
 pub(crate) struct Place {
     thing: ThingId,
     item: Option<ItemId>,
@@ -135,21 +143,32 @@ impl Desk {
     /// Opens a thread at this item. When the row is there, `Show::At` says which one it is.
     pub fn go_to(&mut self, thing: ThingId, item: Option<ItemId>) {
         self.visit(View::Thing(thing));
-        self.seek = item.map(|item| (thing, item));
+        self.seek = item.map(|item| (thing, Seek::Item(item)));
+    }
+
+    /// To the person's own message that this line of Nova's talk quotes.
+    pub fn go_to_wish(&mut self, thing: ThingId, quote: ItemId) {
+        self.visit(View::Thing(thing));
+        self.seek = Some((thing, Seek::Wish(quote)));
     }
 
     /// One step nearer to the item the person wants to see.
     pub(crate) fn step_to(&mut self) {
-        let Some((thing, item)) = self.seek else { return };
+        let Some((thing, seek)) = self.seek else { return };
         let gone = self.front() != View::Thing(thing);
         let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.coming()) else {
             self.seek = self.seek.filter(|_| !gone);
             return;
         };
-        match chat.row_of(item) {
+        let (item, session) = match seek {
+            Seek::Item(item) => (Some(item), None),
+            Seek::Wish(quote) => chat.quoted(quote).unwrap_or_default(),
+        };
+        match item.and_then(|item| chat.row_of(item)) {
             None if chat.older() => return self.scrolled_up(thing),
             Some(row) => self.show(Show::At { thing, row }),
-            None => {}
+            // It quotes no message, only what the work was called.
+            None => session.into_iter().for_each(|it| self.go(View::Thing(it))),
         }
         self.seek = None;
     }

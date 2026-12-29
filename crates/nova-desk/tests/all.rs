@@ -9,20 +9,24 @@ mod bundles;
 mod came;
 mod does;
 mod drafts;
+mod habits;
 mod health;
 mod helpers;
 mod hints;
 mod inbox;
+mod learns;
 mod names;
 mod notice;
 mod opens;
 mod plans;
 mod real;
+mod saw;
 mod sees;
 mod shots;
 mod skills;
 mod storm;
 mod swap;
+mod turns;
 mod waits;
 
 #[test]

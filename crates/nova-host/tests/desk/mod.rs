@@ -197,6 +197,8 @@ pub struct Window {
     pub waits: Vec<brain::Talk>,
     /// How often it said so.
     pub waits_said: usize,
+    /// What changed with the programs of agents, the last at the end.
+    pub renewals: Vec<Renewal>,
     pub cuts: Vec<uuid::Uuid>,
     /// Who may use a sign-in of the person's.
     pub may: Vec<(ThingId, String, SiteMay)>,
@@ -262,6 +264,7 @@ impl Window {
             jobs: vec![],
             waits: vec![],
             waits_said: 0,
+            renewals: vec![],
             cuts: vec![],
             may: vec![],
             got: vec![],
@@ -313,7 +316,9 @@ impl Window {
                     match row {
                         Row::Thing(thing) => {
                             let old = self.things.insert(thing.id, thing.clone());
-                            assert!(old.is_none_or(|o| o.rev <= thing.rev), "a row went back in time");
+                            if let Some(old) = old.filter(|old| old.rev > thing.rev) {
+                                panic!("a row went back in time, from {old:?} to {thing:?}");
+                            }
                         }
                         Row::Room(_) => {}
                         Row::Gone(Gone::Thing(thing)) => {
@@ -378,6 +383,7 @@ impl Window {
             Down::Plans(it) => self.used = it,
             Down::Devices(_) | Down::Busy(_) | Down::Does { .. } => {}
             Down::Jobs(it) => self.jobs = it,
+            Down::Renewal(it) => self.renewals.push(it),
             Down::Waits(it) => (self.waits, self.waits_said) = (it, self.waits_said + 1),
             Down::Page(ask) => self.pages.push(ask),
             Down::Window(ask) => self.windows.push(ask),
@@ -462,7 +468,10 @@ impl Window {
                 }
                 Ok(None) => panic!("the link ended before: {what}"),
                 Err(_) if Instant::now() < quiet.min(last) => {}
-                _ => panic!("never came: {what}\n{:#?}\n{:#?}\n{:#?}", self.things, self.items, self.servers),
+                _ => panic!(
+                    "never came: {what}\n{:#?}\n{:#?}\n{:#?}\n{:#?}",
+                    self.things, self.items, self.servers, self.decisions
+                ),
             }
         }
     }

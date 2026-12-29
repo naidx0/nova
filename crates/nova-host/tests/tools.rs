@@ -1145,7 +1145,7 @@ async fn what_it_opens_belongs_to_its_session_however_it_asked() {
     let mut p = Place::new();
     let space = p.project("shop").await;
     let one = p.thread(space, "Opens").await;
-    let open = |what: &str, how: &str| tool("open", json!({ "what": what, "as": how }));
+    let open = |what: &str, how: &str| tool("open", json!({ "what": what, "as": how, "asked": true }));
     let said = p.does(one, &[open("example.com", "tab"), open("example.org", "beside")].join("\n")).await;
     // The owner, 25 December: nothing that an agent opens goes to the row of tabs on top.
     assert!(said.iter().all(|it| it.contains("beside this session")), "{said:?}");
@@ -1962,8 +1962,13 @@ async fn it_reads_a_page_and_works_on_it_in_the_window_that_has_it() {
     let said = p.does(one, &read).await;
     assert!(said[0].contains("No window of Nova shows this page now"), "{said:?}");
 
-    let answer =
-        |text: &str| PageAnswer { ok: true, text: text.into(), pictures: vec!["AAAA".into()], ..Default::default() };
+    let answer = |text: &str| PageAnswer {
+        ok: true,
+        text: text.into(),
+        pictures: vec!["AAAA".into()],
+        sign_in: Some(true),
+        ..Default::default()
+    };
     let run = tool("run", json!({"page": short(page.0), "program": "press(\"Pay\"); return read()"}));
     // It comes to the one window that has the page, also when that says so only after the call.
     p.w.say(one, &format!("{read}\n{read}\n{run}")).await;
@@ -1995,6 +2000,11 @@ async fn it_reads_a_page_and_works_on_it_in_the_window_that_has_it() {
     assert!(third.starts_with("This did not go to its end.\n<data ") && third.contains("There is no Pay"), "{third}");
     let did = p.did(one);
     assert!(did.contains(&(What::Ran, Some(page), "Till".into())), "{did:?}");
+    let signs = |i: &Item| if let Body::Did(d) = &i.body { d.picture.as_ref().and(d.sign_in) } else { None };
+    assert!(
+        p.w.all(one).filter_map(signs).all(|it| it) && p.w.all(one).any(|it| signs(it).is_some()),
+        "one signs in there"
+    );
     assert!(p.w.cuts.is_empty() && other.pages.is_empty());
 }
 
@@ -2814,6 +2824,34 @@ async fn a_drawing_on_another_computer_is_none_and_nobody_looks_there() {
     let said = p.w.words(one).join("\n");
     assert!(said.contains("A drawing lies in a folder of your project"), "{said}");
     assert!(p.w.pages.is_empty(), "{:?}", p.w.pages);
+}
+
+/// It comes back only as a row, so the row says that there is something new, until the person had it in front of them.
+#[tokio::test]
+async fn what_comes_onto_a_drawing_that_the_person_closed_says_that_it_is_new() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    let mut page = None;
+    for (n, unseen) in [false, true, false].into_iter().enumerate() {
+        p.w.say(one, &steps_on("Launch.canvas.stx")).await;
+        p.w.until("the steps", |w| w.pages.len() == n + 1).await;
+        let ask = p.w.pages[n].clone();
+        assert_eq!(*page.get_or_insert(ask.page), ask.page);
+        std::fs::write(p.folder.path().join("shop/Launch.canvas.stx"), DRAWN).unwrap();
+        let drew = tools::Drew { name: "Supplier".into(), shapes: vec!["a1".into()], ..Default::default() };
+        let answer = PageAnswer { ok: true, text: "a1 box".into(), drew: Some(drew), ..Default::default() };
+        p.w.send(Up::Paged { id: ask.id, answer });
+        p.w.until("the end of the turn", |w| !w.busy(one)).await;
+        let last = p.w.all(one).filter_map(|it| if let Body::Did(did) = &it.body { did.drew.clone() } else { None });
+        assert_eq!((last.last().unwrap().unseen, p.w.things[&ask.page].behind), (unseen, unseen), "{n}");
+        if n == 0 {
+            p.w.ok(Act::Settle { id: ask.page, settled: true }).await;
+        } else if n == 1 {
+            p.w.send(Up::Keeps(vec![ask.page]));
+            p.w.until("they have seen it", |w| !w.things[&ask.page].shut).await;
+        }
+    }
 }
 
 /// It was begun, nothing came onto it, and it stayed as an empty file and a tab.

@@ -17,7 +17,8 @@ use stencil_ui::{Document, NodeId, ui};
 use uuid::Uuid;
 
 use super::agent::{self, Step};
-use super::{Hand, Visits, around, differs, luck};
+use super::frames::root;
+use super::{Hand, Visits, around, differs, luck, sight};
 use crate::nova::Nova;
 use crate::press::{hand, press};
 
@@ -170,6 +171,7 @@ impl Sketch {
     fn new(doc: &mut Document, at: NodeId) -> Self {
         let editor = Editor::new(Snapshot::default(), 0);
         let view = CanvasView::mount(doc, at, editor, Options { keys: false, chrome: false });
+        sight::shows(doc, &view);
         Self { view, of: (Uuid::nil(), 0) }
     }
 }
@@ -187,6 +189,7 @@ pub fn draw(
         if let Some(it) = is.take() {
             it.view.remove(doc);
             hand_.sketch.set(None);
+            hand_.over.take();
             under(doc, view, false);
             view.run(doc, Command::Tool(Tool::Select));
         }
@@ -217,6 +220,7 @@ pub fn draw(
             under(doc, view, true);
         }
         let is = is.get_or_insert_with(|| Sketch::new(doc, at));
+        hand_.over.replace(Some(is.view.clone()));
         is.of = of;
         is.view.reset(doc, to);
         hand_.sketch.set(new);
@@ -251,7 +255,6 @@ fn gone(nova: &mut Nova, thing: ThingId, id: Uuid) {
 /// Both in one picture, and where the new is.
 fn over(now: &Snapshot, to: &Snapshot) -> (Snapshot, Option<DRect>) {
     let (was, is) = (Doc::new(now.clone()), Doc::new(to.clone()));
-    let root = |doc: &Doc, id: Id| std::iter::successors(Some(id), |it| doc.parent(*it)).last().unwrap_or(id);
     let (mut new, mut old) = (HashSet::new(), HashSet::new());
     for op in differs(now, to).ops {
         let id = match op {
@@ -286,6 +289,10 @@ fn over(now: &Snapshot, to: &Snapshot) -> (Snapshot, Option<DRect>) {
         if !matches!(it.kind, Kind::Group) {
             it.opacity *= GOES;
         }
+        // Without the mark of its line it is no frame, or one would go to it.
+        if let Kind::Geo(it) = &mut it.kind {
+            it.label.style.underline &= !it.label.text.is_empty();
+        }
         if let Kind::Arrow(arrow) = &mut it.kind {
             for bind in [&mut arrow.start, &mut arrow.end].into_iter().filter_map(|it| it.bind.as_mut()) {
                 bind.target = named.get(&bind.target).copied().unwrap_or(bind.target);
@@ -310,9 +317,12 @@ pub fn takes(nova: &mut Nova, thing: ThingId) {
             Ok(done) => {
                 // They have just looked at it. No hand has to go over it again.
                 nova.see::<Visits>().0.borrow_mut().remove(&thing);
+                let (wrote, gone) = (done.wrote.clone(), done.gone);
                 let took = Took::new(done.wrote, None);
                 will_say(nova);
                 hand(doc, move |n| {
+                    super::replaced::drew(n, thing, &wrote, &done.all);
+                    super::replaced::went(n, thing, it.id, gone);
                     undoes_none(n, thing, &done.all);
                     changes(n, |all| {
                         all.became.insert(of, Became::Taken);

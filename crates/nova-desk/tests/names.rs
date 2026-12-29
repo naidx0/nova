@@ -32,7 +32,6 @@ fn agent(name: &str, label: &str) -> AgentInfo {
             is: None,
         }],
         can: Can { shorten: true, ..Can::default() },
-        tried: String::new(),
         says_who: true,
         sign_in: String::new(),
         ..AgentInfo::default()

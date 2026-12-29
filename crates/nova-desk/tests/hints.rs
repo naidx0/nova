@@ -420,3 +420,68 @@ fn how_long_a_key_takes() {
         all[all.len() - 1]
     );
 }
+
+/// Also when many words of one message were passed over: that is one message.
+#[test]
+fn words_that_nobody_takes_rest_until_the_next_day() {
+    let mut w = World::new(&[]);
+    let mut message = |seen: bool, taken: bool| {
+        w.app.desk.typed(w.talk, "what is the difference");
+        assert!(!w.app.desk.word_seen(w.talk), "it is another message");
+        if seen {
+            (0..12).for_each(|_| w.app.desk.word_was(w.talk, false));
+        }
+        if taken {
+            w.app.desk.word_was(w.talk, true);
+            w.app.desk.word_was(w.talk, false);
+        }
+        w.app.desk.send(w.talk, None);
+        w.rest();
+        w.app.desk.offers_words()
+    };
+    for n in 0..30 {
+        assert!(message(false, false), "{n}: nothing was offered");
+    }
+    for _ in 0..9 {
+        assert!(message(true, false));
+    }
+    assert!(message(true, true), "one was taken");
+    for n in 0..9 {
+        assert!(message(true, false), "{n}, and it counts anew");
+    }
+    assert!(!message(true, false), "ten in a row");
+    assert!(w.app.desk.helps(Help::Words), "the switch of the person stands as it was");
+    w.app.now += 24 * 3_600_000;
+    w.rest();
+    assert!(w.app.desk.offers_words(), "the next day");
+}
+
+/// A guess is seldom typed letter for letter, so one that was passed over says little. Ten in a row do.
+#[test]
+fn guesses_that_nobody_takes_rest_until_the_next_day() {
+    let mut w = World::new(&[]);
+    let mut turn = |says: &str| {
+        w.app.desk.typed(w.talk, says);
+        w.app.desk.send(w.talk, None);
+        w.rest();
+        w.all[0].add(w.talk, Body::Words { text: "It is done.".into(), done: true });
+        let offers = Some("run the test".into());
+        w.all[0].add(w.talk, Body::Ended(Ended { why: Why::Done, offers, ..Ended::default() }));
+        w.rest();
+        w.app.desk.next(w.talk).map(|it| it.1)
+    };
+    let guess = Some("run the test".to_owned());
+    assert_eq!(turn("begin"), guess, "the first is shown at once");
+    for n in 0..9 {
+        assert_eq!(turn("something else"), guess, "{n}");
+    }
+    assert_eq!(turn("run the test and tell me"), guess, "it was taken, and written on");
+    for n in 0..9 {
+        assert_eq!(turn("something else"), guess, "{n}, and it counts anew");
+    }
+    assert_eq!(turn("something else"), None, "ten in a row");
+    assert_eq!(turn("something else"), None);
+    w.app.now += 24 * 3_600_000;
+    w.rest();
+    assert_eq!(w.app.desk.next(w.talk).map(|it| it.1), guess, "the next day");
+}

@@ -21,9 +21,9 @@ pub const ROW: &str = "pictures";
 const LARGE: [f32; 2] = [760.0, 520.0];
 const OF_TWO: [f32; 2] = [800.0, 520.0];
 const IN_A_ROW: [f32; 2] = [360.0, 150.0];
-/// So many are kept, and so many bytes of them.
+/// So many are kept, and so many bytes of them: two that lie on each other.
 const KEPT: usize = 32;
-const WEIGH: usize = 24 << 20;
+const WEIGH: usize = 16 << 20;
 
 /// `shots/before.png | Before`.
 #[derive(Debug, PartialEq)]

@@ -610,9 +610,13 @@ impl Kept {
             | Down::SetHere(_)
             | Down::PageCut { .. }
             | Down::PageMay { .. } => true,
-            Down::Devices(_) | Down::Plans(_) | Down::Rights(_) | Down::Jobs(_) | Down::Waits(_) | Down::Busy(_) => {
-                true
-            }
+            Down::Devices(_)
+            | Down::Plans(_)
+            | Down::Rights(_)
+            | Down::Jobs(_)
+            | Down::Waits(_)
+            | Down::Renewal(_)
+            | Down::Busy(_) => true,
         }
     }
 

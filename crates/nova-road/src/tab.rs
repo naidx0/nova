@@ -1046,6 +1046,7 @@ mod tests {
             text: "Which one?",
             why: "Closing time",
             wants: None,
+            allows: false,
             always: None,
             choices: &choices,
             many: false,

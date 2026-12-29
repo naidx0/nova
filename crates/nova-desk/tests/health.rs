@@ -24,7 +24,6 @@ fn info(signed_in: bool) -> AgentInfo {
         signed_in: Some(signed_in),
         models: vec![],
         can: Can::default(),
-        tried: String::new(),
         says_who: true,
         sign_in: String::new(),
         ..AgentInfo::default()
@@ -762,6 +761,85 @@ fn a_hanging_server_says_after_ten_seconds_what_it_waits_for_and_when_it_gives_u
     assert_eq!(c.stands(&w.app.desk, ConnRow::Server(prog)).about, "loading, gives up in 45 s");
 }
 
+/// A service was connected, every look there failed, and its row only said what the service is for.
+#[test]
+fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
+    use nova_desk::connected::{Connected, Does, Row as ConnRow};
+    use nova_model::servers::{Brings, Reach, Went, Works};
+    let mut w = World::new();
+    let id = ServerId::new();
+    let one = |what: &str, went: Went| Brings { what: what.into(), tool: None, went };
+    let wants = || Went::Wants(vec!["view".into()]);
+    let mut seen = |id: ServerId, at: &str, works: Works, mail: Option<bool>, brings: Vec<Brings>| {
+        let it = Server {
+            id,
+            rev: 0,
+            name: "mine".into(),
+            reach: Reach::Address(at.into()),
+            keys: vec![],
+            login: None,
+            on: true,
+            not_in: vec![],
+            works,
+            tools: vec![nova_model::servers::Tool { name: "look".into(), about: String::new(), reads: true }],
+            mail,
+            agents: false,
+            inbox: false,
+            thinks: false,
+            writes: false,
+            presses: false,
+            apart: false,
+            brings,
+            trying: None,
+            loading: false,
+            made: 0,
+        };
+        w.all[0].write(vec![Row::Server(it)], vec![]);
+        w.rest();
+        let it = Connected::default().stands(&w.app.desk, ConnRow::Server(id));
+        assert!(it.about.split(' ').count() <= 6, "{}", it.about);
+        (it.about, it.bad, it.does)
+    };
+    // While it is tried again there is no tick yet.
+    let tried = seen(id, "https://mcp.linear.app/mcp", Works::Trying, Some(true), vec![one("issues", wants())]);
+    assert_eq!((&*tried.0, tried.1), ("Its issues did not load", true));
+    let mut says = |at: &str, mail, brings| seen(id, at, Works::Yes, mail, brings);
+    let (linear, wispr) = ("https://mcp.linear.app/mcp", "https://api.wisprflow.ai/connect/mcp");
+    let again = || Some(("Try again", Does::Look));
+    // What it needs is there no more, or wants more than Nova knows.
+    let failed = |many: &str| (format!("Its {many} did not load"), true, again());
+    assert_eq!(says(linear, Some(true), vec![one("issues", wants())]), failed("issues"));
+    for (at, brings, many) in [
+        ("https://mcp.notion.com/mcp", vec![one("me", Went::Well), one("pages", Went::NoTool)], "pages"),
+        ("https://mcp.sentry.dev/mcp", vec![one("organizations", Went::Well), one("errors", Went::Refused)], "errors"),
+        ("https://mcp.vercel.com", vec![one("teams", Went::Well), one("projects", wants())], "failed builds"),
+    ] {
+        assert_eq!(says(at, Some(true), brings), failed(many));
+    }
+    // What a part of it does not bring is said, and the rest comes all the same.
+    let notion = |went: [Went; 3]| {
+        let [people, pages, comments] = went;
+        vec![one("me", Went::Well), one("people", people), one("pages", pages), one("comments", comments)]
+    };
+    let mut part = |went| {
+        let it = says("https://mcp.notion.com/mcp", Some(true), notion(went));
+        (it.0, it.1)
+    };
+    assert_eq!(part([Went::Refused, Went::Well, Went::Well]), ("Its names did not load".into(), false));
+    assert_eq!(part([Went::Refused, Went::Well, Went::Refused]), ("Its comments did not load".into(), false));
+    // The person switched that off, or it never brought anything: agents have it.
+    let agents = || ("Your agents can use it".to_owned(), false, None);
+    assert_eq!(says(linear, Some(false), vec![one("issues", wants())]), agents());
+    assert_eq!(says(wispr, None, vec![]), agents());
+    // Before the first look nobody knows.
+    assert_eq!(says(linear, Some(true), vec![]).0, "Loading its issues");
+    let good = says(linear, Some(true), vec![one("issues", Went::Well), one("comments", Went::Well)]);
+    assert_eq!(good, ("New issues come to the Inbox".into(), false, None), "nobody has counted them here");
+    // Talks are the person's own, so with both switches off nobody reads them.
+    let slack = says("https://slack.com/api", Some(false), vec![]);
+    assert_eq!((&*slack.0, slack.1), ("nothing uses it", false));
+}
+
 /// The hour is one of the wall, and what is days away is not called tomorrow.
 #[test]
 fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
@@ -924,6 +1002,11 @@ fn a_card_says_who_takes_the_computer_and_an_older_engine_leaves_that_out() {
             ("Everything else", "4.8 GB")
         ])
     );
+    let three = |w: &World| w.app.desk.memory_parts(&road(0));
+    assert_eq!(
+        three(&w),
+        [("Nova", "256 MB"), ("Web pages", "1.5 GB"), ("Agents", "1.5 GB")].map(|it| (it.0, it.1.into()))
+    );
     assert_eq!(
         says(&w, Fact::Network, Some([31e6, 0.0])),
         own(&[("Network", "2.5 MB/s"), ("Comes in", "2.5 MB/s"), ("Came in, last minute", "31 MB")])
@@ -950,6 +1033,7 @@ fn a_card_says_who_takes_the_computer_and_an_older_engine_leaves_that_out() {
     );
     assert_eq!(says(&later, Fact::Processor, None), own(&[("Processor", "41%"), ("Web pages", ""), ("Nova", "")]));
     assert!(later.app.desk.runs(&road(0), Fact::Memory).is_none(), "the sheet says no old number either");
+    assert_eq!(three(&later), []);
     let lines = |w: &World| -> Vec<(String, String, Vec<String>)> {
         let all = w.app.desk.runs(&road(0), Fact::Processor).unwrap();
         all.into_iter()
@@ -1166,10 +1250,33 @@ fn a_plan_that_another_program_spends_too_stands_once_and_another_account_says_s
     let is = |name: &str, about: &str, many| (name.to_owned(), about.to_owned(), many);
     let (claude, grok) = (is("Claude, Max 5x", "not the account of Claude Code", 1), is("Grok", "", 1));
     w.app.desk.hear(&road(0), Down::Plans(vec![codex, omp.clone()]));
-    assert_eq!(said(&w), [is("Uses your ChatGPT Pro, see Codex", "", 0), claude.clone(), grok.clone()]);
+    assert_eq!(said(&w), [is("Uses Codex", "", 0), claude.clone(), grok.clone()]);
     // What is nowhere else to be seen stands here.
     w.app.desk.hear(&road(0), Down::Plans(vec![omp]));
     assert_eq!(said(&w), [is("ChatGPT, pro", "", 1), claude, grok]);
+}
+
+/// "OMP with only plans that have their own card is one line and no second set of bars."
+#[test]
+fn whoever_only_spends_the_plans_of_other_cards_says_so_in_one_line() {
+    use nova_model::health::{Theirs, Whose};
+    let mut w = World::new();
+    let now = w.app.desk.now();
+    let spans = vec![Span { model: String::new(), minutes: Some(10_080), percent: 12, until: Some(now + 7_200_000) }];
+    let theirs = |of: &str| Theirs { spans: spans.clone(), whose: Whose::Same(of.into()), ..Theirs::default() };
+    let own = |agent: &str, plan: &str| Used {
+        agent: agent.into(),
+        at: now,
+        plan: plan.into(),
+        spans: spans.clone(),
+        ..Used::default()
+    };
+    let omp = Used { agent: "omp".into(), at: now, others: vec![theirs("claude"), theirs("codex")], ..Used::default() };
+    w.app.desk.hear(&road(0), Down::Plans(vec![own("claude", "max"), own("codex", "pro"), omp]));
+    let plans = w.app.desk.seats().plans;
+    let omp = plans.iter().find(|it| it.agent == "omp").unwrap();
+    assert_eq!(omp.about, "Uses Claude Code and Codex");
+    assert!(omp.others.is_empty() && omp.limits.is_empty());
 }
 
 /// It looked as if that was all, and T3 Code said half as much again.
@@ -1337,6 +1444,73 @@ fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest(
     );
 }
 
+/// Codex was updated, and the window named its old version and its old models until it was opened anew. What an engine of
+/// before calls old by a number of its own is only a program that works.
+#[test]
+fn an_update_changes_the_version_and_the_models_at_once_and_no_check_from_before_counts() {
+    let model = |id: &str| ModelInfo { id: id.into(), label: id.into(), efforts: vec![], usual: None, is: None };
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo { models: vec![model("one")], ..info(true) }];
+    w.app.desk.look_again();
+    let part = agent("made-up");
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Old));
+    w.app.desk.check(0, part.clone());
+    w.rest();
+    assert_eq!(w.is(&part), Some(Is::Good));
+
+    let on_its_way =
+        Renewal { agent: "made-up".into(), version: "1.0.0".into(), newer: "1.1.0".into(), ..Renewal::default() };
+    w.app.desk.hear(&road(0), Down::Renewal(Renewal { renewing: true, ..on_its_way.clone() }));
+    let it = &w.app.desk.agents_at(0).unwrap()[0];
+    assert_eq!((it.renewing, &*it.newer, &*it.models[0].id), (true, "1.1.0", "one"));
+
+    let there = Renewal { version: "1.1.0".into(), newer: String::new(), models: vec![model("two")], ..on_its_way };
+    w.app.desk.hear(&road(0), Down::Renewal(there));
+    let it = &w.app.desk.agents_at(0).unwrap()[0];
+    assert_eq!((it.version.as_deref(), it.renewing, &*it.models[0].id), (Some("1.1.0"), false, "two"));
+    assert_eq!(w.is(&part), None, "that check was of the one before");
+
+    w.app.desk.renew(0, "made-up");
+    w.rest();
+    assert!(w.app.ups.iter().any(|up| matches!(up, Up::Get { get: Get::Renew(it), .. } if it == "made-up")));
+}
+
+/// A check said the version that is there now, and the list went on with the one of before, or the other way round.
+#[test]
+fn a_check_and_the_list_say_the_same_version_whichever_came_last() {
+    let mut w = World::new();
+    w.all[0].agents = vec![info(true)];
+    w.app.desk.look_again();
+    w.rest();
+    let version = |w: &World| w.app.desk.agents_at(0).unwrap()[0].version.clone().unwrap();
+    assert_eq!(version(&w), "1.0.0");
+    let part = agent("made-up");
+    w.all[0].agents[0].version = Some("2.1.300".into());
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Good));
+    w.app.desk.check(0, part.clone());
+    w.rest();
+    assert_eq!(version(&w), "2.1.300", "the list is read again");
+    w.all[0].agents[0].version = Some("2.1.301".into());
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!(w.app.desk.health(0, &part).unwrap().1.version, "2.1.301", "and what the check said goes with it");
+
+    // One that has said nothing yet: its check brings the list once, and the next check does not.
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo { version: Some(String::new()), says_who: false, ..info(true) }];
+    w.app.desk.look_again();
+    w.rest();
+    let lists = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Agents, .. })).count();
+    let had = lists(&w);
+    w.all[0].agents[0].version = Some("2.1.300".into());
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Good));
+    for _ in 0..3 {
+        w.app.desk.check(0, part.clone());
+        w.rest();
+    }
+    assert_eq!((lists(&w) - had, version(&w)), (1, "2.1.300".into()));
+}
+
 /// What Nova does by itself and what breaks again and again is one line at its computer.
 #[test]
 fn what_keeps_stopping_stands_at_its_computer() {
@@ -1359,4 +1533,17 @@ fn what_keeps_stopping_stands_at_its_computer() {
         let it = Connected::default().stands(&w.app.desk, Row::This);
         assert_eq!((&*it.about, it.bad), (says, !breaks.is_empty()));
     }
+}
+
+#[test]
+fn a_no_to_updates_by_themselves_is_a_no_after_a_restart_too() {
+    let mut w = World::new();
+    w.all[0].make_nova();
+    w.rest();
+    assert!(!w.app.desk.renews() && w.app.desk.asks_about_updates());
+    w.app.desk.asked_updates(false);
+    assert!(!w.app.desk.asks_about_updates());
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert!(!w.app.desk.renews() && !w.app.desk.asks_about_updates(), "it is asked once");
 }

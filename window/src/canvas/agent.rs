@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,20 +14,25 @@ use nova_model::tools::{Drawn, Drew};
 use nova_model::{PageAnswer, PageAsk, PageWant, ThingId, Up};
 use serde_json::{Map, Value};
 use stencil_canvas::doc::Doc;
-use stencil_canvas::editor::{Batch, Editor, End, Inspect, Make, Measure, ScriptError, StyleEdit};
+use stencil_canvas::editor::{Batch, Editor, End, Inspect, Make, Measure, StyleEdit};
 use stencil_canvas::export;
 use stencil_canvas::geom::DRect;
-use stencil_canvas::model::{Color, Form, Id, Look, Snapshot, Swatch, TextStyle};
+use stencil_canvas::model::{Color, Form, Head, Id, Look, Snapshot, Swatch, TextStyle};
 use stencil_canvas::view::CanvasView;
 use stencil_math::DVec2;
 use stencil_ui::Document;
+use stencil_ui::text::FontSystem;
 use uuid::Uuid;
 
 use super::colors::{self, Ground};
 use super::frames::Frame;
 use super::keeps::{self, Arrives, Keeps, Way};
+use super::replaced::Gone;
+use super::settle::{self, Placed, bad};
 use super::sketch::{Proposal, Proposals, Touches};
-use super::{Away, Visits, around, asks, by_name, frames, hand_of, luck, read, sets, sketch};
+use super::{
+    Away, Visits, around, asks, by_name, frames, hand_of, luck, names, read, reads, replaced, sets, sight, sketch,
+};
 use crate::files;
 use crate::nova::{Nova, Post};
 
@@ -36,14 +42,9 @@ const PICTURE: f64 = 1_568.0;
 const READS: f64 = 0.6;
 /// So many of what was drawn are shown again by a press.
 const LIT: usize = 200;
-const SIZE: DVec2 = DVec2::new(180.0, 100.0);
 const FRAME: DVec2 = DVec2::new(800.0, 500.0);
-const NOTE: DVec2 = DVec2::new(160.0, 160.0);
-/// Lower than this nobody reads letters on a screen, and so high they are well read.
-const LEAST: f64 = 9.0;
-const GOOD: f64 = 12.0;
-/// The room that a drawing has beside a talk, while no pane shows it.
-const ROOM: DVec2 = DVec2::new(800.0, 800.0);
+/// Room for a text of which nobody says how wide it is.
+const TEXT: DVec2 = DVec2::new(180.0, 30.0);
 /// So long after its last picture a window can be found hidden, and so long a picture may take.
 const HIDES: Duration = Duration::from_millis(1_100);
 const LOOKS: Duration = Duration::from_secs(3);
@@ -54,7 +55,67 @@ const FILE: &str = "file";
 
 pub type Step = Map<String, Value>;
 /// What it calls the shapes that it makes.
-type Names = HashMap<String, Id>;
+/// What the steps of one ask call what they made, and what was there to be named before them.
+#[derive(Default)]
+struct Names {
+    own: HashMap<String, Id>,
+    there: RefCell<Option<Rc<There>>>,
+}
+
+/// Each step may name something, so it is gone through once and not for each of them.
+#[derive(Clone)]
+struct There {
+    /// By the name in small letters.
+    frames: HashMap<String, Vec<Id>>,
+    /// All of them, by size.
+    ids: Vec<Id>,
+}
+
+impl Names {
+    fn there(&self, doc: &Doc) -> Rc<There> {
+        let looks = || {
+            super::goes_through(doc.paint_order().len());
+            let (mut frames, mut ids) = (HashMap::<_, Vec<_>>::new(), doc.paint_order().to_vec());
+            for it in frames::all(doc) {
+                frames.entry(small(&frames::called(doc, &it))).or_default().push(it.id);
+                // A frame is nothing that is painted, and an agent hears its id too.
+                ids.push(it.id);
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            Rc::new(There { frames, ids })
+        };
+        self.there.borrow_mut().get_or_insert_with(looks).clone()
+    }
+
+    /// This frame is new, and all else is as it was.
+    fn frame(&self, name: &str, id: Id) {
+        if let Some(it) = self.there.borrow_mut().as_mut().map(Rc::make_mut) {
+            it.frames.entry(small(name)).or_default().push(id);
+            let at = it.ids.partition_point(|it| *it < id);
+            it.ids.insert(at, id);
+        }
+    }
+
+    /// A step did more than to add something new, so other frames may be there now.
+    fn forgets(&self) {
+        self.there.take();
+    }
+}
+
+impl There {
+    /// Those whose id begins so.
+    fn begin(&self, with: &str) -> &[Id] {
+        let is_one = (4..=16).contains(&with.len()) && with.bytes().all(|it| matches!(it, b'0'..=b'9' | b'a'..=b'f'));
+        let end = |fill: char| format!("{with}{}", String::from(fill).repeat(16 - with.len())).parse::<Id>().ok();
+        let Some((first, last)) = is_one.then(|| Some((end('0')?, end('f')?))).flatten() else { return &[] };
+        &self.ids[self.ids.partition_point(|it| *it < first)..self.ids.partition_point(|it| *it <= last)]
+    }
+}
+
+fn small(name: &str) -> String {
+    name.trim().to_lowercase()
+}
 
 /// What agents asked of the drawings here.
 #[derive(Default)]
@@ -121,6 +182,17 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
             };
         }
         stays(&mut steps, &only);
+        // What the person drew goes only with their yes, so what this clears is looked at before it is done.
+        let clears = steps.iter().any(|it| it.contains_key("replace") || it.contains_key("remove"));
+        let tried =
+            (propose && !again || clears).then(|| now(doc, nova, page).and_then(|was| on(doc, &was, &steps, &only)));
+        let clears = matches!(&tried, Some(Ok((made, _))) if replaced::is_theirs(nova, page, &made.wrote));
+        let theirs = if clears && !propose {
+            "\nThe person drew or changed some of what you clear, so they are asked first."
+        } else {
+            ""
+        };
+        let propose = propose || clears;
         let saves = match saves(nova, page, &steps) {
             Ok(it) if !it.is_empty() && propose => Err("Save a set once the person took what is on it.".into()),
             it => it,
@@ -129,8 +201,8 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
             Ok(it) => it,
             Err(why) => return post.send(move |n| answers(n, page, id, Err(why))),
         };
-        let done = if propose && !again {
-            proposes(doc, nova, page, &steps, &only).map(|(name, done)| {
+        let done = match tried.filter(|_| propose) {
+            Some(it) => it.and_then(proposes).map(|(name, done)| {
                 let it = Proposal { id, by, steps, name };
                 post.send(move |n| {
                     sketch::changes(n, |all| {
@@ -139,19 +211,24 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
                     });
                 });
                 done
-            })
-        } else {
-            draws_only(doc, nova, page, &steps, &only)
+            }),
+            None => works(doc, nova, page, |it, m| does(it, m, &steps, &only)),
         };
-        let Done { drew, names, wrote, all } = match done {
+        let Done { drew, names, wrote, moved, gone, all } = match done {
             Ok(it) => it,
             Err(why) => return post.send(move |n| answers(n, page, id, Err(why))),
         };
+        let drew = drew.map(|it| Drew { went: gone.is_some().then_some(id), ..it });
+        let new = reads::new(&wrote);
         if let Some(it) = drew.clone().filter(|it| !propose && it.did != Drawn::Shown) {
             // It can be undone, and its agent hears of that.
             let is = all.clone();
             sketch::will_say(nova);
-            post.send(move |n| sketch::drew(n, (page, by), &it, wrote, &is));
+            post.send(move |n| {
+                replaced::drew(n, page, &wrote, &is);
+                replaced::went(n, page, id, gone);
+                sketch::drew(n, (page, by), &it, wrote, &is);
+            });
         }
         let mut drawn = asks.drawn.borrow_mut();
         drawn.extend([id]);
@@ -160,7 +237,9 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
         let over = drawn.len().saturating_sub(KNOWN);
         drawn.drain(..over);
         drop(drawn);
-        let mut tells = Tells { all: all.clone(), room: room(doc, page), more: String::new(), after: "" };
+        let own = if new.is_empty() { HashSet::new() } else { replaced::from_agents(nova, page) };
+        let (all_, room) = (all.clone(), room(doc, page));
+        let mut tells = Tells { all: all_, room, new, own, more: moved + theirs, after: "" };
         let text = &mut tells.more;
         if again {
             *text += "\nThese steps were done already, and are not done twice. This is what is there now.";
@@ -239,8 +318,8 @@ fn saves(nova: &Nova, page: ThingId, steps: &[Step]) -> Result<Vec<(Value, PathB
 }
 
 fn saved(doc: &mut Document, all: &Doc, names: &Names, what: &Value, to: &Path) -> Result<String, String> {
-    let ids = with_theirs_on(all, find(all, names, what)?);
-    sets::keeps(to, &sets::cut(&mut Letters(doc), &all.snapshot(), &ids)?)?;
+    let ids = with_theirs(all, &Placed::default(), find(all, names, what)?);
+    sets::keeps(to, &sets::cut(&mut Letters(&mut doc.fonts), &all.snapshot(), &ids)?)?;
     Ok(nova_model::plugs::called(&to.to_string_lossy()).to_owned())
 }
 
@@ -275,6 +354,9 @@ fn after(nova: &Nova, wait: Duration, does: impl FnOnce(&mut Nova) + Send + 'sta
 struct Tells {
     all: Arc<Snapshot>,
     room: Option<DVec2>,
+    /// What this ask made anew, and all that agents made.
+    new: reads::New,
+    own: HashSet<Id>,
     more: String,
     after: &'static str,
 }
@@ -283,35 +365,14 @@ impl Tells {
     fn says(self) -> String {
         let all = Doc::new(Arc::unwrap_or_clone(self.all));
         let words = says(&export::file(&all)).unwrap_or_default();
-        words + &self.more + &tiny(self.room, &all).unwrap_or_default() + self.after
+        words + &self.more + &reads::says(self.room, &all, &self.new, &self.own) + self.after
     }
 }
 
 /// How large the pane is that shows it.
-pub(super) fn room(doc: &Document, page: ThingId) -> Option<DVec2> {
+fn room(doc: &Document, page: ThingId) -> Option<DVec2> {
     let size = by_name(doc, page).map(|it| doc.box_size(it.surface()));
     size.map(|it| DVec2::new(it.w.into(), it.h.into())).filter(|it| it.min_element() > 200.0)
-}
-
-/// What to do when most words on it are too small to read at the size where all of it is in sight.
-pub(super) fn tiny(room: Option<DVec2>, all: &Doc) -> Option<String> {
-    let sizes = all.paint_order().iter().filter_map(|id| {
-        let it = all.shape(*id)?;
-        it.kind.text().filter(|it| !it.trim().is_empty())?;
-        Some(f64::from(Inspect::of(it).size?))
-    });
-    let mut sizes: Vec<_> = sizes.collect();
-    sizes.sort_by(f64::total_cmp);
-    let zoom = super::in_sight(&all.content()?, room.unwrap_or(ROOM)).zoom;
-    let most = sizes.get(sizes.len() / 2)? * zoom;
-    (most < LEAST).then(|| {
-        format!(
-            "\nToo small to read: where all of it is in sight, at {:.0} %, most words are {most:.0} points high. Say \
-             \"letters\": {:.0} with shapes that are larger to match, or make it denser: fewer in a row, less room between.",
-            zoom * 100.0,
-            (GOOD / zoom / 2.0).ceil() * 2.0
-        )
-    })
 }
 
 fn answers(nova: &mut Nova, page: ThingId, id: Uuid, it: Result<(String, Vec<String>, Option<Drew>), String>) {
@@ -320,7 +381,7 @@ fn answers(nova: &mut Nova, page: ThingId, id: Uuid, it: Result<(String, Vec<Str
     nova.ask(page, Up::Paged { id, answer: PageAnswer { ok, text, pictures, drew, ..Default::default() } });
 }
 
-/// All of it, or a part with what is around it, and how large it is.
+/// All of it, or a part with what is around it, and how large it is. Where words would be small, only names stand in it.
 fn picture(doc: &mut Document, all: &Doc, part: Option<DRect>) -> Option<(stencil_ui::picture::Picture, f64)> {
     let mut options = export::Options::default();
     let air = options.padding;
@@ -328,13 +389,14 @@ fn picture(doc: &mut Document, all: &Doc, part: Option<DRect>) -> Option<(stenci
     let size = part.or_else(|| all.content())?;
     let long = size.w.max(size.h) + 2.0 * air + 2.0;
     let scale = (PICTURE / long).min(2.0);
-    Some((export::picture(all, None, true, &options, &mut doc.fonts, scale as f32).ok()?, scale))
+    let all = sight::whole(all, scale < READS, &mut Letters(&mut doc.fonts));
+    Some((export::picture(&all, None, true, &options, &mut doc.fonts, scale as f32).ok()?, scale))
 }
 
 /// These steps on a drawing that nobody sees, and what is on it then.
 pub fn on(doc: &mut Document, was: &Snapshot, steps: &[Step], only: &[Id]) -> Result<(Made, Snapshot), String> {
     let mut it = Editor::new(was.clone(), luck());
-    let made = does(&mut it, &mut Letters(doc), steps, only)?;
+    let made = does(&mut it, &mut Letters(&mut doc.fonts), steps, only)?;
     Ok((made, it.doc().snapshot()))
 }
 
@@ -343,6 +405,9 @@ pub struct Done {
     drew: Option<Drew>,
     names: Names,
     pub wrote: Touches,
+    moved: String,
+    /// What was cleared, so that it can come back.
+    pub gone: Option<Gone>,
     /// All that is on it afterwards.
     pub all: Arc<Snapshot>,
 }
@@ -370,37 +435,37 @@ pub fn now(doc: &Document, nova: &Nova, page: ThingId) -> Result<Snapshot, Strin
     Ok(*read(&bytes)?.downcast::<Snapshot>().map_err(|_| "This is no drawing.")?)
 }
 
-/// What it comes to, and nothing is drawn.
-fn proposes(
-    doc: &mut Document,
-    nova: &Nova,
-    page: ThingId,
-    steps: &[Step],
-    only: &[Id],
-) -> Result<(String, Done), String> {
-    let was = now(doc, nova, page)?;
-    let (made, all) = on(doc, &was, steps, only)?;
-    let is = Doc::new(all.clone());
-    let drew = made.tells(&is).filter(|it| it.did != Drawn::Shown);
-    let drew = Drew { did: Drawn::Proposed, ..drew.ok_or("A proposal has to change something.")? };
-    Ok((drew.name.clone(), Done { drew: Some(drew), names: made.names, wrote: vec![], all: Arc::new(all) }))
+/// What it would come to, and nothing is drawn.
+fn proposes((made, all): (Made, Snapshot)) -> Result<(String, Done), String> {
+    let mut done = made.done(&Doc::new(all.clone()), Arc::new(all));
+    let drew = done.drew.as_mut().filter(|it| it.did != Drawn::Shown);
+    let drew = drew.ok_or("A proposal has to change something.")?;
+    if std::mem::replace(&mut drew.did, Drawn::Proposed) == Drawn::Removed {
+        drew.name = format!("to remove {}", drew.name);
+    }
+    Ok((drew.name.clone(), done))
 }
 
 pub(super) fn draws(doc: &mut Document, nova: &Nova, page: ThingId, steps: &[Step]) -> Result<Done, String> {
-    draws_only(doc, nova, page, steps, &[])
+    works(doc, nova, page, |it, m| does(it, m, steps, &[]))
 }
 
-/// The same, and nothing beside these frames is different then.
-fn draws_only(doc: &mut Document, nova: &Nova, page: ThingId, steps: &[Step], only: &[Id]) -> Result<Done, String> {
+/// Does this on the drawing wherever it is: in its pane, behind another tab, or only in its file.
+pub fn works(
+    doc: &mut Document,
+    nova: &Nova,
+    page: ThingId,
+    does: impl FnOnce(&mut Editor, &mut dyn Measure) -> Result<Made, String>,
+) -> Result<Done, String> {
     if let Some(view) = stands(doc, nova, page) {
-        let made = view.edit(doc, |it, m| does(it, m, steps, only))?;
-        // Without pictures no pane looks whether it is time for the disk, and this one may have been the last.
-        let drew = !(made.added.is_empty() && made.changed.is_empty() && made.removed.is_empty());
+        let made = view.edit(doc, does)?;
         // One copy for its file and for the words that its agent reads.
         let hand = hand_of(doc, &view);
         let whole = hand.as_ref().map_or_else(|| Arc::new(view.editor().doc().snapshot()), |it| it.all(&view));
-        if let Some(hand) = hand.filter(|_| drew) {
-            // The kit says only later that something is different.
+        // Without pictures no pane looks whether it is time for the disk, and this one may have been the last.
+        if let Some(hand) = hand.filter(|_| !made.wrote.is_empty()) {
+            // The kit says only later that something is different, and of what came back nothing.
+            hand.touches(made.wrote.iter().map(|it| it.0));
             hand.drew(doc.now);
             hand.gives_these(&view, whole.clone());
         }
@@ -416,14 +481,14 @@ fn draws_only(doc: &mut Document, nova: &Nova, page: ThingId, steps: &[Step], on
             its.1 = points;
             doc.mark_paint(view.root());
         }
-        return Ok(Done { drew: made.tells(all), names: made.names, wrote: made.wrote, all: whole });
+        return Ok(made.done(all, whole));
     }
     if let Some((editor, keeps)) = nova.see::<Away>().0.borrow_mut().get_mut(&page) {
-        let made = does(editor, &mut Letters(doc), steps, only)?;
+        let made = does(editor, &mut Letters(&mut doc.fonts))?;
         files::path(nova, page).map(|it| keeps.lies(it));
         let all = Arc::new(editor.doc().snapshot());
         keeps.gives(all.clone());
-        return Ok(Done { drew: made.tells(editor.doc()), names: made.names, wrote: made.wrote, all });
+        return Ok(made.done(editor.doc(), all));
     }
     let path = files::path(nova, page).filter(|_| nova.desk.is_here(page));
     let path = path.ok_or("This drawing is not on the computer of this window.")?;
@@ -433,15 +498,15 @@ fn draws_only(doc: &mut Document, nova: &Nova, page: ThingId, steps: &[Step], on
     let bytes = nova_model::plugs::read(&path).map_err(|why| files::read::gone(&why))?;
     let was = *read(&bytes)?.downcast::<Snapshot>().map_err(|_| "This is no drawing.")?;
     let mut editor = Editor::new(was.clone(), luck());
-    let made = does(&mut editor, &mut Letters(doc), steps, only)?;
+    let made = does(&mut editor, &mut Letters(&mut doc.fonts))?;
     let all = Arc::new(editor.doc().snapshot());
-    if !steps.is_empty() {
+    if !made.wrote.is_empty() {
         // The next call may come at once, and it reads the file.
         keeps::once(path, way, (crate::plugs::sum(&bytes), was), &all)?;
         // Its pane may have come with it, and read an empty one.
         nova.post().send(move |n| files::wrote(n, page));
     }
-    Ok(Done { drew: made.tells(editor.doc()), names: made.names, wrote: made.wrote, all })
+    Ok(made.done(editor.doc(), all))
 }
 
 /// What the steps came to.
@@ -449,29 +514,60 @@ fn draws_only(doc: &mut Document, nova: &Nova, page: ThingId, steps: &[Step], on
 pub struct Made {
     added: Vec<Id>,
     changed: Vec<Id>,
+    /// Frames that were cleared and stand there for what is new.
+    cleared: Vec<Id>,
     /// It only points at these.
     shown: Vec<Id>,
     names: Names,
     /// Their kinds and words: they are gone.
     removed: Vec<(String, String)>,
+    /// The arrows that led to those, and went with them.
+    along: Vec<Id>,
+    led: Vec<(String, String)>,
     /// Each shape that is different, also an arrow that followed.
-    wrote: Touches,
+    pub wrote: Touches,
+    placed: Placed,
+    /// What lies elsewhere than it wrote.
+    pub moved: String,
+    gone: Option<Gone>,
 }
 
 impl Made {
+    /// What a press brought back.
+    pub fn again(added: Vec<Id>, wrote: Touches, gone: Option<Gone>) -> Self {
+        Self { added, wrote, gone, ..Self::default() }
+    }
+
+    fn done(self, is: &Doc, all: Arc<Snapshot>) -> Done {
+        let drew = self.tells(is);
+        let Self { names, wrote, moved, gone, .. } = self;
+        Done { drew, names, wrote, moved, gone, all }
+    }
+
     fn there<'a>(&'a self, all: &'a Doc) -> impl Iterator<Item = Id> + 'a {
         self.added.iter().chain(&self.changed).chain(&self.shown).copied().filter(|it| all.shape(*it).is_some())
+    }
+
+    /// Without the arrows that are gone already, with what they led to: whoever takes one away after that is right too.
+    fn left(&self, names: &Names, what: &Value) -> Value {
+        let went = |it: &Value| {
+            let name = it.as_str().unwrap_or_default();
+            let is = |id: &Id| names.own.get(name) == Some(id) || name.len() >= 4 && id.to_string().starts_with(name);
+            self.along.iter().any(is)
+        };
+        let all = what.as_array().cloned().unwrap_or_else(|| vec![what.clone()]);
+        all.into_iter().filter(|it| !went(it)).collect()
     }
 
     /// For the line in the talk. What came counts more than what was moved for it.
     fn tells(&self, all: &Doc) -> Option<Drew> {
         let names = |ids: &[Id]| {
             let mut ids: Vec<_> = ids.iter().filter(|it| all.shape(**it).is_some()).copied().collect();
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             ids.retain(|it| seen.insert(*it));
             ids.iter().filter_map(|it| called(all, *it)).collect::<Vec<_>>()
         };
-        let (added, changed) = (names(&self.added), names(&self.changed));
+        let (added, changed) = (names(&[&self.cleared[..], &self.added[..]].concat()), names(&self.changed));
         let (did, told) = match (added.is_empty(), changed.is_empty()) {
             (false, _) => (Drawn::Added, added),
             (_, false) => (Drawn::Changed, changed),
@@ -481,7 +577,7 @@ impl Made {
         };
         let told: Vec<_> = told.iter().map(|it| (it.0.as_str(), it.1.as_str())).collect();
         let shapes = self.there(all).take(LIT).map(|it| it.to_string()).collect();
-        Some(Drew { did, name: drew(&told), shapes })
+        Some(Drew { did, name: drew(&told), shapes, went: None, unseen: false })
     }
 }
 
@@ -494,15 +590,15 @@ pub fn called(all: &Doc, id: Id) -> Option<(String, String)> {
     let is = serde_json::to_value(kind).ok()?;
     let is = is["props"]["form"].as_str().or(is["type"].as_str()).unwrap_or("shape").to_owned();
     let is = FORMS.iter().find(|it| it.1 == is).map_or(is, |it| it.0.to_owned());
-    Some((is, kind.text().unwrap_or_default().to_owned()))
+    Some((is, names::name(kind).unwrap_or_default().to_owned()))
 }
 
 /// How large words are where no pane shows them.
-struct Letters<'a>(&'a mut Document);
+pub(super) struct Letters<'a>(pub(super) &'a mut FontSystem);
 
 impl Measure for Letters<'_> {
     fn measure(&mut self, text: &str, style: &TextStyle, look: Look, width: Option<f64>) -> DVec2 {
-        let it = stencil_canvas::text::layout(&mut self.0.fonts, text, style, look, width);
+        let it = stencil_canvas::text::layout(self.0, text, style, look, width);
         DVec2::new(it.width, it.height)
     }
 }
@@ -524,13 +620,17 @@ pub fn reach(doc: &Doc, only: &[Id]) -> HashSet<Id> {
     only.iter().flat_map(|it| frames::on(doc, *it).into_iter().chain([*it])).collect()
 }
 
-/// Whether this step stayed where the person points. `was`: all that was there, and what of it was in reach.
-fn stayed(doc: &Doc, only: &[Id], was: &(HashSet<Id>, HashSet<Id>), new: &[Id], changed: &[Id]) -> Result<(), String> {
-    let root = |id: &Id| std::iter::successors(Some(*id), |it| doc.parent(*it)).last().unwrap_or(*id);
+/// Whether all of it stayed where the person points. `was`: all that was there, and what of it was in reach.
+fn stayed(doc: &Doc, only: &[Id], was: &(HashSet<Id>, HashSet<Id>), made: &Made) -> Result<(), String> {
     let (now, there) = (reach(doc, only), doc.children(None).iter().copied().collect::<HashSet<_>>());
-    let gone = was.0.iter().filter(|it| !there.contains(it) && !only.contains(it));
-    let left = new.iter().chain(changed).map(root).filter(|it| there.contains(it)).any(|it| !now.contains(&it));
-    let theirs = changed.iter().map(root).filter(|it| was.0.contains(it)).chain(gone.copied());
+    let root = |id: &Id| frames::root(doc, *id);
+    // An arrow from elsewhere goes with what it led to.
+    let gone = was.0.iter().filter(|it| !there.contains(it) && !only.contains(it) && !made.along.contains(it));
+    let new = || made.added.iter().map(root);
+    // Its frame may not be as large yet as it has to be for it.
+    let on = |it: Id| now.contains(&it) || made.placed.is_on(it, only);
+    let left = new().chain(made.changed.iter().map(root)).any(|it| there.contains(&it) && !on(it));
+    let theirs = made.changed.iter().map(root).filter(|it| was.0.contains(it)).chain(gone.copied());
     let names: Vec<_> = only
         .iter()
         .filter_map(|it| frames::of(doc, *it))
@@ -544,7 +644,7 @@ fn stayed(doc: &Doc, only: &[Id], was: &(HashSet<Id>, HashSet<Id>), new: &[Id], 
         ));
     }
     // One that gets larger would take in what lies beside it.
-    let new: HashSet<_> = new.iter().map(root).collect();
+    let new: HashSet<_> = new().collect();
     if now.iter().any(|it| was.0.contains(it) && !was.1.contains(it) && !new.contains(it)) {
         return Err(format!(
             "The frame {names} would then cover what lies beside it. Put less on it, or closer together."
@@ -558,6 +658,7 @@ fn does(it: &mut Editor, m: &mut dyn Measure, steps: &[Step], only: &[Id]) -> Re
     if steps.is_empty() {
         return Ok(Made::default());
     }
+    let m = &mut names::AsSeen(m);
     let chosen = it.selection().to_vec();
     // What the person has begun ends here, as a step of its own.
     drop(it.batch(&mut *m));
@@ -567,6 +668,8 @@ fn does(it: &mut Editor, m: &mut dyn Measure, steps: &[Step], only: &[Id]) -> Re
         && it.doc().revision() != was
     {
         made.wrote = sketch::touches(it);
+        let over = made.placed.lay_over(it.doc());
+        made.gone = Gone::new(it.doc(), &made.wrote, &made.cleared, &made.added, over);
     }
     // The kit chooses what a set brought.
     if steps.iter().any(is_set) {
@@ -581,37 +684,51 @@ fn is_set(step: &Step) -> bool {
 
 fn all_of(it: &mut Editor, m: &mut dyn Measure, steps: &[Step], only: &[Id]) -> Result<Made, String> {
     // What the person chose stays chosen, and what they draw next looks as before.
-    let mut names = Names::new();
+    let mut names = Names::default();
     let mut all = it.batch(&mut *m);
-    let mut made = Made::default();
+    let mut made = Made { placed: Placed::new(only), ..Made::default() };
+    let was = (!only.is_empty()).then(|| {
+        let doc = all.editor().doc();
+        (doc.children(None).iter().copied().collect(), reach(doc, only))
+    });
+    let stays =
+        |all: &Batch, made: &Made| was.as_ref().map_or(Ok(()), |was| stayed(all.editor().doc(), only, was, made));
     for (at, step) in steps.iter().enumerate() {
-        let was = (!only.is_empty()).then(|| {
-            let doc = all.editor().doc();
-            (doc.children(None).iter().copied().collect(), reach(doc, only))
-        });
-        let (new, changed) = (made.added.len(), made.changed.len());
-        let mut done = if is_set(step) {
-            match set(&all, &names, step) {
+        let done = if is_set(step) {
+            match set(&all, &made.placed, &names, step) {
                 Ok((shapes, at, into)) => {
                     // The step stays open for the kit.
                     std::mem::forget(all);
                     let new;
                     (all, new) = sets::puts(&mut *it, &mut *m, &shapes, at);
-                    stands_there(&mut all, &mut names, &mut made, step, &new, into)
+                    stands_there(&mut all, &mut names, &mut made, step, new, into)
                 }
                 Err(why) => Err(why),
             }
         } else {
             one(&mut all, &mut names, &mut made, step)
         };
-        if let Some(was) = was.filter(|_| done.is_ok()) {
-            done = stayed(all.editor().doc(), only, &was, &made.added[new..], &made.changed[changed..]);
+        if !step.get("add").is_some_and(|it| it != "set") {
+            names.forgets();
         }
-        if let Err(why) = done {
+        if let Err(why) = done.and_then(|()| stays(&all, &made)) {
             all.abandon();
             return Err(format!("Nothing was drawn. Step {}: {why}", at + 1));
         }
     }
+    if let Err(why) = made.placed.settles(&mut all).and_then(|()| stays(&all, &made)) {
+        all.abandon();
+        return Err(format!("Nothing was drawn. {why}"));
+    }
+    if !made.led.is_empty() {
+        let led: Vec<_> = made.led.iter().map(|it| (it.0.as_str(), it.1.as_str())).collect();
+        made.moved = format!("\nWhat led there went with it: {}.", drew(&led));
+    }
+    made.moved += &made.placed.says(all.editor().doc());
+    // The ways of the arrows belong to the same step.
+    std::mem::forget(all);
+    made.moved += &settle::leads(it, m, &made.placed, &made.added);
+    drop(it.batch(m));
     made.names = names;
     Ok(made)
 }
@@ -621,8 +738,9 @@ fn one(all: &mut Batch, names: &mut Names, made: &mut Made, step: &Step) -> Resu
         Some(other) => Err(format!("There is no {other:?} here. There is {}.", keys.join(", "))),
         None => Ok(()),
     };
-    let bad = |why: ScriptError| why.to_string();
-    let words = step.get("words").map(|it| it.as_str().map_or_else(|| it.to_string(), str::to_owned));
+    let said = |key: &str| step.get(key).map(|it| it.as_str().map_or_else(|| it.to_string(), str::to_owned));
+    let (words, about, letters) = (said("words"), said("about"), letters(step)?);
+    let own = step.get("id").and_then(Value::as_str).map(str::to_owned);
     let at = place(step, "at")?;
     let size = place(step, "size")?;
     if size.is_some_and(|it| it.min_element() <= 0.0) {
@@ -630,7 +748,7 @@ fn one(all: &mut Batch, names: &mut Names, made: &mut Made, step: &Step) -> Resu
     }
     let into = match step.get("in").map(|it| find(all.editor().doc(), names, it)).transpose()?.as_deref() {
         None => None,
-        Some([id]) => Some(frames::of(all.editor().doc(), *id).ok_or("in is the name of a frame.")?),
+        Some([id]) => Some(frames::of(all.editor().doc(), *id).ok_or("in is the name of a frame.")?.id),
         Some(_) => return Err("in is one frame.".into()),
     };
     if let Some(ids) = step.get("show") {
@@ -643,100 +761,150 @@ fn one(all: &mut Batch, names: &mut Names, made: &mut Made, step: &Step) -> Resu
         made.shown.extend(find(all.editor().doc(), names, ids)?);
         return Ok(());
     }
-    if let Some(ids) = step.get("remove") {
+    if let Some(what) = step.get("replace") {
+        known(&["replace", "id", "size", "words"])?;
+        let doc = all.editor().doc();
+        let [id] = find(doc, names, what)?[..] else { return Err("replace is the name of one frame.".into()) };
+        let is = frames::of(doc, id).ok_or("replace is the name of one frame.")?;
+        let called = frames::called(doc, &is);
+        let words = words.filter(|it| !it.trim().is_empty());
+        if let Some(words) = words.iter().find(|it| called_so(doc, it).iter().any(|it| *it != id)) {
+            return Err(format!("There is a frame {words:?} already. Give this one another name."));
+        }
+        made.placed.changes(doc, id);
+        let on = made.placed.on(doc, id);
+        clears(all, made, on)?;
+        if let Some(size) = size {
+            all.reframe(&[is.edge], DRect { w: size.x, h: size.y, ..is.lies }).map_err(bad)?;
+        }
+        if let Some((name, words)) = is.name.zip(words) {
+            all.retext(name, &words).map_err(bad)?;
+        }
+        // Steps after it may still say the old name.
+        names.own.extend(own.into_iter().chain([called]).map(|it| (it, id)));
+        made.placed.cleared(all.editor().doc(), id, size.is_none());
+        made.cleared.push(id);
+        made.changed.push(id);
+        return Ok(());
+    }
+    if let Some(what) = step.get("remove") {
         known(&["remove"])?;
-        let ids = with_theirs(all, find(all.editor().doc(), names, ids)?);
-        made.removed.extend(ids.iter().filter_map(|it| called(all.editor().doc(), *it)));
-        return all.delete(&ids).map(drop).map_err(bad);
+        let doc = all.editor().doc();
+        let ids = with_theirs(doc, &made.placed, find(doc, names, &made.left(names, what))?);
+        return clears(all, made, ids);
     }
     if let Some(ids) = step.get("change") {
-        known(&["change", "in", "at", "size", "words", "letters", "color", "fill"])?;
+        known(&["change", "in", "at", "size", "words", "about", "letters", "color", "fill"])?;
         let ids = find(all.editor().doc(), names, ids)?;
-        for id in &ids {
-            if let Some(it) = frames::of(all.editor().doc(), *id) {
-                changes(all, &it, step, at, size, words.as_deref())?;
-                continue;
+        // Another colour covers nothing.
+        let writes = ["words", "about", "letters"].iter().any(|it| step.contains_key(*it));
+        let moves = writes || ["in", "at", "size"].iter().any(|it| step.contains_key(*it));
+        for id in ids {
+            let doc = all.editor().doc();
+            if moves {
+                made.placed.changes(doc, id);
             }
-            let is = all.editor().doc().bounds(*id);
+            let is = settle::lies(doc, id);
             let wide = size.unwrap_or(DVec2::new(is.w, is.h));
-            let at = match &into {
-                Some(it) => Some(on_it(all, it, at, wide)?),
+            // Not when it is there already.
+            let sits = into.filter(|it| at.is_none() && !made.placed.on(doc, *it).contains(&id));
+            let at = match into {
+                Some(_) if at.is_none() && sits.is_none() => None,
+                Some(it) => Some(on_it(doc, &made.placed, it, at, wide)?),
                 None => at,
             };
-            if at.is_some() || size.is_some() {
-                let (at, size) = (at.unwrap_or(DVec2::new(is.x, is.y)), size.unwrap_or(DVec2::new(is.w, is.h)));
-                all.reframe(&[*id], DRect { x: at.x, y: at.y, w: size.x, h: size.y }).map_err(bad)?;
+            if let Some(it) = frames::of(doc, id) {
+                changes(all, &made.placed, &it, step, at, size, words.as_deref())?;
+            } else {
+                if at.is_some() || size.is_some() {
+                    let at = at.unwrap_or(DVec2::new(is.x, is.y));
+                    all.reframe(&[id], DRect { x: at.x, y: at.y, w: wide.x, h: wide.y }).map_err(bad)?;
+                }
+                if writes {
+                    rewrites(all, id, (words.as_deref(), about.as_deref()), letters)?;
+                }
             }
-            if let Some(words) = &words {
-                all.retext(*id, words).map_err(bad)?;
+            looks(all, &[id], step)?;
+            made.changed.push(id);
+            if size.is_some() {
+                made.placed.sized(id);
             }
-            if let Some(it) = &into {
-                let is = all.editor().doc().bounds(*id);
-                frames::grows(all, it.id, &is).map_err(bad)?;
+            if sits.is_some() {
+                made.placed.sits(all, id, into)?;
+            }
+            if at.is_some() {
+                made.placed.stands(all, id, into)?;
+            } else if moves {
+                made.placed.stays(all.editor().doc(), id);
             }
         }
-        looks(all, &ids, step)?;
-        made.changed.extend(ids);
         return Ok(());
     }
     let Some(kind) = step.get("add").and_then(Value::as_str) else {
-        return Err("It begins with add, change, remove, show or save.".into());
+        return Err("It begins with add, change, replace, remove, show or save.".into());
     };
+    let doc = all.editor().doc();
+    let mut set: Vec<_> = letters.map(StyleEdit::FontSize).into_iter().collect();
     let make = match kind {
         "arrow" | "line" => {
             known(&["add", "id", "from", "to", "words", "letters", "color"])?;
-            let mut end = |key: &str| match step.get(key) {
+            let end = |key: &str| match step.get(key) {
                 Some(it) if it.is_array() => Ok(End::Point(place(step, key)?.unwrap_or_default())),
-                Some(it) => find(all.editor().doc(), names, it)?
+                Some(it) => find(doc, names, it)?
                     .first()
-                    .map(|it| End::Shape(edge(all, *it)))
+                    .map(|it| End::Shape(edge(doc, *it)))
                     .ok_or_else(|| "from what?".into()),
                 None => Err(format!("{kind} needs from and to.")),
             };
-            let (from, to) = (end("from")?, end("to")?);
-            match (kind, from, to) {
+            match (kind, end("from")?, end("to")?) {
                 ("arrow", from, to) => Make::Arrow { from, to, label: words.unwrap_or_default() },
                 (_, End::Point(from), End::Point(to)) => Make::Line { from, to },
-                _ => return Err("A line goes from [x, y] to [x, y]. An arrow can stay at shapes.".into()),
+                // It stays at shapes as an arrow does, and has no head.
+                (_, from, to) => {
+                    set.push(StyleEdit::EndHead(Head::None));
+                    Make::Arrow { from, to, label: words.unwrap_or_default() }
+                }
             }
         }
         "frame" => {
-            known(&["add", "id", "at", "size", "words"])?;
-            let at = at.ok_or("frame needs at.")?;
-            let size = size.unwrap_or(FRAME);
+            known(&["add", "id", "at", "size", "words", "around"])?;
             let name = words.filter(|it| !it.trim().is_empty()).ok_or("frame needs words: its name.")?;
-            if !called_so(all.editor().doc(), &name).is_empty() {
+            if names.there(doc).frames.contains_key(&small(&name)) {
                 return Err(format!("There is a frame {name:?} already. Draw into it with \"in\"."));
             }
-            let id = frames::adds(all, DRect { x: at.x, y: at.y, w: size.x, h: size.y }, &name).map_err(bad)?;
-            if let Some(own) = step.get("id").and_then(Value::as_str) {
-                names.insert(own.to_owned(), id);
-            }
+            let around = step.get("around").map(|it| find(doc, names, it)).transpose()?;
+            let around = around.map(|it| it.iter().map(|it| frames::root(doc, *it)).collect::<Vec<_>>());
+            let id = surrounds(all, made, &name, around, at, size.unwrap_or(FRAME))?;
+            names.frame(&name, id);
+            names.own.extend(own.map(|it| (it, id)));
             made.added.push(id);
             return Ok(());
         }
         "text" => {
             known(&["add", "id", "in", "at", "size", "words", "letters", "color"])?;
-            let at = match &into {
-                Some(it) => on_it(all, it, at, size.unwrap_or(DVec2::new(SIZE.x, 30.0)))?,
-                None => at.ok_or("text needs at, or in and a frame.")?,
+            let wide = size.unwrap_or(TEXT);
+            let at = match into {
+                Some(it) => on_it(doc, &made.placed, it, at, wide)?,
+                None => at.unwrap_or_else(|| made.placed.somewhere(doc, wide)),
             };
             Make::Text { at, text: words.unwrap_or_default(), width: size.map(|it| it.x) }
         }
         kind => {
-            known(&["add", "id", "in", "at", "size", "words", "letters", "color", "fill"])?;
+            known(&["add", "id", "in", "at", "size", "words", "about", "letters", "color", "fill"])?;
             let form = FORMS.iter().find(|it| it.0 == kind).and_then(|it| form(it.1));
             let form = form.ok_or_else(|| format!("There is no {kind:?} to add."))?;
-            let size = size.unwrap_or(if form == Form::Note { NOTE } else { SIZE });
-            let at = match &into {
-                Some(it) => on_it(all, it, at, size)?,
-                None => at.ok_or_else(|| format!("{kind} needs at, or in and a frame."))?,
+            let its = names::written(Some(form), None, words.as_deref(), about.as_deref(), letters)?;
+            let size = size.unwrap_or_else(|| names::size(form, &its));
+            let at = match into {
+                Some(it) => on_it(doc, &made.placed, it, at, size)?,
+                None => at.unwrap_or_else(|| made.placed.somewhere(doc, size)),
             };
             let rect = DRect { x: at.x, y: at.y, w: size.x, h: size.y };
-            Make::Geo { form, rect, label: words.unwrap_or_default() }
+            set = its.edits;
+            Make::Geo { form, rect, label: its.text }
         }
     };
-    let id = all.add(make, &[]).map_err(bad)?;
+    let id = all.add(make, &set).map_err(bad)?;
     // Not in what the person drew with last.
     let kind = all.editor().doc().shape(id).map(|it| it.kind.clone());
     if !matches!(kind, Some(stencil_canvas::model::Kind::Geo(it)) if it.form == Form::Note) {
@@ -746,19 +914,66 @@ fn one(all: &mut Batch, names: &mut Names, made: &mut Made, step: &Step) -> Resu
         all.restyle(&[id], StyleEdit::Width(2.0)).map_err(bad)?;
     }
     looks(all, &[id], step)?;
-    if let Some(it) = &into {
-        let is = all.editor().doc().bounds(id);
-        frames::grows(all, it.id, &is).map_err(bad)?;
-    }
-    if let Some(name) = step.get("id").and_then(Value::as_str) {
-        names.insert(name.to_owned(), id);
-    }
+    names.own.extend(own.map(|it| (it, id)));
     made.added.push(id);
+    if at.is_none() && !step.contains_key("from") {
+        made.placed.frees(id);
+        made.placed.sits(all, id, into)?;
+    }
+    made.placed.stands(all, id, into)
+}
+
+/// These go, and with them the arrows that led there.
+fn clears(all: &mut Batch, made: &mut Made, ids: Vec<Id>) -> Result<(), String> {
+    let doc = all.editor().doc();
+    let along = settle::lead_to(doc, &ids);
+    ids.iter().chain(&along).for_each(|id| made.placed.changes(doc, *id));
+    // What came in this very ask is no loss.
+    let old = ids.iter().filter(|it| !made.added.contains(it));
+    made.removed.extend(old.filter_map(|it| called(doc, *it)));
+    made.led.extend(along.iter().filter_map(|it| called(doc, *it)));
+    made.along.extend(&along);
+    all.delete(&[ids, along].concat()).map_err(bad)?;
+    made.placed.went(all.editor().doc());
     Ok(())
 }
 
+/// A new frame: around these, or at its place around what came there in this ask, or where there is room.
+fn surrounds(
+    all: &mut Batch,
+    made: &mut Made,
+    name: &str,
+    around: Option<Vec<Id>>,
+    at: Option<DVec2>,
+    size: DVec2,
+) -> Result<Id, String> {
+    // An arrow goes where its ends go.
+    let doc = all.editor().doc();
+    let holds = |it: &Id| frames::ends(doc, *it) == [None; 2];
+    let around = around.map(|it| it.into_iter().filter(holds).collect::<Vec<_>>());
+    // Beside what was there its own things have their place first.
+    if around.iter().flatten().any(|it| !made.placed.is_open(*it)) {
+        made.placed.settles(all)?;
+    }
+    let doc = all.editor().doc();
+    let free = around.is_none() && at.is_none();
+    let at = at.unwrap_or_else(|| settle::after(doc, size));
+    let mut lies = DRect { x: at.x, y: at.y, w: size.x, h: size.y };
+    let its = around.clone().unwrap_or_else(|| if free { vec![] } else { made.placed.under(doc, &lies) });
+    let has: Vec<_> = its.iter().map(|it| made.placed.lies(doc, *it).outset(frames::AIR)).collect();
+    if let Some(has) = super::around(&has) {
+        lies = if around.is_some() { has } else { has.union(&lies) };
+    }
+    let id = frames::adds(all, lies, name).map_err(bad)?;
+    if free {
+        made.placed.frees(id);
+    }
+    made.placed.frames(all, id, &its)?;
+    Ok(id)
+}
+
 /// A set that is to be added: what is in it, where it goes, and on which frame.
-fn set(all: &Batch, names: &Names, step: &Step) -> Result<(Snapshot, DVec2, Option<Id>), String> {
+fn set(all: &Batch, placed: &Placed, names: &Names, step: &Step) -> Result<(Snapshot, DVec2, Option<Id>), String> {
     const KNOWN: [&str; 7] = ["add", "set", "id", "in", "at", "words", FILE];
     if let Some(other) = step.keys().find(|it| !KNOWN.contains(&it.as_str())) {
         return Err(format!("There is no {other:?} here. There is {}.", KNOWN[..6].join(", ")));
@@ -767,11 +982,12 @@ fn set(all: &Batch, names: &Names, step: &Step) -> Result<(Snapshot, DVec2, Opti
     let set = sets::opens(file.as_bytes())?;
     let (doc, at) = (all.editor().doc(), place(step, "at")?);
     let Some(into) = step.get("in") else {
-        return Ok((set, at.unwrap_or_else(|| sets::beside(doc)), None));
+        let at = at.unwrap_or_else(|| settle::after(doc, sets::size(&set)));
+        return Ok((set, at, None));
     };
     let [id] = find(doc, names, into)?[..] else { return Err("in is one frame.".into()) };
-    let frame = frames::of(doc, id).ok_or("in is the name of a frame.")?;
-    let at = on_it(all, &frame, at, sets::size(&set))?;
+    let id = frames::of(doc, id).ok_or("in is the name of a frame.")?.id;
+    let at = on_it(doc, placed, id, at, sets::size(&set))?;
     Ok((set, at, Some(id)))
 }
 
@@ -781,11 +997,10 @@ fn stands_there(
     names: &mut Names,
     made: &mut Made,
     step: &Step,
-    new: &[Id],
+    mut new: Vec<Id>,
     into: Option<Id>,
 ) -> Result<(), String> {
-    let bad = |why: ScriptError| why.to_string();
-    let frame = sets::one(all.editor().doc(), new);
+    let frame = sets::one(all.editor().doc(), &new);
     if let Some(words) = step.get("words").and_then(Value::as_str).filter(|it| !it.trim().is_empty()) {
         let frame = frame.and_then(|it| frames::of(all.editor().doc(), it)?.name);
         let name = frame.ok_or("This set is not one frame, so words has nothing to name.")?;
@@ -795,52 +1010,51 @@ fn stands_there(
         all.retext(name, words).map_err(bad)?;
     }
     if let Some(name) = step.get("id").and_then(Value::as_str) {
-        let first = frame.or(if let [one] = new { Some(*one) } else { None });
-        names.insert(name.to_owned(), first.ok_or("This set is several things. Leave out id.")?);
-    }
-    if let Some(into) = into {
-        for id in new {
-            let is = all.editor().doc().bounds(*id);
-            frames::grows(all, into, &is).map_err(bad)?;
-        }
+        let first = frame.or(if let [one] = new[..] { Some(one) } else { None });
+        names.own.insert(name.to_owned(), first.ok_or("This set is several things. Leave out id.")?);
     }
     // What tells of it names the frame, and not each thing on it.
-    let mut new = new.to_vec();
     new.sort_by_key(|it| Some(*it) != frame);
-    made.added.extend(new);
-    Ok(())
+    made.added.extend(&new);
+    made.placed.brings(all, &new, into, !step.contains_key("at"))
+}
+
+/// What this names, of all that is there.
+pub fn finds(all: &Doc, what: &Value) -> Vec<Id> {
+    let each = what.as_array().map_or_else(|| vec![what], |it| it.iter().collect());
+    let names = Names::default();
+    each.into_iter().flat_map(|it| find(all, &names, it).unwrap_or_default()).collect()
 }
 
 /// Where a frame is, its place is counted from there, and without one it goes where there is room.
-fn on_it(all: &Batch, frame: &Frame, at: Option<DVec2>, size: DVec2) -> Result<DVec2, String> {
-    let doc = all.editor().doc();
-    // It may have grown since.
-    let is = frames::of(doc, frame.id).ok_or("This frame is gone.")?;
+fn on_it(doc: &Doc, placed: &Placed, frame: Id, at: Option<DVec2>, size: DVec2) -> Result<DVec2, String> {
+    let is = frames::of(doc, frame).ok_or("This frame is gone.")?;
     match at {
         Some(at) if at.min_element() < 0.0 => Err("With in, at is counted from the corner of the frame.".into()),
         Some(at) => Ok(DVec2::new(is.lies.x, is.lies.y) + at),
-        None => Ok(frames::room(doc, &is, size)),
+        None => Ok(frames::room(&is, &placed.boxes(doc, frame), size)),
     }
 }
 
-/// A frame moves with what lies on it. Its size is its own.
+/// A frame moves with what lies on it. Its size is its own, but nothing falls off it.
 fn changes(
     all: &mut Batch,
+    placed: &Placed,
     it: &Frame,
     step: &Step,
     at: Option<DVec2>,
     size: Option<DVec2>,
     words: Option<&str>,
 ) -> Result<(), String> {
-    let bad = |why: ScriptError| why.to_string();
-    if step.contains_key("in") || step.contains_key("fill") {
+    if ["in", "fill", "about", "letters"].iter().any(|it| step.contains_key(*it)) {
         return Err("A frame has only at, size, words and color.".into());
     }
     if let Some(at) = at {
-        let ids = with_theirs(all, vec![it.id]);
+        let ids = with_theirs(all.editor().doc(), placed, vec![it.id]);
         all.translate(&ids, at - DVec2::new(it.lies.x, it.lies.y)).map_err(bad)?;
     }
     if let (Some(size), Some(is)) = (size, frames::of(all.editor().doc(), it.id)) {
+        let size = size.max(placed.least(all.editor().doc(), it.id));
         all.reframe(&[is.edge], DRect { w: size.x, h: size.y, ..is.lies }).map_err(bad)?;
     }
     if let (Some(words), Some(name)) = (words, it.name) {
@@ -849,29 +1063,54 @@ fn changes(
     Ok(())
 }
 
-fn with_theirs(all: &Batch, ids: Vec<Id>) -> Vec<Id> {
-    with_theirs_on(all.editor().doc(), ids)
-}
-
-fn with_theirs_on(doc: &Doc, ids: Vec<Id>) -> Vec<Id> {
-    let theirs: Vec<_> =
-        ids.iter().filter(|it| frames::of(doc, **it).is_some()).flat_map(|it| frames::on(doc, *it)).collect();
-    let mut seen = std::collections::HashSet::new();
-    ids.into_iter().chain(theirs).filter(|it| seen.insert(*it)).collect()
+/// These, and what is on the frames among them.
+fn with_theirs(doc: &Doc, placed: &Placed, ids: Vec<Id>) -> Vec<Id> {
+    let on = ids.iter().filter(|it| frames::of(doc, **it).is_some()).flat_map(|it| placed.on(doc, *it));
+    let on: Vec<_> = on.collect();
+    let mut seen = HashSet::new();
+    ids.into_iter().chain(on).filter(|it| seen.insert(*it)).collect()
 }
 
 /// An arrow holds on to the line of a frame.
-fn edge(all: &Batch, id: Id) -> Id {
-    frames::of(all.editor().doc(), id).map_or(id, |it| it.edge)
+fn edge(doc: &Doc, id: Id) -> Id {
+    frames::of(doc, id).map_or(id, |it| it.edge)
 }
 
 fn called_so(doc: &Doc, name: &str) -> Vec<Id> {
-    let same = |it: &str| it.trim().to_lowercase() == name.trim().to_lowercase();
-    frames::all(doc).iter().filter(|it| same(&frames::called(doc, it))).map(|it| it.id).collect()
+    let name = small(name);
+    frames::all(doc).iter().filter(|it| small(&frames::called(doc, it)) == name).map(|it| it.id).collect()
 }
 
 fn form(name: &str) -> Option<Form> {
     serde_json::from_value(name.into()).ok()
+}
+
+/// How high the words are to be.
+fn letters(step: &Step) -> Result<Option<f32>, String> {
+    let Some(it) = step.get("letters") else { return Ok(None) };
+    let high = it.as_f64().filter(|it| (4.0..=400.0).contains(it)).ok_or("letters is how high they are: 28.")?;
+    Ok(Some(high as f32))
+}
+
+/// A box gets its name and what is about it, and all else its words.
+fn rewrites(
+    all: &mut Batch,
+    id: Id,
+    (words, about): (Option<&str>, Option<&str>),
+    letters: Option<f32>,
+) -> Result<(), String> {
+    let kind = &all.editor().doc().shape(id).ok_or("This shape is gone.")?.kind;
+    let its = names::label(kind).map(|was| names::written(names::form(kind), Some(was), words, about, letters));
+    let its = its.transpose()?;
+    if its.is_none() && about.is_some() {
+        return Err("Only what has words in it has about.".into());
+    }
+    let text = its.as_ref().map(|it| &*it.text).or(words);
+    if let Some(text) = text {
+        all.retext(id, text).map_err(bad)?;
+    }
+    let edits = its.map_or_else(|| letters.map(StyleEdit::FontSize).into_iter().collect(), |it| it.edits);
+    edits.into_iter().try_for_each(|it| all.restyle(&[id], it).map(drop).map_err(bad))
 }
 
 fn looks(all: &mut Batch, ids: &[Id], step: &Step) -> Result<(), String> {
@@ -890,10 +1129,6 @@ fn looks(all: &mut Batch, ids: &[Id], step: &Step) -> Result<(), String> {
         Some("none") => Some(Ground::None),
         Some(_) => return Err("fill is thin, solid or none.".into()),
     };
-    if let Some(it) = step.get("letters") {
-        let high = it.as_f64().filter(|it| (4.0..=400.0).contains(it)).ok_or("letters is how high they are: 28.")?;
-        all.restyle(ids, StyleEdit::FontSize(high as f32)).map_err(|why| why.to_string())?;
-    }
     if color.is_none() && ground.is_none() {
         return Ok(());
     }
@@ -902,7 +1137,7 @@ fn looks(all: &mut Batch, ids: &[Id], step: &Step) -> Result<(), String> {
         let is = Inspect::of(it);
         let color = color.or(colors::shown(&is).1).unwrap_or_default();
         for edit in colors::edits(color, ground.unwrap_or(colors::of(&it.kind))) {
-            all.restyle(&[*id], edit).map_err(|why| why.to_string())?;
+            all.restyle(&[*id], edit).map_err(bad)?;
         }
     }
     Ok(())
@@ -921,22 +1156,20 @@ fn place(step: &Step, key: &str) -> Result<Option<DVec2>, String> {
 fn find(doc: &Doc, names: &Names, what: &Value) -> Result<Vec<Id>, String> {
     let one = |it: &Value| {
         let name = it.as_str().ok_or("Say its id.")?;
-        if let Some(id) = names.get(name) {
+        if let Some(id) = names.own.get(name).filter(|it| doc.shape(**it).is_some()) {
             return Ok(*id);
         }
-        match called_so(doc, name)[..] {
-            [id] => return Ok(id),
-            [] => {}
-            _ => return Err(format!("Several frames are called {name:?}. Say the id.")),
+        let there = names.there(doc);
+        match there.frames.get(&small(name)).map(Vec::as_slice) {
+            Some([id]) => return Ok(*id),
+            None | Some([]) => {}
+            Some(_) => return Err(format!("Several frames are called {name:?}. Say the id.")),
         }
-        // A frame is nothing that is painted, and an agent hears its id too.
-        let is: Vec<_> = doc.paint_order().iter().copied().chain(frames::all(doc).iter().map(|it| it.id)).collect();
-        let near: Vec<_> = is.iter().filter(|it| name.len() >= 4 && it.to_string().starts_with(name)).collect();
-        match near[..] {
+        match there.begin(name) {
             [id] => Ok(*id),
             [] => Err(format!("There is no shape {name}.")),
             _ => Err(format!("Several begin with {name}: say {} letters.", {
-                let all: Vec<_> = is.iter().map(ToString::to_string).collect();
+                let all: Vec<_> = there.ids.iter().map(ToString::to_string).collect();
                 short(&all.iter().map(String::as_str).collect::<Vec<_>>())
             })),
         }

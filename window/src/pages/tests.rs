@@ -1,7 +1,7 @@
 //! Pages without a screen, so without the engine that draws them: what the window does with keys, words and what a page
 //! says of itself.
 
-use nova_desk::{Hold, Onto, Side, SignIns, Strip, View};
+use nova_desk::{Command, Hold, Onto, Side, SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, Stands, ThingId};
 use nova_pages::{
     Agents, Chord, Dialog, Download, Form, HELLO, Hello, Holder, Keys, Logins, May, News, Offer, PageId, Secret, Start,
@@ -157,7 +157,7 @@ fn each_key_of_a_browser_has_one_owner() {
                 "address" => took && !s.all(".page-types").is_empty(),
                 "pastes" if mods.shift => took,
                 "next" | "before" | "settings" | "last tab" | "tab 1" | "tab 3" | "new tab" | "closes" | "reopens"
-                | "slims" => took,
+                | "slims" | "waits" => took && did.is_empty(),
                 // The page has it first. Whether it comes back is told by a real one.
                 "bold" => !first,
                 _ => !took && did.is_empty(),
@@ -168,6 +168,39 @@ fn each_key_of_a_browser_has_one_owner() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Nova's own keys come first, so what a page has under the same one would never be done there. "Give it to an agent" and
+/// "Next that waits for you" both were Ctrl+Shift+A.
+#[test]
+fn no_key_stands_for_two_things_on_a_page() {
+    let named = [Key::Tab, Key::Enter, Key::Escape, Key::Left, Key::Right, Key::Up, Key::Down];
+    let all = (' '..='~').map(Key::Char).chain(named).chain((1..=12).map(Key::F));
+    let held = [(false, false), (true, false), (false, true), (true, true)];
+    let all = all.flat_map(|key| held.map(|(shift, alt)| (key, Modifiers { primary: true, shift, alt, ..PLAIN })));
+    let mut twice = vec![];
+    let mut pages_own = 0;
+    for (key, mods) in all {
+        let Some(_) = super::keys::does(key, mods) else { continue };
+        pages_own += 1;
+        // There the page grows, and not the window.
+        let grows = |it: &Command| matches!(it, Command::Size(_) | Command::Control);
+        twice.extend(super::keys::command(key, mods).filter(|it| !grows(it)).map(|it| (key, mods.shift, it)));
+    }
+    assert!(pages_own > 20, "it looked at the keys of a page: {pages_own}");
+    assert!(twice.is_empty(), "{twice:?}");
+    // What its menu says is what the key does, and nothing in the menu of the window says the same.
+    for (_, says, keys, _) in super::MENU.iter().filter(|it| !it.2.is_empty()) {
+        let (held, name) = keys.rsplit_once('+').unwrap();
+        let mods = Modifiers { primary: held.contains("Ctrl"), shift: held.contains("Shift"), ..PLAIN };
+        let key = Key::Char(name.chars().next().unwrap().to_ascii_lowercase());
+        assert!(super::keys::does(key, mods).is_some(), "{says}: {keys} does nothing");
+        assert!(!nova_desk::KEYS.iter().any(|it| it.0 == *keys), "{says}: {keys} is Nova's");
+    }
+    let mut once: Vec<_> = nova_desk::KEYS.iter().map(|it| it.0).collect();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), nova_desk::KEYS.len());
 }
 
 fn chord(key: Key, mods: Modifiers) -> Chord {
@@ -1101,7 +1134,7 @@ fn a_page_that_is_chosen_in_a_half_stands_beside_the_talk() {
     let tabs = s.window.nova.desk.tabs().len();
     s.key(Key::Char('d'), Modifiers { primary: true, ..PLAIN });
     s.run(400.0);
-    assert_eq!(s.all(".pane.on .kind").len(), 5, "a page, an agent, a terminal, a canvas and a project");
+    assert_eq!(s.all(".pane.on .kind").len(), 4, "a page, a terminal, a canvas and a project");
     s.press("#new-page");
     s.run(400.0);
     assert_eq!(
@@ -1116,7 +1149,7 @@ fn a_page_that_is_chosen_in_a_half_stands_beside_the_talk() {
     // Beside a page it asks the same.
     s.key(Key::Char('d'), Modifiers { primary: true, ..PLAIN });
     s.run(400.0);
-    assert_eq!(s.all(".pane.on .kind").len(), 5, "{}", s.text());
+    assert_eq!(s.all(".pane.on .kind").len(), 4, "{}", s.text());
     s.press("#new-page");
     s.run(400.0);
     assert_eq!((s.window.nova.desk.tabs().len(), s.all(".pane.on .fresh").len(), s.all(".pane").len()), (tabs, 1, 3));
@@ -3810,6 +3843,26 @@ fn that_an_extension_is_on_is_not_said_over_its_own_row() {
     assert!(note[1] >= set[1] + set[3], "{note:?} lies over {set:?}");
 }
 
+/// What the page said of a sign-in comes to the engine as it was said, also when nobody knows it.
+#[test]
+fn whether_one_signs_in_goes_on_as_the_page_said_it() {
+    let mut s = Screen::new();
+    let at = page(&mut s);
+    let said = |sign_in| {
+        let it = nova_pages::Answer {
+            end: nova_pages::End::Done,
+            text: String::new(),
+            now: None,
+            pictures: vec!["AAAA".into()],
+            seen: None,
+            sign_in,
+        };
+        super::hand::said(&s.window.nova, at, it).sign_in
+    };
+    let all = [Some(true), Some(false), None];
+    assert_eq!(all.map(said), all);
+}
+
 #[test]
 fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had() {
     let mut s = Screen::new();
@@ -3822,6 +3875,7 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
             now: None,
             pictures: vec![],
             seen: None,
+            sign_in: None,
         };
         let it = super::hand::said(&s.window.nova, at, stops);
         assert!(it.signed.is_some() && !it.ok);
@@ -4203,8 +4257,11 @@ fn the_engine_is_made_ready_when_something_leads_to_a_page_and_not_before() {
     };
     let mut s = begun();
     s.over(s.one("#new-tab"));
-    s.run(32.0);
+    s.frame();
     assert!(seen(&s.window.nova).warmed, "the pointer is on what opens one");
+    // It began before the picture in which the button answers, and that one came a tenth of a second later.
+    let (at, now) = (seen(&s.window.nova).warm_at.unwrap(), s.window.nova.clock);
+    assert!(at > now && at < now + 0.05, "it begins at {at}, and the picture is of {now}");
     let mut s = begun();
     s.key(Key::Char('t'), Modifiers { primary: true, ..Default::default() });
     s.run(32.0);

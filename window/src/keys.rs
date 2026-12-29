@@ -167,8 +167,10 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     }
     // What hangs from something there goes with it. Nova stays, so that one can say "this one", but not before an empty
     // pane: that waits for words.
-    let empty = matches!(command, Some(Command::New(_) | Command::Split(_)));
-    if empty || nova.desk.front() != was && !nova.is_open(reach::NAME) { nova.shut() } else { nova.focus_box() }
+    let moved = nova.desk.front() != was;
+    // Without room for one more session none begins, and then all stays as it is.
+    let empty = matches!(command, Some(Command::New(_))) || moved && matches!(command, Some(Command::Split(_)));
+    if empty || moved && !nova.is_open(reach::NAME) { nova.shut() } else { nova.focus_box() }
 }
 
 /// A key as the desk names it, when it is one of those the desk may want. `writes`: a field has the keyboard.

@@ -161,6 +161,12 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     turns_to(w, thing, |goal| goal.is == Stage::Stopped, if began { Stage::Works } else { Stage::Wished })
 }
 
+pub fn fails(w: &mut Write, thing: ThingId, why: &str) -> Result<()> {
+    stop(w, thing)?;
+    w.add(thing, ItemId::new(), None, Body::Note(format!("The goal stopped: {why}")))?;
+    w.change_thing(thing, |it| it.fails(crate::words::line(why)))
+}
+
 fn turns_to(w: &mut Write, thing: ThingId, when: impl Fn(&Goal) -> bool, to: Stage) -> Result<()> {
     let Some(mut it) = w.thing(thing)? else { return Ok(()) };
     let Some(goal) = it.goal.as_mut().filter(|goal| when(goal)) else { return Ok(()) };
@@ -421,10 +427,6 @@ impl Host {
 
     /// Nova cannot look or cannot go back, so nothing more is done, and the person hears why.
     pub fn goal_fails(self: &Arc<Self>, thing: ThingId, why: &str) -> Result<()> {
-        self.write(Keep::Disk, |w| {
-            stop(w, thing)?;
-            w.add(thing, ItemId::new(), None, Body::Note(format!("The goal stopped: {why}")))?;
-            w.change_thing(thing, |it| it.fails(crate::words::line(why)))
-        })
+        self.write(Keep::Disk, |w| fails(w, thing, why))
     }
 }

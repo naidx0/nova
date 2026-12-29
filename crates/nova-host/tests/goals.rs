@@ -229,6 +229,16 @@ async fn an_agent_that_says_done_while_the_command_is_red_is_sent_on() {
 }
 
 #[tokio::test]
+async fn a_goal_that_is_checked_as_nova_breaks_stops_and_says_so() {
+    let mut shed = Shed::open(&speed(&["edit speed.txt 290"])).await;
+    fs::write(shed.room.path().join("nova/breaks-goals"), "1").unwrap();
+    shed.begins("start under 300 ms").await;
+    shed.until("it stopped", |it| it.is == Stage::Stopped).await;
+    let it = shed.it;
+    shed.w.until("it says so", |w| w.notes(it).contains(&"The goal stopped: Nova broke here.") && !w.busy(it)).await;
+}
+
+#[tokio::test]
 async fn a_number_before_the_last_line_cannot_finish_a_goal() {
     let mut shed = Shed::open(&speed(&["edit speed.txt 10\\nno result", "edit speed.txt 290"])).await;
     shed.begins("start under 300 ms").await;

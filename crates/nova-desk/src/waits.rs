@@ -21,6 +21,8 @@ pub struct Waits<'a> {
     pub pick: Option<&'a Pick>,
     /// What there is to know of it beside its words.
     pub note: Option<String>,
+    /// The same without the command that it names, which can be as long as a page.
+    pub short: Option<&'static str>,
     /// It is in the turn already, and not read as far as anybody knows.
     pub there: bool,
     /// It can still be changed and taken away.
@@ -91,6 +93,11 @@ impl Desk {
         let gone = self.wants_back.contains(&id);
         let changes = !elsewhere && !gone && (!there || can.take_back || can.leaves_out);
         let after = chat.keeps_waiting().filter(|_| there);
+        let mut short = None;
+        let mut names = |says: String| {
+            short = Some(words::AFTER_STEP);
+            Some(says)
+        };
         let note = match typed.map(|it| &it.state) {
             Some(State::Away(name) | State::Lost(name)) => Some(words::waits_for(name)),
             _ if elsewhere => Some(words::CHANGED_ELSEWHERE.into()),
@@ -100,14 +107,16 @@ impl Desk {
             _ if edit.is_none() && held.is_some_and(|it| it.item == id && !it.done) => {
                 Some(words::WERE_CHANGING.into())
             }
-            _ if let Some(call) = after => Some(words::reads_after(&words::short(&call.tool, &call.target))),
+            _ if let Some(call) = after => names(words::reads_after(&words::short(&call.tool, &call.target))),
             _ if there && !can.take_back && !can.leaves_out => Some(words::TOO_LATE.into()),
             _ if there && can.unseen => Some(words::SENT.into()),
             _ if there => Some(words::NOT_READ_YET.into()),
             _ if sending || edit.is_some() => None,
             _ if let Some(next) = said.pick.as_ref().and_then(|it| self.answers_next(thing, it)) => Some(next),
             // Of those behind it that says nothing new.
-            _ if first => chat.holding().map(|call| words::waits_behind(&words::short(&call.tool, &call.target))),
+            _ if first => {
+                chat.holding().and_then(|call| names(words::waits_behind(&words::short(&call.tool, &call.target))))
+            }
             _ => None,
         };
         // Said here with new words, and its computer has not answered yet.
@@ -118,6 +127,7 @@ impl Desk {
             files: kept.map_or(&said.files, |it| &it.files),
             pick: kept.and_then(|it| it.pick.as_ref()).or(said.pick.as_ref()),
             note,
+            short,
             there,
             changes,
             now: typed.is_none() && said.sent != Sent::NotSent && !sending && !gone && (!there || after.is_some()),

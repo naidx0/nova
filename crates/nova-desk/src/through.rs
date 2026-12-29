@@ -478,7 +478,8 @@ impl Through {
             Go::Down => self.step(d, 1),
             Go::Enter => return self.enter(d),
             Go::Nth(n) => {
-                let does = self.at.and_then(|at| self.card(d, at)).and_then(|it| it.press(n).cloned());
+                let does =
+                    self.at.and_then(|at| self.card(d, at)).filter(|it| !it.allows).and_then(|it| it.press(n).cloned());
                 return does.map_or(Then::Nothing, |does| self.press(d, &does));
             }
             // A letter is done, everything else waits until later.

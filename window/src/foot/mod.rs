@@ -209,6 +209,9 @@ pub struct Foot {
     at: NodeId,
     look: Look,
     next: f64,
+    /// When it looked last, and when it last said something else.
+    looked: f64,
+    told: f64,
     /// How often it asked in vain how busy the computer is.
     tries: u8,
     roomy: bool,
@@ -222,7 +225,18 @@ pub struct Foot {
 
 impl Foot {
     pub fn new(at: NodeId) -> Self {
-        Self { at, look: looks(), next: 0.0, tries: 0, roomy: true, plug: false, open: None, takes: None }
+        Self {
+            at,
+            look: looks(),
+            next: 0.0,
+            looked: 0.0,
+            told: f64::NEG_INFINITY,
+            tries: 0,
+            roomy: true,
+            plug: false,
+            open: None,
+            takes: None,
+        }
     }
 }
 
@@ -453,9 +467,14 @@ impl Foot {
             () => EVERY * 10.0,
         };
         self.next = self.next.min(nova.clock + every);
+        let rests = !open && crate::pace::rests(doc);
         // A moment early is due as well: seconds and milliseconds round differently, and one that is woken at the very moment
         // and finds that it is not there yet would be woken for it for ever.
-        if nova.clock + 0.001 >= self.next {
+        let due = nova.clock + 0.001 >= self.next;
+        // What else wakes the window at rest draws nothing most of the time.
+        let along = rests && crate::clock::changes(doc);
+        if due || along || !rests && nova.clock >= self.looked + every {
+            self.looked = nova.clock;
             let was = nova.see::<Busy>().of(HERE).copied();
             let came = (self.look)();
             if let Some(load) = came {
@@ -467,8 +486,13 @@ impl Foot {
             self.tries = if came.is_some() { 0 } else { self.tries + u8::from(again) };
             self.next = nova.clock + if again { EVERY / 8.0 } else { every };
             let now = came.or(was);
-            if (open && came.is_some()) || now.as_ref().map(load_words) != was.as_ref().map(load_words) {
+            // A picture for these numbers alone takes 90 MB for a moment. Where nobody touched the window for a while they go
+            // along with the times in it, or have their own each minute. A disk that is full is news.
+            let full = |it: &Option<Load>| it.as_ref().and_then(|it| it.disk).is_some_and(nova_desk::is_full);
+            let waits = rests && !along && nova.clock + 0.001 - self.told < MINUTE && full(&now) == full(&was);
+            if (open && came.is_some()) || !waits && now.as_ref().map(load_words) != was.as_ref().map(load_words) {
                 let at = nova.clock;
+                self.told = at;
                 soon(doc, move |n| n.my::<Busy>().all.extend(now.map(|now| (HERE.to_owned(), (at, now)))));
             }
         }

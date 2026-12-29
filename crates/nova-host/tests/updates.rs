@@ -16,30 +16,54 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
 use tokio::time::sleep;
 
 const HOUR: i64 = 3_600_000;
+/// Instead of what there is to be had: nobody answers there.
+const AWAY: &str = "away";
+/// Until then nobody looks for newer ones unless somebody asks for it.
+const LATER: Duration = Duration::from_secs(600);
 
-/// Says its version, and speaks the protocol of agents. What a version does otherwise stands in `HOW`.
+/// Says its version, and speaks the protocol of agents. What a version does otherwise stands in `HOW`. Its `usage` takes until
+/// a file is there. A message `ran X` is for a command that has ended, and `runs X` for one that goes on until there is that file.
 const AGENT: &str = r#"#!/usr/bin/env node
 const { version } = require("./package.json"), how = HOW;
-if (process.argv.includes("--version")) { console.log(how === "dead" || (how === "moved" && !__dirname.includes(".nova-")) ? "oh no" : "made " + version); process.exit(0); }
+const fs = require("fs"), its = process.argv[1], [word, until] = process.argv.slice(2);
+const waits = (is, ms) => { for (const end = Date.now() + ms; is() && Date.now() < end;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); };
+if (how === "gone") process.exit(1);
+if (word === "usage") { fs.writeFileSync(until + ".began", ""); waits(() => !fs.existsSync(until), 60000); fs.writeFileSync(until + ".done", ""); process.exit(0); }
+if (process.argv.includes("--version")) {
+  const placed = !__dirname.includes(".nova-");
+  if (how === "late" && placed) waits(() => true, 10000);
+  console.log(how === "dead" || (how === "moved" && placed) ? "oh no" : "made " + version);
+  process.exit(0);
+}
+let heard = 0;
 const say = (it) => console.log(JSON.stringify({ jsonrpc: "2.0", ...it }));
+const runs = 'const fs = require("fs"), go = process.argv[1]; setInterval(() => { if (fs.existsSync(go)) { fs.writeFileSync(go + ".done", ""); process.exit(); } }, 50);';
 require("readline").createInterface({ input: process.stdin }).on("line", async (line) => {
   const { id, method, params } = JSON.parse(line);
   if (how === "dumb") return;
-  if (method === "initialize") say({ id, result: { protocolVersion: 1, agentInfo: { version }, agentCapabilities: {} } });
-  if (method === "session/new") say({ id, result: { sessionId: "s" } });
+  // Says nothing until this file is there, as one that needs the network.
+  if (how.endsWith("/far") && !fs.existsSync(how)) return;
+  // It says its version, and has no talk until then. The first no waits until the test has taken the network away.
+  if (how.endsWith("/talk") && method === "session/new") waits(() => !fs.existsSync(how + ".away"), 15000);
+  if (how.endsWith("/talk") && method !== "initialize" && !fs.existsSync(how)) return id === undefined ? undefined : say({ id, error: { code: 1, message: "not now" } });
+  if (method === "initialize") say({ id, result: { protocolVersion: 1, agentInfo: { version: how === "odd" ? how : version }, agentCapabilities: {} } });
+  if (method === "session/new") say({ id, result: { sessionId: "s", configOptions: [{ id: "mode", category: "mode", currentValue: its.includes("devin") ? "accept-edits" : "default", options: [] }] } });
   if (method !== "session/prompt") return;
-  const text = params.prompt.at(-1).text;
+  const text = params.prompt.at(-1).text, [does, file] = text.split(" "), run = [process.execPath, "-e", runs, file];
+  heard += 1;
   if (how === "old" && !text.startsWith("hold ")) return say({ id, error: { code: 1, message: "The 'x' model requires a newer version of Made. Please upgrade to the latest version and try again." } });
-  const reply = version + " heard " + text + (process.argv[2] ? " as " + process.argv[2] : "");
+  if (does === "runs") require("child_process").spawn(run[0], run.slice(1), { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  if (does === "runs" || does === "ran") say({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "c" + heard, title: "a command", kind: "execute", status: "completed", rawInput: { command: run.join(" ") } } } });
+  const reply = version + " heard " + (text === "times" ? heard : text) + (word ? " as " + word : "");
   say({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } } });
-  while (text.startsWith("hold ") && !require("fs").existsSync(text.slice(5))) await new Promise(resolve => setTimeout(resolve, 20));
+  while (text.startsWith("hold ") && !fs.existsSync(text.slice(5))) await new Promise(resolve => setTimeout(resolve, 20));
   say({ id, result: { stopReason: "end_turn" } });
 });
 "#;
@@ -51,6 +75,7 @@ fs.appendFileSync(path.join(__dirname, "asked"), args.at(-1) + "\n");
 const how = JSON.parse(fs.readFileSync(path.join(__dirname, "how")));
 if (how.npm) { console.error("npm error code " + how.npm); process.exit(1); }
 const version = args.at(-1).split("@").at(-1), stage = args[args.indexOf("--prefix") + 1];
+if (how.late) require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, +process.argv[2])", how.late, how.lives], { detached: true, stdio: "ignore" }).unref();
 const to = path.join(stage, process.platform === "win32" ? "" : "lib", "node_modules/@made/up");
 fs.mkdirSync(to, { recursive: true });
 fs.writeFileSync(path.join(to, "package.json"), JSON.stringify({ name: "@made/up", version, bin: { made: "run.js" } }));
@@ -98,43 +123,164 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 });
 "#;
 
+/// One that never says anything. It leaves a sign when a session starts it.
+const SILENT: &str = r#"#!/usr/bin/env node
+if (process.env.NOVA_SESSION) require("fs").writeFileSync(__filename + ".began", "");
+setInterval(() => {}, 1000);
+"#;
+
 /// The made-up agent, with as many accounts as one wants. Its one program stands behind all of them.
-/// `1`: how long it takes to say how it is.
-struct Several(Acp, Duration);
+struct Several {
+    it: Acp,
+    /// How long it takes to say how it is.
+    slow: Duration,
+    /// What is used of its plan its program says only once this file is there.
+    usage: PathBuf,
+    breaks: Arc<Breaks>,
+}
+
+/// Whoever reads what an agent says of itself breaks as long as this is so, and each time at the words `odd`.
+#[derive(Default)]
+struct Breaks {
+    now: AtomicBool,
+    times: AtomicUsize,
+}
+
+impl Breaks {
+    fn at(&self, version: Option<&str>) {
+        if self.now.load(SeqCst) || version == Some("odd") {
+            self.times.fetch_add(1, SeqCst);
+            panic!("this one breaks whoever reads it");
+        }
+    }
+}
+
+/// The installer and the `update` of each of the six makers in one, each with the files and links that it really has. It
+/// throws the one before away at once, which the worst of them could do. What it is told to break stands in `how`.
+/// Windows starts no file by its first line, so there `starts.exe` stands before each: see `desk/starts.rs`.
+const MAKER: &str = r#"
+const fs = require("fs"), path = require("path"), at = (it) => path.join(__dirname, "their", it), win = process.platform === "win32";
+const all = win ? {
+  claude: [() => ".local/bin/claude.exe"],
+  codex: [(v) => `.codex/packages/standalone/releases/${v}/bin/codex.exe`, [".codex/packages/standalone/current", (v) => `releases/${v}`], ["AppData/Local/Programs/OpenAI/Codex/bin", () => "../../../../../.codex/packages/standalone/current/bin"]],
+  antigravity: [() => "AppData/Local/agy/bin/agy.exe"],
+  grok: [() => ".grok/bin/grok.exe"],
+  devin: [() => "AppData/Local/devin/cli/bin/devin.exe"],
+  omp: [() => "AppData/Local/omp/omp.exe"],
+} : {
+  claude: [(v) => `.local/share/claude/versions/${v}`, [".local/bin/claude", (v) => `../share/claude/versions/${v}`]],
+  codex: [(v) => `.codex/packages/standalone/releases/${v}/bin/codex`, [".codex/packages/standalone/current", (v) => `releases/${v}`], [".local/bin/codex", () => "../../.codex/packages/standalone/current/bin/codex"]],
+  antigravity: [() => ".local/bin/agy"],
+  grok: [(v) => `.grok/downloads/agent-host-${v}`, [".grok/bin/grok", (v) => `../downloads/agent-host-${v}`]],
+  devin: [(v) => `.local/share/devin/cli/_versions/${v}/bin/devin`, [".local/share/devin/cli/_versions/current", (v) => v], [".local/bin/devin", () => "../share/devin/cli/_versions/current/bin/devin"]],
+  omp: [() => ".local/bin/omp"],
+};
+// Windows takes away none that runs, but gives it another name.
+const goes = (it) => win ? fs.renameSync(it, `${it}.${Date.now()}`) : fs.rmSync(it);
+exports.puts = (agent, version, before) => {
+  const how = JSON.parse(fs.readFileSync(path.join(__dirname, "how"))), [file, ...links] = all[agent];
+  const text = fs.readFileSync(path.join(__dirname, "agent.js"), "utf8").replace('require("./package.json")', JSON.stringify({ version })).replace("HOW", JSON.stringify(how[version] ?? ""));
+  const word = `if (process.argv[2] === "update") { require(${JSON.stringify(__filename)}).update(${JSON.stringify(agent)}, version); process.exit(0); }
+`;
+  const notes = `fs.appendFileSync(${JSON.stringify(path.join(__dirname, "starts"))}, process.argv.slice(2).join(" ") + "\\n");`;
+  const lines = text.split("\n"), its = at(file(version)), code = [...lines.slice(0, 3), notes, word, ...lines.slice(3)];
+  const starts = () => Buffer.concat([fs.readFileSync(path.join(__dirname, "starts.exe")), Buffer.from("\n// starts\n" + code.slice(1).join("\n"))]);
+  fs.mkdirSync(path.dirname(its), { recursive: true });
+  fs.writeFileSync(its + ".new", win ? starts() : code.join("\n"), { mode: 0o755 });
+  if (win && fs.existsSync(its)) goes(its);
+  fs.renameSync(its + ".new", its);
+  for (const [link, to] of links) {
+    fs.mkdirSync(path.dirname(at(link)), { recursive: true });
+    try { fs.unlinkSync(at(link)); } catch {}
+    fs.symlinkSync(to(version), at(link), "junction");
+  }
+  if (before && before !== version && file(before) !== file(version)) goes(at(file(before)));
+};
+exports.update = (agent, has) => {
+  fs.appendFileSync(path.join(__dirname, "asked"), `${agent} update
+`);
+  const how = JSON.parse(fs.readFileSync(path.join(__dirname, "how")));
+  if (how.stops) {
+    goes(at(all[agent][0](has)));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+    process.exit(1);
+  }
+  if (how.fails) { console.error(how.fails); process.exit(1); }
+  if (how.newest) exports.puts(agent, how.newest, has);
+};
+if (require.main === module) exports.puts(process.argv[2], process.argv[3], process.argv[4]);
+"#;
+
+/// Its name, where a shell finds it, there and on Windows, and what its maker's page says of a version.
+type Six = (&'static str, [&'static str; 2], &'static str);
+
+const SIX: [Six; 6] = [
+    ("claude", [".local/bin/claude", ".local/bin/claude.exe"], "VERSION\n"),
+    (
+        "codex",
+        [".local/bin/codex", "AppData/Local/Programs/OpenAI/Codex/bin/codex.exe"],
+        r#"{"tag_name": "rust-vVERSION", "assets": []}"#,
+    ),
+    (
+        "antigravity",
+        [".local/bin/agy", "AppData/Local/agy/bin/agy.exe"],
+        r#"{"version": "VERSION", "url": "https://example.com"}"#,
+    ),
+    ("grok", [".grok/bin/grok", ".grok/bin/grok.exe"], "VERSION"),
+    (
+        "devin",
+        [".local/bin/devin", "AppData/Local/devin/cli/bin/devin.exe"],
+        r#"{"version": "VERSION", "platforms": {}}"#,
+    ),
+    ("omp", [".local/bin/omp", "AppData/Local/omp/omp.exe"], r#"{"build": {"product": "omp", "version": "VERSION"}}"#),
+];
 
 impl Agent for Several {
     fn name(&self) -> &str {
-        self.0.name()
+        self.it.name()
     }
 
     fn label(&self) -> String {
-        self.0.label()
+        self.it.label()
     }
 
     fn program(&self) -> Option<&Path> {
-        self.0.program()
+        self.it.program()
     }
 
     fn at(&self, home: &Path) -> Option<Arc<dyn Agent>> {
-        let mut agent = self.0.clone();
+        let mut agent = self.it.clone();
         agent.args.push(home.file_name().unwrap_or_default().to_string_lossy().into_owned());
         Some(Arc::new(agent))
     }
 
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
-            let info = self.0.look().await;
-            sleep(self.1).await;
+            let mut info = self.it.look().await;
+            self.breaks.at(info.version.as_deref());
+            sleep(self.slow).await;
+            if let Some(version) = info.version.as_ref().filter(|it| self.it.name != "made" && !it.is_empty()) {
+                let id = format!("model of {version}");
+                info.models = vec![ModelInfo { label: id.clone(), id, efforts: vec![], usual: None, is: None }];
+            }
             info
         })
     }
 
     fn opens(&self, folder: PathBuf, slashes: bool) -> Later<'_, Option<nova_agents::Opened>> {
-        self.0.opens(folder, slashes)
+        self.it.opens(folder, slashes)
+    }
+
+    fn plan(&self) -> Later<'_, Option<health::Used>> {
+        Box::pin(async {
+            let (it, until) = (process::find(self.it.program()?)?, self.usage.display().to_string());
+            it.prints(&["usage", &until], &std::env::temp_dir(), &[], Duration::from_secs(60)).await;
+            None
+        })
     }
 
     fn start(&self, start: Start) -> Later<'_, Session> {
-        self.0.start(start)
+        self.it.start(start)
     }
 }
 
@@ -149,9 +295,13 @@ struct There {
     looks: Arc<AtomicUsize>,
     /// How long its agent takes to say how it is.
     slow: Duration,
+    breaks: Arc<Breaks>,
+    limits: Limits,
+    /// How often Nova looks whether something is due.
+    pause: Duration,
+    /// Another agent stands beside it, with a program of its own.
+    other: Option<&'static str>,
     agent: &'static str,
-    /// Its agents have Nova's tools, as in the app. By them it knows which program belongs to which session.
-    tools: bool,
     runs: Vec<Within>,
 }
 
@@ -188,8 +338,14 @@ impl There {
                 let many = line.read(&mut asked).unwrap_or(0);
                 let asked = String::from_utf8_lossy(&asked[..many]).into_owned();
                 let doc = has.lock().unwrap().clone();
+                if doc == AWAY {
+                    continue;
+                }
                 let (status, said) = match asked.split(' ').nth(1) {
                     _ if doc.is_null() => (500, String::new()),
+                    Some(at) if at.starts_with("/makers/") => {
+                        (200, doc["makers"].as_str().unwrap_or_default().to_owned())
+                    }
                     Some("/-/package/@made%2fup/dist-tags" | "/-/package/shop-mcp/dist-tags") => {
                         (200, doc["dist-tags"].to_string())
                     }
@@ -215,8 +371,20 @@ impl There {
                 );
             }
         });
-        let it =
-            Self { home, offers, registry, looks, slow: Duration::ZERO, agent: "made", tools: false, runs: vec![] };
+        let limits = Limits { idle: Duration::from_millis(1_500), ..Limits::default() };
+        let it = Self {
+            home,
+            offers,
+            registry,
+            looks,
+            slow: Duration::ZERO,
+            breaks: Arc::default(),
+            limits,
+            pause: Duration::from_millis(100),
+            other: None,
+            agent: "made",
+            runs: vec![],
+        };
         let mut all = vec![("1.0.0", 900, first)];
         all.extend(more);
         it.offers(&all);
@@ -281,11 +449,43 @@ impl There {
         (it, name)
     }
 
+    /// Version 1.0.0 of one of the six is here by the installer of its maker, whose page now says 1.1.0. Also: where it is.
+    fn by_its_maker((agent, ways, page): Six, how: &Value) -> (Self, String) {
+        let mut it = Self::new("", &[]);
+        it.agent = agent;
+        fs::write(it.at("maker.js"), MAKER).unwrap();
+        #[cfg(windows)]
+        fs::copy(env!("CARGO_BIN_EXE_pretend-starts"), it.at("starts.exe")).unwrap();
+        it.how(&json!({}));
+        it.their_maker_puts("1.0.0", "");
+        it.how(how);
+        *it.offers.lock().unwrap() = json!({"makers": page.replace("VERSION", "1.1.0")});
+        let way: PathBuf = it.at("their").join(ways[usize::from(cfg!(windows))]).components().collect();
+        (it, way.display().to_string())
+    }
+
+    /// Its maker does that by itself.
+    fn their_maker_puts(&self, version: &str, before: &str) {
+        let done = Command::new("node").arg(self.at("maker.js")).args([self.agent, version, before]).status();
+        assert!(done.unwrap().success());
+    }
+
     /// What this program says of itself, as a shell would start it.
     fn says(&self, name: &str) -> String {
         let file = self.at(if name == "gh" { "scoop/apps/gh/current/run.js" } else { "root/bin/codex" });
         let said = Command::new("node").arg(file).arg("--version").output().unwrap();
         String::from_utf8_lossy(&said.stdout).trim().into()
+    }
+
+    async fn until_there(&self, file: &str) {
+        let file = self.at(file);
+        for _ in 0..800 {
+            if file.exists() {
+                return;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never there: {}", file.display());
     }
 
     /// Without a look at the program itself: that is a run, and a run holds everything up.
@@ -373,6 +573,11 @@ impl There {
         fs::read_to_string(self.at("asked")).unwrap_or_default().lines().map(Into::into).collect()
     }
 
+    /// With which words the program of its maker was started so far.
+    fn started(&self) -> Vec<String> {
+        fs::read_to_string(self.at("starts")).unwrap_or_default().lines().map(Into::into).collect()
+    }
+
     fn version(&self) -> String {
         let about = fs::read(self.folder().join("package.json")).unwrap_or_default();
         serde_json::from_slice::<Value>(&about).unwrap_or_default()["version"].as_str().unwrap_or_default().into()
@@ -422,23 +627,51 @@ impl There {
 
     async fn fresh(&mut self, name: &str, first: Duration, program: &str, tools: &'static [&'static str]) -> Window {
         let folder = self.at(name);
-        fs::create_dir_all(&folder).unwrap();
         let agent =
-            Acp { name: self.agent.into(), label: "Made".into(), program: program.into(), args: vec![], held: None };
+            || Acp { name: self.agent.into(), label: "Made".into(), program: program.into(), args: vec![], held: None };
+        let (slow, usage, breaks, other) = (self.slow, self.at("usage"), self.breaks.clone(), self.other);
+        let several = || {
+            let first = Several { it: agent(), slow, usage: usage.clone(), breaks: breaks.clone() };
+            let other = other.map(|it| Acp { name: it.into(), label: "Other".into(), program: it.into(), ..agent() });
+            let mut all = vec![Arc::new(first) as Arc<dyn Agent>];
+            all.extend(other.map(|it| Arc::new(it) as Arc<dyn Agent>));
+            all
+        };
+        if !folder.exists() {
+            // Somebody new has it on. They switched it off before there was anything to update.
+            fs::create_dir_all(&folder).unwrap();
+            let options = Options {
+                folder: folder.clone(),
+                name: "Here".into(),
+                agents: several(),
+                limits: Limits::default(),
+                tools: None,
+                outside: vec![],
+                keys: None,
+            };
+            let _first = Within::new(options, None);
+            let mut w = Window::open(&folder);
+            w.until("its Nova", |w| w.nova.is_some_and(|id| w.things.contains_key(&id))).await;
+            assert!(w.thing(w.nova.unwrap()).renews, "it is on from the start");
+            w.ok(Act::Renews { id: w.nova.unwrap(), on: false }).await;
+            drop(w);
+        }
         let renews = Renews {
             registry: self.registry,
             github: self.registry,
             python: self.registry,
+            makers: Some(self.registry),
             tools,
             first,
-            pause: Duration::from_millis(100),
+            pause: self.pause,
         };
         let options = Options {
             folder: folder.clone(),
             name: "Here".into(),
-            agents: vec![Arc::new(Several(agent, self.slow)) as Arc<dyn Agent>],
-            limits: Limits { renews: Some(renews), idle: Duration::from_millis(1_500), ..Limits::default() },
-            tools: self.tools.then(|| ("nova".into(), vec!["mcp".into()])),
+            agents: several(),
+            limits: Limits { renews: Some(renews), ..self.limits },
+            // As in the app: by them it knows which program belongs to which session.
+            tools: Some(("nova".into(), vec!["mcp".into()])),
             outside: vec![],
             keys: None,
         };
@@ -489,6 +722,26 @@ async fn a_newer_one_is_taken_while_nobody_works_with_it() {
     w.say(thread, "hi").await;
     w.ended(thread, 1).await;
     assert_eq!(w.words(thread), ["1.1.0 heard hi"]);
+}
+
+/// It is on for somebody new, which `fresh` looks at. Who has it off keeps it off, whatever a later Nova begins with.
+#[tokio::test]
+async fn who_has_updates_off_has_them_off_after_every_start() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    for start in 1..=2 {
+        let mut w = there.fresh("nova", Duration::from_millis(100), "made", &[]).await;
+        let nova = w.nova.unwrap();
+        w.until("its row", |w| w.things.contains_key(&nova)).await;
+        assert!(!w.thing(nova).renews, "start {start}");
+        there.stays("1.0.0").await;
+        assert_eq!(there.asked(), [""; 0], "start {start}: nothing comes by itself");
+        drop(w);
+        there.runs.clear();
+        // As in a store from before there was such a thing: the row does not name it.
+        let db = rusqlite::Connection::open(there.at("nova/nova.db")).unwrap();
+        let row: String = db.query_row("SELECT json FROM rows WHERE id = ?", [nova.0], |it| it.get(0)).unwrap();
+        assert!(row.contains("\"Nova\"") && !row.contains("renews"), "{row}");
+    }
 }
 
 #[tokio::test]
@@ -544,7 +797,8 @@ async fn one_program_behind_two_accounts_waits_for_both_and_is_changed_once() {
     sleep(Duration::from_secs(2)).await;
     there.stays("1.0.0").await;
     assert!(there.asked().is_empty(), "the second account still works");
-    assert_eq!(there.looks.load(SeqCst), 0);
+    assert_eq!(there.looks.load(SeqCst), 2, "it looked once what there is, to say so: the newest, and since when");
+    assert_eq!(there.info(&mut w).await.newer, "1.1.0");
     fs::write(go("2"), "").unwrap();
     w.ended(second, 1).await;
     there.until("1.1.0").await;
@@ -565,7 +819,7 @@ async fn one_program_behind_two_accounts_waits_for_both_and_is_changed_once() {
 #[tokio::test]
 async fn a_model_of_the_second_account_gets_a_newer_program_for_all() {
     let mut there = There::new("old", &[("1.1.0", 1, "")]);
-    let mut w = there.nova_after("nova", Duration::from_secs(600)).await;
+    let mut w = there.nova_after("nova", LATER).await;
     let begun = Instant::now();
     for act in [
         DoAccount::New { agent: "made".into(), account: "2".into() },
@@ -603,7 +857,7 @@ async fn a_run_in_a_terminal_holds_it_up() {
 
 #[tokio::test]
 async fn one_that_breaks_goes_again_and_is_left_from_then_on() {
-    for how in ["dead", "moved", "dumb"] {
+    for how in ["dead", "moved", "dumb", "odd"] {
         let mut there = There::new("", &[("1.1.0", 30, how)]);
         let mut w = there.nova("nova").await;
         for _ in 0..400 {
@@ -703,28 +957,469 @@ async fn two_novas_at_once_take_it_once() {
 }
 
 #[tokio::test]
-async fn nobody_is_asked_and_nothing_touched_until_a_person_switches_it_on() {
+async fn switched_off_it_looks_once_a_day_says_what_there_is_and_touches_nothing() {
     let mut there = There::new("", &[("1.1.0", 30, "")]);
     let mut w = there.fresh("nova", Duration::ZERO, "made", &["npm"]).await;
     let id = w.nova.unwrap();
-    let quiet = |there: &There| {
-        (
-            there.looks.load(SeqCst),
-            there.asked().len(),
-            there.folder().parent().unwrap().parent().unwrap().join(".nova-made-up").exists(),
-        )
-    };
+    let info = there.until_info(&mut w, |it| !it.newer.is_empty()).await;
+    assert_eq!((info.version.as_deref(), &*info.newer, &*info.stuck), (Some("1.0.0"), "1.1.0", ""));
+    let looks = there.looks.load(SeqCst);
     there.stays("1.0.0").await;
-    assert_eq!(quiet(&there), (0, 0, false));
+    assert_eq!(there.looks.load(SeqCst), looks, "nobody asks twice a day");
+    let room = there.folder().parent().unwrap().parent().unwrap().join(".nova-made-up");
+    assert_eq!((there.asked().len(), room.exists()), (0, false));
     w.ok(Act::Renews { id, on: true }).await;
     there.until("1.1.0").await;
-    // Off again: what is newer by then is not even looked at.
+    // Off again, and it was looked at today.
     w.ok(Act::Renews { id, on: false }).await;
     let (id, had) = (w.nova.unwrap(), there.looks.load(SeqCst));
     there.offers(&[("1.1.0", 900, ""), ("1.2.0", 30, "")]);
     w.send(Up::Get { id: 8, get: Get::Check(health::Part::Agent("made".into())) });
     there.stays("1.1.0").await;
     assert_eq!((there.looks.load(SeqCst), w.thing(id).renews), (had, false));
+}
+
+/// Each of the six by the installer of its own maker: until now Nova only looked on.
+#[tokio::test]
+async fn each_of_the_six_becomes_newer_by_its_own_word_and_the_windows_hear_it() {
+    for one in SIX {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({"newest": "1.1.0"}));
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        w.until("the new one", |w| w.renewals.iter().any(|it| it.version == "1.1.0" && !it.renewing)).await;
+        let now = w.renewals.iter().find(|it| it.renewing).unwrap();
+        assert_eq!((&*now.agent, &*now.version, &*now.newer), (agent, "1.0.0", "1.1.0"));
+        let then = w.renewals.last().unwrap();
+        assert_eq!((&*then.newer, &*then.stuck, then.renewed.is_some()), ("", "", true), "{agent}");
+        assert_eq!(then.models[0].id, "model of 1.1.0", "{agent}: nobody has to start Nova anew for its models");
+        assert_eq!(there.asked(), [format!("{agent} update")]);
+        assert!(!there.at("nova/before").join(agent).exists(), "{agent}: the copy of the one before is gone");
+    }
+}
+
+#[tokio::test]
+async fn one_of_the_six_that_breaks_with_its_own_update_is_there_again_as_it_was() {
+    for one in SIX {
+        let (agent, how) = (one.0, "gone");
+        let (mut there, way) = There::by_its_maker(one, &json!({"newest": "1.1.0", "1.1.0": how}));
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        // A look at the program can be in its way for a moment, and then it is tried a little later.
+        w.until("it was tried", |w| !there.asked().is_empty() && w.renewals.last().is_some_and(|it| !it.renewing))
+            .await;
+        let said = Command::new(&way).arg("--version").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "made 1.0.0", "{agent}, {how}");
+        sleep(Duration::from_millis(600)).await;
+        assert_eq!(there.asked().len(), 1, "{agent}: it is not tried twice");
+        assert_eq!(
+            w.renewals.last().unwrap().models[0].id,
+            "model of 1.0.0",
+            "{agent}: and its models are the old ones"
+        );
+        let info = there.info(&mut w).await;
+        assert_eq!((info.version.as_deref(), &*info.newer), (Some("1.0.0"), ""), "{agent}, {how}");
+    }
+}
+
+fn says(way: &str) -> String {
+    let said = Command::new(way).arg("--version").output().map(|it| it.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&said).trim().to_owned()
+}
+
+/// The new one is there. To ask the program itself would be work with it, too, and hold the update up.
+async fn until_new(way: &str) {
+    let is_new = || fs::read(way).is_ok_and(|it| String::from_utf8_lossy(&it).contains(r#""version":"1.1.0""#));
+    let began = Instant::now();
+    while !is_new() {
+        assert!(began.elapsed() < Duration::from_secs(60), "the new one never came");
+        sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// Somebody begins to work with the new one as soon as it is there, until this file is. Nova did not start them, and so not
+/// the update either: for what that leaves behind Nova waits.
+async fn works_with(way: &str, until: &Path) -> std::process::Child {
+    until_new(way).await;
+    let file = nova_model::files::real(Path::new(way)).unwrap();
+    let works = "const go = process.argv[2]; setInterval(() => { if (require('fs').existsSync(go)) process.exit(); }, 50); setTimeout(() => process.exit(), 120000);";
+    Command::new("node").args(["-e", works]).arg(&*nova_model::files::bare(&file)).arg(until).spawn().unwrap()
+}
+
+/// The newer one was brought and tried, and what is known of the program is read anew. One that says nothing takes its time,
+/// twice, and no window hears anything meanwhile.
+async fn until_tried(there: &There, w: &mut Window) {
+    for _ in 0..400 {
+        // What it heard before it began is not the end of it.
+        let began = w.renewals.iter().any(|it| it.renewing);
+        if began && !there.asked().is_empty() && w.renewals.last().is_some_and(|it| !it.renewing) {
+            return;
+        }
+        w.wait(250).await;
+    }
+    panic!("it was never tried: {:?}", w.renewals);
+}
+
+async fn until_gone(kept: &Path) {
+    for _ in 0..2_400 {
+        if !kept.exists() {
+            return;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the copy of the one before is still there");
+}
+
+/// It says its version and nothing else. Somebody began to work with it as soon as it was there: the one before comes back when
+/// that is over, and until then nothing is moved under them.
+#[tokio::test]
+async fn a_bad_one_that_somebody_works_with_goes_back_when_they_are_done() {
+    async fn goes(one: Six) {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({}));
+        let done = there.at("done");
+        there.how(&json!({"newest": "1.1.0", "1.1.0": "dumb"}));
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        let mut works = works_with(&way, &done).await;
+        until_tried(&there, &mut w).await;
+        let kept = there.at("nova/before").join(agent);
+        assert_eq!((says(&way), kept.exists()), ("made 1.1.0".into(), true), "{agent}: somebody works with it");
+        let tried = there.started().into_iter().skip_while(|it| it != "update").filter(String::is_empty).count();
+        assert_eq!(tried, 1, "{agent}: once, to know what it is worth");
+        let had = there.started().len();
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(there.started().len(), had, "{agent}: Nova starts nothing beside them");
+        // What was found out needs no network any more.
+        *there.offers.lock().unwrap() = AWAY.into();
+        fs::write(&done, "").unwrap();
+        works.wait().unwrap();
+        until_gone(&kept).await;
+        assert_eq!((says(&way), there.asked().len()), ("made 1.0.0".into(), 1), "{agent}");
+    }
+    // With the first each version has a place of its own, and with the other the new one stands where the old one was.
+    tokio::join!(goes(SIX[0]), goes(SIX[5]));
+}
+
+/// Nova ended before it had tried the new one, which says its version and nothing else. The next start tries it.
+#[tokio::test]
+async fn a_new_one_that_nobody_tried_yet_is_tried_at_the_next_start() {
+    async fn goes(one: Six) {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({"newest": "1.1.0", "1.1.0": "dumb"}));
+        let w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        for _ in 0..400 {
+            if says(&way) == "made 1.1.0" {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        drop(w);
+        there.runs.clear();
+        let kept = there.at("nova/before").join(agent);
+        assert_eq!((says(&way), kept.exists()), ("made 1.1.0".into(), true), "{agent}: it is in the middle of it");
+        *there.offers.lock().unwrap() = json!({"makers": ""});
+        let _w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        until_gone(&kept).await;
+        assert_eq!(says(&way), "made 1.0.0", "{agent}");
+    }
+    tokio::join!(goes(SIX[0]), goes(SIX[5]));
+}
+
+/// The same without the network, where nobody can say whether that is why it says nothing. It starts, so it stays, and so does
+/// the way back.
+#[tokio::test]
+async fn a_new_one_is_not_judged_without_the_network() {
+    async fn goes(one: Six) {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({"newest": "1.1.0", "1.1.0": "dumb"}));
+        let w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        for _ in 0..400 {
+            if says(&way) == "made 1.1.0" {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        drop(w);
+        there.runs.clear();
+        let kept = there.at("nova/before").join(agent);
+        // Nobody listens there.
+        let there_is = std::mem::replace(&mut there.registry, "http://127.0.0.1:1");
+        let tried = |there: &There| there.started().iter().filter(|it| it.is_empty()).count();
+        let had = tried(&there);
+        let w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        // By the third time the first two have come to an end.
+        for _ in 0..4_800 {
+            if tried(&there) >= had + 3 || !kept.exists() {
+                break;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!((says(&way), kept.exists()), ("made 1.1.0".into(), true), "{agent}");
+        assert!(tried(&there) >= had + 3, "{agent}: it is tried again");
+        drop(w);
+        there.runs.clear();
+        there.registry = there_is;
+        let _w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        until_gone(&kept).await;
+        assert_eq!(says(&way), "made 1.0.0", "{agent}: with the network it is");
+    }
+    tokio::join!(goes(SIX[0]), goes(SIX[5]));
+}
+
+/// The network goes away once the new one is brought, and comes back later. Then it says all that it has to say.
+#[tokio::test]
+async fn a_new_one_that_the_network_left_alone_is_no_bad_one() {
+    async fn goes(one: Six) {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({}));
+        let far = there.at("far").display().to_string().replace('\\', "/");
+        there.how(&json!({"newest": "1.1.0", "1.1.0": far}));
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        for _ in 0..400 {
+            if says(&way) == "made 1.1.0" {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        let had = there.offers.lock().unwrap().clone();
+        *there.offers.lock().unwrap() = AWAY.into();
+        until_tried(&there, &mut w).await;
+        let kept = there.at("nova/before").join(agent);
+        assert_eq!((says(&way), kept.exists()), ("made 1.1.0".into(), true), "{agent}");
+        fs::write(&far, "").unwrap();
+        *there.offers.lock().unwrap() = had;
+        until_gone(&kept).await;
+        assert_eq!((says(&way), there.asked().len()), ("made 1.1.0".into(), 1), "{agent}");
+    }
+    tokio::join!(goes(SIX[0]), goes(SIX[5]));
+}
+
+/// Nova ended before it had tried the new one, and begins again before the network is there. That comes while the new one is
+/// asked, and what it did not say until then counts for nothing.
+#[tokio::test]
+async fn a_new_one_is_not_judged_by_a_look_that_began_without_the_network() {
+    async fn goes(one: Six) {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({}));
+        let far = there.at("far").display().to_string().replace('\\', "/");
+        there.how(&json!({"newest": "1.1.0", "1.1.0": far}));
+        let w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        for _ in 0..400 {
+            if says(&way) == "made 1.1.0" {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        drop(w);
+        there.runs.clear();
+        let kept = there.at("nova/before").join(agent);
+        assert_eq!((says(&way), kept.exists()), ("made 1.1.0".into(), true), "{agent}: it is in the middle of it");
+        let looks = |there: &There| there.started().iter().filter(|it| it.is_empty()).count();
+        let (had, before) = (there.offers.lock().unwrap().clone(), looks(&there));
+        *there.offers.lock().unwrap() = AWAY.into();
+        let _w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        for _ in 0..1_200 {
+            if looks(&there) > before {
+                break;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        assert!(looks(&there) > before, "{agent}: it is asked");
+        sleep(Duration::from_secs(1)).await;
+        fs::write(&far, "").unwrap();
+        *there.offers.lock().unwrap() = had;
+        until_gone(&kept).await;
+        assert_eq!(says(&way), "made 1.1.0", "{agent}");
+    }
+    tokio::join!(goes(SIX[0]), goes(SIX[5]));
+}
+
+/// It says its version and opens no talk, first without the network and then with it. What the one before said does not count
+/// for it.
+#[tokio::test]
+async fn a_bad_one_is_not_taken_for_good_by_what_the_one_before_said() {
+    async fn goes(one: Six) {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({}));
+        let never = there.at("talk").display().to_string().replace('\\', "/");
+        there.how(&json!({"newest": "1.1.0", "1.1.0": never}));
+        there.pause = Duration::from_secs(4);
+        let mut w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        // Somebody is signed in, and only a talk says so.
+        w.send(Up::Get { id: 8, get: Get::Check(health::Part::Agent(agent.into())) });
+        there.until_info(&mut w, |it| it.signed_in == Some(true)).await;
+        w.ok(Act::Renews { id: w.nova.unwrap(), on: true }).await;
+        until_new(&way).await;
+        let had = there.offers.lock().unwrap().clone();
+        *there.offers.lock().unwrap() = AWAY.into();
+        fs::write(format!("{never}.away"), "").unwrap();
+        until_tried(&there, &mut w).await;
+        let kept = there.at("nova/before").join(agent);
+        assert_eq!((says(&way), kept.exists()), ("made 1.1.0".into(), true), "{agent}");
+        *there.offers.lock().unwrap() = had;
+        until_gone(&kept).await;
+        assert_eq!((says(&way), there.asked().len()), ("made 1.0.0".into(), 1), "{agent}");
+    }
+    tokio::join!(goes(SIX[0]), goes(SIX[5]));
+}
+
+/// A version that did not work here stands in the number of a later one. That one is tried for itself.
+#[tokio::test]
+async fn one_whose_number_begins_like_that_of_a_bad_one_is_none() {
+    async fn goes(one: Six) {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({"newest": "1.1.1", "1.1.1": "gone"}));
+        let page = |version: &str| json!({"makers": one.2.replace("VERSION", version)});
+        *there.offers.lock().unwrap() = page("1.1.1");
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        w.until("it was tried", |w| !there.asked().is_empty() && w.renewals.last().is_some_and(|it| !it.renewing))
+            .await;
+        assert_eq!(says(&way), "made 1.0.0", "{agent}");
+        let far = there.at("far").display().to_string().replace('\\', "/");
+        there.how(&json!({"newest": "1.1.10", "1.1.10": far}));
+        *there.offers.lock().unwrap() = page("1.1.10");
+        w.send(Up::Get { id: 8, get: Get::Renew(agent.into()) });
+        for _ in 0..1_200 {
+            if says(&way) == "made 1.1.10" {
+                break;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        drop(w);
+        there.runs.clear();
+        let kept = there.at("nova/before").join(agent);
+        assert_eq!((says(&way), kept.exists()), ("made 1.1.10".into(), true), "{agent}: it is in the middle of it");
+        fs::write(&far, "").unwrap();
+        let _w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        until_gone(&kept).await;
+        assert_eq!(says(&way), "made 1.1.10", "{agent}");
+    }
+    tokio::join!(goes(SIX[0]), goes(SIX[5]));
+}
+
+/// The copy of the one before is lost, so there is no way back from the bad one.
+#[tokio::test]
+async fn a_bad_one_that_cannot_go_back_is_not_tried_every_few_seconds() {
+    let (mut there, way) = There::by_its_maker(SIX[0], &json!({}));
+    let done = there.at("done");
+    there.how(&json!({"newest": "1.1.0", "1.1.0": "dumb"}));
+    there.pause = Duration::from_secs(3_600);
+    let mut w = there.nova_with("nova", Duration::from_secs(3), &way, &[]).await;
+    let kept = there.at("nova/before/claude");
+    // It was tried, and somebody works with it.
+    let mut works = works_with(&way, &done).await;
+    until_tried(&there, &mut w).await;
+    assert!(kept.exists());
+    fs::remove_dir_all(&kept).unwrap();
+    let had = there.started().len();
+    fs::write(&done, "").unwrap();
+    works.wait().unwrap();
+    for _ in 0..1_200 {
+        if there.started().len() > had {
+            break;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+    // Its one try takes its time, too.
+    sleep(Duration::from_secs(25)).await;
+    let once = there.started().len();
+    assert!(once > had, "once it is tried");
+    sleep(Duration::from_secs(25)).await;
+    assert_eq!(there.started().len(), once);
+}
+
+/// Nova ended while the program changed itself, and the program is gone.
+#[tokio::test]
+async fn one_of_the_six_that_was_cut_off_in_its_update_is_put_back_at_the_next_start() {
+    for one in SIX {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({"newest": "1.1.0", "stops": true}));
+        let w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        for _ in 0..400 {
+            if !Path::new(&way).exists() {
+                break;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        assert!(!Path::new(&way).exists(), "{agent}: it is in the middle of it");
+        drop(w);
+        there.runs.clear();
+        *there.offers.lock().unwrap() = json!({"makers": ""});
+        let mut w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        there.until_info(&mut w, |it| it.version.as_deref() == Some("1.0.0")).await;
+        assert!(!there.at("nova/before").join(agent).exists(), "{agent}: the copy is not needed any more");
+        let said = Command::new(&way).arg("--version").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "made 1.0.0", "{agent}");
+    }
+}
+
+#[tokio::test]
+async fn a_press_brings_the_newer_one_as_soon_as_nothing_works_with_the_program() {
+    for one in SIX {
+        let agent = one.0;
+        let (mut there, way) = There::by_its_maker(one, &json!({"newest": "1.1.0"}));
+        let mut w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        there.until_info(&mut w, |it| it.newer == "1.1.0").await;
+        let thread = w.thread_with(pick_of(agent)).await;
+        let go = there.at("go");
+        w.say(thread, &format!("hold {}", go.display())).await;
+        w.until("it works", |w| w.words(thread).len() == 1).await;
+        w.send(Up::Get { id: 8, get: Get::Renew(agent.into()) });
+        let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+        w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
+        assert!(there.asked().is_empty(), "{agent}: a program that works is left alone");
+        fs::write(go, "").unwrap();
+        w.ended(thread, 1).await;
+        w.until("the new one", |w| w.renewals.last().is_some_and(|it| it.version == "1.1.0")).await;
+        let last = w.renewals.last().unwrap();
+        assert_eq!((&*last.stuck, &*last.newer), ("", ""), "{agent}");
+        assert!(!w.thing(w.nova.unwrap()).renews, "it was for this once");
+    }
+}
+
+#[tokio::test]
+async fn where_nobody_knows_what_is_newest_nothing_is_said() {
+    for page in ["<html>Sign in to this network</html>", r#"{"version": "2.0.0-beta.1"}"#, "", "1.0.0", "0.9.0"] {
+        let (mut there, way) = There::by_its_maker(SIX[0], &json!({"newest": "1.1.0"}));
+        *there.offers.lock().unwrap() = json!({"makers": page});
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        sleep(Duration::from_millis(1_000)).await;
+        assert!(there.looks.load(SeqCst) > 0, "it did look");
+        let info = there.info(&mut w).await;
+        assert_eq!((&*info.newer, &*info.stuck, there.asked().len()), ("", "", 0), "{page:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_update_that_did_not_come_leaves_the_program_and_whoever_pressed_hears_it() {
+    for (how, words) in [
+        (json!({"fails": "the network is away"}), "The newer version did not come. Nova tries it again in an hour."),
+        (json!({}), "The newer version did not come. Nova tries it again in an hour."),
+        (json!({"fails": "Permission denied"}), "Version 1.1.0 needs an administrator."),
+        (json!({"newest": "1.1.0", "1.1.0": "gone"}), "Version 1.1.0 did not work here. 1.0.0 is there again."),
+    ] {
+        let (mut there, way) = There::by_its_maker(SIX[2], &how);
+        let mut w = there.fresh("nova", Duration::ZERO, &way, &[]).await;
+        there.until_info(&mut w, |it| it.newer == "1.1.0").await;
+        w.send(Up::Get { id: 8, get: Get::Renew("antigravity".into()) });
+        w.until("the end of it", |w| w.renewals.last().is_some_and(|it| !it.stuck.is_empty())).await;
+        assert_eq!(w.renewals.last().unwrap().stuck, words);
+        assert_eq!(there.info(&mut w).await.version.as_deref(), Some("1.0.0"), "{how}");
+    }
+}
+
+/// The makers of most do it by themselves, and Nova showed the models of the one before until it was started anew.
+#[tokio::test]
+async fn what_a_maker_brought_by_itself_reaches_the_windows_with_its_models() {
+    let (mut there, way) = There::by_its_maker(SIX[1], &json!({}));
+    there.offers.lock().unwrap()["makers"] = json!("");
+    let mut w = there.fresh("nova", Duration::from_secs(60), &way, &[]).await;
+    assert_eq!(there.info(&mut w).await.models[0].id, "model of 1.0.0");
+    there.their_maker_puts("1.1.0", "1.0.0");
+    let mut other = Window::open(&there.at("nova"));
+    other.until("its Nova", |w| w.nova.is_some()).await;
+    other.send(Up::Get { id: 8, get: Get::Check(health::Part::Agent("codex".into())) });
+    w.until("it hears of it", |w| !w.renewals.is_empty()).await;
+    let it = w.renewals.last().unwrap();
+    assert_eq!((&*it.version, &*it.models[0].id), ("1.1.0", "model of 1.1.0"));
 }
 
 #[tokio::test]
@@ -740,7 +1435,7 @@ async fn switched_off_a_model_that_needs_a_newer_program_has_a_card_with_one_pre
         assert_eq!(labels(&card)[0], "Update");
         assert!(card.why.contains("requires a newer version"), "{card:?}");
         sleep(Duration::from_millis(500)).await;
-        assert_eq!((there.looks.load(SeqCst), there.asked().len(), there.version()), (0, 0, "1.0.0".into()));
+        assert_eq!((there.asked().len(), there.version()), (0, "1.0.0".into()));
         w.ok(card.press(0).unwrap()).await;
         if ends == 2 {
             w.ended(thread, 2).await;
@@ -772,7 +1467,6 @@ async fn an_update_waits_for_the_session_that_works_with_the_program_and_says_so
         } else {
             (There::new("old", &[("1.1.0", 1, "")]), "made")
         };
-        there.tools = true;
         let mut w = there.fresh("nova", Duration::ZERO, name, &[]).await;
         let other = w.thread_with(pick_of("made")).await;
         w.ok(Act::Rename { id: other, name: "The long one".into() }).await;
@@ -831,7 +1525,7 @@ async fn an_update_waits_for_a_program_outside_nova_and_one_can_let_it_be() {
 async fn a_model_that_needs_a_newer_program_gets_it_and_the_message_goes_again() {
     // The new one is of an hour ago, and Nova would not look before tomorrow.
     let mut there = There::new("old", &[("1.1.0", 1, "")]);
-    let mut w = there.nova_after("nova", Duration::from_secs(600)).await;
+    let mut w = there.nova_after("nova", LATER).await;
     let thread = w.thread_with(pick_of("made")).await;
     w.say(thread, "hi").await;
     w.ended(thread, 2).await;
@@ -844,7 +1538,7 @@ async fn a_model_that_needs_a_newer_program_gets_it_and_the_message_goes_again()
 async fn a_look_that_is_still_at_work_does_not_keep_the_newer_program_away() {
     let mut there = There::new("old", &[("1.1.0", 1, "")]);
     there.slow = Duration::from_secs(1);
-    let mut w = there.nova_after("nova", Duration::from_secs(600)).await;
+    let mut w = there.nova_after("nova", LATER).await;
     let thread = w.thread_with(pick_of("made")).await;
     w.say(thread, "hi").await;
     w.ended(thread, 2).await;
@@ -852,10 +1546,153 @@ async fn a_look_that_is_still_at_work_does_not_keep_the_newer_program_away() {
     assert!(w.decisions.is_empty(), "{:?}", w.decisions);
 }
 
+/// While the newer one was fetched somebody started the one before. The person was asked to go on by hand, and nothing
+/// brought it any more.
+#[tokio::test]
+async fn a_program_that_began_during_the_download_only_puts_the_newer_one_off() {
+    let mut there = There::new("old", &[("1.1.0", 1, "")]);
+    there.how(&json!({"1.1.0": "", "late": there.folder().join("run.js"), "lives": "6000"}));
+    let mut w = there.nova_after("nova", LATER).await;
+    let thread = w.thread_with(pick_of("made")).await;
+    w.say(thread, "hi").await;
+    w.ended(thread, 2).await;
+    assert_eq!(w.words(thread), ["1.1.0 heard hi"]);
+    assert_eq!(there.asked().len(), 1, "what was fetched is still there");
+}
+
+/// Whoever pressed read of a wait, and a message that needed the newer program had a card that it runs outside Nova. It was Nova
+/// itself that had asked it something.
+#[tokio::test]
+async fn what_nova_itself_asked_has_its_answer_first_and_nobody_reads_of_a_wait() {
+    for pressed in [true, false] {
+        let mut there = There::new(if pressed { "" } else { "old" }, &[("1.1.0", 30, "")]);
+        let mut w = there.fresh("nova", LATER, "made", &[]).await;
+        w.ok(Act::Renews { id: w.nova.unwrap(), on: !pressed }).await;
+        w.send(Up::Get { id: 8, get: Get::Plans });
+        there.until_there("usage.began").await;
+        let thread = w.thread_with(pick_of("made")).await;
+        if pressed {
+            w.send(Up::Get { id: 9, get: Get::Renew("made".into()) });
+        } else {
+            w.say(thread, "hi").await;
+        }
+        there.until_asked(1).await;
+        for _ in 0..2 {
+            there.stays("1.0.0").await;
+        }
+        assert!(!there.at("usage.done").exists(), "it still waits for its answer");
+        fs::write(there.at("usage"), "").unwrap();
+        there.until("1.1.0").await;
+        assert!(there.at("usage.done").exists(), "it was not cut off");
+        if pressed {
+            w.until("the newer one", |w| w.renewals.last().is_some_and(|it| it.version == "1.1.0")).await;
+        } else {
+            w.ended(thread, 2).await;
+            assert_eq!(w.words(thread), ["1.1.0 heard hi"]);
+        }
+        assert!(w.renewals.iter().all(|it| it.stuck.is_empty()), "{:?}", w.renewals);
+        assert!(w.decisions.is_empty(), "{:?}", w.decisions);
+    }
+}
+
+/// A session that said this to an agent and now rests. It keeps its program for the next message.
+async fn rests_after(there: &mut There, words: &str) -> (Window, ThingId) {
+    there.limits.idle = Duration::from_secs(600);
+    let mut w = there.fresh("nova", LATER, "made", &[]).await;
+    assert_eq!(there.info(&mut w).await.version.as_deref(), Some("1.0.0"));
+    let thread = w.thread_with(pick_of("made")).await;
+    w.say(thread, words).await;
+    w.ended(thread, 1).await;
+    w.send(Up::Get { id: 8, get: Get::Renew("made".into()) });
+    (w, thread)
+}
+
+/// Of most programs nobody hears what a turn left running. So after any command a session held its program for ten minutes, and
+/// whoever pressed waited for that.
+#[tokio::test]
+async fn a_session_that_only_rests_lets_go_of_its_program_at_a_press() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    let (mut w, thread) = rests_after(&mut there, "ran it").await;
+    there.until("1.1.0").await;
+    w.until("the newer one", |w| w.renewals.last().is_some_and(|it| it.version == "1.1.0")).await;
+    assert!(w.renewals.iter().all(|it| it.stuck.is_empty()), "{:?}", w.renewals);
+    w.say(thread, "hi").await;
+    w.ended(thread, 2).await;
+    assert_eq!(w.words(thread)[1], "1.1.0 heard hi");
+}
+
+/// The window showed it from the time before the engine began again. Where the folder says the version nobody asks the
+/// program, and then the press had no end.
+#[tokio::test]
+async fn a_press_has_its_end_when_the_program_was_not_asked_yet() {
+    let mut there = There::new("", &[]);
+    let mut w = there.fresh("nova", LATER, "made", &[]).await;
+    w.send(Up::Get { id: 8, get: Get::Renew("made".into()) });
+    w.until("the end of the press", |w| !w.renewals.is_empty()).await;
+    let last = w.renewals.last().unwrap();
+    assert_eq!((&*last.version, &*last.stuck, last.renewing), ("1.0.0", "", false));
+}
+
+#[tokio::test]
+async fn a_press_that_finds_nothing_newer_takes_no_program_from_a_session() {
+    let mut there = There::new("", &[]);
+    let (mut w, thread) = rests_after(&mut there, "hi").await;
+    w.until("it has looked", |w| !w.renewals.is_empty()).await;
+    sleep(Duration::from_millis(500)).await;
+    w.say(thread, "times").await;
+    w.ended(thread, 2).await;
+    assert_eq!(w.words(thread)[1], "1.0.0 heard 2", "it is still the same one");
+    assert!(w.renewals.iter().all(|it| it.stuck.is_empty()), "{:?}", w.renewals);
+}
+
+#[tokio::test]
+async fn a_command_that_a_session_left_running_is_not_ended_for_an_update() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    let go = there.at("go").display().to_string();
+    let (mut w, _) = rests_after(&mut there, &format!("runs {go}")).await;
+    let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+    w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
+    there.stays("1.0.0").await;
+    fs::write(go, "").unwrap();
+    there.until_there("go.done").await;
+    // By itself, and long before anybody looks for newer ones again.
+    there.until("1.1.0").await;
+}
+
+/// The time that a program has to start began while a newer one still took its place, so the message was not sent.
+#[tokio::test]
+async fn a_message_that_comes_while_the_program_is_changed_is_answered_by_the_newer_one() {
+    let mut there = There::new("", &[("1.1.0", 30, "late")]);
+    there.limits.start = Duration::from_secs(8);
+    let mut w = there.nova("nova").await;
+    there.until("1.1.0").await;
+    let thread = w.thread_with(pick_of("made")).await;
+    w.say(thread, "hi").await;
+    w.ended(thread, 1).await;
+    assert_eq!(w.words(thread), ["1.1.0 heard hi"]);
+}
+
+/// One gate stood before all programs, so a slow one kept every other from its update.
+#[tokio::test]
+async fn an_agent_that_is_just_starting_holds_up_the_update_of_no_other() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    fs::write(there.at("other.js"), SILENT).unwrap();
+    process::choose(Path::new("other"), Some(there.starts("other", &there.at("other.js"))));
+    there.other = Some("other");
+    let mut w = there.fresh("nova", LATER, "made", &[]).await;
+    let thread = w.thread_with(pick_of("other")).await;
+    w.say(thread, "hi").await;
+    there.until_there("other.js.began").await;
+    w.send(Up::Get { id: 8, get: Get::Renew("made".into()) });
+    there.until("1.1.0").await;
+    w.wait(100).await;
+    assert!(w.busy(thread), "the other one still waits for its program");
+}
+
 #[tokio::test]
 async fn when_there_is_nothing_newer_it_comes_before_the_person_once() {
     let mut there = There::new("old", &[]);
-    let mut w = there.nova_after("nova", Duration::from_secs(600)).await;
+    let mut w = there.nova_after("nova", LATER).await;
     let thread = w.thread_with(pick_of("made")).await;
     w.say(thread, "hi").await;
     w.until("a card", |w| !w.decisions.is_empty()).await;
@@ -887,21 +1724,69 @@ async fn handover_waits_for_a_live_cli_exchange() {
     assert!(!there.at("nova/before/made").exists());
 }
 
+/// Whatever breaks while Nova looks after one program costs that look. It ended the task that looks after all of them.
+#[tokio::test]
+async fn what_breaks_at_one_program_holds_up_no_other() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    there.agent = "first";
+    there.breaks.now.store(true, SeqCst);
+    let _w = there.nova_with("nova", Duration::ZERO, "nothing", &["made"]).await;
+    there.until("1.1.0").await;
+    there.stays("1.1.0").await;
+    let times = there.breaks.times.load(SeqCst);
+    assert!((1..5).contains(&times), "it broke {times} times: it is tried again in an hour, and not at each look");
+}
+
+/// Whoever pressed heard nothing at all.
+#[tokio::test]
+async fn a_press_that_breaks_says_that_nothing_came_and_the_next_one_brings_it() {
+    let (mut there, way) = There::by_its_maker(SIX[0], &json!({"newest": "1.1.0"}));
+    let mut w = there.fresh("nova", LATER, &way, &[]).await;
+    assert_eq!(there.info(&mut w).await.version.as_deref(), Some("1.0.0"));
+    there.breaks.now.store(true, SeqCst);
+    w.send(Up::Get { id: 8, get: Get::Renew("claude".into()) });
+    w.until("the end of it", |w| w.renewals.last().is_some_and(|it| !it.stuck.is_empty())).await;
+    let last = w.renewals.last().unwrap();
+    let words = "The newer version did not come. Nova tries it again in an hour.";
+    assert_eq!((&*last.version, &*last.stuck, last.renewing), ("1.0.0", words, false));
+    there.breaks.now.store(false, SeqCst);
+    w.send(Up::Get { id: 9, get: Get::Renew("claude".into()) });
+    w.until("the new one", |w| w.renewals.last().is_some_and(|it| it.version == "1.1.0" && !it.renewing)).await;
+    assert_eq!(w.renewals.last().unwrap().stuck, "");
+}
+
+/// Nova has no use for one whose words it cannot read, so nothing is lost with it.
+#[tokio::test]
+async fn one_whose_words_nobody_can_read_gets_the_newer_one() {
+    let mut there = There::new("odd", &[("1.1.0", 30, "")]);
+    let _w = there.nova("nova").await;
+    there.until("1.1.0").await;
+    there.stays("1.1.0").await;
+}
+
 /// Brew names nothing when all is new. That ended the task that looks for updates, and nothing was brought any more.
 #[cfg(unix)]
 #[tokio::test]
 async fn one_that_brew_has_nothing_newer_for_holds_up_no_other() {
     let (mut there, name) = There::managed(true, ("1.0.0", 30, ""));
     there.offers(&[("1.1.0", 30, "")]);
+    // Both read the same file, and without this brew named a newer one that had no version.
+    there.how(&json!({"1.1.0": "", "offers": "1.0.0"}));
     // What is known of a program is kept under its name, and the other one is called `made`.
     there.agent = "codex";
-    let _w = there.nova_with("nova", Duration::ZERO, name, &["made"]).await;
+    let mut w = there.nova_with("nova", Duration::ZERO, name, &["made"]).await;
     there.until("1.1.0").await;
     there.stays("1.1.0").await;
     let of_brew = there.asked().iter().filter(|it| it.contains("--cask")).count();
     // One look a day is also there where nobody wants updates, and it was so until this window said otherwise.
     assert!((1..=2).contains(&of_brew), "{:?}", there.asked());
     assert_eq!(there.says(name), "made 1.0.0", "it stays as it is");
+    // With this answer the window has read all that was said before, and what comes now is about the press.
+    assert_eq!(there.info(&mut w).await.version.as_deref(), Some("1.0.0"));
+    let had = w.renewals.len();
+    w.send(Up::Get { id: 8, get: Get::Renew("codex".into()) });
+    w.until("the end of the press", |w| w.renewals.len() > had).await;
+    assert_eq!(w.renewals.last().unwrap().stuck, "", "that nothing is newer is no failure");
 }
 
 #[cfg(unix)]
@@ -1010,8 +1895,8 @@ async fn a_bad_gh_goes_back_and_one_of_an_hour_is_left() {
 }
 
 /// How a server is started after a day, that the person added with `line`. The newest is of an hour ago, and the one before it
-/// is like `how`. All that was started stands in `asked`.
-async fn a_day_with(line: &str, how: &str) -> (There, Server) {
+/// is like `how`. All that was started stands in `asked`: so `often` until the newer one was tried.
+async fn a_day_with(line: &str, how: &str, often: usize) -> (There, Server) {
     let mut there = There::new("", &[("1.1.0", 30, how), ("1.2.0", 1, "")]);
     there.how(&json!({"1.0.0": "", "1.1.0": how, "1.2.0": "", "newest": "1.2.0"}));
     fs::write(there.at("launches.js"), LAUNCHES).unwrap();
@@ -1021,8 +1906,14 @@ async fn a_day_with(line: &str, how: &str) -> (There, Server) {
     let mut w = there.nova_with("nova", Duration::from_secs(3), "nothing", &[]).await;
     w.send(Up::Get { id: 9, get: Get::Server(servers::AskServer::Add { text: line.into(), mail: false }) });
     w.until("it works", |w| w.servers.values().any(|it| it.works == servers::Works::Yes)).await;
-    sleep(Duration::from_millis(3_500)).await;
     let id = *w.servers.keys().next().unwrap();
+    let rev = w.servers[&id].rev;
+    there.until_asked(often).await;
+    if how.is_empty() && often > 1 {
+        w.until("the newer one is kept", |w| w.servers[&id].rev > rev).await;
+    }
+    // Nothing tells when it was looked at and left, or when the last word of it is written.
+    sleep(Duration::from_millis(if often > 1 { 300 } else { 3_500 })).await;
     let rev = w.servers[&id].rev;
     w.ok(Act::Server(servers::DoServer::Try { id })).await;
     w.until("it works again", |w| w.servers[&id].rev > rev && w.servers[&id].works == servers::Works::Yes).await;
@@ -1035,7 +1926,7 @@ async fn a_server_gets_a_version_that_is_public_for_a_day() {
     for (line, bare, named) in
         [("npx -y shop-mcp", "-y shop-mcp", "-y shop-mcp@1.1.0"), ("uvx shop-mcp", "shop-mcp", "shop-mcp@1.1.0")]
     {
-        let (there, it) = a_day_with(line, "").await;
+        let (there, it) = a_day_with(line, "", 2).await;
         assert_eq!(there.asked(), [bare, named, named]);
         let servers::Reach::Program { command, args } = &it.reach else { panic!() };
         assert_eq!(format!("{command} {}", args.join(" ")), line, "what the person said stands as it was");
@@ -1044,22 +1935,29 @@ async fn a_server_gets_a_version_that_is_public_for_a_day() {
 
 #[tokio::test]
 async fn a_server_that_lost_a_tool_or_does_not_start_is_left() {
-    let (there, it) = a_day_with("npx -y shop-mcp", "less").await;
+    let (there, it) = a_day_with("npx -y shop-mcp", "less", 2).await;
     assert_eq!(there.asked(), ["-y shop-mcp", "-y shop-mcp@1.1.0", "-y shop-mcp"]);
     assert_eq!(it.tools.len(), 2);
-    let (there, _) = a_day_with("npx -y shop-mcp", "dead").await;
+    let (there, _) = a_day_with("npx -y shop-mcp", "dead", 3).await;
     assert_eq!(there.asked(), ["-y shop-mcp", "-y shop-mcp@1.1.0", "-y shop-mcp", "-y shop-mcp"]);
 }
 
 #[tokio::test]
 async fn a_version_that_the_person_named_stays() {
-    let (there, _) = a_day_with("npx -y shop-mcp@1.0.0", "").await;
+    let (there, _) = a_day_with("npx -y shop-mcp@1.0.0", "", 1).await;
     assert_eq!(there.asked(), ["-y shop-mcp@1.0.0", "-y shop-mcp@1.0.0"]);
 }
 
 pub(super) fn fake_update() -> (Renews, impl Fn() -> String) {
     let there = There::new("old", &[("1.1.0", 1, "")]);
     let registry = there.registry;
-    let renews = Renews { registry, github: registry, python: registry, tools: &[], ..Renews::default() };
+    let renews = Renews {
+        registry,
+        github: registry,
+        python: registry,
+        makers: Some(registry),
+        tools: &[],
+        ..Renews::default()
+    };
     (renews, move || there.version())
 }

@@ -148,7 +148,8 @@ fn one_press_stops_a_goal_and_what_it_changed_waits() {
     s.until("take over", |s| !s.all(".helper-acts").is_empty());
     gives(&mut s);
     starts(&mut s);
-    s.until("the next goal", |s| s.says(".goal-now").contains("1 of 20"));
+    // Its first turn may be over before one looks. The second one holds.
+    s.until("the next goal", |s| ["1 of 20", "2 of 20"].iter().any(|it| s.says(".goal-now").contains(it)));
     assert!(s.all(".helper-acts").is_empty(), "the old changes now belong to the running goal");
     assert!(s.all(".crew-glass").is_empty(), "the running goal cannot also be its own helper");
 }

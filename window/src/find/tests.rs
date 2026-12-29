@@ -200,12 +200,13 @@ fn a_thing_to_do_has_the_keys_of_this_computer_and_the_name_of_its_page() {
 fn whoever_types_thread_finds_the_sessions() {
     let mut s = Screen::new();
     s.say("called The payments\nsay Done.");
-    s.until("its name", |s| s.says(".left").contains("The payments"));
+    // At first it is called as I wrote it, and its own name comes a moment later.
+    s.until("its own name", |s| s.says(".left").contains("Payments"));
     s.press("#new-tab");
     s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
     s.types("thread");
     s.run(300.0);
-    assert!(s.says(".hits").starts_with("Sessions") && s.says(".hits").contains("The payments"), "{}", s.says(".hits"));
+    assert!(s.says(".hits").starts_with("Sessions") && s.says(".hits").contains("Payments"), "{}", s.says(".hits"));
 }
 
 fn finds(s: &mut Screen, words: &str) {
@@ -221,7 +222,7 @@ fn enter_on_ultra_dark_makes_the_frame_ultra_dark() {
     let mut s = Screen::new();
     assert!(s.window.nova.desk.ground() == nova_desk::Ground::Night);
     finds(&mut s, "ultra dark");
-    assert_eq!(s.says(".hit.on .name"), "Look: Ultra dark");
+    assert_eq!(s.says(".hit.on .name"), "Theme: Ultra dark");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
     assert!(s.window.nova.desk.ground() == nova_desk::Ground::Ultra && s.all(".find").is_empty());
@@ -280,7 +281,7 @@ fn a_pointer_that_lies_still_lights_nothing_in_what_a_key_opens() {
 #[test]
 fn a_setting_is_found_by_the_word_one_would_type_and_enter_goes_there() {
     let mut s = Screen::new();
-    for (words, name, at) in [("dark", "Look", "frame-night"), ("spelling", "Put clear slips right", "help-slips")] {
+    for (words, name, at) in [("dark", "Theme", "frame-night"), ("spelling", "Put clear slips right", "help-slips")] {
         finds(&mut s, words);
         assert!(s.says(".hit.on").starts_with(name), "{words}: {}", s.says(".hits"));
         s.key(Key::Enter, Modifiers::default());

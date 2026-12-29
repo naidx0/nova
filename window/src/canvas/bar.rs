@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nova_model::ThingId;
 use stencil_canvas::editor::{Command, Inspect, StyleEdit, Tool};
 use stencil_canvas::geom::DRect;
-use stencil_canvas::model::{Color, Form, Id, Kind as Shape, Swatch};
+use stencil_canvas::model::{Color, Form, Id, Kind as Shape, Look, Swatch};
 use stencil_canvas::render::PAPER_SPACING;
 use stencil_canvas::theme::Theme;
 use stencil_canvas::view::{CanvasView, MenuCommand};
@@ -16,7 +16,7 @@ use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
 use super::colors::{self, Ground};
-use super::{Hand, asks, by_name, dots, frames, list, out, sets, sketch};
+use super::{Hand, asks, by_name, dots, frames, list, may, names, out, sets, sight, sketch};
 use crate::float::Under;
 use crate::glide;
 use crate::nova::Nova;
@@ -88,6 +88,21 @@ const SIGHTS: [(&str, Command); 5] = [
 ];
 /// The bar and the air under it.
 pub const FOOT: f64 = 68.0;
+
+/// So much of a pane that is so wide stands over a frame that is chosen, with a point for whoever rounds.
+pub fn over(wide: f64) -> f64 {
+    roof(wide >= FRAMED) + HIGH + FAR + 1.0
+}
+
+/// What stands in the upper corners of a pane that is so wide, and nothing of a drawing is to lie under.
+pub fn corners(wide: f64) -> f64 {
+    if wide >= FRAMED { 0.0 } else { roof(false) }
+}
+
+/// In a narrow pane something stands in the upper corners.
+fn roof(low: bool) -> f64 {
+    if low { 8.0 } else { 72.0 }
+}
 
 #[derive(Clone, PartialEq)]
 struct Seen {
@@ -186,7 +201,7 @@ impl Bar {
         let glass = |doc: &Document| doc.query_all_in(self.at, ".canvas-beside:not(.bye)").ok()?.first().copied();
         let stood = glass(doc);
         let wide = stood.map_or(self.wide, |it| f64::from(doc.box_size(it).w));
-        self.away.set(self.rests(view, hand_, doc.now));
+        self.away.set(self.rests(view, hand_, doc.now, sight::is_on_its_way(doc, view)));
         let had = self.side.borrow().clone();
         let size = doc.box_size(view.surface());
         let size = DVec2::new(size.w.into(), size.h.into());
@@ -229,7 +244,7 @@ impl Bar {
                     </div>
                 }
                 if seen.lost {
-                    <button class="glass act canvas-back" class:canvas-under={!seen.low} on:click={Press::clone(&on(thing, |doc, view| _ = view.run(doc, Command::ZoomToFit)))}>"Back to the drawing"</button>
+                    <button class="glass act canvas-back" class:canvas-under={!seen.low} on:click={Press::clone(&on(thing, |doc, view| _ = sight::shows_all(doc, view)))}>"Back to the drawing"</button>
                 }
                 if let Some([back, again]) = seen.steps {
                     <div class="glass canvas-steps" class:canvas-high={!seen.low} role="toolbar" aria-label="Steps" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
@@ -280,9 +295,9 @@ impl Bar {
     }
 
     /// Until when the glass is away. It lay over what one had just drawn above.
-    fn rests(&self, view: &CanvasView, hand_: &Hand, now: f64) -> Option<f64> {
+    fn rests(&self, view: &CanvasView, hand_: &Hand, now: f64, goes: bool) -> Option<f64> {
         let it = view.editor();
-        if hand_.draws.get() || it.editing().is_some() || it.moving() {
+        if hand_.draws.get() || it.editing().is_some() || it.moving() || goes {
             return Some(now + RESTS);
         }
         let drawn = hand_.drawn.get().map(|it| it + RESTS);
@@ -301,8 +316,7 @@ impl Bar {
         let frames = known.unwrap_or_else(|| !frames::all(it.doc()).is_empty());
         self.frames.set(Some((revision, frames)));
         let low = size.x >= if frames { FRAMED } else { BESIDE };
-        // In a narrow pane something stands in the upper corners.
-        let roof = if low { 8.0 } else { 72.0 };
+        let roof = roof(low);
         let writes = tool == Tool::Draw || tool == Tool::Highlight;
         let chosen = it.overlay().selection.as_ref().filter(|_| !it.selection().is_empty() && !draws(tool));
         let beside = if !self.here || hand_.down.get() || self.away.get().is_some() {
@@ -499,7 +513,18 @@ fn sights(doc: &mut Document, view: &CanvasView, thing: ThingId) {
         if matches!(command, Command::ZoomIn | Command::ZoomOut) { it.keep_open() } else { it }
     };
     let all = SIGHTS.into_iter().filter(|it| chosen || it.1 != Command::ZoomToSelection).map(line);
-    let all = all.chain([MenuItem::separator(), out::keys(thing)]).collect();
+    let by_hand = view.editor().doc().meta().look == Look::Sketch;
+    let (name, to) = if by_hand { ("Plain letters", Look::Clean) } else { ("Handwriting", Look::Sketch) };
+    let writes = on(thing, move |doc, view| {
+        // A change may have been proposed since this was opened.
+        if may(doc, view) {
+            view.edit(doc, |it, m| it.run_measured(Command::Look(to), &mut names::AsSeen(m)));
+        }
+        view.focus(doc);
+    });
+    let writes = MenuItem::new(name).on_click(move |doc| writes.now(doc));
+    let writes = may(doc, view).then(|| [MenuItem::separator(), writes]);
+    let all = all.chain(writes.into_iter().flatten()).chain([MenuItem::separator(), out::keys(thing)]).collect();
     hand(doc, move |n| n.menu(Under::Node(format!("canvas-zoom-{thing}")), "How one sees it", all));
 }
 

@@ -141,6 +141,11 @@ fn hear(all: &[Helper]) -> Vec<ThingId> {
     if works.is_empty() { all.iter().filter_map(|it| it.thing).collect() } else { works }
 }
 
+/// Its session passes these words on. Some hear them themselves.
+fn through(nova: &Nova, helper: ThingId, words: &str) -> bool {
+    nova.desk.thing(helper).is_some_and(|it| it.inside) && !nova.desk.hears_itself(helper, words)
+}
+
 fn sends(nova: &mut Nova, of: ThingId) {
     let words = std::mem::take(&mut state(nova, of).words);
     if words.trim().is_empty() {
@@ -149,7 +154,7 @@ fn sends(nova: &mut Nova, of: ThingId) {
     let to = hear(&everybody(&nova.desk, of));
     nova.act(|d| d.say_to_all(&to, words.trim()));
     // Those within a program hear it through their session, and that has it.
-    let inside = to.iter().all(|it| nova.desk.thing(*it).is_some_and(|it| it.inside));
+    let inside = to.iter().all(|it| through(nova, *it, &words));
     let name = nova.desk.thing(of).filter(|_| inside).map(|it| it.name.clone());
     nova.tell(match name {
         Some(name) => format!("{name} has your words"),
@@ -606,9 +611,9 @@ fn came(doc: &mut Document, at: NodeId, of: ThingId, it: &Helper, asked: Option<
 
 fn to_all(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, all: &[Helper], over: bool) -> NodeId {
     let hears = hear(all);
-    let inside = !hears.is_empty() && hears.iter().all(|it| nova.desk.thing(*it).is_some_and(|it| it.inside));
     let hint = if over { "Ask them something more".into() } else { says_to(&format!("all {}", hears.len())) };
     let text = nova.see::<Mine>().0.get(&of).map_or("", |it| &*it.words);
+    let inside = !hears.is_empty() && hears.iter().all(|it| through(nova, *it, text));
     let mut field = NodeId::default();
     let node = ui!(retain doc, at =>
         <div class="helpers-all"><div class="box">

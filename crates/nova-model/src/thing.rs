@@ -101,9 +101,16 @@ pub struct Thing {
     /// Its agent opened this page to work on it by itself, and not to show it: nobody has to look at it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
+    /// It is behind only because nobody asked for it and there was enough beside the session, or because the person had closed
+    /// it: no page to work on. An older engine does not say it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
     /// The person asked its agent to see it, so it comes in front beside the session. Else it only stands there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
+    /// The person closed what an agent opened. Until they ask for it, it comes back only behind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shut: bool,
     /// Of a page that its agent opened: that one may be there as the person, where they let agents use their sign-ins. Not
     /// where others are at the table and not where nobody sits. An older engine does not say it, and then it is nobody.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -196,7 +203,7 @@ pub struct Thing {
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
-    /// On Nova itself: it keeps the programs of the agents on its computer up to date. Not before a person says so.
+    /// On Nova itself: it keeps the programs of the agents on its computer up to date, until a person says no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renews: bool,
     /// On Nova itself: which browser the agents on its computer use.
@@ -295,7 +302,9 @@ impl Thing {
             role: String::new(),
             steps: 0,
             behind: false,
+            extra: false,
             wanted: false,
+            shut: false,
             person: false,
             with: None,
             group: None,

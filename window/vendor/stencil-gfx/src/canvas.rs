@@ -793,7 +793,7 @@ pub struct TargetPool {
 	/// Per op of `ops`: how an MSAA pass runs (`None` single-sample).
 	msaa_ops:         Vec<Option<Msaa>>,
 	/// Filter params copying a target into its shadow.
-	copy_params:      u32,
+	pub(crate) copy_params: u32,
 	/// This plan's sense row (`Tex::Sense`), assigned at upload and handed
 	/// to the reader with its requests after encoding ([`Canvas::take_senses`]).
 	pub(crate) sense: Option<crate::sense::SenseTarget>,

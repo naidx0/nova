@@ -97,7 +97,7 @@ fn a_mark_in_each_limit_stands_where_even_use_would_be_and_goes_on_with_the_time
     // Of eight bars only the one that nobody has begun has none.
     assert_eq!((s.all(".usage-limit .pace").len(), s.all(".usage-limit .pace-mark").len()), (8, 7));
     let place = |s: &mut Screen, n: usize| {
-        let mark = s.all(".usage-limit .pace-mark")[n];
+        let mark = in_cards(s, ".usage-limit .pace-mark")[n];
         let pace = s.window.ui.parent(mark).unwrap();
         let bar = s.window.ui.children(pace)[0];
         let ([x, y, w, h], [mx, my, mw, mh]) = (s.rect(bar), s.rect(mark));
@@ -137,6 +137,18 @@ fn a_mark_in_each_limit_stands_where_even_use_would_be_and_goes_on_with_the_time
     assert!((after - before - 0.2).abs() < 0.02, "{before} and then {after}");
 }
 
+/// The cards as one reads them: from the top, and of two at one height the left one first.
+fn cards(s: &mut Screen) -> Vec<stencil_ui::NodeId> {
+    let mut all: Vec<_> = s.all(".usage-plan").into_iter().map(|it| (s.rect(it), it)).collect();
+    all.sort_by(|(a, _), (b, _)| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
+    all.into_iter().map(|it| it.1).collect()
+}
+
+/// This in each of them, in the same order.
+fn in_cards(s: &mut Screen, what: &str) -> Vec<stencil_ui::NodeId> {
+    cards(s).into_iter().flat_map(|it| s.window.ui.query_all_in(it, what).unwrap()).collect()
+}
+
 const CLUB: &str = "The sewing club of the old harbour road";
 const LONG_PLAN: &str = "enterprise for education and research";
 
@@ -157,13 +169,17 @@ fn long_names(s: &mut Screen) {
 fn a_card_says_long_names_whole_and_its_dots_stay_beside_them() {
     let mut s = opened();
     long_names(&mut s);
-    let card = s.all(".usage-plan")[2];
+    let card = s.all(".usage-plan").into_iter().find(|it| s.window.ui.text_content(*it).contains(CLUB)).unwrap();
+    let in_it = |s: &Screen, what: &str| s.window.ui.query_all_in(card, what).unwrap()[0];
     for wide in [1440.0, 860.0, 480.0] {
         s.window.ui.set_viewport(wide, 1000.0, 1.0);
         s.run(300.0);
-        let about = s.all(".usage-about")[2];
+        let about = in_it(&s, ".usage-about");
         assert!(!s.window.ui.has_class(about, "fades"));
-        let ([x, y, w, h], next) = (s.rect(about), s.rect(s.all(".usage-old")[2]));
+        let ([x, y, w, h], next) = (s.rect(about), {
+            let old = in_it(&s, ".usage-old");
+            s.rect(old)
+        });
         let [_, cy, _, ch] = s.rect(card);
         assert!(x + w <= next[0] + 0.5 && y >= cy && y + h <= cy + ch, "it has its place at {wide}");
         assert!(wide > 1000.0 || h > 30.0, "and takes a second line at {wide}: {h}");
@@ -214,19 +230,19 @@ fn a_card_repeats_no_other_and_never_cuts_the_stretch_that_tells_two_lines_apart
     paced(&mut s, "two");
     assert!(s.all("#joins-omp").is_empty() && !s.all(".usage-joins").is_empty());
     let theirs = s.each(".usage-theirs");
-    assert_eq!(theirs[0], "Uses your ChatGPT Pro, see Codex, Work");
+    assert_eq!(theirs[0], "Uses Codex, Work");
     assert!(theirs[1].starts_with("Claude, Max 5xnot the account of Claude CodeWeek100%"), "{theirs:?}");
     for wide in [1440.0, 860.0, 480.0] {
         s.window.ui.set_viewport(wide, 1300.0, 1.0);
         s.run(300.0);
-        let names: Vec<_> =
-            s.all(".limit-name").into_iter().filter(|it| s.window.ui.children(*it).len() == 2).collect();
-        assert_eq!(names.len(), 2);
-        for name in names {
-            let last = s.window.ui.children(name)[1];
-            let ([x, _, w, _], [nx, _, nw, _]) = (s.rect(last), s.rect(name));
-            assert!(w > 10.0 && x + w <= nx + nw + 0.5, "the stretch is whole at {wide}: {x} {w} in {nx} {nw}");
-        }
+        // The model stands once and whole, and under it each of its stretches in the words of all other cards.
+        let models = s.all(".usage-group > p");
+        assert_eq!(s.each(".usage-group > p"), ["Claude and GPT models"], "{wide}");
+        assert!(s.rect(models[0])[3] < 20.0, "in one line at {wide}");
+        let group = s.window.ui.parent(models[0]).unwrap();
+        let names = s.window.ui.query_all_in(group, ".limit-name").unwrap();
+        let names: Vec<_> = names.into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        assert_eq!(names, ["5 hours", "Week"], "{wide}");
     }
     let (card, last) = (s.rect(s.one(".usage-joins")), s.all(".usage-joins .usage-join, .usage-joins .usage-more"));
     let below = last.into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3]).fold(0.0, f32::max);
@@ -260,6 +276,189 @@ fn pictures_of_the_pace() {
         s.shot(&format!("long-names-foot-sheet-{dark}"));
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
+    }
+}
+
+#[test]
+fn the_page_of_limits_and_each_card_have_one_left_and_one_right_edge() {
+    let mut s = opened();
+    his(&mut s);
+    let now = s.window.nova.desk.now();
+    spent(&mut s, daily(now, &[("claude", "claude-opus", 91_000), ("codex", "gpt-6-3-astra", 50_000)], 20));
+    s.run(300.0);
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 1700.0, 1.0);
+        s.run(300.0);
+        let page = s.one(".usage-in");
+        s.one_edge(page, ".usage-plan, .usage-chart, .several", &format!("the page at {wide}"));
+        for card in s.all(".usage-plan") {
+            let name = s.window.ui.text_content(card);
+            s.one_edge(card, "nothing", &format!("a card at {wide}: {name}"));
+        }
+    }
+}
+
+/// Limits as they were in the owner's picture: Claude on two computers, one at its end, Antigravity with four lines, two with
+/// one line, OMP that spends plans of others, and Devin only on the other computer.
+fn his(s: &mut Screen) -> Vec<Used> {
+    use nova_model::{AgentInfo, Got, Host, HostId, PROTOCOL, StartId, ThingId, health::Theirs, health::Whose};
+    let info = |name: &str, label: &str, there: bool| AgentInfo {
+        name: name.into(),
+        label: label.into(),
+        version: there.then(|| "1.0.0".into()),
+        signed_in: there.then_some(name != "omp"),
+        ..AgentInfo::default()
+    };
+    let six = |devin: bool| {
+        vec![
+            info("claude", "Claude Code", true),
+            info("codex", "Codex", true),
+            info("antigravity", "Antigravity", true),
+            info("grok", "Grok Build", true),
+            info("omp", "OMP", true),
+            info("devin", "Devin", devin),
+        ]
+    };
+    said_agents(s, six(false));
+    let now = s.window.nova.desk.now();
+    let of = |agent: &str, plan: &str, spans| Used {
+        agent: agent.into(),
+        at: now,
+        plan: plan.into(),
+        spans,
+        ..Used::default()
+    };
+    let model = |model: &str, it: Span| Span { model: model.into(), ..it };
+    let (day, week) = (|percent| span(now, 300, percent, 3), |percent| span(now, 10_080, percent, 60));
+    let long = "Claude and GPT models";
+    let same = |agent: &str| Theirs { spans: vec![week(100)], whose: Whose::Same(agent.into()), ..Theirs::default() };
+    let here = vec![
+        of("claude", "max 5x", vec![day(12), week(100)]),
+        of("codex", "pro", vec![week(1)]),
+        of(
+            "antigravity",
+            "pro",
+            vec![model("Gemini", day(0)), model("Gemini", week(3)), model(long, day(0)), model(long, week(22))],
+        ),
+        of("grok", "Premium", vec![span(now, 43_200, 42, 200)]),
+        Used { others: vec![same("claude"), same("codex")], ..of("omp", "", vec![]) },
+    ];
+    s.window.nova.act(|d| {
+        d.link("other");
+        let name = "DESKTOP-AB12CD3".into();
+        let host = Host { id: HostId::new(), name, system: "windows".into(), laptop: false, version: "1".into() };
+        d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear("other", Down::Rows { rev: 1, rows: vec![], anew: true });
+        (1..500).for_each(|id| d.hear("other", Down::Got { id, got: Ok(Got::Agents(six(true))) }));
+        d.hear(
+            "other",
+            Down::Plans(vec![of("claude", "max 20x", vec![span(now, 300, 41, 2), span(now, 10_080, 30, 90)])]),
+        );
+    });
+    // The engine of this test has said by then that it knows of no plan.
+    s.run(300.0);
+    s.window.nova.desk.hear(HERE, Down::Plans(here.clone()));
+    s.run(300.0);
+    here
+}
+
+/// "Codex and Grok have one line and take the height of the card beside them, so half of the page is empty ground."
+#[test]
+fn a_card_is_as_high_as_what_is_in_it_and_the_next_one_stands_in_the_shorter_column() {
+    let mut s = opened();
+    let mut plans = his(&mut s);
+    s.window.ui.set_viewport(1440.0, 1300.0, 1.0);
+    s.run(300.0);
+    let places = |s: &mut Screen| {
+        let all = s.all(".usage-plan").into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it)));
+        all.collect::<Vec<_>>()
+    };
+    let all = places(&mut s);
+    assert_eq!(all.len(), 7, "{all:?}");
+    let ends = |x: f32| all.iter().filter(|it| it.1[0] == x).map(|it| it.1[1] + it.1[3]).fold(0.0, f32::max);
+    let (left, right) = (all[0].1[0], all.iter().map(|it| it.1[0]).fold(0.0, f32::max));
+    let least = all.iter().map(|it| it.1[3]).fold(f32::MAX, f32::min);
+    assert!(left < right && (ends(left) - ends(right)).abs() < 160.0, "{all:?}");
+    assert!(least < 90.0, "the one with one line is low: {least}");
+    // OMP spends plans that have their own cards, so its card is one line with the same room above and under it.
+    let omp = all.iter().find(|it| it.0.starts_with("OMP")).unwrap();
+    assert!(omp.0.contains("Uses Claude Code and Codex") && omp.1[3] == 48.0, "{omp:?}");
+    for x in [left, right] {
+        let mut own: Vec<_> = all.iter().filter(|it| it.1[0] == x).map(|it| it.1).collect();
+        own.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        assert!(own.windows(2).all(|it| (it[1][1] - it[0][1] - it[0][3] - 12.0).abs() < 0.6), "no hole: {own:?}");
+    }
+    // Other numbers, and each stands where it stood.
+    let now = s.window.nova.desk.now();
+    let grok = Used {
+        agent: "grok".into(),
+        at: now,
+        plan: "Premium".into(),
+        spans: vec![span(now, 43_200, 51, 200)],
+        ..Used::default()
+    };
+    plans.retain(|it| it.agent != "grok");
+    plans.push(grok);
+    s.window.nova.desk.hear(HERE, Down::Plans(plans));
+    s.run(300.0);
+    let after = places(&mut s);
+    assert!(s.says(".usage-seats").contains("51%"));
+    assert!(all.iter().zip(&after).all(|(a, b)| a.1 == b.1), "{all:?} {after:?}");
+    // Also where a card is narrow: it has no number whose age one would have to know.
+    s.window.ui.set_viewport(860.0, 1300.0, 1.0);
+    s.run(300.0);
+    let omp = places(&mut s).into_iter().find(|it| it.0.starts_with("OMP")).unwrap();
+    assert!(omp.1[3] == 48.0 && !omp.0.contains("Just now"), "{omp:?}");
+    // In a narrow window they stand under each other, in the order that they had.
+    s.window.ui.set_viewport(480.0, 1500.0, 1.0);
+    s.run(300.0);
+    let says: Vec<_> = cards(&mut s).into_iter().map(|it| s.window.ui.text_content(it)).collect();
+    let begins = ["Claude Code", "Antigravity", "Claude Code", "Codex", "Grok", "OMP", "Add a provider"];
+    let order = |all: &[&str]| {
+        let mut all: Vec<_> = all.iter().map(|it| it.to_string()).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(says.len(), begins.len());
+    assert!(says[0].starts_with("Claude Code") && says[1].starts_with("Claude Code"), "one maker together: {says:?}");
+    assert!(says[6].starts_with("Add a provider"), "{says:?}");
+    let short: Vec<_> = says.iter().map(|it| *begins.iter().find(|name| it.starts_with(**name)).unwrap()).collect();
+    assert_eq!(order(&short), order(&begins));
+}
+
+/// "Max 5x, on MacBook" took a second line beside "Just now" and a button that the page has already.
+#[test]
+fn whose_plan_it_is_stands_in_one_line_also_where_two_cards_are_narrow() {
+    let mut s = opened();
+    let mut plans = his(&mut s);
+    s.window.ui.set_viewport(860.0, 1300.0, 1.0);
+    s.run(300.0);
+    let lines = |s: &mut Screen| {
+        let all = in_cards(s, ".usage-about");
+        let all: Vec<_> = all.into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it)[3])).collect();
+        assert!(all.iter().any(|it| it.0.contains("on MacBook")), "{all:?}");
+        assert!(all.iter().all(|it| it.1 < 22.0), "{all:?}");
+    };
+    lines(&mut s);
+    // As old as it gets before it is asked again by itself.
+    plans.iter_mut().for_each(|it| it.at -= 4 * 60_000);
+    s.window.nova.desk.hear(HERE, Down::Plans(plans));
+    s.run(300.0);
+    assert!(s.each(".usage-old").contains(&"4 min ago".to_owned()), "{:?}", s.each(".usage-old"));
+    lines(&mut s);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_whole_page() {
+    let mut s = opened();
+    his(&mut s);
+    let now = s.window.nova.desk.now();
+    spent(&mut s, daily(now, &[("claude", "claude-opus", 91_000), ("codex", "gpt-6-3-astra", 50_000)], 20));
+    for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
+        s.window.nova.act(|d| _ = d.set("frame", theme));
+        let sizes = [(1800.0, 1300.0), (1440.0, 1300.0), (1280.0, 1300.0), (860.0, 1300.0), (480.0, 1700.0)];
+        s.shots(&format!("whole-{dark}"), &sizes, 400.0);
     }
 }
 
@@ -518,10 +717,18 @@ fn usage_holds_with_nothing_with_one_and_with_many() {
         let ends: Vec<_> = s.all(".usage-amount").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
         assert!(ends.iter().all(|it| (it - ends[0]).abs() < 0.6), "one edge: {ends:?}");
         let page = s.rect(s.one(".usage-in"));
-        for what in [".usage-provider", ".usage-model", ".plot-across span", ".plot-names span"] {
+        // The sign of a provider hangs before the words, and with it what lights up a row; in the narrowest pane it is still in there.
+        let pane = s.rect(s.one(".usage"));
+        for (what, hangs) in
+            [(".usage-provider", 35.0), (".usage-model", 35.0), (".plot-across span", 11.0), (".plot-names span", 11.0)]
+        {
             for it in s.all(what) {
                 let it = s.window.ui.rect_now(it).raw();
-                assert!(it.x >= page[0] - 11.0 && it.x + it.w <= page[0] + page[2] + 11.0, "{what} at {wide}: {it:?}");
+                assert!(it.x >= pane[0], "{what} at {wide}: {it:?} in {pane:?}");
+                assert!(
+                    it.x >= page[0] - hangs - 0.6 && it.x + it.w <= page[0] + page[2] + 11.0,
+                    "{what} at {wide}: {it:?}"
+                );
             }
         }
     }
@@ -736,13 +943,14 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
     used(&mut s);
     set_up(&mut s, &["gemini", "grok", "copilot", "cursor", "opencode", "pretend"]);
     let plans = [
-        "Claude CodeWork, MaxJust now5 hours34%new in 3 h 01Week61%new ",
-        "Claude CodeStudio, ProJust now5 hours92%new in 3 h 01Week40%new ",
-        "CodexWork, ChatGPT PlusJust now5 hours12%new in 3 h 01Week71%new ",
-        "CodexHome, ChatGPT ProJust now5 hours3%new in 3 h 01Week8%new ",
+        "Claude CodeWork, Max5 hours34%new in 3 h 01Week61%new ",
+        "Claude CodeStudio, Pro5 hours92%new in 3 h 01Week40%new ",
+        "CodexWork, ChatGPT Plus5 hours12%new in 3 h 01Week71%new ",
+        "CodexHome, ChatGPT Pro5 hours3%new in 3 h 01Week8%new ",
     ];
-    let says = s.each(".usage-plan:not(.usage-joins)");
-    assert_eq!(says.len(), plans.len(), "{says:?}");
+    let all = cards(&mut s);
+    let says: Vec<_> = all[..4].iter().map(|it| s.window.ui.text_content(*it)).collect();
+    assert_eq!(all.len(), plans.len() + 1, "{says:?}");
     for (says, begins) in says.iter().zip(plans) {
         assert!(says.starts_with(begins), "{begins} and not {says}");
     }
@@ -766,15 +974,20 @@ fn only_a_plan_with_limits_has_a_card_and_all_others_share_one_line() {
             s.window.ui.set_viewport(wide, high, 2.0);
             s.run(300.0);
             let page = s.rect(s.one(".usage-in"));
-            let cards: Vec<_> = s.all(".usage-plan").into_iter().map(|it| s.rect(it)).collect();
+            let cards: Vec<_> = cards(&mut s).into_iter().map(|it| s.rect(it)).collect();
             if wide > 480.0 {
-                assert!(cards[0][1] == cards[1][1] && cards[0][3] == cards[1][3], "one row, one height: {cards:?}");
+                assert!(cards[0][1] == cards[1][1], "both begin at the top: {cards:?}");
                 assert!((cards[1][0] - cards[0][0] - cards[0][2] - 12.0).abs() < 0.6, "beside each other: {cards:?}");
             } else {
                 assert!(cards.windows(2).all(|it| it[0][0] == it[1][0] && it[0][1] < it[1][1]), "{cards:?}");
             }
-            assert!((cards[4][2] - page[2]).abs() < 0.6, "alone in its row it takes all of that: {cards:?}");
-            for it in s.all(".usage-seats *") {
+            // It took all of its row, and beside a short card that left a hole.
+            assert!((cards[4][2] - cards[0][2]).abs() < 0.6, "the last one is as wide as the others: {cards:?}");
+            for it in s.all(".usage-seats :not(.usage-column)") {
+                // The age of new numbers says nothing, and has no place.
+                if s.window.ui.has_class(it, "digits") && s.window.ui.text_content(it).is_empty() {
+                    continue;
+                }
                 let it = s.window.ui.rect_now(it).raw();
                 assert!(it.x >= page[0] - 1.0 && it.x + it.w <= page[0] + page[2] + 1.0, "at {wide}: {it:?}");
             }
@@ -866,14 +1079,16 @@ fn a_stretch_that_is_over_keeps_its_place_and_is_new_again() {
     s.window.nova.desk.hear(HERE, Down::Plans(vec![one, both, plan(now, "codex", "plus", 12, 71)]));
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(300.0);
-    let says = s.each(".usage-plan:not(.usage-joins)");
-    assert_eq!(says.len(), 3, "{says:?}");
-    assert!(says[0].starts_with("Claude CodeWork, MaxJust now5 hoursnew againWeek61%new "), "{says:?}");
-    assert_eq!(says[1], "Claude CodeStudio, ProJust now5 hoursnew againWeeknew again");
-    let full: Vec<_> = s.all(".usage-limit .usage-full > div").into_iter().map(|it| s.rect(it)[2] > 1.0).collect();
+    let all = cards(&mut s);
+    let says: Vec<_> = all[..3].iter().map(|it| s.window.ui.text_content(*it)).collect();
+    assert_eq!(all.len(), 4, "{says:?}");
+    assert!(says[0].starts_with("Claude CodeWork, Max5 hoursnew againWeek61%new "), "{says:?}");
+    assert_eq!(says[1], "Claude CodeStudio, Pro5 hoursnew againWeeknew again");
+    let full: Vec<_> =
+        in_cards(&mut s, ".usage-limit .usage-full > div").into_iter().map(|it| s.rect(it)[2] > 1.0).collect();
     assert_eq!(full, [false, true, false, false, true, true]);
     assert!(s.all(".usage-nearly").is_empty(), "what was nearly used up is over");
-    let lines: Vec<_> = s.all(".usage-limit").into_iter().map(|it| s.rect(it)[1]).collect();
+    let lines: Vec<_> = in_cards(&mut s, ".usage-limit").into_iter().map(|it| s.rect(it)[1]).collect();
     assert!(lines[0] == lines[2] && lines[1] == lines[3], "each stretch keeps its line: {lines:?}");
     s.shots("usage-over", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
 }
@@ -1332,10 +1547,16 @@ fn everything_processed_counts_and_says_its_kinds_its_cost_and_its_sessions() {
         // It still lists the days, and a week has seven.
         assert_eq!((seen(&mut s, ".usage-each .usage-cost") > 0, seen(&mut s, ".usage-each .usage-amount")), (all, 7));
         let page = s.rect(s.one(".usage-in"));
-        for it in s.all(".usage-each, .usage-bar, .usage-word, .usage-breakdown > .several") {
+        // A sign and the square of a kind hang before the words.
+        for (it, hangs) in
+            [(".usage-each", 25.0), (".usage-bar", 0.0), (".usage-word", 15.0), (".usage-breakdown > .several", 0.0)]
+                .into_iter()
+                .flat_map(|(what, hangs)| s.all(what).into_iter().map(move |it| (it, hangs)))
+                .collect::<Vec<_>>()
+        {
             let it = s.rect(it);
             assert!(
-                it[0] >= page[0] - 0.5 && it[0] + it[2] <= page[0] + page[2] + 0.5,
+                it[0] >= page[0] - hangs - 0.5 && it[0] + it[2] <= page[0] + page[2] + 0.5,
                 "at {wide}: {it:?} in {page:?}"
             );
         }
@@ -1406,8 +1627,10 @@ fn what_nobody_told_is_not_nothing_and_a_card_says_credits_and_money() {
         let page = s.rect(s.one(".usage-in"));
         for it in s.all(".usage-word > *, .usage-word p > *, .usage-limit > *, .usage-extra > *, .usage-made > *, .usage-numbers > *") {
             let r = s.rect(it);
+            // The square of a kind hangs before its number.
+            let hangs = if s.window.ui.matches(it, ".usage-word > span") { 15.0 } else { 0.0 };
             // A narrow pane leaves out the cost and the part.
-            let fits = r[0] >= page[0] - 0.5 && r[0] + r[2] <= page[0] + page[2] + 0.5;
+            let fits = r[0] >= page[0] - hangs - 0.5 && r[0] + r[2] <= page[0] + page[2] + 0.5;
             assert!(r[2] == 0.0 || fits, "at {wide}: {r:?} in {page:?}");
         }
         // The cost keeps to its column, "at least" with it.
@@ -1515,8 +1738,9 @@ fn a_card_is_asked_again_alone_and_says_that_it_asks_and_how_old_it_is() {
     old.at = now - 3 * 60_000;
     s.window.nova.desk.hear(HERE, Down::Plans(vec![old, plan(now, "codex", "plus", 12, 71)]));
     s.run(100.0);
-    assert_eq!(olds(&s), ["3 min ago", "Just now"]);
-    let button = s.one("#plan-again-claude");
+    assert_eq!(olds(&s), ["3 min ago", ""], "what is new does not say so");
+    assert!(s.all("[title='Ask again']").is_empty(), "the page has one button for all");
+    let button = s.one("#plan-more-claude");
     s.window.ui.focus(button);
     // The engine of this test answers at once, so its answer is held back here.
     s.window.nova.desk.take();
@@ -1530,14 +1754,14 @@ fn a_card_is_asked_again_alone_and_says_that_it_asks_and_how_old_it_is() {
     s.run(60.0);
     assert_eq!(olds(&s), ["Asking", "Asking"], "a computer asks all its programs at once, and so it says");
     assert_eq!(s.window.ui.focused(), Some(button), "the button under the finger is the same one");
-    assert_eq!(s.window.ui.attr(button, "aria-busy").unwrap().text().unwrap(), "true");
     let new = vec![plan(now, "claude", "max", 35, 61), plan(now, "codex", "plus", 12, 71)];
     s.window.nova.desk.hear(HERE, Down::Got { id: asked.expect("it asks"), got: Ok(Got::Plans(new)) });
     s.run(60.0);
-    assert_eq!((olds(&s), s.each(".usage-of")[0].clone()), (vec!["Just now".into(), "Just now".into()], "35%".into()));
-    // And by the press itself.
-    s.window.nova.desk.take();
+    assert_eq!((olds(&s), s.each(".usage-of")[0].clone()), (vec![String::new(), String::new()], "35%".into()));
+    // And by the press itself, in its menu.
     s.key(Key::Enter, Modifiers::default());
+    s.run(300.0);
+    press_line(&mut s, "Look again");
     s.until("it was asked and answered", |s| !olds(s).contains(&"Asking".to_owned()));
 }
 
@@ -1626,7 +1850,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         "Name this account",
         "Switch account",
         "Add another account",
-        "Update",
+        "Look for an update",
         "Show where it is kept",
         "Remove",
     ];
@@ -1726,7 +1950,7 @@ fn the_dots_of_a_card_switch_add_sign_out_and_remove() {
             "Name this account",
             "Switch account",
             "Add another account",
-            "Update",
+            "Look for an update",
             "Remove"
         ],
         "its command to sign out is empty"

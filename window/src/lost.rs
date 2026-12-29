@@ -101,5 +101,5 @@ pub fn words(all: impl Iterator<Item = String>) -> Vec<String> {
     {
         all.drain(at..all.len().min(at + 2));
     }
-    all
+    crate::setup::known::on(all)
 }

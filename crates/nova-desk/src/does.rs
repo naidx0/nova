@@ -84,11 +84,12 @@ fn others(command: Command) -> &'static str {
         Command::Settle => "archive done finish delete",
         Command::Control => "notifications waiting needs you home tasks",
         Command::Settings => "preferences options configuration setup",
+        Command::Waiting => "needs you question asks answer attention jump",
         Command::Usage => "limits plan plans quota cost spend tokens billing",
         Command::List => "sidebar side bar hide show collapse narrow",
         Command::Alone => "full screen fullscreen zen focus maximize large hide sidebar",
-        Command::Split(Side::Right) => "beside side by pane",
-        Command::Split(_) => "under pane",
+        Command::Split(Side::Right) => "split beside side by right pane",
+        Command::Split(_) => "split under pane",
         Command::LastTab => "previous switch recent",
         Command::Size(1..) => "zoom in bigger",
         Command::Size(_) => "zoom out",
@@ -99,12 +100,13 @@ fn others(command: Command) -> &'static str {
 fn also(setting: &str) -> &'static str {
     match setting {
         "size" => "font text zoom bigger larger smaller scale letters",
-        "frame" => "frame dark darker black light lighter theme appearance colour color mode background",
+        "frame" => "look frame dark darker black light lighter theme appearance colour color mode background",
         "lines" => "compact density rows sidebar",
         "slim" => "sidebar narrow collapse",
         "number" => "badge dock notifications count",
         "names" => "title rename",
         "agents-pages" => "browser headless",
+        "agents-open" => "browser drawings files side pane automatically",
         "agents-use" => "browser chrome playwright web",
         "bookmarks-bar" => "bookmarks favorites favourites bar",
         "sign-ins" => "login logins signed websites sites browser cookies",
@@ -142,16 +144,17 @@ impl Desk {
         let low = words.to_lowercase();
         let said: Vec<_> = low.split_whitespace().collect();
         let telling: Vec<_> = said.iter().copied().filter(|it| !QUIET.contains(it)).collect();
-        let parts = if telling.is_empty() { said } else { telling };
+        let parts = if telling.is_empty() { said.clone() } else { telling };
         if parts.is_empty() {
             return vec![];
         }
         let begins = |all: &str, part: &str| all.split([' ', ',']).any(|word| word.starts_with(part));
         let fits = |name: &str, other: &str| {
             let name = name.to_lowercase();
-            // Letter for letter from its beginning, all of its words, or what else one calls it.
+            // Letter for letter from its beginning, all of its words, or what else one calls it. Several words that begin what
+            // else it is called are as good as its name.
             [
-                name.starts_with(&low),
+                name.starts_with(&low) || said.len() > 1 && other.starts_with(&low),
                 parts.iter().all(|it| begins(&name, it)),
                 parts.iter().all(|it| begins(&name, it) || begins(other, it)),
             ]

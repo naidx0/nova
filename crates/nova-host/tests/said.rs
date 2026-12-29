@@ -206,9 +206,10 @@ async fn a_program_with_work_left_running_is_not_idle() {
     assert!(about.contains("what it had left running"), "{about:?}");
 }
 
-/// Most programs do not say what they left running. Then nobody knows, and that is what the thread says.
+/// Most programs do not say what they left running, and the system does. Where nothing ran, their end says nothing that a
+/// person needs. What did run is named: see `what_ends_with_a_program_that_rests_is_named`.
 #[tokio::test]
-async fn an_agent_that_does_not_say_what_it_left_is_not_ended_in_silence() {
+async fn an_agent_that_does_not_say_what_it_left_ends_without_a_word_when_nothing_ran() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", NONE, false);
     let _host = Here::with(folder.path(), &[&a], soon_idle());
@@ -231,11 +232,10 @@ async fn an_agent_that_does_not_say_what_it_left_is_not_ended_in_silence() {
     };
     two.tell(Event::Call { part: "c".into(), call }).await;
     two.end(key, Why::Done).await;
-    w.until("a note", |w| w.notes(runs).len() == 1).await;
-    assert!(w.notes(runs)[0].contains("If it left something running"), "{:?}", w.notes(runs));
     timeout(LONG_ENOUGH, one.events.closed()).await.expect("it stays for ever");
+    timeout(LONG_ENOUGH, two.events.closed()).await.expect("it stays for ever");
     w.wait(100).await;
-    assert!(w.notes(talks).is_empty(), "nothing was run there");
+    assert_eq!([talks, runs].map(|it| w.notes(it).len()), [0, 0], "{:?}", w.notes(runs));
 }
 
 /// A program that rests holds its folder on Windows, and the person could not delete that for ten minutes.

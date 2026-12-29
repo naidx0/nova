@@ -3,7 +3,10 @@
 //! one card is about goes on by itself once it is solved elsewhere.
 
 use super::{AGAIN, BEHIND, Behind, Deed, ERRAND, Errand, Retried, behind, done, errand, put_card, resume};
-use crate::{Host, accounts, acts, turn, updates::InTheWay};
+use crate::{
+    Host, accounts, acts, turn,
+    updates::{self, Came, InTheWay},
+};
 use nova_agents::Agent;
 use nova_model::{
     AgentInfo, Body, Decided, Decision, DecisionId, Does, Item, ItemId, Kind, Mark, Pick, Profile, RunId, Said, Sent,
@@ -226,17 +229,20 @@ const ONCE_THERE: &str = "once it has one";
 pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
     let agent = host.agent_of(&it.agent);
     let old = matches!(&it.why, Why::Failed(words) if needs_newer(words));
-    if let Some(agent) = &agent
-        && old
-        && (it.update || host.may_renew())
-        && !waits_for_the_program(host, id, &it, &**agent).await?
-    {
-        return Ok(());
+    let (mut came, mut way) = (Came::Not, None);
+    if let Some(agent) = agent.as_ref().filter(|_| old && (it.update || host.may_renew())) {
+        loop {
+            if !waits_for_the_program(host, id, &it, &**agent, &mut way).await? {
+                return Ok(());
+            }
+            came = host.renew(&**agent, true).await;
+            if came != Came::Busy {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
     }
-    let newer = match &agent {
-        Some(agent) if old && (it.update || host.may_renew()) => host.renew(&**agent, true).await,
-        _ => false,
-    };
+    let newer = came == Came::Newer;
     let could = old && !it.update && agent.as_ref().is_some_and(|agent| host.could_renew(&**agent));
     let stuck = if it.update { host.stuck(nova_model::of_account(&it.agent).0) } else { String::new() };
     let info = match (&it.why, &agent) {
@@ -355,11 +361,17 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
 
 /// Until nobody works with the program of this agent any more. Meanwhile a card says who does. False: the person let it be,
 /// or the session went on.
-async fn waits_for_the_program(host: &Arc<Host>, id: Uuid, it: &Stopped, agent: &dyn Agent) -> Result<bool> {
-    let mut said: Option<InTheWay> = None;
+/// `said`: what stands on the card already.
+async fn waits_for_the_program(
+    host: &Arc<Host>,
+    id: Uuid,
+    it: &Stopped,
+    agent: &dyn Agent,
+    said: &mut Option<InTheWay>,
+) -> Result<bool> {
     loop {
-        // It looks for some seconds, and the person can let it be meanwhile.
-        let way = host.in_the_way(agent, it.thing, said.as_ref()).await;
+        // A session may have to let go of it first, and the person can let it be meanwhile.
+        let way = host.in_the_way(agent).await;
         let goes = host.write(Keep::Disk, |w| {
             let still = matches!(w.kept::<Errand>(ERRAND, id)?, Some(Errand::Look(current)) if current == *it);
             let Some(thing) = w.thing(it.thing)?.filter(|t| still && t.mark == Mark::Stopped && !t.settled) else {
@@ -378,9 +390,8 @@ async fn waits_for_the_program(host: &Arc<Host>, id: Uuid, it: &Stopped, agent: 
         if !goes || way.is_none() {
             return Ok(goes);
         }
-        said = way;
-        // It can be in use all day, and each look goes through every program of the computer.
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        *said = way;
+        tokio::time::sleep(updates::AGAIN).await;
     }
 }
 

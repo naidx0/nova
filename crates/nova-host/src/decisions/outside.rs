@@ -268,15 +268,20 @@ pub fn clean(words: &str, most: usize) -> String {
 
 /// Looks now and then, and when a window comes.
 pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
-    let mut asked = host.control.looks.subscribe();
+    let (mut asked, mut tried) = (host.control.looks.subscribe(), host.control.tried.subscribe());
+    let name = source.name();
     loop {
         asked.mark_unchanged();
+        let before = tried.borrow_and_update().get(name).copied();
         // A disk that is full now: it is tried again next time.
         let _ = look(&host, &source).await;
         let (near, far) = source.every();
         let empty = host.core().windows.is_empty();
         // Windows that come and go do not make it look all the time.
-        tokio::time::sleep(near.min(Duration::from_secs(10))).await;
+        let again = tried.wait_for(|all| all.get(name).copied() != before);
+        if timeout(near.min(Duration::from_secs(10)), again).await.is_ok() {
+            continue;
+        }
         let _ = timeout(if empty { far } else { near }, asked.changed()).await;
     }
 }

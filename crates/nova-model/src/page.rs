@@ -50,6 +50,9 @@ pub struct PageAnswer {
     /// What the page or program looked like, for the talk and not for the model: PNG or JPEG in base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
+    /// Whether one signs in on what a picture shows. `None`: nobody looked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<bool>,
     /// The site where it stopped, because the person is signed in there and did not say yet whether this thread may use
     /// that. Without a text nothing was done at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]

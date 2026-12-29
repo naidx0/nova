@@ -86,10 +86,12 @@ all! {
     a_page_in_a_window_that_nobody_sees_sleeps_and_is_there_at_once,
     only_what_is_half_written_keeps_a_page_that_nobody_sees,
     a_page_that_never_ends_loading_sleeps_too,
+    a_page_that_sleeps_lets_the_window_rest,
     a_page_that_was_given_a_file_goes_on_sending_it,
     a_film_over_the_whole_screen_is_seen_though_it_covers_the_window,
     a_film_in_the_small_picture_is_seen_though_its_page_is_not,
     of_large_pages_out_of_sight_only_the_last_one_stays,
+    a_page_that_is_kept_ready_is_made_before_its_program_begins,
     a_page_that_is_kept_ready_sleeps_and_rings_no_more,
     a_page_that_was_ready_is_like_any_other,
     that_it_loads_is_said_at_once,
@@ -1990,6 +1992,19 @@ fn a_page_that_never_ends_loading_sleeps_too() {
     assert!(!before.into_iter().any(|(_, n)| matches!(n, News::Loaded { .. })), "it loads still: {news:?}");
 }
 
+/// The engine had the clock of the screen run for a page that slept, for good, and woke the window with each of its ticks.
+fn a_page_that_sleeps_lets_the_window_rest() {
+    let (_data, w) = world();
+    // An agent has the last two at hand, so only its first one sleeps, and that draws as long as it counts as seen.
+    let agents = ["/blinks", "/me", "/me"].map(|at| w.open(at));
+    agents.iter().for_each(|page| _ = w.does(*page, "look()"));
+    let mine = w.open_as(Profile::Mine, "/me");
+    [mine, agents[0]].iter().for_each(|page| w.hears(*page, &News::Asleep(true)));
+    // Where the computer has much to do it takes more than one try.
+    let woken = (0..30).map(|_| w.woken(Duration::from_secs(1))).take_while(|woken| *woken > 30).collect::<Vec<_>>();
+    assert!(woken.len() < 30, "so often in each second: {woken:?}");
+}
+
 /// A large film is on its way for an hour, in parts that the page itself sends.
 fn a_page_that_was_given_a_file_goes_on_sending_it() {
     let (data, w) = world();
@@ -2068,6 +2083,34 @@ fn of_large_pages_out_of_sight_only_the_last_one_stays() {
 }
 
 thread_local! { static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+/// Both in one go held the window for a tenth of a second, right when the pointer came to what opens a page.
+fn a_page_that_is_kept_ready_is_made_before_its_program_begins() {
+    type Asks = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut AnyObject, *mut AnyObject);
+    extern "C-unwind" fn asks(
+        _: &AnyObject,
+        _: Sel,
+        _: *mut AnyObject,
+        _: *mut AnyObject,
+        _: *mut AnyObject,
+        _: *mut AnyObject,
+    ) {
+        ASKED.set(ASKED.get() + 1);
+    }
+    let (_data, w) = world();
+    ASKED.set(0);
+    // The engine starts its program with the first question.
+    let question = sel!(evaluateJavaScript:inFrame:inContentWorld:completionHandler:);
+    let method = class!(WKWebView).instance_method(question).expect("what starts it");
+    // SAFETY: the same shape as the method that it stands for, until the end of this test.
+    let own = unsafe { method.set_implementation(std::mem::transmute::<Asks, Imp>(asks)) };
+    w.pages.warm();
+    let at_once = ASKED.get();
+    w.until("its program", || ASKED.get() > 0);
+    // SAFETY: what it was.
+    unsafe { method.set_implementation(own) };
+    assert_eq!(at_once, 0, "the window could not draw between the two");
+}
 
 /// It has nothing that it could load again, so there is nothing to put away.
 fn a_page_that_is_kept_ready_sleeps_and_rings_no_more() {

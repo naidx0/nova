@@ -39,7 +39,7 @@ fn zoom(nova: &mut Nova, thing: ThingId, by: f64) {
 }
 
 /// What a page can be told by a key.
-fn does(key: Key, mods: Modifiers) -> Option<Does> {
+pub(super) fn does(key: Key, mods: Modifiers) -> Option<Does> {
     if mods.alt {
         return None;
     }
@@ -57,7 +57,7 @@ fn does(key: Key, mods: Modifiers) -> Option<Does> {
         (Key::Char('l'), true) | (Key::F(6), _) => edit_address,
         (Key::Char('r'), true) if mods.shift => view::afresh,
         // What is marked there, or the page, to an agent.
-        (Key::Char('a'), true) if mods.shift => |nova, thing| tells(nova, thing, "gives", Pages::gives),
+        (Key::Char('j'), true) if mods.shift => |nova, thing| tells(nova, thing, "gives", Pages::gives),
         (Key::F(11), _) if !cfg!(target_os = "macos") => |nova, _| nova.system(stencil_window::Host::toggle_fullscreen),
         (Key::Char('q'), true) if !cfg!(target_os = "macos") && !mods.alt => {
             |nova, _| crate::over::larges::all_close(nova)
@@ -78,7 +78,7 @@ fn does(key: Key, mods: Modifiers) -> Option<Does> {
     })
 }
 
-fn command(key: Key, mods: Modifiers) -> Option<Command> {
+pub(super) fn command(key: Key, mods: Modifiers) -> Option<Command> {
     nova_desk::command(desk_key(key, mods, false)?)
 }
 

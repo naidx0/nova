@@ -55,6 +55,10 @@ pub use extensions::extends;
 pub use hello::{hello_signs, hello_there};
 pub use page::Was;
 
+/// To make a view and to start its program each hold the window for some hundredths of a second. So long it may draw between
+/// the two.
+const BEGINS: Duration = Duration::from_millis(20);
+
 /// All pages of one window. Everything here happens on the main thread.
 pub struct Pages(Rc<Inner>);
 
@@ -116,6 +120,7 @@ impl Pages {
     /// person's Library, under names that belong to this folder.
     pub fn new(window: isize, data: &Path, hear: Hear, ours: Ours) -> Result<Self, &'static str> {
         let main = MainThreadMarker::new().ok_or("Pages live on the main thread.")?;
+        std::thread::spawn(screens);
         // SAFETY: the caller hands over its own live window.
         let window = unsafe { (window as *const NSWindow).as_ref() }.ok_or("There is no window for pages.")?.retain();
         let (wide, high) = OUT_OF_SIGHT;
@@ -213,6 +218,24 @@ impl Pages {
     pub fn watch(&self, _: PageId, _: Option<Watch>) {}
 }
 
+#[link(name = "OpenGL", kind = "framework")]
+unsafe extern "C" {
+    fn CGLQueryRendererInfo(screens: u32, info: *mut *mut AnyObject, many: *mut i32) -> i32;
+    fn CGLDestroyRendererInfo(info: *mut AnyObject) -> i32;
+}
+
+/// The first view asks OpenGL about every screen, and to load that takes the system 20 ms. It is asked here beside the
+/// window, which goes on meanwhile, and has it when the view comes.
+fn screens() {
+    let (mut info, mut many) = (std::ptr::null_mut(), 0);
+    // SAFETY: any thread may ask, and what is handed over is given back once.
+    unsafe {
+        if CGLQueryRendererInfo(u32::MAX, &mut info, &mut many) == 0 && !info.is_null() {
+            CGLDestroyRendererInfo(info);
+        }
+    }
+}
+
 /// Does something with the engine. It throws where another would say no, and what is thrown ends the program when it comes
 /// to a part of it that is not written for that. None: it threw, and the rest was not done.
 pub fn safely<R>(does: impl FnOnce() -> R) -> Option<R> {
@@ -251,14 +274,13 @@ impl Inner {
         self.own.contentView().unwrap_or_else(|| NSView::new(self.main))
     }
 
-    fn start(&self, page: &Rc<Page>) {
+    fn start(self: &Rc<Self>, page: &Rc<Page>) {
         let shut = page.address.borrow().as_deref().is_some_and(crate::shut::is_shut);
         match self.how_of(page).and_then(|how| if shut { shuts(&how).map(|()| how) } else { Ok(how) }) {
             Ok(how) => {
                 page.start(&how, self);
                 if self.spare.get() == Some(page.id) {
-                    // The engine starts its program with the first question. An empty address would stay behind as a way back.
-                    page.evaluate("0", |_| {});
+                    self.timer(page.id, Timer::Begins, BEGINS);
                 } else {
                     page.tab_opens();
                 }

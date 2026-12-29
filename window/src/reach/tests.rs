@@ -243,6 +243,54 @@ fn a_number_and_enter_answer_what_nova_asks_and_a_time_stays_a_time() {
     assert!(bubbles.windows(2).all(|two| two[0][1] + two[0][3] + 4.0 <= two[1][1]), "{bubbles:?}");
 }
 
+/// It opens what I asked for while its talk lies over the window: its row stands in the talk, and when I close that I see it.
+#[test]
+fn what_nova_opened_under_its_talk_is_in_front_when_the_talk_goes() {
+    let mut s = screen();
+    calls(&mut s);
+    s.say("tool open {\"what\": \"https://shop.example/plums\", \"asked\": true}\nsay The plums are there.");
+    s.until("its answer", |s| s.says(".from-nova .answer").contains("The plums are there."));
+    s.until("it rests", |s| !s.window.nova.desk.paper(nova(s)).works);
+    s.run(600.0);
+    for it in s.all(".from-nova .took") {
+        s.window.ui.click(it);
+    }
+    s.run(400.0);
+    let row = s.each(".from-nova .work-line");
+    assert!(
+        row.iter().any(|it| it.starts_with("Opened") && it.contains("shop.example")),
+        "{row:?} in {}",
+        s.says(".from-nova")
+    );
+    s.press("#reach-close");
+    s.run(400.0);
+    assert!(s.all(".from-nova").is_empty());
+    let d = &s.window.nova.desk;
+    let page = d.front().thing().and_then(|it| d.thing(it)).map(|it| it.kind.clone());
+    assert!(matches!(&page, Some(nova_model::Kind::Page { url, .. }) if url.contains("shop.example")), "{page:?}");
+}
+
+/// `NOVA_PICTURES=<folder>`: what it opened stands as a row in its talk.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_nova_opened() {
+    for theme in ["gray", "black"] {
+        let mut s = screen();
+        s.window.nova.act(|d| _ = d.set("frame", theme));
+        calls(&mut s);
+        s.say("tool open {\"what\": \"https://shop.example/plums\", \"asked\": true}\nsay The plums are there.");
+        s.until("its answer", |s| s.says(".from-nova .answer").contains("The plums are there."));
+        s.until("it rests", |s| !s.window.nova.desk.paper(nova(s)).works);
+        s.run(600.0);
+        s.shots(&format!("nova-opened-folded-{theme}"), &[(1440.0, 900.0)], 600.0);
+        for it in s.all(".from-nova .took") {
+            s.window.ui.click(it);
+        }
+        s.run(600.0);
+        s.shots(&format!("nova-opened-{theme}"), &[(1440.0, 900.0), (480.0, 800.0)], 600.0);
+    }
+}
+
 #[test]
 fn its_edge_is_dragged_and_it_is_as_wide_the_next_time() {
     let mut s = screen();
@@ -495,7 +543,7 @@ fn a_routine_says_in_the_talk_that_it_was_made_and_that_it_ran_and_both_lead_to_
     assert!(s.says(&row).starts_with("Say Two orders"), "a line begins large, however it was said: {}", s.says(&row));
     s.press(&format!("{row} [data-does=\"now\"]"));
     s.until("it ran, and says why and what came of it", |s| {
-        s.says(".itself-line").ends_with(", once now") && s.says(".answer").contains("Two orders")
+        s.says(".itself-line").ends_with(", tried by you") && s.says(".answer").contains("Two orders")
     });
     s.until("and there, too", |s| s.says(&format!("{row} .centre-runs")).contains("Two orders"));
     // Shut, the line brings it back with the row open.
@@ -894,9 +942,15 @@ fn what_one_answer_did_with_routines_is_one_piece_with_one_undo() {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(300.0);
         let [x, _, w, h] = s.rect(s.one(".nova-piece .does-one"));
-        let switch = s.rect(s.one(".nova-piece .centre-switch"));
+        assert!(s.all(".nova-piece .centre-switch").is_empty(), "one press for it, and not two");
+        let switch = s.rect(s.one(".nova-piece [data-does=on]"));
         let name = s.rect(s.one(".nova-piece .entry-title"));
-        whole(&mut s, ".nova-piece .entry-title");
+        // Only a name that is longer than its card fades, so that its time and its switch stay in it.
+        let title = s.one(".nova-piece .entry-title");
+        let letters = s.window.ui.children(title)[0];
+        let [from, to] = [0, s.window.ui.text_content(letters).len()].map(|at| TextPos::new(&s.window.ui, letters, at));
+        let ends = s.window.ui.text_rects(from, to).iter().map(|it| it.x + it.w).fold(0.0, f32::max);
+        assert!(ends <= name[0] + name[2] - 13.5, "{wide}: a short name is whole: {ends} in {name:?}");
         assert!(
             h == 44.0 && switch[0] + switch[2] <= x + w + 0.5 && name[2] > 40.0,
             "one line at {wide}: {h} {switch:?} {name:?}"
@@ -923,9 +977,17 @@ fn what_one_answer_did_with_routines_is_one_piece_with_one_undo() {
     assert_eq!(s.each(".pop:not(.closing) .mi"), ["Try it now", "Change"]);
     s.key(Key::Escape, Modifiers::default());
     s.run(200.0);
-    // One press turns it on, and then it says when it comes.
+    // One press turns it on, and then it says when it comes. Its switch stands where that press was.
+    let ends = |s: &mut Screen, it: &str| {
+        let [x, _, w, _] = s.rect(s.one(it));
+        x + w
+    };
+    let was = ends(&mut s, ".nova-piece [data-does=on]");
     s.press(".nova-piece [data-does=on]");
     s.until("it is on", |s| s.all(".nova-piece [data-does=on]").is_empty());
+    s.run(100.0);
+    assert!((ends(&mut s, ".nova-piece .centre-switch") - was).abs() < 1.0);
+    assert_eq!(s.window.ui.focused(), Some(s.one(".nova-piece .centre-switch")), "who goes by keys is still there");
     s.until("and says when", |s| {
         let says = s.says(".nova-piece .does-one .entry-about");
         ["Today at 17:00", "Tomorrow at 9:00", "Today at 9:00"].contains(&&*says)
@@ -1036,6 +1098,94 @@ fn pictures_of_routines() {
     s.still("routines-who");
 }
 
+/// All that stands beside its talk: instructions, a routine that is open and one that lacks something, a run, and more.
+fn full(s: &mut Screen) -> nova_model::RoutineId {
+    place(s);
+    let works = makes(s, "Every day at 9 say Two orders came in");
+    makes(s, "Every day at 17: check my gmail for what is new");
+    s.window.nova.act(|d| {
+        d.write_own(nova_model::WANTS, "Answer short. Never book before 10.");
+        d.do_routine(DoRoutine::Now { id: works });
+    });
+    s.until("it ran", |s| s.window.nova.desk.routine(works).unwrap().runs.iter().any(|it| it.came != Came::Runs));
+    s.press(&format!("#itself-{works} .entry"));
+    s.run(600.0);
+    works
+}
+
+/// Two files in its library, which is open.
+fn makes_two(s: &mut Screen) {
+    let does = "quiet report.md bread\\n\\nquiet plan.md bread\\n\\nsay It is in [the report](report.md) and [the plan](plan.md).";
+    s.window.nova.focus_box();
+    s.run(100.0);
+    s.say(&format!("tool start {{\"words\": \"{does}\", \"name\": \"Taxes\"}}\nsay On it."));
+    if s.all(".library").is_empty() {
+        s.press("#nova-library");
+    }
+    s.until("both", |s| s.all(".piece").len() == 2);
+}
+
+/// "Or routines pop ups": heads stood further in than the plates under them.
+#[test]
+fn beside_the_talk_and_in_its_pieces_there_is_one_left_and_one_right_edge() {
+    for part in ["open", "form", "library", "made"] {
+        let mut s = screen();
+        let id = full(&mut s);
+        match part {
+            "form" => s.press(&format!(".nova-does #itself-{id} [data-does=change]")),
+            "library" => {
+                s.press("#nova-library");
+                // Before that nobody knows what to say there.
+                s.until("what it made is known", |s| s.window.nova.desk.knows_library());
+            }
+            "made" => makes_two(&mut s),
+            _ => {}
+        }
+        for wide in [1440.0, 860.0, 480.0] {
+            s.window.ui.set_viewport(wide, 1400.0, 1.0);
+            s.run(400.0);
+            // In a narrow window it lies over the talk.
+            if s.all(".nova-does").is_empty() {
+                super::shows_does(&mut s.window.nova);
+                s.run(600.0);
+            }
+            let column = s.all(".nova-does")[0];
+            s.one_edge(column, ".nova-who, .side-tabs, .centre-new", &format!("{part} at {wide}"));
+        }
+    }
+    let mut s = screen();
+    replaced(&mut s);
+    s.press(".does-was");
+    s.press(".nova-piece .entry");
+    s.run(600.0);
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 1400.0, 1.0);
+        s.run(400.0);
+        let piece = s.one(".nova-piece");
+        s.one_edge(piece, "nothing", &format!("in the talk at {wide}"));
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_edges_beside_the_talk() {
+    let mut s = screen();
+    let id = full(&mut s);
+    for part in ["open", "form", "library", "made"] {
+        match part {
+            "form" => s.press(&format!(".nova-does #itself-{id} [data-does=change]")),
+            "library" => s.press("#nova-library"),
+            "made" => makes_two(&mut s),
+            _ => {}
+        }
+        for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
+            s.window.nova.act(|d| _ = d.set("frame", theme));
+            s.over_nothing();
+            s.shots(&format!("edges-{part}-{dark}"), &[(1440.0, 1000.0)], 500.0);
+        }
+    }
+}
+
 /// Each letter stands in its place, and nothing of it fades.
 fn whole(s: &mut Screen, name: &str) {
     let name = s.one(name);
@@ -1070,7 +1220,8 @@ fn the_name_of_a_routine_is_never_cut_for_its_time() {
         whole(&mut s, &format!("#itself-{id} .entry-title"));
         let [row, words, name, time] = ["", " .entry-words", " .entry-title", " .entry-about"]
             .map(|it| s.rect(s.one(&format!("#itself-{id}{it}"))));
-        assert_eq!(row[3], 44.0);
+        // With the same room above and under one line or two.
+        assert_eq!(row[3] - words[3], 26.0, "{row:?} {words:?}");
         assert_eq!(time[1] >= name[1] + name[3] - 0.5, under, "{name:?} {time:?}");
         assert!(!under || name[2] > words[2] - 0.5, "it has the whole line: {name:?} in {words:?}");
         // Its time stays where it is when its row opens.
@@ -1079,6 +1230,11 @@ fn the_name_of_a_routine_is_never_cut_for_its_time() {
         let open = s.rect(s.one(&format!("#itself-{id} .entry-about")));
         let ends = |it: [f32; 4], fades: f32| it[0] + it[2] - fades;
         assert!((ends(open, 0.0) - ends(time, 14.0)).abs() < 1.0, "{time:?} {open:?}");
+        // And what it does begins as far under two lines as under one.
+        let [words, does] = [".entry-words", ".does-what"].map(|it| s.rect(s.one(&format!("#itself-{id} {it}"))));
+        assert_eq!(does[1] - words[1] - words[3], 13.0, "{words:?} {does:?}");
+        s.press(&format!("#itself-{id} .entry"));
+        s.run(600.0);
     }
 }
 
@@ -1187,7 +1343,8 @@ fn a_routine_that_works_without_its_service_says_when_it_comes_again() {
     s.press(&format!("{row} [data-does=more]"));
     s.run(200.0);
     s.shot("routines-lacks");
-    assert!(!s.all(".pop:not(.closing) .mi").is_empty(), "{}", s.says(&row));
+    let all = s.each(".pop:not(.closing) .mi");
+    assert_eq!((&*all[0], &*all[all.len() - 1], all.len()), ("It works without Gmail", "Remove", 3));
     s.choose("It works without Gmail");
     s.run(300.0);
     assert!(s.all(&format!("{row} [data-does=connect]")).is_empty() && s.says(&row).contains(" at 9:00"));

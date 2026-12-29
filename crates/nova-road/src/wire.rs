@@ -20,7 +20,7 @@ pub(crate) const AWAKE: u8 = 6;
 pub(crate) const REMOVED: u8 = 7;
 const LIMIT: usize = 1024;
 
-/// Refused the first OPEN. No application data has crossed from the host.
+/// Refused the first OPEN, or taken away since.
 pub(crate) const NO_ENTRY: u32 = 2;
 
 pub(crate) fn why(peer: &Connection, error: io::Error) -> io::Error {

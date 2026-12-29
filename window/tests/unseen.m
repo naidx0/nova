@@ -1,7 +1,8 @@
 // Goes into a Nova that a walk started, and into no other program. Its window lies below the picture of the desktop, where
 // nobody sees it, never takes the front or the keyboard, has no picture in the Dock, and draws all the same.
 //
-//   clang -dynamiclib -fobjc-arc -framework Cocoa -framework QuartzCore -framework Carbon unseen.m -o unseen.dylib
+//   clang -dynamiclib -fobjc-arc -framework Cocoa -framework QuartzCore -framework Carbon -framework Metal \
+//     -F/System/Library/PrivateFrameworks -framework SkyLight unseen.m -o unseen.dylib
 //
 // Lines from the pipe in NOVA_UNSEEN_PIPE are for the web page alone, which the kit's own way cannot reach:
 // `press x y`, `wheel x y by`. Points from the window's upper left corner. The number of the window goes to stderr.
@@ -162,12 +163,32 @@ static bool asks(void) { fprintf(stderr, "ASKED\n"); return may(); }
 
 static OSStatus gives(EventHotKeyRef it) { return unseen ? noErr : UnregisterEventHotKey(it); }
 
+// AppKit itself asks for the front when it has begun, whatever the program says of itself, and the system may say yes: twice on
+// 29 December what a person typed went to a window that nobody saw. So no such question leaves the program.
+extern int SLSSetFrontProcessWithInfo(void *, void *, void *, void *, void *, void *);
+extern int CPSSetFrontProcessWithOptions(void *, void *, void *);
+extern int SLPSSetFrontProcessWithOptions(void *, void *, void *);
+static int kept(const char *what) { fprintf(stderr, "KEPT FROM THE FRONT %d %s\n", getpid(), what); return 0; }
+static int front_info(void *a, void *b, void *c, void *d, void *e, void *f) { return unseen ? kept("info") : SLSSetFrontProcessWithInfo(a, b, c, d, e, f); }
+static int front_cps(void *a, void *b, void *c) { return unseen ? kept("cps") : CPSSetFrontProcessWithOptions(a, b, c); }
+static int front_slps(void *a, void *b, void *c) { return unseen ? kept("slps") : SLPSSetFrontProcessWithOptions(a, b, c); }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static OSStatus front_with(const ProcessSerialNumber *it, OptionBits how) { return unseen ? kept("with") : SetFrontProcessWithOptions(it, how); }
+static OSErr front_plain(const ProcessSerialNumber *it) { return unseen ? kept("plain") : SetFrontProcess(it); }
+
 __attribute__((used, section("__DATA,__interpose"))) static struct { const void *ours, *theirs; } swaps[] = {
+    {(void *)front_info, (void *)SLSSetFrontProcessWithInfo},
+    {(void *)front_cps, (void *)CPSSetFrontProcessWithOptions},
+    {(void *)front_slps, (void *)SLPSSetFrontProcessWithOptions},
+    {(void *)front_with, (void *)SetFrontProcessWithOptions},
+    {(void *)front_plain, (void *)SetFrontProcess},
     {(void *)takes, (void *)RegisterEventHotKey},
     {(void *)gives, (void *)UnregisterEventHotKey},
     {(void *)may, (void *)CGPreflightScreenCaptureAccess},
     {(void *)asks, (void *)CGRequestScreenCaptureAccess},
 };
+#pragma clang diagnostic pop
 
 static void hotkey(void) {
     EventRef it;
@@ -662,6 +683,13 @@ __attribute__((constructor)) static void begin(void) {
         unsetenv("DYLD_INSERT_LIBRARIES");
     }
     unseen = YES;
+    // The system gives a program with a picture in the Dock the keyboard as soon as it has begun, before that program can say
+    // that it wants none. So it hears it from what the program says about itself.
+    CFDictionarySetValue((CFMutableDictionaryRef)CFBundleGetInfoDictionary(CFBundleGetMainBundle()), CFSTR("LSUIElement"), CFSTR("1"));
+    // A walk is red when somebody's keyboard went to it all the same.
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *it) {
+        fprintf(stderr, "TOOK THE KEYBOARD %d %f\n", getpid(), CACurrentMediaTime());
+    }];
     // A Nova that another one starts says nothing to whoever began the walk.
     if (getenv("NOVA_UNSEEN_LOG")) setvbuf(freopen(getenv("NOVA_UNSEEN_LOG"), "a", stderr), NULL, _IONBF, 0);
     if (getenv("NOVA_UNSEEN_SEES")) sees = atoi(getenv("NOVA_UNSEEN_SEES"));

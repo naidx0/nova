@@ -184,7 +184,7 @@ fn what_a_new_tab_can_be_stands_in_the_middle_under_its_box() {
     let mut s = Screen::new();
     with_lists(&mut s);
     for wide in [700.0, 900.0, 1440.0, 1920.0] {
-        for gone in [&[][..], &["#new-agent"], &["#new-page", "#new-project"]] {
+        for gone in [&[][..], &["#new-terminal"], &["#new-page", "#new-project"]] {
             s.window.ui.set_viewport(wide, 900.0, 1.0);
             for it in gone {
                 let it = s.one(it);
@@ -197,8 +197,8 @@ fn what_a_new_tab_can_be_stands_in_the_middle_under_its_box() {
             };
             let under = of(&mut s, ".fresh .box");
             let all: Vec<_> = s.all(".kind").into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect();
-            // A page, an agent, a terminal, a drawing and a project.
-            assert_eq!(all.len(), 5 - gone.len());
+            // A page, a terminal, a drawing and a project.
+            assert_eq!(all.len(), 4 - gone.len());
             let ends = all.last().map_or(0.0, |it| it[0] + it[2]);
             assert!(
                 (all[0][0] + ends - under[0] * 2.0 - under[2]).abs() < 1.0,
@@ -741,6 +741,12 @@ fn what_comes_and_goes_while_one_looks_moves_nothing_under_the_pointer() {
     assert_eq!((s.all(".run").len(), s.each(".run .goes-first")[0].as_str()), (4, "Docs of the shop"));
 }
 
+/// From the first of them that one sees to the end of the last.
+fn ends(s: &mut Screen, what: &str) -> [f32; 2] {
+    let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect();
+    [all.first().unwrap()[0], all.last().map(|it| it[0] + it[2]).unwrap()]
+}
+
 /// A talk that changed three files, and a new tab beside it for one who knows some sites.
 pub fn beside_a_talk() -> Screen {
     let mut s = Screen::new();
@@ -759,10 +765,10 @@ pub fn beside_a_talk() -> Screen {
     s
 }
 
-/// Told by a person, 27 December: poor spacing. The row stood in the middle, tight on the first line of a list that begins at
-/// the left, and an address ran into the key behind it.
+/// Beside a talk as anywhere else: what a new tab can be, what changed last and the sites stand in the middle under the box, and
+/// the list begins with its words.
 #[test]
-fn beside_a_talk_the_row_and_the_list_begin_with_the_words_of_the_box() {
+fn beside_a_talk_the_row_stands_in_the_middle_and_the_list_begins_with_the_words_of_the_box() {
     let mut s = beside_a_talk();
     for wide in [1440.0, 1100.0, 920.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -774,11 +780,15 @@ fn beside_a_talk_the_row_and_the_list_begin_with_the_words_of_the_box() {
         // What one types begins 12 inside the field, and its hint a space further, behind the caret. A sign is drawn 2
         // inside its place, and it is the drawing that one sees.
         let field = s.all(".pane .field").into_iter().map(|it| s.rect(it)[0]).fold(0.0, f32::max) + 12.0;
-        let row = x(&mut s, ".in-side .kind .ico")[0] + 2.0;
-        // The plate of a site is 4 inside its place.
-        let plate = x(&mut s, ".in-side ~ .sites .site")[0] + 4.0;
+        let paper = s.all(".fresh .box").pop().map(|it| s.rect(it)).unwrap();
+        let row = ends(&mut s, ".in-side .kinds:not(.made-line) > *");
+        let made = ends(&mut s, ".in-side .made-line > *");
+        let sites = ends(&mut s, ".in-side ~ .sites .site");
+        for (what, [from, to]) in [("the row", row), ("changed last", made), ("the sites", sites)] {
+            let off = (from + to) / 2.0 - paper[0] - paper[2] / 2.0;
+            assert!(off.abs() < 1.0, "{wide}: {what} is {off} beside the middle: {from} to {to} under {paper:?}");
+        }
         assert!(s.all(".bring-first").is_empty(), "nothing else is offered beside a talk");
-        let made = x(&mut s, ".kinds-last")[0];
         // The row belongs to the box, and the sites stand by themselves.
         let (kind, first) = (x(&mut s, ".made-last"), x(&mut s, ".in-side ~ .sites .site"));
         assert!(first[1] + 4.0 - (kind[1] + kind[3]) >= 16.0, "{wide}: {kind:?} {first:?}");
@@ -789,9 +799,7 @@ fn beside_a_talk_the_row_and_the_list_begin_with_the_words_of_the_box() {
         s.run(100.0);
         let sign = x(&mut s, ".fresh .ways .goes-picture .ico")[0] + 2.0;
         assert!(s.all(".in-side, .sites").is_empty(), "{wide}: {}", s.text());
-        for (what, at) in [("the row", row), ("the sites", plate), ("the list", sign), ("changed last", made)] {
-            assert!((at - field).abs() < 1.0, "{wide}: {what} begins at {at}, the words of the box at {field}");
-        }
+        assert!((sign - field).abs() < 1.0, "{wide}: the list begins at {sign}, the words of the box at {field}");
         let mut seen = 0;
         for line in s.all(".fresh .ways .goes") {
             let Some(key) = s.window.ui.query_all_in(line, ".goes-key").unwrap().first().copied() else { continue };
@@ -849,19 +857,19 @@ fn a_tab_for_a_page_becomes_one_for_an_agent_again() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     crate::pages::was_at(&mut s.window.nova, "https://news.example/", "News");
-    let lit = |s: &Screen| s.each(".pane.on .kind.on");
+    let lit = |s: &Screen| -> Vec<String> { s.each(".pane.on .kind.on") };
     let web = |s: &Screen| crate::pages::begins(&s.window.nova, s.window.nova.desk.front().thing().unwrap());
     s.press("#new-tab");
     s.run(200.0);
     let tabs = tabs(&s).len();
-    assert_eq!((lit(&s), web(&s)), (vec!["Agent".to_owned()], false));
+    assert_eq!((lit(&s), web(&s)), (vec![], false));
     s.press("#new-page");
     s.run(200.0);
     assert_eq!((lit(&s), web(&s)), (vec!["Page".to_owned()], true), "also over what it offers");
     assert_eq!(s.all(".pane.on .site").len(), 1);
     s.key(Key::Escape, PLAIN);
     s.run(200.0);
-    assert_eq!((lit(&s), web(&s)), (vec!["Agent".to_owned()], false));
+    assert_eq!((lit(&s), web(&s)), (vec![], false));
     // With words in it Escape takes nothing away.
     s.press("#new-page");
     s.run(200.0);
@@ -875,7 +883,7 @@ fn a_tab_for_a_page_becomes_one_for_an_agent_again() {
     // The other way back: its press chooses who answers at once.
     s.press("#new-agent");
     s.run(300.0);
-    assert_eq!((lit(&s), web(&s), s.all(".models").len()), (vec!["Agent".to_owned()], false, 1), "{}", s.text());
+    assert_eq!((lit(&s), web(&s), s.all(".models").len()), (vec![], false, 1), "{}", s.text());
     // Of the pretend agent, which is asked with "fine" when nobody chose.
     s.types("slow");
     s.key(Key::Enter, PLAIN);

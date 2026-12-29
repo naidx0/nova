@@ -150,6 +150,8 @@ pub struct Limit {
     pub name: String,
     /// The same where there is little room: "5 h".
     pub short: String,
+    /// How long it is, also of one model: "5 hours".
+    pub stretch: String,
     pub percent: u8,
     /// When it begins anew: "new in 1 h 48", "Monday".
     pub until: String,
@@ -191,9 +193,9 @@ pub struct Extra {
 }
 
 /// The plan of another maker that a program is signed in with: "Claude, Max 5x".
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Other {
-    /// Or that it is the plan of another card: "Uses your ChatGPT Pro, see Codex". Then its numbers stand there.
+    /// Or whose cards it spends: "Uses Codex". Then its numbers stand there.
     pub name: String,
     /// "not the account of Claude Code", so that nobody takes it for the same.
     pub about: String,
@@ -218,6 +220,8 @@ pub struct Plan {
     pub computer: Option<String>,
     pub limits: Vec<Limit>,
     pub extras: Vec<Extra>,
+    /// The plans that it spends and that have a card of their own: "Codex, Work, ChatGPT Pro".
+    pub uses: Vec<String>,
     pub others: Vec<Other>,
     /// Why it did not say anything newer, in its own words.
     pub no: String,
@@ -494,8 +498,14 @@ impl Desk {
         };
         // Whose numbers they are is the last.
         let mut all: Vec<(Vec<usize>, Used, usize)> = vec![];
+        // What was taken out here has no numbers here, whatever another computer says.
+        let local = crate::connected::here(self);
+        let out = |h: usize, it: &Used| {
+            let agent = of_account(&it.agent).0;
+            [Some(h), local].into_iter().flatten().any(|h| self.is_out(h, agent))
+        };
         for h in (0..self.hosts.len()).filter(|h| self.counts(*h)) {
-            for it in heard(h) {
+            for it in heard(h).into_iter().filter(|it| !out(h, it)) {
                 match all.iter_mut().find(|(_, old, _)| same_plan(old, &it)) {
                     Some((hosts, old, by)) => {
                         hosts.push(h);
@@ -514,38 +524,40 @@ impl Desk {
             Some(self.accounts(h, agent)?.called(id)?.to_owned())
         };
         // Only where the other card is there to be seen.
-        let same = |by: usize, it: &Theirs| {
+        let same = |(by, it): (usize, &Theirs)| {
             let Whose::Same(key) = &it.whose else { return None };
             let (_, other, _) = all.iter().find(|(hosts, one, _)| one.agent == *key && hosts.contains(&by))?;
             if other.spans.is_empty() && other.amounts.is_empty() {
                 return None;
             }
-            let agent = of_account(key).0;
-            let plan = Some(plan_name(agent, &other.plan)).filter(|it| !it.is_empty()).unwrap_or_else(|| it.of.clone());
-            let see = [Some(self.maker(agent)), account(by, key)].into_iter().flatten().collect::<Vec<_>>().join(", ");
-            Some(format!("Uses your {plan}, see {see}"))
+            // Its plan stands on that card.
+            let see = [Some(self.maker(of_account(key).0)), account(by, key)];
+            Some(see.into_iter().flatten().collect::<Vec<_>>().join(", "))
         };
-        let theirs = |by: usize, it: &Theirs, at: Ms| match same(by, it) {
-            Some(name) => Other { name, about: String::new(), limits: vec![], extras: vec![] },
-            None => Other {
-                name: [&*it.of, &*it.plan].join(", ").trim_end_matches(", ").into(),
-                about: match &it.whose {
-                    Whose::Another(agent) => format!("not the account of {}", self.maker(agent)),
-                    _ => String::new(),
-                },
-                limits: self.limits(&it.spans, at),
-                extras: self.extras(&it.amounts),
+        let theirs = |it: &Theirs, at: Ms| Other {
+            name: [&*it.of, &*it.plan].join(", ").trim_end_matches(", ").into(),
+            about: match &it.whose {
+                Whose::Another(agent) => format!("not the account of {}", self.maker(agent)),
+                _ => String::new(),
             },
+            limits: self.limits(&it.spans, at),
+            extras: self.extras(&it.amounts),
+        };
+        // Where there are several, and where it is not here. This one first, when it has it.
+        let on = |it: &Used, hosts: &[usize]| {
+            let h = local.filter(|h| hosts.contains(h)).unwrap_or(hosts[0]);
+            (several(&it.agent) || local.is_some_and(|local| local != h)).then(|| self.nick(h))
         };
         let one = |(hosts, it, by): &(Vec<usize>, Used, usize)| Plan {
             name: self.maker(of_account(&it.agent).0),
             account: account(hosts[0], &it.agent),
             plan: plan_name(of_account(&it.agent).0, &it.plan),
             at: it.at,
-            computer: several(&it.agent).then(|| self.hosts[hosts[0]].name.clone()),
+            computer: on(it, hosts),
             limits: self.limits(&it.spans, it.at),
             extras: self.extras(&it.amounts),
-            others: it.others.iter().map(|one| theirs(*by, one, it.at)).collect(),
+            uses: it.others.iter().filter_map(|one| same((*by, one))).collect(),
+            others: it.others.iter().filter(|one| same((*by, *one)).is_none()).map(|one| theirs(one, it.at)).collect(),
             no: it.no.clone(),
             tokens: None,
             hosts: hosts.clone(),
@@ -622,8 +634,9 @@ impl Desk {
         let anew = it.until.is_some_and(|until| until <= self.now);
         let percent = if anew { 0 } else { it.percent };
         Limit {
-            name: if it.model.is_empty() { name } else { it.model.clone() },
+            name: if it.model.is_empty() { name.clone() } else { it.model.clone() },
             short,
+            stretch: name,
             percent,
             until: it.until.filter(|_| !anew).map(|at| self.anew(at)).unwrap_or_default(),
             nearly: percent >= NEARLY,

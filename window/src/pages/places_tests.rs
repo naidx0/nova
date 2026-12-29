@@ -72,7 +72,8 @@ fn been() -> Screen {
     s
 }
 
-const ALL: [&str; 5] = ["Bread", "Soup", "news.example", "maps.example", "shop.example"];
+/// Soup came out of another browser and was never opened here, so it has the last place.
+const ALL: [&str; 5] = ["Bread", "news.example", "maps.example", "shop.example", "Soup"];
 
 /// Only pictures, from left to right, in the middle under the box.
 #[test]
@@ -84,7 +85,7 @@ fn one_row_of_pictures_has_the_bookmarks_and_then_the_last_sites_and_nothing_imp
         assert!(s.all(".pane.on .closed").is_empty() && !s.says(".pane.on .fresh").contains("Recently closed"));
         assert!(!s.says(".pane.on .fresh").contains("example"), "no address: {}", s.says(".pane.on .fresh"));
         // One has a picture of its own. The others have their letter, and that in the same shape.
-        assert_eq!(s.each(".pane.on .site-letter"), ["B", "S", "M", "S"]);
+        assert_eq!(s.each(".pane.on .site-letter"), ["B", "M", "S", "S"]);
         assert_eq!(s.all(".pane.on .site .site-face").len(), 1);
         for wide in [480.0, 860.0, 1440.0, 3600.0] {
             s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -106,7 +107,7 @@ fn one_row_of_pictures_has_the_bookmarks_and_then_the_last_sites_and_nothing_imp
 
 #[test]
 fn each_of_them_opens_here_and_behind_with_cmd_or_the_middle_button() {
-    let at = ["bread.example", "soup.example", "news.example", "maps.example", "shop.example"];
+    let at = ["bread.example", "news.example", "maps.example", "shop.example", "soup.example"];
     for (name, at) in ALL.into_iter().zip(at) {
         let mut s = been();
         let tabs = |s: &Screen| s.window.nova.desk.tabs().len();
@@ -286,6 +287,117 @@ fn many_bookmarks_leave_room_for_the_last_sites() {
     assert_eq!(all[6], "site19.example", "the last one first");
 }
 
+/// One that came over and was opened here since is theirs, and each dot of a picture is one of the screen.
+#[test]
+fn a_bookmark_that_came_over_stands_with_mine_once_it_was_opened_here() {
+    let mut s = been();
+    let known = &mut web(&mut s.window.nova).known;
+    _ = known.came("https://soup.example/", "Soup", now());
+    _ = known.has_icon("https://soup.example/", &picture([60, 170, 90, 255], 32));
+    s.run(100.0);
+    assert_eq!(row(&s), ["Bread", "Soup", "news.example", "maps.example", "shop.example"]);
+    let face = s.all(".pane.on .site .site-face")[0];
+    assert_eq!(s.rect(face)[2..], [super::icon::SIDE, super::icon::SIDE]);
+}
+
+fn over(address: &str, folder: Option<&str>) -> Page {
+    Page { address: address.into(), title: "Over".into(), times: 0, last: 0, folder: folder.map(str::to_owned) }
+}
+
+#[test]
+fn a_site_where_i_was_does_not_stand_there_again_for_a_bookmark_that_came_over() {
+    let mut s = been();
+    let known = &mut web(&mut s.window.nova).known;
+    let all = ["https://news.example/today", "https://twice.example/a", "https://twice.example/b"];
+    _ = known.brought(all.iter().map(|it| over(it, Some("Old"))).collect(), now());
+    s.run(100.0);
+    assert_eq!(row(&s), ["Bread", "news.example", "maps.example", "shop.example", "Over", "Soup"]);
+}
+
+/// The site was hidden, and not only one page of it.
+#[test]
+fn a_hidden_site_does_not_come_back_by_a_bookmark_that_came_over() {
+    let mut s = been();
+    let known = &mut web(&mut s.window.nova).known;
+    _ = known.brought(vec![over("https://news.example/today", Some("Old"))], now());
+    s.run(100.0);
+    s.press_with(site(&s, "news.example"), PointerButton::Secondary);
+    s.choose("Do not show");
+    s.run(300.0);
+    assert_eq!(row(&s), ["Bread", "maps.example", "shop.example", "Soup"]);
+}
+
+#[test]
+fn a_site_whose_bookmark_has_no_room_stands_there_as_where_i_was_last() {
+    let mut s = been();
+    let known = &mut web(&mut s.window.nova).known;
+    for n in 0..14 {
+        let address = format!("https://mark{n:02}.example/");
+        _ = known.marks(&address, &format!("Mark {n:02}"), true);
+        (n..12).for_each(|_| _ = known.came(&address, "", now() - 9 * DAY));
+    }
+    for n in 10..14 {
+        _ = known.came(&format!("https://mark{n}.example/other"), "", now());
+    }
+    s.run(100.0);
+    let all = row(&s);
+    assert_eq!((all.len(), all.iter().filter(|it| it.ends_with(".example")).count()), (10, 4), "{all:?}");
+}
+
+/// So the version before wrote a bookmark whose history was removed.
+#[test]
+fn an_old_bookmark_that_came_over_and_was_never_opened_is_not_mine() {
+    let sites = br#"[{"address":"https://old.example/","title":"Old","times":0,"last":0,"mark":"Recipes"},
+        {"address":"https://mine.example/","title":"Mine","times":3,"last":4,"mark":"","parts":[0,0,0,3,0,0,0,0]}]"#;
+    let kept = [("sites".to_owned(), sites.to_vec()), ("brought-over".to_owned(), b"1".to_vec())];
+    let known = super::known::Known::read(&kept);
+    let mut mine: Vec<_> = known.marked_like("", 9, 9).into_iter().map(|it| (it.site(), known.is_theirs(it))).collect();
+    mine.sort_unstable();
+    assert_eq!(mine, [("mine.example", true), ("old.example", false)]);
+}
+
+/// Whichever came first, the star or the other browser.
+#[test]
+fn a_bookmark_of_mine_stands_first_whatever_another_browser_knew_of_it() {
+    let mut s = been();
+    let known = &mut web(&mut s.window.nova).known;
+    _ = known.brought(vec![over("https://bread.example/", None), over("https://mail.example/#inbox", None)], now());
+    _ = known.came("https://mail.example/#inbox", "", now() - 2 * DAY);
+    _ = known.marks("https://mail.example/#inbox", "Mail", true);
+    _ = known.brought(vec![over("https://bread.example/", Some("Old"))], now());
+    s.run(100.0);
+    assert_eq!(row(&s), ["Bread", "Over", "news.example", "maps.example", "shop.example", "Soup"]);
+}
+
+#[test]
+fn a_bookmark_that_came_over_is_mine_also_when_its_page_is_kept_under_another_address() {
+    let mut s = been();
+    let known = &mut web(&mut s.window.nova).known;
+    let long = format!("https://long.example/a?{}", "b=c&".repeat(80));
+    let all = ["https://part.example/#inbox", "http://safe.example/", &long];
+    _ = known.brought(all.iter().map(|it| over(it, Some("Old"))).collect(), now());
+    for address in ["https://part.example/#inbox", "https://safe.example/", &long] {
+        _ = known.came(address, "", now() - 2 * DAY);
+    }
+    s.run(100.0);
+    assert_eq!(row(&s)[..4], ["Bread", "Over", "Over", "Over"], "{:?}", row(&s));
+}
+
+#[test]
+fn sites_that_have_a_bookmark_of_mine_keep_no_place_free() {
+    let mut s = been();
+    let known = &mut web(&mut s.window.nova).known;
+    for name in ["news", "maps", "www.shop", "d", "e", "f"] {
+        let address = format!("https://{name}.example/");
+        _ = known.came(&address, &format!("Mark {name}"), now());
+        _ = known.marks(&address, name, true);
+    }
+    s.run(100.0);
+    let all = row(&s);
+    assert_eq!((all.len(), all.last().unwrap().as_str()), (8, "Soup"), "{all:?}");
+    assert!(!all.iter().any(|it| it.ends_with(".example")), "each by the name of its bookmark: {all:?}");
+}
+
 /// `NOVA_PICTURES=<folder>`: the page in both looks and at every width, at rest and with the pointer on the row.
 #[test]
 #[ignore = "pictures to look at"]
@@ -300,7 +412,7 @@ fn pictures_of_the_row_of_sites() {
             s.over_nothing();
             s.run(500.0);
             s.shot(&format!("sites-{ground}-{wide}"));
-            s.over(site(&s, "maps.example"));
+            s.over(site(&s, "Bread"));
             s.run(900.0);
             s.shot(&format!("sites-{ground}-{wide}-over"));
         }
@@ -332,6 +444,15 @@ fn lively() -> Screen {
         let known = &mut web(&mut s.window.nova).known;
         _ = known.came(&address, "", now() + n as i64);
         _ = known.has_icon(&address, &picture(colour, 32));
+    }
+    // Whoever takes the pictures can lay real ones beside them, each by the name of its site.
+    let real = std::env::var_os("NOVA_PICTURES").map(|it| std::path::Path::new(&it).join("icons"));
+    let real = real.and_then(|it| std::fs::read_dir(it).ok()).into_iter().flatten().flatten();
+    for (n, file) in real.enumerate() {
+        let address = format!("https://{}/", file.path().file_stem().unwrap().to_string_lossy());
+        let known = &mut web(&mut s.window.nova).known;
+        _ = known.came(&address, "", now() + 10 + n as i64);
+        _ = known.has_icon(&address, &std::fs::read(file.path()).unwrap());
     }
     s.say("called The till rounds twice\nsay It is mended");
     s.until("an answer", |s| s.says(".answer").contains("mended"));

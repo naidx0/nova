@@ -61,6 +61,8 @@ pub enum Does {
     Program(usize),
     /// It is asked once more.
     Look,
+    /// Nova brings the newer program of this agent.
+    Renew(usize),
     /// The same mailbox with another password.
     Password(String),
     /// The same server with another key.
@@ -391,6 +393,7 @@ impl Connected {
             (None, true) => format!("{count} for every agent, news in the Inbox"),
             (None, false) => format!("{count} for every agent"),
         };
+        let (good, lacks) = brings::row(d, it).filter(|_| mailbox.is_none()).unwrap_or((good, false));
         let silent = it.works != Works::Yes && asked(d, row).is_some_and(|(_, it)| it.is == Is::Silent);
         let trying_long = |it: &Server| -> Option<String> {
             let (began, until) = it.trying.filter(|_| it.works == Works::Trying)?;
@@ -425,6 +428,9 @@ impl Connected {
             Works::Trying if it.tools.is_empty() => (IDLE, "trying it".into()),
             Works::No(why) => (BAD, why.clone()),
             Works::Yes if self.adds.no_mail(d, it) => (IDLE, "works, but Nova finds no mail in it".into()),
+            Works::Trying | Works::Yes if lacks => {
+                return stands(title, BAD, good, Some(("Try again", Does::Look)));
+            }
             Works::Trying | Works::Yes => (GOOD, good),
         };
         // A password that was not taken is not taken the next time either.
@@ -625,6 +631,10 @@ pub fn looked(d: &Desk, row: Row) -> Option<(String, String)> {
     {
         let today = agent(d, at).and_then(|it| it.renewed).is_some_and(|since| since >= d.today());
         all.push(format!("Version {version}.{}", if today { " Updated today." } else { "" }));
+        if let Some(it) = agent(d, at).filter(|it| !it.others.is_empty()) {
+            let more = if it.others.len() == 1 { "another one".into() } else { format!("{} others", it.others.len()) };
+            all.push(format!("Nova uses {}. There is {more} on this computer.", it.program));
+        }
     }
     let came = asked(d, row);
     if let Some((at, came)) = &came {
@@ -644,7 +654,7 @@ fn version(d: &Desk, at: usize, row: Row) -> Option<String> {
 pub fn signed_in(d: &Desk, at: usize) -> bool {
     let Some(it) = agent(d, at) else { return false };
     match asked(d, Row::Agent(at)).map_or(it.is(), |(_, came)| came.is) {
-        Is::Good | Is::Old => it.signed_in == Some(true) || it.says_who,
+        Is::Good => it.signed_in == Some(true) || it.says_who,
         _ => false,
     }
 }
@@ -659,12 +669,17 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
             let about = if own { "taken out of Nova" } else { "on this computer, not added to Nova" };
             (IDLE, about.into(), Some(("Add", Does::Back(at))))
         }
+        Is::Good | Is::Old if it.renewing => (IDLE, format!("updating to {}", it.newer), None),
         // It works, and only stays older than it could be.
         Is::Good if !it.stuck.is_empty() => (
             GOOD,
             it.stuck.clone(),
             Some(if it.renew.is_empty() { LOOK } else { ("Update", Does::Run(it.renew.clone())) }),
         ),
+        Is::Good if !it.newer.is_empty() => {
+            let about = format!("{}, {} is there", version(d, at, row).unwrap_or_default(), it.newer);
+            (GOOD, about, Some(("Update", Does::Renew(at))))
+        }
         Is::Good if let Some(all) = here(d).and_then(|h| d.accounts_in_short(h, &it.name)) => {
             (GOOD, format!("signed in, {all}"), None)
         }
@@ -672,7 +687,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if it.signed_in.is_none() && !it.says_who && asked(d, row).is_none() => {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
         }
-        Is::Good => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
+        Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
         Is::SignedOut if known::wants_key(&it.name) => {
             let does = ("Add a key", Does::Run(known::signs_in(it)));
             (BAD, "needs a key, or a model on this computer".into(), Some(does))
@@ -680,10 +695,6 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),
-        Is::Old => {
-            let update = known::updates(it).map(|command| ("Update", Does::Run(command)));
-            (BAD, format!("{} is old", version(d, at, row).unwrap_or_default()), update)
-        }
         Is::Missing => {
             let known = known::known(&it.name);
             let does = match (known, known::page(&it.name)) {

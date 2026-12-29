@@ -39,6 +39,11 @@ fn number(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(all)
 }
 
+/// A plain one, and not one for trying.
+pub fn is_version(it: &str) -> bool {
+    number(it).is_some()
+}
+
 /// The newest one that may be taken instead of `has`, and none beyond what the maker offers. `bad`: this one was tried and
 /// did not work, so only a later one counts. `needed`: a model asks for a newer program, and then none has to rest first.
 pub fn pick<'a>(
@@ -273,7 +278,10 @@ fn patient<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runs;
+    use crate::{
+        process::Program,
+        runs::{self, Who},
+    };
     use std::process::{Child, Command, Stdio};
     use std::time::Instant;
 
@@ -439,19 +447,61 @@ mod tests {
         let there = there();
         // A shell that waits, with the script in its line. It holds no file of it open, so only its line gives it away.
         let script = there.it.folder().join("bin/run.js");
-        // One with a single command to do becomes that command, and its line another one.
-        let (shell, say) = if cfg!(windows) { ("cmd", "/d|/q|/k|rem") } else { ("sh", "-c|cat; true") };
+        // It starts nothing: until that has become itself, it has the line of the shell, also when the shell is gone.
+        let (shell, say) = if cfg!(windows) { ("cmd", "/d|/q|/k|rem") } else { ("sh", "-c|read _; true") };
         let mut run = Command::new(shell);
         run.args(say.split('|')).arg(&script).stdin(Stdio::piped()).stdout(Stdio::null());
         let run = Runs(run.spawn().unwrap());
         // On a busy computer its line is not there the moment it began.
         let end = Instant::now() + Duration::from_secs(15);
-        while !runs::uses(there.it.folder()) {
+        while runs::who(there.it.folder()) != (Who { others: true, ..Who::default() }) {
             assert!(Instant::now() < end, "nobody saw it");
             std::thread::sleep(Duration::from_millis(20));
         }
         drop(run);
-        assert!(!runs::uses(there.it.folder()));
+        assert_eq!(runs::who(there.it.folder()), Who::default());
+    }
+
+    /// Nova asks a program that waits for another one behind it. What is seen while both run, and once whoever wanted to know
+    /// went away.
+    async fn asked_meanwhile() -> [Who; 2] {
+        let there = there();
+        // The path of the file stands in the line of both.
+        let (name, does) = if cfg!(windows) {
+            ("ask.cmd", "@cmd /d /c \"echo.> \"%~f0.began\" & ping -n 60 127.0.0.1 > nul\"\r\n")
+        } else {
+            ("ask", "#!/bin/sh\nsh -c 'echo > \"$0.began\"; sleep 60; true' \"$0\" &\nwait\n")
+        };
+        let bin = there.it.folder().join("bin");
+        let (file, began) = (bin.join(name), bin.join(format!("{name}.began")));
+        fs::write(&file, does).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let it = Program::of(file).unwrap();
+        let looks = async {
+            while !began.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            runs::who(there.it.folder())
+        };
+        let meanwhile = tokio::select! {
+            said = it.prints(&[], &bin, &[], Duration::from_secs(60)) => panic!("it said {said:?}"),
+            who = looks => who,
+        };
+        runs::gone().await;
+        [meanwhile, runs::who(there.it.folder())]
+    }
+
+    /// It was taken for the work of somebody else, who had to end it before an update.
+    #[tokio::test]
+    async fn what_nova_itself_asks_a_program_is_nobodys_work() {
+        assert_eq!(asked_meanwhile().await[0], Who::default());
+    }
+
+    /// Only the one in front was ended. The one behind it stayed, and nobody could change that program any more.
+    #[tokio::test]
+    async fn a_question_that_nobody_waits_for_ends_with_all_that_it_started() {
+        assert_eq!(asked_meanwhile().await[1], Who::default());
     }
 
     #[test]

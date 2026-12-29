@@ -5,7 +5,7 @@
 use crate::{Brain, Error, Result, called, cut, matching};
 use nova_model::Ms;
 use rusqlite::{
-    Connection, OpenFlags,
+    Connection, OpenFlags, OptionalExtension as _,
     hooks::{AuthAction, AuthContext, Authorization},
     limits::Limit,
     params,
@@ -216,6 +216,14 @@ impl Brain {
             table.text += &line.join(" | ");
         }
         Ok(table)
+    }
+
+    /// What this talk is about, when agents may read it.
+    pub fn title(&self, talk: i64, space: Option<&str>) -> Result<Option<String>> {
+        if self.may(&[talk], space)?.is_empty() {
+            return Ok(None);
+        }
+        self.db.query_row("SELECT title FROM talks WHERE id = ?", [talk], |r| r.get(0)).optional()
     }
 
     /// Of these talks those that agents may read.

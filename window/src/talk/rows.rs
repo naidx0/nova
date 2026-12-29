@@ -7,8 +7,10 @@ use std::rc::Rc;
 
 use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Told, View, words};
 use nova_model::{
-    Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who, plans::DoPlan, plugs,
-    tools::ROUTINE,
+    Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
+    plans::DoPlan,
+    plugs,
+    tools::{Lead, Place, ROUTINE},
 };
 use nova_windows::Right;
 use stencil_markdown::{Options, Schemes};
@@ -62,9 +64,13 @@ struct Shown {
     /// So many of its pictures can be drawn. One is known to be broken only once it was read.
     there: usize,
     messenger: bool,
+    /// The sessions that stand under its words by themselves, as one number.
+    unnamed: u64,
     above: bool,
     /// The plan that was taken away here can come back.
     comes_back: bool,
+    /// What was cleared from a drawing here can come back, or the later one.
+    brings: Option<&'static str>,
     /// The last of the steps that stand together.
     last_step: bool,
     /// How deep it stands in a turn that was opened.
@@ -481,7 +487,11 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let in_line = around.messenger
         && kind(&row.is) == "row-fold"
         && i.checked_sub(1).is_some_and(|i| nova.desk.told(thing, i).is_some());
-    let asks = matches!(&row.is, Is::Words { text, .. } if shown::parts::may_ask(text));
+    // A question, a small page and a picture that a press opens are blocks, and most answers have none. While one grows this
+    // is asked thirty times a second, and to look through all that stands there took a tenth of the work.
+    let words = if let Is::Words { text, .. } = &row.is { *text } else { "" };
+    let blocks = words.contains("```") || words.contains("~~~");
+    let asks = blocks && shown::parts::may_ask(words);
     let heard = asks.then(|| heard(nova, thing, i)).flatten();
     let shown = Shown {
         id: row.id,
@@ -497,8 +507,17 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         sees: if let Is::Work(it) = &row.is { sees::state(nova, thing, it) } else { None },
         there: sees::there(nova, thing, &row.is),
         messenger: around.messenger,
+        unnamed: if around.messenger && kind(&row.is) == "row-answer" {
+            let all = nova.desk.unnamed(thing, i);
+            let mut hash = DefaultHasher::new();
+            all.hash(&mut hash);
+            if all.is_empty() { 0 } else { hash.finish() | 1 }
+        } else {
+            0
+        },
         above: around.above == Some(row.id.item),
         comes_back: matches!(&row.is, Is::Work(it) if comes_back(nova, thing, it)),
+        brings: if let Is::Work(it) = &row.is { brings(nova, it).map(|it| it.2) } else { None },
         last_step: nova.desk.step(thing, i).is_some_and(|it| it[1]),
         inside: row.inside,
         turns: kind(&row.is) == "row-mine"
@@ -509,7 +528,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         ],
         before_files: told.is_none()
             && kind(&row.is) == "row-answer"
-            && nova.desk.row(thing, i + 1).is_some_and(|it| matches!(it.is, Is::Made(_))),
+            && nova.desk.row(thing, i + 1).is_some_and(|it| matches!(it.is, Is::Made(_) | Is::Saw(_))),
         told: told.as_ref().map(|it| it.newest),
         changed: if let Is::Work(it) = &row.is { changed(nova, thing, row.id, it) } else { None },
         worked,
@@ -562,7 +581,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
         shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
     }
-    if matches!(shown.kind, "row-answer") {
+    if blocks && matches!(shown.kind, "row-answer") {
         crate::pages::tiny_stands(doc, node, thing);
         shown::pictures::stands(doc, node, nova, thing);
     }
@@ -627,6 +646,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             failed.unwrap_or_default(),
             &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed)),
         ]),
+        Is::Saw(all) => all.iter().map(|it| crate::files::shot_called(nova, it)).collect::<Vec<_>>().join("\n"),
         Is::Made(it) => it.made.iter().map(|it| plugs::called(it)).collect::<Vec<_>>().join("\n"),
         Is::Files(all) => {
             all.iter().map(|it| some(&[plugs::called(&it.path), &changed_lines(it)])).collect::<Vec<_>>().join("\n")
@@ -691,6 +711,7 @@ fn kind(is: &Is) -> &'static str {
         Is::Chapter { .. } => "row-chapter",
         Is::Kind { .. } => "row-kind",
         Is::Made(_) => "row-made",
+        Is::Saw(_) => "row-saw",
         Is::Files(_) => "row-files",
         Is::Plan { .. } => "row-plan",
         Is::Ask(it) if it.open => "row-asks",
@@ -706,14 +727,19 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
     let read = sees::read_here(nova, thing, &row.is);
     match row.is {
         Is::Words { text, live } => {
+            let unnamed = if shown.unnamed > 0 { unnamed(nova, thing, id) } else { vec![] };
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
                 let waits = live.then(|| nova.flow.waits(id.item));
                 let text = if live { Cow::Borrowed(text) } else { pictures(nova, thing, text) };
                 let text = words::citations(&text, live);
-                let text = &*nova.desk.by_name(thing, &text);
+                let text = nova.desk.by_name(thing, &text);
+                let text = &*words::short_links(&text);
                 let said = if shown.messenger {
                     // The face stands at the head of the talk and nowhere in it.
-                    ui!(retain doc, at => <div class="bubbles"><div class="bubble">{|doc: &mut Document, at| say(doc, at, text, waits)}</div></div>)
+                    ui!(retain doc, at => <div class="bubbles">
+                        <div class="bubble">{|doc: &mut Document, at| say(doc, at, text, waits)}</div>
+                        for (to, name, place) in unnamed, key = to { <div class="unnamed">{|doc: &mut Document, at| session(doc, at, to, name, place)}</div> }
+                    </div>)
                 } else {
                     say(doc, at, text, waits)
                 };
@@ -742,7 +768,16 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Work(it) if shown.messenger && it.did == Some(What::Routine) && it.wrong.is_none() => {
             _ = itself(doc, node, &it)
         }
-        Is::Work(it) if it.did == Some(What::Answers) => _ = answers(doc, node, &it),
+        Is::Work(it) if it.did == Some(What::Answers) => _ = answers(doc, node, thing, id, &it),
+        Is::Work(it)
+            if shown.messenger
+                && it.did == Some(What::Helper)
+                && it.wrong.is_none()
+                && let Some(to) = it.to.and_then(View::thing) =>
+        {
+            let place = nova.desk.helper(to).map_or(0, |it| it.who);
+            _ = session(doc, node, to, &it.thing, place)
+        }
         Is::Work(it) if shown.inside > 0 && !it.pictures.is_empty() => _ = sees::strip(doc, node, nova, thing, id, &it),
         Is::Work(it) if let Some(state) = shown.sees => {
             _ = sees::draw(doc, node, nova, (thing, id), &it, shown.picture, state)
@@ -801,6 +836,10 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
                 crate::files::card(doc, at, nova, thing, id.item, it)
             })
+        }
+        Is::Saw(_) => {
+            _ = with(doc, node, thing, id, told, shown.worked, |doc, at| sees::last(doc, at, nova, thing, &read.0));
+            return;
         }
         Is::Files(all) => {
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
@@ -950,6 +989,12 @@ pub fn write(doc: &mut Document, node: NodeId, text: &str, waits: Option<&str>, 
     let from = words.0.iter().rev().filter(|it| it.1.is_empty()).nth(usize::from(live)).map_or(0, |it| it.0);
     let from = if live { from } else { from.min(text.len()) };
     let whole = !live && text.contains("\n[") && text.contains("]: ");
+    // The end can change words further up, as the name of a picture, and then all behind them stands elsewhere.
+    let changed = words.0.windows(2).take_while(|two| !live && two[1].0 <= from).find(|two| {
+        let (start, head, view, original) = &two[0];
+        original.as_deref().or_else(|| view.source().strip_prefix(head.as_str())) != text.get(*start..two[1].0)
+    });
+    let from = changed.map_or(from, |two| two[0].0);
     let from = if whole || !text.is_char_boundary(from) { 0 } else { from };
     let (more, last) = if live { words::on_its_way_with(&text[from..], heads) } else { (0, text[from..].into()) };
     let from = from + more;
@@ -1164,7 +1209,9 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
     // What another agent sends can be a whole report, and what a person pastes a whole page. They come with their beginning.
     let agent = matches!(it.by, Who::Agent(_));
     let long = if agent { words.lines().count() > LINES || words.len() > LETTERS } else { is_long(words) };
+    let shows = if long && !it.open { beginning(words) } else { words };
     let named = nova.desk.named_in(words, it.files.iter());
+    let seen = named.partition_point(|it| it.0.end <= shows.len());
     let others = it.files.iter().filter(|file| *file != ROUTINE && !named.iter().any(|it| it.1 == **file)).enumerate();
     // What was seen comes first, then what was said about it.
     let (pictures, others): (Vec<_>, Vec<_>) = others.partition(|(_, file)| given::is_picture(file));
@@ -1191,7 +1238,8 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
                         }
                     </div>
                 }
-                if !words.is_empty() { <p class:begins={long && !it.open} class:of-person={!agent}>{|doc: &mut Document, at| super::names::sent(doc, at, (nova, thing), words, &named)}</p> }
+                if !words.is_empty() { <p class:begins={long && !it.open} class:of-person={!agent}>{|doc: &mut Document, at| super::names::sent(doc, at, (nova, thing), shows, &named[..seen])}
+                    if shows.len() < words.len() { {|doc: &mut Document, at| copied_too(doc, at, &words[shows.len()..])} }</p> }
                 if !others.is_empty() {
                     <div class="files">
                         for (i, file) in others, key = i {
@@ -1267,6 +1315,21 @@ fn handed_on(
 const LINES: usize = 3;
 const LETTERS: usize = 200;
 
+/// More of a folded one than can be seen: eleven lines hold 2,200 of the narrowest letters. A page that somebody pasted was
+/// laid out to its end, which took 80 bytes for each letter, and again whenever its width changed.
+fn beginning(words: &str) -> &str {
+    let lines = words.match_indices('\n').nth(13).map(|it| it.0);
+    let letters = words.char_indices().nth(4_000).map(|it| it.0);
+    &words[..lines.into_iter().chain(letters).min().unwrap_or(words.len())]
+}
+
+/// What is not drawn of it: whoever copies past its end has it all the same.
+fn copied_too(doc: &mut Document, at: NodeId, rest: &str) -> NodeId {
+    let node = ui!(retain doc, at => <i class="said-rest"></i>);
+    doc.set_copy_text(node, Some(rest.into()));
+    node
+}
+
 /// Whether a person's words are cut: ten lines are seen of them then, so that a press always shows some more.
 pub fn is_long(words: &str) -> bool {
     words.lines().map(|line| 1 + line.chars().count() / 64).sum::<usize>() > 14
@@ -1280,6 +1343,12 @@ pub fn short(path: &str) -> &str {
 /// Its agent took the plan away, and nobody has taken that back or written another one.
 fn comes_back(nova: &Nova, thing: ThingId, it: &Line) -> bool {
     it.did == Some(What::Removed) && nova.desk.plan_can_come_back(thing, it.whole)
+}
+
+/// The drawing that something was cleared from here, by which ask, and what a press does with it now.
+fn brings(nova: &Nova, it: &Line) -> Option<(ThingId, uuid::Uuid, &'static str)> {
+    let (drew, page) = it.drew.zip(it.to.and_then(View::thing))?;
+    Some((page, drew.went?, crate::canvas::replaced::offers(nova, page, drew)?))
 }
 
 /// Another number whenever a line between agents looks different.
@@ -1434,6 +1503,11 @@ fn picture(nova: &Nova, it: &Line) -> Icon {
         None if it.thought => Icon::Brain,
         None if matches!(it.to, Some(View::Plan(_))) => Icon::Goal,
         None if it.sorted.is_some() => Icon::Inbox,
+        None if let Some(lead) = it.leads.and_then(Lead::read) => match lead.place() {
+            Place::Inbox => Icon::Inbox,
+            Place::Usage => Icon::Usage,
+            _ => Icon::Settings,
+        },
         // Only a page is worked on, also one that is gone or that it may not touch.
         None if it.did == Some(What::Ran) => Icon::Globe,
         None if it.did == Some(What::Drew) => Icon::Canvas,
@@ -1489,6 +1563,7 @@ fn work(
 ) -> NodeId {
     let (to, helps) = (it.to, it.tool == Some(&Tool::Agent));
     let drawn = it.drew.map(|it| it.shapes.clone());
+    let leads = it.leads.map(|words| (nova.desk.is_on(thing), words.to_owned()));
     if helps {
         return helped(doc, node, nova, thing, id, it);
     }
@@ -1509,7 +1584,8 @@ fn work(
         .map(|it| it.kept.to_owned());
     let is_shot = shot.is_some();
     // Where a press goes elsewhere, its arrow opens what it thought.
-    let (opens, beside) = (to.is_none() && !is_shot && (!bare || it.thoughts), to.is_some() && it.thoughts);
+    let (opens, beside) =
+        (to.is_none() && leads.is_none() && !is_shot && (!bare || it.thoughts), to.is_some() && it.thoughts);
     let undo = it.sorted.and_then(|it| it.1).filter(|_| nova.desk.may_undo_sorted(thing));
     // What it was told is for the agent, and small. The line says it for the person.
     let told = it.did.is_some() && it.wrong.is_some();
@@ -1520,12 +1596,14 @@ fn work(
         nova_model::Kind::Page { url, .. } => Some(&**url),
         _ => None,
     });
+    let cleared = brings(nova, it);
     let more: Vec<_> = page.or(place).into_iter().chain(it.took.as_deref()).collect();
     let at = ui!(retain doc, node =>
         <div class="work">
             <div class="work-head">
                 <button class="work-line" disabled={bare && !it.thoughts && !is_shot} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
                     on:click={move |doc: &mut Document, ev: &mut Event| match to {
+                        None if let Some((on, words)) = leads.clone() => open(doc, move |n| crate::control::leads(n, on, &words)),
                         None if let Some(kept) = shot.clone() => open(doc, move |n| crate::files::looks_at(n, thing, &kept)),
                         None => unfold(doc, ev, thing, id),
                         // Beside the talk, with what it drew lit.
@@ -1548,6 +1626,7 @@ fn work(
                 if beside { <button class="work-line" aria-label="What it thought" aria-expanded={it.open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span></button> }
                 if it.live && it.tool == Some(&Tool::Run) { {|doc: &mut Document, at| super::prints::stop(doc, at, thing, id.item, it.whole, true)} }
                 if comes_back(nova, thing, it) { <button class="act bare" aria-label={format!("{} {} {}", words::UNDO, it.verb, it.thing)} on:click={press(move |n| n.act(|d| d.do_plan(DoPlan::Keep { thing })))}>{words::UNDO}</button> }
+                if let Some((page, ask, says)) = cleared { <button class="act bare" aria-label={format!("{says} {}", it.thing)} on:click={press(move |n| { crate::canvas::replaced::swaps(n, page, ask); n.focus_box(); })}>{says}</button> }
                 if let Some(batch) = undo { <button class="act bare" aria-label={format!("{} {} {}", words::UNDO, it.verb, it.thing)} on:click={press(move |n| n.act(|d| d.undo_sorted(thing, batch)))}>{words::UNDO}</button> }
             </div>
             if it.result == NOT_LET {
@@ -1630,12 +1709,22 @@ fn itself(doc: &mut Document, node: NodeId, it: &Line) -> NodeId {
     )
 }
 
-/// The wish that Nova's next words are about, small over them. A press goes to the session that worked on it.
-fn answers(doc: &mut Document, node: NodeId, it: &Line) -> NodeId {
-    let to = it.to;
+/// The person's own words that Nova's next ones are about, small over them. A press shows them where they were said.
+fn answers(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, it: &Line) -> NodeId {
     ui!(retain doc, node =>
-        <button class="act bare answers-to" title={it.whole} aria-label={format!("About: {}", it.whole)} on:click={press::opens(move |n| if let Some(to) = to { n.act_then_type(|d| d.go(to)) })}><span class="fades">{it.whole}</span></button>
+        <button class="act bare answers-to" title={it.whole} aria-label={format!("Answers: {}", it.whole)} on:click={press(move |n| n.act(|d| d.go_to_wish(thing, id.item)))}><i:{Icon::Replied}/><span class="fades">{it.whole}</span></button>
     )
+}
+
+/// A session that Nova put on something, as it stands in its words when they name it.
+fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, place: usize) -> NodeId {
+    ui!(retain doc, node =>
+        <button class="act bare session-link" title="Go to its page" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>{|doc: &mut Document, at| crate::signs::who(doc, at, place, false)}<span class="fades">{name}</span></button>
+    )
+}
+
+fn unnamed(nova: &Nova, thing: ThingId, id: RowId) -> Vec<(ThingId, &str, usize)> {
+    nova.desk.row_ids(thing).position(|it| it.0 == id).map_or_else(Vec::new, |row| nova.desk.unnamed(thing, row))
 }
 
 /// What became of a line of a change.

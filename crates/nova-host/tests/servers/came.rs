@@ -198,16 +198,7 @@ async fn an_agent_finds_what_has_a_card_at_once() {
     }
 }
 
-#[tokio::test]
-async fn one_that_is_away_holds_nobody_up_and_what_stood_there_stands() {
-    let folder = tempfile::tempdir().unwrap();
-    let at = folder.path();
-    let _host = Engine::start(at);
-    let mut w = Window::open(at);
-    let linear = Service::linear(&[issue(1, 5)], &json!([])).await;
-    linear.add(&mut w, at).await;
-    w.until("the first", |w| came(w, "linear").len() == 1).await;
-    drop(linear.at);
+async fn a_failed_deployment() -> Service {
     let team = [("teamId", "string")];
     let tools = json!([
         tool("list_teams", &[], &[], true),
@@ -223,7 +214,63 @@ async fn one_that_is_away_holds_nobody_up_and_what_stood_there_stands() {
     let answers = json!({"list_teams": {"teams": [{"id": "team_1", "name": "Acme"}]}, "list_projects": {"projects": [{"id": "prj_1", "name": "shop"}]},
         "list_deployments": {"deployments": {"deployments": [{"uid": "dpl_1", "state": "ERROR", "created": made, "url": "shop-1.vercel.app",
             "meta": {"githubCommitOrg": "small", "githubCommitRepo": "shop", "githubCommitMessage": "Press Approve"}}]}}});
-    let vercel = Service::new("vercel", tools, &answers).await;
+    Service::new("vercel", tools, &answers).await
+}
+
+/// What one source brought cannot be written. Those after it in the alphabet are there all the same, also for an agent, and
+/// the one is there as soon as it can be written again.
+#[tokio::test]
+async fn a_source_that_cannot_be_written_holds_up_no_other() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let asks = async |w: &mut Window, ask: brain::AskBrain| -> Vec<String> {
+        let had = w.got.len();
+        w.send(Up::Get { id: 70, get: Get::Inbox(ask) });
+        w.until("the inbox", |w| w.got.len() > had).await;
+        let Some(Got::Inbox(brain::GotBrain::Stream(it))) = w.got.last() else { return vec![] };
+        // The session of the agent is in there, too.
+        let mut all: Vec<_> = it.talks.iter().map(|it| it.feed.clone()).filter(|it| it != "agents").collect();
+        all.sort();
+        all
+    };
+    let look = || brain::AskBrain::Look(brain::Look { count: 9, ..brain::Look::default() });
+    // Its file is there with the first answer.
+    assert!(asks(&mut w, look()).await.is_empty());
+    let inbox = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+    inbox
+        .execute_batch(
+            "CREATE TRIGGER broken BEFORE INSERT ON entries WHEN NEW.feed = 'linear' BEGIN SELECT RAISE(ABORT, 'broken'); END",
+        )
+        .unwrap();
+    let (linear, vercel) = (Service::linear(&[issue(1, 5)], &json!([])).await, a_failed_deployment().await);
+    linear.add(&mut w, at).await;
+    w.until("the first card", |w| came(w, "linear").len() == 1).await;
+    vercel.add(&mut w, at).await;
+    w.until("the second card", |w| came(w, "vercel").len() == 1).await;
+    assert_eq!(asks(&mut w, look()).await, ["vercel"]);
+    for key in ["linear", "vercel"] {
+        asks(&mut w, brain::AskBrain::Feed { key: key.into(), does: brain::DoFeed::Agents(true) }).await;
+    }
+    let thread = w.thread().await;
+    let said = answer(&mut w, thread, "tool inbox {}").await;
+    assert!(said.contains("| vercel |") && !said.contains("| linear |"), "{said}");
+    inbox.execute_batch("DROP TRIGGER broken").unwrap();
+    assert_eq!(asks(&mut w, look()).await, ["linear", "vercel"]);
+}
+
+#[tokio::test]
+async fn one_that_is_away_holds_nobody_up_and_what_stood_there_stands() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let linear = Service::linear(&[issue(1, 5)], &json!([])).await;
+    linear.add(&mut w, at).await;
+    w.until("the first", |w| came(w, "linear").len() == 1).await;
+    drop(linear.at);
+    let vercel = a_failed_deployment().await;
     vercel.add(&mut w, at).await;
     w.until("what failed", |w| came(w, "vercel").len() == 1).await;
     vercel.looks(&mut w, "list_deployments").await;
@@ -246,6 +293,121 @@ async fn one_that_is_away_holds_nobody_up_and_what_stood_there_stands() {
     .await;
     assert!(!told(at).join("\n").contains("Press Approve"));
     assert_eq!(came(&w, "linear").len(), 1, "nobody can say that it is over");
+}
+
+/// From one day to the next Linear called its tool otherwise and wanted to be told more. What was well before said for ever
+/// that comments come, and a call without an answer said nothing at all.
+#[tokio::test]
+async fn a_load_that_fails_is_never_silent_and_nothing_older_hides_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let linear = Service::linear(&[issue(12, 10)], &json!([])).await;
+    let id = linear.add(&mut w, at).await;
+    w.until("both are well", |w| w.servers[&id].brings.len() == 2).await;
+    linear.shop.behave("only-listed\nrefuses-calls");
+    let went = |w: &Window| -> Vec<(String, Went)> {
+        w.servers[&id].brings.iter().map(|it| (it.what.clone(), it.went.clone())).collect()
+    };
+    w.until("the service said no", |w| went(w) == [("issues".into(), Went::Refused)]).await;
+    linear.shop.behave("only-listed");
+    let tools = json!([tool("ListIssues", &[("view", "object"), ("limit", "integer")], &["view"], true)]);
+    fs::write(linear.shop.at.path().join("tools.json"), tools.to_string()).unwrap();
+    // Its tools are looked at again each time it is connected.
+    for on in [false, true] {
+        w.ok(Act::Server(DoServer::Switch { id, on })).await;
+    }
+    w.until("what it wants", |w| went(w) == [("issues".into(), Went::Wants(vec!["view".into()]))]).await;
+}
+
+/// The issues were read and thrown away with every look, as long as nobody could read what was said on them.
+#[tokio::test]
+async fn issues_come_also_while_their_comments_do_not_load_and_those_come_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let issues = json!({"issues": [issue(12, 10)]});
+    let no = json!({"refuses": "Not today"});
+    let linear = Service::new("linear", linear_tools(), &json!({"list_issues": issues, "list_comments": no})).await;
+    let id = linear.add(&mut w, at).await;
+    w.until("the issue", |w| came(w, "linear").iter().any(|it| it.title == "Never charge twice 12")).await;
+    let went =
+        |w: &Window, what: &str| w.servers[&id].brings.iter().find(|it| it.what == what).map(|it| it.went.clone());
+    assert_eq!((went(&w, "issues"), went(&w, "comments")), (Some(Went::Well), Some(Went::Refused)));
+    linear.looks(&mut w, "list_issues").await;
+    let said =
+        json!([{"id": "c1", "body": "Can you look at this today?", "createdAt": ago(8), "author": {"name": "Ada"}}]);
+    linear.says(&json!({"list_issues": issues, "list_comments": said}));
+    w.until("what was said meanwhile", |w| came(w, "linear").len() == 2).await;
+    w.until("nothing is wrong any more", |w| went(w, "comments") == Some(Went::Well)).await;
+}
+
+/// The oldest one that nobody could read was the end of every look, so nothing came of those after it.
+#[tokio::test]
+async fn an_issue_whose_comments_do_not_load_holds_up_no_other() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let no = json!({"refuses": "Not today"});
+    let says = |issues: [Value; 2], twelve: &Value, thirteen: &Value| json!({"list_issues": {"issues": issues}, "list_comments PAY-12": twelve, "list_comments PAY-13": thirteen});
+    let all = || [issue(12, 10), issue(13, 5)];
+    let linear = Service::new("linear", linear_tools(), &says(all(), &no, &json!([]))).await;
+    linear.add(&mut w, at).await;
+    w.until("both issues", |w| came(w, "linear").len() == 2).await;
+    linear.looks(&mut w, "list_issues").await;
+    let said = |id: &str| json!([{"id": id, "body": "Can you look at this today?", "createdAt": ago(0), "author": {"name": "Ada"}}]);
+    let mut now = all();
+    for it in &mut now {
+        it["updatedAt"] = ago(-1).into();
+    }
+    linear.says(&says(now.clone(), &no, &said("c1")));
+    w.until("what was said on the other one", |w| came(w, "linear").len() == 3).await;
+    linear.says(&says(now, &said("c2"), &said("c1")));
+    w.until("and on this one, once it loads", |w| came(w, "linear").len() == 4).await;
+}
+
+/// The next look was ten seconds away, and the row said until then what was no longer so.
+#[tokio::test]
+async fn who_presses_try_again_has_it_read_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    fs::write(at.join("seldom"), "").unwrap();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let linear = Service::linear(&[issue(12, 10)], &json!([])).await;
+    linear.shop.behave("only-listed\nrefuses-calls");
+    let id = linear.add(&mut w, at).await;
+    let went = |w: &Window| w.servers[&id].brings.first().map(|it| it.went.clone());
+    w.until("it says no", |w| went(w) == Some(Went::Refused)).await;
+    linear.shop.behave("only-listed\nslow-call");
+    let before = linear.shop.times("call list_issues");
+    let pressed = std::time::Instant::now();
+    w.ok(Act::Server(DoServer::Try { id })).await;
+    w.until("what was so before is not said any more", |w| went(w).is_none()).await;
+    w.until("it is asked", |_| linear.shop.times("call list_issues") > before).await;
+    assert!(pressed.elapsed() < Duration::from_secs(8), "{:?}", pressed.elapsed());
+    linear.shop.behave("only-listed");
+    w.until("it is well again", |w| went(w) == Some(Went::Well)).await;
+}
+
+/// A tool that was gone, and nothing to ask it for since it is back.
+#[tokio::test]
+async fn what_went_wrong_before_is_not_said_after_a_good_look() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let says = json!({"list_issues": {"issues": [issue(12, 10)]}, "list_comments": {"refuses": "Not today"}});
+    let linear = Service::new("linear", linear_tools(), &says).await;
+    let id = linear.add(&mut w, at).await;
+    let no = |w: &Window| w.servers[&id].brings.iter().any(|it| it.went == Went::Refused);
+    w.until("the comments are refused", no).await;
+    linear.says(&json!({"list_issues": {"issues": []}}));
+    let well = |w: &Window| w.servers[&id].brings.iter().all(|it| it.went == Went::Well);
+    w.until("only what is so now", well).await;
 }
 
 /// Which of the fixed calls found their tool stands with the service, and nothing of the person does.

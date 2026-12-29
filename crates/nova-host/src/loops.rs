@@ -98,3 +98,20 @@ pub(crate) fn point(host: &Host, name: &str) {
 
 #[cfg(not(feature = "pretend"))]
 pub(crate) fn point(_: &Host, _: &str) {}
+
+/// As long as the file `holds-<name>` says who this is, a test keeps it here. Then there is `held-<name>`.
+#[cfg(feature = "pretend")]
+pub(crate) fn held(host: &Host, name: &str, who: impl FnOnce() -> String) {
+    let at = |what: &str| host.folder.join(format!("{what}-{name}"));
+    if !at("holds").exists() {
+        return;
+    }
+    let who = who();
+    while std::fs::read_to_string(at("holds")).is_ok_and(|it| it == who) {
+        _ = std::fs::write(at("held"), "");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(not(feature = "pretend"))]
+pub(crate) fn held(_: &Host, _: &str, _: impl FnOnce() -> String) {}

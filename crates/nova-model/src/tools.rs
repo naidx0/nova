@@ -448,6 +448,59 @@ impl Place {
     }
 }
 
+/// Where a press leads that is no thing of its own: "mail:12 Paper", "inbox:paper prices", "settings". It goes as these words,
+/// so that a window from before it only shows the Inbox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lead {
+    /// A talk of the Inbox by its number, and what it is about.
+    Letter(i64, String),
+    /// The Inbox, with these words looked for.
+    Inbox(String),
+    Place(Place),
+}
+
+impl Lead {
+    pub fn read(words: &str) -> Option<Self> {
+        let words = words.trim();
+        let (kind, rest) = words.split_once(':').unwrap_or((words, ""));
+        match &*kind.to_lowercase() {
+            "mail" => {
+                let (n, about) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+                Some(Self::Letter(n.parse().ok()?, about.trim().into()))
+            }
+            "inbox" => Some(Self::Inbox(rest.trim().into())),
+            _ => Place::read(words).filter(|it| *it != Place::Find).map(Self::Place),
+        }
+    }
+
+    pub fn place(&self) -> Place {
+        match self {
+            Self::Letter(..) | Self::Inbox(_) => Place::Inbox,
+            Self::Place(it) => *it,
+        }
+    }
+
+    /// As its row calls it.
+    pub fn name(&self) -> String {
+        match self {
+            Self::Letter(_, about) if !about.is_empty() => about.clone(),
+            Self::Letter(..) => "Letter".into(),
+            Self::Inbox(words) if !words.is_empty() => format!("{words} in the Inbox"),
+            it => format!("{:?}", it.place()),
+        }
+    }
+}
+
+impl fmt::Display for Lead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Letter(n, about) => write!(f, "{}", format!("mail:{n} {about}").trim_end()),
+            Self::Inbox(words) => write!(f, "{}", format!("inbox:{words}").trim_end_matches(':')),
+            Self::Place(it) => write!(f, "{}", format!("{it:?}").to_lowercase()),
+        }
+    }
+}
+
 /// A `Deed` for a window. It answers with `Up::Paged` and the same `id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoHere {
@@ -481,6 +534,9 @@ pub struct Did {
     /// What it saw of a page or a program: a picture file on the host. Empty while it still looks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// Whether one signs in on that picture. `None`: nobody knows, as of one from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<bool>,
     /// It changed a setting or a routine, or proposes that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set: Option<Set>,
@@ -493,6 +549,12 @@ pub struct Did {
     /// It did this with talks of the Inbox, and the person can take it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sorted: Option<Sorted>,
+    /// It leads to a `Lead`, in its words, and not to a `thing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leads: Option<String>,
+    /// It opened this for the person, and not to work on it: Nova's own talk tells them too. An older engine does not say it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shown: bool,
 }
 
 /// So many talks of the Inbox at once, under one number.
@@ -513,6 +575,12 @@ pub struct Drew {
     /// Their ids on the drawing. A press shows them there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<String>,
+    /// The person had closed the drawing, and it did not stand in front of them since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unseen: bool,
+    /// Something was cleared for it. By this it is found, so that it can come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub went: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

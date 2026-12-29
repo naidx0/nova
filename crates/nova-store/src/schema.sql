@@ -126,5 +126,9 @@ CREATE INDEX IF NOT EXISTS library_at ON library (gone, at);
 CREATE INDEX IF NOT EXISTS library_mark ON library (mark);
 CREATE VIRTUAL TABLE IF NOT EXISTS made USING fts5 (text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
 
+-- How often sessions were given a remembered sentence, by the day of the person counted from 1970 and by agent. Under day 0
+-- stands the sum of what is older than `GIVEN` days.
+CREATE TABLE IF NOT EXISTS given (memory BLOB NOT NULL, day INTEGER NOT NULL, agent TEXT NOT NULL, times INTEGER NOT NULL, PRIMARY KEY (memory, day, agent)) WITHOUT ROWID;
+
 -- What only the host knows, by kind: what lies behind a decision, and what is still to be done about it.
 CREATE TABLE IF NOT EXISTS kept (kind TEXT NOT NULL, id BLOB NOT NULL, json TEXT NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID;

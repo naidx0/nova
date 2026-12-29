@@ -95,18 +95,20 @@ pub fn knows(nova: &mut Nova) {
 pub(super) fn inbox(nova: &mut Nova, only: Only) {
     nova.shut();
     nova.act(|d| d.go(View::Control));
-    // The page that comes begins with everything.
-    nova.later(move |doc, _| {
-        soon(doc, move |n| {
-            change(n, |page, d| {
-                page.only = Some(only);
-                page.shuts();
-                if only == Only::Memory {
-                    d.look_at_facts();
-                }
-            })
+    on_page(nova, move |n| {
+        change(n, |page, d| {
+            page.only = Some(only);
+            page.shuts();
+            if only == Only::Memory {
+                d.look_at_facts();
+            }
         })
     });
+}
+
+/// The page that comes begins with everything, so this is done once it stands there.
+pub(super) fn on_page(nova: &mut Nova, does: impl FnOnce(&mut Nova) + 'static) {
+    nova.later(move |doc, _| soon(doc, does));
 }
 
 /// The two tabs: what it does, or what it made.
@@ -275,7 +277,7 @@ pub fn state(nova: &Nova, thing: ThingId, item: ItemId) -> Option<u64> {
     Some(hash.finish())
 }
 
-/// Its sign while it runs or waits, and its switch. `asks`: one that is off says so with a press of its own.
+/// Its sign while it runs or waits, and its switch. `asks`: one that is off has a press in its place that says what it does.
 fn acts(doc: &mut Document, at: NodeId, nova: &Nova, it: &Routine, key: &str, asks: bool) -> NodeId {
     let (id, on) = (it.id, it.paused.is_none());
     let turns = move |n: &mut Nova| n.act(|d| d.do_routine(DoRoutine::Pause { id, paused: on }));
@@ -283,8 +285,16 @@ fn acts(doc: &mut Document, at: NodeId, nova: &Nova, it: &Routine, key: &str, as
     ui!(retain doc, at =>
         <div class="entry-turns">
             if stuck(it) { <span>{|doc: &mut Document, at| marks::draw(doc, at, Sign::Stopped, Icon::Wrong)}</span> } else if nova.desk.waits_in(it) { <i class="needs"><i:{Icon::Asks}/></i> } else if runs(it).is_some() { <span>{|doc: &mut Document, at| signs::work(doc, at, nova_desk::Shape::Run)}</span> }
-            if let Some(service) = lacks { <button class="act pill" data-does="connect" title={format!("{} is not connected", service.name)} aria-label={format!("Connect {}", service.name)} on:click={press(move |n| connect::go(n, service))}>"Connect"</button> } else if asks && !on { <button class="act pill" data-does="on" aria-label={format!("Turn on {}", it.called())} on:click={press(turns)}>"Turn on"</button> }
-            {|doc: &mut Document, at| switch(doc, at, &format!("switch-{key}"), &it.called(), on, turns)}
+            if let Some(service) = lacks { <button class="act pill" data-does="connect" title={format!("{} is not connected", service.name)} aria-label={format!("Connect {}", service.name)} on:click={press(move |n| connect::go(n, service))}>"Connect"</button> } else if asks && !on { <button class="act pill" data-does="on" aria-label={format!("Turn on {}", it.called())} on:click={{
+                let key = format!("switch-{key}");
+                press(move |n| {
+                    turns(n);
+                    // Whoever goes by keys stays where they are.
+                    let key = key.clone();
+                    n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&key) { doc.focus(it) });
+                })
+            }}>"Turn on"</button> }
+            if on || !asks || lacks.is_some() { {|doc: &mut Document, at| switch(doc, at, &format!("switch-{key}"), &it.called(), on, turns)} }
         </div>
     )
 }
@@ -522,13 +532,11 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
         let says = format!("It works without {}", service.name);
         (Icon::X, way("without", says, move |n| n.act(|d| d.routine_without(id, service))))
     });
-    let more: Vec<_> = [
+    let always = [
         (Icon::Clock, way("limits", &limits, move |n| write(n, Field::Limits(id)))),
         (Icon::Trash, way("remove", "Remove", move |n| change(n, |page, d| page.remove_routine(d, id)))),
-    ]
-    .into_iter()
-    .chain(without)
-    .collect();
+    ];
+    let more: Vec<_> = without.into_iter().chain(always).collect();
     let when = words::due(&it.when);
     ui!(retain doc, at =>
         <div class="centre-says">

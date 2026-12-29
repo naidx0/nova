@@ -2,10 +2,11 @@
 //! and output, or as an address whose number it writes to `<folder>/port`.
 //!
 //! `<folder>/behave` says, a word a line and looked at each time, how it goes wrong: `hang-start`, `die-start`,
-//! `hang-call`, `die-call`, `slow-call` (says that it is still at it), `leak` (complains with its key), `more` (one more
-//! tool), `events` (an address answers with a stream). `<folder>/log` has a line for each start, tool and end.
+//! `hang-call`, `die-call`, `refuses-calls`, `slow-call` (says that it is still at it), `leak` (complains with its key),
+//! `more` (one more tool), `bare-list` (its tools are not where they belong), `events` (an address answers with a stream).
+//! `<folder>/log` has a line for each start, tool and end.
 //! `<folder>/tools.json` can give it a longer list, and `<folder>/answers.json` what those say: by the name of the tool, or
-//! by that and what it is asked about (`list_comments PAY-12`).
+//! by that and what it is asked about (`list_comments PAY-12`). `{"refuses": "Not today"}` is no answer, but a no.
 //!
 //! What a listed `create_comment` was told stands in `<folder>/comments`, and in the list of comments from then on. A listed
 //! tool that sets a state writes it into `<folder>/states.json`, and every answer about that thing says it from then on.
@@ -117,6 +118,7 @@ impl PretendServer {
         let result = match line["method"].as_str()? {
             "initialize" => json!({"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
                 "serverInfo": {"name": "pretend", "version": "1"}}),
+            "tools/list" if self.is("bare-list") => self.tools().into(),
             "tools/list" => json!({"tools": self.tools()}),
             "tools/call" => {
                 let (name, given) = (params["name"].as_str().unwrap_or_default(), &params["arguments"]);
@@ -129,8 +131,11 @@ impl PretendServer {
                         still(&json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": params}));
                     }
                 }
-                let (text, wrong) = match self.call(name, given, key) {
-                    Ok(text) => (text, false),
+                let said = if self.is("refuses-calls") { Err("Not today".into()) } else { self.call(name, given, key) };
+                let no =
+                    |text: &String| Some(serde_json::from_str::<Value>(text).ok()?["refuses"].as_str()?.to_owned());
+                let (text, wrong) = match said {
+                    Ok(text) => no(&text).map_or((text, false), |no| (no, true)),
                     Err(text) => (text, true),
                 };
                 json!({"content": [{"type": "text", "text": text}], "isError": wrong})

@@ -1299,8 +1299,11 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     };
     let looked = |name: &str, n: u32| {
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Looked,
             thing: None,
             name: name.into(),
@@ -1365,8 +1368,11 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
     let (thing, till): (ThingId, _) = (serde_json::from_value(thread.clone()).unwrap(), ThingId::new());
     let id = ItemId::new();
     let did = Did {
+        sign_in: None,
         drew: None,
         sorted: None,
+        leads: None,
+        shown: false,
         what: What::Asked,
         thing: Some(till),
         name: "Reads the till".into(),
@@ -1437,8 +1443,11 @@ async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
         run: None,
         stands: None,
         body: Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Helper,
             thing: Some(ThingId::new()),
             name: name.into(),

@@ -163,7 +163,7 @@ fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
         let (wide, high) = (s.window.ui.viewport.w, s.window.ui.viewport.h);
         s.window.ui.set_viewport(wide, high, 2.0);
         for look in ["night", "ultra"] {
-            s.window.ui.add_sheet("bare", "");
+            s.window.ui.replace_sheet("bare", "");
             s.window.nova.act(|d| _ = d.set("frame", look));
             s.run(600.0);
             s.shot(&format!("box-{name}-{look}"));
@@ -174,7 +174,7 @@ fn no_letter_of_the_talk_comes_through_what_stands_at_the_box() {
             let to = if nova { y + h } else { s.rect(s.one(".foot-under-box"))[1..].iter().step_by(2).sum() };
             // What is written there moves, and only the ground of it is asked for.
             let bare = ".box > *, .talk-now > *, .foot-under-box > * { visibility: hidden; }";
-            s.window.ui.add_sheet("bare", bare);
+            s.window.ui.replace_sheet("bare", bare);
             s.run(100.0);
             // Beside its round corners one sees the talk that it floats over.
             let place = [x + 22.0, from, w - 44.0, to.floor() - from];

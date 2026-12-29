@@ -285,6 +285,7 @@ fn a_choice_that_is_typed_is_chosen() {
     for (asks, typed, chosen) in [
         ("choose Red: the loud one, Green: the calm one, Blue", "2", "Green"),
         ("choose Red: the loud one, Green: the calm one, Blue", "blue", "Blue"),
+        ("choose Red, Blue", "2", "Blue"),
         ("free 1, 2, 4", "2", "2"),
         // None of them is called so, and they are numbers themselves.
         ("free 1, 2, 4", "3", "3"),
@@ -590,10 +591,41 @@ fn the_answers_to_a_question_stand_on_one_line() {
     s.until("a question", |s| !s.all(".question .pill").is_empty());
     s.run(300.0);
     line(&mut s, 2);
-    assert_eq!(s.says(".question .pill"), "Allow1\nDo not allow2");
+    // Until 29 December a 1 and Enter allowed it here. No digit does: one is typed by habit.
+    assert_eq!(s.says(".question .pill"), "Allow\nDo not allow");
+    s.types("1");
+    assert!(s.all(".question .lit-one").is_empty(), "a 1 stands for nothing");
+    s.backspace();
     let last = s.all(".question .pill .fades")[1];
     let wide = s.rect(last)[2];
     assert!(s.window.ui.scroll_size(last).w <= wide + 0.6, "all of its words are there");
+}
+
+/// It has choices as any question, and one of them is a yes.
+pub fn asks_for_a_sign_in() -> Body {
+    let choice = |label: &str| nova_model::Choice { label: label.into(), note: String::new() };
+    let options = nova_model::SITE_MAY.map(choice).into();
+    Body::Ask(Ask {
+        id: AskId::new(),
+        kind: AskKind::Choice { options, many: false, free: false },
+        text: nova_model::SIGN_INS.into(),
+        why: "shop.example".into(),
+        window: None,
+        needs: None,
+        would: None,
+        helper: None,
+        wants: nova_model::Wants::Leave,
+        state: AskState::Open,
+    })
+}
+
+#[test]
+fn no_digit_lets_anybody_use_a_sign_in() {
+    let mut s = messenger();
+    hears(&mut s, [asks_for_a_sign_in()]);
+    assert_eq!(s.each(".question .pill"), nova_model::SITE_MAY);
+    s.types("1");
+    assert!(s.all(".question .lit-one").is_empty(), "a 1 stands for nothing");
 }
 
 /// "Always allow this" holds in one talk, and the menu of that talk is where it is taken back.
@@ -804,7 +836,7 @@ fn each_line_of_an_answer_stands_on_its_own() {
 }
 
 /// Its own talk is one between people: bubbles, and its face once, over the list.
-fn messenger() -> Screen {
+pub(super) fn messenger() -> Screen {
     let mut s = Screen::new();
     s.until("it is known", |s| s.window.nova.desk.nova().is_some());
     s.window.nova.act(|d| d.run(nova_desk::Command::Nova));
@@ -855,24 +887,17 @@ fn how_long_nova_worked_stands_once_and_opens_what_it_did() {
     assert!(s.says(".work-line").contains("cargo test"), "{}", s.text());
 }
 
+fn mine(text: String, files: Vec<String>) -> Body {
+    Body::Said(Said { by: Who::Me, text, files, pick: None, sent: Sent::Taken, answers: vec![], left_out: false })
+}
+
 /// A whole page that one pasted filled the talk, and the answer stood far below it.
 #[test]
 fn a_long_message_of_the_person_shows_its_beginning_and_more_at_a_press() {
     let mut s = talk("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
     let of = |lines: usize| (1..=lines).map(|n| format!("Line {n} of what I pasted.")).collect::<Vec<_>>().join("\n");
-    let said = |text| {
-        Body::Said(Said {
-            by: Who::Me,
-            text,
-            files: vec![],
-            pick: None,
-            sent: Sent::Taken,
-            answers: vec![],
-            left_out: false,
-        })
-    };
-    hears_every(&mut s, 1_000, [said(of(12)), said(of(30))]);
+    hears_every(&mut s, 1_000, [mine(of(12), vec![]), mine(of(30), vec![])]);
     let high =
         |s: &mut Screen| s.all(".row-mine .bubble").into_iter().map(|it| s.rect(it)[3] - 18.0).collect::<Vec<_>>();
     assert_eq!(high(&mut s), [264.0, 220.0], "a short one is whole, a long one ten lines high");
@@ -891,6 +916,50 @@ fn a_long_message_of_the_person_shows_its_beginning_and_more_at_a_press() {
     s.press(".row-mine .under button");
     s.run(300.0);
     assert_eq!(high(&mut s), [264.0, 220.0]);
+}
+
+/// Ten lines were seen of a page of 18,000 letters, and all of it was laid out: 1.5 MB in every talk that was open, and again
+/// with every change of its width.
+#[test]
+fn a_folded_message_is_laid_out_as_far_as_it_is_seen_and_copied_whole() {
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    s.window.ui.set_viewport(1440.0, 1600.0, 1.0);
+    let many = (1..=600).map(|n| format!("Line {n} of what I pasted.")).collect::<Vec<_>>().join("\n");
+    let one = (1..=3_000).map(|n| n.to_string()).collect::<Vec<_>>().join(" ") + " and @tea.rs";
+    let said = [mine(many.clone(), vec![]), mine(one.clone(), vec!["/shop/tea.rs".into()])];
+    hears_every(&mut s, 1_000, said.into_iter().chain([Body::Words { text: "All good.".into(), done: true }]));
+    let words = s.all(".row-mine .bubble p");
+    for (it, all) in words.iter().zip([&many, &one]) {
+        let drawn = s.window.ui.text_content(*it);
+        assert!(all.starts_with(&drawn) && drawn.len() <= 4_000, "{} letters are laid out", drawn.len());
+        assert_eq!(s.rect(*it)[3], 242.0, "and it looks as before");
+    }
+    assert_eq!(
+        (s.all(".row-mine .named").len(), s.all(".row-mine .file").len()),
+        (0, 0),
+        "its file is named further down"
+    );
+
+    let ([x, y, _, _], [left, top, wide, _]) = (s.rect(words[0]), s.rect(s.all(".answer p")[0]));
+    s.pulls((x + 1.0, y + 8.0), (left + wide - 1.0, top + 8.0));
+    s.does(InputEvent::Command(EditCommand::Copy));
+    let copied = s.clipboard().expect("something was copied");
+    assert!(
+        copied.contains(&many) && copied.contains(&one) && copied.ends_with("All good."),
+        "{} letters",
+        copied.len()
+    );
+
+    // Each as soon as it is open: the list lets go of what is out of sight, and the second moves the first out of it.
+    for all in [&many, &one] {
+        let more = s.all(".row-mine .under button").into_iter().find(|it| s.window.ui.text_content(*it) == "Show more");
+        s.press_with(more.unwrap(), PointerButton::Primary);
+        s.run(300.0);
+        let now: Vec<_> = s.all(".row-mine .bubble p").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        assert!(now.contains(all), "open it is whole: {:?} letters", now.iter().map(String::len).collect::<Vec<_>>());
+    }
+    assert_eq!(s.all(".row-mine .named").len(), 1, "and its file is named");
 }
 
 /// It was grey on grey, and as dark as what the person had said.
@@ -1133,8 +1202,11 @@ fn a_step_that_went_wrong_is_quiet_and_says_why_on_a_press() {
     hears(
         &mut s,
         [Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Read,
             thing: None,
             name,
@@ -1160,8 +1232,11 @@ fn a_search_without_a_result_is_one_line_that_says_so() {
     s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
     let looked = |no: Option<&str>| {
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Found,
             thing: None,
             name: "canvas".into(),
@@ -1359,6 +1434,35 @@ fn an_agent_that_writes_is_drawn_thirty_times_a_second() {
         "beside the beat, how many counted, a second: {all:?}"
     );
     s.until("all of it", |s| s.says(".answer").trim_end().ends_with("at once"));
+}
+
+/// A picture that comes for something else, as a number at the foot does, looks for no style and no place of a talk anew, also
+/// while its last answer is still open. How many of each, and with a word more.
+#[test]
+fn a_picture_in_which_a_talk_stays_as_it_is_lays_nothing_out() {
+    let mut s = talk("say Good");
+    s.window.ui.set_viewport(1000.0, 480.0, 1.0);
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let text = "It goes on, and on.\n\n".repeat(30);
+    hears(&mut s, [Body::Words { text: text.clone(), done: false }]);
+    let thing = thing(&s);
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    s.run(1500.0);
+    let mut took = |s: &mut Screen| {
+        s.window.ui.take_flush_times();
+        s.window.ui.wake_at(s.window.ui.now);
+        s.pictures.invalidate();
+        s.frame();
+        let took = s.window.ui.take_flush_times();
+        (took.restyled, took.laid_out)
+    };
+    let all: Vec<_> = (0..60).map(|_| took(&mut s)).collect();
+    // Once a second a clock says something else, and every other second the foot does.
+    let still = all.iter().filter(|it| **it == (0, 0)).count();
+    assert!(still >= 54, "{still} of 60: {all:?}");
+    s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at: text.len() as u64, text: "More ".into() }]);
+    let more = (0..30).map(|_| took(&mut s)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    assert!(more.0 > 0 && more.1 > 0, "a word more, and nothing was looked for: {more:?}");
 }
 
 thread_local! { pub(super) static SYNCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -3138,8 +3242,11 @@ pub(super) fn job_after(
     let run = Some(nova_model::RunId::new());
     let starts = who.iter().enumerate().map(|(n, id)| {
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Helper,
             thing: Some(*id),
             name: names[n % names.len()].into(),
@@ -4052,8 +4159,11 @@ fn pictures_of_what_agents_say_to_each_other() {
     let (id, other) = (ItemId::new(), ItemId::new());
     let told = |id, to, name: &str, line: &str, waits| {
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Asked,
             thing: Some(to),
             name: name.into(),
@@ -7447,16 +7557,24 @@ fn a_command_that_prints_into_a_file_shows_the_end_of_that_file() {
 #[test]
 fn an_answer_with_many_links_asks_for_no_file_while_nothing_changes() {
     let looked = || crate::files::LOOKED.replace(0);
+    // What the engine says in the middle of it has the row drawn once more. In one of three rounds it says nothing.
+    let still = |s: &mut Screen| {
+        let mut round = || {
+            looked();
+            (0..60).for_each(|_| s.frame());
+            looked()
+        };
+        [round(), round(), round()].into_iter().min().unwrap()
+    };
     let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
     let links: String = (0..200).map(|n| format!("- [part {n}](src/part-{n}.rs)\n")).collect();
     let text = format!("{links}\n![one](one.png)\n\n```pictures\none.png\ntwo.png\n```\n");
     looked();
     hears(&mut s, [Body::Words { text, done: true }]);
     assert_eq!(looked(), 3, "each picture is looked for once when the answer is drawn");
     s.run(1_000.0);
-    looked();
-    (0..60).for_each(|_| s.frame());
-    assert_eq!(looked(), 0, "the answer stands still");
+    assert_eq!(still(&mut s), 0, "the answer stands still");
     let folder = tempfile::tempdir().unwrap();
     let log = folder.path().join("pi1.log");
     std::fs::write(&log, "3 of 9\n").unwrap();
@@ -7464,8 +7582,7 @@ fn an_answer_with_many_links_asks_for_no_file_while_nothing_changes() {
     s.until("it runs", |s| s.says(".talk-does").contains("Running"));
     s.run(1_000.0);
     assert!(looked() > 0, "the file of the command was looked for");
-    (0..60).for_each(|_| s.frame());
-    assert_eq!(looked(), 0, "the command says nothing new");
+    assert_eq!(still(&mut s), 0, "the command says nothing new");
 }
 
 /// The log is there, so only the way it is written can be the reason.
@@ -7563,22 +7680,20 @@ fn a_command_that_cannot_be_ended_by_itself_offers_to_stop_the_turn() {
     s.until("all of it", |s| !s.window.nova.desk.paper(thing(s)).works);
 }
 
-#[test]
-fn a_message_that_waits_says_for_what_and_offers_two_ways() {
-    let mut s = talk("say I test it.\nwait");
-    s.until("it works", |s| s.says(".answer").contains("I test it."));
-    let words = Body::Words { text: "I test it.".into(), done: true };
-    let call = Call { tool: Tool::Run, target: "npm test".into(), ..Call::default() };
+/// The agent is at this command, and these words wait for its end.
+fn waits_for(s: &mut Screen, command: &str, text: &str) {
+    let words = Body::Words { text: "I look.".into(), done: true };
+    let call = Call { tool: Tool::Run, target: command.into(), ..Call::default() };
     let said = Said {
         by: Who::Me,
-        text: "And the docs".into(),
+        text: text.into(),
         files: vec![],
         pick: None,
         sent: Sent::Waiting,
         answers: vec![],
         left_out: false,
     };
-    let thing = thing(&s);
+    let thing = thing(s);
     // What the agent does belongs to its turn. What waits belongs to none yet.
     let run = Some(nova_model::RunId::new());
     let items = [(run, words), (run, Body::Call(call)), (None, Body::Said(said))].into_iter().zip(1..);
@@ -7589,9 +7704,40 @@ fn a_message_that_waits_says_for_what_and_offers_two_ways() {
         .nova
         .act(|d| d.hear(nova_desk::HERE, Down::Items { thing, rev: 50, items, older: Some(false), anew: true }));
     s.run(400.0);
+}
+
+#[test]
+fn a_message_that_waits_says_for_what_and_offers_two_ways() {
+    let mut s = talk("say I test it.\nwait");
+    s.until("it works", |s| s.says(".answer").contains("I test it."));
+    waits_for(&mut s, "npm test", "And the docs");
     // The list has no line above it that says for what, so the first one says it.
-    assert_eq!(waits(&s), ["And the docs / Waits for npm test"]);
+    // Its name stands in the tip: it may be as long as a page.
+    assert_eq!(waits(&s), ["And the docs / After this step"]);
+    let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(tip.as_deref(), Some("Waits for npm test"));
     assert!(!s.all(".waits-now").is_empty());
+}
+
+/// A command of three lines took all of it, and one letter of the message was left.
+#[test]
+fn beside_a_long_command_one_still_reads_what_waits() {
+    let command = "python3 make.py && cd \"new\" && node --check shift/shift.js && node --check shift/day.js && grep -n seat shift/*.js && npm test -- --all";
+    let mut s = talk("say I look.\nwait");
+    s.until("it works", |s| s.says(".answer").contains("I look."));
+    waits_for(&mut s, command, "And write down in the docs how one moves a seat from the first shift to the second");
+    assert_eq!(s.says(".waits-note"), "After this step");
+    for wide in [1440.0, 560.0, 400.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(300.0);
+        let [line, says, note] = [".waits-line", ".waits-says", ".waits-note"].map(|it| s.rect(s.one(it)));
+        assert!(says[2] >= line[2] * 0.55, "{wide}: the message has {} of {}", says[2], line[2]);
+        assert!(note[2] <= line[2] / 3.0 + 0.5, "{wide}: the note takes {} of {}", note[2], line[2]);
+        assert!(says[0] + says[2] <= note[0] + 0.5, "{wide}: {says:?} runs into {note:?}");
+        assert!(note[0] + note[2] <= line[0] + line[2] + 0.5, "{wide}: {note:?} leaves {line:?}");
+    }
+    let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert!(tip.as_deref().is_some_and(|it| it.starts_with("Waits for python3 make.py")), "{tip:?}");
 }
 
 #[test]
@@ -7606,7 +7752,7 @@ fn pictures_of_what_runs_and_what_waits() {
         s.types("And write it down in the docs");
         let it = thing(&s);
         s.window.nova.act(|d| d.send(it, None));
-        s.until("it waits", |s| s.says(".waits-note").contains("Reads it after npm test"));
+        s.until("it waits", |s| s.says(".waits-note").contains("After this step"));
         s.run(600.0);
         s.still(&format!("waits-{wide}"));
         let mut s = talk("say I start the server and try it.\nwait");
@@ -7764,8 +7910,11 @@ fn opened() -> Screen {
     s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
     let did = |name: &str, no: Option<&str>| {
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Opened,
             thing: None,
             name: name.into(),
@@ -8142,6 +8291,90 @@ fn tab_writes_the_rest_of_the_word_and_moves_nothing_before_that() {
     assert_eq!(s.window.ui.focused(), Some(field), "one writes on");
     s.does(InputEvent::Command(EditCommand::Undo));
     assert_eq!(value(&s), "what is the differ", "one step back");
+}
+
+/// Every way of a paste ends in the same event of the kit, whatever key it had, and what is let go there comes at once too.
+#[test]
+fn a_message_with_something_pasted_in_it_is_not_learned() {
+    let learned = |does: &dyn Fn(&mut Screen)| {
+        let mut s = Screen::new();
+        does(&mut s);
+        s.for_an_agent();
+        s.key(Key::Enter, Modifiers::default());
+        s.run(48.0);
+        assert_eq!(value(&s), "", "it is sent");
+        s.window.nova.desk.has_habits()
+    };
+    let back = |s: &mut Screen| s.does(InputEvent::Command(EditCommand::DeleteBackward));
+    assert!(learned(&|s| s.types("show me the page")));
+    assert!(
+        learned(&|s| {
+            s.types("what is the differ");
+            s.key(Key::Tab, Modifiers::default());
+            assert_eq!(value(s), "what is the difference ");
+            s.types("here");
+        }),
+        "a word that Nova wrote is theirs"
+    );
+    assert!(!learned(&|s| s.does(InputEvent::Paste("wibbly wobbly words".into()))));
+    assert!(
+        !learned(&|s| {
+            s.does(InputEvent::Paste("wibbly wobbly words".into()));
+            back(s);
+            assert_eq!(value(s), "wibbly wobbly word");
+        }),
+        "changed"
+    );
+    assert!(!learned(&|s| {
+        s.types("look at ");
+        s.does(InputEvent::Paste("wibbly words".into()));
+        s.types(" again");
+    }));
+    assert!(
+        !learned(&|s| {
+            s.does(InputEvent::Paste("wibbly wobbly words".into()));
+            s.does(InputEvent::Command(EditCommand::SelectAll));
+            back(s);
+            assert_eq!(value(s), "");
+            s.does(InputEvent::Command(EditCommand::Undo));
+            assert_eq!(value(s), "wibbly wobbly words");
+            s.types(".");
+        }),
+        "taken out and brought back"
+    );
+    assert!(
+        learned(&|s| {
+            s.does(InputEvent::Paste("wibbly wobbly words".into()));
+            s.does(InputEvent::Command(EditCommand::SelectAll));
+            back(s);
+            assert_eq!(value(s), "");
+            s.types("show me the page");
+        }),
+        "the box was empty since"
+    );
+}
+
+/// Ten messages with words offered and none taken is a no, until the next day.
+#[test]
+fn words_that_nobody_takes_rest_and_one_tab_keeps_them() {
+    let mut s = Screen::new();
+    let mut message = |takes: bool| {
+        s.types("what is the differ");
+        let offered = s.says(".quiet .fades") == "ence";
+        if takes {
+            s.key(Key::Tab, Modifiers::default());
+        } else {
+            s.types("ence");
+        }
+        s.for_an_agent();
+        s.key(Key::Enter, Modifiers::default());
+        s.run(48.0);
+        offered
+    };
+    for n in 0..20 {
+        assert!(message(n == 9), "message {n}");
+    }
+    assert!(!message(false), "ten in a row since one was taken");
 }
 
 #[test]
@@ -8894,8 +9127,11 @@ fn what_an_agent_looks_at_stands_in_its_talk_and_moves_nothing() {
     let (p1, p2) = (shot("look1.png", [240, 240, 240, 255]), shot("look2.png", [40, 120, 220, 255]));
     let words = Body::Words { text: "Checking the shop.".into(), done: true };
     let look1 = Body::Did(Did {
+        sign_in: None,
         drew: None,
         sorted: None,
+        leads: None,
+        shown: false,
         what: What::Read,
         thing: Some(page),
         name: "Tallow".into(),
@@ -8905,8 +9141,11 @@ fn what_an_agent_looks_at_stands_in_its_talk_and_moves_nothing() {
         said: None,
     });
     let look2 = Body::Did(Did {
+        sign_in: None,
         drew: None,
         sorted: None,
+        leads: None,
+        shown: false,
         what: What::Ran,
         thing: Some(page),
         name: "Tallow".into(),
@@ -9015,8 +9254,11 @@ fn says_looks(
 ) {
     let look = |it: &str| {
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Ran,
             thing: page,
             name: name.into(),
@@ -9766,8 +10008,11 @@ fn looked_and_failed(s: &Screen, pictures: usize) -> Vec<Body> {
             [[240, 240, 240, 255], [200, 220, 250, 255], [250, 225, 200, 255]][n % 3],
         );
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Looked,
             thing: None,
             name: names[n % names.len()].into(),
@@ -9890,6 +10135,28 @@ fn a_picture_that_an_agent_looked_at_stands_there_without_a_copy_of_it() {
         s.jump(crate::lately::STAYS + 1.0);
         assert_eq!((drawn(&s), copies(&s.window.nova).len()), (3, 0), "{again}");
     }
+}
+
+/// Each look that had once been the newest stayed in memory as large as it stood there: 32 MB in a window with an agent that
+/// goes through pages, and nobody sees one of them large again.
+#[test]
+fn of_an_agent_that_goes_through_pages_only_the_last_looks_stay_in_memory() {
+    use super::sees::{copies, drawn};
+    let mut s = talk("say I look into it.\nwait");
+    s.until("words", |s| s.says(".answer").contains("I look into it."));
+    s.window.ui.set_viewport(890.0, 900.0, 1.0);
+    let all: Vec<_> = (0..8).map(|n| page_png(&s, &format!("look{n}.png"), [240, 240, 240 - n, 255])).collect();
+    for n in 1..=all.len() {
+        looks_at(&mut s, "Orders", &all[..n].iter().map(String::as_str).collect::<Vec<_>>());
+        s.until("the newest stands there large", |s| {
+            let stage = s.all(".seen-shot .seen-stage").pop();
+            stage
+                .and_then(|it| drawn(&s.window.ui, it))
+                .is_some_and(|it| it.starts_with("large") && it.ends_with(&all[n - 1]))
+        });
+    }
+    let weigh: u32 = copies(&s.window.nova).iter().map(|[wide, high]| wide * high * 4).sum();
+    assert!((4_000_000..13_000_000).contains(&weigh), "{weigh} bytes of what it looked at");
 }
 
 /// The one of a whole screen had half the dots that its place has, one of a long page a fifth, and one that rested as many as
@@ -10073,8 +10340,11 @@ fn hour(s: &mut Screen, ago: i64, until: Option<usize>) {
     let helper = |n: usize| {
         let (id, name) = who[n];
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Helper,
             thing: Some(id),
             name: name.into(),
@@ -10090,8 +10360,11 @@ fn hour(s: &mut Screen, ago: i64, until: Option<usize>) {
     };
     let looked = |name: &str, n: usize| {
         Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Looked,
             thing: None,
             name: name.into(),
@@ -10479,8 +10752,11 @@ fn a_picture_that_gets_small_moves_nothing_one_reads() {
         let path = page_png(&s, "a.png", [240, 240, 240, 255]);
         let words = |text: &str| Body::Words { text: text.into(), done: true };
         let look = Body::Did(Did {
+            sign_in: None,
             drew: None,
             sorted: None,
+            leads: None,
+            shown: false,
             what: What::Looked,
             thing: None,
             name: "The till".into(),
@@ -10758,8 +11034,11 @@ fn how_long_a_day_of_30_turns_takes() {
             (
                 run,
                 Body::Did(Did {
+                    sign_in: None,
                     drew: None,
                     sorted: None,
+                    leads: None,
+                    shown: false,
                     what: What::Helper,
                     thing: Some(*id),
                     name: "Checks a till".into(),
@@ -10798,8 +11077,11 @@ fn how_long_a_day_of_30_turns_takes() {
         all.push((
             run,
             Body::Did(Did {
+                sign_in: None,
                 drew: None,
                 sorted: None,
+                leads: None,
+                shown: false,
                 what: What::Looked,
                 thing: None,
                 name: "The till".into(),
@@ -10952,4 +11234,47 @@ fn how_long_a_day_of_30_turns_takes() {
     let field = s.one("textarea");
     assert_eq!(s.window.ui.input_value(field).len(), 120, "each letter came");
     assert!(s.all(".row-job").len() + s.all(".job").len() > 0);
+}
+
+/// Not run by itself: what the box learned from 50,000 messages, and what that costs as a box gets the cursor, at its first
+/// letter, at the next one and as the message goes. Each with the picture after it.
+#[test]
+#[ignore = "measures, on an idle computer"]
+fn how_long_the_box_takes_after_many_messages() {
+    let mut s = Screen::new();
+    let (verbs, things) = (["show", "make", "open", "check", "rename"], ["page", "header", "table", "price", "list"]);
+    let one = |n: usize| {
+        let part: String = [n / 676, n / 26, n].map(|it| (b'a' + (it % 26) as u8) as char).iter().collect();
+        let text = format!("{} the {} of part {part} once more", verbs[n % 5], things[n / 5 % 5]);
+        serde_json::json!({"Said": {"text": text, "project": null, "on": null, "at": crate::nova::now()}})
+    };
+    let all = serde_json::to_vec(&(0..50_000).map(one).collect::<Vec<_>>()).unwrap();
+    s.window.nova.act(|d| _ = d.hear_shared("habits", &all));
+    let mut took: [Vec<f64>; 4] = Default::default();
+    for n in 0..40 {
+        let mut times = |s: &mut Screen, at: usize, does: &dyn Fn(&mut Screen)| {
+            let since = std::time::Instant::now();
+            does(s);
+            s.frame();
+            took[at].push(since.elapsed().as_secs_f64() * 1000.0);
+        };
+        times(&mut s, 0, &|s| s.press("#new-tab"));
+        s.run(400.0);
+        times(&mut s, 1, &|s| s.does(InputEvent::Text("s".into())));
+        times(&mut s, 2, &|s| s.does(InputEvent::Text("a".into())));
+        s.types(&format!("y It is part {n}"));
+        // Else they would rest after ten messages, and that costs nothing.
+        s.window.nova.act(|d| {
+            if let Some(it) = d.front().thing() {
+                d.word_was(it, true)
+            }
+        });
+        s.for_an_agent();
+        times(&mut s, 3, &|s| s.key(Key::Enter, Modifiers::default()));
+        s.until("it rests", |s| s.says(".answer").contains("It is part") && !s.window.nova.desk.paper(thing(s)).works);
+    }
+    for (what, mut all) in ["the cursor", "the first letter", "the next letter", "sending"].into_iter().zip(took) {
+        all.sort_by(f64::total_cmp);
+        println!("TOOK {what} after 50,000 messages: {:.2} in the middle, {:.2} of 95 in 100", all[20], all[37]);
+    }
 }

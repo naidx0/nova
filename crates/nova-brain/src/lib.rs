@@ -458,6 +458,11 @@ impl Brain {
         &self.file
     }
 
+    /// What it has of its file in memory goes. The next question reads the file through its map and is no slower.
+    pub fn rests(&self) {
+        _ = self.db.release_memory();
+    }
+
     /// It is there from now on. What the person chose about it stays.
     pub fn feed(&mut self, key: &str, kind: Kind, name: &str, place: &str) -> Result<()> {
         self.db.execute(
@@ -589,7 +594,18 @@ impl Brain {
                 }
             }
             // The person read it there, or put it away there.
-            let latest = had.is_none_or(|(_, _, at, _)| it.at >= at);
+            let latest = match had {
+                // A letter has whole seconds, so two of one talk can have the same time. What is only read again is not its last
+                // word when another one came after it, or the talk says now this and now that with each look.
+                Some((_, _, at, _)) if !new && it.at == at => w
+                    .prepare_cached(
+                        "SELECT NOT EXISTS (SELECT 1 FROM entries WHERE talk = ?1 AND at = ?2
+                         AND id > (SELECT id FROM entries WHERE feed = ?3 AND ext = ?4))",
+                    )?
+                    .query_row(params![id, at, feed, it.ext], |r| r.get(0))?,
+                Some((_, _, at, _)) => it.at >= at,
+                None => true,
+            };
             let was = had.map_or(Stand::Seen, |it| stand(it.1));
             let now_stands = match () {
                 // Once: whoever opens it again has it open.

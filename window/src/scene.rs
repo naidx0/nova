@@ -499,7 +499,6 @@ fn agents() -> Vec<AgentInfo> {
             is: None,
         }],
         can: Can { ends_helper: name == "claude", signs_out: ["claude", "codex"].contains(&name), ..Can::default() },
-        tried: String::new(),
         says_who: false,
         sign_in: String::new(),
         ..AgentInfo::default()

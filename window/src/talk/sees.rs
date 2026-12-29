@@ -28,11 +28,14 @@ const MOST: usize = 24;
 /// The most dots across of a live one, large and small.
 const DOTS: [u32; 2] = [1_400, 320];
 /// The places of those that are read from the disk, in points: one that goes on is as wide as the words, the largest of the
-/// small ones is a tile, and those that were read stand whole, tiny in a row and one that goes on. And the memory for them.
-const PLACES: [[f32; 2]; 4] = [[800.0, 500.0], [264.0, 165.0], [56.0, 40.0], [240.0, 150.0]];
+/// small ones is a tile, and those that were read stand whole, tiny in a row, one that goes on, and the last ones under an
+/// answer. And the memory for them, the newest large one and some tiles: an agent that goes through pages fills it in a
+/// minute, whatever it is, and what it looked at before is never seen large again.
+const PLACES: [[f32; 2]; 5] = [[800.0, 500.0], [264.0, 165.0], [56.0, 40.0], [240.0, 150.0], [102.0, 64.0]];
 const TINY_ONE: usize = 2;
 const NEWEST: usize = 3;
-const KEEPS: usize = 32 << 20;
+const UNDER: usize = 4;
+const KEEPS: usize = 12 << 20;
 /// How long one picture takes to become the next, in seconds.
 const FADES: f64 = 0.12;
 /// Width by height, as in the sheet of styles.
@@ -316,7 +319,7 @@ pub fn strip(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: 
 
 /// The file of a stage, and which of `PLACES` it is.
 fn path_of(doc: &Document, stage: NodeId) -> Option<(String, usize)> {
-    let place = [(2, "tiny"), (3, "newest"), (1, "small")]
+    let place = [(2, "tiny"), (3, "newest"), (4, "last"), (1, "small")]
         .into_iter()
         .find(|it| doc.has_class(stage, it.1))
         .map_or(0, |it| it.0);
@@ -375,7 +378,7 @@ pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
 fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
     match is {
         Is::Work(it) if !it.shown => &it.reads,
-        Is::Kind { reads, .. } | Is::Rest { reads, .. } | Is::Run { reads, .. } => reads,
+        Is::Kind { reads, .. } | Is::Rest { reads, .. } | Is::Run { reads, .. } | Is::Saw(reads) => reads,
         _ => &[],
     }
 }
@@ -476,6 +479,32 @@ pub fn read_stands(
             if gone > 0 { <span class="read-gone">{if gone == 1 { "1 picture is gone".to_owned() } else { format!("{gone} pictures are gone") }}</span> }
         </div>
     );
+    stages(doc, at, nova, thing, &all);
+}
+
+/// The last ones that it looked at, under its answer. A press on what is behind them goes on from there.
+pub fn last(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, all: &[Shot<'_>]) -> NodeId {
+    let (before, last) = all.split_at(all.len().saturating_sub(BESIDE));
+    let at = ui!(retain doc, at =>
+        <div class="read-shots read-last" class:read-none={all.is_empty()}>
+            for (i, (path, name)) in last.iter().map(|it| (it.kept, crate::files::shot_called(nova, it))).enumerate(), key = i {
+                <button class="read-tiny" title={&name} aria-label={format!("Look at {name}")}
+                    on:click={opens({ let kept = path.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
+                    <span class="seen-stage last" data-path={path}></span>
+                </button>
+            }
+            if let Some(it) = before.last() {
+                <button class="act bare read-more digits" aria-label={format!("Look at {} more", before.len())}
+                    on:click={opens({ let kept = it.kept.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>{format!("{} more", before.len())}</button>
+            }
+        </div>
+    );
+    stages(doc, at, nova, thing, last);
+    at
+}
+
+/// Brings each into its place, from the disk or from the computer of its agent.
+fn stages(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, all: &[Shot<'_>]) {
     for stage in doc.query_all_in(at, ".seen-stage").unwrap_or_default() {
         if let Some(path) = path_of(doc, stage) {
             // Its place is kept when another one comes there, so whoever pulls asks which one it is.
@@ -497,7 +526,7 @@ pub fn read_stands(
 
 /// Which one stands in a place. One that came to rest stands there large until the small one was read.
 fn name((path, place): &(String, usize)) -> String {
-    format!("{} {path}", ["large", "small", "tiny", "newest"][*place])
+    format!("{} {path}", ["large", "small", "tiny", "newest", "last"][*place])
 }
 
 fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, usize)) {
@@ -510,25 +539,21 @@ fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, usize)) {
     if let Some(Some(seen)) = cache.0.get(&path, nova.clock) {
         return paint(doc, stage, &name, seen);
     }
-    let far = doc.state::<Wants>(stage).is_some();
-    // The one that stood there while it worked has all that a tiny one needs. Any other is asked for once it is in sight.
-    let larger = if far && path.1 == TINY_ONE { cache.0.get(&(path.0.clone(), NEWEST), nova.clock) } else { None };
-    if far && larger.is_none() || !cache.1.borrow_mut().insert(path.clone()) {
+    // One of another computer is asked for once it is in sight.
+    if doc.state::<Wants>(stage).is_some() || !cache.1.borrow_mut().insert(path.clone()) {
         return;
     }
     let (post, fine) = (nova.post(), fine(nova));
-    if let Some(seen) = larger {
-        let seen = seen.clone().map(|it| it.fitting(PLACES[TINY_ONE].map(|it| it * fine)));
-        post.send(move |n| was_read(n, path, seen));
-        return;
-    }
     std::thread::spawn(move || {
-        let place = PLACES[path.1].map(|it| it * fine);
-        let seen = Seen::read(Path::new(&path.0), u32::MAX)
-            .ok()
-            .map(|it| if path.1 > 1 { it.fitting(place) } else { it.filling(place) });
+        let seen = Seen::read(Path::new(&path.0), u32::MAX).ok().map(|it| in_place(it, path.1, fine));
         post.send(move |n| was_read(n, path, seen));
     });
+}
+
+/// With no more dots than this place has. The tiny one and the newest stand whole, the others fill theirs.
+fn in_place(it: Seen, place: usize, fine: f32) -> Seen {
+    let room = PLACES[place].map(|it| it * fine);
+    if [TINY_ONE, NEWEST].contains(&place) { it.fitting(room) } else { it.filling(room) }
 }
 
 /// The rows have their places: what is in sight and comes from another computer is asked for now, the newest first.
@@ -545,7 +570,12 @@ pub fn asks(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
         let at = doc.rect(stage).raw();
         let seen = at.w > 0.0 && at.y < room.y + room.h && at.y + at.h > room.y;
         let has = doc.painted::<Drawing>(stage).is_some_and(|it| it.is.0 == name(&path));
-        if !seen || has || !cache.1.borrow_mut().insert(path.clone()) {
+        // What is on its way for another place comes for this one too.
+        let comes = |place: usize| {
+            let it = (path.0.clone(), place);
+            place != path.1 && cache.1.borrow().contains(&it) && cache.0.get(&it, nova.clock).is_none()
+        };
+        if !seen || has || (0..PLACES.len()).any(comes) || !cache.1.borrow_mut().insert(path.clone()) {
             continue;
         }
         soon(doc, move |n| far::asks_small(n, thing, item, path));
@@ -574,21 +604,23 @@ pub fn only_large(nova: &mut Nova, path: String) {
     nova.my::<Sees>();
 }
 
-/// It came from another computer.
-pub fn came_small(nova: &Nova, path: (String, usize), bytes: Vec<u8>) {
-    let (post, place) = (nova.post(), PLACES[path.1].map(|it| it * fine(nova)));
+/// It came from another computer, for the place that asked and for those where it rests, so nobody asks for it twice.
+pub fn came_small(nova: &Nova, (path, asked): (String, usize), bytes: Vec<u8>) {
+    let (post, fine) = (nova.post(), fine(nova));
     std::thread::spawn(move || {
-        let seen = Limits::EMBEDDED.decode_premul(&bytes).map(|it| Seen::dots(it).fitting(place));
-        post.send(move |n| match seen {
-            Some(seen) => was_read(n, path, Some(seen)),
-            None => only_large(n, path.0),
-        });
+        let Some(it) = Limits::EMBEDDED.decode_premul(&bytes).map(Seen::dots) else {
+            return post.send(move |n| only_large(n, path));
+        };
+        let rests = [TINY_ONE, UNDER].into_iter().filter(|it| *it != asked);
+        let all: Vec<_> = [asked].into_iter().chain(rests).map(|at| (at, in_place(it.clone(), at, fine))).collect();
+        post.send(move |n| all.into_iter().for_each(|(at, seen)| was_read(n, (path.clone(), at), Some(seen))));
     });
 }
 
 pub fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {
     let now = nova.clock;
     let cache = nova.my::<Read>();
+    cache.1.get_mut().insert(path.clone());
     let weighs = seen.as_ref().map_or(0, Seen::weighs);
     for gone in cache.0.put(path.clone(), seen.clone(), weighs, now) {
         cache.1.get_mut().remove(&gone);

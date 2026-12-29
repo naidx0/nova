@@ -150,6 +150,92 @@ async fn forty_are_ordered_and_six_work_at_once_in_order_and_none_twice() {
     assert!(programs.none() && all.iter().all(|it| w.ends(*it) == [Why::Done]));
 }
 
+/// The rows stand in the order in which they were started, and so do those who wait. The first one is slow to ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_place_goes_to_who_was_started_first_and_not_to_who_asks_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(0));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    std::fs::write(folder.path().join("holds-places"), "One").unwrap();
+    let mut all = vec![];
+    for name in ["one", "two", "three"] {
+        all.push(boss.starts(&mut w, name, "a").await);
+    }
+    let mut p = programs.next().await;
+    assert_eq!(does(&mut p).await.0, "two");
+    w.until("the third waits", |w| w.thing(all[2]).waits).await;
+    std::fs::remove_file(folder.path().join("holds-places")).unwrap();
+    let mut p = programs.next().await;
+    assert_eq!(does(&mut p).await.0, "one");
+    w.wait(300).await;
+    assert!(programs.none() && w.thing(all[2]).waits);
+}
+
+/// It has its program, something runs on in that, and it woke by itself. So it needs no place, whoever is started after it.
+#[tokio::test]
+async fn one_that_woke_by_itself_never_stands_in_line_and_can_be_stopped() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(0));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "one", "a").await;
+    let mut p = programs.next().await;
+    let (_, key) = does(&mut p).await;
+    p.tell(Event::Left(1, vec!["Count the files".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(one, 1).await;
+    // As long as their programs are there they work.
+    let mut work = vec![];
+    for name in ["two", "three"] {
+        boss.starts(&mut w, name, "a").await;
+        let mut p = programs.next().await;
+        assert_eq!(does(&mut p).await.0, name);
+        work.push(p);
+    }
+    p.tell(Event::Began(None)).await;
+    w.until("it woke", |w| w.busy(one)).await;
+    let (_, mut act) = say(one, "And the phone, too");
+    if let Act::Say { how, pick, .. } = &mut act {
+        (*how, *pick) = (How::Next, Some(pick_of("a")));
+    }
+    w.ok(act).await;
+    let four = boss.starts(&mut w, "four", "a").await;
+    w.until("the fourth waits", |w| w.thing(four).waits).await;
+    w.wait(300).await;
+    assert!(!w.thing(one).waits, "{}", w.thing(one).line);
+    w.ok(Act::Stop { thing: one }).await;
+    assert_eq!(p.hear().await, Tell::Stop);
+}
+
+#[tokio::test]
+async fn those_that_are_deleted_at_work_leave_their_places_to_the_next() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(0));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    let mut all = vec![];
+    for name in ["one", "two", "three", "four"] {
+        all.push(boss.starts(&mut w, name, "a").await);
+    }
+    let mut works = vec![];
+    for _ in 0..2 {
+        let mut p = programs.next().await;
+        does(&mut p).await;
+        works.push(p);
+    }
+    w.until("two wait", |w| waits(w) == 2).await;
+    for id in &all[..2] {
+        w.ok(Act::Delete { id: *id }).await;
+    }
+    let mut next = vec![does(&mut programs.next().await).await.0, does(&mut programs.next().await).await.0];
+    next.sort();
+    assert_eq!(next, ["four", "three"]);
+}
+
 #[tokio::test]
 async fn two_work_however_full_the_computer_is_and_the_third_begins_when_there_is_room() {
     static ROOM: AtomicBool = AtomicBool::new(false);
@@ -219,12 +305,22 @@ async fn those_that_wait_are_still_in_line_after_the_engine_was_killed() {
     let _host = here(folder.path(), &[&a], |_, _| Some(0));
     w.until("the host again", |w| w.starts.len() == 2).await;
     // Their session was cut off as well, and may be there again among them.
-    let mut order = vec![];
+    let (mut order, mut work) = (vec![], vec![]);
     while order.len() < 3 {
         let mut p = programs.next().await;
         let (name, key) = does(&mut p).await;
-        p.end(key, Why::Done).await;
-        order.extend(Some(name).filter(|it| it.starts_with("part") && it.len() < 8));
+        if !(name.starts_with("part") && name.len() < 8) {
+            p.end(key, Why::Done).await;
+            continue;
+        }
+        order.push(name);
+        work.push((p, key));
+        // Until both have begun: a program can be slow to start, and then the next one is there before it.
+        if order.len() > 1 {
+            for (p, key) in work.drain(..) {
+                p.end(key, Why::Done).await;
+            }
+        }
     }
     // The first two begin together.
     order[..2].sort();
@@ -2289,6 +2385,8 @@ async fn what_they_said_to_each_other_is_one_list_and_each_answer_knows_its_mess
     let two = boss.starts(&mut w, "two", "a").await;
     let mut p2 = programs.next().await;
     let (_, k2) = does(&mut p2).await;
+    // Their programs have said that they began. The engine hears it a moment later.
+    w.until("both have taken it", |w| [one, two].iter().all(|it| orders(w, *it) == [Sent::Taken])).await;
 
     let ((at1, said1), (at2, said2)) = (sending(&w, boss.thing, one), sending(&w, boss.thing, two));
     assert!(said1.waits && said1.line.contains("one") && !said1.line.contains('\n'), "{said1:?}");

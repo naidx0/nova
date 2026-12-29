@@ -4,7 +4,7 @@
 use nova_model::health::Is;
 use nova_model::{AgentInfo, ThingId};
 
-use crate::known::{Known, asks, first_six, known, signs_in, under, updates, wants_key};
+use crate::known::{Known, asks, first_six, known, signs_in, under, wants_key};
 use crate::{Desk, Reach, words};
 
 /// Why the agent that would answer here cannot, and what the one button does.
@@ -367,12 +367,16 @@ impl Desk {
         !self.things().any(|it| it.is_thread() && self.nova() != Some(it.id))
     }
 
-    /// Before the first thread: the agent that would answer is older than what Nova was tried with. What it says, and its own
-    /// command to become newer, as in Connections.
-    pub fn is_old(&self, thing: ThingId) -> Option<(String, String)> {
+    /// Before the first thread: a newer program of the agent that would answer is there. What it says, as in Connections, and
+    /// whose it is as long as one can press for it.
+    pub fn newer(&self, thing: ThingId) -> Option<(String, Option<String>)> {
         let pick = self.pick_of(thing).filter(|_| self.is_new() && self.at_hand(thing))?;
-        let it = self.agents(thing)?.iter().find(|it| it.name == pick.agent && it.is() == Is::Old)?;
-        Some((format!("{} {} is old", it.label, it.version.as_deref()?), updates(it)?))
+        let it = self.agents(thing)?.iter().find(|it| it.name == pick.agent && it.is() == Is::Good)?;
+        if it.renewing {
+            return Some((format!("{}, updating to {}", it.label, it.newer), None));
+        }
+        let has = it.version.as_deref().filter(|_| !it.newer.is_empty() && it.stuck.is_empty())?;
+        Some((format!("{} {has}, {} is there", it.label, it.newer), Some(it.name.clone())))
     }
 
     /// Before the first thread: who can answer, as the person lets agents work. Once one has worked here, one knows.

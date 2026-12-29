@@ -121,7 +121,7 @@ fn who_lets_agents_only_read_sees_that_until_they_choose_another() {
     let mut s = screen();
     s.window.nova.act(|d| d.let_agents(0, Rights::Reads));
     begins(&mut s, "claude");
-    assert_eq!((sign(&s), word(&s)), ("Only read".into(), String::new()));
+    hello(&mut s);
     opens(&mut s);
     assert_eq!(s.all(".may-one").len(), 4);
     assert!(s.says(".may-one.on").starts_with("Only read"));
@@ -129,58 +129,135 @@ fn who_lets_agents_only_read_sees_that_until_they_choose_another() {
     s.until("it is gone", |s| s.all(".may-one").len() == 3);
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
-    s.press(".pane.on [id^='may-here-']");
+    here(&mut s);
+    assert!(!s.says(MENU).contains("Only read"), "{}", s.says(MENU));
+}
+
+const MENU: &str = ".pop:not(.closing)";
+
+fn hello(s: &mut Screen) {
+    let before = s.all(".pane.on .row-answer").len();
+    s.say("say Hello");
+    s.until("an answer", |s| s.all(".pane.on .row-answer").len() > before && s.window.nova.desk.running().is_empty());
+    s.run(200.0);
+}
+
+/// The line behind the three dots of the session in front.
+fn line(s: &mut Screen) -> String {
+    s.press(".pane.on [aria-label=More]");
     s.run(300.0);
-    assert!(!s.text().contains("Only read"), "{}", s.text());
+    let all = s.each(&format!("{MENU} .mi"));
+    all.into_iter().find(|it| it.trim().starts_with("May: ")).unwrap_or_default().trim().to_owned()
 }
 
-/// What holds in the session at hand, as its sign at the box tells a reader.
-fn sign(s: &Screen) -> String {
-    let heard = s.window.ui.attr(s.one(".pane.on [id^='may-here-']"), "aria-label").and_then(|it| it.text());
-    let heard = heard.unwrap_or_default().into_owned();
-    heard.trim_start_matches("What agents may do: ").trim_end_matches(", just in this session").into()
+fn closes(s: &mut Screen) {
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
 }
 
-/// The word that stands there. None where the session follows the rule: its sign says enough.
-fn word(s: &Screen) -> String {
-    s.says(".pane.on [id^='may-here-']")
+/// What can be chosen for the session in front alone.
+fn here(s: &mut Screen) {
+    let says = line(s);
+    s.choose(&says);
+    s.run(400.0);
 }
 
-/// At the box, for this session alone, also before its first word, and with the keyboard alone.
+/// All that stands in the box, over it and under it, also for one who only hears it.
+fn at_box(s: &Screen) -> String {
+    let all = s.all(".pane.on .dock-in, .pane.on .dock-in *").into_iter();
+    let of =
+        |it, name: &str| s.window.ui.attr(it, name).and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+    let heard: String = all.map(|it| format!("{} {}\n", of(it, "title"), of(it, "aria-label"))).collect();
+    s.says(".pane.on .dock-in") + &heard
+}
+
+/// People choose it for their agents in the settings. The box says nothing of it: not at the first start, not in a new
+/// session, not in one that goes on, and not where it differs.
 #[test]
-fn one_session_may_less_than_the_others_and_says_so_at_its_box() {
+fn decided_nothing_about_permissions_in_the_box() {
+    let none = |s: &Screen| {
+        let says = at_box(s);
+        for word in ["agents may", "Agents may", "Bypass", "Ask before", "Asks", "Auto"] {
+            assert!(!says.contains(word), "{word} in {says}");
+        }
+    };
+    none(&begins_here(&six()));
     let mut s = screen();
-    let new = begins(&mut s, "claude");
-    assert_eq!((sign(&s), word(&s)), ("Bypass".into(), String::new()), "as everywhere, so the sign says enough");
-    let its = s.one(".pane.on [id^='may-here-']");
+    for rights in [Rights::Auto, Rights::Asks, Rights::All] {
+        s.window.nova.act(|d| d.let_agents(0, rights));
+        for (agent, ..) in SIX {
+            let new = begins(&mut s, agent);
+            none(&s);
+            if rights == Rights::Auto {
+                hello(&mut s);
+                none(&s);
+                s.window.nova.act(|d| d.let_here(new, Rights::Asks));
+                s.run(300.0);
+                none(&s);
+            }
+        }
+    }
+}
+
+/// A helper inside of a program has what that has, and its engine would refuse any other.
+#[test]
+fn a_helper_inside_of_a_program_has_no_choice_of_its_own() {
+    let mut s = screen();
+    let one = begins(&mut s, "claude");
+    hello(&mut s);
+    assert_eq!(line(&mut s), "May: as in the settings");
+    closes(&mut s);
+    let mut it = s.window.nova.desk.thing(one).unwrap().clone();
+    (it.inside, it.rev) = (true, it.rev + 1);
+    let rev = it.rev;
+    let rows = vec![nova_model::Row::Thing(it)];
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev, rows, anew: false }));
+    s.run(300.0);
+    assert_eq!(line(&mut s), "");
+}
+
+/// Behind the three dots of a session, for that one alone, and with the keyboard alone.
+#[test]
+fn one_session_may_less_than_the_others_from_its_three_dots() {
+    let mut s = screen();
+    let one = begins(&mut s, "claude");
+    hello(&mut s);
+    let dots = s.one(".pane.on [aria-label=More]");
     for _ in 0..40 {
-        if s.window.ui.focused() == Some(its) {
+        if s.window.ui.focused() == Some(dots) {
             break;
         }
         s.key(Key::Tab, Modifiers::default());
         s.run(50.0);
     }
-    assert_eq!(s.window.ui.focused(), Some(its), "Tab leads there");
+    assert_eq!(s.window.ui.focused(), Some(dots), "Tab leads there");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
-    s.shot("may-here-menu");
+    s.shot("may-dots");
+    assert!(s.says(MENU).contains("May: as in the settings"), "{}", s.says(MENU));
+    s.choose("May: as in the settings");
+    s.run(400.0);
+    s.shot("may-dots-open");
     chooses(&mut s, "Ask before commands");
-    s.until("it says so", |s| word(s) == "Asks");
-    assert_eq!(sign(&s), "Ask before commands");
+    s.until("it holds", |s| s.window.nova.desk.own_rights(one) == Some(Rights::Asks));
+    s.run(300.0);
+    assert_eq!(line(&mut s), "May: Ask before commands");
+    closes(&mut s);
     s.press(".pane.on textarea");
-    s.say("say Hello");
-    s.until("an answer", |s| s.says(".row-answer").contains("Hello"));
+    hello(&mut s);
     assert_eq!(told(&s, "Asks"), 1);
     assert_eq!(s.window.nova.desk.rights_at(0), Some(Rights::All));
     begins(&mut s, "codex");
-    assert_eq!((sign(&s), word(&s)), ("Bypass".into(), String::new()), "no other one");
-    s.window.nova.act(|d| d.go(nova_desk::View::Thing(new)));
+    hello(&mut s);
+    assert_eq!(line(&mut s), "May: as in the settings", "no other one");
+    closes(&mut s);
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(one)));
     s.run(300.0);
-    s.press(".pane.on [id^='may-here-']");
-    s.run(300.0);
+    here(&mut s);
     chooses(&mut s, "Bypass");
-    s.until("it follows its computer again", |s| sign(s) == "Bypass" && word(s).is_empty());
-    assert_eq!(s.window.nova.desk.own_rights(new), None);
+    s.until("it follows its computer again", |s| s.window.nova.desk.own_rights(one).is_none());
+    s.run(300.0);
+    assert_eq!(line(&mut s), "May: as in the settings");
 }
 
 /// Behind the three dots of each of the six, with only what that one can be told.
@@ -233,8 +310,8 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
     s.run(300.0);
     for (agent, says, named) in [("claude", "Auto", "Auto"), ("codex", "Asks", "Ask before commands")] {
         let new = begins(&mut s, agent);
-        assert_eq!((sign(&s).as_str(), s.window.nova.desk.own_rights(new)), (named, None), "{agent}");
-        assert_eq!(word(&s), "", "{agent}: it is the rule for this agent, so its sign says enough");
+        assert_eq!(s.window.nova.desk.rights_of(new).map(|it| nova_desk::settings::may(it).name), Some(named));
+        assert_eq!(s.window.nova.desk.own_rights(new), None, "{agent}: it is the rule for this agent");
         let before = told(&s, says);
         s.say("say Hello");
         s.until("an answer", |s| s.says(".pane.on .row-answer").contains("Hello"));
@@ -242,25 +319,26 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
     }
 }
 
-/// The sign says what holds, and not what was chosen for others.
+/// One that has no such mode asks instead. Its talk says so in one line, once, and no other one says anything.
 #[test]
-fn one_without_a_mode_of_its_own_says_at_its_box_that_it_asks() {
+fn one_without_a_mode_of_its_own_says_in_its_talk_once_that_it_asks() {
     let mut s = screen();
     s.window.nova.act(|d| d.let_agents(0, Rights::Auto));
-    for (agent, _, auto) in SIX {
+    for (agent, label, auto) in SIX {
         begins(&mut s, agent);
-        // Who follows the rule needs no word. One that has no such mode does something else than the rule says.
-        let says = if auto { ("Auto", "") } else { ("Ask before commands", "Asks") };
-        assert_eq!((&*sign(&s), &*word(&s)), says, "{agent}");
         let (rights, before) = (if auto { "Auto" } else { "Asks" }, [told(&s, "Auto"), told(&s, "Asks")]);
-        s.say("say Hello");
-        s.until("an answer", |s| s.says(".pane.on .row-answer").contains("Hello"));
+        hello(&mut s);
+        hello(&mut s);
         let after = [told(&s, "Auto"), told(&s, "Asks")];
         assert_eq!(after, [before[0] + usize::from(auto), before[1] + usize::from(!auto)], "{agent} is told {rights}");
+        let says = s.says(".pane.on [role=log]").matches(" has no Auto, so it asks first.").count();
+        assert_eq!(says, usize::from(!auto), "{agent}");
+        if !auto {
+            assert!(s.says(".pane.on [role=log]").contains(&format!("{label} has no Auto, so it asks first.")));
+            s.shot("may-no-auto");
+        }
     }
 }
-
-const ONCE: &str = ".pane.on .rolled:not(.bye) .may-once";
 
 /// A store that is made now, with these who can answer.
 fn begins_here(agents: &Value) -> Screen {
@@ -279,77 +357,34 @@ fn new_tab(s: &mut Screen) {
     s.run(400.0);
 }
 
-/// Which of the three is on, on the first page.
-fn on(s: &Screen) -> Vec<String> {
-    s.each(&format!("{ONCE} [aria-checked=true]"))
-}
-
-/// One quiet row under the box of the first page, with Auto on already, and nothing before it. A press on another one counts
-/// for all of them, and the row is gone for good: on no page and after no start it comes again.
-#[test]
-fn the_first_page_offers_once_what_agents_may_do_and_a_press_takes_it_away_for_good() {
-    let mut s = begins_here(&six());
-    assert_eq!(s.each(&format!("{ONCE} button")), ["Auto", "Bypass", "Ask before commands"]);
-    assert_eq!((on(&s), s.all(".pop, .may-three").len()), (vec!["Auto".to_owned()], 0));
-    let (under, paper) = (s.one(ONCE), s.one(".pane.on .box"));
-    assert!(s.rect(under)[1] >= s.rect(paper)[1] + s.rect(paper)[3], "under the box");
-    let tip = |s: &Screen, it: &str| s.window.ui.attr(s.one(it), "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(tip(&s, "#may-once-auto").as_deref(), Some("Agents decide what to ask. OMP asks instead"));
-    assert_eq!(tip(&s, "#may-once-bypass").as_deref(), Some("Nothing is asked"));
-    assert_eq!(tip(&s, "#may-once-asks").as_deref(), Some("You say yes first"));
-    s.press("#may-once-bypass");
-    s.until("it is gone", |s| s.all(".may-once").is_empty());
-    s.until("it holds", |s| s.window.nova.desk.rights_at(0) == Some(Rights::All));
-    assert_eq!(sign(&s), "Bypass", "the box says what holds now");
-    new_tab(&mut s);
-    assert!(s.all(".may-once").is_empty(), "nobody is asked twice");
-    // Also not after another start, though nobody has worked here yet.
-    let mut s = s.again();
-    s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
-    s.run(400.0);
-    assert_eq!((s.all(".may-once").len(), s.window.nova.desk.rights_at(0)), (0, Some(Rights::All)));
-}
-
-/// Whoever just begins to write has chosen what was on, and each of the six is told that in its own way: the one without a
+/// Who chose nothing has Auto from the first start on, and each of the six is told that in its own way: the one without a
 /// check of its own asks.
 #[test]
-fn the_first_message_takes_the_choice_away_and_each_of_the_six_begins_as_it_was() {
+fn from_the_first_start_on_each_of_the_six_decides_what_to_ask() {
     for (agent, label, auto) in SIX {
         let mut s = begins_here(&json!([six().as_array().unwrap().iter().find(|it| it["name"] == agent).unwrap()]));
-        assert_eq!(on(&s), ["Auto"], "{label}");
         s.say("ask rm -r old");
         s.until("its question", |s| !s.all(".question .pill").is_empty());
-        assert!(s.all(".may-once").is_empty(), "{label}");
         assert!(!s.says(".question").contains("gents may"), "it has only its own words: {}", s.says(".question"));
         let (rights, no) = if auto { ("Auto", "Asks") } else { ("Asks", "Auto") };
         assert_eq!((told(&s, rights), told(&s, no), told(&s, "All")), (1, 0, 0), "{label}");
-        // The thread goes, so that nobody has worked here again.
-        let thing = s.window.nova.here().unwrap();
-        new_tab(&mut s);
-        s.window.nova.act(|d| d.delete(thing));
-        s.until("as new", |s| s.window.nova.desk.is_new());
-        s.run(400.0);
-        assert!(s.all(".may-once").is_empty(), "{label}: never again");
         assert_eq!(s.window.nova.desk.rights_at(0), Some(Rights::Auto));
     }
 }
 
-/// A store from before keeps what holds there, chosen or not, and nothing is offered: not even while nobody has worked here.
+/// A store from before keeps what holds there, chosen or not.
 #[test]
-fn an_older_store_keeps_what_holds_and_is_offered_nothing() {
+fn an_older_store_keeps_what_holds() {
     for rights in [Rights::All, Rights::Asks, Rights::Auto] {
         let mut s = screen();
         s.window.nova.act(|d| d.let_agents(0, rights));
-        new_tab(&mut s);
-        s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
         s.until("it is known", |s| s.window.nova.desk.rights_at(0) == Some(rights));
-        assert!(s.all(".may-once").is_empty(), "{rights:?}");
         // Another version starts on the same store.
         std::fs::write(s.folder().join("first-start"), "").unwrap();
         let mut s = s.again();
         s.until("who is ready", |s| s.says(".pane.on .now-ready").contains("ready"));
         s.run(400.0);
-        assert_eq!((s.all(".may-once").len(), s.window.nova.desk.rights_at(0)), (0, Some(rights)));
+        assert_eq!(s.window.nova.desk.rights_at(0), Some(rights));
     }
 }
 
@@ -388,12 +423,13 @@ fn pictures_of_what_agents_may_do() {
             s.shot(&format!("may-settings-{look}-{wide}"));
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
-            s.press(".pane.on [id^='may-here-']");
+            hello(&mut s);
+            line(&mut s);
+            s.shot(&format!("may-here-{look}-{wide}"));
+            s.choose("May: as in the settings");
             s.run(400.0);
             s.shot(&format!("may-here-{look}-{wide}-open"));
-            chooses(&mut s, "Auto");
-            s.run(400.0);
-            s.shot(&format!("may-here-{look}-{wide}"));
+            closes(&mut s);
         }
     }
 }

@@ -10,10 +10,10 @@ use crate::{
     turn::Order,
     words,
 };
-use nova_agents::runs::{self, Ran, bare};
+use nova_agents::runs::{self, Proc, Ran, bare};
 use nova_model::{
-    Body, Call, CallState, Down, Gone, ItemId, Job, JobId, JobKind, JobState, Kind, Ms, Port, Row, Thing, ThingId,
-    Tool, stopped, tools::What,
+    Body, Call, CallState, Down, Gone, Item, ItemId, Job, JobId, JobKind, JobState, Kind, Ms, Port, Rev, Row, Thing,
+    ThingId, Tool, stopped, tools::What,
 };
 use nova_store::{Keep, Result, Write};
 use std::{
@@ -25,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
+use uuid::Uuid;
 
 /// How often it looks while something may run, with a window to show it and without.
 const LOOKS: Duration = Duration::from_secs(2);
@@ -40,8 +41,9 @@ const YOUNG: Ms = 1_500;
 const STARTS: Duration = Duration::from_secs(5);
 /// So long one that was told to end may still be there. After that nothing could end it, and it runs.
 const ENDS: Duration = Duration::from_secs(20);
-/// So many steps back the call is looked for that began it.
+/// So many steps back the call is looked for that began it. Mostly it is one of the last few.
 const STEPS: u32 = 400;
+const FEW: u32 = 10;
 /// As much of a command as says which one it is.
 const SAME: usize = 160;
 
@@ -65,6 +67,9 @@ struct Known {
     jobs: Vec<Job>,
     /// The programs behind those that run.
     ran: HashMap<JobId, Ran>,
+    /// What began each program at the last look, and up to which change the sessions were read then.
+    causes: Causes,
+    seen: Rev,
     /// Started again, and its program is not there yet.
     starts: HashMap<JobId, Instant>,
     /// Told to end, and still there when nobody waited any longer: until when that may be, and whether its session was put
@@ -169,11 +174,51 @@ fn in_cmd(line: &str) -> Option<&str> {
     }
 }
 
-/// The call that began it, the newest first.
-fn call_of<'a>(calls: &'a [(ItemId, Call)], ran: &Ran) -> Option<&'a (ItemId, Call)> {
+/// The step that began a program.
+#[derive(Clone, Debug)]
+struct Cause {
+    /// Whether its command stands in the program's line, or only the other way round, and its place. The most of it counts.
+    fits: (bool, u64),
+    step: ItemId,
+    /// Without what it printed.
+    call: Call,
+}
+
+/// By its session and the first program of each command. Nothing: no step says that it began it.
+type Causes = HashMap<(Uuid, Proc), Option<Cause>>;
+
+/// The one of these steps that began it, or what was found before.
+fn cause(ran: &Ran, was: Option<Cause>, steps: &[Item]) -> Option<Cause> {
     let own = bare(&words_of(&ran.line));
-    let within = |it: &&(ItemId, Call)| own.len() > 3 && bare(&it.1.target).contains(&own);
-    calls.iter().find(|it| began(ran, &it.1)).or_else(|| calls.iter().find(within))
+    let one = |it: &Item| {
+        let Body::Call(call) = &it.body else { return None };
+        let sure = began(ran, call);
+        let fits = call.tool == Tool::Run && (sure || own.len() > 3 && bare(&call.target).contains(&own));
+        let call = Call { target: call.target.clone(), state: call.state, behind: call.behind, ..Call::default() };
+        fits.then_some(Cause { fits: (sure, it.n), step: it.id, call })
+    };
+    // Of one that changed since then only how it is now counts.
+    let was = was.filter(|was| !steps.iter().any(|it| it.id == was.step));
+    was.into_iter().chain(steps.iter().filter_map(one)).max_by_key(|it| it.fits)
+}
+
+/// The same for a program that nobody has seen yet: as far back as it may stand.
+fn sought(w: &Write, ran: &Ran) -> Result<Option<Cause>> {
+    let steps = |count| w.newest(ThingId(ran.session), 0, count);
+    let few = cause(ran, None, &steps(FEW)?);
+    if few.as_ref().is_some_and(|it| it.fits.0) { Ok(few) } else { Ok(cause(ran, None, &steps(STEPS)?)) }
+}
+
+/// What began each that runs for a session. `was`: what the last look found, up to the change `seen`. For those only the steps
+/// since then are read, or every look would read hundreds of them again.
+fn causes(w: &Write, thing: ThingId, all: &[&Ran], was: &Causes, seen: Rev) -> Result<Causes> {
+    let old = |it: &Ran| was.get(&(it.session, it.root));
+    let new = if all.iter().any(|it| old(it).is_some()) { w.changed(thing, seen)? } else { vec![] };
+    let one = |it: &&Ran| {
+        let found = old(it).map(|was| cause(it, was.clone(), &new));
+        Ok(((it.session, it.root), found.map_or_else(|| sought(w, it), Ok)?))
+    };
+    all.iter().map(one).collect()
 }
 
 /// A page that answers there says its title.
@@ -204,7 +249,6 @@ fn title(port: u16) -> Option<String> {
 /// What the store knows about a session that something runs for.
 struct Of {
     thing: Thing,
-    calls: Vec<(ItemId, Call)>,
     folder: Option<PathBuf>,
 }
 
@@ -232,6 +276,17 @@ impl Host {
 
     pub fn has_job(&self, thing: ThingId, job: JobId) -> bool {
         self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
+    }
+
+    /// Whether something of this session goes on now, also when nobody told of it. What a program keeps for itself does not
+    /// count.
+    pub async fn goes_on(self: &Arc<Self>, thing: ThingId) -> bool {
+        let host = self.clone();
+        let looks = move || {
+            let is = |it: &Ran| !it.near || host.write(Keep::Soon, |w| sought(w, it)).is_ok_and(|it| it.is_some());
+            runs::all().iter().any(|it| it.session == thing.0 && is(it))
+        };
+        spawn_blocking(looks).await.unwrap_or(true)
     }
 
     /// What would stop with this session, looked at now.
@@ -263,7 +318,8 @@ impl Host {
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
     fn sees_jobs(self: &Arc<Self>) {
         let shells = self.terminals.shells();
-        let mut all: Vec<(Ran, Option<ThingId>)> = runs::all().into_iter().map(|it| (it, None)).collect();
+        let look = runs::Look::now();
+        let mut all: Vec<(Ran, Option<ThingId>)> = runs::all_in(&look).into_iter().map(|it| (it, None)).collect();
         let owners = self.write(Keep::Soon, |w| {
             let mut found = vec![];
             for it in &shells {
@@ -275,10 +331,14 @@ impl Host {
             Ok(found)
         });
         for (Shell { thing, program, plain }, owner) in owners.unwrap_or_default() {
-            all.extend(runs::within(owner.0, program, !plain).map(|it| (it, Some(thing))));
+            all.extend(runs::within(&look, owner.0, program, !plain).map(|it| (it, Some(thing))));
         }
         let sessions: HashSet<ThingId> = all.iter().map(|it| ThingId(it.0.session)).collect();
-        let (mut of, mut gone) = (HashMap::new(), HashSet::new());
+        let (mut of, mut gone, mut why) = (HashMap::new(), HashSet::new(), Causes::new());
+        let (was, seen) = {
+            let known = &mut *self.jobs();
+            (std::mem::take(&mut known.causes), known.seen)
+        };
         let read = self.write(Keep::Soon, |w| {
             for id in &sessions {
                 // One that this engine never had belongs to another.
@@ -290,22 +350,19 @@ impl Host {
                     }
                     _ => continue,
                 };
-                let calls = w.newest(*id, 0, STEPS)?.into_iter().filter_map(|it| match it.body {
-                    Body::Call(call) if call.tool == Tool::Run => Some((it.id, call)),
-                    _ => None,
-                });
-                let calls = calls.collect();
+                let its: Vec<&Ran> = all.iter().map(|it| &it.0).filter(|it| it.session == id.0).collect();
+                why.extend(causes(w, *id, &its, &was, seen)?);
                 let folder = crate::tools::works_in(self, w, &thing).ok();
-                of.insert(*id, Of { thing, calls, folder });
+                of.insert(*id, Of { thing, folder });
             }
             // One that is stopped stays until its session is gone.
             let mut kept = vec![];
             for (id, job) in w.all_kept::<Job>(STOPPED)? {
                 if w.thing(job.thing)?.is_some() { kept.push(job) } else { w.keep::<Job>(STOPPED, id, None)? }
             }
-            Ok(kept)
+            Ok((kept, w.rev()))
         });
-        let Ok(kept) = read else { return };
+        let Ok((kept, seen)) = read else { return };
         // Whose session was deleted while they ran.
         all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
 
@@ -328,21 +385,21 @@ impl Host {
             };
             let old = known.ran.iter().find(|(_, old)| same(old));
             let old = old.and_then(|(id, _)| known.jobs.iter().find(|job| job.id == *id));
-            let call = call_of(&of.calls, &it);
+            let cause = why.get(&(it.session, it.root)).and_then(Option::as_ref);
             if old.is_none() && terminal.is_none() {
                 // In front of a turn it is a step of that turn, and what a program keeps for itself is no command.
                 let in_front = of.thing.busy()
-                    && call.is_some_and(|(_, call)| call.state == CallState::Running && !call.behind)
+                    && cause.is_some_and(|it| it.call.state == CallState::Running && !it.call.behind)
                     && it.near;
-                let told = call.is_some_and(|(_, call)| call.state == CallState::Running && call.behind);
+                let told = cause.is_some_and(|it| it.call.state == CallState::Running && it.call.behind);
                 let early = now - it.root.born < YOUNG && it.ports.is_empty();
                 let turns = of.thing.busy() && it.ports.is_empty() && !told;
-                if in_front || early || turns || it.near && call.is_none() {
+                if in_front || early || turns || it.near && cause.is_none() {
                     continue;
                 }
             }
-            let told = call.filter(|(_, call)| call.behind && began(&it, call));
-            let words = told.map_or_else(|| words_of(&it.line), |(_, call)| call.target.clone());
+            let told = cause.filter(|it| it.call.behind && it.fits.0);
+            let words = told.map_or_else(|| words_of(&it.line), |it| it.call.target.clone());
             // The same one again, by whoever started it.
             let again = |job: &&Job| {
                 job.thing == thing
@@ -363,7 +420,7 @@ impl Host {
                 kind: if server { JobKind::Server } else { JobKind::Command },
                 words: old.as_ref().map(|it| it.words.clone()).filter(|it| !it.is_empty()).unwrap_or(words),
                 folder: folder.map(|it| it.display().to_string()).unwrap_or_default(),
-                call: old.as_ref().and_then(|it| it.call).or(call.map(|it| it.0)),
+                call: old.as_ref().and_then(|it| it.call).or(cause.map(|it| it.step)),
                 terminal,
                 ports: it.ports.iter().map(|port| Port { port: *port, page: page(*port) }).collect(),
                 since: if it.root.born > 0 { it.root.born } else { old.as_ref().map_or(now, |it| it.since) },
@@ -393,6 +450,7 @@ impl Host {
             kept.iter().map(|it| it.id).filter(|id| ran.contains_key(id) && !known.ends.contains_key(id)).collect();
         known.pages.retain(|(id, _), _| jobs.iter().any(|it| it.id == *id));
         known.ran = ran;
+        (known.causes, known.seen) = (why, seen);
         let news = known.jobs != jobs;
         known.jobs = jobs;
         let ask: Vec<(JobId, u16)> = known
@@ -732,33 +790,85 @@ pub fn put_away(w: &mut Write, thing: ThingId) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nova_model::WorkspaceId;
+    use nova_store::Store;
 
     fn line(words: &[&str]) -> Vec<String> {
         words.iter().map(|it| (*it).into()).collect()
     }
 
     fn ran(words: &[&str]) -> Ran {
-        Ran { line: line(words), ..Ran::of(runs::Proc { id: 2, parent: 1, group: 2, born: 0 }) }
+        Ran { line: line(words), ..Ran::of(Proc { id: 2, parent: 1, group: 2, born: 0 }) }
+    }
+
+    fn runs(target: &str, out: &str) -> Body {
+        Body::Call(Call { tool: Tool::Run, target: target.into(), out: out.into(), ..Call::default() })
+    }
+
+    /// Every two seconds it read the last 400 steps of each session for which something runs, with all that their commands had
+    /// printed. After a long day that was half of what the engine did, and nobody could write meanwhile.
+    #[test]
+    fn a_look_reads_only_what_is_new_and_knows_what_began_a_program_long_ago() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 0);
+        let serves = Ran { session: thing.id.0, ..ran(&["npm", "run", "dev"]) };
+        let looks = |store: &mut Store, was: &Causes, seen| {
+            let at = Instant::now();
+            let look = |w: &mut Write| Ok((causes(w, thing.id, &[&serves], was, seen)?, w.rev()));
+            let ((all, seen), _) = store.write(Keep::Soon, look).unwrap();
+            let found = all[&(thing.id.0, serves.root)].as_ref().map(|it| (it.step, it.call.state));
+            (found, all, seen, at.elapsed())
+        };
+        let add = |w: &mut Write, body| Ok(w.add(thing.id, ItemId::new(), None, body)?.id);
+        let begins = |w: &mut Write| {
+            w.put_thing(thing.clone())?;
+            add(w, runs("npm run dev &", ""))
+        };
+        let first = store.write(Keep::Soon, begins).unwrap().0;
+        let (found, was, seen, _) = looks(&mut store, &Causes::new(), 0);
+        assert_eq!(found, Some((first, CallState::Running)));
+
+        let long = "A line that it printed.\n".repeat(300);
+        let works = |w: &mut Write| (0..STEPS).try_for_each(|n| add(w, runs(&format!("ls {n}"), &long)).map(drop));
+        store.write(Keep::Soon, works).unwrap();
+        let (found, was, seen, _) = looks(&mut store, &was, seen);
+        assert_eq!(found, Some((first, CallState::Running)), "hundreds of steps came after it");
+        let (found, _, _, all) = looks(&mut store, &Causes::new(), 0);
+        assert_eq!(found, None, "so far back nobody looks for the first time");
+        let again = (0..5).map(|_| looks(&mut store, &was, seen).3).min().unwrap();
+        assert!(again * 5 < all, "{again:?} when nothing is new, and {all:?} for all of it");
+
+        let ends = |w: &mut Write| {
+            let mut it = w.item(first)?.unwrap();
+            if let Body::Call(call) = &mut it.body {
+                call.state = CallState::Done;
+            }
+            w.put_item(it)
+        };
+        store.write(Keep::Soon, ends).unwrap();
+        let (found, was, seen, _) = looks(&mut store, &was, seen);
+        assert_eq!(found, Some((first, CallState::Done)));
+        let second = store.write(Keep::Soon, |w| add(w, runs("npm run dev &", ""))).unwrap().0;
+        assert_eq!(looks(&mut store, &was, seen).0, Some((second, CallState::Running)));
     }
 
     #[test]
     fn a_command_is_known_again_whatever_quotes_a_program_put_around_it() {
-        let call = |target: &str| (ItemId::new(), Call { tool: Tool::Run, target: target.into(), ..Call::default() });
-        let calls = [call("ls"), call("PORT=1 npm run dev -- --name 'my shop'"), call("npm run watch &")];
+        let step = |n, target: &str| {
+            let (id, thing, body) = (ItemId::new(), ThingId::new(), runs(target, ""));
+            Item { id, thing, n, rev: 0, at: 0, run: None, stands: None, body }
+        };
+        let steps = [step(3, "ls"), step(2, "PORT=1 npm run dev -- --name 'my shop'"), step(1, "npm run watch &")];
+        let of = |ran: &Ran| cause(ran, None, &steps).map(|it| it.step);
         let shell =
             ran(&["/bin/zsh", "-c", "source x && eval 'PORT=1 npm run dev -- --name '\\''my shop'\\''' < /dev/null"]);
-        assert_eq!(call_of(&calls, &shell).map(|it| it.0), Some(calls[1].0));
-        assert_eq!(
-            call_of(&calls, &ran(&["npm", "run", "watch"])).map(|it| it.0),
-            Some(calls[2].0),
-            "its shell is gone"
-        );
-        assert!(call_of(&calls, &ran(&["node", "mcp-server.js"])).is_none());
+        assert_eq!(of(&shell), Some(steps[1].id));
+        assert_eq!(of(&ran(&["npm", "run", "watch"])), Some(steps[2].id), "its shell is gone");
+        assert_eq!(of(&ran(&["node", "mcp-server.js"])), None);
         let cmd = ran(&[r#""cmd" /c "npm run watch & rem""#]);
-        assert_eq!(
-            call_of(&[call("ls"), call("npm run watch & rem &")], &cmd).map(|it| it.1.target.as_str()),
-            Some("npm run watch & rem &")
-        );
+        let told = cause(&cmd, None, &[step(2, "ls"), step(1, "npm run watch & rem &")]);
+        assert_eq!(told.map(|it| it.call.target).as_deref(), Some("npm run watch & rem &"));
         assert_eq!(words_of(&line(&["/bin/sh", "-lc", "a && b"])), "a && b");
         assert_eq!(words_of(&line(&[r#"C:\Windows\system32\cmd.exe /d /s /c "npm run dev""#])), "npm run dev");
         assert_eq!(

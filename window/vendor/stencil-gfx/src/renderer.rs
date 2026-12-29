@@ -619,7 +619,7 @@ pub struct Pipelines {
 	/// Pipelines drawing a window frame's root canvas straight into a
 	/// drawable of a format besides [`TARGET_FORMAT`] ([`Self::drawable`]).
 	drawables:                Vec<Raster>,
-	blit:                     HashMap<Format, gpu::Pipeline>,
+	pub(crate) blit:          HashMap<Format, gpu::Pipeline>,
 	/// [`Self::blit`]'s copy blended over what the final pass holds, for the
 	/// fragment canvases it draws itself, by drawable format and samples.
 	blit_over:                HashMap<(Format, u32), gpu::Pipeline>,
@@ -4934,7 +4934,7 @@ impl Renderer {
 			let pipes = &mut shared_mut(&mut self.sh).pipes;
 			if direct {
 				pipes.prepare_drawable(&gpu.device, format, samples);
-			} else if !surface {
+			} else {
 				pipes.blit(&gpu.device, format);
 			}
 			if pieces.is_some() {

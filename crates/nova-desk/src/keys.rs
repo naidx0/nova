@@ -13,6 +13,8 @@ pub enum Command {
     Reopen,
     Control,
     Settings,
+    /// The session that has waited longest for the person, the next one, and at the end back.
+    Waiting,
     /// What is used of the plans, and by which model.
     Usage,
     /// Everything larger, smaller, or as it comes.
@@ -57,12 +59,13 @@ pub const KEYS: &[(&str, Command, &str)] = &[
     ("Ctrl+E", Command::Settle, "Settle"),
     ("Ctrl+0", Command::Control, words::CONTROL),
     ("Ctrl+,", Command::Settings, "Settings"),
+    ("Ctrl+Shift+A", Command::Waiting, "Next that waits for you, and back"),
     ("Ctrl+Shift+U", Command::Usage, words::USAGE),
     ("Ctrl+J", Command::Nova, "Nova"),
     ("Ctrl+B", Command::List, "Slim list, or whole"),
     ("Ctrl+Shift+Enter", Command::Alone, "Only this pane, and all back"),
-    ("Ctrl+D", Command::Split(Side::Right), "Split to the right"),
-    ("Ctrl+Shift+D", Command::Split(Side::Down), "Split below"),
+    ("Ctrl+D", Command::Split(Side::Right), "New session beside"),
+    ("Ctrl+Shift+D", Command::Split(Side::Down), "New session below"),
     ("Ctrl+Tab", Command::LastTab, "Last used tab"),
     ("Ctrl+Shift+Tab", Command::LastTabBack, "The other way round"),
     ("Ctrl+1", Command::Tab(1), "Tab 1"),

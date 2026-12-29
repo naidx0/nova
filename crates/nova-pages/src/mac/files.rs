@@ -141,15 +141,9 @@ fn downloads() -> Option<PathBuf> {
     Some(PathBuf::from(folder.path()?.to_string()))
 }
 
-pub fn finish(part: PathBuf, file: &std::path::Path, state: Download) -> Download {
-    // Unlike rename, this leaves a file that appeared meanwhile alone.
-    if state == Download::Done {
-        let from = NSString::from_str(&part.to_string_lossy());
-        let to = NSString::from_str(&file.to_string_lossy());
-        if NSFileManager::defaultManager().moveItemAtPath_toPath_error(&from, &to).is_ok() {
-            return Download::Done;
-        }
-    }
-    let _ = std::fs::remove_file(part);
-    Download::Stopped
+/// Unlike rename, this leaves a file that appeared meanwhile alone.
+pub fn moved(part: &Path, file: &Path) -> bool {
+    let from = NSString::from_str(&part.to_string_lossy());
+    let to = NSString::from_str(&file.to_string_lossy());
+    NSFileManager::defaultManager().moveItemAtPath_toPath_error(&from, &to).is_ok()
 }

@@ -315,6 +315,17 @@ mod system {
         ids.into_iter().filter_map(|id| one(id, step)).collect()
     }
 
+    unsafe extern "C" {
+        /// Whom the system asks for a yes when this program wants one. The Activity Monitor puts them together by it, too.
+        fn responsibility_get_pid_responsible_for_pid(id: libc::pid_t) -> libc::pid_t;
+    }
+
+    /// For whom this program works.
+    pub fn works_for(id: c_int) -> u32 {
+        // SAFETY: it takes a number and gives one, also for a program that is gone.
+        unsafe { responsibility_get_pid_responsible_for_pid(id) as u32 }
+    }
+
     fn one(id: c_int, step: f64) -> Option<Program> {
         // SAFETY: plain rows of numbers, for which zeros are right as well.
         let (mut about, mut takes): (libc::proc_bsdinfo, libc::rusage_info_v2) = unsafe { std::mem::zeroed() };
@@ -328,13 +339,17 @@ mod system {
             let bytes: Vec<u8> = letters.iter().map(|it| *it as u8).chain([0]).collect();
             CStr::from_bytes_until_nul(&bytes).map(|it| it.to_string_lossy().into_owned()).unwrap_or_default()
         };
-        told.then(|| Program {
-            id: id as u32,
-            parent: about.pbi_ppid,
-            born: about.pbi_start_tvsec * 1_000_000 + about.pbi_start_tvusec,
-            name: Some(name(&about.pbi_name)).filter(|it| !it.is_empty()).unwrap_or_else(|| name(&about.pbi_comm)),
-            time: Duration::from_nanos(((takes.ri_user_time + takes.ri_system_time) as f64 * step) as u64),
-            bytes: takes.ri_phys_footprint,
+        told.then(|| {
+            let name = Some(name(&about.pbi_name)).filter(|it| !it.is_empty()).unwrap_or_else(|| name(&about.pbi_comm));
+            Program {
+                id: id as u32,
+                // The system itself starts those that draw web pages, for the window that shows them.
+                parent: if super::web(&name) { works_for(id) } else { about.pbi_ppid },
+                born: about.pbi_start_tvsec * 1_000_000 + about.pbi_start_tvusec,
+                name,
+                time: Duration::from_nanos(((takes.ri_user_time + takes.ri_system_time) as f64 * step) as u64),
+                bytes: takes.ri_phys_footprint,
+            }
         })
     }
 }
@@ -462,6 +477,35 @@ mod tests {
         assert!((1 << 20..8u64 << 30).contains(&now.bytes), "{} bytes", now.bytes);
         let name = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().into_owned();
         assert!(!now.name.is_empty() && name.starts_with(&now.name), "{} is {name}", now.name);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "the next one starts it, under another name"]
+    fn waits_for_a_line() {
+        _ = std::io::stdin().read_line(&mut String::new());
+    }
+
+    /// On a Mac the web pages of Nova were programs of others, and the card over the memory did not have them.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_program_that_draws_web_pages_belongs_to_the_window_that_shows_them() {
+        use std::process::{Command, Stdio};
+        let room = tempfile::tempdir().unwrap();
+        let parent = |name: &str| {
+            let program = room.path().join(name);
+            std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+            let mut run = Command::new(program);
+            run.args(["--ignored", "--exact", "takes::tests::waits_for_a_line"]);
+            let mut runs = run.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let it = system::programs().into_iter().find(|it| it.id == runs.id());
+            drop(runs.stdin.take());
+            runs.wait().unwrap();
+            it.expect("it waits for a line").parent
+        };
+        // The system says the same of this test and of all that it starts.
+        let me = std::process::id();
+        assert_eq!([parent("com.apple.WebKit.Test"), parent("another")], [system::works_for(me as i32), me]);
     }
 
     /// `cargo nextest run -p nova-host --run-ignored only -E 'test(what_one_look_costs)' --no-capture`

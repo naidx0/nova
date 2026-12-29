@@ -1073,6 +1073,19 @@ impl Desk {
         self.own_here().into_iter().filter_map(next).min()
     }
 
+    /// Whether what is looked for now was looked for on this computer. One that is away has no more to say.
+    pub fn is_looked(&self, on: HostId) -> bool {
+        let Some(h) = (0..self.hosts.len()).find(|h| self.hosts[*h].id == Some(on) && self.counts(*h)) else {
+            return true;
+        };
+        let part = self.came.parts.iter().find(|it| it.on == on);
+        match self.hosts[h].reach {
+            Reach::Here => part.is_some_and(|it| !it.waits && it.asks.words == self.came.look.words),
+            Reach::Coming => false,
+            Reach::Away => true,
+        }
+    }
+
     /// How many each filter lets through is known, as far as anybody can say it.
     pub fn is_counted(&self) -> bool {
         let sifts = self.came.stream().and_then(|it| it.sifts.as_ref());

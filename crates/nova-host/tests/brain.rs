@@ -163,6 +163,40 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
     assert!(s.stream(Which::Open).await.talks.iter().all(|it| it.id != letter.id));
 }
 
+/// The row says which letter, and its agent hears nothing of it: anybody can have written that.
+#[tokio::test]
+async fn an_agent_leads_to_a_letter_when_the_person_lets_it_read_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    let letter = s.stream(Which::Open).await.talks[0].id;
+    let agent = s.session().await;
+    let open = json!({ "what": format!("mail:{letter}") });
+    let said = s.tool(agent, "open", open.clone()).await;
+    assert!(said.starts_with("No: "), "it may not read there: {said}");
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    s.asked(AskBrain::Now).await;
+    let agent = s.session().await;
+    let said = s.tool(agent, "open", open).await;
+    assert!(said.contains("as a row") && !said.contains("Paper"), "{said}");
+    let rows = s.w.items[&agent].values().filter_map(|it| match &it.body {
+        Body::Did(did) => Some(serde_json::to_value(did).unwrap()),
+        _ => None,
+    });
+    let row = rows.last().unwrap();
+    assert_eq!((&row["name"], &row["leads"]), (&json!("Paper"), &json!(format!("mail:{letter} Paper"))));
+    let said = s.tool(agent, "inbox", json!({})).await;
+    assert!(said.contains("`open` with mail:"), "it is told how: {said}");
+    for wrong in ["mail:999999", "mail:6f9619ff-8b86-d011-b42d-00c04fc964ff"] {
+        let said = s.tool(agent, "open", json!({ "what": wrong })).await;
+        assert!(said.contains("no such letter"), "{said}");
+    }
+}
+
 /// What is cleared here changes nothing in the mailbox but that it is read.
 #[tokio::test]
 async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_that_is_taken_back() {

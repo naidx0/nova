@@ -85,7 +85,7 @@ fn rests(s: &mut Screen, says: &str) {
 }
 
 /// So many who help, and what they do.
-fn helpers(many: usize) -> String {
+pub fn helpers(many: usize) -> String {
     let jobs = [
         "Check the prices",
         "Write the letter to all customers",

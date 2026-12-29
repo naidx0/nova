@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -411,9 +414,11 @@ impl Service {
 }
 
 async fn forward(mut local: Box<dyn Stream>, remote: Box<dyn Stream>) -> io::Result<()> {
-    let result = pipe(&mut *local, remote).await;
-    // Only a refusal before Hello reaches here. The notice belongs on the local pipe alone.
+    let begun = AtomicBool::new(false);
+    let result = pipe(&mut *local, remote, &begun).await;
+    // The notice belongs on the local pipe alone, and never behind half a frame of the host. Then the next try says it.
     if let Err(error) = &result
+        && !begun.load(Ordering::Relaxed)
         && let Some(bye) = nova_link::Refusal::notice(error)
     {
         let (mut ear, line, send) = nova_link::open(local);
@@ -425,10 +430,15 @@ async fn forward(mut local: Box<dyn Stream>, remote: Box<dyn Stream>) -> io::Res
     result
 }
 
-async fn pipe(local: &mut dyn Stream, remote: Box<dyn Stream>) -> io::Result<()> {
+/// `begun`: something of the host may stand on the local pipe.
+async fn pipe(local: &mut dyn Stream, remote: Box<dyn Stream>, begun: &AtomicBool) -> io::Result<()> {
     let (mut window, mut to_window) = split(local);
     let (mut host, mut to_host) = split(remote);
     let mut replies = std::pin::pin!(async {
+        let mut first = [0; 1024];
+        let n = host.read(&mut first).await?;
+        begun.store(n > 0, Ordering::Relaxed);
+        to_window.write_all(&first[..n]).await?;
         copy(&mut host, &mut to_window).await?;
         to_window.shutdown().await
     });
@@ -587,7 +597,37 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncRead, ReadBuf, join};
     use tokio::sync::oneshot;
+
+    struct Refuses;
+    impl AsyncRead for Refuses {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            std::task::Poll::Ready(Err(crate::wire::no_entry()))
+        }
+    }
+
+    #[tokio::test]
+    async fn no_word_of_nova_stands_behind_half_a_word_of_the_other_computer() {
+        for (begun, says) in [(&b""[..], true), (&b"half a fra"[..], false)] {
+            let (local, mut window) = tokio::io::duplex(4096);
+            let remote = join(begun.chain(Refuses), sink());
+            let forwards = tokio::spawn(forward(Box::new(local), Box::new(remote)));
+            let mut heard = vec![0; 4096];
+            let mut all = vec![];
+            while let Ok(Ok(n @ 1..)) = timeout(Duration::from_secs(1), window.read(&mut heard)).await {
+                all.extend_from_slice(&heard[..n]);
+            }
+            drop(window);
+            let _ = forwards.await.expect("it goes on");
+            assert!(all.starts_with(begun));
+            assert_eq!(all.len() > begun.len(), says, "{:?}", String::from_utf8_lossy(&all));
+        }
+    }
 
     #[tokio::test]
     async fn looking_for_a_service_never_waits_for_device_startup() {

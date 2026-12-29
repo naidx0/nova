@@ -16,7 +16,7 @@ pub mod itself;
 pub mod library;
 pub mod looks;
 pub mod may;
-mod may_one;
+pub mod may_one;
 #[cfg(test)]
 mod may_tests;
 mod memory;
@@ -47,10 +47,11 @@ use nova_desk::table::Sifted;
 use nova_desk::through::{Go, Then, Through, Writes};
 use nova_desk::{Added, Desk, Over, Show, View};
 use nova_model::brain::{DoTalk, Look, Which};
-use nova_model::tools::{Deed, DoHere, Place};
-use nova_model::{DecisionId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine};
+use nova_model::tools::{Deed, DoHere, Lead, Place};
+use nova_model::{DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine};
 use stencil_ui::input::selection_text;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
+use uuid::Uuid;
 
 use table::Is as InTable;
 
@@ -181,6 +182,11 @@ pub struct Page {
     reads: bool,
     /// Senders whose letters stand there one by one.
     unfolded: Vec<u64>,
+    /// One is led to this letter, and the list with it is still to come. What it is about is looked for once when it is not
+    /// among the newest.
+    led: Option<(Id, String)>,
+    /// It was not found, and that is still to be said.
+    lost: bool,
     /// The pull request in front, while nobody asked GitHub for it.
     asks_pull: Option<DecisionId>,
     through: Through,
@@ -305,6 +311,28 @@ impl Page {
         due.into_iter().chain(ends.map(|at| clock + (at - now).max(0) as f64 / 1000.0)).reduce(f64::min)
     }
 
+    /// Whether there is something new about the letter that one is led to.
+    fn is_led(&self, d: &Desk) -> bool {
+        self.led.as_ref().is_some_and(|it| d.came().of(it.0).is_some() || d.is_looked(it.0.on))
+    }
+
+    /// The letter that one is led to opens as soon as it is there. Not among those that came, it is looked for, and then given
+    /// up.
+    fn comes_there(&mut self, d: &mut Desk) {
+        let Some((id, about)) = self.led.take_if(|it| d.came().of(it.0).is_some() || d.is_looked(it.0.on)) else {
+            return;
+        };
+        if d.came().of(id).is_some() {
+            table::reads(self, d, id);
+        } else if d.came().look.words != about {
+            d.look_for(|it| it.words.clone_from(&about));
+            self.led = Some((id, about));
+        } else {
+            d.look_for(|it| it.words.clear());
+            self.lost = true;
+        }
+    }
+
     /// Letters that stand as talks are not here as questions, too.
     fn hides(&mut self, d: &Desk) {
         if !self.mail {
@@ -364,7 +392,7 @@ impl Page {
 
     /// Nothing is open, and the keys are nowhere.
     fn shuts(&mut self) {
-        (self.at, self.open, self.field, self.reads) = (None, None, None, false);
+        (self.at, self.open, self.field, self.reads, self.led) = (None, None, None, false, None);
     }
 
     /// Nothing is chosen any longer.
@@ -507,6 +535,7 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
         d.wall(wall());
         page.turn(d, clock);
         let out = does(&mut page, d);
+        page.comes_there(d);
         match page.open {
             Some(At::Talk(id)) => d.open_talk(id),
             _ => d.shut_talk(),
@@ -530,7 +559,12 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
         std::mem::take(&mut page.skills.wants).into_iter().for_each(|project| d.ask_skills(project));
         out
     });
+    let lost = std::mem::take(&mut page.lost);
     nova.my::<Mine>().0.replace(page);
+    if lost {
+        came::empties(nova);
+        nova.tell("This letter was not found");
+    }
     out
 }
 
@@ -628,6 +662,8 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     let elsewhere = doc.focused().is_some_and(|it| doc.closest(it, ".inbox").is_none());
     let writes = elsewhere || doc.focused().is_some_and(|it| doc.matches(it, "textarea, input"));
     if ev.mods.primary
+        && !ev.mods.shift
+        && !ev.mods.alt
         && ev.key == Some(Key::Char('a'))
         && doc.top_layer().is_none()
         && !writes
@@ -934,21 +970,34 @@ pub fn to(nova: &mut Nova, to: nova_desk::Where) {
 
 /// The settings with this one in sight, and the keyboard on it.
 pub fn to_setting(nova: &mut Nova, key: &'static str) {
+    to_row(nova, format!(".settings-page #{key}, .settings-page [id^='{key}-'][aria-checked=true]"));
+}
+
+/// The same for whatever these words of a sheet name, and the first of it.
+pub fn to_row(nova: &mut Nova, one: String) {
     open(nova, List::General);
     // The sheet comes with the next picture.
     nova.later(move |doc, _| {
         soon(doc, move |n| {
             n.later(move |doc, _| {
-                let one = format!(".settings-page #{key}, .settings-page [id^='{key}-'][aria-checked=true]");
                 doc.query_all(&one).into_iter().flatten().take(1).for_each(|it| crate::rove::goes(doc, it));
             });
         });
     });
 }
 
-/// Nova opens a list of the settings for the person, or what stands beside its talk. All else that it does here is the
-/// desk's.
-pub fn shows(nova: &mut Nova, it: &DoHere) {
+/// Where a row leads that an agent left in a talk of this computer.
+pub fn leads(nova: &mut Nova, on: Option<HostId>, words: &str) {
+    let Some(lead) = Lead::read(words) else { return };
+    let (place, to) = (Some(lead.place()), Some(words.to_owned()));
+    let here = DoHere { id: Uuid::nil(), deed: Deed::Show, place, what: None, on: None, to };
+    nova.act(|d| d.here(&here));
+    shows(nova, on, &here);
+}
+
+/// Nova opens a list of the settings for the person, a letter, or what stands beside its talk. All else that it does here
+/// is the desk's.
+pub fn shows(nova: &mut Nova, on: Option<HostId>, it: &DoHere) {
     let list = match it.place {
         _ if it.deed != Deed::Show => return,
         Some(Place::Settings) => List::General,
@@ -956,6 +1005,7 @@ pub fn shows(nova: &mut Nova, it: &DoHere) {
         Some(Place::Keys) => List::Keys,
         Some(Place::Routines) => return itself::show(nova, None),
         Some(Place::Memory) => return itself::knows(nova),
+        Some(Place::Inbox) => return came::leads(nova, on, it.to.as_deref().and_then(Lead::read)),
         _ => return,
     };
     open(nova, list);
@@ -987,7 +1037,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     // What came in is asked for while it shows.
     let mut came = None;
     if list == List::Inbox && nova.desk.front() == View::Control {
-        if nova.see::<Mine>().0.borrow().asks_pull.is_some() {
+        let waits = |page: &Page| page.asks_pull.is_some() || page.is_led(&nova.desk);
+        if waits(&nova.see::<Mine>().0.borrow()) {
             change(nova, |_, _| ());
         }
         sifts::opens(nova);
@@ -998,6 +1049,13 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             nova.act(Desk::look_at_came);
         }
         came = nova.desk.came_due().into_iter().chain(nova.desk.came().just.as_ref().map(|it| it.until)).min();
+    }
+    // The rows of the services say how much of them is in the Inbox.
+    if list == List::Connected && nova.desk.over() == Over::Settings {
+        if nova.desk.came_due().is_some_and(|at| at <= now) {
+            nova.act(Desk::look_at_came);
+        }
+        came = nova.desk.came_due();
     }
     let came = came.map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0);
     let still = nova.see::<Mine>().0.borrow().own.turn();

@@ -23,6 +23,8 @@ pub struct Own {
     url: &'static str,
     /// Where the person pressed.
     from: (View, Over),
+    /// It stays though no talk waits for it.
+    kept: bool,
     /// What was filled in got lost on the way through their sign-in, and was brought back once.
     again: bool,
     app: Option<String>,
@@ -50,9 +52,32 @@ impl Own {
 
 pub fn begin(nova: &mut Nova, url: &'static str) {
     let from = (nova.desk.front(), nova.desk.over());
+    // One app is enough for all who wait for it, so its page is there once.
+    let open = seen(nova).slack.as_ref().map(|it| it.thing);
+    if let Some(thing) = open.filter(|it| nova.desk.thing(*it).is_some_and(|it| !it.settled)) {
+        // A number that was not taken is sent off once more.
+        let sent = connected::asks_now(nova);
+        web(nova).slack.iter_mut().for_each(|it| (it.from, it.sent) = (from, it.sent && sent));
+        return nova.act(|d| d.go(View::Thing(thing)));
+    }
     let thing = signed::goes(nova, &slack_form(url));
-    web(nova).slack =
-        Some(Own { thing, url, from, again: false, app: None, writes: false, sent: false, waited: false, here: true });
+    web(nova).slack = Some(Own {
+        thing,
+        url,
+        from,
+        kept: false,
+        again: false,
+        app: None,
+        writes: false,
+        sent: false,
+        waited: false,
+        here: true,
+    });
+}
+
+/// The yes was said outside of a talk, so no talk ends it.
+pub fn keeps(nova: &mut Nova) {
+    web(nova).slack.iter_mut().for_each(|it| it.kept = true);
 }
 
 /// Its number stands on the page.
@@ -95,6 +120,9 @@ pub fn turn(nova: &mut Nova) {
         if shut {
             web(nova).slack = None;
             connect::without_app(nova);
+        } else if !it.kept && !connect::waits_for_app(nova) {
+            web(nova).slack = None;
+            nova.act(|d| d.settle(thing, true));
         } else if let Some(app) = it.app.clone().filter(|_| !connected::asks_now(nova)) {
             let url = it.url;
             web(nova).slack.iter_mut().for_each(|it| it.sent = true);

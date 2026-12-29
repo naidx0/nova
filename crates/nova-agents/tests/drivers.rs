@@ -271,6 +271,7 @@ fn short(event: Event) -> String {
         }
         Event::Helper { part, event } => match *event {
             Event::Began(asked) => format!("{part}> asked {}", asked.unwrap_or_default()),
+            Event::Heard(words) => format!("{part}> heard {words}"),
             Event::Call { call, .. } => {
                 format!("{part}> {:?} {} {:?} {}", call.tool, call.target, call.state, call.out)
             }
@@ -297,6 +298,7 @@ fn short(event: Event) -> String {
         },
         Event::Told { helper, name, text, no } => format!("told {} {name}: {text} {no:?}", helper.unwrap_or_default()),
         Event::Question { text, options } => format!("question {text} {}", options.join(", ")).trim_end().into(),
+        Event::Heard(words) => format!("heard {words}"),
         Event::Steered { key, taken } => format!("steered {key} {taken}"),
         Event::LeftOut(key) => format!("left out {key}"),
         Event::NotBack(key) => format!("not back {key}"),
@@ -916,8 +918,10 @@ async fn what_codex_asks_for_others_goes_to_the_person() {
         ("tick", Answer::Picked(vec![1]), r#"accept {"allow":false}"#),
     ] {
         let (asked, said) = wants(&mut talk, what, answer).await;
-        let Some(Event::Ask { key, kind, .. }) = asked else { panic!("{what}: nobody was asked") };
+        let Some(Event::Ask { key, kind, wants: by, .. }) = asked else { panic!("{what}: nobody was asked") };
         assert_eq!(said, heard, "{what}");
+        // Somebody other than the agent waits for it, whatever its words are.
+        assert_ne!(by, nova_model::Wants::Word, "{what}");
         // Its program does not open it, so Nova has to know.
         assert_eq!(key.starts_with(nova_agents::OPENS), what == "url", "{key}");
         // A yes for all sites of a browser is none for this.
@@ -3265,6 +3269,7 @@ async fn a_look_says_what_is_there() {
             thinks: ["claude", "codex"].contains(&name),
             offers: name == "claude",
             ends_helper: ["claude", "codex", "omp", "grok"].contains(&name),
+            tells_helper: name == "omp",
             slashes: true,
             names: ["claude", "codex"].contains(&name),
             patient: ["claude", "codex"].contains(&name),
@@ -4314,6 +4319,95 @@ async fn what_a_helper_of_omp_says_and_does_is_read_from_its_talk() {
         "helper:Fox Agent Count Done ",
     ];
     assert_eq!(of, want, "{lines:#?}");
+}
+
+/// What the person says to one helper goes to that one alone, and stands in its talk as theirs. What would be a command there, or
+/// is for one that is not there, does not go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_helper_of_omp_hears_the_person_itself() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    talk.say("listens").await;
+    let mut lines = vec![];
+    while !lines.iter().any(|it: &String| it.contains("asked Count the files.")) {
+        lines.push(short(talk.next().await.unwrap()));
+    }
+    for (key, part, text) in
+        [("1", "helper:Owl", "Be quick"), ("2", "helper:Fox", "/clear"), ("3", "helper:Fox", "Leave out the tea")]
+    {
+        talk.tell(Tell::ToHelper { key: key.into(), part: part.into(), text: text.into() }).await;
+    }
+    lines.extend(talk.turn().await);
+    let want = ["steered 1 false", "steered 2 false", "steered 3 true"];
+    assert_eq!(lines.iter().filter(|it| it.starts_with("steered ")).collect::<Vec<_>>(), want, "{lines:#?}");
+    let at = |line: &str| lines.iter().position(|it| it == line).unwrap_or_else(|| panic!("no {line} in {lines:#?}"));
+    assert!(at("helper:Fox> heard Leave out the tea") < at("helper:Fox> words Without it."));
+}
+
+/// What stands in the talk of a helper: who asked it, and what the person said to it.
+async fn heard_by_a_helper(prompt: &str, says: &[&str], back: Option<&str>) -> Vec<String> {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
+    talk.say(prompt).await;
+    let mut lines = talk.until(|line| line.starts_with("helper:Fox ")).await;
+    if ["listens late", "listens and ends", "listens oddly"].contains(&prompt) {
+        lines.extend(talk.until(|line| line.contains("asked Count the files.")).await);
+    }
+    for (n, text) in says.iter().enumerate() {
+        let (key, part) = ((n + 1).to_string(), "helper:Fox".into());
+        talk.tell(Tell::ToHelper { key: key.clone(), part, text: (*text).into() }).await;
+        if back == Some(&*key) {
+            talk.tell(Tell::TakeBack { key }).await;
+            lines.extend(talk.until(|line| line.starts_with("not back")).await);
+        }
+    }
+    lines.extend(talk.turn().await);
+    if ["listens late", "listens and ends"].contains(&prompt) {
+        lines.extend(talk.until(|line| line.starts_with("gone")).await);
+    }
+    let told = |it: &String| {
+        ["steered ", "not back "].iter().any(|start| it.starts_with(start))
+            || it.contains("> asked ")
+            || it.contains("> heard ")
+    };
+    lines.into_iter().filter(told).collect()
+}
+
+/// Its talk has the words, and the program ends before their receipt comes. They were read all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_helper_of_omp_that_has_the_words_does_not_get_them_again() {
+    let told = heard_by_a_helper("listens late", &["Leave out the tea"], None).await;
+    let want = ["helper:Fox> asked Count the files.", "steered 1 true", "helper:Fox> heard Leave out the tea"];
+    assert_eq!(told, want);
+}
+
+/// Its program ends, or answers in a way that says nothing: nobody knows whether it had the words, and no refusal is made up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_became_of_words_to_a_helper_of_omp_is_not_guessed() {
+    let asked = "helper:Fox> asked Count the files.";
+    let told = heard_by_a_helper("listens and ends", &["Leave out the tea"], None).await;
+    assert_eq!(told, [asked]);
+    let told = heard_by_a_helper("listens oddly", &["Leave out the tea"], None).await;
+    assert_eq!(told, [asked, "steered 1 true", "helper:Fox> heard Leave out the tea"]);
+}
+
+/// The person may say the very words that its session began it with. Those stay the words of the session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_helper_of_omp_knows_its_session_from_the_person() {
+    let (asked, heard) = ("helper:Fox> asked Count the files.", "helper:Fox> heard Count the files.");
+    let told = heard_by_a_helper("listens early", &["Count the files."], None).await;
+    assert_eq!(told, [asked, "steered 1 true", heard]);
+    // What was refused is not expected in its talk, so whoever says it later is not the person.
+    let told = heard_by_a_helper("listens refuses", &["Count the files."], None).await;
+    assert_eq!(told, ["steered 1 false", asked, asked]);
+}
+
+/// It gives nothing back that a helper was told, and says so. What became of the words comes all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_to_a_helper_of_omp_cannot_be_taken_back() {
+    let told = heard_by_a_helper("listens slowly", &["Be quick", "Leave out the tea"], Some("1")).await;
+    let want = ["not back 1", "steered 1 true", "steered 2 true"];
+    assert_eq!(told.iter().filter(|it| !it.contains('>')).collect::<Vec<_>>(), want, "{told:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

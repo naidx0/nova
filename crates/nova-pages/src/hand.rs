@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 
 use crate::line::{Job, Line, No, Session, Step, asks};
 use crate::log::Log;
-use crate::look::{Frame, Thing, evaluate, frames, is_captcha, look, number, one_line, short};
+use crate::look::{Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
+use crate::signs::is_door;
 use crate::{Holder, News, Turn};
 
 /// How long a step waits for a thing to be there and ready.
@@ -149,12 +150,12 @@ impl Hand {
     }
 
     pub(crate) fn small(&self) -> Step<(String, [f64; 2])> {
-        let frames = frames(&self.line)?;
+        let (frames, all) = all_frames(&self.line)?;
         let ask = "[scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]";
         let is = evaluate(&self.line, "", frames.first().ok_or(IS_GONE)?.context, ask)?;
         let [x, y, w, h, dots] = [0, 1, 2, 3, 4].map(|n| number(&is[n]));
         let clip = json!({ "x": x, "y": y, "width": w, "height": h, "scale": (WIDE / (w * dots).max(1.0)).min(1.0) });
-        Ok((self.taken(&frames, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, [w, h]))
+        Ok((self.taken(&frames, all, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, [w, h]))
     }
 
     /// What comes back is for the program.
@@ -1300,9 +1301,7 @@ impl Hand {
 
     pub(crate) fn capture(&self, what: &Value) -> Step<String> {
         let mut params = json!({ "format": "png" });
-        let frames = if what.is_null() {
-            frames(&self.line)?
-        } else {
+        if !what.is_null() {
             let held = self.find(what)?;
             let room = self.ready(&held, false)?.room;
             let down = evaluate(&self.line, "", held.frames[0].context, "[scrollX, scrollY]")?;
@@ -1310,13 +1309,14 @@ impl Hand {
                 "x": number(&room["x"]) + number(&down[0]), "y": number(&room["y"]) + number(&down[1]),
                 "width": room["w"], "height": room["h"], "scale": 1,
             });
-            held.frames
-        };
-        self.taken(&frames, params)
+        }
+        // Another document can lie in the part that is cut out.
+        let (frames, all) = all_frames(&self.line)?;
+        self.taken(&frames, all, params)
     }
 
-    /// With every password covered, or none.
-    fn taken(&self, frames: &[Frame], params: Value) -> Step<String> {
+    /// With every password covered, or none. `all`: every document of the page is among them.
+    fn taken(&self, frames: &[Frame], all: bool, params: Value) -> Step<String> {
         let cover = |on: bool| {
             for frame in frames {
                 let _ = evaluate(&self.line, &frame.session, frame.context, &format!("nova.cover({on})"));
@@ -1327,10 +1327,17 @@ impl Hand {
             let ask = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.stands()");
             frames.iter().try_fold(false, |any, frame| Ok(any | (ask(frame)? != false)))
         };
+        // Where nobody can say it, it counts as one.
+        let signs_in = || {
+            let says = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.asksIn()");
+            !all || frames.iter().any(|f| !says(f).is_ok_and(|it| it.as_str().is_some_and(|at| !is_door(at))))
+        };
         cover(true);
-        let before = stands();
+        let (before, signed) = (stands(), signs_in());
         let shot = self.line.call("", "Page.captureScreenshot", params);
         let after = stands();
+        let sign_in = signs_in() || signed;
+        self.line.record(|board| board.sign_in = Some(sign_in || board.sign_in == Some(true)));
         cover(false);
         if before? || after? {
             return Err(

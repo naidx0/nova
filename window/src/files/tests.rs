@@ -1766,6 +1766,29 @@ fn a_picture_in_a_tab_that_nobody_sees_goes_after_a_while() {
     s.until("all of it again", |s| all(s) && s.says(".file-size") == "1600 by 1000");
 }
 
+/// They stayed until they weighed 64 MB together. Then all of them went, the one too from which one had just come.
+#[test]
+fn of_the_pictures_in_tabs_that_nobody_sees_the_last_ones_stay() {
+    let mut photo = vec![];
+    stencil_image::encode_png(2400, 1500, &vec![Rgba8([200, 100, 0, 255]); 3_600_000], &mut photo).unwrap();
+    let names = ["a.png", "b.png", "c.png", "d.png"];
+    let (mut s, _) = talk("I made all four, [the first](a.png) too.", &names.map(|it| (it, &photo[..])));
+    let from = s.window.nova.here().unwrap();
+    let whole = |s: &Screen, name: &str| {
+        let nova = &s.window.nova;
+        let is = |it: &Got| matches!(it, Got::Picture(Seen { is: Drawn::Dots(it), .. }) if it.width == 2400);
+        nova.see::<Files>().open.iter().any(|(thing, it)| {
+            super::path(nova, *thing).is_some_and(|at| at.ends_with(name)) && it.got.as_ref().is_some_and(is)
+        })
+    };
+    for name in names {
+        assert!(super::open(&mut s.window.nova, from, name, true), "{name} opens");
+        s.until("all of it", |s| whole(s, name));
+        s.run(1_000.0);
+    }
+    assert_eq!(names.map(|it| whole(&s, it)), [false, true, true, true], "14 MB each, and the last one is in sight");
+}
+
 /// A press on a card has its picture at once, so that stays for as long as the card stands there.
 #[test]
 fn a_small_picture_stays_with_its_card_and_goes_a_while_after_it() {

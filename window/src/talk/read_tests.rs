@@ -228,6 +228,45 @@ fn more_than_fit_are_a_number_and_what_is_gone_is_a_line() {
     assert_eq!((seen(&mut s, ".read-tiny"), s.says(".if-few-shots")), (5, "+6".into()));
 }
 
+/// The last three stay in sight while the steps are put away, and one press goes on to those before them.
+#[test]
+fn the_last_three_stand_under_the_answer() {
+    for many in [0, 1, 5, 100] {
+        let mut s = Screen::new();
+        s.say("say Good");
+        s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.says(".answer").contains("Good"));
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        let mut told = Told::new();
+        told.read(&s, "notes.md");
+        (0..many).for_each(|n| told.read(&s, &format!("frame-{n:03}.png")));
+        // The last one is gone.
+        if many == 5 {
+            let Body::Call(gone) = &told.all.last().unwrap().body else { unreachable!() };
+            std::fs::remove_file(gone.picture.as_ref().unwrap()).unwrap();
+        }
+        told.says(&s, "It is charged once now.");
+        told.ends(&mut s);
+        let there = if many == 5 { 4 } else { many as usize };
+        s.until("they are drawn", |s| drawn(s, ".read-last .seen-stage") == there.min(3));
+        s.run(100.0);
+        assert_eq!(s.all(".read-last .read-tiny").len(), there.min(3), "{many}");
+        for it in s.all(".read-last .read-tiny") {
+            assert_eq!(s.rect(it)[3], 64.0);
+        }
+        let more = s.all(".read-last .read-more");
+        assert_eq!(more.len(), usize::from(there > 3), "{many}");
+        if there > 3 {
+            assert_eq!(s.says(".read-last .read-more"), format!("{} more", there - 3));
+            s.press(".read-last .read-more");
+            let at = format!("{} of {}", there - 3, many);
+            s.until("the one before them is large", |s| s.says(".file-size").starts_with(&at));
+            s.key(Key::Right, NONE);
+            let at = format!("{} of {}", there - 2, many);
+            s.until("and on to the first of the three", |s| s.says(".file-size").starts_with(&at));
+        }
+    }
+}
+
 /// A picture that a tool of a server gave, and one of a page, are gone through with those that were read.
 #[test]
 fn a_picture_that_a_tool_gave_is_seen_like_one_that_was_read() {
@@ -358,14 +397,16 @@ fn two_hundred_pictures_weigh_as_much_as_the_few_that_are_seen() {
         d.hear(nova_desk::HERE, Down::Items { thing: it, rev: 50, items, older: Some(false), anew: true });
         d.stand(it, u64::MAX);
     });
+    // Closed, the last three stand under the answer, and none of the others is read.
+    s.until("the last three", |s| super::sees::copies(&s.window.nova).len() == 3);
     s.run(400.0);
-    assert_eq!(super::sees::copies(&s.window.nova).len(), 0, "closed nothing is read");
+    assert_eq!(super::sees::copies(&s.window.nova), [[204, 128]; 3]);
     opens_all(&mut s);
     s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") == 8);
     let all = super::sees::copies(&s.window.nova);
     let bytes = all.iter().map(|it| it[0] * it[1] * 4).sum::<u32>();
     println!("200 pictures: {} are read, {bytes} bytes", all.len());
-    assert!(all.len() == 8 && bytes <= 8 * 112 * 80 * 4, "{all:?}");
+    assert!(all.len() == 3 + 8 && bytes <= (3 * 204 * 128 + 8 * 112 * 80) * 4, "{all:?}");
 }
 
 /// For who looks at them.
@@ -387,6 +428,8 @@ fn pictures_of_what_an_agent_reads() {
         (4..11).for_each(|n| told.read(&s, &format!("im_3.{n}_room.png")));
         told.says(&s, "All of them have the same outline, so one drawing is enough for the wall.");
         told.ends(&mut s);
+        s.until("the last three", |s| drawn(s, ".read-last .seen-stage") == 3);
+        shoots(&mut s, "0-last");
         opens_all(&mut s);
         s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") == 8);
         shoots(&mut s, "2-closed");

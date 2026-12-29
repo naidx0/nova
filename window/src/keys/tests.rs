@@ -14,13 +14,15 @@ const PLACES: [&str; 8] = ["box", "page", "terminal", "models", "menu", "setting
 
 /// What is in front after a key, how many tabs and halves there are, what lies over them, and where the keyboard is. Two
 /// tabs were there, `it` in front of `other`, and `closed` was closed.
-const DOES: [(&str, &str); 24] = [
+const DOES: [(&str, &str); 25] = [
     ("Ctrl+T", "new, 3 tabs, 1 half, keys in it"),
     ("Ctrl+Shift+T", "closed, 3 tabs, 1 half, keys in it"),
     ("Ctrl+W", "other, 1 tab, 1 half, keys in it"),
     ("Ctrl+E", "other, 1 tab, 1 half, keys in it, settled"),
     ("Ctrl+0", "inbox, 2 tabs"),
     ("Ctrl+,", "it, 2 tabs, 1 half, Settings, keys there"),
+    // Nobody waits.
+    ("Ctrl+Shift+A", "it, 2 tabs, 1 half, keys in it"),
     ("Ctrl+Shift+U", "usage, 3 tabs, 1 half"),
     ("Ctrl+J", "it, 2 tabs, 1 half, Nova, keys there"),
     ("Ctrl+B", "it, 2 tabs, 1 half, keys in it"),
@@ -213,13 +215,15 @@ fn but(place: &str, keys: &str) -> Option<String> {
             "it, 2 tabs, 3 halves, Menu, keys there".into()
         }
         // Where one stays, so does it. Nova stays beside what one goes to, so that one can say "this one".
-        ("settings", "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => {
-            over("Settings")
-        }
-        ("find", "Ctrl+B" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => over("Find"),
-        ("models", "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => {
-            over("Models").replace("there", "in it")
-        }
+        (
+            "settings",
+            "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-",
+        ) => over("Settings"),
+        ("find", "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => over("Find"),
+        (
+            "models",
+            "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-",
+        ) => over("Models").replace("there", "in it"),
         ("nova", keys) if !["Ctrl+T", "Ctrl+D", "Ctrl+Shift+D", "Ctrl+,", "Ctrl+K", "Escape"].contains(&keys) => {
             over("Nova")
         }

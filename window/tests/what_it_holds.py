@@ -1,28 +1,38 @@
 """Where the memory of the real window and its engine goes: at rest, with a long talk open, while an agent writes, and after.
 
-    python3 window/tests/what_it_holds.py <nova-window> [turns=60] [callers] [beside=<dylib>] [env:NAME=value]
+    python3 window/tests/what_it_holds.py <nova-window> [turns=60] [size=1280x800] [store=large] [pictures=24] [callers] [beside=<dylib>] [env:NAME=value]
+
+With `store=large` on what some weeks of work leave behind (`large_store.py`), its longest talk open. `pictures`: so many of a
+whole screen stand in a talk before, and another tab is in front. The goals for "at rest" count with that store.
+
+"Just opened" is after 15 s. "At rest" is the average of a minute, after nobody touched the window for 40 s, and beside it stands the
+most that it was in it: once a minute it draws, and has more for a moment. Lines that begin with HOLDS say both with the store.
 
 By what the system calls it (`footprint`), in MB that count against the program. `callers` starts it so that it remembers who
 asked for each piece, which makes the numbers larger, and says what of the heap is for fonts, pictures, SQLite and so on
 (`FOR`), and which places in the code ask for most. So it takes two runs: one without it for how much, one with it for what. Nobody sees the window: a
 real screen has one more picture of it, and glass over other windows is not there. The agent pretends.
 """
-import ctypes, functools, json, os, pathlib, re, subprocess, sys, time
+import atexit, ctypes, functools, json, os, pathlib, re, shutil, struct, subprocess, sys, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import unseen
 from unseen import Nova, until
 
-unseen.awake = lambda: None
-os.environ.setdefault("NOVA_UNSEEN_LOCKED", "draws")
+unseen.measures()
 exe = pathlib.Path(sys.argv[1]).resolve()
 turns = next((int(it[6:]) for it in sys.argv if it.startswith("turns=")), 60)
+size = tuple(map(int, next((it[5:] for it in sys.argv if it.startswith("size=")), "1280x800").split("x")))
+large = "store=large" in sys.argv
+pictures = next((int(it[9:]) for it in sys.argv if it.startswith("pictures=")), 0)
+if pictures and not large: raise SystemExit("the pictures are those of the large store")
+# More answers than three are not all in sight, and what is far out of sight is not in the tree to be counted.
+if not 0 <= pictures <= 24: raise SystemExit("pictures: 0 to 24")
 callers = {"MallocStackLogging": "lite"} if "callers" in sys.argv else {}
 # A library of one's own beside ours, for a trial before anything is built.
 for it in sys.argv:
     if it.startswith("env:"): callers |= [it[4:].split("=", 1)]
     if it.startswith("beside="): callers["DYLD_INSERT_LIBRARIES"] = f"{unseen.helper()}:{it[7:]}"
-UNITS = {"B": 1e-6, "KB": 1 / 1024, "MB": 1, "GB": 1024}
 to = pathlib.Path(f"/tmp/nova-holds-{os.getpid()}"); to.mkdir()
 
 
@@ -41,9 +51,8 @@ def says(*words): return subprocess.run(words, capture_output=True, text=True).s
 
 def parts(pid, name):
     """What counts against the program, by kind."""
-    said = says("footprint", str(pid)); (to / name).write_text(said)
-    line = r"^\s*([\d.]+) (B|KB|MB|GB)\s+[\d.]+ (?:B|KB|MB|GB)\s+[\d.]+ (?:B|KB|MB|GB)\s+\d+\s+(.+?)\s*$"
-    return {kind: float(n) * UNITS[unit] for n, unit, kind in re.findall(line, said, re.M)}
+    of, said = unseen.kinds(pid); (to / name).write_text(said)
+    return of
 
 
 # What the heap is for, by the names in the way that led to a piece. The first that fits counts, so the narrow ones come first.
@@ -109,14 +118,27 @@ def test():
 test()
 held = []
 seen, work = [], {"window": [], "engine": []}
-with Nova(exe, **callers) as n:
+data, store = to / "store", "an empty store"
+atexit.register(shutil.rmtree, data, ignore_errors=True)
+if large:
+    import large_store
+    store = large_store.make(exe, data); print(store, file=sys.stderr, flush=True)
+# The pretend engine looks for mail ten times a second, and a real one every two minutes. With this it does as the real one.
+data.mkdir(exist_ok=True); (data / "seldom").touch()
+with Nova(exe, size, data=data, **{**unseen.INSTALLED, **callers}) as n:
+    def engine():
+        lines = [it.split(None, 1) for it in says("ps", "-axww", "-o", "pid=,command=").splitlines()]
+        found = [pid for pid, line in lines if line.removesuffix(" --pretend").endswith(f" host {n.data}") and int(pid) != n.run.pid]
+        if len(found) != 1: raise SystemExit(f"NOT MEASURED: {len(found)} engines where there is one")
+        return found[0]
+
     def tells(name):
-        engine = says("pgrep", "-f", f"host.*{n.data}").split()
-        for who, pid in [("window", n.run.pid), *(("engine", it) for it in engine)]:
+        both = [("window", n.run.pid), ("engine", engine())]
+        for who, pid in both:
             work[who].append((name, *worked(pid)))
             seen.append((name, who, parts(pid, f"{name}-{who}")))
         if "callers" in sys.argv:
-            for who, pid in [("window", n.run.pid), *(("engine", it) for it in engine)]:
+            for who, pid in both:
                 said = says("malloc_history", str(pid), "-allBySize"); (to / f"{name}-{who}-pieces").write_text(said)
                 held.append((name, who, said))
         (to / f"{name}-vmmap").write_text(says("vmmap", "--summary", str(n.run.pid)))
@@ -125,14 +147,49 @@ with Nova(exe, **callers) as n:
     def sends(words):
         n.do('click ".pane.on .talk .field"', "commit " + json.dumps(words), "key Enter", rest=0.05)
 
-    time.sleep(15); tells("at rest")
+    def rests():
+        """Nobody touches it, and nobody asks it anything, for that is a touch too. A whole minute, so that the picture that it
+        draws in each is in every run."""
+        time.sleep(40); looks, until_, first = [], time.time() + 60, engine()
+        whole = lambda pid: (lambda it: (sum(mb for kind, mb in it.items() if kind != "TOTAL"), it))(unseen.kinds(pid)[0])
+        while time.time() < until_: looks.append((whole(n.run.pid), whole(first))); time.sleep(0.2)
+        if engine() != first: raise SystemExit("NOT MEASURED: the engine began anew")
+        (to / "minute.json").write_text(json.dumps(looks))
+        tells("at rest")
+        average = lambda all_: {kind: sum(it.get(kind, 0) for it in all_) / len(all_) for kind in set().union(*all_)}
+        # What `tells` saw of these is one look, and that a moment later.
+        seen[:] = [it for it in seen if it[0] != "at rest"]
+        for at, who in enumerate(("window", "engine")): seen.append(("at rest", who, average([look[at][1] for look in looks])))
+        window, host = [[look[at][0] for look in looks] for at in (0, 1)]
+        a, b = sum(window) / len(window), sum(host) / len(host)
+        # Said at once: what goes wrong later takes nothing from it.
+        print(f"HOLDS at rest: window {a:.1f}, at most {max(window):.1f}, engine {b:.1f}, together {a + b:.1f} MB; {size[0]}x{size[1]}, {store}" + f", {pictures} pictures shown" * bool(pictures), flush=True)
+
+    # A store that this Nova does not take leaves another page in front.
+    if large and not until(lambda: n.has(".pane.on .answer"), 30): raise SystemExit("NOT MEASURED: the long talk of the store is not in front")
+    time.sleep(15); tells("just opened")
+    if pictures:
+        # Those with the most dots, eight in an answer. Their names go up in the order in which they were made.
+        dots = lambda it: (struct.unpack(">II", it.open("rb").read(24)[16:]), it.name)
+        all_ = sorted((data / "seen").iterdir(), key=dots)[-pictures:]
+        n.do('click "#new-tab"')
+        with n.draws("pictures"):
+            for at in range(0, pictures, 8):
+                sends("say " + "\x60" * 3 + "pictures\\n" + "\\n".join(f"{it} | Page" for it in all_[at:at + 8]) + "\\n" + "\x60" * 3)
+                # One that can be pressed was read. One that is gone never can.
+                there = lambda: len(n.all(".pane.on .part-open")) - len(n.all(".pane.on .part-open[disabled]"))
+                if not until(lambda: there() == min(at + 8, pictures), 20): raise SystemExit(f"NOT MEASURED: {there()} pictures of {min(at + 8, pictures)} came")
+                time.sleep(2)
+        n.do('click "#new-tab"')
+    rests()
     n.do('click "#new-tab"')
     for at in range(turns):
         words = f"Answer number {at}. " + "It goes on for some lines, with **bold** words and `code`. " * 12
         sends("say " + words + "\\n\\n\x60\x60\x60rust\\nfn main() {\\n    println!(\"" + str(at) + "\");\\n}\\n\x60\x60\x60")
         if not until(lambda: f"Answer number {at}." in n.text(".pane.on .answer"), 15): raise SystemExit(f"answer {at} did not come")
     time.sleep(8); tells("a long talk")
-    sends("stream 25"); time.sleep(20); tells("an agent writes")
+    with n.draws("an agent writes"): sends("stream 25"); time.sleep(20)
+    tells("an agent writes")
     time.sleep(25); tells("20 s after")
     (to / "log").write_text(n.log())
 
@@ -153,4 +210,4 @@ for who in ("window", "engine"):
         for kind in kinds[:most]: print(f"| {kind if not n else ': '.join(kind)} | " + " | ".join(f"{it[n].get(kind, 0):.2f}" for it in of.values()) + " |")
 for who, all_ in work.items():
     print(f"\n{who}, millions of instructions and cycles until then: " + ", ".join(f"{name} {i:.0f} {c:.0f}" for name, i, c in all_))
-print("\nkept in", to)
+print("kept in", to)

@@ -191,6 +191,45 @@ async fn the_window_distinguishes_a_refused_connection_from_no_answer() {
     tokio::join!(left.close(), right.close());
 }
 
+/// The other computer takes this one away while a window opens, and the engine here hears of it before that line is answered.
+#[tokio::test]
+async fn a_line_that_is_cut_because_this_computer_was_taken_away_says_why() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let book = MemoryLookup::new();
+    let (left, right) = tokio::join!(device(&book), device(&book));
+    let (host, run_a) = start(a.path(), &left).await;
+    let (window, run_b) = start(b.path(), &right).await;
+    let offer = host.invite().await.unwrap();
+    let id = window.pair(offer.link(), offer.digits()).await.unwrap();
+    // It is open and has said nothing yet.
+    let (mut ear, _line, _send) = nova_link::open(window.road(id).dial().await.unwrap());
+    right.remove(id).await.unwrap();
+    let heard = timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap();
+    assert_eq!(heard, Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() });
+    drop(run_a);
+    drop(run_b);
+    tokio::join!(left.close(), right.close());
+}
+
+/// The other computer cuts the line at once, and only then says over another one why.
+#[tokio::test]
+async fn a_line_that_the_other_computer_cuts_before_its_first_word_says_why() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let book = MemoryLookup::new();
+    let (left, right) = tokio::join!(device(&book), device(&book));
+    let (host, run_a) = start(a.path(), &left).await;
+    let (window, run_b) = start(b.path(), &right).await;
+    let offer = host.invite().await.unwrap();
+    let id = window.pair(offer.link(), offer.digits()).await.unwrap();
+    let (mut ear, _line, _send) = nova_link::open(window.road(id).dial().await.unwrap());
+    host.remove(right.id()).await.unwrap();
+    let heard = timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap();
+    assert_eq!(heard, Down::Bye { words: "The other computer did not let you in. Ask for a new code.".into() });
+    drop(run_a);
+    drop(run_b);
+    tokio::join!(left.close(), right.close());
+}
+
 #[tokio::test]
 async fn only_the_local_listener_understands_requests_for_an_invitation() {
     let dir = tempfile::tempdir().unwrap();

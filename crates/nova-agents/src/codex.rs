@@ -141,8 +141,9 @@ impl Agent for Codex {
                 ends_helper: true,
                 ..Can::default()
             };
-            let mut info = crate::unasked("codex", LABEL, can, "0.179.0");
+            let mut info = crate::unasked("codex", LABEL, can);
             let Some(program) = self.asked() else { return info };
+            (info.program, info.others) = crate::process::several(&self.program);
             info.sign_in = self.help().sign_in.unwrap_or_default();
             info.version = Some(String::new());
             // What it said before the time was up still counts.
@@ -431,7 +432,7 @@ fn hello() -> Value {
 
 /// Asks all of it at once, and gives each answer as it comes. The first is the one to `initialize`.
 async fn asks(program: &Program, all: &[(&str, Value)], mut hear: impl FnMut(u64, Value)) -> Option<()> {
-    let mut process = Process::start(program, &["app-server".into()], &env::temp_dir(), &[]).ok()?;
+    let mut process = Process::asks(program, &["app-server".into()], &env::temp_dir()).ok()?;
     process.write(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": hello()}));
     let mut open = 1 + all.len();
     while open > 0 {
@@ -1123,7 +1124,7 @@ impl Speaks {
             }
             // Nova keeps what is answered, so it is no place for a password.
             "item/tool/requestUserInput" if !params["questions"].to_string().contains("\"isSecret\":true") => {
-                return desk.form(id, Value::Null, list(&params["questions"]), "id");
+                return desk.form(id, Value::Null, list(&params["questions"]), "id", Wants::Word);
             }
             TOOL => return self.wants(id, line, desk),
             // Without an answer it would wait for ever.
@@ -1193,7 +1194,8 @@ impl Speaks {
             let kind = AskKind::Permission { tool, target, always: keeps(meta) };
             desk.ask(key(&id), kind, text, "", Wants::Leave, line);
         } else if plain && !is_secret(form) {
-            desk.form(id, form.clone(), &fields(form, &said), "id");
+            // A server asks, not the agent, and a tick in it can be a yes to anything.
+            desk.form(id, form.clone(), &fields(form, &said), "id", Wants::Leave);
         } else if let Some(url) = params["url"].as_str().filter(|it| params["mode"] == "url" && is_web(it)) {
             desk.permission(format!("{}{}", crate::OPENS, key(&id)), (Tool::Web, url.to_owned()), false, &said, line);
         } else {

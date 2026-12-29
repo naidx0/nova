@@ -85,6 +85,10 @@ impl Canvas {
 		let mut fill = FParams::new(fmode::FILL);
 		fill.v[0] = clear.clamp().premultiply().0;
 		self.bufs.clear_params = self.push_fparams(fill);
+		if view.surface {
+			// Nova: for what the surface lacks ([`Self::catch_up`]).
+			self.targets.copy_params = self.push_fparams(FParams::new(fmode::COPY));
+		}
 		// A fragment canvas's frame holds its window: the root surface starts
 		// there, and everything outside it is culled.
 		let origin = Vec2::from(window.map_or_default(|v| v.at.map(|t| t as f32 / scale)));

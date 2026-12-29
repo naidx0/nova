@@ -360,28 +360,39 @@ fn what_one_writes_while_the_agent_comes_goes_as_soon_as_it_is_there() {
     s.until("the first answer, without another press", |s| s.says(".answer").contains("One"));
 }
 
-/// "Claude Code is ready", and not a word that it is older than what Nova knows. Only Connections said it.
+/// "Claude Code is ready", and not a word that a newer one is there. Only Connections said it. That Nova was tried with a later
+/// one, which an engine of before still says, makes none old. The engine brings the newer one, so nobody has to see a terminal.
 #[test]
-fn an_agent_that_is_too_old_is_brought_up_to_date_from_the_first_page() {
-    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
-    let claude = |version: &str| {
-        json!([{"name": "claude", "label": "Claude Code", "version": version, "tried": "1.0.0",
+fn a_newer_program_that_is_there_comes_with_one_press_from_the_first_page() {
+    let claude = |newer: &str| {
+        json!([{"name": "claude", "label": "Claude Code", "version": "0.1.0", "newer": newer, "tried": "1.0.0",
         "signed_in": true, "sign_in": "echo auth login", "models": ["Claude Code One"]}])
     };
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
-        agents(data, &claude("0.1.0"));
+        agents(data, &claude(""));
     });
     s.until("who answers", |s| s.says(".now-ready") == "Claude Code is ready");
-    s.until("that it is old", |s| s.says(".talk-old .lacks-says") == "Claude Code 0.1.0 is old");
-    s.shots("too-old", &[(480.0, 800.0), (1440.0, 900.0)], 400.0);
-    s.press(".talk-old [data-does=update]");
-    s.until("its own command runs", |s| typed(s).contains("echo update"));
+    s.run(300.0);
+    assert!(s.all(".talk-newer").is_empty(), "nobody knows of a newer one");
     let folder = s.folder().to_owned();
     agents(&folder, &claude("1.0.0"));
-    s.window.window_focus(true);
     s.window.nova.act(nova_desk::Desk::look_again);
-    s.until("it is new", |s| s.all(".talk-old").is_empty());
+    s.until("that it is there", |s| s.says(".talk-newer .lacks-says") == "Claude Code 0.1.0, 1.0.0 is there");
+    s.shots("newer-first", &[(480.0, 800.0), (1440.0, 900.0)], 400.0);
+    s.press(".talk-newer [data-does=update]");
+    s.run(300.0);
+    let asked = |up: &nova_model::Up| matches!(up, nova_model::Up::Get { get: nova_model::Get::Renew(it), .. } if it == "claude");
+    assert_eq!((s.window.nova.asked.iter().filter(|it| asked(it)).count(), typed(&s)), (1, String::new()));
+    let mut hears = |renewing: bool, version: &str, newer: &str| {
+        let (agent, version, newer) = ("claude".into(), version.into(), newer.into());
+        let it = nova_model::Renewal { agent, version, newer, renewing, ..Default::default() };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Renewal(it)));
+        s.run(300.0);
+        (s.each(".talk-newer .lacks-says"), s.all(".talk-newer button").len())
+    };
+    assert_eq!(hears(true, "0.1.0", "1.0.0"), (vec!["Claude Code, updating to 1.0.0".into()], 0));
+    assert_eq!(hears(false, "1.0.0", ""), (vec![], 0));
 }
 
 /// Pressed again and again, and nobody said that there is no net.
@@ -659,7 +670,8 @@ fn until_the_agents_are_known_the_box_says_that_it_looks_for_them() {
     let before = places(&mut s);
     assert!(before.iter().all(|it| it[3] > 20.0), "{before:?}");
     // Nobody is told that they have no program, for that is not known.
-    s.press("#new-agent");
+    let here = s.window.nova.here().unwrap();
+    crate::talk::choose_model(&mut s.window.nova, here);
     s.run(400.0);
     assert_eq!(s.says(".models-none"), "Looking for your agents");
     s.key(stencil_ui::Key::Escape, Default::default());

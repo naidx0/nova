@@ -92,14 +92,8 @@ impl Calls {
     }
 
     pub async fn client(&self, host: &Arc<Host>, it: &Server) -> Result<Arc<Client>, String> {
-        let same = |had: &Server| {
-            had.reach == it.reach
-                && had.keys == it.keys
-                && had.works == it.works
-                && had.login == it.login
-                && (it.login.is_none() || had.rev == it.rev)
-        };
-        if let Some((_, client)) = lock(&self.open).get(&it.id).filter(|(had, _)| same(had)) {
+        // Connected anew it may have other tools. What Nova itself wrote there changes nothing, see `still`.
+        if let Some((_, client)) = lock(&self.open).get(&it.id).filter(|(had, _)| had.rev == it.rev) {
             return Ok(client.clone());
         }
         let client = Arc::new(host.open_server(it).await.map_err(Fault::words)?);

@@ -95,6 +95,8 @@ struct Soon {
 
 /// Who can do a run: whoever is signed in and asks before it goes further than reading.
 struct Crew {
+    /// All of their models.
+    models: Vec<Pick>,
     /// Each of their models that has a price, the cheapest first.
     sizes: Vec<(Pick, f64)>,
     /// Who does it when none has one.
@@ -102,10 +104,26 @@ struct Crew {
 }
 
 impl Crew {
-    fn larger(&self, than: &Pick) -> Option<Pick> {
-        let of = |it: &&(Pick, f64)| it.0.agent == than.agent;
-        let price = self.sizes.iter().filter(of).find(|it| it.0.model == than.model)?.1;
-        self.sizes.iter().filter(of).find(|it| it.1 > price).map(|it| it.0.clone())
+    fn price(&self, of: &Pick) -> Option<f64> {
+        self.sizes.iter().find(|it| (&it.0.agent, &it.0.model) == (&of.agent, &of.model)).map(|it| it.1)
+    }
+
+    /// Who does it after this one could not: the next larger, or the smallest when its maker took this one away.
+    fn other(&self, than: &Pick) -> Option<Pick> {
+        let Some(price) = self.price(than) else {
+            return Some(self.smallest()).filter(|it| (&it.agent, &it.model) != (&than.agent, &than.model));
+        };
+        self.sizes.iter().find(|it| it.0.agent == than.agent && it.1 > price).map(|it| it.0.clone())
+    }
+
+    fn smallest(&self) -> Pick {
+        self.sizes.first().map_or_else(|| self.usual.clone(), |it| it.0.clone())
+    }
+
+    /// Its agent says which models it has, and this one is none of them any more.
+    fn lost(&self, it: &Pick) -> bool {
+        let mut of = self.models.iter().filter(|one| one.agent == it.agent).peekable();
+        it.model.is_some() && of.peek().is_some() && !of.any(|one| one.model == it.model)
     }
 }
 
@@ -173,6 +191,11 @@ pub fn joins(w: &mut Write, id: RoutineId) -> Result<Option<Routine>> {
 
 fn next(it: &Routine, after: Ms) -> Option<Ms> {
     clock::next(&it.when, after, &done(it), &here)
+}
+
+/// The day of the person, counted from 1970.
+pub fn day_here(now: Ms) -> i64 {
+    clock::day(now, &here)
 }
 
 /// When it is due next, counted from `from`. Not today any more when it ran as often as it may: so it does not have to be
@@ -457,7 +480,7 @@ impl Host {
             );
         };
         let own = own.filter(|own| own.agent == first.name());
-        let (mut sizes, mut there, price) = (vec![], None, self.price());
+        let (mut models, mut sizes, mut there, price) = (vec![], vec![], None, self.price());
         for agent in &can {
             let info = self.look(&*self.in_use(agent), By::Passing).await;
             if info.signed_in != Some(true) {
@@ -471,10 +494,11 @@ impl Host {
                 Some((Pick { model: Some(it.id.clone()), ..plain(agent) }, price.dollars_of_many(&much)))
             };
             sizes.extend(info.models.iter().filter_map(of));
+            models.extend(info.models.iter().map(|it| Pick { model: Some(it.id.clone()), ..plain(agent) }));
         }
         // Of two that cost the same, the one of the agent of Nova.
         sizes.sort_by(|a, b| a.1.total_cmp(&b.1));
-        Ok(Crew { sizes, usual: own.or(there).unwrap_or_else(|| plain(first)) })
+        Ok(Crew { models, sizes, usual: own.or(there).unwrap_or_else(|| plain(first)) })
     }
 }
 
@@ -643,11 +667,11 @@ impl Look<'_, '_> {
         }
     }
 
-    /// `tried`: a larger model may do it better, unless this was one already or the person chose who does it.
+    /// `tried`: another model may do it better, unless this was one already. See `once_more`.
     fn wrong(&mut self, it: &mut Routine, why: String, tried: Option<&Behind>) -> Result<()> {
         self.came(it, Came::Wrong(words::clip(&why, 500)));
         match tried.filter(|it| !it.larger) {
-            Some(Behind { brought, .. }) if !it.chosen => {
+            Some(Behind { brought, .. }) => {
                 let soon = Soon { routine: it.id, brought: brought.clone(), larger: true };
                 self.w.keep(SOON, Uuid::now_v7(), Some(&soon))
             }
@@ -655,13 +679,22 @@ impl Look<'_, '_> {
         }
     }
 
-    /// The same with the next larger model. Without one the person hears of it.
+    /// The same with another model, see `Crew::other`. Without one, or when they chose who does it, the person hears of it.
     fn once_more(&mut self, it: &mut Routine, brought: String) -> Result<()> {
         let Some(run) = it.runs.first().filter(|run| matches!(run.came, Came::Wrong(_))).cloned() else {
             return Ok(());
         };
         let crew = self.who.as_ref().and_then(|it| it.as_ref().ok());
-        let larger = run.by.as_ref().and_then(|by| crew?.larger(by));
+        let by = run.by.as_ref().zip(crew);
+        if it.chosen
+            && let Some((Pick { model: Some(model), .. }, _)) = by.filter(|(by, crew)| crew.lost(by))
+        {
+            self.came(it, Came::Wrong(format!("{model} is gone. Choose another model for it.")));
+        }
+        if !it.chosen && by.is_some_and(|(by, crew)| crew.price(by).is_none()) {
+            it.pick = None;
+        }
+        let larger = by.and_then(|(by, crew)| crew.other(by));
         let spent = it.today == (clock::day(self.w.now, &here), it.a_day);
         match larger.filter(|_| it.paused.is_none() && !it.chosen && !spent) {
             Some(larger) => self.begin(it, (run.day.zip(run.minute), run.late), brought, Some(larger)),
@@ -686,8 +719,8 @@ impl Look<'_, '_> {
         let why = match it.when {
             When::Red => "a check went red".into(),
             When::Review => "somebody asked for a review".into(),
-            // Only what the clock began has a day. "17:58, every day at 8:00" would read like a mistake.
-            When::At { .. } if it.runs.first().is_some_and(|run| run.day.is_none()) => "once now".into(),
+            // Only what the clock began has a day.
+            When::At { .. } if it.runs.first().is_some_and(|run| run.day.is_none()) => "tried by you".into(),
             _ => it.when.words(),
         };
         let name = format!("{}, {}, {why}", it.called(), time(clock::minute(self.w.now, &here)));

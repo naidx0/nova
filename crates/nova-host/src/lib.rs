@@ -24,6 +24,7 @@ mod health;
 mod history;
 mod inside;
 mod jobs;
+mod leads;
 mod leave;
 mod library;
 pub mod load;
@@ -270,11 +271,8 @@ struct Host {
     limits: Limits,
     /// How many programs may start at the same time.
     starts: Semaphore,
-    /// Held by each that starts one, and alone by who puts a newer program in the place of the one before.
-    swaps: tokio::sync::RwLock<()>,
-    /// Held by each that runs one only to hear how it is, and alone by who needs a newer program now: a look is over soon,
-    /// so it is waited for. Always taken before `swaps`.
-    looks: tokio::sync::RwLock<()>,
+    /// Who is at the program of each agent now, by its name.
+    gates: Mutex<HashMap<String, Arc<updates::Gate>>>,
     swarm: swarm::Swarm,
     core: Mutex<Core>,
     /// The models that each agent named when it was last asked. Read while the core is held, so never the other way round.
@@ -286,6 +284,8 @@ struct Host {
     /// Those that wanted a sign-in or gave no answer. They are asked again when the person does something, and not by a window
     /// that comes or is in front again.
     mute: Mutex<HashSet<String>>,
+    /// The agents whose program becomes a newer one now.
+    renewing: Mutex<HashSet<String>>,
     /// Held by whoever opens a talk only to hear what an agent says there, by its name.
     asks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     finder: Mutex<Finder>,
@@ -328,6 +328,8 @@ struct Host {
     /// What the clock said when somebody last looked for routines. Before this start nothing worked, for as long as that was.
     routines_at: AtomicI64,
     loops: loops::Loops,
+    /// Sessions whose worker broke before anybody had their message, and which one that was.
+    broke: Mutex<HashMap<ThingId, turn::Attempt>>,
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
@@ -347,6 +349,10 @@ struct Core {
     entered: u64,
     workers: HashMap<ThingId, mpsc::UnboundedSender<Order>>,
     receipts: HashSet<(ItemId, nova_model::RunId)>,
+    /// What was kept while somebody still had to tell what they had kept before it. See `Host::after`.
+    late: Vec<News>,
+    /// Somebody tells it now.
+    tells: Arc<AtomicBool>,
     /// One receiver per operation that must finish before an automatic handover.
     work: watch::Sender<()>,
     /// The window and the tab without a thread that a program waits for. Never more than one does.
@@ -485,14 +491,14 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         agents,
         limits,
         starts: Semaphore::new(STARTS),
-        swaps: Default::default(),
-        looks: Default::default(),
+        gates: Mutex::default(),
         swarm: swarm::Swarm::default(),
         finder: Mutex::new(store.finder().map_err(|e| e.to_string())?),
         models: Mutex::default(),
         versions: Mutex::default(),
         lately: Mutex::default(),
         mute: Mutex::default(),
+        renewing: Mutex::default(),
         asks: Mutex::default(),
         core: Mutex::new(Core {
             store,
@@ -503,6 +509,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             entered: 0,
             workers: HashMap::new(),
             receipts: HashSet::new(),
+            late: vec![],
+            tells: Default::default(),
             work: watch::Sender::default(),
             soon: None,
             can: HashMap::new(),
@@ -538,6 +546,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         routine: Notify::new(),
         routines_at: AtomicI64::new(0),
         loops: Default::default(),
+        broke: Default::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -642,7 +651,7 @@ fn nova_of(store: &mut Store, first: bool) -> nova_store::Result<ThingId> {
         }
         // A project that is not there: it is in no list.
         let nova = Thing::new(id, WorkspaceId(id.0), Kind::Thread { pick: None }, "Nova".into(), w.now);
-        w.put_thing(Thing { asks_may: first, ..nova })
+        w.put_thing(Thing { renews: true, asks_may: first, ..nova })
     })?;
     Ok(id)
 }
@@ -973,6 +982,17 @@ impl Host {
         keep: Keep,
         change: impl FnOnce(&mut Write) -> nova_store::Result<T>,
     ) -> nova_store::Result<T> {
+        self.write_then(keep, change, |_| {})
+    }
+
+    /// The same, and `then` once it is kept, before anybody can change anything else.
+    #[track_caller]
+    fn write_then<T>(
+        self: &Arc<Self>,
+        keep: Keep,
+        change: impl FnOnce(&mut Write) -> nova_store::Result<T>,
+        then: impl FnOnce(&T),
+    ) -> nova_store::Result<T> {
         // Within the closure below this would be the closure's own place.
         let at = std::panic::Location::caller();
         let mut core = self.core();
@@ -985,6 +1005,7 @@ impl Host {
                 _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("not written, {at}: {why}\n"));
             }
         })?;
+        then(&value);
         self.after(&mut core, news);
         Ok(value)
     }
@@ -1268,6 +1289,7 @@ impl Host {
                 | Get::MadeSince(_)
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
+                | Get::Renew(_)
         );
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
@@ -1344,6 +1366,10 @@ impl Host {
                 }
                 give(Ok(Got::Checked(host.check(part, By::Person).await)));
             }),
+            Get::Renew(agent) => {
+                give(Ok(Got::Runs));
+                self.spawn(async move { host.wants_newer(&agent).await });
+            }
             Get::Runs { thing, id, command } => give(self.runs_in_terminal(window, line, thing, id, command)),
             Get::Use(it) => self.spawn(async move { give(host.used(it).await) }),
             // See `hear`.
@@ -1539,8 +1565,8 @@ impl Host {
     /// meanwhile hears what that one heard.
     async fn look(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
         let (asked, name) = (Instant::now(), agent.name());
-        let _looks = self.looks.read().await;
-        let _stays = self.swaps.read().await;
+        let gate = self.gate(name);
+        let _asks = gate.asks.read().await;
         let one = self.one_asks(name);
         let _one = one.lock().await;
         // What is kept is about the sign-in in use, and an errand may be about another.
@@ -1555,11 +1581,17 @@ impl Host {
             }
         }
         let programs = self.core().programs;
+        let was = lock(&self.versions).get(name).cloned().unwrap_or_default();
         let info = self.asks_itself(agent, by).await;
         let info = self.notes_version(info);
+        // Its maker or the person brought another one, perhaps with other models.
+        if in_use && !was.is_empty() && info.version.as_ref().is_some_and(|it| !it.is_empty() && *it != was) {
+            self.tells_renewal(name);
+        }
         let lies = |it: &std::path::Path| nova_agents::process::is_out(it) && nova_agents::process::lies_here(it);
         let waits = agent.waits_to_be_added() && agent.program().is_some_and(lies);
-        let info = AgentInfo { waits: waits || info.waits, ..info };
+        let out = agent.program().is_some_and(nova_agents::process::is_out);
+        let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().programs == programs {
             let silent = info.version.as_ref().is_some_and(String::is_empty);
             if silent || !info.says_who && info.signed_in == Some(false) {
@@ -1660,15 +1692,59 @@ impl Host {
         if matches!(order, Order::Leave) || core.leaves {
             return;
         }
-        // A turn that nobody runs was cut off, by the end of the last host or of a worker.
-        let cut_off = core.store.write(Keep::Disk, |w| turn::cut_off(w, thing));
+        // A turn that nobody runs was cut off by the end of the last host, or its worker broke and nobody could say so yet.
+        let broke = core.workers.contains_key(&thing);
+        if broke {
+            self.swarm.broke(thing);
+        }
+        let over = core.store.write(Keep::Disk, |w| {
+            if broke { turn::broke(w, self.nova, thing, None).map(drop) } else { turn::cut_off(w, thing) }
+        });
         let (orders, worker) = Worker::new(self.clone(), thing);
         let _ = orders.send(order);
         core.workers.insert(thing, orders);
-        self.spawn(worker.work());
-        if let Ok(((), news)) = cut_off {
-            self.after(core, news);
+        self.spawn(self.clone().runs_worker(thing, worker));
+        // Whoever gives the order may not have told yet what they kept before.
+        if let Ok(((), news)) = over {
+            core.late.push(news);
+            let host = self.clone();
+            self.spawn(async move { host.tells_late(&mut host.core()) });
         }
+    }
+}
+
+impl Host {
+    /// One session at work. When that breaks its program is gone with it. The session says so, or begins again once with a
+    /// message that nobody has had, and it holds no place and no engine any more.
+    async fn runs_worker(self: Arc<Self>, thing: ThingId, worker: Worker) {
+        if loops::whole(worker.work()).await.is_none() {
+            // On a full disk, for example.
+            while self.goes_on_after(thing).is_err() {
+                sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
+
+    fn goes_on_after(self: &Arc<Self>, thing: ThingId) -> nova_store::Result<()> {
+        let mut core = self.core();
+        // Somebody wrote meanwhile, so another one is at it.
+        if core.workers.get(&thing).is_none_or(|it| !it.is_closed()) {
+            return Ok(());
+        }
+        self.swarm.broke(thing);
+        self.rests(thing, false);
+        let before = lock(&self.broke).get(&thing).copied();
+        let ((next, tried), news) = core.store.write(Keep::Disk, |w| turn::broke(w, self.nova, thing, before))?;
+        core.workers.remove(&thing);
+        match next.filter(|_| tried) {
+            Some(it) => _ = lock(&self.broke).insert(thing, it),
+            None => _ = lock(&self.broke).remove(&thing),
+        }
+        self.after(&mut core, news);
+        if next.is_some() {
+            self.order(&mut core, thing, Order::Look);
+        }
+        Ok(())
     }
 }
 

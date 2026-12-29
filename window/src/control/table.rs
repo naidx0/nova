@@ -611,15 +611,18 @@ impl Page {
 
 /// It is read beside the table, and the table stays as it is.
 pub fn shows_beside(nova: &mut Nova, is: Is) {
-    change(nova, |page, d| {
-        // One that stands under its sender comes out of there.
-        if let Is::Talk(id) = is {
-            let Some(it) = d.came().of(id) else { return };
-            let key = came::sender(d, it).filter(|key| lines(d, page).letters(d, *key).contains(&id));
-            page.unfolded.extend(key.filter(|key| !page.unfolded.contains(key)));
-        }
-        page.stands(is, true);
+    change(nova, |page, d| match is {
+        Is::Talk(id) => reads(page, d, id),
+        _ => page.stands(is, true),
     });
+}
+
+/// One that stands under its sender comes out of there.
+pub fn reads(page: &mut Page, d: &Desk, id: Id) {
+    let Some(it) = d.came().of(id) else { return };
+    let key = came::sender(d, it).filter(|key| lines(d, page).letters(d, *key).contains(&id));
+    page.unfolded.extend(key.filter(|key| !page.unfolded.contains(key)));
+    page.stands(Is::Talk(id), true);
 }
 
 /// What is done with one goes, and the next line comes to its place.

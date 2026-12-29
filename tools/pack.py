@@ -38,6 +38,9 @@ def build():
     target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", HERE / "window/target"))
     # The window is a workspace of its own, with its own Rust. That one can leave out where the sources lay.
     words = ["cargo", "build", "--profile", "packed", "--locked", "-Ztrim-paths", "--config", 'profile.packed.trim-paths="all"']
+    # A folder above this one can ask for code as small as can be, with what repeats taken out of every function. That costs an
+    # agent that writes a tenth more instructions, and the download is no smaller for it. The last word of the two counts.
+    words += ["--config", 'target.aarch64-apple-darwin.rustflags=["-Cllvm-args=--enable-machine-outliner=never"]']
     subprocess.run(words, cwd=HERE / "window", check=True, env={**os.environ, "NOVA_PACKED": "1"})
     program = target / "packed" / ("nova-window.exe" if os.name == "nt" else "nova-window")
     if told := tells(program.read_bytes()):

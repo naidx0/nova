@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -13,6 +13,7 @@ pub struct Orchard {
     /// It throws out everybody who was let in before.
     forgets: AtomicBool,
     calls: Mutex<Vec<String>>,
+    looks: AtomicUsize,
 }
 
 /// A status, a line of its own for the head, and the words.
@@ -53,6 +54,7 @@ impl Orchard {
             at: format!("http://{}", door.local_addr().unwrap()),
             forgets: AtomicBool::default(),
             calls: Mutex::default(),
+            looks: AtomicUsize::default(),
         });
         let it = Arc::clone(&site);
         serve(door, move |path, bearer, body| it.answer(path, bearer, body));
@@ -73,6 +75,11 @@ impl Orchard {
         self.calls.lock().unwrap().clone()
     }
 
+    /// So often somebody asked what it can do.
+    pub fn looks(&self) -> usize {
+        self.looks.load(SeqCst)
+    }
+
     fn answer(&self, path: &str, bearer: &str, body: &[u8]) -> Answer {
         let at = &self.at;
         let page = |name: &str| format!("{at}/{name}");
@@ -80,6 +87,9 @@ impl Orchard {
             "/mcp" if bearer.is_empty() || self.forgets.load(SeqCst) => (401, Value::Null),
             "/mcp" => {
                 let asked: Value = serde_json::from_slice(body).ok()?;
+                if asked["method"] == "tools/list" {
+                    self.looks.fetch_add(1, SeqCst);
+                }
                 let result = match asked["method"].as_str()? {
                     "initialize" => {
                         json!({"protocolVersion": asked["params"]["protocolVersion"], "capabilities": {"tools": {}}})

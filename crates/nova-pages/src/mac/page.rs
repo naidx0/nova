@@ -64,7 +64,7 @@ pub struct Own {
     pub state: RefCell<Option<Retained<AnyObject>>>,
     /// It is made for the pages of an extension, and can show no others.
     pub own: Cell<bool>,
-    /// How often it was not let sleep because it still loads.
+    /// How often it was not let sleep because it still loads. Asleep: how often it got more time for its last picture.
     pub waited: Cell<u8>,
     /// The document whose icon was asked for, and where it named some.
     icon: RefCell<Option<(u64, Vec<String>)>>,
@@ -749,16 +749,27 @@ impl Page {
     /// Asks the page from Nova's own corner. Null when it cannot answer.
     pub fn evaluate(self: &Rc<Self>, ask: &str, done: impl Fn(Value) + 'static) {
         let (Some(view), Some(inner)) = (self.roused(), self.up.upgrade()) else { return };
-        let answer = RcBlock::new(move |found: *mut AnyObject, _: *mut NSError| {
-            // SAFETY: the engine hands over a live object or nothing.
-            let found = unsafe { found.as_ref() }.and_then(|f| f.downcast_ref::<NSString>()).map(|f| f.to_string());
-            // Behind this stands the engine's own program, which cannot take anything thrown at it.
-            super::safely(|| done(found.and_then(|found| serde_json::from_str(&found).ok()).unwrap_or_default()));
-        });
-        let ask = NSString::from_str(&format!("JSON.stringify({ask})"));
+        let (ask, answer) = (NSString::from_str(&format!("JSON.stringify({ask})")), answers(done));
         // SAFETY: a live view on its own thread; the answer comes there too.
         unsafe {
             view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ask, None, &inner.world, Some(&answer));
+        }
+    }
+
+    /// The same, and it answers so many milliseconds later. One that sleeps does not wake for that.
+    pub fn says_after(&self, wait: u32, ask: &str, done: impl Fn(Value) + 'static) {
+        let (Some(view), Some(inner)) = (self.view(), self.up.upgrade()) else { return };
+        let ask = format!("await new Promise((done) => setTimeout(done, {wait})); return JSON.stringify({ask})");
+        let (ask, answer) = (NSString::from_str(&ask), answers(done));
+        // SAFETY: as above.
+        unsafe {
+            view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                &ask,
+                None,
+                None,
+                &inner.world,
+                Some(&answer),
+            );
         }
     }
 
@@ -1159,6 +1170,16 @@ fn script(source: &str, whole: bool, world: &WKContentWorld, main: MainThreadMar
             world,
         )
     }
+}
+
+/// What a page said, for the one who asked.
+fn answers(done: impl Fn(Value) + 'static) -> RcBlock<dyn Fn(*mut AnyObject, *mut NSError)> {
+    RcBlock::new(move |found: *mut AnyObject, _: *mut NSError| {
+        // SAFETY: the engine hands over a live object or nothing.
+        let found = unsafe { found.as_ref() }.and_then(|f| f.downcast_ref::<NSString>()).map(|f| f.to_string());
+        // Behind this stands the engine's own program, which cannot take anything thrown at it.
+        super::safely(|| done(found.and_then(|found| serde_json::from_str(&found).ok()).unwrap_or_default()));
+    })
 }
 
 /// Not a failure: the load made way for another one, or for a download.

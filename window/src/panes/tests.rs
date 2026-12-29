@@ -1330,3 +1330,260 @@ fn measures(beside: &str) {
     }
     std::fs::write(folder.join(format!("halves-{beside}.tsv")), out).unwrap();
 }
+
+/// Two talks beside each other: the words, the box and what stands under it have one middle line, and it is that of their
+/// own half, however wide the one or the other is.
+#[test]
+fn what_stands_in_a_half_has_its_middle_in_that_half() {
+    let mut s = Screen::new();
+    s.say("say The price changed from three to four.");
+    s.until("an answer", |s| s.says(".answer").contains("price changed") && s.window.nova.desk.running().is_empty());
+    s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
+    s.until("two", |s| s.all(".pane").len() == 2);
+    let mut off = halves(&mut s, "new", &[".box", ".kinds", ".sites"]);
+    s.say("say A second one stands here.");
+    s.until("an answer", |s| s.says(".pane.on .answer").contains("second") && s.window.nova.desk.running().is_empty());
+    off.extend(halves(&mut s, "both", &[".talk-row", ".box", ".foot-under-box"]));
+    assert!(off.is_empty(), "{off:#?}");
+}
+
+/// How far each of these is beside the middle of its half, at every width.
+fn halves(s: &mut Screen, name: &str, all: &[&str]) -> Vec<String> {
+    let mut off = vec![];
+    for (w, h) in [(1440.0, 900.0), (3600.0, 2182.0)] {
+        s.window.ui.set_viewport(w, h, 1.0);
+        for share in [50, 30, 70] {
+            let id = s.window.nova.desk.tab().unwrap().dividers()[0].id;
+            s.window.nova.act(|d| d.share(id, share as f32 / 100.0));
+            s.run(700.0);
+            s.shot(&format!("halves-{name}-{w}-{share}"));
+            for (n, pane) in s.all(".pane").into_iter().enumerate() {
+                let of = |[x, _, w, _]: [f32; 4]| x + w / 2.0;
+                let middle = of(s.rect(pane));
+                for what in all {
+                    let Some(it) = s.window.ui.query_all_in(pane, what).unwrap().first().copied() else { continue };
+                    let by = of(s.rect(it)) - middle;
+                    if by.abs() > 0.6 {
+                        off.push(format!("{w} {share} {n} {what}: {by}"));
+                    }
+                }
+            }
+        }
+    }
+    off
+}
+
+/// Something light stands before the first letter of the hint, as high as a line.
+fn shows_caret(s: &mut Screen, field: stencil_ui::NodeId) -> bool {
+    let [x, y, _, h] = s.rect(field).map(|it| it as u32);
+    let image = s.image();
+    let light = |x| (y..y + h).filter(|y| image.pixel(x, *y).0[0] > 200).count();
+    let most = (x + 4..x + 15).map(light).max().unwrap();
+    most >= 12
+}
+
+/// One name for it in the three places, and each does the same: a session in the other half, in the same project, and what
+/// one types goes there.
+#[test]
+fn a_session_begins_beside_another_from_the_box_the_dots_and_a_key() {
+    const CTRL: Modifiers = Modifiers { primary: true, secondary: false, shift: false, alt: false, alt_right: false };
+    for way in ["plus", "dots", "key"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        let folder = s.folder().to_string_lossy().into_owned();
+        let one = s.window.nova.here().unwrap();
+        let project = s.window.nova.act(|d| {
+            let project = d.make_project(0, "Shop", Some(folder));
+            d.choose_project(one, project);
+            project
+        });
+        s.say("say Hello");
+        s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+        match way {
+            "plus" => s.press(".pane.on .with-plus"),
+            "dots" => s.press(".pane.on [aria-label=More]"),
+            _ => s.key(Key::Char('d'), CTRL),
+        }
+        if way != "key" {
+            s.run(300.0);
+            assert!(s.each(".pop:not(.closing) .mi").iter().any(|it| it.contains(super::BESIDE_IT)), "{way}");
+            s.choose(super::BESIDE_IT);
+        }
+        s.run(16.0);
+        let new = s.window.nova.here().unwrap();
+        assert!(new != one && s.window.nova.desk.thing(new).is_none(), "{way}");
+        assert_eq!(s.window.nova.desk.project_of(new), Some(project), "{way}");
+        // It blinks: half a second there, half a second not.
+        s.run(300.0);
+        let field = s.window.ui.get_element_by_id(&crate::nova::box_id(new)).unwrap();
+        assert_eq!(s.window.ui.focused(), Some(field), "{way}: the caret is there");
+        assert_eq!(s.all(".pane").len(), 2, "{way}");
+        assert!(shows_caret(&mut s, field), "{way}: and one sees it");
+        assert!(s.all(".bring-first").is_empty(), "{way}: nobody sets up Nova there");
+        s.shot(&format!("beside-from-{way}"));
+        s.types("Hi there");
+        assert_eq!((s.window.nova.desk.paper(new).text, s.window.nova.desk.paper(one).text), ("Hi there", ""), "{way}");
+    }
+}
+
+/// A third one comes only where each keeps its room. Else nothing happens, and nothing is said.
+#[test]
+fn a_third_session_beside_two_needs_room_for_each() {
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+    for _ in 0..3 {
+        s.key(Key::Char('d'), ctrl);
+        s.run(400.0);
+        assert_eq!((s.all(".pane").len(), s.all(".note").len()), (2, 0));
+    }
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    s.run(300.0);
+    s.key(Key::Char('d'), ctrl);
+    s.run(400.0);
+    let wide: Vec<_> = s.all(".pane").into_iter().map(|it| s.rect(it)[2]).collect();
+    assert!(wide.len() == 3 && wide.iter().all(|it| *it >= 420.0), "{wide:?}");
+    s.key(Key::Char('d'), ctrl);
+    s.run(400.0);
+    assert_eq!((s.all(".pane").len(), s.all(".note").len()), (3, 0));
+}
+
+/// Where there is no room for it, a press at the other session does not even take the caret there.
+#[test]
+fn a_session_that_does_not_begin_leaves_the_caret_where_it_is() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    s.key(Key::Char('d'), ctrl);
+    s.run(400.0);
+    let (front, field) = (s.window.nova.here(), s.window.ui.focused());
+    assert!(field.is_some());
+    // As the menu of the other half and the key ask for it, whatever was pressed before.
+    let tab = s.window.nova.desk.tab().unwrap();
+    let other = tab.panes().iter().find(|it| it.id != tab.at).unwrap().id;
+    for pane in [Some(other), None] {
+        s.window.nova.act_then_type(|d| d.begin_beside(pane));
+        s.run(400.0);
+        assert_eq!(s.window.nova.here(), front);
+    }
+    assert_eq!((s.all(".pane").len(), s.window.nova.here()), (2, front));
+    assert_eq!(s.window.ui.focused(), field);
+    // The key leaves also what is open over it.
+    crate::reach::come(&mut s.window.nova);
+    s.run(400.0);
+    s.key(Key::Char('d'), ctrl);
+    s.run(400.0);
+    assert!(!s.all(".from-nova:not(.bye)").is_empty(), "nothing began, so nothing goes");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    // And no menu offers what would not begin.
+    let mut offers = |s: &mut Screen, opens: &str| {
+        let at = s.all(opens)[0];
+        s.press_with(at, PointerButton::Primary);
+        s.run(400.0);
+        let all = s.each(".pop:not(.closing) .mi");
+        assert!(!all.is_empty(), "{opens}");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        all.iter().any(|it| it.contains(super::BESIDE_IT))
+    };
+    for opens in [".pane [aria-label=More]", ".pane.on .with-plus"] {
+        assert!(!offers(&mut s, opens), "{opens}");
+    }
+    s.window.ui.set_viewport(1700.0, 900.0, 1.0);
+    s.run(400.0);
+    for opens in [".pane [aria-label=More]", ".pane.on .with-plus"] {
+        assert!(offers(&mut s, opens), "{opens}");
+    }
+}
+
+/// Four columns would have the room that is least for each, and three sessions not theirs.
+#[test]
+fn a_page_beside_three_sessions_takes_no_room_from_them() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(2400.0, 900.0, 1.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let pane = s.window.nova.desk.tab().unwrap().at;
+    s.window.nova.act_then_type(|d| d.open_tool(pane, nova_desk::Opens::Page));
+    s.run(400.0);
+    let all = |s: &Screen| s.window.nova.desk.tab().unwrap().panes().into_iter().map(|it| it.id).collect::<Vec<_>>();
+    let page = all(&s).into_iter().find(|it| *it != pane).unwrap();
+    for _ in 0..2 {
+        s.window.nova.act_then_type(|d| d.begin_beside(Some(pane)));
+        s.run(400.0);
+    }
+    assert_eq!(s.all(".pane").len(), 4, "with room for all of them");
+    let mut without = 0;
+    for wide in (1560..2400).step_by(20) {
+        s.window.ui.set_viewport(wide as f32, 900.0, 1.0);
+        s.run(300.0);
+        let of = |s: &mut Screen, id| s.window.ui.get_element_by_id(&format!("pane-{id}")).map(|it| s.rect(it)[2]);
+        let there = of(&mut s, page).is_some();
+        without += usize::from(!there);
+        let sessions = all(&s).into_iter().filter(|it| *it != page).collect::<Vec<_>>();
+        let long: Vec<_> = sessions.into_iter().filter_map(|it| of(&mut s, it)).collect();
+        assert_eq!(long.len(), 3, "{wide}: a page goes before a session");
+        assert!(!there || long.iter().all(|it| *it >= 419.5), "{wide}: {long:?}");
+    }
+    assert!(without > 0, "in the narrower ones it waits");
+}
+
+/// The others are only behind it, and need their room again.
+#[test]
+fn a_session_that_fills_the_room_is_counted_with_those_behind_it() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let ctrl = Modifiers { primary: true, ..Modifiers::default() };
+    let fills = Modifiers { shift: true, ..ctrl };
+    s.key(Key::Char('d'), ctrl);
+    s.run(400.0);
+    s.key(Key::Enter, fills);
+    s.run(400.0);
+    assert_eq!(s.all(".pane").len(), 1);
+    for _ in 0..2 {
+        s.key(Key::Char('d'), ctrl);
+        s.run(400.0);
+        assert_eq!(s.window.nova.desk.tab().unwrap().views().len(), 2, "no third one behind it");
+    }
+    // With room for three it stands beside the others, and none of them fills the room.
+    s.window.ui.set_viewport(1700.0, 900.0, 1.0);
+    s.run(300.0);
+    s.key(Key::Char('d'), ctrl);
+    s.run(400.0);
+    let wide: Vec<_> = s.all(".pane").into_iter().map(|it| s.rect(it)[2]).collect();
+    assert!(wide.len() == 3 && wide.iter().all(|it| *it >= 420.0), "{wide:?}");
+}
+
+/// Who wants a session there gets it. The pages wait behind their session, as in a window that gets narrower.
+#[test]
+fn a_side_gives_way_to_a_new_session_and_comes_back() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1240.0, 900.0, 1.0);
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let one = s.window.nova.here().unwrap();
+    let pane = s.window.nova.desk.tab().unwrap().at;
+    s.window.nova.act_then_type(|d| d.open_tool(pane, nova_desk::Opens::Page));
+    s.run(400.0);
+    assert_eq!(s.window.nova.desk.aside(pane), Some(nova_desk::Aside::Shown));
+    s.window.nova.act_then_type(|d| d.begin_beside(Some(pane)));
+    s.run(500.0);
+    let new = s.window.nova.here().unwrap();
+    assert!(new != one && s.window.nova.desk.thing(new).is_none());
+    // Two sessions have their room, and the page waits.
+    let wide = |s: &mut Screen| s.all(".pane").into_iter().map(|it| s.rect(it)[2]).collect::<Vec<_>>();
+    let two = wide(&mut s);
+    assert!(two.len() == 2 && two.iter().all(|it| *it >= 367.0), "{two:?}");
+    assert_eq!(s.window.nova.desk.tab().unwrap().views().len(), 3, "nothing of it was closed");
+    s.window.ui.set_viewport(1800.0, 900.0, 1.0);
+    s.run(500.0);
+    assert_eq!(wide(&mut s).len(), 3, "with room it is there again");
+}

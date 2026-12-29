@@ -43,6 +43,13 @@ impl Inside {
         self.0.get(part).map(|goes| goes.call)
     }
 
+    /// What its program calls the call of this helper, as long as it goes on.
+    pub fn part_of(&self, helper: ThingId) -> Option<String> {
+        self.0
+            .iter()
+            .find_map(|(part, goes)| goes.helper.as_ref().is_some_and(|it| it.thing == helper).then(|| part.clone()))
+    }
+
     /// What its program calls this one, as long as it goes on.
     pub fn part(&self, call: ItemId) -> Option<String> {
         self.0.iter().find_map(|(part, goes)| (goes.call == call).then(|| part.clone()))
@@ -116,8 +123,12 @@ impl Inside {
         // What it did last stands there until it does something else. Its program tells nothing in between.
         let (mut work, mut steps) = (None, 0);
         match event {
-            Event::Began(Some(text)) => {
-                let by = row.from.map_or(Who::Me, Who::Agent);
+            Event::Began(Some(_)) | Event::Heard(_) => {
+                let (by, text) = match event {
+                    Event::Heard(text) => (Who::Me, text),
+                    Event::Began(Some(text)) => (row.from.map_or(Who::Me, Who::Agent), text),
+                    _ => return Ok(()),
+                };
                 let said = Said {
                     by,
                     text: words::clip(&text, LONG),

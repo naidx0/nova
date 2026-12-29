@@ -453,3 +453,34 @@ async fn an_agent_looks_in_the_project_that_fits_and_else_one_asks_which() {
     w.ok(made(space("shop"))).await;
     w.until("one asks", |w| does(w, card) == Does::Which).await;
 }
+
+/// Who wrote it is only its name.
+#[tokio::test]
+async fn pages_come_also_when_nobody_says_who_works_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut case = notion();
+    case.says["notion-get-users"] = json!({"refuses": "Not today"});
+    let (_it, id, card) = case.stands(&mut w, at).await;
+    assert_eq!(w.decisions.iter().find(|it| it.id == card).unwrap().from, "Notion");
+    let people = w.servers[&id].brings.iter().find(|it| it.what == "people").unwrap();
+    assert_eq!(people.went, Went::Refused);
+}
+
+/// One page that nobody may read threw away what was said on all others.
+#[tokio::test]
+async fn a_page_whose_comments_do_not_load_holds_up_no_other() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut case = notion();
+    let page = |id: &str| json!({"id": id, "title": "Prices", "url": format!("https://www.notion.so/{id}")});
+    case.says["notion-search"] = json!({"results": [page("p0"), page("p1")]});
+    case.says["notion-get-comments p0"] = json!({"refuses": "Not today"});
+    let (_it, id, _) = case.stands(&mut w, at).await;
+    let went = |what: &str| w.servers[&id].brings.iter().find(|it| it.what == what).unwrap().went.clone();
+    assert_eq!((went("pages"), went("comments")), (Went::Well, Went::Refused));
+}

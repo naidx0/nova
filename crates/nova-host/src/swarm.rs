@@ -1,7 +1,7 @@
 //! Which helpers run now. One that is to begin takes a place, or stands in line until there is room. Who stands there says
 //! so in its row, so the line is the same after a kill.
 
-use crate::{Host, accounts, load::Room, loops, turn::Order, words};
+use crate::{Host, accounts, load::Room, loops, tools, turn::Order, words};
 use nova_model::{AtLimit, Body, Item, ItemId, Ms, Pick, Sent, Thing, ThingId, health::Used};
 use nova_store::{Keep, Result, Write, now};
 use std::{
@@ -39,6 +39,24 @@ struct All {
     full: HashMap<(String, Option<String>), Ms>,
 }
 
+type Place = (ItemId, ThingId, Pick);
+
+/// Whoever got a place and was not told yet. When the one who gives them breaks before that, they stand in line again.
+struct Given<'a>(&'a Swarm, Vec<Place>);
+
+impl Drop for Given<'_> {
+    fn drop(&mut self) {
+        let mut all = self.0.all();
+        for (item, thing, pick) in self.1.drain(..) {
+            all.works.remove(&thing);
+            all.line.insert(item, (thing, pick));
+        }
+        if std::thread::panicking() {
+            self.0.moves.notify_one();
+        }
+    }
+}
+
 impl All {
     /// Until when the plan of this one is used up.
     fn full(&self, pick: &Pick, plans: &[Used]) -> Option<Ms> {
@@ -51,13 +69,13 @@ impl All {
         said.chain(met).filter(|until| *until > now()).max()
     }
 
-    /// Gives places as long as there is room, and says who has one now.
-    fn gives(&mut self, plans: &[Used], fits: fn(&mut Room, usize) -> Option<usize>) -> Vec<ThingId> {
+    /// Gives places as long as there is room. `given`: who has one now, with which message.
+    fn gives(&mut self, plans: &[Used], fits: fn(&mut Room, usize) -> Option<usize>, given: &mut Vec<Place>) {
         let ready = |(id, (thing, pick)): (&ItemId, &(ThingId, Pick))| {
             self.full(pick, plans).is_none().then_some((*id, *thing))
         };
         let ready: Vec<_> = self.line.iter().filter_map(ready).collect();
-        let (mut room, mut given) = (None, vec![]);
+        let mut room = None;
         self.unknown = false;
         for (id, thing) in ready {
             if self.works.len() >= ALWAYS {
@@ -71,12 +89,11 @@ impl All {
                 }
                 *left -= 1;
             }
-            self.line.remove(&id);
+            let Some((_, pick)) = self.line.remove(&id) else { continue };
             self.works.insert(thing);
             self.room.takes();
-            given.push(thing);
+            given.push((id, thing, pick));
         }
-        given
     }
 }
 
@@ -87,6 +104,20 @@ fn begins_with(w: &Write, thing: ThingId) -> Result<Option<(ItemId, Pick)>> {
         _ => None,
     };
     Ok(w.unfinished(thing)?.into_iter().find_map(first))
+}
+
+/// Whoever was told to begin before this one by the same session, never did yet, and may not have asked for a place. The person
+/// sees them in that order.
+fn before(w: &Write, thing: ThingId, item: ItemId) -> Result<Vec<Place>> {
+    let Some(from) = w.thing(thing)?.and_then(|it| it.from) else { return Ok(vec![]) };
+    let mut all = vec![];
+    for it in w.started_by(from)?.into_iter().filter(|it| it.id != thing && !it.inside && it.busy()) {
+        let began = w.turn(it.id)?.is_some() || tools::latest_end(w, it.id)?.is_some();
+        if let Some((first, pick)) = begins_with(w, it.id)?.filter(|it| !began && it.0 < item) {
+            all.push((first, it.id, pick));
+        }
+    }
+    Ok(all)
 }
 
 impl Swarm {
@@ -118,6 +149,12 @@ impl Swarm {
         }
     }
 
+    /// Who worked for it broke. When it goes on it asks again.
+    pub fn broke(&self, thing: ThingId) {
+        self.all().line.retain(|_, it| it.0 != thing);
+        self.leaves(thing);
+    }
+
     /// Results for this session are gathered from now on, or no more. False: that was so already.
     pub fn brings(&self, thing: ThingId, on: bool) -> bool {
         let mut all = crate::lock(&self.gathers);
@@ -137,38 +174,40 @@ impl Swarm {
 impl Host {
     /// Whether a helper without a program may begin with this message now. If not it stands in line, and hears of it.
     pub fn takes_place(self: &Arc<Self>, thing: ThingId, item: ItemId, pick: &Pick) -> bool {
-        if self.swarm.all().works.contains(&thing) {
+        loops::held(self, "places", || {
+            self.write(Keep::Soon, |w| w.thing(thing)).ok().flatten().map(|it| it.name).unwrap_or_default()
+        });
+        let stands = |before: Vec<Place>| {
+            // In one go: else somebody gives it a place in between, and it stands in line all the same.
+            let mut all = self.swarm.all();
+            if all.works.contains(&thing) {
+                return true;
+            }
+            for (item, other, pick) in before {
+                if !all.works.contains(&other) {
+                    all.line.insert(item, (other, pick));
+                }
+            }
+            all.line.insert(item, (thing, pick.clone()));
+            false
+        };
+        // The others within the write: else one of them begins and ends in between, and stands in line for nothing.
+        let has = self.write(Keep::Soon, |w| Ok(stands(before(w, thing, item)?)));
+        if has.unwrap_or_else(|_| stands(vec![])) {
             return true;
         }
-        self.swarm.all().line.insert(item, (thing, pick.clone()));
-        let mine = self.gives_places(false).contains(&thing);
+        let mine = self.gives_places().contains(&thing);
         if !mine && self.swarm.all().line.len() == 1 {
             self.swarm.moves.notify_one();
         }
         mine
     }
 
-    /// Whoever got a place and was never told, because the one who gives them broke, stands in line again. One that heard it
-    /// by now only looks once more.
-    fn stands_again(self: &Arc<Self>) {
-        let all: Vec<_> = self.swarm.all().works.iter().copied().collect();
-        for thing in all {
-            let waits = self.write(Keep::Soon, |w| {
-                if w.thing(thing)?.is_some_and(|it| it.waits) { begins_with(w, thing) } else { Ok(None) }
-            });
-            if let Ok(Some((item, pick))) = waits {
-                let mut all = self.swarm.all();
-                all.works.remove(&thing);
-                all.line.insert(item, (thing, pick));
-            }
-        }
-    }
-
-    /// Whoever has a place now begins. The others say what they wait for. `kept`: the one who asks begins again when it breaks,
-    /// which a session that asks for itself does not.
-    fn gives_places(self: &Arc<Self>, kept: bool) -> Vec<ThingId> {
+    /// Whoever has a place now begins. The others say what they wait for.
+    fn gives_places(self: &Arc<Self>) -> Vec<ThingId> {
         let plans = self.core().plans.clone();
-        let (given, waits) = {
+        let mut told = Given(&self.swarm, vec![]);
+        let waits: Vec<_> = {
             // Whoever started it may have another account by now.
             let line: Vec<_> = self.swarm.all().line.iter().map(|(item, it)| (*item, it.clone())).collect();
             let line = self.write(Keep::Soon, |w| {
@@ -180,18 +219,17 @@ impl Host {
             for (item, pick) in line.unwrap_or_default() {
                 all.line.entry(item).and_modify(|it| it.1 = pick);
             }
-            let given = all.gives(&plans, self.limits.helpers);
-            let waits: Vec<_> =
-                all.line.iter().map(|(item, (thing, pick))| (*item, *thing, all.full(pick, &plans))).collect();
-            (given, waits)
+            all.gives(&plans, self.limits.helpers, &mut told.1);
+            all.line.iter().map(|(item, (thing, pick))| (*item, *thing, all.full(pick, &plans))).collect()
         };
-        if kept && !given.is_empty() {
+        let given: Vec<_> = told.1.iter().map(|it| it.1).collect();
+        if !given.is_empty() {
             loops::point(self, "helpers");
         }
         if given.is_empty() && waits.is_empty() {
             return given;
         }
-        let _ = self.change(|w| {
+        let kept = self.change(|w| {
             for (item, thing, until) in waits {
                 let is = w.thing(thing)?.filter(Thing::busy);
                 // Somebody stopped it, or took its message back.
@@ -214,13 +252,16 @@ impl Host {
             }
             Ok(((), given.iter().map(|thing| (*thing, Order::Look)).collect()))
         });
+        if kept.is_err() {
+            return vec![];
+        }
+        told.1.clear();
         given
     }
 }
 
 /// Looks when one ends, and once in a while as long as somebody waits. It sleeps for good when nobody does.
 pub async fn keep(host: Arc<Host>) {
-    host.stands_again();
     loop {
         let next = {
             let all = host.swarm.all();
@@ -230,6 +271,23 @@ pub async fn keep(host: Arc<Host>) {
             () = host.swarm.moves.notified() => {}
             () = sleep(next.unwrap_or(EVERY)), if next.is_some() => {}
         }
-        host.gives_places(true);
+        host.gives_places();
     }
+}
+
+/// Also one that asked at the same moment, whose row does not say yet that it waits.
+#[test]
+fn whoever_was_never_told_of_its_place_stands_in_line_again() {
+    let (swarm, pick) = (Swarm::default(), Pick { agent: "a".into(), model: None, effort: None });
+    for _ in 0..2 {
+        swarm.all().line.insert(ItemId::new(), (ThingId::new(), pick.clone()));
+    }
+    let before = swarm.all().line.clone();
+    let mut told = Given(&swarm, vec![]);
+    swarm.all().gives(&[], |_, _| Some(0), &mut told.1);
+    let left = swarm.all().line.len();
+    assert_eq!((told.1.len(), left), (2, 0));
+    drop(told);
+    let all = swarm.all();
+    assert_eq!((&all.line, all.works.len()), (&before, 0));
 }

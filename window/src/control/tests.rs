@@ -160,11 +160,17 @@ fn three_agents_that_ask_are_answered_with_the_keys_alone() {
     assert_eq!(reads(&s), [format!("need-{}", all[0])], "who waits longest is read");
     let lines: Vec<_> = s.all(ASKS).into_iter().map(|it| s.rect(it)[3]).collect();
     assert_eq!(lines, [36.0; 3], "and each of them is a line of the table");
-    for (id, n, came) in [(all[0], '2', "Picked([1])"), (all[1], '1', "Picked([0])"), (all[2], '2', "Deny")] {
+    for (id, n, came) in [(all[0], '2', "Picked([1])"), (all[1], '1', "Picked([0])")] {
         read(&mut s);
         letter(&mut s, n);
         s.until(came, |s| s.log().contains(came) && !waits(s, id));
     }
+    // Until 29 December a digit answered this one too. A digit is typed by habit, and a 1 ran the command.
+    read(&mut s);
+    let no = s.all(".need-large .need-answer")[1];
+    s.window.ui.focus(no);
+    key(&mut s, Key::Enter);
+    s.until("it hears the no", |s| s.log().contains("Deny") && !waits(s, all[2]));
     s.until("nothing is left", |s| s.all(ASKS).is_empty() && reads(s).is_empty());
     alt(&mut s, '1');
     s.until("and it says so", |s| s.says(".centre").contains("Nothing needs you."));
@@ -248,6 +254,35 @@ fn the_number_at_the_inbox_never_covers_its_sign() {
     assert!(wide.iter().all(|it| *it <= 24.0), "{wide:?}");
 }
 
+/// In a small window "9+" ran out of its place, and the one beside it cut it off.
+#[test]
+fn the_number_at_the_inbox_is_whole_and_leaves_its_sign_in_sight_in_every_window() {
+    use nova_model::{Down, Kind, Mark, Row, Thing, Workspace, WorkspaceId};
+    let mut s = Screen::new();
+    let now = s.window.nova.desk.now();
+    let space = Workspace::new(WorkspaceId::new(), "Shop".into(), None, now);
+    for (rev, all) in [(1, 9), (2, 12)] {
+        let one = |n: usize| {
+            let mut it = Thing::new(ThingId::new(), space.id, Kind::Thread { pick: None }, format!("Part {n}"), now);
+            (it.rev, it.mark) = (rev, Mark::Asks);
+            Row::Thing(it)
+        };
+        let mut rows = vec![Row::Workspace(Workspace { rev, ..space.clone() })];
+        rows.extend((s.window.nova.desk.needs_me()..all).map(one));
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows, anew: false }));
+        for wide in [480.0, 860.0, 1440.0] {
+            s.window.ui.set_viewport(wide, 800.0, 2.0);
+            s.run(400.0);
+            s.still(&format!("inbox-{all}-{wide}"));
+            let [place, sign, number] = ["#control", "#control .ico", "#control .many"].map(|it| s.rect(s.one(it)));
+            let next = s.all(".places > .place").into_iter().map(|it| s.rect(it));
+            let next = next.filter(|it| it[1] == place[1] && it[0] > place[0]).map(|it| it[0]).fold(wide, f32::min);
+            assert!(number[0] + number[2] <= next - 2.0, "{all} at {wide}: {number:?} runs into what begins at {next}");
+            assert!(sign[0] + sign[2] - number[0] <= 6.5, "{all} at {wide}: {number:?} covers {sign:?}");
+        }
+    }
+}
+
 #[test]
 fn a_press_on_a_line_reads_it_beside_the_table_and_its_button_answers_it() {
     let mut s = Screen::new();
@@ -282,6 +317,29 @@ fn what_was_chosen_says_so_is_taken_back_where_it_stood_and_else_goes_by_itself(
     s.until("it was answered", |s| !waits(s, one));
     assert!(s.says(".need-just").contains("Red"));
     s.until("nothing is left of it", |s| s.all(".need-just").is_empty());
+}
+
+/// It is typed by habit. In the line, in the open card and after three presses of it the command still waits.
+#[test]
+fn no_digit_allows_a_command_in_the_table_or_in_its_open_card() {
+    let mut s = Screen::new();
+    let one = asks(&mut s, "ask rm -r old\nwait");
+    s.press("#control");
+    read(&mut s);
+    letter(&mut s, '1');
+    s.run(300.0);
+    assert!(waits(&s, one), "{}", s.log());
+    key(&mut s, Key::Enter);
+    read(&mut s);
+    assert_eq!((s.all(".need-large .need-answer").len(), s.all(".need-large .need-answer kbd").len()), (2, 0));
+    for digit in ['1', '2', '3'] {
+        letter(&mut s, digit);
+        s.run(300.0);
+        assert!(waits(&s, one), "{digit}: {}", s.log());
+    }
+    let allow = s.all(".need-large .need-answer")[0];
+    s.press_with(allow, PointerButton::Primary);
+    s.until("a press allows it", |s| s.log().contains("Allow") && !waits(s, one));
 }
 
 #[test]
@@ -402,7 +460,9 @@ fn an_answer_to_a_letter_is_changed_over_several_lines_and_goes_once() {
     to_letter(&mut s, "300 g");
     assert_eq!(s.each(".need-large .need-answer-words > span:first-child"), ["Send", "Change"]);
     assert!(s.says(".need-answer-says").contains("350 g, as last time."), "{}", s.says(".centre"));
-    letter(&mut s, '2');
+    // Until 29 December a 2 did it. Beside an answer that nobody takes back no digit does anything.
+    let changes = |s: &mut Screen| s.press_with(s.all(".need-large .need-answer")[1], PointerButton::Primary);
+    changes(&mut s);
     s.instead("Good morning,");
     key(&mut s, Key::Enter);
     s.types("it is 350.");
@@ -413,7 +473,7 @@ fn an_answer_to_a_letter_is_changed_over_several_lines_and_goes_once() {
     s.press("#control");
     to_letter(&mut s, "300 g");
     assert!(s.says(".need-answer-says").contains("Good morning,\nit is 350."), "{}", s.says(".centre"));
-    letter(&mut s, '2');
+    changes(&mut s);
     ctrl(&mut s, Key::Enter);
     s.until("it is sent", |_| sent().contains("it is 350."));
     s.run(300.0);
@@ -859,7 +919,7 @@ fn how_the_window_is_is_said_in_one_place() {
     s.press("#size-100");
     assert_eq!(high(&mut s, "#size-100").h, 28.0);
     list(&mut s, "keys");
-    assert!(s.says(".centre").contains("Split to the right"));
+    assert!(s.says(".centre").contains("New session beside"));
 }
 
 /// The lit plate goes to what is chosen: picture by picture, never back and never in one leap, and turned round it goes on
@@ -1241,8 +1301,9 @@ fn tells(data: &Path, file: &str, all: &Value) {
 
 /// The pretend agent is always there besides.
 fn made_up(version: &str, signed_in: bool) -> Value {
-    json!([{"name": "claude", "label": "Claude Code", "version": version, "signed_in": true, "tried": "2.1.300"},
-        {"name": "codex", "label": "Codex", "version": "0.179.0", "signed_in": signed_in, "tried": "0.179.0"}])
+    json!([{"name": "claude", "label": "Claude Code", "version": version, "signed_in": true, "tried": "2.1.300", "sign_in": "echo login",
+            "newer": if version == "2.1.290" { "2.1.358" } else { "" }},
+        {"name": "codex", "label": "Codex", "version": "0.179.0", "signed_in": signed_in}])
 }
 
 pub fn connected(s: &mut Screen) {
@@ -1347,9 +1408,9 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
     let all = [
         "GitHub, not signed in, needs you",
-        "Claude Code, 2.1.290 is old, needs you",
         "Codex, not signed in, needs you",
         "Pretend, signed in",
+        "Claude Code, 2.1.290, 2.1.358 is there",
         "MacBook Pro",
     ];
     assert_eq!(rows(&s), all, "what needs the person stands on top of its kind");
@@ -1408,15 +1469,107 @@ fn an_agent_says_that_it_was_updated_and_what_is_in_the_way() {
 }
 
 #[test]
-fn agents_are_kept_up_to_date_once_one_switches_it_on() {
+fn agents_are_kept_up_to_date_from_the_start_until_one_switches_it_off() {
     let mut s = Screen::new();
     s.press("#settings");
     s.until("the switch", |s| s.window.nova.desk.setting("renews").is_some());
-    assert!(!s.window.nova.desk.renews());
+    assert!(s.window.nova.desk.renews());
     s.run(300.0);
-    s.shot("updates-off");
-    assert!(s.window.nova.desk.set("renews", "on"));
-    s.until("it is on", |s| s.window.nova.desk.renews());
+    s.shot("updates-on");
+    assert!(s.window.nova.desk.set("renews", "off"));
+    s.until("it is off", |s| !s.window.nova.desk.renews());
+}
+
+/// "Update" stood behind the dots of every agent, also of one that was the newest there is, and Nova called a program old by
+/// a number of its own.
+#[test]
+fn update_is_offered_only_for_a_newer_one_that_is_known_and_with_both_numbers() {
+    let six = |newer: &str| -> Value {
+        let all = [
+            ("claude", "Claude Code"),
+            ("codex", "Codex"),
+            ("antigravity", "Antigravity"),
+            ("grok", "Grok Build"),
+            ("omp", "OMP"),
+            ("devin", "Devin"),
+        ];
+        let one = |(name, label): &(&str, &str)| json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "tried": "9.0.0", "newer": newer});
+        all.iter().map(one).collect::<Vec<_>>().into()
+    };
+    let mut s = Screen::with(|data| tells(data, "agents.json", &six("")));
+    connected(&mut s);
+    s.until("all six", |s| hears(s, "Devin, signed in"));
+    let offers = |s: &Screen, at: usize| {
+        let pill = format!("#program-{at} [data-does=\"does\"]");
+        if s.all(&pill).is_empty() { String::new() } else { s.says(&pill) }
+    };
+    for at in 1..=6 {
+        assert_ne!(offers(&s, at), "Update", "nobody knows of a newer one");
+        s.press(&format!("#program-{at} .entry"));
+        s.press(&format!("#program-{at} [data-does=\"more\"]"));
+        let menu = s.each(".pop:not(.closing) [role=\"menuitem\"]");
+        assert!(menu.iter().all(|it| it != "Update"), "{menu:?}");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        s.press(&format!("#program-{at} .entry"));
+    }
+    tells(s.folder(), "agents.json", &six("1.1.0"));
+    s.window.nova.act(nova_desk::Desk::look_again);
+    s.until("all six again", |s| hears(s, "Devin, 1.0.0, 1.1.0 is there"));
+    for (at, label) in (1..).zip(["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"]) {
+        assert!(hears(&s, &format!("{label}, 1.0.0, 1.1.0 is there")), "{:?}", rows(&s));
+        assert_eq!(offers(&s, at), "Update");
+    }
+    assert!(s.all("#updates-yes").is_empty(), "they come by themselves already");
+    s.shot("newer");
+    s.press("#program-2 [data-does=\"does\"]");
+    let asked = |up: &nova_model::Up| matches!(up, nova_model::Up::Get { get: nova_model::Get::Renew(it), .. } if it == "codex");
+    assert_eq!(s.window.nova.asked.iter().filter(|it| asked(it)).count(), 1);
+    let hears_of = |renewing: bool, newer: &str, version: &str| nova_model::Renewal {
+        agent: "codex".into(),
+        version: version.into(),
+        newer: newer.into(),
+        renewing,
+        ..Default::default()
+    };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Renewal(hears_of(true, "1.1.0", "1.0.0"))));
+    s.until("it is on its way", |s| hears(s, "Codex, updating to 1.1.0"));
+    s.shot("updating");
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Renewal(hears_of(false, "", "1.1.0"))));
+    s.until("it is there", |s| hears(s, "Codex, signed in"));
+}
+
+#[test]
+fn whoever_has_updates_off_is_asked_once_in_the_row_of_the_first_one() {
+    let newer = json!([{"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true, "newer": "1.1.0"},
+        {"name": "codex", "label": "Codex", "version": "1.0.0", "signed_in": true, "newer": "1.1.0"}]);
+    for (press, on) in [("#updates-yes", true), ("#updates-no", false)] {
+        let mut s = Screen::with(|data| tells(data, "agents.json", &newer));
+        s.until("its engine", |s| s.window.nova.desk.setting("renews").is_some());
+        s.window.nova.act(|d| d.set("renews", "off"));
+        connected(&mut s);
+        s.until("it asks", |s| s.all("#updates-yes").len() == 1);
+        s.shot("updates-asked");
+        s.press(press);
+        s.until("it has its answer", |s| s.all("#updates-yes").is_empty());
+        assert_eq!(s.window.nova.desk.renews(), on);
+        s.window.nova.act(|d| d.set("renews", "off"));
+        s.run(300.0);
+        assert!(s.all("#updates-yes").is_empty(), "it is not asked twice");
+    }
+}
+
+#[test]
+fn of_several_programs_the_row_says_which_one_counts_and_lets_one_take_another() {
+    let all = json!([{"name": "codex", "label": "Codex", "version": "1.0.0", "signed_in": true, "program": "/a/bin/codex", "others": ["/b/bin/codex"]}]);
+    let mut s = Screen::with(|data| tells(data, "agents.json", &all));
+    connected(&mut s);
+    s.press("#program-1 .entry");
+    let says = "Nova uses /a/bin/codex. There is another one on this computer.";
+    assert!(s.says("#program-1").contains(says), "{}", s.says("#program-1"));
+    s.press("#program-1 [data-does=\"more\"]");
+    let menu = s.each(".pop:not(.closing) [role=\"menuitem\"]");
+    assert!(menu.iter().any(|it| it == "Use /b/bin/codex"), "{menu:?}");
 }
 
 /// It sent one away to a page, said "come back", and saw nothing when one did.
@@ -1494,6 +1647,74 @@ fn github_has_its_row_at_once_when_it_was_there_the_last_time() {
     s.until("it says how it stands", |s| hears(s, "GitHub, not signed in, needs you"));
 }
 
+const WIDE: [f32; 3] = [1440.0, 860.0, 480.0];
+
+/// Connections with one of the things open that open there.
+const OPENS: [&str; 5] = ["agent", "agents", "unknown", "looked", "join"];
+
+fn with_open(what: &str) -> Screen {
+    let mut s = Screen::with(|data| {
+        let mut all = made_up("2.1.290", false);
+        all.as_array_mut().unwrap().push(json!({"name": "opencode", "label": "OpenCode", "waits": true}));
+        tells(data, "agents.json", &all);
+        tells(data, "gh.json", &json!({"does": "out", "data": {}}));
+    });
+    connected(&mut s);
+    s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
+    match what {
+        "agent" => s.press("#program-2 .entry"),
+        "agents" => s.press("#add-agent"),
+        "unknown" => connects(&mut s, "Acme Tracker"),
+        "looked" => connects(&mut s, "npx -y no-such-server-anywhere"),
+        _ => s.press("#join"),
+    }
+    s.run(600.0);
+    s
+}
+
+/// "Dont see why we have these indents on settings": there were four left edges in one column.
+#[test]
+fn each_page_of_the_settings_has_one_left_and_one_right_edge() {
+    let holds = |s: &mut Screen, name: &str| {
+        for wide in WIDE {
+            s.window.ui.set_viewport(wide, 1400.0, 1.0);
+            s.run(400.0);
+            let page = s.one(".set-page");
+            s.one_edge(page, "nothing", &format!("{name} at {wide}"));
+        }
+    };
+    for what in OPENS {
+        holds(&mut with_open(what), what);
+    }
+    let mut s = Screen::new();
+    connected(&mut s);
+    for (list, name, _) in super::SETTINGS {
+        super::open(&mut s.window.nova, *list);
+        holds(&mut s, name);
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_edges_of_the_settings() {
+    let shoots = |s: &mut Screen, name: &str| {
+        for (theme, dark) in [("night", "night"), ("ultra", "ultra")] {
+            s.window.nova.act(|d| _ = d.set("frame", theme));
+            s.over_nothing();
+            s.shots(&format!("edges-{name}-{dark}"), &WIDE.map(|it| (it, 900.0)), 400.0);
+        }
+    };
+    for what in OPENS {
+        shoots(&mut with_open(what), what);
+    }
+    let mut s = Screen::new();
+    connected(&mut s);
+    for (list, name, _) in super::SETTINGS {
+        super::open(&mut s.window.nova, *list);
+        shoots(&mut s, name);
+    }
+}
+
 /// Its program is here and nobody asked Nova for it: it stands with those that one can add, and a press does.
 #[test]
 fn an_agent_that_waits_to_be_added_says_so_and_one_press_adds_it() {
@@ -1558,7 +1779,8 @@ fn what_is_to_do_is_a_tile_and_all_of_the_connections_ends_on_one_edge() {
             assert!(!all.is_empty(), "{what}");
             all.into_iter().map(|it| it[0] + it[2]).collect()
         };
-        let edge = ends(&mut s, ".plug-field")[0];
+        // What stands in the field ends on the edge, and its ground hangs over by its padding.
+        let edge = ends(&mut s, ".plug-field")[0] - 10.0;
         // A press can have a tick behind it. The last one in the line ends there.
         let lines = s.all(".plug-line, .plug-kind");
         assert!(lines.len() > 4, "{wide}");
@@ -1671,7 +1893,7 @@ fn each_agent_has_its_makers_update_and_sign_out_behind_the_three_dots() {
         ("omp", "OMP", "omp", false),
     ];
     for (name, label, program, leaves) in all {
-        for (press, types) in [("Update", "update"), ("Sign out", "logout")] {
+        for (press, types) in [("Look for an update", "update"), ("Sign out", "logout")] {
             let mut s = Screen::with(|data| {
                 let one = json!([{"name": name, "label": label, "version": "9.9.9", "signed_in": true, "sign_in": format!("{program} login"),
                     "can": {"signs_out": leaves}}]);
@@ -1761,13 +1983,15 @@ fn what_one_has_stands_before_what_one_could_have_and_the_field_is_on_top() {
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     connected(&mut s);
     s.until("GitHub", |s| hears(s, "GitHub, Code and reviews"));
-    // It was as wide as the ground of an open row, and the ticks ended 12 before both. Now it ends where they do.
+    // It ended where the ticks do, and its words 10 before them. All words end on one edge since, and every ground goes over it
+    // by the same at both sides: that of the field as that of a row.
     let ends = |s: &mut Screen, what: &str| {
         let [x, _, w, _] = s.all(what).first().map(|it| s.rect(*it)).unwrap();
         (x, x + w)
     };
     let (field, row, tick) = (ends(&mut s, ".plug-field"), ends(&mut s, ".plug-row"), ends(&mut s, ".plug-end > .ico"));
-    assert_eq!((field.0, field.1), (row.0, tick.1), "the field begins and ends with what is under it");
+    assert_eq!(field, row, "the field begins and ends with what is under it");
+    assert_eq!(tick.1, field.1 - 10.0, "and what stands in both ends on one edge");
     s.press("#add-agent");
     s.until("those that are not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
     assert!(!s.says(".plugs").contains("Default agent"), "one alone is always the usual one");
@@ -3296,7 +3520,8 @@ fn what_else_one_can_do_is_behind_three_dots_and_its_name_opens_it() {
     let mut s = Screen::new();
     let id = asks(&mut s, "ask rm -r old\nwait");
     inbox(&mut s);
-    assert_eq!(s.says(".need-large .need-answer"), "Allow1\nDo not allow2");
+    // Until 29 December they had numbers. No digit allows anything: one is typed by habit.
+    assert_eq!(s.says(".need-large .need-answer"), "Allow\nDo not allow");
     s.press(".need-dots");
     s.run(200.0);
     let lines = s.all(".pop:not(.closing) .mi");
@@ -3464,7 +3689,7 @@ fn pictures_of_connections() {
             s.picture(&folder.join(format!("plugs-{name}-{w}.png")));
         }
     };
-    let one = |name: &str, label: &str, version: Option<&str>, signed_in: Option<bool>| json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "sign_in": "echo login", "tried": version});
+    let one = |name: &str, label: &str, version: Option<&str>, signed_in: Option<bool>| json!({"name": name, "label": label, "version": version, "signed_in": signed_in, "sign_in": "echo login"});
     let agents = json!([
         one("claude", "Claude Code", Some("2.1.300"), Some(true)),
         one("codex", "Codex", Some("0.179.0"), Some(false)),
@@ -3547,7 +3772,54 @@ fn a_service_is_connected_with_one_question() {
     s.run(400.0);
     assert!(s.all(".sheet:not(.bye) .yes-in").is_empty(), "nothing lies over the page");
     allow(&s.window.nova.went[0]);
-    s.until("it works", |s| rows(s).iter().any(|it| it.contains("1 tool")));
+    // This one has nothing that Nova reads. Its row said "Tickets and projects", with a tick.
+    s.until("it says so", |s| hears(s, "Linear, Its issues did not load, needs you"));
+    s.jump(5.0);
+    assert!(hears(&s, "Linear, Its issues did not load, needs you"), "it stays: {:?}", rows(&s));
+    let id = s.window.nova.desk.servers()[0].id;
+    assert_eq!(s.says(&format!("#server-{id} [data-does=\"does\"]")), "Try again");
+    let before = site.looks();
+    s.press(&format!("#server-{id} [data-does=\"does\"]"));
+    s.until("it is asked", |_| site.looks() > before);
+    s.until("its answer", |s| hears(s, "Linear, Its issues did not load, needs you"));
+}
+
+/// What it brought stands in its row with its number, also when I was not in the Inbox yet.
+#[test]
+fn the_row_of_a_service_counts_what_is_in_the_inbox() {
+    let mut s = Screen::with(|data| {
+        let mut it = nova_brain::Brain::open(&data.join("brain.db")).unwrap();
+        it.feed("linear", nova_model::brain::Kind::Service, "Linear", "").unwrap();
+        let one = |n: i64| nova_brain::Came {
+            ext: format!("issue PAY-{n}"),
+            talk: format!("PAY-{n}"),
+            title: format!("PAY-{n} Plums"),
+            name: "Ada".into(),
+            at: crate::nova::now() - n * 24 * 3_600_000,
+            text: "Ripe".into(),
+            asks: Some(false),
+            ..Default::default()
+        };
+        it.put("linear", &[one(1), one(2), one(3)], None, crate::nova::now()).unwrap();
+    });
+    connected(&mut s);
+    s.until("they are counted", |s| s.window.nova.desk.came().feed("linear").is_some_and(|it| it.open == 3));
+    // The Inbox has one number for all that are connected there, so it is not that of one row.
+    let one = |rev: u64| -> nova_model::Server {
+        let brings = json!([{"what": "issues", "went": "well"}]);
+        serde_json::from_value(json!({"id": nova_model::ServerId::new(), "rev": rev, "name": format!("linear {rev}"), "reach": {"address": "https://mcp.linear.app/mcp"},
+            "on": true, "works": "yes", "mail": true, "brings": brings, "made": rev})).unwrap()
+    };
+    let (first, second) = (one(9), one(10));
+    let mut comes = |s: &mut Screen, it: &nova_model::Server| {
+        let rows = vec![nova_model::Row::Server(it.clone())];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev: it.rev, rows, anew: false }));
+    };
+    let says = |s: &Screen, it| nova_desk::brings::row(&s.window.nova.desk, it).unwrap().0;
+    comes(&mut s, &first);
+    assert_eq!(says(&s, &first), "3 issues in the Inbox");
+    comes(&mut s, &second);
+    assert_eq!([says(&s, &first), says(&s, &second)], ["New issues come to the Inbox"; 2]);
 }
 
 #[test]
@@ -4239,7 +4511,7 @@ fn the_empty_inbox_names_the_action_and_has_no_second_logo() {
     // The table is there also when nothing stands in it, with its head and its search.
     assert_eq!((s.all(".table-head").len(), s.all("#find-came").len()), (1, 1));
     // 25 December: "Inbox: I'd like to see some of the connector stuff."
-    assert_eq!(s.each(".mail-offer .mail-who"), ["Mail", "GitHub", "Linear", "Notion", "Sentry", "Vercel"]);
+    assert_eq!(s.each(".mail-offer .mail-who"), ["Mail", "GitHub", "Slack", "Linear", "Notion", "Sentry", "Vercel"]);
     s.press("#connect-linear");
     assert_eq!(s.window.nova.desk.over(), nova_desk::Over::Settings, "a press begins there");
 }
@@ -4568,4 +4840,34 @@ fn pictures_of_no_telemetry() {
             s.shots(&format!("minute-telemetry-{ground}"), &[(wide, high)], 400.0);
         }
     }
+}
+
+/// What the box learned can be seen to be there, and goes with one press.
+#[test]
+fn what_the_box_learned_is_forgotten_with_one_press() {
+    let mut s = Screen::new();
+    s.press("#settings");
+    s.until("the switches", |s| !s.all("#help-learns").is_empty());
+    assert!(s.all("#forget-habits").is_empty(), "nothing was learned yet");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    s.types("say It works.");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("an answer", |s| s.says(".row-answer").contains("It works"));
+    s.press("#settings");
+    s.until("what it learned", |s| !s.all("#forget-habits").is_empty());
+    let line = s.one("#forget-habits");
+    for ground in ["gray", "black"] {
+        s.window.nova.act(|d| d.set("frame", ground));
+        for (wide, high) in [(480.0, 800.0), (860.0, 800.0), (1440.0, 900.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(400.0);
+            s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
+            s.shots(&format!("learns-{ground}"), &[(wide, high)], 400.0);
+        }
+    }
+    s.press("#forget-habits");
+    s.run(400.0);
+    assert!(s.all("#forget-habits").is_empty() && !s.window.nova.desk.has_habits());
+    assert!(s.window.nova.desk.learns(), "it still learns");
 }

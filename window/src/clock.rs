@@ -52,7 +52,7 @@ pub fn brief(doc: &mut Document, at: NodeId, then: Ms) -> NodeId {
     timed(doc, at, then, words::ago)
 }
 
-/// How old numbers are, from the moment on in which they came: "Just now", "5 min ago".
+/// How old numbers are: "5 min ago". New ones say nothing.
 pub fn said(doc: &mut Document, at: NodeId, then: Ms) -> NodeId {
     timed(doc, at, then, words::said)
 }
@@ -205,6 +205,9 @@ struct Passes {
 
 /// Those that change so close to each other do it in one picture. Nobody is told the wrong time for longer than that.
 const TOGETHER: Ms = 10_000;
+/// The same in a window that nobody touched for a while. One picture alone takes 90 MB for a moment, and ten sessions in the
+/// list can ask for ten of them in a minute. With the first touch all are right.
+const AT_REST: Ms = 30_000;
 
 fn timed(doc: &mut Document, at: NodeId, then: Ms, says: fn(Ms) -> String) -> NodeId {
     // Something without a beginning says no time.
@@ -294,7 +297,9 @@ pub fn turn(doc: &mut Document) {
     let Some(mut passes) = doc.take_state::<Passes>(root) else { return };
     // It was put back, so what was to come next comes later.
     let back = wall < std::mem::replace(&mut passes.seen, wall);
-    if std::mem::take(&mut passes.fresh) || back || wall >= passes.first {
+    // At rest much wakes the window and draws nothing. One that is due does not make a picture of that, but waits for the others.
+    let rests = crate::pace::rests(doc);
+    if std::mem::take(&mut passes.fresh) || back || wall >= if rests { passes.wakes } else { passes.first } {
         let mut next = Vec::with_capacity(passes.all.len());
         passes.all.retain(|&node| {
             let Some(mut it) = doc.state::<Was>(node).cloned() else { return false };
@@ -313,8 +318,9 @@ pub fn turn(doc: &mut Document) {
             }
             return;
         };
+        let together = if rests { AT_REST } else { TOGETHER };
         passes.first = first;
-        passes.wakes = next.into_iter().filter(|it| *it - first <= TOGETHER).max().unwrap_or(first);
+        passes.wakes = next.into_iter().filter(|it| *it - first <= together).max().unwrap_or(first);
     }
     let wakes = clock + (passes.wakes - wall) as f64 + LATER;
     if passes.asked.is_none_or(|(at, _)| at <= clock || (at - wakes).abs() > 1_000.0) {
@@ -324,6 +330,11 @@ pub fn turn(doc: &mut Document) {
         passes.asked = Some((wakes, doc.after_for(root, wakes - clock, turn)));
     }
     doc.set_state(root, passes);
+}
+
+/// Whether some of them change in this picture, in a window at rest.
+pub fn changes(doc: &Document) -> bool {
+    doc.state::<Passes>(doc.root()).is_some_and(|it| it.asked.is_some() && now() >= it.wakes)
 }
 
 /// Nobody sees the window from here on, so it wakes for none of them. `turn` asks again with the first picture that somebody

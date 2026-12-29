@@ -147,7 +147,7 @@ fn find_connects_a_service_by_a_few_letters() {
     assert!(s.all(".find").is_empty());
     assert!(s.says(".plug-row").contains("Press Allow in your browser"), "its row says what is next: {}", s.text());
     allow(&s.window.nova.went[0]);
-    s.until("it is there", |s| s.says(".plug-row").contains("for every agent"));
+    s.until("it is there", |s| s.says(".plug-row").contains("Your agents can use it"));
     let row = format!("#server-{}", s.window.nova.desk.servers()[0].id);
     s.press(&format!("{row} .entry"));
     assert_eq!(s.all(&format!("{row} [data-does=\"more\"]")).len(), 1, "it is open");

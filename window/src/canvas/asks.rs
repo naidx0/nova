@@ -11,10 +11,10 @@ use nova_model::{Along, Kind, SHAPES, ThingId};
 use stencil_canvas::doc::Doc;
 use stencil_canvas::editor::Editor;
 use stencil_canvas::export;
-use stencil_canvas::model::{Id, Kind as Shape, Snapshot};
+use stencil_canvas::model::{Id, Kind as Shape};
 
 use super::agent::called;
-use super::frames;
+use super::{empty, frames, names};
 use crate::files;
 use crate::nova::Nova;
 
@@ -109,7 +109,7 @@ fn called_all(doc: &Doc, all: &[Id]) -> String {
     let bare = |it: &str| it.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut often: HashMap<String, usize> = HashMap::new();
     super::goes_through(2 * doc.paint_order().len());
-    for words in doc.paint_order().iter().filter_map(|id| doc.shape(*id)?.kind.text()) {
+    for words in doc.paint_order().iter().filter_map(|id| names::name(&doc.shape(*id)?.kind)) {
         *often.entry(bare(words)).or_default() += 1;
     }
     let ids: Vec<_> = doc.paint_order().iter().map(ToString::to_string).collect();
@@ -149,7 +149,7 @@ pub fn asks(nova: &mut Nova, thing: ThingId) {
     let Some(path) = files::path(nova, thing) else { return };
     // An agent can only be given what is there.
     let made = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
-        let empty = export::file(&Doc::new(Snapshot::default()));
+        let empty = export::file(&Doc::new(empty()));
         match std::fs::File::create_new(&path) {
             Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
             file => file?.write_all(&empty),

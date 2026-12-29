@@ -158,8 +158,9 @@ impl Agent for Claude {
                 patient: true,
                 ..Can::default()
             };
-            let mut info = crate::unasked("claude", LABEL, can, "2.1.354");
+            let mut info = crate::unasked("claude", LABEL, can);
             let Some(program) = self.asked() else { return info };
+            (info.program, info.others) = crate::process::several(&self.program);
             info.sign_in = self.help().sign_in.unwrap_or_default();
             let here = env::temp_dir();
             let (about, signed_in) = tokio::join!(timeout(LOOK, about(&program, &here)), self.signed_in());
@@ -321,7 +322,7 @@ async fn about(program: &Program, folder: &Path) -> Option<Value> {
 /// Asks one after the other, and gives the last answer.
 async fn asks(program: &Program, folder: &Path, all: &[Value]) -> Option<Value> {
     let args = args(&["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#]);
-    let mut process = Process::start(program, &args, folder, &[]).ok()?;
+    let mut process = Process::asks(program, &args, folder).ok()?;
     let mut last = Value::Null;
     for request in all {
         process.write(&control(OPEN, request.clone()));
@@ -989,7 +990,7 @@ impl Speaks {
         if request["tool_name"] == "AskUserQuestion" {
             let input = request["input"].take();
             let questions = list(&input["questions"]).to_vec();
-            return desk.form(id, input, &questions, "question");
+            return desk.form(id, input, &questions, "question", Wants::Word);
         }
         let about = what(text(&request["tool_name"]), &request["input"], desk);
         let why = [&request["decision_reason"], &request["input"]["description"]];

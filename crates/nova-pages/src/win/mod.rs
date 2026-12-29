@@ -517,7 +517,8 @@ impl Inner {
         self.extensions_die();
         let pages = self.pages.borrow().clone();
         for page in &pages {
-            for (file, _) in page.loads.take() {
+            for (file, (_, part)) in page.loads.take() {
+                let _ = std::fs::remove_file(part);
                 self.tell(page.id, News::Download { file, state: Download::Stopped });
             }
             if page.closed.get() {

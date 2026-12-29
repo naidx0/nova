@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -13,6 +15,7 @@ use stencil_window::Doc;
 use super::{Busy, Foot, looks_with};
 use crate::areas::Area;
 use crate::devices::tests::{joined, screen};
+use crate::nova::WALL;
 use crate::press;
 use crate::tests::Screen;
 
@@ -681,9 +684,11 @@ fn the_activity_shows_recent_cpu_and_memory_ranges_without_extra_samples() {
         let ours = (n > 20).then_some([0.15, 2.5]);
         busy.note(nova_desk::HERE, clock - 300.0 + f64::from(n) * 10.0, load, ours);
     }
-    for (fact, much, peak, ours, gone) in [
-        ("processor", "20% of 8 cores", "75%", "15%", "80% idle"),
-        ("memory", "8.0 GB of 16 GB", "10 GB", "2.5 GB", "8.0 GB free"),
+    for (fact, much, peak, ours, gone, beside) in [
+        // 1.3 of its own and 4.3 of its web pages, each of which stands rounded in the list below.
+        ("processor", "20% of 8 cores", "75%", "15%", "80% idle", &["Nova and its agents6%", "Highest75%"][..]),
+        // The highest one is read from the line, below.
+        ("memory", "8.0 GB of 16 GB", "10 GB", "2.5 GB", "8.0 GB free", &["Nova210 MB", "Web pages640 MB"]),
     ] {
         s.press(&format!("#says-{fact}"));
         s.run(400.0);
@@ -695,7 +700,12 @@ fn the_activity_shows_recent_cpu_and_memory_ranges_without_extra_samples() {
         assert_eq!(s.all("#activity .plot-ink:not(.was) .plot-line:not(.part)").len(), 1);
         assert_eq!(s.all("#activity .plot-ink:not(.was) .plot-line.part").len(), 1, "what Nova took of it");
         let says = s.says("#activity .foot-now");
-        assert!(says.contains(much) && says.contains(&format!("Highest{peak}")), "{fact}: {says}");
+        assert!(says.contains(much), "{fact}: {says}");
+        assert_eq!(
+            s.each("#activity .foot-now dl > div"),
+            beside,
+            "how much memory Nova takes is three numbers and not one"
+        );
         assert!(!says.contains(gone), "that follows from what is there: {says}");
         // The pointer reads it, and what nobody asked for then is not there.
         let [x, y, w, h] = s.rect(s.one("#activity .plot-field"));
@@ -1720,6 +1730,51 @@ fn a_window_that_nobody_touches_looks_seldom_and_soon_again_when_somebody_comes(
     s.does(InputEvent::PointerMove { x: 400.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
     s.run(16.0);
     assert_eq!(waits(&mut s), soon, "somebody is there again");
+}
+
+/// One picture takes 90 MB for a moment, also for a number.
+#[test]
+fn in_a_window_at_rest_the_numbers_go_along_with_the_times_and_a_full_disk_comes_at_once() {
+    let mut s = Screen::new();
+    s.run(31_000.0);
+    WALL.set(Some(1_800_000_000_000));
+    let place = s.one("#foot");
+    crate::clock::brief(&mut s.window.ui, place, 1_800_000_000_000);
+    crate::clock::turn(&mut s.window.ui);
+    // Each look finds another number.
+    let (looks, free) = (Rc::new(Cell::new(0_u8)), Rc::new(Cell::new(212.0)));
+    let mut foot = Foot::new(s.one("#foot"));
+    foot.look = Box::new({
+        let (looks, free) = (looks.clone(), free.clone());
+        move || {
+            looks.set(looks.get() + 1);
+            let used = 20.0 + f32::from(looks.get());
+            Some(Load { busy: 0.2, cores: 8, used, all: 64.0, net: [0.0; 2], disk: Some([free.get(), 494.0]) })
+        }
+    });
+    let from = s.window.nova.clock;
+    // The number that stands there after a picture at that second, and when it wakes the window next.
+    let mut after = |s: &mut Screen, seconds: f64| {
+        s.window.nova.clock = from + seconds;
+        let next = foot.beat(&mut s.window.ui, &s.window.nova).unwrap() - from;
+        press::take(&mut s.window.ui).into_iter().for_each(|job| job(&mut s.window.nova));
+        (s.window.nova.see::<Busy>().of(nova_desk::HERE).unwrap().used, next.round())
+    };
+    assert_eq!(after(&mut s, 0.0), (21.0, 20.0));
+    assert_eq!(after(&mut s, 20.0), (21.0, 40.0), "it looks, and draws nothing for that alone");
+    assert_eq!(after(&mut s, 30.0), (21.0, 40.0), "something else woke the window");
+    WALL.set(Some(1_800_000_000_000 + 60_000));
+    assert_eq!(after(&mut s, 30.0), (23.0, 50.0), "a time changes, and it goes along");
+    crate::clock::turn(&mut s.window.ui);
+    assert_eq!(after(&mut s, 50.0), (23.0, 70.0));
+    assert_eq!(after(&mut s, 70.0), (23.0, 90.0));
+    assert_eq!(after(&mut s, 90.0), (26.0, 110.0), "no time changed for a minute");
+    free.set(20.0);
+    assert_eq!(after(&mut s, 110.0), (27.0, 130.0), "it is nearly full");
+    s.does(InputEvent::PointerMove { x: 400.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
+    s.stands();
+    assert_eq!(after(&mut s, 115.0), (28.0, 119.0), "somebody is there, and sees them right at once");
+    WALL.set(None);
 }
 
 /// "Make sure the little pill sections are all properly spaced and symmetric": as much before the sign as behind the words, and

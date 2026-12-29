@@ -15,6 +15,9 @@
 .narrow .place { flex: none; width: var(--tab-high); }
 /* One digit has a round place, without the room for more. */
 .many { --count-room: 0; position: absolute; left: calc(50% + 3px); top: 3px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--ask); color: var(--on-white); font: var(--count); text-align: center; }
+/* A place as wide as high has room for both when its sign gives way a little. */
+.narrow .place > .many, .slim .place > .many { left: 50%; padding: 0 3px; }
+.narrow .place > .ico:has(+ .many), .slim .place > .ico:has(+ .many) { transform: translateX(-3px); }
 
 /* How wide each one is, `share` in mod.rs says. The gap behind it goes with it. Coming, going and getting narrower is one
    movement of all of them: a new one comes out of the end of the one before it, and what stands behind one that goes is on its

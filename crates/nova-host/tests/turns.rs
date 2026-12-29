@@ -156,6 +156,149 @@ async fn words_go_into_the_running_turn_when_asked() {
     assert_eq!((w.sent(later), w.words(thing).last()), (Some(Sent::Taken), Some(&"alone")));
 }
 
+/// Sends these for the running turn while the program of the first still starts. It starts for good with `starts`.
+async fn quickly<const N: usize>(
+    folder: &std::path::Path,
+    w: &mut Window,
+    thing: ThingId,
+    all: [&str; N],
+) -> [ItemId; N] {
+    w.ok(Act::Pick { id: thing, pick: desk::pick("slow") }).await;
+    let all = all.map(|text| say_now(thing, text));
+    let ids = all.each_ref().map(|it| it.0);
+    for (n, (_, act)) in all.into_iter().enumerate() {
+        w.ok(act).await;
+        if n == 0 {
+            w.until("a program that starts", |_| told(folder).iter().any(|l| l.starts_with("start slow"))).await;
+        }
+    }
+    ids
+}
+
+fn starts(folder: &std::path::Path) {
+    std::fs::write(folder.join("go"), "").unwrap();
+}
+
+#[tokio::test]
+async fn words_that_come_while_its_program_starts_go_into_the_turn_that_begins() {
+    let (folder, _host, mut w, thing) = desk().await;
+    let all = quickly(folder.path(), &mut w, thing, ["say one\nsleep 400", "second", "third"]).await;
+    // For the end of the turn, and for another one: they wait for that.
+    let later = w.say(thing, "say later").await;
+    let (other, mut act) = say_now(thing, "say other");
+    if let Act::Say { pick, .. } = &mut act {
+        *pick = Some(desk::pick("fine"));
+    }
+    w.ok(act).await;
+    starts(folder.path());
+    w.ended(thing, 3).await;
+    assert_eq!(w.words(thing), ["one", "And: second", "And: third", "later", "other"]);
+    assert!(all.into_iter().chain([later, other]).all(|it| w.sent(it) == Some(Sent::Taken)));
+}
+
+#[tokio::test]
+async fn words_taken_back_while_its_program_starts_never_reach_it() {
+    let (folder, _host, mut w, thing) = desk().await;
+    let [_, never, _] = quickly(folder.path(), &mut w, thing, ["say one\nsleep 400", "zebra", "third"]).await;
+    w.ok(Act::TakeBack { item: never }).await;
+    starts(folder.path());
+    w.ended(thing, 1).await;
+    assert_eq!((w.words(thing), w.sent(never)), (vec!["one", "And: third"], Some(Sent::TakenBack)));
+    // A word that is not in what every agent is told of Nova.
+    assert!(!told(folder.path()).iter().any(|l| l.contains("zebra")));
+}
+
+/// The first is opened to be changed before anybody read it. The others wait behind it, and go into its answer all the same.
+#[tokio::test]
+async fn words_behind_one_that_is_changed_while_its_program_starts_go_into_its_turn() {
+    use waiting::{DoWaiting, Words};
+    for changed in [true, false] {
+        let (folder, _host, mut w, thing) = desk().await;
+        let all = quickly(folder.path(), &mut w, thing, ["say one\nsleep 400", "second", "third"]).await;
+        let (item, by) = (all[0], uuid::Uuid::from_u128(1));
+        let words = |text: &str| Words { text: text.into(), ..Words::default() };
+        let hold = DoWaiting::Hold { item, by, draft: words("say one\nsleep 400") };
+        w.ok(Act::Waiting { thing, does: hold }).await;
+        starts(folder.path());
+        w.until("nobody works on it", |w| !w.busy(thing)).await;
+        // One that comes meanwhile stands behind them.
+        let (last, act) = say_now(thing, "last");
+        w.ok(act).await;
+        w.wait(500).await;
+        assert!(w.words(thing).is_empty() && all.iter().chain([&last]).all(|it| w.sent(*it) == Some(Sent::Waiting)));
+        let does = if changed {
+            DoWaiting::Keep { item, by, words: words("say another\nsleep 400") }
+        } else {
+            DoWaiting::LetGo { item, by }
+        };
+        w.ok(Act::Waiting { thing, does }).await;
+        w.ended(thing, 1).await;
+        let begins = if changed { "another" } else { "one" };
+        assert_eq!(w.words(thing), [begins, "And: second", "And: third", "And: last"]);
+    }
+}
+
+#[tokio::test]
+async fn after_a_start_that_was_let_go_each_message_goes_out_once_and_in_order() {
+    // The first is taken back, so the second begins, and the third goes into its turn.
+    let (folder, _host, mut w, thing) = desk().await;
+    let [first, ..] = quickly(folder.path(), &mut w, thing, ["say first", "say two\nsleep 400", "third"]).await;
+    w.ok(Act::TakeBack { item: first }).await;
+    starts(folder.path());
+    w.ended(thing, 1).await;
+    assert_eq!(w.words(thing), ["two", "And: third"]);
+
+    // All of it is stopped, and sent again.
+    let (folder, _host, mut w, thing) = desk().await;
+    let all = quickly(folder.path(), &mut w, thing, ["say one\nsleep 400", "say two", "say three"]).await;
+    w.ok(Act::Stop { thing }).await;
+    w.until("nothing that waits", |w| all.iter().all(|it| w.sent(*it) == Some(Sent::NotSent))).await;
+    for item in all {
+        w.ok(Act::SendAgain { item }).await;
+    }
+    starts(folder.path());
+    w.ended(thing, 3).await;
+    assert_eq!(w.words(thing), ["one", "two", "three"]);
+    assert_eq!(["say one", "say two", "say three"].map(|it| times_told(folder.path(), it)), [1; 3]);
+}
+
+/// "Send now" stops what runs for a message that cannot go into it, and so it does when it was pressed a moment earlier.
+#[tokio::test]
+async fn what_is_to_be_sent_now_while_a_program_starts_stops_the_turn_that_cannot_take_it() {
+    let (folder, _host, mut w, thing) = desk().await;
+    quickly(folder.path(), &mut w, thing, ["say one\nwait"]).await;
+    let (other, act) = say(thing, "say other");
+    let Act::Say { thing, item, text, files, how, .. } = act else { panic!() };
+    w.ok(Act::Say { thing, item, text, files, how, pick: Some(desk::pick("fine")) }).await;
+    w.ok(Act::SendNow { item: other }).await;
+    starts(folder.path());
+    w.until("the other answers", |w| w.words(thing).last() == Some(&"other")).await;
+    w.until("it rests", |w| !w.busy(thing)).await;
+    assert_eq!(w.sent(other), Some(Sent::Taken));
+    assert_eq!(times_told(folder.path(), "say other"), 1);
+}
+
+/// The program is started only to make its memory shorter, and what is said meanwhile is no part of that.
+#[tokio::test]
+async fn words_that_come_while_a_program_starts_to_shorten_its_memory_go_into_the_turn_after_it() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.ok(Act::Pick { id: thing, pick: desk::pick("slow") }).await;
+    starts(folder.path());
+    w.say(thing, "full 50\nsay before").await;
+    w.ended(thing, 1).await;
+    std::fs::remove_file(folder.path().join("go")).unwrap();
+    host.kill_and_start();
+    w.ok(Act::Shorten { thing }).await;
+    let begun = || told(folder.path()).iter().filter(|l| l.starts_with("start slow")).count();
+    w.until("a program that starts again", |_| begun() == 2).await;
+    for text in ["say one\nsleep 400", "second", "third"] {
+        w.ok(say_now(thing, text).1).await;
+    }
+    starts(folder.path());
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["before", "one", "And: second", "And: third"]);
+}
+
 /// Claude Code calls it failed, and with the stop of a run it is one that was cut off. To the person both read as if it had
 /// run.
 #[tokio::test]
@@ -245,7 +388,7 @@ async fn an_agent_that_dies_leaves_a_thread_that_can_go_on() {
 /// Whoever sends their own words again, at once, or changed in the box, still typed them.
 #[tokio::test]
 async fn a_command_that_i_typed_stays_one_however_i_send_it() {
-    let (folder, _host, mut w, thing) = quick().await;
+    let (folder, _host, mut w, thing) = desk().await;
     w.say(thing, "say half\nsleep 100\ndie").await;
     let again = w.say(thing, "/share again").await;
     w.ended(thing, 1).await;
@@ -1036,6 +1179,42 @@ async fn who_has_no_check_of_its_own_asks_first_under_auto() {
     w.say_to(thing, "say One", "other").await;
     w.ended(thing, 1).await;
     assert!(told(folder.path()).contains(&"rights Asks".into()), "{:?}", told(folder.path()));
+    // Its talk says so once, also when its program begins anew.
+    w.ok(Act::Rights(Rights::All)).await;
+    w.say_to(thing, "say Two", "other").await;
+    w.ended(thing, 2).await;
+    w.ok(Act::Rights(Rights::Auto)).await;
+    w.say_to(thing, "say Three", "other").await;
+    w.ended(thing, 3).await;
+    let notes = w.all(thing).filter_map(|it| if let Body::Note(it) = &it.body { Some(&**it) } else { None });
+    assert_eq!(notes.collect::<Vec<_>>(), ["Other has no Auto, so it asks first."]);
+}
+
+/// One that can neither check nor ask does not run at all, and nothing says that it asks first. With several that only
+/// ask, the talk says it once of each.
+#[tokio::test]
+async fn it_is_said_once_of_each_agent_that_asks_first_and_of_none_that_cannot() {
+    let folder = tempfile::tempdir().unwrap();
+    let agent = |name: &str, asks: bool| {
+        let can = serde_json::json!({"holds_asks": asks, "holds_auto": false});
+        serde_json::json!({"name": name, "label": name, "version": "1", "signed_in": true, "can": can})
+    };
+    let all = serde_json::json!([agent("one", true), agent("two", true), agent("none", false)]);
+    std::fs::write(folder.path().join("agents.json"), all.to_string()).unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(Pick { agent: "one".into(), model: None, effort: None }).await;
+    w.ok(Act::Rights(Rights::Auto)).await;
+    for (n, name) in ["none", "one", "two", "one", "two"].into_iter().enumerate() {
+        w.say_to(thing, "say Hello", name).await;
+        w.ended(thing, n + 1).await;
+    }
+    assert!(
+        matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("cannot be told to ask")),
+        "{:?}",
+        w.ends(thing)
+    );
+    assert_eq!(w.notes(thing), ["one has no Auto, so it asks first.", "two has no Auto, so it asks first."]);
 }
 
 /// A device that was away for a week does not widen what was narrowed at the computer meanwhile.
@@ -1275,11 +1454,30 @@ async fn stopping_or_deleting_before_a_message_goes_out_never_reaches_the_agent(
         (thing, p)
     };
 
+    // It is kept right before it hands the message over. Else that could be done before a stop has even arrived, and no promise
+    // is broken by it.
+    let at = |what: &str| room.path().join("nova").join(format!("{what}-hands"));
+    let holds = |thing: ThingId| std::fs::write(at("holds"), thing.to_string()).unwrap();
+    let held = async || {
+        while !at("held").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let goes_on = || {
+        std::fs::remove_file(at("holds")).unwrap();
+        // It can write that once more while the other goes.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::remove_file(at("held")).unwrap();
+    };
+
     let (thing, mut p) = make(&mut w, &mut programs).await;
     for round in 0..25 {
+        holds(thing);
         let item = w.say(thing, &format!("round {round}")).await;
         w.until("claimed", |w| w.sent(item) == Some(Sent::Starting)).await;
+        held().await;
         w.ok(Act::Stop { thing }).await;
+        goes_on();
         tokio::select! {
             told = p.told.recv() => match told {
                 Some(Tell::Name(_)) => {}
@@ -1292,15 +1490,49 @@ async fn stopping_or_deleting_before_a_message_goes_out_never_reaches_the_agent(
 
     for round in 0..10 {
         let (thing, mut p) = make(&mut w, &mut programs).await;
+        holds(thing);
         let item = w.say(thing, &format!("delete {round}")).await;
         w.until("claimed", |w| w.sent(item) == Some(Sent::Starting)).await;
+        held().await;
         w.ok(Act::Delete { id: thing }).await;
+        goes_on();
         while let Some(told) = p.told.recv().await {
             if !matches!(told, Tell::Name(_)) {
                 panic!("delete {round}: deleted message reached the agent: {told:?}");
             }
         }
     }
+}
+
+/// Nova has looked, and the message is just about to go. A delete that comes now is confirmed after that, and never before.
+#[tokio::test]
+async fn what_is_confirmed_as_deleted_hears_nothing_from_then_on() {
+    use desk::puppet::{Here, Puppet, pick_of};
+    use nova_agents::Tell;
+
+    let room = tempfile::tempdir().unwrap();
+    let (agent, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(room.path(), &[&agent]);
+    let mut w = Window::open(room.path());
+    let space = w.workspace().await;
+    let thing = ThingId::new();
+    let kind = Kind::Thread { pick: Some(pick_of("a")) };
+    w.ok(Act::Make { id: thing, workspace: space, kind, name: Some("Work".into()) }).await;
+    w.look_at(thing).await;
+    std::fs::write(room.path().join("holds-goes"), thing.to_string()).unwrap();
+    w.say(thing, "one").await;
+    let mut p = programs.next().await;
+    while !room.path().join("held-goes").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let id = ActId::new();
+    w.send(Up::Do(Do { id, act: Act::Delete { id: thing } }));
+    w.wait(300).await;
+    let is_done = |w: &Window| w.done.iter().any(|it| it.0 == id);
+    assert!(!is_done(&w), "confirmed, and the message goes after that");
+    std::fs::remove_file(room.path().join("holds-goes")).unwrap();
+    assert!(matches!(p.hear().await, Tell::Say { .. }));
+    w.until("deleted", is_done).await;
 }
 
 /// Answering an agent's question after the turn has ended (during post-turn cleanup) or after Stop must be refused as too late.

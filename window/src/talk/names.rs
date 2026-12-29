@@ -300,7 +300,7 @@ pub fn acts(nova: &mut Nova, thing: ThingId) -> bool {
 fn does(nova: &mut Nova, thing: ThingId, wish: Wish) -> bool {
     match wish {
         Wish::Here(it) => {
-            control::shows(nova, &it);
+            control::shows(nova, None, &it);
             let said = nova.act(|d| d.here(&it));
             if !said.ok {
                 nova.tell(said.text);

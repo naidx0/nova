@@ -34,7 +34,6 @@ fn info(all: Vec<Account>, uses: &str) -> AgentInfo {
         signed_in: Some(true),
         models: vec![],
         can: Can::default(),
-        tried: String::new(),
         says_who: true,
         sign_in: String::new(),
         accounts: (!all.is_empty()).then(|| Accounts {

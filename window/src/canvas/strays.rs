@@ -44,10 +44,8 @@ pub fn sees(doc: &mut Document, nova: &Nova, drawing: ThingId, was: Snapshot, is
     if only.is_empty() {
         return;
     }
-    let outside = |doc: &Doc, id: Id| {
-        let root = std::iter::successors(Some(id), |it| doc.parent(*it)).last().unwrap_or(id);
-        doc.shape(id).is_some() && !agent::reach(doc, &only).contains(&root)
-    };
+    let outside =
+        |doc: &Doc, id: Id| doc.shape(id).is_some() && !agent::reach(doc, &only).contains(&frames::root(doc, id));
     let back: Vec<_> = change
         .ops
         .iter()

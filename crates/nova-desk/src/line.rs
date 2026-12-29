@@ -87,6 +87,11 @@ pub fn size(it: f32) -> String {
     }
 }
 
+/// Whether so little of a disk is free that its number warns.
+pub fn is_full([room, whole]: [f32; 2]) -> bool {
+    room < whole / 10.0
+}
+
 /// Everything that is said of it. Only when this changes something is drawn anew.
 pub fn load_words(it: &Load) -> [String; 6] {
     let [down, up] = it.net.map(speed);
@@ -203,7 +208,7 @@ impl Desk {
             all.push(plain(Fact::Memory, "memory", used.clone(), format!("{used} of memory in use")));
             if let Some([room, whole]) = load.disk {
                 let disk = plain(Fact::Disk, "disk", format!("{free} free"), format!("{free} free on the disk"));
-                all.push(Number { nearly: room < whole / 10.0, ..disk });
+                all.push(Number { nearly: is_full([room, whole]), ..disk });
             }
             all.push(plain(Fact::Network, "network", net.clone(), format!("Network {net}")));
         }

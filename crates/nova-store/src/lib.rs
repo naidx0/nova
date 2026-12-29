@@ -262,6 +262,7 @@ impl Store {
         tx.execute("UPDATE host SET rev = rev + ?", [SKIP])?;
         let (host, rev) = tx.query_row("SELECT id, rev FROM host", [], |r| Ok((HostId(r.get(0)?), r.get(1)?)))?;
         tx.execute("DELETE FROM acts WHERE at < ?", [now() - 90 * 24 * 3600 * 1000])?;
+        kinds::sums_given(&tx, now())?;
         // Touches what a start needs, so that damage there shows now and not in the middle of the work.
         tx.query_row("SELECT count(*), (SELECT count(*) FROM items WHERE open = 1) FROM rows", [], |_| Ok(()))?;
         tx.commit()?;

@@ -651,6 +651,55 @@ fn the_same_mailbox_is_known_by_its_address() {
     assert!(!named.is_empty() && named.iter().all(|it| it.source == of[0]), "{named:?}");
 }
 
+/// What a service brought can be counted where it is connected.
+#[test]
+fn a_service_says_in_its_row_how_much_of_it_is_in_the_inbox() {
+    use nova_desk::connected::{Connected, Row as ConnRow};
+    use nova_model::servers::{Brings, Went};
+    let mut w = World::new(1);
+    let id = ServerId(w.all[0].id());
+    let mut says = |many: i64, comments: Went| {
+        let it = Server {
+            id,
+            rev: 0,
+            name: "linear".into(),
+            reach: Reach::Address("https://mcp.linear.app/mcp".into()),
+            keys: vec![],
+            login: None,
+            on: true,
+            not_in: vec![],
+            works: Works::Yes,
+            tools: vec![nova_model::servers::Tool { name: "look".into(), about: String::new(), reads: true }],
+            mail: Some(true),
+            agents: false,
+            inbox: false,
+            thinks: false,
+            writes: false,
+            presses: false,
+            apart: false,
+            brings: [("issues", Went::Well), ("comments", comments)]
+                .map(|(what, went)| Brings { what: what.into(), tool: None, went })
+                .into(),
+            trying: None,
+            loading: false,
+            made: 1,
+        };
+        w.all[0].write(vec![Row::Server(it)], vec![]);
+        w.all[0].feeds = vec!["linear".into()];
+        w.all[0].came =
+            (1..=many).map(|n| Talk { feed: "linear".into(), kind: Kind::Service, ..talk(n, "Plums", n) }).collect();
+        w.rest();
+        w.looks();
+        let it = Connected::default().stands(&w.app.desk, ConnRow::Server(id));
+        assert!(!it.bad && !it.idle);
+        it.about
+    };
+    assert_eq!(says(12, Went::Well), "12 issues in the Inbox");
+    assert_eq!(says(1, Went::Well), "1 issue in the Inbox");
+    assert_eq!(says(0, Went::Well), "No new issues");
+    assert_eq!(says(12, Went::NoTool), "12 issues, comments did not load", "what is missing is said, too");
+}
+
 /// Ten thousand on each of two computers, and half of them are on both:
 /// `cargo test --release -p nova-desk -- --ignored --nocapture ten_thousand_letters_on_each`.
 #[test]

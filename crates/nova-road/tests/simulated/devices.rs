@@ -378,3 +378,71 @@ async fn quick_reopens_do_not_fill_the_places_for_live_windows() {
     assert!(start.elapsed() < Duration::from_secs(5));
     tokio::join!(window.close(), host.close());
 }
+
+/// Somebody was here a moment ago or has other windows open, is taken away, and opens one more.
+mod taken_away {
+    use super::*;
+    use nova_model::ThingId;
+    use tokio::{
+        io::AsyncReadExt,
+        time::{sleep, timeout},
+    };
+
+    fn says_why<T>(it: io::Result<T>) {
+        let why = it.err().expect("not let in");
+        assert!(nova_link::Refusal::notice(&why).is_some(), "without its reason: {why:?}");
+    }
+
+    async fn talks(road: &nova_road::Road, door: &mut nova_road::Door) -> (Box<dyn Stream>, nova_link::Accepted) {
+        let mut near = road.dial().await.expect("dial");
+        let mut far = timeout(Duration::from_secs(2), door.admit()).await.expect("in time").expect("let in");
+        far.stream.write_u8(17).await.expect("answer");
+        assert_eq!(near.read_u8().await.expect("heard"), 17);
+        (near, far)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn on_a_line_that_is_kept_without_a_window() {
+        let net = Net::new(211, super::super::play::clear());
+        let Devices { host, window, .. } = Devices::new(&net).await.expect("devices");
+        let mut door = host.door();
+        // A guest hears of it in no other way.
+        let offer = host.invite_thread(ThingId::new()).await.expect("offer");
+        let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+        drop(talks(&road, &mut door).await);
+        sleep(Duration::from_secs(1)).await;
+        host.remove(window.id()).await.expect("remove");
+        let mut near = timeout(Duration::from_millis(5), road.dial()).await.expect("the line is kept").expect("dial");
+        says_why(timeout(Duration::from_secs(2), near.read_u8()).await.expect("in time"));
+        tokio::join!(window.close(), host.close());
+    }
+
+    async fn waits(by_host: bool) {
+        let net = Net::new(223, super::super::play::clear());
+        let Devices { host, window, .. } = Devices::new(&net).await.expect("devices");
+        let mut door = host.door();
+        let offer = host.invite_thread(ThingId::new()).await.expect("offer");
+        let road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+        let mut open = vec![];
+        // As many as one line takes.
+        for _ in 0..8 {
+            open.push(talks(&road, &mut door).await);
+        }
+        let mut dial = road.dial();
+        assert!(timeout(Duration::from_secs(1), &mut dial).await.is_err(), "there was a place left");
+        if by_host { host.remove(window.id()).await } else { window.remove(host.id()).await }.expect("remove");
+        says_why(timeout(Duration::from_secs(2), dial).await.expect("in time"));
+        drop(open);
+        tokio::join!(window.close(), host.close());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn while_the_window_waits_for_a_place_on_the_line() {
+        waits(true).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn by_its_own_engine_while_the_window_waits() {
+        waits(false).await;
+    }
+}

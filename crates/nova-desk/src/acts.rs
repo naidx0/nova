@@ -55,6 +55,16 @@ pub(crate) struct Slip {
     /// What was named with `@` since the box was empty. It goes along as long as it stands in the words.
     pub named: Vec<String>,
     pub notes: Vec<LineNote>,
+    /// The words as the hand of the person left them, letter by letter since the box was empty. Whatever else puts words into
+    /// the box makes them others than these. It is on no disk.
+    #[serde(skip)]
+    pub hand: String,
+    /// What the agent's program guessed, and stood there as the first letter came.
+    #[serde(skip)]
+    pub guess: Option<String>,
+    /// A word was offered since the box was empty, and whether one was taken.
+    #[serde(skip)]
+    pub word: Option<bool>,
     /// Chosen for the next message. Else the thread's own.
     pub pick: Option<Pick>,
     /// A pick restored with unsent words is not a choice for another message.
@@ -342,13 +352,25 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
 impl Desk {
     // The person types.
 
+    /// One more letter by hand, or one less. All that comes into the box in another way is `typed`, and never learned.
+    pub fn typed_by_hand(&mut self, thing: ThingId, text: &str) {
+        let by_hand = self.slips.get(&thing.0).is_none_or(|it| it.text.is_empty() || it.text == it.hand);
+        self.typed(thing, text);
+        self.slip(thing).hand = if by_hand { text.into() } else { String::new() };
+    }
+
     pub fn typed(&mut self, thing: ThingId, text: &str) {
         self.begins_to_type(thing);
         self.escape_over(Some(thing));
         let new = self.thing(thing).is_none();
         let answers: Vec<_> =
             self.questions(thing).iter().flat_map(|q| q.choices).map(|it| it.label.to_lowercase()).collect();
+        let begins = self.slips.get(&thing.0).is_none_or(|it| it.text.is_empty()) && !text.is_empty();
+        let guess = begins.then(|| self.guess_seen(thing));
         let slip = self.slip(thing);
+        if let Some(guess) = guess {
+            slip.guess = guess;
+        }
         // Below the box of a new tab stands what Enter does with these words.
         let ways = new && slip.text != text;
         // The button sends or it does not. The letters themselves the window has already.
@@ -453,6 +475,7 @@ impl Desk {
         }
         self.keep_tab(View::Thing(thing));
         let pick = self.message_pick(thing);
+        let mut behind = None;
         if self.places.holds(View::New(thing)) && !self.rows.contains_key(&thing.0) {
             // Among the pages everything typed is for a page.
             let web = self.is_for_page(thing);
@@ -465,6 +488,9 @@ impl Desk {
             if let Some((url, name)) = typed {
                 return self.start(thing, Kind::Page { url, profile: Profile::Mine }, &name);
             }
+            // What a computer that is away has not heard of is in no list: there its own tab says that it is coming.
+            let stays = self.stays_new.take() == Some(thing) && !self.away(self.host_for(thing));
+            behind = self.slips.get(&thing.0).filter(|_| stays).cloned();
             if !self.begin(thing, Kind::Thread { pick: pick.clone() }, None) {
                 return;
             }
@@ -478,7 +504,13 @@ impl Desk {
         let item = ItemId(self.luck.id(self.now));
         let named = self.slips.get(&thing.0).map(|slip| self.named(thing, &slip.text)).unwrap_or_default();
         self.draft_sent(thing);
+        self.learns_from(thing);
         let slip = self.slip(thing);
+        let (guess, word, says) = (slip.guess.take(), slip.word.take(), slip.text.clone());
+        self.guess_was(guess, &says);
+        word.into_iter().for_each(|taken| self.words_were(taken));
+        let slip = self.slip(thing);
+        slip.hand.clear();
         slip.named.clear();
         let (mut text, mut files) = (std::mem::take(&mut slip.text), std::mem::take(&mut slip.files));
         let new = named.into_iter().map(|it| it.1).filter(|it| !files.contains(it));
@@ -502,6 +534,24 @@ impl Desk {
             self.remember_pick(h, pick)
         }
         self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how });
+        if let Some(was) = behind {
+            self.leaves_empty(thing, was);
+        }
+    }
+
+    /// What is sent from this new tab begins behind it (`stays`), or in it, as it does without a word.
+    pub fn begins_behind(&mut self, thing: ThingId, stays: bool) {
+        self.stays_new = stays.then_some(thing);
+    }
+
+    /// The session goes on behind an empty new tab, which stands where its own would, with its project and its model.
+    fn leaves_empty(&mut self, thing: ThingId, was: Slip) {
+        let new = ThingId(self.luck.id(self.now));
+        let slip = self.slip(new);
+        (slip.h, slip.project, slip.group, slip.pick, slip.picked) =
+            (was.h, was.project, was.group, was.pick, was.picked);
+        self.places.becomes(View::Thing(thing), View::New(new));
+        self.stale = true;
     }
 
     /// The person is done with what the agent waited for. What stands in the box stays there.
@@ -1047,6 +1097,13 @@ impl Desk {
         // Those of one session that work, and those that are done, in the order they were chosen in.
         type Named = Vec<(ThingId, String)>;
         let mut all: Vec<((ThingId, bool), Named)> = vec![];
+        // One that hears it by itself has a message of its own, and nobody stands in between.
+        let (own, helpers): (Vec<_>, Vec<_>) = helpers.iter().partition(|id| self.hears_itself(**id, text));
+        for id in &own {
+            let Some((from, name)) = self.thing(*id).and_then(|t| Some((t.from?, t.name.clone()))) else { continue };
+            let files = vec![format!("{HELPER}{id}")];
+            self.generated(from, &nova_model::for_helpers(&[&name], true, text), files, false);
+        }
         for t in helpers.iter().filter_map(|id| self.thing(*id)) {
             let Some(from) = t.from else { continue };
             let (key, one) = ((from, t.busy()), (t.id, t.name.clone()));
@@ -1055,7 +1112,7 @@ impl Desk {
                 None => all.push((key, vec![one])),
             }
         }
-        let mut now = !all.is_empty();
+        let mut now = !all.is_empty() || !own.is_empty();
         for ((from, works), all) in all {
             let waits = works && self.chat(from).is_some_and(|it| all.iter().any(|(id, _)| it.stands_still_for(*id)));
             let names: Vec<_> = all.iter().map(|(_, name)| name.as_str()).collect();
@@ -1064,6 +1121,17 @@ impl Desk {
             now &= !waits;
         }
         now
+    }
+
+    /// Its program takes words to this helper alone while it works. What could be a command there goes through its session.
+    pub fn hears_itself(&self, helper: ThingId, text: &str) -> bool {
+        let of = |t: &Thing| {
+            let Kind::Thread { pick: Some(pick) } = &t.kind else { return None };
+            let agent = nova_model::of_account(&pick.agent).0;
+            Some(self.agents(t.from?)?.iter().any(|it| it.name == agent && it.can.tells_helper))
+        };
+        let t = self.thing(helper).filter(|t| t.inside && t.busy());
+        !text.trim_start().starts_with('/') && t.and_then(of).unwrap_or_default()
     }
 
     /// The words that wait until this helper is done, with the messages of its session that have them.

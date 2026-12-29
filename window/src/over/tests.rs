@@ -71,6 +71,17 @@ fn what_is_said_over_another_program_stands_in_novas_one_talk() {
     assert_eq!(s.window.nova.desk.paper(nova).text, "and then");
 }
 
+/// Nothing stands beside its one talk, so nothing there offers a session that nobody would see.
+#[test]
+fn the_small_window_offers_no_session_beside() {
+    let large = Screen::new();
+    let mut s = small(&large);
+    s.press(".with-plus");
+    s.run(300.0);
+    let all = s.each(".pop:not(.closing) .mi");
+    assert!(!all.is_empty() && !all.iter().any(|it| it.contains(crate::panes::BESIDE_IT)), "{all:?}");
+}
+
 #[test]
 fn what_else_is_opened_from_it_opens_in_the_large_window() {
     let large = Screen::new();

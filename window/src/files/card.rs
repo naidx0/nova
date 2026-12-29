@@ -35,7 +35,7 @@ const ROOM: [f32; 2] = [132.0, 84.0];
 /// A new picture replaces just the oldest one at capacity.
 pub(super) const KEPT: usize = 80;
 /// And so much memory. The disk has them all.
-pub(super) const WEIGH: usize = 24 << 20;
+pub(super) const WEIGH: usize = 8 << 20;
 /// Until a page that had nothing on it is looked at once more.
 const AGAIN: std::time::Duration = std::time::Duration::from_millis(1_500);
 /// So many stand beside each other. The rest comes with a press.
@@ -324,7 +324,7 @@ fn page(nova: &mut Nova, id: String, url: String, points: [f32; 2], more: u32, k
             }
             Some(it) if !blank(&it) => {
                 _ = std::thread::spawn(move || {
-                    let got = Got::Picture(Seen::dots(pages::no_wider(it, 1_000)));
+                    let got = of_a_site(it, points);
                     kept.iter().for_each(|at| small::write(at, &got));
                     post.send(move |n| came(n, id, Some(got)));
                 })
@@ -332,6 +332,12 @@ fn page(nova: &mut Nova, id: String, url: String, points: [f32; 2], more: u32, k
             _ => {}
         }
     });
+}
+
+/// With as many dots as the small picture of a file has at most.
+fn of_a_site(it: PremulBitmap, points: [f32; 2]) -> Got {
+    let most = (points[0] * 4.0).clamp(512.0, 1_000.0);
+    Got::Picture(Seen::dots(pages::no_wider(it, 1_000)).fitting([most; 2]))
 }
 
 /// A page that has drawn nothing yet: one colour everywhere. It is no picture of anything.
@@ -545,5 +551,19 @@ mod tests {
         fresh(nova, KEPT + 1);
         assert_eq!(nova.see::<Files>().small.len(), KEPT);
         assert!(!nova.see::<Files>().small.contains_key("thumb-1"));
+    }
+
+    /// It had 1,000 across for a card of 132 points: 2.4 MB, and as much again at the graphics card.
+    #[test]
+    fn the_picture_of_a_site_has_no_more_dots_than_that_of_a_file() {
+        let dots = |points| {
+            let pixels = vec![PremulRgba8([200, 100, 0, 255]); 2_000 * 1_180];
+            match of_a_site(PremulBitmap { width: 2_000, height: 1_180, pixels }, points) {
+                Got::Picture(Seen { is: read::Drawn::Dots(it), .. }) => [it.width, it.height],
+                _ => [0, 0],
+            }
+        };
+        assert_eq!(dots(ROOM), [528, 312]);
+        assert_eq!(dots(super::super::kept::ROOM), [1_000, 590]);
     }
 }

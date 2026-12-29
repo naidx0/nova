@@ -198,9 +198,9 @@ pub const SLACK: &str = "https://slack.com/api";
 /// Nova's own number there, once it is in Slack's Marketplace: outside of that one app for everybody gets 15 messages a
 /// minute. It is no secret, as it stands in every link that signs somebody in.
 pub const SLACK_APP: &str = "";
-/// Until then each person has an app of their own there, which Nova fills in. Off until it is decided whether Nova may do so
-/// under Slack's terms on templates for apps: https://slack.com/terms-of-service/api, "Commercial Distribution".
-pub const SLACK_OWN: bool = false;
+/// Until then each person has an app of their own there, which Nova fills in. Decided on 29 December 2026, with Slack's terms
+/// on templates for apps in view: https://slack.com/terms-of-service/api, "Commercial Distribution".
+pub const SLACK_OWN: bool = true;
 /// It sends the browser back only to an address that it knows before: these three, should somebody else have one.
 pub const SLACK_PORTS: [u16; 3] = [47823, 47824, 47825];
 /// What Nova may read there, and what it needs to answer. All of it as the person, and never as a robot of its own.

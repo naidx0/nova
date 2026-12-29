@@ -17,7 +17,7 @@ use crate::nova::{Nova, box_id, now};
 use crate::pages::{self, Hit, Is};
 use crate::press::{drawn_in, focus, opens, press, soon};
 use crate::start::Icon;
-use crate::talk::{self, folders, models, projects};
+use crate::talk::{self, compose, folders, models, projects};
 use crate::top::bundles;
 use crate::{control, marks, plugs, rove, terminal};
 
@@ -301,6 +301,9 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                         <div on:pointermove={move |doc: &mut Document, _: &mut Event| { let to = to.clone(); soon(doc, move |n| pages::near(n, &to)) }}>{|doc: &mut Document, at| one(doc, at, nova, thing, way, if turns == Some(i) { "Tab" } else if i == meant { "Enter" } else if i == meant + 1 { "Down" } else { "" })}</div>
                     }
                 </div>
+                if !web && ways.get(meant) == Some(&Way::Ask) {
+                    <p class="begins-behind"><span class="tab-key">{crate::keys::here("Ctrl+Enter")}</span>"begins it and stays here"</p>
+                }
             }
             if web && blank { {|doc: &mut Document, at| bundles::kept(doc, at, nova)} }
         </div>
@@ -479,6 +482,12 @@ pub fn kinds(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
         (format!("new-{}", it.key), it.icon, is.name, Rc::new(|n, thing| plugs::begin(n, thing, is)))
     });
     all.splice(3..3, plugs);
+    // Who answers stands in the box, with the sign of its agent. Here it is the way back from a page, and to who could answer.
+    // While it looks for them the box says that, and nothing moves when it knows.
+    let says = compose::says_who(nova, thing) || nova.desk.looks_for_agents(thing);
+    if !web && crate::first::minute(nova, thing).is_none() && !nova.desk.nobody(thing) && says {
+        all.retain(|it| it.0 != "new-agent");
+    }
     // What the box is for as it stands.
     let is_for = |id: &str| match id {
         "new-page" => Some(web),

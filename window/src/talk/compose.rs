@@ -1,7 +1,7 @@
 //! The box: one calm surface with the words and below them what goes with them. Above it only words float.
 
 use nova_desk::went::{Lies, about_of};
-use nova_desk::{Round, Shape, View, words};
+use nova_desk::{Leads, Round, Shape, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
@@ -12,6 +12,7 @@ use super::ask::{self, Asked};
 use super::crew::{self, Crew};
 use super::{given, goal, going::Going, helps, names, prints, sees, swap, voice, waits};
 use crate::float::Under;
+use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
 use crate::press::{drawn, focus, hand, item, open, opens, press};
@@ -90,7 +91,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let says =
         ready.is_some() || new && own && !asked.open() && nova.desk.is_new() && nova.desk.looks_for_agents(thing);
     let first = crate::first::minute(nova, thing).filter(|_| !asked.open());
-    // A helper within a program hears nobody but that. In the place of the box stands what it does.
+    // A session begins with who answers, and that is all there is to choose.
+    let begins = nova.desk.pick_of(thing).filter(|_| new).map(|it| it.agent);
+    // A helper within a program has a box of its own. In the place of the box stands what it does.
     let inside = nova.desk.thing(thing).is_some_and(|it| it.inside);
     if inside {
         return looks_on(doc, dock, nova, thing, asked);
@@ -165,12 +168,13 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 on:input={move |doc: &mut Document, ev: &mut Event| {
                     helps::typed(doc, ev.current);
                     let text = doc.input_value(ev.current).to_owned();
+                    let ours = helps::ours(doc, ev.current, &text);
                     // The desk has these words from now on. Else the kit takes the next empty box for the one before them.
                     doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
                     hand(doc, move |n| {
                         if text.is_empty() { fresh::forget(n); }
                         let was = n.desk.paper(thing).text.to_owned();
-                        n.act(|d| d.typed(thing, &text));
+                        helps::says(n, thing, &text, ours);
                         fresh::nears(n, thing);
                         fresh::completes(n, thing, &was);
                     });
@@ -185,7 +189,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         // A question over an empty field: its answers are next.
                         let stands = doc.state::<Answers>(ev.current).and_then(|it| it.stands);
                         let empty = doc.input_value(ev.current).is_empty();
-                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && focus(doc, &plans::start_id(thing)) || helps::take(doc, ev.current) {
+                        if stands.filter(|_| empty).is_some_and(|id| ask::enter(doc, id)) || empty && focus(doc, &plans::start_id(thing)) || helps::take(doc, ev.current, thing) {
                             ev.prevent();
                         } else if new && !page && !empty {
                             // Nothing is offered behind the caret, so it turns between the web and an agent.
@@ -251,6 +255,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         let own = doc.state::<Answers>(ev.current).and_then(|it| it.own);
                         if works && ev.mods.primary {
                             hand(doc, move |n| send_as(n, thing, own, Some(How::Next)));
+                        } else if new && ev.mods.primary {
+                            open(doc, move |n| send_behind(n, thing));
                         } else {
                             open(doc, move |n| send(n, thing, own));
                         }
@@ -284,13 +290,14 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     <span class="agents-come fades" role="status">{words::LOOKS_FOR_AGENTS}</span>
                 } else if let Some(it) = &first {
                     if let Some(says) = crate::first::waits_for(nova, thing, it) { <span class="agents-come fades" role="status">{says}</span> }
-                } else if own && (nova.desk.pick_of(thing).is_some() || nova.desk.who_should(thing).is_some()) {
-                    if !said && !with_all { {|doc: &mut Document, at| super::may::sign(doc, at, nova, thing)} }
+                } else if own && says_who(nova, thing) {
                     {|doc: &mut Document, at| swap::before(doc, at, nova, thing)}
                     <button id={format!("model-{thing}")} class="act bare model" aria-haspopup="dialog" aria-label={format!("Model {} {}", paper.model, paper.effort)}
                         on:click={press(move |n| super::models::open(n, thing))}>
+                        if let Some(it) = &begins { <i:{marks::agent(it)} class="model-sign"/> }
                         <span class="model-name">{&paper.model}</span>
                         if !paper.effort.is_empty() { <span class="effort fades">{&paper.effort}</span> }
+                        if begins.is_some() { <i:{Icon::ChevronDown12} class="small model-opens"/> }
                     </button>
                     {|doc: &mut Document, at| swap::now(doc, at, nova, thing)}
                 }
@@ -304,9 +311,6 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             </div>}
         </div>
         if !new && among.is_none() && nova.desk.nova() != Some(thing) { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
-        if new {
-            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, ready.is_some() && nova.desk.asks_may(thing), |doc, at| crate::control::may::once(doc, at, nova))}
-        }
         if new && !asked.open() && first.is_none() {
             if nova.desk.nobody(thing) && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
@@ -351,6 +355,14 @@ fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Opt
             }
         </button>
     )
+}
+
+/// The key that goes through what waits for the person.
+const WAITING: nova_desk::Key = nova_desk::Key { ctrl: true, cmd: false, shift: true, alt: false, name: "a" };
+
+/// Where that key leads, said only over the box that one writes in. A new tab has those that wait under its box.
+pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
+    (nova.desk.front() == View::Thing(thing)).then(|| nova.desk.key_leads()).flatten()
 }
 
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
@@ -411,8 +423,14 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         now
     };
     let away = nova.desk.gone_from(thing).filter(|_| nova.desk.thing(thing).is_some_and(|it| it.busy()));
-    let there =
-        away.is_some() || now.is_some() || doing.is_some() || goal.is_some() || crew.is_some() || !going.is_empty();
+    let leads = leads(nova, thing);
+    let there = leads.is_some()
+        || away.is_some()
+        || now.is_some()
+        || doing.is_some()
+        || goal.is_some()
+        || crew.is_some()
+        || !going.is_empty();
     let watched = crew.as_ref().filter(|_| crew::shown(nova, thing));
     // While it only waits for who helps the line is about them, and their sign does not say it a second time.
     let helps = crew
@@ -432,7 +450,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         <div class="over-slot"></div>
                     </div>
                 </div>
-                <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none()}>
+                <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
                     if let Some((says, since)) = &away {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::still(doc, at)}<span class="talk-since">{|doc: &mut Document, at| clock::short(doc, at, *since)}</span><span class="fades">{says}</span></div>
                     } else if let Some((since, says)) = now.as_ref().filter(|_| !helps.is_empty()) {
@@ -474,6 +492,12 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         }
                         if let Some(plan) = offer.filter(|_| page) { {|doc: &mut Document, at| plans::actions(doc, at, plan, false)} }
                     }
+                    if let Some(leads) = &leads {
+                        <button class="key-leads" class:calls-you={matches!(leads, Leads::On(_))} on:click={press(|n| crate::keys::does(n, WAITING))}>
+                            <span class="fades">{match leads { Leads::On(1) => "1 waits for you".into(), Leads::On(many) => format!("{many} wait for you"), Leads::Back(to) => format!("Back to {to}") }}</span>
+                            <span class="tab-key">{crate::keys::here("Ctrl+Shift+A")}</span>
+                        </button>
+                    }
                     if crew.is_some() && (helps.is_empty() || !alone) || !going.is_empty() {
                         <div class="over-signs">
                             if let Some(it) = crew.as_ref().filter(|_| helps.is_empty() || !alone) { {|doc: &mut Document, at| it.sign(doc, at, nova, thing, helps.is_empty())} }
@@ -492,7 +516,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
 }
 
 /// The box of a helper within a program: over it what it does now and how long, in it words for it, which go through its
-/// session, because it hears nobody else. Under them whose it is, and Stop where its program can end it alone.
+/// session, unless its program lets it hear them itself. Under them whose it is, and Stop where its program can end it alone.
 fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> Places {
     let mut places = Places {
         question: NodeId::default(),
@@ -512,6 +536,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let stops = nova.desk.stops_helper(thing).zip(from);
     let paper = nova.desk.paper(thing);
     let written = !paper.text.trim().is_empty();
+    let itself = nova.desk.hears_itself(thing, &paper.text);
     let waits = nova.desk.waits_to_be_told(thing);
     let among = helpers::of(doc, dock);
     let hint = if among.is_some() { helpers::says_to(&it.does) } else { words::ADD_TO_IT.into() };
@@ -533,7 +558,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     on:input={move |doc: &mut Document, ev: &mut Event| {
                         let text = doc.input_value(ev.current).to_owned();
                         doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
-                        hand(doc, move |n| n.act(|d| d.typed(thing, &text)));
+                        hand(doc, move |n| helps::says(n, thing, &text, false));
                     }}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
                         ev.prevent();
@@ -544,7 +569,7 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             <div class="with">
                 if let Some(of) = among {
                     {|doc: &mut Document, at| helpers::to(doc, at, nova, of, Some(thing))}
-                    <span class="helpers-passed fades">{helpers::PASSED_ON}</span>
+                    if !itself { <span class="helpers-passed fades">{helpers::PASSED_ON}</span> }
                 } else if let Some(from) = from {
                     <button class="act looks-tell" title={format!("Go to {of}")} on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(from))))}><i:arrow-left/><span class="fades">{&of}</span></button>
                 }
@@ -567,9 +592,16 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     places
 }
 
+/// Whether the box can say who answers there, with the button that opens the models.
+pub fn says_who(nova: &Nova, thing: ThingId) -> bool {
+    nova.desk.pick_of(thing).is_some() || nova.desk.who_should(thing).is_some()
+}
+
 /// The words are seen in the talk of its session, which may not be in sight. Those that wait stand over the box.
 fn tells(nova: &mut Nova, thing: ThingId) {
-    let of = nova.desk.thing(thing).and_then(|it| it.from).and_then(|of| nova.desk.thing(of)).map(|it| it.name.clone());
+    let d = &nova.desk;
+    let itself = d.hears_itself(thing, &d.paper(thing).text);
+    let of = d.thing(thing).and_then(|it| if itself { Some(it) } else { d.thing(it.from?) }).map(|it| it.name.clone());
     if nova.act(|d| d.tell_helper(thing))
         && let Some(of) = of
     {
@@ -586,6 +618,11 @@ fn plus(nova: &mut Nova, thing: ThingId) {
         }),
         item(Icon::Plug, control::plus::NAME, move |n| control::plus::open(n, thing)),
     ];
+    // Nova's own talk stands on glass or in the small window, where nothing stands beside it.
+    if !nova.small && nova.desk.nova() != Some(thing) && nova.desk.has_room_beside() {
+        let begins = |n: &mut Nova| n.act_then_type(|d| d.begin_beside(None));
+        all.push(item(Icon::Split, crate::panes::BESIDE_IT, begins).keys(&here("Ctrl+D")));
+    }
     if windows::offers(nova) {
         all.insert(1, item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None)));
     }
@@ -623,7 +660,14 @@ pub fn turn(nova: &mut Nova) {
 
 /// Sends what is typed, or gives it as the answer to the question that stands there.
 pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
+    nova.act(|d| d.begins_behind(thing, false));
     send_as(nova, thing, own, None);
+}
+
+/// Out of a new tab, which stays as an empty one.
+fn send_behind(nova: &mut Nova, thing: ThingId) {
+    nova.act(|d| d.begins_behind(thing, true));
+    send_as(nova, thing, None, None);
 }
 
 /// `how`: with Enter into the work, and with Ctrl for when it is done.

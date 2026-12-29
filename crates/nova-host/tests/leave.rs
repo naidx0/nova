@@ -233,7 +233,8 @@ async fn an_idle_report_cannot_cut_off_a_new_turn_or_a_second_command() {
     pane.until("the shell", |p| p.frames > 0).await;
     let mut asks = Asks::other(folder.path()).await;
     let idle = Stays::Until { threads: 0, terminals: 1 };
-    assert_eq!(asks.hears().await, idle);
+    // What opened the shell can still be on its way when its first picture is here.
+    asks.until(idle).await;
     w.say(thing, "say started\nwait").await;
     w.until("the new turn", |w| w.words(thing) == ["started"]).await;
     asks.idle();

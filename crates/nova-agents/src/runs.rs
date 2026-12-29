@@ -88,9 +88,10 @@ pub fn bare(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\' | '`')).collect()
 }
 
-/// The program of an agent that is there.
+/// A program that Nova started, until the system has taken all of it away.
 struct Program {
-    session: Uuid,
+    /// Whose agent it is. Nothing: Nova itself asks it something.
+    session: Option<Uuid>,
     tree: Weak<Tree>,
     own: Own,
 }
@@ -100,40 +101,104 @@ pub(crate) type Own = Arc<OnceLock<Vec<u32>>>;
 
 static PROGRAMS: Mutex<Vec<Program>> = Mutex::new(vec![]);
 
-pub(crate) fn begins(env: &[(String, String)], tree: &Arc<Tree>) -> Own {
+pub(crate) fn session_in(env: &[(String, String)]) -> Option<Uuid> {
+    env.iter().find(|it| it.0 == SESSION).and_then(|it| it.1.parse().ok())
+}
+
+pub(crate) fn begins(session: Option<Uuid>, tree: &Arc<Tree>) -> Own {
     let own = Own::default();
-    let session = env.iter().find(|it| it.0 == SESSION).and_then(|it| it.1.parse().ok());
-    if let Some(session) = session {
-        #[cfg(target_os = "macos")]
-        tree.program().into_iter().for_each(|id| starts::watch(id, session));
-        let mut all = PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|it| it.tree.strong_count() > 0);
-        all.push(Program { session, tree: Arc::downgrade(tree), own: own.clone() });
+    #[cfg(target_os = "macos")]
+    if let (Some(session), Some(id)) = (session, tree.program()) {
+        starts::watch(id, session);
     }
+    let mut all = PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|it| it.tree.strong_count() > 0);
+    all.push(Program { session, tree: Arc::downgrade(tree), own: own.clone() });
     own
+}
+
+fn trees() -> Vec<(Option<Uuid>, Arc<Tree>)> {
+    let all = PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.iter().filter_map(|it| Some((it.session, it.tree.upgrade()?))).collect()
 }
 
 /// The program of each agent by its number, and on Windows all that it started.
 pub fn programs() -> Vec<(Uuid, Vec<u32>)> {
-    let all = PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner);
-    let one = |it: &Program| {
-        let tree = it.tree.upgrade()?;
+    let one = |(session, tree): (Option<Uuid>, Arc<Tree>)| {
         let more = if cfg!(windows) { tree.members().unwrap_or_default() } else { vec![] };
-        Some((it.session, tree.program().into_iter().chain(more).collect()))
+        Some((session?, tree.program().into_iter().chain(more).collect()))
     };
-    all.iter().filter_map(one).collect()
+    trees().into_iter().filter_map(one).collect()
 }
 
 /// Whether any agent's program is there. Without one, and without a job, nobody has to look.
 pub fn some() -> bool {
-    PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|it| it.tree.strong_count() > 0)
+    trees().iter().any(|it| it.0.is_some())
 }
 
-/// Whether anything on this computer runs from below this folder, whoever started it: its own file lies there, or a file
-/// that stands in its line, as with a script. One of another person says nothing of itself.
-pub fn uses(folder: &std::path::Path) -> bool {
+/// Until the system has taken away all that Nova has ended so far. A program is still there for a moment after its end, and
+/// holds its files.
+pub async fn gone() {
+    for (_, tree) in trees().into_iter().filter(|it| it.1.is_ended()) {
+        tree.gone().await;
+    }
+}
+
+/// Who has something that runs from below a folder.
+#[derive(Debug, Default, PartialEq)]
+pub struct Who {
+    /// The sessions whose agent's program that is, or was started by it.
+    pub agents: Vec<Uuid>,
+    /// Those of which something goes on there without that program.
+    pub left: Vec<Uuid>,
+    /// Nobody whom Nova knows: a terminal, say.
+    pub others: bool,
+}
+
+/// Looks through every program of this computer. One belongs to a folder when its own file lies there, or a file that stands
+/// in its line, as with a script. One of another person says nothing of itself. What Nova itself asks a program is no work of
+/// anybody and not among them, and what was ended belongs to whom it did until it is gone.
+pub fn who(folder: &std::path::Path) -> Who {
     let from = from(folder);
-    system::procs().iter().any(|it| from(it.id))
+    let (who, others) = known(&from);
+    if others.is_empty() {
+        return who;
+    }
+    // One that was on its way out in that moment is gone by now, and one that had just begun is known.
+    let (who, again) = known(&from);
+    Who { others: again.iter().any(|it| others.contains(it)), ..who }
+}
+
+/// The same, with the number and the birth of each that belongs to nobody.
+fn known(from: &impl Fn(u32) -> bool) -> (Who, Vec<(u32, i64)>) {
+    fn takes(there: &mut Vec<(u32, i64)>, ids: impl Iterator<Item = u32>) -> bool {
+        let (ids, all): (HashSet<u32>, _) = (ids.collect(), there.len());
+        there.retain(|it| !ids.contains(&it.0));
+        there.len() < all
+    }
+    // Before the look at what there is: one that ends meanwhile is still known.
+    let (mut who, trees) = (Who::default(), trees());
+    let procs = system::procs();
+    let mut there: Vec<_> = procs.iter().filter(|it| from(it.id)).map(|it| (it.id, it.born)).collect();
+    for (session, tree) in trees {
+        let group = procs.iter().filter(|it| cfg!(unix) && tree.program() == Some(it.group)).map(|it| it.id);
+        let below = system::members(&tree, &procs).unwrap_or_default();
+        if takes(&mut there, group.chain(below).chain(tree.ended())) {
+            who.agents.extend(session);
+        }
+    }
+    if !there.is_empty() {
+        for it in all() {
+            if takes(&mut there, it.all.iter().map(|it| it.id)) {
+                who.left.push(it.session);
+            }
+        }
+    }
+    for all in [&mut who.agents, &mut who.left] {
+        all.sort_unstable();
+        all.dedup();
+    }
+    (who, there)
 }
 
 /// Whether the process with this number runs from below this folder.
@@ -162,33 +227,48 @@ fn from(folder: &std::path::Path) -> impl Fn(u32) -> bool {
     }
 }
 
-/// The sessions whose agent's program runs from below this folder.
-pub fn sessions_of(folder: &std::path::Path) -> Vec<Uuid> {
-    let from = from(folder);
-    programs().into_iter().filter(|(_, all)| all.iter().any(|id| from(*id))).map(|(session, _)| session).collect()
+/// The programs of this computer and where they listen, looked at once for many questions.
+pub struct Look {
+    #[cfg(target_os = "macos")]
+    asked: Instant,
+    procs: Vec<Proc>,
+    doors: Doors,
 }
 
-/// All that runs for sessions now. It asks the system some hundred times and takes some milliseconds.
+impl Look {
+    pub fn now() -> Self {
+        Self {
+            #[cfg(target_os = "macos")]
+            asked: Instant::now(),
+            procs: system::procs(),
+            doors: Doors::now(),
+        }
+    }
+}
+
+/// All that runs for sessions now.
 pub fn all() -> Vec<Ran> {
-    #[cfg(target_os = "macos")]
-    let asked = Instant::now();
-    let procs = system::procs();
+    all_in(&Look::now())
+}
+
+pub fn all_in(look: &Look) -> Vec<Ran> {
+    let procs = &*look.procs;
     let by_id: HashMap<u32, &Proc> = procs.iter().map(|it| (it.id, it)).collect();
     // What belongs to an agent itself: its program, the group of that, and what it had started before anybody said anything.
     let (mut marks, mut own, mut groups, mut programs) =
         (HashMap::new(), HashSet::new(), HashSet::new(), HashSet::new());
     for it in PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner).iter() {
-        let Some(tree) = it.tree.upgrade() else { continue };
-        system::of_tree(&tree, it.session, &mut marks, &mut programs);
+        let Some((session, tree)) = it.session.zip(it.tree.upgrade()) else { continue };
+        system::of_tree(&tree, session, &mut marks, &mut programs);
         match it.own.get() {
             Some(ids) => own.extend(ids.iter().copied()),
             // Nobody said anything to it yet.
-            None => own.extend(below(&procs, |id| programs.contains(&id)).iter().map(|it| it.id)),
+            None => own.extend(below(procs, |id| programs.contains(&id)).iter().map(|it| it.id)),
         }
     }
     // And what those helpers start, whenever that is.
     let helpers: HashSet<u32> = own.difference(&programs).copied().collect();
-    own.extend(below(&procs, |id| helpers.contains(&id)).iter().map(|it| it.id));
+    own.extend(below(procs, |id| helpers.contains(&id)).iter().map(|it| it.id));
     programs
         .iter()
         .filter_map(|id| by_id.get(id))
@@ -197,13 +277,13 @@ pub fn all() -> Vec<Ran> {
     let ours = |it: &Proc| {
         it.id == std::process::id() || programs.contains(&it.id) || own.contains(&it.id) || groups.contains(&it.group)
     };
-    for it in &procs {
+    for it in procs {
         if let Some(mark) = system::mark(it) {
             marks.insert(it.id, mark);
         }
     }
     #[cfg(target_os = "macos")]
-    for (id, session) in starts::theirs(asked, &procs) {
+    for (id, session) in starts::theirs(look.asked, procs) {
         if by_id.get(&id).is_some_and(|it| !ours(it)) {
             marks.entry(id).or_insert(session);
         }
@@ -211,7 +291,7 @@ pub fn all() -> Vec<Ran> {
     // Some programs of the system do not show their environment, a shell above all. Then the mark is that of what it started,
     // of whoever started it, or of its group. An agent's program leads a group of its own, so this never leads to the engine.
     let me = std::process::id();
-    for it in &procs {
+    for it in procs {
         let Some(mark) = marks.get(&it.id).copied().filter(|_| cfg!(unix) && !ours(it)) else { continue };
         let mut at = it;
         while let Some(over) = by_id
@@ -233,17 +313,15 @@ pub fn all() -> Vec<Ran> {
         }
         None
     };
+    // The mark of each group that has one and no second.
+    let mut shared: HashMap<u32, Option<Uuid>> = HashMap::new();
+    for (it, mark) in procs.iter().filter_map(|it| Some((it, marked.get(&it.id)?))) {
+        shared.entry(it.group).and_modify(|one| *one = one.filter(|one| one == mark)).or_insert(Some(*mark));
+    }
     for it in procs.iter().filter(|it| !marked.contains_key(&it.id)) {
         let near = || {
-            let all: HashSet<Uuid> = procs
-                .iter()
-                .filter(|other| other.group == it.group)
-                .filter_map(|it| marked.get(&it.id).copied())
-                .collect();
-            all.iter()
-                .next()
-                .copied()
-                .filter(|_| all.len() == 1 && by_id.get(&me).is_none_or(|me| me.group != it.group))
+            let mark = shared.get(&it.group).copied().flatten();
+            mark.filter(|_| by_id.get(&me).is_none_or(|me| me.group != it.group))
         };
         if let Some(mark) = up(it).or_else(|| if cfg!(unix) { near() } else { None }) {
             marks.insert(it.id, mark);
@@ -272,8 +350,7 @@ pub fn all() -> Vec<Ran> {
         }
         one.all.push(**it);
     }
-    let doors = Doors::now();
-    let mut all: Vec<Ran> = commands.into_values().map(|it| it.seen(&doors)).collect();
+    let mut all: Vec<Ran> = commands.into_values().map(|it| it.seen(&look.doors)).collect();
     for one in &mut all {
         one.near = programs.contains(&one.root.parent);
         one.all.sort_by_key(|it| (it.born, it.id));
@@ -284,17 +361,16 @@ pub fn all() -> Vec<Ran> {
 
 /// What this program runs, say the shell of a terminal: all below it, and `itself` too when it is no more than one command.
 /// Nothing when its number belongs to another by now.
-pub fn within(session: Uuid, (program, born): (u32, i64), itself: bool) -> Option<Ran> {
-    let procs = system::procs();
-    let top = procs.iter().find(|it| it.id == program && it.born == born && born != 0)?;
-    let mut all = below(&procs, |id| id == program);
+pub fn within(look: &Look, session: Uuid, (program, born): (u32, i64), itself: bool) -> Option<Ran> {
+    let top = look.procs.iter().find(|it| it.id == program && it.born == born && born != 0)?;
+    let mut all = below(&look.procs, |id| id == program);
     // In the group of a shell are only its helpers for the prompt.
     all.retain(|it| itself || cfg!(windows) || it.group != top.group);
     if itself {
         all.push(*top)
     }
     let root = if itself { *top } else { *all.iter().min_by_key(|it| (it.id != it.group, it.born, it.id))? };
-    Some(Ran { session, all, ..Ran::of(root) }.seen(&Doors::now()))
+    Some(Ran { session, all, ..Ran::of(root) }.seen(&look.doors))
 }
 
 /// The commands that an agent's program runs now, each with all that it started. `known`: its own helpers, whose children
@@ -326,6 +402,25 @@ fn ids_under(program: u32, born: Option<i64>, procs: &[Proc]) -> Vec<u32> {
         return vec![];
     }
     std::iter::once(program).chain(below(procs, |id| id == program).iter().map(|it| it.id)).collect()
+}
+
+/// This program, all below it and all of its group. Nothing when its number belongs to somebody else.
+#[cfg(unix)]
+pub(crate) fn whole(program: u32, born: Option<i64>) -> Vec<Proc> {
+    let procs = system::procs();
+    let ids = ids_under(program, born, &procs);
+    // It may be on its way out, and in no list any more.
+    let itself = Proc { id: program, parent: 0, group: program, born: born.unwrap_or(0) };
+    let mut all = if ids.is_empty() { vec![] } else { vec![itself] };
+    let theirs = |it: &Proc| !ids.is_empty() && (ids.contains(&it.id) || it.group == program);
+    all.extend(procs.into_iter().filter(|it| it.id != program && theirs(it)));
+    all
+}
+
+/// Whether the system has taken this one away, with all that it had open.
+#[cfg(unix)]
+pub(crate) fn is_over(it: &Proc) -> bool {
+    system::is_over(it)
 }
 
 /// Ends it at once with all that it started so far, and does not look what came of it.
@@ -399,8 +494,8 @@ pub fn pretends(command: &str, folder: &std::path::Path, env: &[(String, String)
     it.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     let mut child = nova_first::alone(|| it.spawn())?;
     let tree = Arc::new(Tree::apart(&child)?);
-    if cfg!(windows) {
-        _ = begins(env, &tree).set(vec![]);
+    if let (true, Some(session)) = (cfg!(windows), session_in(env)) {
+        _ = begins(Some(session), &tree).set(vec![]);
     }
     tokio::spawn(async move { child.wait().await });
     Ok(Started(tree))
@@ -630,10 +725,9 @@ mod unix {
         tree.program().filter(|_| !procs.is_empty()).map(|it| ids_under(it, tree.born(), procs))
     }
 
-    /// The list of programs has one until all that it had open is closed.
     #[cfg(not(target_os = "macos"))]
-    pub fn is_over(_: &Proc) -> bool {
-        true
+    pub fn is_over(it: &Proc) -> bool {
+        born(it.id).is_none_or(|born| born != it.born)
     }
 
     pub fn end(it: &Proc, hard: bool) {
@@ -649,83 +743,77 @@ mod unix {
 mod system {
     pub use super::unix::*;
     use super::*;
-    use std::{mem::MaybeUninit, ptr::null_mut};
+    use std::ptr::null_mut;
 
-    pub fn procs() -> Vec<Proc> {
-        // SAFETY: without room it says how many there are; then the size is that of the room, in bytes.
-        let ids = unsafe {
-            let many = libc::proc_listallpids(null_mut(), 0).max(0) as usize + 64;
-            let mut ids = vec![0i32; many];
-            let got = libc::proc_listallpids(ids.as_mut_ptr().cast(), size_of_val(&*ids) as i32);
-            ids.truncate(got.max(0) as usize);
-            ids
-        };
-        ids.into_iter().filter(|id| *id > 1).filter_map(proc).collect()
+    /// Whether it is there, still closes what it has open, or only waits to be taken away.
+    #[derive(PartialEq)]
+    enum Stands {
+        There,
+        Ends,
+        Ended,
     }
 
-    /// Nothing of one that has ended and only waits to be taken away.
-    fn proc(id: i32) -> Option<Proc> {
-        let mut it = MaybeUninit::<libc::proc_bsdinfo>::uninit();
-        let size = size_of_val(&it) as i32;
-        // SAFETY: the size is that of the record, and it is read only when all of it was written.
-        let it = unsafe {
-            if libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, it.as_mut_ptr().cast(), size) != size {
-                return foreign(id);
-            }
-            it.assume_init()
+    /// All that are there, of other people too, such as what `sudo` runs. One question for all of them is a tenth of the work
+    /// of one for each.
+    pub fn procs() -> Vec<Proc> {
+        let all = asks(&mut [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL]).unwrap_or_default();
+        let there = all.chunks_exact(RECORD).map(read).filter(|it| it.1 == Stands::There && it.0.id > 1);
+        there.map(|it| it.0).collect()
+    }
+
+    /// `kinfo_proc` of the system, in bytes.
+    const RECORD: usize = 648;
+
+    /// Since when it is there, in seconds and millionths, then its signs, how it stands, its number, that of whoever started
+    /// it and that of its group.
+    fn read(record: &[u8]) -> (Proc, Stands) {
+        const EXITS: i32 = 0x2000;
+        let number = |at: usize| i32::from_ne_bytes(record[at..at + 4].try_into().unwrap());
+        let seconds = i64::from_ne_bytes(record[..8].try_into().unwrap());
+        let stands = match (u32::from(record[36]), number(32) & EXITS) {
+            (libc::SZOMB, _) => Stands::Ended,
+            (_, EXITS) => Stands::Ends,
+            _ => Stands::There,
         };
-        if it.pbi_status == libc::SZOMB {
-            return None;
+        let born = seconds * 1_000 + i64::from(number(8)) / 1_000;
+        (Proc { id: number(40) as u32, parent: number(560) as u32, group: number(564) as u32, born }, stands)
+    }
+
+    fn record(id: u32) -> Option<(Proc, Stands)> {
+        let said = asks(&mut [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, id as i32])?;
+        said.get(..RECORD).map(read)
+    }
+
+    /// What the system says to this, all of it.
+    fn asks(what: &mut [i32]) -> Option<Vec<u8>> {
+        let mut says = |room: *mut u8, size: &mut usize| {
+            // SAFETY: the size is that of the room, in bytes; without room it says how much it needs.
+            unsafe { libc::sysctl(what.as_mut_ptr(), what.len() as u32, room.cast(), size, null_mut(), 0) == 0 }
+        };
+        // It may be more by now than it was a moment ago.
+        for _ in 0..4 {
+            let mut size = 0;
+            if !says(null_mut(), &mut size) {
+                return None;
+            }
+            let mut room = vec![0u8; size + size / 8 + 256];
+            size = room.len();
+            if says(room.as_mut_ptr(), &mut size) {
+                room.truncate(size);
+                return Some(room);
+            }
         }
-        let born = it.pbi_start_tvsec as i64 * 1_000 + it.pbi_start_tvusec as i64 / 1_000;
-        Some(Proc { id: id as u32, parent: it.pbi_ppid, group: it.pbi_pgid, born })
+        None
     }
 
     /// One that is ending is in no list any more, and still closes what it has open. The record of the system has it until
     /// that is done.
     pub fn is_over(it: &Proc) -> bool {
-        record(it.id).is_none_or(|(born, ended)| ended || it.born != 0 && born != it.born)
+        record(it.id).is_none_or(|(now, stands)| stands == Stands::Ended || it.born != 0 && now.born != it.born)
     }
 
     pub fn birth(id: u32) -> Option<i64> {
-        Some(record(id)?.0)
-    }
-
-    /// Since when it is there, and whether it has ended and only waits to be taken away.
-    fn record(id: u32) -> Option<(i64, bool)> {
-        // `kinfo_proc`: since when it is there, in seconds and millionths, then at 36 how it stands.
-        let mut record = [0u8; 648];
-        let mut size = record.len();
-        let mut what = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, id as i32];
-        // SAFETY: the size is that of the room, in bytes.
-        let said =
-            unsafe { libc::sysctl(what.as_mut_ptr(), 4, record.as_mut_ptr().cast(), &raw mut size, null_mut(), 0) };
-        if said != 0 || size < record.len() {
-            return None;
-        }
-        let seconds = i64::from_ne_bytes(record[..8].try_into().unwrap());
-        let millionths = i32::from_ne_bytes(record[8..12].try_into().unwrap());
-        let born = seconds * 1_000 + i64::from(millionths) / 1_000;
-        Some((born, u32::from(record[36]) == libc::SZOMB))
-    }
-
-    /// One of somebody else, such as what `sudo` runs. The system says less of it here; its record says since when it is there.
-    fn foreign(id: i32) -> Option<Proc> {
-        let mut it = MaybeUninit::<libc::proc_bsdshortinfo>::uninit();
-        let size = size_of_val(&it) as i32;
-        // SAFETY: as above.
-        let it = unsafe {
-            if libc::proc_pidinfo(id, libc::PROC_PIDT_SHORTBSDINFO, 0, it.as_mut_ptr().cast(), size) != size {
-                return None;
-            }
-            it.assume_init()
-        };
-        (it.pbsi_status != libc::SZOMB).then_some(Proc {
-            id: id as u32,
-            parent: it.pbsi_ppid,
-            group: it.pbsi_pgid,
-            born: birth(id as u32).unwrap_or(0),
-        })
+        Some(record(id)?.0.born)
     }
 
     pub fn mark(it: &Proc) -> Option<Uuid> {
@@ -745,21 +833,7 @@ mod system {
 
     /// What it was started with, and its environment: how many words, its file, zeros, the words, the environment.
     fn said(id: u32) -> Option<(Vec<String>, Vec<u8>)> {
-        let mut what = [libc::CTL_KERN, libc::KERN_PROCARGS2, id as i32];
-        let mut size = 0;
-        // SAFETY: without room it says how much it needs; then the size is that of the room, in bytes.
-        let mut all = unsafe {
-            if libc::sysctl(what.as_mut_ptr(), 3, null_mut(), &raw mut size, null_mut(), 0) != 0 {
-                return None;
-            }
-            let mut all = vec![0u8; size + 256];
-            size = all.len();
-            if libc::sysctl(what.as_mut_ptr(), 3, all.as_mut_ptr().cast(), &raw mut size, null_mut(), 0) != 0 {
-                return None;
-            }
-            all.truncate(size);
-            all
-        };
+        let mut all = asks(&mut [libc::CTL_KERN, libc::KERN_PROCARGS2, id as i32])?;
         let many = i32::from_ne_bytes(all.get(..4)?.try_into().ok()?).max(0) as usize;
         let file = all[4..].iter().position(|c| *c == 0)? + 4;
         let mut at = file + all[file..].iter().position(|c| *c != 0)?;
@@ -776,6 +850,8 @@ mod system {
 #[cfg(all(unix, not(target_os = "macos")))]
 mod system {
     pub use super::unix::*;
+    // The one above has this name too.
+    pub use super::unix::is_over;
     use super::*;
     use std::fs;
 
@@ -954,7 +1030,7 @@ mod tests {
         let mut all: Vec<_> = (0..200)
             .map(|_| {
                 let began = Instant::now();
-                assert!(!uses(folder.path()));
+                assert_eq!(who(folder.path()), Who::default());
                 began.elapsed().as_secs_f64() * 1e3
             })
             .collect();
@@ -1004,11 +1080,11 @@ mod tests {
         for old in [real - 1, 0] {
             cut(&Ran::of(is(old)));
             stop(&Ran::of(is(old)));
-            assert!(within(Uuid::nil(), (id, old), true).is_none());
+            assert!(within(&Look::now(), Uuid::nil(), (id, old), true).is_none());
             assert!(ids_under(id, Some(old), &system::procs()).is_empty());
         }
         assert_eq!(theirs.try_wait().unwrap(), None, "it was ended");
-        assert!(within(Uuid::nil(), (id, real), true).is_some());
+        assert!(within(&Look::now(), Uuid::nil(), (id, real), true).is_some());
         // One whose parent has gone since is still the same.
         assert!(stop(&Ran::of(is(real))));
         assert!(theirs.wait().unwrap().code().is_none());

@@ -1,7 +1,7 @@
 //! What Nova can read by itself at a service, for the Inbox: one sentence for the person, and a few lines to send along when
 //! it cannot. There is nothing of theirs in either.
 
-use crate::{services, words};
+use crate::{Desk, services, words};
 use nova_model::{
     Server,
     servers::{Brings, Went},
@@ -11,7 +11,56 @@ use nova_model::{
 const MOST: usize = 60;
 
 /// Those that bring something. The others are only the way there.
-const NEWS: [&str; 5] = ["issues", "comments", "errors", "deployments", "messages"];
+const NEWS: [&str; 6] = ["issues", "pages", "comments", "errors", "deployments", "messages"];
+
+/// What comes from each, one of it and several.
+const BROUGHT: [(&str, &str, &str); 5] = [
+    ("linear", "issue", "issues"),
+    ("notion", "page", "pages"),
+    ("sentry", "error", "errors"),
+    ("vercel", "failed build", "failed builds"),
+    ("slack", "talk", "talks"),
+];
+
+/// What the row of a service of our list says of it, and whether nothing could be loaded there. Nothing: it is none of them.
+pub fn row(d: &Desk, it: &Server) -> Option<(String, bool)> {
+    let key = services::known(it)?.key;
+    let Some((_, one, many)) = BROUGHT.iter().find(|of| of.0 == key).filter(|_| it.mail == Some(true)) else {
+        return it.is_open().then(|| ("Your agents can use it".into(), false));
+    };
+    if failed(it) {
+        return Some((format!("Its {many} did not load"), true));
+    }
+    let came = d.came();
+    let wrong = |of: &[&str]| it.brings.iter().find(|one| !reads(one) && of.contains(&&*one.what));
+    let lacks = wrong(&NEWS).map(|one| &*one.what).or(wrong(&["people"]).map(|_| "names"));
+    // The Inbox counts all that are connected there together, so its number is none of a single row.
+    let same = |one: &&&Server| one.mail == Some(true) && services::known(one).is_some_and(|it| it.key == key);
+    let alone = d.servers().iter().filter(same).count() < 2;
+    Some((
+        if it.brings.is_empty() {
+            format!("Loading its {many}")
+        } else if came.stream().is_none() || !alone {
+            lacks.map_or(format!("New {many} come to the Inbox"), |it| format!("Its {it} did not load"))
+        } else {
+            let open = came.feed(key).map_or(0, |feed| feed.open) as usize;
+            match lacks {
+                Some(lacks) => format!("{}, {lacks} did not load", words::many(open, one, many)),
+                // What was old when one connected is there, too, and is no news.
+                None if open == 0 => format!("No new {many}"),
+                None => format!("{} in the Inbox", words::many(open, one, many)),
+            }
+        },
+        false,
+    ))
+}
+
+/// Nothing can come from there: one of its calls went wrong, and no other one brings something. Without the names of people
+/// it still does.
+fn failed(it: &Server) -> bool {
+    let good = it.brings.iter().any(|one| reads(one) && NEWS.contains(&&*one.what));
+    !good && it.brings.iter().any(|one| !reads(one) && one.what != "people")
+}
 
 /// Nothing before it looked there.
 pub fn says(it: &Server) -> Option<String> {
@@ -48,7 +97,7 @@ pub fn report(it: &Server) -> String {
             Went::NoTool => "no tool with that name".into(),
             Went::Changes => "does not say that it only reads".into(),
             Went::Wants(what) => format!("wants to be told {}", what.join(", ")),
-            Went::Refused => "the service said no".into(),
+            Went::Refused => "the service said no, or nothing".into(),
             Went::Strange(what) => format!("not read, its answer has no {}", what.join(", ")),
             Went::Lacks(what) => format!("read, but its answer has no {}", what.join(", ")),
         };

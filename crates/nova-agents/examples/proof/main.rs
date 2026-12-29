@@ -771,6 +771,7 @@ impl Talk {
                 }
                 Event::Plan(plan) => turn.plan = Some(plan),
                 Event::Told { .. }
+                | Event::Heard(_)
                 | Event::NotAsked(_)
                 | Event::Fill(_)
                 | Event::Forbidden(_)

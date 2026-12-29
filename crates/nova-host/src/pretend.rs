@@ -6,7 +6,7 @@
 //! `stream <seconds>` (an answer with a list, code and a table, in bursts as the real ones send it; `\n` in `say` is a new
 //! line too), `run <command>` (starts and goes on), `ran <command> => <what it
 //! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `serve <command>` (really
-//! starts it in the background, as an agent leaves a server behind), `read <a, b, c>` (those files, one after the other), `search <a, b>`, `plan <a, b, c>`, `ask <command>`,
+//! starts it in the background, as an agent leaves a server behind), `holds <command>` (the same, but it ends with the agent's program), `read <a, b, c>` (those files, one after the other), `search <a, b>`, `plan <a, b, c>`, `ask <command>`,
 //! `edit <path> <words>` (writes that file, `\n` is a new line; `edit <path> <old> => <new>` changes words in it, and
 //! `edit <path> <= <file>` makes it what that one is),
 //! `quiet <path> <words>` (the same, and does not say so),
@@ -56,7 +56,7 @@
 //! taking the first away. With a file `cannot-steer` it hears nothing while it works, and with a file `leaves-out` it gives no words back. With a file `keeps` it keeps for good what it was told at its start, as an ACP agent does.
 //!
 //! A file `agents.json` beside it lists more agents that are not real, as they look now: `[{"name", "label", "version",
-//! "signed_in", "sign_in", "tried", "says_who", "hangs", "talks", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+//! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
 //! the file no longer says so. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
@@ -302,7 +302,6 @@ impl Agent for MadeUp {
                 label: text("label").unwrap_or_else(|| self.name.clone()),
                 version: text("version").filter(|_| !nova_agents::process::is_out(&self.program)),
                 signed_in: it["signed_in"].as_bool(),
-                tried: text("tried").unwrap_or_default(),
                 says_who: it["says_who"] != false,
                 waits: it["waits"] == true,
                 // Never the real one.
@@ -310,6 +309,15 @@ impl Agent for MadeUp {
                 renewed: it["renewed"].as_i64(),
                 stuck: text("stuck").unwrap_or_default(),
                 renew: text("renew").unwrap_or_default(),
+                newer: text("newer").unwrap_or_default(),
+                program: text("program").unwrap_or_default(),
+                others: it["others"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(Into::into)
+                    .collect(),
                 retires: serde_json::from_value(it["retires"].clone()).unwrap_or_default(),
                 ..is
             };
@@ -419,6 +427,8 @@ impl Pretend {
                         thoughts: 0,
                         ran: vec![],
                         started: vec![],
+                        #[cfg(unix)]
+                        held: vec![],
                         goes_on: vec![],
                         asked: HashMap::new(),
                         offers: start.offers,
@@ -481,7 +491,6 @@ impl Pretend {
                 offers: true,
                 ..Can::default()
             },
-            tried: String::new(),
             says_who: true,
             sign_in: String::new(),
             ..AgentInfo::default()
@@ -795,6 +804,9 @@ struct Talk {
     ran: Vec<(String, bool)>,
     /// Real programs that it left running.
     started: Vec<nova_agents::runs::Started>,
+    /// Ends with this.
+    #[cfg(unix)]
+    held: Vec<tokio::process::Child>,
     /// Those that run on behind, by their parts.
     goes_on: Vec<(String, Call)>,
     /// Its helpers, by the names that the script gives them.
@@ -928,7 +940,7 @@ impl Talk {
                         Ok(()) => continue,
                         Err(_) => return,
                     },
-                    Some(Tell::Steer { key, .. }) => {
+                    Some(Tell::Steer { key, .. } | Tell::ToHelper { key, .. }) => {
                         if self.tell(Event::Steered { key, taken: false }).await.is_err() {
                             return;
                         }
@@ -1091,10 +1103,20 @@ impl Talk {
                 "run" | "ran" => self.call(rest, step == "run", times).await?,
                 "prints" => self.prints(rest).await?,
                 "behind" => self.behind(rest).await?,
-                "serve" => {
+                "serve" | "holds" => {
                     let env = self.tools.as_ref().map_or(vec![], |it| it.env.clone());
-                    match nova_agents::runs::pretends(rest, &self.folder, &env) {
-                        Ok(it) => self.started.push(it),
+                    #[cfg(unix)]
+                    if step == "holds" {
+                        let mut it = tokio::process::Command::new("sh");
+                        it.args(["-c", &format!("exec {rest}")]).current_dir(&self.folder).envs(env.iter().cloned());
+                        it.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+                        let child = nova_first::alone(|| it.process_group(0).kill_on_drop(true).spawn());
+                        self.held.extend(child);
+                    }
+                    let holds = cfg!(unix) && step == "holds";
+                    let started = (!holds).then(|| nova_agents::runs::pretends(rest, &self.folder, &env));
+                    match started.transpose() {
+                        Ok(it) => self.started.extend(it),
                         Err(why) => self.words(&format!("Could not start: {why}")).await?,
                     }
                     let call = Call {
@@ -1694,6 +1716,7 @@ impl Talk {
                 Ok(None)
             }
             Tell::Steer { key, text, .. } => self.reads(key, &text).await.map(|()| None),
+            Tell::ToHelper { key, .. } => self.tell(Event::Steered { key, taken: false }).await.map(|()| None),
             Tell::TakeBack { key } if self.log.0.with_file_name("leaves-out").exists() => {
                 self.log.note("told to leave it out");
                 self.left.push(key);

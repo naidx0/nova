@@ -5,7 +5,7 @@ use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::{FEW, NARROW};
 use crate::nova::box_id;
-use crate::talk::tests::{job, thing};
+use crate::talk::tests::{asks_for_a_sign_in, hears_in, job, thing};
 use crate::tests::Screen;
 
 /// So many in one session, called "Part 1" and so on, and the list of them beside it.
@@ -239,6 +239,31 @@ fn an_answer_goes_to_the_one_it_was_asked_by() {
     strikes(&mut s, '2');
     s.until("nobody asks", |s| asks(s) == 0);
     s.until("it heard that", |s| s.each(".helpers .answered").iter().any(|it| it.contains("Not yet")));
+}
+
+/// A digit answers a question there at once. What wants to run a command or to use a sign-in is no such question.
+#[test]
+fn no_digit_allows_what_a_helper_wants_to_do() {
+    for (signs, answers) in [(false, &["Allow", "Do not allow"][..]), (true, &nova_model::SITE_MAY[..])] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+        s.say(&format!("{}say It asks.", start("Cleaner", "ask rm -r old")));
+        let of = thing(&s);
+        s.until("it asks", |s| s.window.nova.desk.helpers_of(of).iter().any(|it| it.asks));
+        let helper = s.window.nova.desk.helpers_of(of)[0].thing.unwrap();
+        s.window.nova.act_then_type(|d| d.view_beside(of, View::Helpers(of)));
+        s.until("its question", |s| !s.all(".helpers .question .pill").is_empty());
+        if signs {
+            hears_in(&mut s, helper, [asks_for_a_sign_in()]);
+            s.until("the other question", |s| s.all(".helpers .question:not(.question-goes) .pill").len() == 3);
+        }
+        s.run(700.0);
+        assert_eq!(s.each(".helpers .question .pill"), answers);
+        // Nothing was written there yet, so a digit that is an answer would be given now.
+        strikes(&mut s, '1');
+        s.run(300.0);
+        assert_eq!((s.window.nova.desk.questions(helper).len(), s.typed(".helpers textarea.field")), (1, "1"));
+    }
 }
 
 /// Seen is only one whose talk stands there, and in a pane that is too low none does.

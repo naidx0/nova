@@ -1,6 +1,6 @@
 use crate::{Growing, News, PLACES, Result, column, json, no, streams};
 use nova_model::{
-    AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Ms, NoCode, Row, RunId, Sent, Thing, ThingId,
+    AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Ms, NoCode, Rev, Row, RunId, Sent, Thing, ThingId,
     Workspace, WorkspaceId,
 };
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
@@ -297,6 +297,18 @@ impl Write<'_> {
         let sql = "SELECT json FROM items WHERE key > ? AND key < ? ORDER BY key DESC LIMIT ?";
         let before = before.min(PLACES as u64) as i64;
         self.items(sql, [key * PLACES + after as i64, key * PLACES + before, i64::from(count)])
+    }
+
+    /// Those that changed after this change, wherever they stand, newest first.
+    pub fn changed(&self, thing: ThingId, since: Rev) -> Result<Vec<Item>> {
+        let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };
+        let sql = "SELECT json FROM items WHERE key >> 32 = ? AND rev > ? ORDER BY key DESC";
+        self.items(sql, params![key, since])
+    }
+
+    /// The last change that is in the file. What comes later has a higher one.
+    pub fn rev(&self) -> Rev {
+        self.news.rev - 1
     }
 
     /// The first `count` items, oldest first.

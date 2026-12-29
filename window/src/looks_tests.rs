@@ -117,6 +117,9 @@ fn a_press_on_a_sample_puts_its_look_on_and_pointing_at_it_does_not() {
     s.press("#settings");
     s.run(400.0);
     assert_eq!(s.each(".look-row > button"), ["Dusk", "Night", "Ultra dark", "Black"]);
+    assert_eq!(s.says(".settings-line:has(.look-row) > span"), "Theme", "the heading over it is called Look already");
+    let heard = s.window.ui.attr(s.one(".look-row"), "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert_eq!(heard.as_deref(), Some("Theme"), "who hears it is told the same");
     for wide in [480.0, 1440.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(400.0);

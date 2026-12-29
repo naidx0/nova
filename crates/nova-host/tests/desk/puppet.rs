@@ -159,6 +159,11 @@ impl Agent for Puppet {
         self.name
     }
 
+    fn hears_anew(&self) -> bool {
+        // One with this name was told all of it once, as some programs are.
+        self.name != "goes on"
+    }
+
     fn says_what_it_left(&self) -> bool {
         self.says_left
     }
@@ -182,6 +187,8 @@ impl Agent for Puppet {
                 steer: true,
                 // Not every program can. The one with this name shows how it is then.
                 take_back: self.name != "keeps",
+                // One helper of its own hears the person itself.
+                tells_helper: self.name == "tells",
                 resume: true,
                 ask: true,
                 plan: true,
@@ -196,7 +203,6 @@ impl Agent for Puppet {
                 signed_in: Some(true),
                 models: vec![],
                 can,
-                tried: String::new(),
                 says_who: false,
                 sign_in: String::new(),
                 ..AgentInfo::default()

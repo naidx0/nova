@@ -105,7 +105,7 @@ pub async fn look(host: &Arc<Host>, thing: ThingId, after: u64, since: Ms) -> Re
     // Whoever worked there has read these words. Nobody else gets them.
     let agent = host.agent_of(&talk.agent);
     let said = match agent {
-        Some(agent) => agent.think(question(&talk)).await,
+        Some(agent) => host.asking(&*agent, agent.think(question(&talk))).await,
         None => None,
     };
     host.write(Keep::Disk, |w| {

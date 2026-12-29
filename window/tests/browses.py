@@ -166,6 +166,7 @@ class Nova(unseen.Nova):
         """As when the program breaks off, and its engine with it."""
         self.run.kill(); self.run.wait()
         unseen.ends(self.data)
+        self.took()
         time.sleep(0.5)
 
 
@@ -401,7 +402,9 @@ def signs(p):
 def beside(n, address):
     """A page in the side of the talk that is in front, by its plus."""
     n.do('click ".pane.on [id^=more-]"', rest=0.3)
-    line = must(next((it for it in n.all(".mi") if "age" in str(it.get("text")) and "eside" in str(it.get("text")) or "Split to the right" in str(it.get("text"))), None), lambda: f"no line for a page: {[it.get('text') for it in n.all('.mi')]}")
+    lines = n.all(".mi"); says = lambda it: str(it.get("text"))
+    page = [it for it in lines if "A page beside it" in says(it)] or [it for it in lines if "New session beside" in says(it)]
+    line = must(next(iter(page), None), lambda: f"no line for a page: {[says(it) for it in lines]}")
     x, y, w, h = line["rect"]; n.do(f"click {x + w / 2} {y + h / 2}", rest=0.3)
     n.do("type " + json.dumps(address), "key Enter", rest=1.2)
     n.tells("front page", rest=0.3)

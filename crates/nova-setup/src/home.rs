@@ -72,6 +72,11 @@ fn name(version: Version, sum: impl Into<[u8; 32]>) -> Id {
     Id { version, sum: [a, b, c, d] }
 }
 
+/// What [`Home::said`] has when a new one showed no window.
+pub fn went_back(bad: Version, now: Version) -> String {
+    format!("Nova {bad} did not open, so this is {now} again.")
+}
+
 impl Home {
     pub fn new(places: Places) -> Self {
         Self { places }
@@ -435,7 +440,7 @@ impl Home {
         now.tried = None;
         now.bad = Some(id);
         if let Some(back) = now.now {
-            self.say(&format!("Nova {} did not open, so this is {} again.", id.version, back.version))?;
+            self.say(&went_back(id.version, back.version))?;
         }
         self.write(&now)
     }
@@ -549,6 +554,12 @@ impl Home {
         let words = fs::read_to_string(self.file("said")).ok()?;
         patient(|| fs::remove_file(self.file("said"))).ok()?;
         Some(words)
+    }
+
+    /// One that is newer than the one that counts and showed no window here.
+    pub fn is_bad(&self) -> Option<Version> {
+        let now = self.now().ok()?;
+        now.bad.zip(now.now).filter(|(bad, now)| bad.version > now.version).map(|(bad, _)| bad.version)
     }
 
     /// The version that counts, once, when the person had an older one before.

@@ -231,7 +231,11 @@ impl Host {
     }
 
     /// That window does it, and answers.
-    async fn in_front(self: &Arc<Self>, (thing, proof, id): (ThingId, &str, Uuid), it: Down) -> Result<PageAnswer> {
+    pub(crate) async fn in_front(
+        self: &Arc<Self>,
+        (thing, proof, id): (ThingId, &str, Uuid),
+        it: Down,
+    ) -> Result<PageAnswer> {
         let come = self.near().map(|(at, line)| {
             let answer = self.hands.wait(id, at, None);
             crate::say(&line, &it);

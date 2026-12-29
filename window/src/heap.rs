@@ -1,5 +1,10 @@
 //! What Nova keeps that nobody needs. Each test is a program of its own, so it counts all that is alive in it.
 
+use std::cell::Cell;
+use std::sync::Barrier;
+use std::time::{Duration, Instant};
+
+use stencil_highlight::{HighlightStream, Spans};
 use stencil_ui::{Document, Tag};
 
 /// What is alive in the heap, in bytes.
@@ -44,4 +49,154 @@ fn the_system_puts_the_addresses_into_the_program_when_it_reads_them() {
         })
     };
     assert!(has);
+}
+
+/// What only the first thread uses had 26 KB in each of the forty that a program of Nova has.
+#[test]
+fn a_thread_has_little_room_of_its_own() {
+    const MANY: usize = 8;
+    // The system makes the whole room as soon as a thread asks for anything in it.
+    thread_local!(static ASKS: Cell<bool> = const { Cell::new(false) });
+    let (stand, go) = (Barrier::new(MANY + 1), Barrier::new(MANY + 1));
+    let before = holds();
+    let each = std::thread::scope(|all| {
+        for _ in 0..MANY {
+            all.spawn(|| {
+                ASKS.set(true);
+                stand.wait();
+                go.wait();
+            });
+        }
+        stand.wait();
+        let more = holds().saturating_sub(before);
+        go.wait();
+        more / MANY
+    });
+    assert!(each < 24_000, "{each} bytes");
+}
+
+/// The kit writes down what each picture took. In a window that had drawn for ten minutes that was 7.5 MB.
+#[test]
+fn what_each_picture_took_is_not_kept() {
+    let mut perf = stencil_window::perf::Perf::default();
+    let before = holds();
+    for _ in 0..40_000 {
+        perf.record(Default::default(), &[], Some(1.0), true);
+        crate::start::forgets(&mut perf);
+    }
+    let more = holds().saturating_sub(before);
+    assert!(more < 300_000, "{more} bytes about pictures that nobody asks for");
+}
+
+const CODE: &str = r"export default class Till<T extends Order> implements Shop {
+    private paid = new Map<string, T>();
+    async pays(order: T, { twice = false }: Way = {}): Promise<boolean> {
+        const all = [...this.paid].filter(([id, it]) => id !== `${order.id}` && it.sum > 0x1f);
+        return twice ? /a+/g.test('aa') : all.length === 0;
+    }
+}
+";
+
+/// What is alive after what all languages share has come, and the code in its colours.
+fn coloured(code: &str) -> (usize, Vec<Spans>) {
+    let of = |name: &str, code: &str| HighlightStream::new(stencil_highlight::lookup(name)).push(code);
+    assert!(!of("json", "{}\n")[0].is_empty());
+    (holds(), of("ts", code))
+}
+
+/// Of a language that code is written in the kit compiles hundreds of rules. For one block of TypeScript that was 8 MB, most of
+/// it lists of the letters of all alphabets. A line without such letters has light rules now.
+#[test]
+fn the_rules_for_the_colours_of_code_are_light() {
+    let (before, first) = coloured(CODE);
+    let with = holds().saturating_sub(before);
+    assert!(with < 5_000_000, "{with} bytes for one block of code");
+    // A letter of another alphabet behind the code changes nothing before it.
+    for (light, heavy) in first.iter().zip(coloured(&CODE.replace('\n', " // \u{f6}\n")).1) {
+        assert_eq!(light[..], heavy[..light.len()]);
+    }
+}
+
+/// They stayed until Nova was closed, 32 MB of them after a block in each of 22 languages. What no code needs goes.
+#[test]
+fn the_rules_for_the_colours_of_code_go_when_no_code_needs_them() {
+    let (before, first) = coloured(CODE);
+    let with = holds().saturating_sub(before);
+    crate::start::rules_go(Duration::from_millis(50));
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut left = with;
+    while left + 1_000_000 > with && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+        left = holds().saturating_sub(before);
+    }
+    assert!(left + 1_000_000 <= with, "{with} bytes with them, and {left} when they had to be gone");
+    assert_eq!(coloured(CODE).1, first);
+}
+
+/// Dashes, arrows and emoji count as no letters of an alphabet, so a line with them has the light rules, too.
+#[test]
+fn light_rules_find_what_the_heavy_ones_find() {
+    use syntect::parsing::{Regex, Region};
+    let find = |regex: &Regex, text: &str, from: usize, to: usize| {
+        let mut region = Region::new();
+        regex.search(text, from, to, Some(&mut region)).then(|| region.pos(0))
+    };
+    let classes = [
+        r"[\p{L}\p{N}]",
+        r"\p{Ll}",
+        r"[^\p{Lu}_$]",
+        r"\p{Nd}+",
+        r"[\w-]+",
+        r"[^\w]",
+        r"\s",
+        r"[^\s]+",
+        r"\d",
+        r"\b.",
+        r"\B.",
+        r"[[:^ascii:]]",
+        r"[[:xdigit:]]",
+        r"(?i)[k-s]+",
+        r"\p{Sm}",
+        r"\p{M}",
+        r"\\p{L}",
+        r"[[:punct:]]+",
+        r"\p{Print}",
+    ];
+    for class in classes {
+        let regex = Regex::new(class.into());
+        for c in (0..0x3000).chain(0x1f000..0x1fb00).filter_map(char::from_u32) {
+            for text in [format!("{c}"), format!("a{c}1\\{c}p{{L}}")] {
+                // With this letter in it a line has the heavy ones.
+                let more = format!("{text} \u{f6}");
+                for (from, _) in text.char_indices() {
+                    let (light, heavy) = (find(&regex, &text, from, text.len()), find(&regex, &more, from, text.len()));
+                    assert_eq!(light, heavy, "{class} in {text:?} from {from}");
+                }
+            }
+        }
+    }
+}
+
+/// For what the box offers it had each word of the last answers twice, and 56 bytes for where they stand: 1.3 MB in each talk.
+#[test]
+fn the_words_of_a_talk_are_kept_once() {
+    let mut s = crate::shown::tests::answer(&"The till was read again, and all of it is right. ".repeat(1_300));
+    s.run(100.0);
+    let (desk, thing) = (&s.window.nova.desk, s.window.nova.here().unwrap());
+    let before = holds();
+    let mut near = nova_desk::Near::default();
+    near.read(desk, thing);
+    let more = holds().saturating_sub(before);
+    assert_eq!(near.hint("The till was read ag", 20).and_then(|it| it.rest).as_deref(), Some("ain"));
+    assert!(more < 400_000, "{more} bytes for the words of one talk");
+}
+
+/// The list of words lies in the program. Nova keeps where each of them begins, and no copy.
+#[test]
+fn the_words_that_the_box_offers_are_read_where_they_lie() {
+    let before = holds();
+    let hint = nova_desk::Near::default().hint("thank you very mu", 17);
+    assert_eq!(hint.map(|it| it.word).as_deref(), Some("much"));
+    let more = holds().saturating_sub(before);
+    assert!(more < 300_000, "{more} bytes of words");
 }

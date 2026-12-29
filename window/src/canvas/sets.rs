@@ -22,7 +22,8 @@ use stencil_math::DVec2;
 use stencil_media::Svg;
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{around, frames, luck, out, read};
+use super::agent::Letters;
+use super::{around, frames, in_sight, luck, out, read, sight};
 use crate::files::{Drawn, Seen, Stage};
 use crate::nova::Nova;
 use crate::press::{hand, item};
@@ -150,7 +151,8 @@ fn shot(doc: &mut Document, at: NodeId, it: &Shown) {
     let seen = it.picture.get_or_init(|| {
         let set = it.read.it.as_ref().ok().filter(|it| it.shapes.len() <= DRAWN)?;
         let options = export::Options { background: false, ..export::Options::default() };
-        let svg = export::svg(&Doc::new(set.clone()), None, true, &options, &mut doc.fonts).ok()?;
+        let set = sight::whole(&Doc::new(set.clone()), false, &mut Letters(&mut doc.fonts));
+        let svg = export::svg(&set, None, true, &options, &mut doc.fonts).ok()?;
         let svg = Svg::parse(svg.as_bytes(), None).ok()?;
         Some(Seen { size: svg.size(), is: Drawn::Lines(svg), on_light: false, says: None })
     });
@@ -187,13 +189,13 @@ fn chosen(doc: &mut Document, view: &CanvasView, set: &Snapshot) {
         return frames::goes(doc, view, it);
     }
     if lies.x < sees.x || lies.y < sees.y || lies.x + lies.w > sees.x + sees.w || lies.y + lies.h > sees.y + sees.h {
-        let foot = super::bar::FOOT / view.editor().camera().zoom;
-        view.edit(doc, |it, _| it.show(DRect { h: lies.h + foot, ..lies }));
+        let size = view.editor().view();
+        sight::goes(doc, view, in_sight(&lies, size));
     }
 }
 
 /// Where something new has room: to the right of all that is there.
-pub fn beside(all: &Doc) -> DVec2 {
+fn beside(all: &Doc) -> DVec2 {
     all.content().map_or(DVec2::ZERO, |it| DVec2::new(it.x + it.w + BESIDE, it.y))
 }
 

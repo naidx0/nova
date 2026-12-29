@@ -4,27 +4,223 @@
 use nova_setup::{No, Only, Version};
 
 use super::one::One;
-use super::{Line, Said, engine::Runs, links};
+use super::{Line, Look, Said, engine::Runs, links};
 use crate::tests::Screen;
 
 #[test]
-fn the_bottom_line_says_that_a_new_one_is_ready_and_why_another_was_not_taken() {
+fn the_bottom_line_says_that_a_new_one_is_ready_and_nothing_of_one_that_was_not_taken() {
     let mut s = Screen::new();
     assert!(s.all(".foot-news").is_empty(), "nothing to say is not said");
     s.window.nova.my::<Said>().line = Line::Ready(Version(0, 3, 0));
     s.run(48.0);
-    assert_eq!(s.says("#ready"), "Nova 0.3 is ready");
+    assert_eq!(s.says(".foot-news"), "Nova 0.3 is readyUpdate");
     // The bars of Usage stand beside the gear since 23 December, and it comes after them.
-    let (bars, ready) = (s.one("#usage"), s.one("#ready"));
+    let (bars, ready) = (s.one("#usage"), s.one(".foot-news"));
     let (bars, ready) = (s.rect(bars), s.rect(ready));
     assert!(
         ready[0] >= bars[0] + bars[2] && ready[0] < bars[0] + bars[2] + 12.0,
         "beside the bars: {bars:?} {ready:?}"
     );
-    s.window.nova.my::<Said>().line = Line::Refused(No::Signature.to_string());
+    // Max on 29 December: nobody can do anything about a list that was not right, so it is no news until it was so for a day.
+    let refused = |long| Line::Refused { why: No::Signature.to_string(), long };
+    crate::setup::place::tests::here_for_a_test(&s);
+    s.window.nova.my::<Said>().line = refused(false);
     s.run(48.0);
-    assert!(s.says(".foot-news").contains("without Nova's signature"));
-    assert!(s.all("#ready").is_empty());
+    assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
+    s.window.nova.my::<Said>().line = refused(true);
+    s.run(48.0);
+    assert_eq!(s.says(".foot-news"), "Update did not comeCheck");
+}
+
+/// The two draw from one place, so a change that comes while the settings are open is in both at once, and whole.
+#[test]
+fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cut_off() {
+    let mut s = Screen::new();
+    crate::setup::place::tests::here_for_a_test(&s);
+    s.window.ui.set_viewport(1100.0, 800.0, 2.0);
+    s.press("#settings");
+    s.until("the settings", |s| !s.all("#newer").is_empty());
+    let v = Version(0, 0, 9);
+    let runs = Runs { threads: 12, programs: vec!["node".into(), "top".into()] };
+    let cases: [(&str, &str, &dyn Fn(&mut Said)); 7] = [
+        ("Nova 0.0.9 is ready", "Nova 0.0.9 is ready", &|it| it.line = Line::Ready(v)),
+        ("waits for 12 sessions and 2 programs", "It finishes when 12 sessions and 2 programs are done", &|it| {
+            it.engine = Some(runs.clone())
+        }),
+        ("Now on 0.0.9", "You have the newest version", &|it| it.new = Some(v)),
+        ("No room for the update", "No room for the update", &|it| it.line = Line::Full("full".into())),
+        ("Update did not come", "Update could not be checked. Nova tries again by itself", &|it| {
+            it.line = Line::Refused { why: "why".into(), long: true }
+        }),
+        ("0.0.9 did not open here", "0.0.9 did not open here", &|it| it.back = Some((v, false))),
+        ("", "Getting 0.0.9, 40%", &|it| it.look = Look::Comes(v, 40)),
+    ];
+    for (foot, set, makes) in cases {
+        *s.window.nova.my::<Said>() =
+            Said { shown: true, listed: true, look: Look::Looked(crate::nova::now()), ..Said::default() };
+        makes(s.window.nova.my::<Said>());
+        s.run(16.0);
+        assert!(
+            s.says(".settings-about[role=status]").contains(set),
+            "{set}: {}",
+            s.says(".settings-about[role=status]")
+        );
+        assert_eq!(s.all(".foot-news").is_empty(), foot.is_empty(), "{set}");
+        if foot.is_empty() {
+            continue;
+        }
+        assert!(s.says(".foot-refused").contains(foot), "{}", s.says(".foot-refused"));
+        s.run(400.0);
+        let wide = |s: &mut Screen| s.rect(s.one(".foot-refused"))[2];
+        let narrow = wide(&mut s);
+        s.window.ui.set_viewport(2400.0, 800.0, 2.0);
+        s.run(400.0);
+        let whole = wide(&mut s);
+        assert!((whole - narrow).abs() < 0.5, "{foot} is cut off at 1100: {narrow} of {whole}");
+        s.window.ui.set_viewport(1100.0, 800.0, 2.0);
+        s.run(400.0);
+    }
+}
+
+#[test]
+fn that_a_new_one_did_not_open_goes_from_the_bottom_line_at_a_press_and_stays_in_the_settings() {
+    let mut s = Screen::new();
+    crate::setup::place::tests::here_for_a_test(&s);
+    let said = s.window.nova.my::<Said>();
+    (said.back, said.look) = (Some((Version(0, 0, 9), false)), Look::Looked(crate::nova::now()));
+    s.run(48.0);
+    let words = format!("0.0.9 did not open here, so {} is back", super::place::built());
+    assert_eq!(s.says(".foot-news"), format!("{words}OK"));
+    s.press("#news-does");
+    s.run(48.0);
+    assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
+    s.press("#settings");
+    s.until("the settings", |s| !s.all("#newer-tells").is_empty());
+    assert!(s.text().contains(&words));
+}
+
+/// Everybody looks for it under the program's own name.
+#[test]
+fn the_menu_of_the_mac_says_what_a_press_on_it_finds_and_leads_to_the_row() {
+    let label = |ready| super::bar(ready).action(super::MENU).unwrap().label.clone();
+    assert_eq!(label(None), "Check for Updates…");
+    assert_eq!(label(Some(Version(0, 0, 9))), "Update to 0.0.9…");
+    let (own, all) = (super::bar(None), stencil_platform::Menu::standard());
+    assert_eq!(own.items[1..], all.items[1..], "the other menus stay as every program has them");
+
+    let mut s = Screen::new();
+    crate::setup::place::tests::here_for_a_test(&s);
+    s.window.nova.my::<Said>().line = Line::Ready(Version(0, 0, 9));
+    super::asked(&mut s.window.nova);
+    let on = |s: &Screen| {
+        let focused = s.window.ui.focused()?;
+        s.window.ui.attr(focused, "id")?.text().map(|it| it.into_owned())
+    };
+    s.until("the button", |s| on(s).as_deref() == Some("newer-opens"));
+    s.run(500.0);
+    let (page, it) = (s.rect(s.one(".set-page")), s.rect(s.one("#newer-opens")));
+    assert!(it[1] >= page[1] && it[1] + it[3] <= page[1] + page[3], "it is in sight: {it:?} in {page:?}");
+    // Nothing to press while it is on its way: the switch beside it is as near as one comes.
+    s.key(stencil_ui::Key::Escape, Default::default());
+    let said = s.window.nova.my::<Said>();
+    (said.line, said.look) = (Line::Nothing, Look::Comes(Version(0, 0, 9), 40));
+    super::asked(&mut s.window.nova);
+    s.until("the switch", |s| on(s).as_deref() == Some("newer"));
+    // Nor does whoever asked for a look stand on what stops the sessions.
+    s.key(stencil_ui::Key::Escape, Default::default());
+    let said = s.window.nova.my::<Said>();
+    (said.look, said.engine) = (Look::Not, Some(Runs { threads: 1, programs: vec![] }));
+    super::asked(&mut s.window.nova);
+    s.until("the settings", |s| !s.all("#update-now").is_empty());
+    s.run(500.0);
+    assert_eq!(on(&s).as_deref(), Some("newer"));
+}
+
+/// A button that does nothing hurts more than none.
+#[test]
+fn no_button_about_updates_is_ever_dead() {
+    let mut s = Screen::new();
+    crate::setup::place::tests::here_for_a_test(&s);
+    s.press("#settings");
+    s.until("the settings", |s| !s.all("#newer").is_empty());
+    // They come up from below, and what moves with them did not jump.
+    s.run(600.0);
+    let (mut news, height) = (None, s.rect(s.one(".foot"))[3]);
+    for (name, makes) in states() {
+        makes(&mut s);
+        s.run(48.0);
+        if ["newest", "not-checked", "checking", "getting"].contains(&name) {
+            let [at, y] = [s.rect(s.one(&format!("#{}", super::NEWS)))[0], s.rect(s.one("#newer"))[1]];
+            let (x, top) = *news.get_or_insert((at, y));
+            assert!((at - x).abs() < 0.5, "{name}: what is beside the button jumps to {at}");
+            assert!((y - top).abs() < 0.5, "{name}: what is under it jumps to {y}");
+        }
+        assert!(s.all(".update-does[disabled], .foot-news button[disabled]").is_empty(), "{name}");
+        let filled = s.each(".update-does.main");
+        assert_eq!(filled, if name == "ready" { vec!["Update"] } else { vec![] }, "{name}");
+        // Below as well one sees what can be pressed: the one that brings the new version most of all.
+        assert_eq!(s.each(".foot-news .act.main"), filled, "{name}");
+        let words = s.each(".foot-news .act.bare");
+        assert_eq!(words, if name == "new" { vec!["What is new"] } else { vec![] }, "{name}");
+        assert_eq!(s.rect(s.one(".foot"))[3], height, "{name}: the line keeps its height");
+        for it in s.all(".foot-news .act") {
+            let ([_, y, _, h], [_, top, _, all]) = (s.rect(it), s.rect(s.one(".foot")));
+            assert!(y >= top && y + h <= top + all, "{name}: the button is whole");
+        }
+    }
+    // Something else is said at the bottom while one comes, and then it was read.
+    for (new, back) in [(Some(Version(0, 0, 8)), None), (None, Some((Version(0, 0, 9), false)))] {
+        let look = Look::Comes(Version(0, 0, 10), 40);
+        *s.window.nova.my::<Said>() = Said { shown: true, listed: true, look, new, back, ..Said::default() };
+        s.run(48.0);
+        assert!(!s.all(".foot-news").is_empty());
+        let at = s.rect(s.one(&format!("#{}", super::NEWS)))[0];
+        assert_eq!(Some(at), news.map(|it| it.0), "what is beside the button keeps its place");
+    }
+}
+
+type Makes = fn(&mut Screen);
+
+/// All that can be known about versions, each as it is told to the window.
+fn states() -> Vec<(&'static str, Makes)> {
+    fn is(s: &mut Screen, makes: impl FnOnce(&mut Said)) {
+        let said = s.window.nova.my::<Said>();
+        *said = Said { shown: true, listed: true, look: Look::Looked(crate::nova::now()), ..Said::default() };
+        makes(said);
+    }
+    const V: Version = Version(0, 0, 9);
+    vec![
+        ("newest", |s| is(s, |_| ())),
+        ("not-checked", |s| is(s, |it| it.look = Look::Not)),
+        ("checking", |s| is(s, |it| it.look = Look::Looks)),
+        ("getting", |s| is(s, |it| it.look = Look::Comes(V, 40))),
+        ("ready", |s| is(s, |it| it.line = Line::Ready(V))),
+        ("waits", |s| is(s, |it| it.engine = Some(Runs { threads: 2, programs: vec![] }))),
+        ("new", |s| is(s, |it| it.new = Some(V))),
+        ("away", |s| is(s, |it| it.look = Look::Away)),
+        ("refused", |s| is(s, |it| it.line = Line::Refused { why: No::Signature.to_string(), long: false })),
+        ("refused-a-day", |s| is(s, |it| it.line = Line::Refused { why: No::Signature.to_string(), long: true })),
+        ("full", |s| is(s, |it| it.line = Line::Full(No::Full.to_string()))),
+        ("did-not-open", |s| is(s, |it| it.back = Some((V, false)))),
+    ]
+}
+
+/// `NOVA_PICTURES=<folder>`: every state, with the settings and the bottom line in sight.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_settings_and_the_bottom_line() {
+    let mut s = Screen::new();
+    crate::setup::place::tests::here_for_a_test(&s);
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.press("#settings");
+    s.until("the settings", |s| !s.all("#newer").is_empty());
+    for (at, (name, makes)) in states().into_iter().enumerate() {
+        makes(&mut s);
+        s.run(100.0);
+        s.window.ui.scroll_into_view(s.one("#newer"), stencil_ui::ScrollBlock::Center);
+        s.run(600.0);
+        s.still(&format!("update-{:02}-{name}", at + 1));
+    }
 }
 
 #[test]
@@ -40,7 +236,7 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     let mut s = Screen::new();
     super::waits(&mut s.window.nova, Some(runs(0, &["node"])));
     s.run(48.0);
-    assert_eq!(s.says(".foot-news"), "The update waits for nodeFinish now");
+    assert_eq!(s.says(".foot-news"), format!("{} waits for 1 programFinish now", super::place::built()));
     let (words, says) = (s.one("#engine-changes"), s.one("#foot-says"));
     let (words, says) = (s.rect(words), s.rect(says));
     assert!(words[0] + words[2] <= says[0], "it stands on nothing: {words:?} {says:?}");
@@ -51,7 +247,14 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     assert!(s.all(".foot-news").is_empty(), "it was said");
     s.press("#settings");
     s.until("the way to it", |s| s.says("#update-now") == "Finish now");
-    assert!(s.text().contains("The update waits for top"));
+    assert!(s.text().contains("It finishes when 1 program is done"));
+    let about = s.one(".settings-about[role=status]");
+    let names = s.window.ui.attr(about, "title").and_then(|it| it.text());
+    assert_eq!(
+        names.as_deref(),
+        Some("The update waits for top. Finish now stops that."),
+        "the names are under the pointer"
+    );
     s.press("#update-now");
     s.until("one press is enough", |s| s.all("#update-now").is_empty());
 }
@@ -74,7 +277,7 @@ fn a_shell_in_which_nothing_runs_does_not_hold_up_an_update_and_a_program_in_it_
         std::fs::write(&newer, "another program").unwrap();
         super::change_engine(&s.window.nova, newer);
         if runs {
-            s.until("that it waits", |s| s.says(".foot-news").starts_with("The update waits for sleep"));
+            s.until("that it waits", |s| s.says(".foot-news").contains(" waits for 1 program"));
             assert!(!nobody(s.folder()));
             s.press("#engine-changes");
         }
@@ -106,7 +309,7 @@ fn from_an_older_engine() {
     let began = std::time::Instant::now();
     super::change_engine(&s.window.nova, std::env::current_exe().unwrap());
     // This engine cannot recheck idle shells. Only a person can tell it to finish with one still open.
-    s.until("the choice", |s| s.says(".foot-news").starts_with("The update waits for a terminal"));
+    s.until("the choice", |s| s.says(".foot-news").contains(" waits for 1 program"));
     assert!(!nobody(s.folder()));
     s.press("#engine-changes");
     s.until("the old engine to go", |s| nobody(s.folder()) && s.all(".foot-news").is_empty());
@@ -157,7 +360,7 @@ fn a_newer_program_waits_for_the_turn_of_the_old_engine_and_then_that_one_goes()
     let newer = s.folder().join("newer");
     std::fs::write(&newer, "another program").unwrap();
     super::change_engine(&s.window.nova, newer);
-    s.until("that it waits", |s| s.says(".foot-news").starts_with("The update waits for "));
+    s.until("that it waits", |s| s.says(".foot-news").contains(" waits for 1 session"));
     assert!(!s.says(".answer").contains("The end"), "it is said while the turn runs");
     s.press(".talk .pill.main");
     s.until("the end of the turn", |s| s.says(".answer").contains("The end"));
@@ -261,7 +464,7 @@ fn pictures() {
     s.until("the computer was looked at", |s| !s.all("#says-memory").is_empty());
     let runs = Some(Runs { threads: 2, programs: vec!["node".into()] });
     let ready = || Line::Ready(Version(0, 3, 0));
-    let refused = || Line::Refused(No::Signature.to_string());
+    let refused = || Line::Refused { why: No::Signature.to_string(), long: true };
     for (name, line, engine) in
         [("ready", ready(), None), ("both", ready(), runs.clone()), ("refused", refused(), None)]
     {

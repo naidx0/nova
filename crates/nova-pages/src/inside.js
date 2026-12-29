@@ -94,6 +94,9 @@
 
   // Signing in. Nova hears whether a form for it stands here, and what the person sent it with.
   const isSeen = (el) => [...el.getClientRects()].some((r) => r.width > 1 && r.height > 1) && getComputedStyle(el).visibility === "visible";
+  // Also in the shadows that a site lets one look into, one in the other.
+  const everywhere = (path, root = document) => [...root.querySelectorAll(path),
+    ...[...root.querySelectorAll("*")].flatMap((el) => el.shadowRoot ? everywhere(path, el.shadowRoot) : [])];
   const fields = () => [...document.querySelectorAll("input")].filter((el) => !el.disabled && isSeen(el));
   // A code that is good for once, and the number on a card, are nothing to keep.
   const asksWords = (el) => (el.type === "password" || secret.has(el)) && !/one-time-code|cc-/.test(el.autocomplete || "");
@@ -503,6 +506,10 @@
     secrets: (more) => { follows(); return secrets(more); },
     now,
     cover,
+    // Whether one signs in here: also where only the name is asked for, and where the field is not in sight yet. Else
+    // where this is, for the address can say it as well.
+    asksIn: () => everywhere("input").some((el) =>
+      el.type === "password" || secret.has(el) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,
     words,
     // Whether it is still there. From now on the hand follows it.

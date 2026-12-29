@@ -107,7 +107,9 @@ impl Desk {
         let local = here(self);
         let (mut besides, mut joins) = (vec![], vec![]);
         for h in &own {
-            let there = |it: &&AgentInfo| it.version.is_some() && self.is_now(*h, it) != Is::Unused;
+            let there = |it: &&AgentInfo| {
+                it.version.is_some() && ![Some(*h), local].into_iter().flatten().any(|h| self.is_out(h, &it.name))
+            };
             for info in self.hosts[*h].agents.iter().filter(there) {
                 // One of each maker is enough, and that is the account that the next message goes to.
                 let key = self.in_use(*h, &info.name);
@@ -117,8 +119,8 @@ impl Desk {
                 let known = plans.iter().any(|it| it.key == key);
                 match account.map_or(info.signed_in, |it| it.signed_in) {
                     // It answers with the plans of others, and needs none of its own.
-                    Some(false)
-                        if plans.iter().any(|it| it.key == key && it.no.is_empty() && !it.others.is_empty()) => {}
+                    Some(false) if plans.iter().any(|it| it.key == key && it.no.is_empty() && it.limits.is_empty()) => {
+                    }
                     Some(false) if Some(*h) == local => {
                         joins.push((used, self.signs(*h, info, account, key, called)));
                     }
@@ -127,19 +129,25 @@ impl Desk {
                     _ => {
                         let name = self.maker(&info.name);
                         let says = about([Some(name.clone()), Some(called)]);
-                        besides.push((used, Beside { key, name, says, at: *h }));
+                        // Beside "Install" nobody knew why it stands there.
+                        let on = local.filter(|local| local != h).map(|_| format!(" on {}", self.nick(*h)));
+                        besides.push((
+                            used,
+                            says.clone(),
+                            Beside { key, name, says: says + &on.unwrap_or_default(), at: *h },
+                        ));
                     }
                 }
             }
         }
         // Of two computers it is this one, where more can be done about it.
-        besides.sort_by_key(|it| (Reverse(it.0), Some(it.1.at) != local));
+        besides.sort_by_key(|it| (Reverse(it.0), Some(it.2.at) != local));
         joins.sort_by_key(|it| Reverse(it.0));
         let mut names = HashSet::new();
-        besides.retain(|it| names.insert(it.1.says.clone()));
+        besides.retain(|it| names.insert(it.1.clone()));
         let mut joins: Vec<_> = joins.into_iter().map(|it| it.1).collect();
         joins.extend(local.into_iter().flat_map(|h| self.could_come(h)));
-        Seats { plans, besides: besides.into_iter().map(|it| it.1).collect(), joins }
+        Seats { plans, besides: besides.into_iter().map(|it| it.2).collect(), joins }
     }
 
     /// How this one is there, as it was said last: a check of it alone comes before the list of all is there again.
@@ -147,18 +155,23 @@ impl Desk {
         self.health(h, &Part::Agent(info.name.clone())).map_or(info.is(), |(_, it)| it.is)
     }
 
-    /// What was heard of one that was taken out since is of nobody. A computer that has not said who is there takes nobody out.
+    /// What was heard of one that is gone since is of nobody. A computer that has not said who is there takes nobody out.
     fn still_has(&self, it: &Plan) -> bool {
         it.hosts.iter().any(|h| {
             let info = self.hosts[*h].agents.iter().find(|info| info.name == it.agent);
-            info.is_none_or(|it| !matches!(self.is_now(*h, it), Is::Missing | Is::Unused))
+            info.is_none_or(|it| self.is_now(*h, it) != Is::Missing)
         })
     }
 
-    fn seat(&self, it: Plan) -> Seat {
+    fn seat(&self, mut it: Plan) -> Seat {
+        let mut uses = Some(it.uses.join(" and ")).filter(|it| !it.is_empty()).map(|it| format!("Uses {it}"));
+        // It has something of its own too, so that stands under it.
+        if !(it.limits.is_empty() && it.extras.is_empty() && it.others.is_empty()) {
+            uses.take().into_iter().for_each(|name| it.others.insert(0, Other { name, ..Other::default() }));
+        }
         Seat {
             id: if it.computer.is_some() { format!("{}-{}", it.key, it.hosts[0]) } else { it.key.clone() },
-            about: about([it.account, Some(it.plan), it.computer.map(|on| format!("on {on}"))]),
+            about: about([it.account, Some(it.plan), it.computer.map(|on| format!("on {on}")), uses]),
             limits: it.limits,
             extras: it.extras,
             others: it.others,
@@ -187,7 +200,7 @@ impl Desk {
         let there = self.agents_at(h).filter(|_| self.hosts[h].reach == Reach::Here).unwrap_or_default();
         let one = |info: &AgentInfo| {
             let does = match self.is_now(h, info) {
-                Is::Unused => Joins::Back,
+                _ if self.is_out(h, &info.name) => Joins::Back,
                 Is::Missing => Joins::Installs(known(&info.name)?.installs()),
                 _ => return None,
             };
@@ -195,17 +208,5 @@ impl Desk {
             Some(Join { key: account_key(&agent, ""), agent, name, about: String::new(), at: h, does })
         };
         there.iter().filter_map(one).collect()
-    }
-
-    /// Whether one that is not here was only taken out of Nova its computer says when it is asked.
-    pub fn ask_who_could_come(&mut self) {
-        let Some(h) = here(self) else { return };
-        let gone = self.agents_at(h).unwrap_or_default().iter().filter(|it| it.version.is_none());
-        let parts: Vec<_> = gone.map(|it| Part::Agent(it.name.clone())).collect();
-        for part in parts {
-            if !self.hosts[h].health.contains_key(&part) {
-                self.check_now(h, part);
-            }
-        }
     }
 }

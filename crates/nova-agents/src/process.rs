@@ -10,7 +10,8 @@ use std::{
     collections::HashMap,
     env, fs, io,
     path::{Path, PathBuf},
-    process::Stdio,
+    pin::pin,
+    process::{Output, Stdio},
     sync::{Arc, LazyLock, Mutex, PoisonError, RwLock},
     time::{Duration, Instant},
 };
@@ -36,6 +37,9 @@ pub const LOOK: Duration = Duration::from_secs(15);
 
 /// For one answer without a talk.
 const THINK: Duration = Duration::from_secs(90);
+
+/// So long the system has to take away what was ended. What it cannot end in that time belongs to nobody in Nova any more.
+const GOES: Duration = Duration::from_secs(60);
 
 /// What tells a Claude Code that it runs inside another one. Nova may itself have been started by an agent.
 const NOT_OURS: [&str; 13] = [
@@ -160,7 +164,9 @@ impl Program {
         let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
         let mut command = self.command(&args, folder);
         command.envs(env.iter().copied());
-        to_its_end(command).await
+        let it = Process::run(command, false)?;
+        _ = runs::begins(None, &it.tree);
+        Ok(to_its_end(it).await)
     }
 
     fn command(&self, args: &[String], folder: &Path) -> Command {
@@ -198,21 +204,55 @@ impl Program {
     }
 
     pub async fn prints(&self, args: &[&str], folder: &Path, env: &[(&str, &str)], within: Duration) -> Option<String> {
+        let out = self.asks(args, folder, env, None, within).await?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Starts it, gives it the question, and waits for all that it says. When it takes longer, or whoever wants to know goes
+    /// away, it is ended with all that it started: behind a program of npm is another one, and that one went on alone.
+    async fn asks(
+        &self,
+        args: &[&str],
+        folder: &Path,
+        env: &[(&str, &str)],
+        question: Option<String>,
+        within: Duration,
+    ) -> Option<Output> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
         let mut command = self.command(&args, folder);
-        command.envs(env.iter().copied()).stdin(Stdio::null());
-        let out = nova_first::alone(|| command.output());
-        let out = timeout(within, out).await.ok()?.ok()?;
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        command.envs(env.iter().copied()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.stdin(if question.is_some() { Stdio::piped() } else { Stdio::null() });
+        let mut child = nova_first::alone(|| command.spawn()).ok()?;
+        // Nothing when it has ended already. What it said is still there to be read.
+        let tree = Tree::asked(&child).ok();
+        let to = child.stdin.take();
+        let say = async move {
+            if let (Some(mut to), Some(question)) = (to, question) {
+                _ = to.write_all(question.as_bytes()).await;
+            }
+        };
+        let mut all = pin!(async { tokio::join!(child.wait_with_output(), say).0 });
+        // It goes before `all` does: once the program itself is gone, nobody finds what that had started.
+        let mut asked = Asked::new(tree);
+        let out = timeout(within, &mut all).await.ok()?.ok()?;
+        asked.over();
+        Some(out)
     }
 
     /// What it prints, or why it does not: what it complained of, and nothing when it never came to an end.
     pub async fn says(&self, args: &[&str], folder: &Path) -> Result<String, String> {
-        let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
-        let mut command = self.command(&args, folder);
-        command.stdin(Stdio::null());
-        let out = timeout(LOOK, nova_first::alone(|| command.output())).await;
-        let Ok(Ok(out)) = out else { return Err(String::new()) };
+        self.tells(args, folder, &[], LOOK).await
+    }
+
+    /// The same for what takes longer. Whatever it asks gets no answer.
+    pub async fn tells(
+        &self,
+        args: &[&str],
+        folder: &Path,
+        env: &[(&str, &str)],
+        within: Duration,
+    ) -> Result<String, String> {
+        let Some(out) = self.asks(args, folder, env, None, within).await else { return Err(String::new()) };
         let [said, complained] = [out.stdout, out.stderr].map(|it| String::from_utf8_lossy(&it).into_owned());
         if out.status.success() { Ok(said) } else { Err(if complained.trim().is_empty() { said } else { complained }) }
     }
@@ -222,15 +262,34 @@ impl Program {
     /// in it to put along, and its model reads the same words.
     pub async fn think(&self, args: &[&str], question: String) -> Option<String> {
         let question = question.replace('@', "\\u0040").replace('$', "\\u0024").replace("/skill:", "\\u002fskill:");
-        let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
-        let mut command = self.command(&args, &env::temp_dir());
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut child = nova_first::alone(|| command.spawn()).ok()?;
-        let mut stdin = child.stdin.take()?;
-        let say = async move { _ = stdin.write_all(question.as_bytes()).await };
-        let (out, ()) = timeout(THINK, async { tokio::join!(child.wait_with_output(), say) }).await.ok()?;
-        let out = out.ok().filter(|out| out.status.success())?;
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        let out = self.asks(args, &env::temp_dir(), &[], Some(question), THINK).await?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+/// A program that was asked something. Whoever drops this before the answer ends it.
+struct Asked(Option<Arc<Tree>>);
+
+impl Asked {
+    fn new(tree: Option<Tree>) -> Self {
+        let tree = tree.map(Arc::new);
+        tree.iter().for_each(|it| _ = runs::begins(None, it));
+        Self(tree)
+    }
+
+    /// It ended by itself. What it left behind is no question any more, and goes on as its maker wants it.
+    fn over(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let Some(tree) = self.0.take() else { return };
+        tree.end();
+        if let Ok(on) = tokio::runtime::Handle::try_current() {
+            on.spawn(async move { tree.gone().await });
+        }
     }
 }
 
@@ -256,10 +315,40 @@ pub fn lies_here(name: &Path) -> bool {
     folders().iter().any(|folder| file(folder, name).is_some())
 }
 
+/// Every program of that name on this computer, each by the way that `find` would take to it, and each file once.
+pub fn all(name: &Path) -> Vec<PathBuf> {
+    let mut seen = vec![];
+    let all = folders().into_iter().filter_map(|folder| file(&folder, name));
+    all.filter(|it| {
+        let own = real(it.clone()).file().unwrap_or_else(|| it.clone());
+        let new = !seen.contains(&own);
+        seen.push(own);
+        new
+    })
+    .collect()
+}
+
+/// The file that Nova starts, and the others of that name. Nothing where there is only one.
+pub fn several(name: &Path) -> (String, Vec<String>) {
+    let Some(own) = find(name).and_then(|it| it.file()) else { return Default::default() };
+    let mut others = all(name);
+    others.retain(|it| real(it.clone()).file().as_ref() != Some(&own));
+    let said = |it: PathBuf| it.display().to_string();
+    if others.is_empty() {
+        return Default::default();
+    }
+    (way(name).map(said).unwrap_or_default(), others.into_iter().map(said).collect())
+}
+
+/// The way to the one that `find` gives, before the links on it are followed.
+pub fn way(name: &Path) -> Option<PathBuf> {
+    locate(name, || folders().iter().find_map(|folder| file(folder, name)))
+}
+
 /// The one the person chose while it is there. Else it looks along `PATH` and the places installers use, which a window
 /// started from the desktop often does not have.
 pub fn find(name: &Path) -> Option<Program> {
-    locate(name, || folders().iter().find_map(|folder| file(folder, name))).map(real)
+    way(name).map(real)
 }
 
 fn locate(name: &Path, search: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
@@ -383,14 +472,13 @@ pub async fn by_shell(line: &str, folder: &Path) -> io::Result<(String, Option<i
         cmd.args(["-c", guard, "check"]).arg(shell).args(["-lc", line]);
         cmd
     };
-    to_its_end(command).await
+    Ok(to_its_end(Process::run(command, false)?).await)
 }
 
-async fn to_its_end(command: Command) -> io::Result<(String, Option<i32>)> {
-    let mut it = Process::run(command, false)?;
+async fn to_its_end(mut it: Process) -> (String, Option<i32>) {
     let code = it.exit.wait_for(Option::is_some).await.ok().and_then(|code| code.flatten());
     let said = it.errors.lock().unwrap_or_else(PoisonError::into_inner);
-    Ok((String::from_utf8_lossy(&said.0).into_owned(), code))
+    (String::from_utf8_lossy(&said.0).into_owned(), code)
 }
 
 /// The last complaints, and when they came.
@@ -417,7 +505,16 @@ impl Process {
         let mut command = program.command(args, folder);
         command.envs(env.iter().cloned());
         let mut it = Self::run(command, true)?;
-        it.own = runs::begins(env, &it.tree);
+        if let Some(session) = runs::session_in(env) {
+            it.own = runs::begins(Some(session), &it.tree);
+        }
+        Ok(it)
+    }
+
+    /// For what Nova itself wants to know. That is no work of anybody, and `runs` knows it.
+    pub fn asks(program: &Program, args: &[String], folder: &Path) -> io::Result<Self> {
+        let it = Self::run(program.command(args, folder), true)?;
+        _ = runs::begins(None, &it.tree);
         Ok(it)
     }
 
@@ -466,6 +563,8 @@ impl Process {
             // Its last complaint may still be in the pipe.
             _ = timeout(Duration::from_millis(500), &mut complaints).await;
             _ = tell_exit.send(Some(code));
+            // Until then it is known whose they were.
+            whole.gone().await;
         });
         Ok(Self { lines, said, pen, errors, exit, tree, own: Default::default() })
     }
@@ -601,13 +700,34 @@ pub fn which<'a>(all: &'a [Ran], target: &str, others: Option<&[&str]>) -> Optio
     if let ([one], true) = (&left[..], known.len() == others.len()) { Some(*one) } else { None }
 }
 
-/// The program and everything it started. A job ends with its last handle, so also when Nova itself is killed.
+impl Tree {
+    /// Until the system has taken away all that was ended. That takes a moment, and longer on a busy computer.
+    pub(crate) async fn gone(&self) {
+        let until = Instant::now() + GOES;
+        while !self.is_over() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// The program and everything it started, and whether it was ended. A job ends with its last handle, so also when Nova
+/// itself is killed.
 #[cfg(windows)]
-pub struct Tree(std::os::windows::io::OwnedHandle, Option<u32>);
+pub struct Tree(std::os::windows::io::OwnedHandle, Option<u32>, std::sync::atomic::AtomicBool);
 
 #[cfg(windows)]
 impl Tree {
     fn of(child: &tokio::process::Child) -> io::Result<Self> {
+        Self::with(child, windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    }
+
+    /// The same for a question. What it leaves behind when it has answered goes on, and may leave the job: the `update` of a
+    /// program can end after the program.
+    fn asked(child: &tokio::process::Child) -> io::Result<Self> {
+        Self::with(child, windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+    }
+
+    fn with(child: &tokio::process::Child, limit: u32) -> io::Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::*;
         let program = child.raw_handle().ok_or_else(|| io::Error::other("it ended at once"))?;
@@ -620,7 +740,7 @@ impl Tree {
             }
             let job = OwnedHandle::from_raw_handle(job);
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            limits.BasicLimitInformation.LimitFlags = limit;
             let size = size_of_val(&limits) as u32;
             let what = JobObjectExtendedLimitInformation;
             if SetInformationJobObject(job.as_raw_handle(), what, (&raw const limits).cast(), size) == 0
@@ -628,13 +748,13 @@ impl Tree {
             {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Self(job, child.id()))
+            Ok(Self(job, child.id(), false.into()))
         }
     }
 
     /// The same for a command without an agent's program over it.
     pub fn apart(child: &tokio::process::Child) -> io::Result<Self> {
-        Self::of(child).map(|it| Self(it.0, None))
+        Self::of(child).map(|it| Self(it.0, None, it.2))
     }
 
     pub fn members(&self) -> io::Result<Vec<u32>> {
@@ -672,20 +792,39 @@ impl Tree {
 
     fn end(&self) {
         use std::os::windows::io::AsRawHandle;
+        self.2.store(true, std::sync::atomic::Ordering::Release);
         // SAFETY: the job is open as long as `self`.
         unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0.as_raw_handle(), 1) };
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.2.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Nothing: a job has each of its members until that is gone.
+    pub(crate) fn ended(&self) -> Vec<u32> {
+        vec![]
+    }
+
+    fn is_over(&self) -> bool {
+        self.members().is_ok_and(|all| all.is_empty())
     }
 }
 
 /// The program and everything it started. Agents give their commands a group of their own, so the group is not enough.
+/// The second: what was ended with it, once it was.
 #[cfg(unix)]
-pub struct Tree(i32, std::sync::atomic::AtomicBool, Option<i64>);
+pub struct Tree(i32, std::sync::OnceLock<Vec<runs::Proc>>, Option<i64>);
 
 #[cfg(unix)]
 impl Tree {
     fn of(child: &tokio::process::Child) -> io::Result<Self> {
         let id = child.id().ok_or_else(|| io::Error::other("it ended at once"))?;
-        Ok(Self(id as i32, false.into(), runs::born(id)))
+        Ok(Self(id as i32, Default::default(), runs::born(id)))
+    }
+
+    fn asked(child: &tokio::process::Child) -> io::Result<Self> {
+        Self::of(child)
     }
 
     pub fn apart(child: &tokio::process::Child) -> io::Result<Self> {
@@ -706,18 +845,32 @@ impl Tree {
 
     /// Only once: later the number may belong to someone else, and by now it can as well.
     fn end(&self) {
-        if self.1.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        if self.is_ended() {
             return;
         }
-        if runs::born(self.0 as u32).is_some_and(|it| Some(it) != self.2) {
+        let theirs = runs::born(self.0 as u32).is_some_and(|it| Some(it) != self.2);
+        let all = if theirs { vec![] } else { runs::whole(self.0 as u32, self.2) };
+        let below: Vec<_> = all.iter().map(|it| it.id as i32).filter(|id| *id != self.0).collect();
+        if self.1.set(all).is_err() || theirs {
             return;
         }
-        let below = self.members().unwrap_or_default();
         // SAFETY: the group is the child's own, made when it started.
         unsafe {
             libc::killpg(self.0, libc::SIGKILL);
-            below.iter().skip(1).for_each(|id| _ = libc::kill(*id as i32, libc::SIGKILL));
+            below.iter().for_each(|id| _ = libc::kill(*id, libc::SIGKILL));
         }
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.1.get().is_some()
+    }
+
+    pub(crate) fn ended(&self) -> Vec<u32> {
+        self.1.get().into_iter().flatten().map(|it| it.id).collect()
+    }
+
+    fn is_over(&self) -> bool {
+        self.1.get().is_none_or(|all| all.iter().all(runs::is_over))
     }
 }
 
@@ -741,11 +894,11 @@ mod tests {
         let mut theirs = std::process::Command::new("/bin/sleep").arg("60").process_group(0).spawn().unwrap();
         let (id, real) = (theirs.id(), runs::born(theirs.id()).unwrap());
         for old in [Some(real - 1), None] {
-            Tree(id as i32, false.into(), old).end();
+            Tree(id as i32, Default::default(), old).end();
         }
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(theirs.try_wait().unwrap(), None, "it was ended");
-        Tree(id as i32, false.into(), Some(real)).end();
+        Tree(id as i32, Default::default(), Some(real)).end();
         assert_eq!(theirs.wait().unwrap().code(), None);
     }
 

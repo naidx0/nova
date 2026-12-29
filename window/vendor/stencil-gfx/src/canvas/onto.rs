@@ -3,7 +3,7 @@
 //! copied there: that frame is as large as the window.
 //!
 //! The surfaces take turns. A frame goes into one that nothing shows, which
-//! still holds a frame of some while ago. What changed since then is copied
+//! still holds a frame of some while ago. What changed since then is taken
 //! from the surface with the frame before, and what this frame changes is
 //! drawn.
 
@@ -89,35 +89,47 @@ impl Canvas {
 	}
 
 	/// Brings the surface this plan draws into up to the frame before, but for
-	/// what the plan redraws.
-	pub(super) fn catch_up(&self, commands: &mut gpu::Commands) {
+	/// what the plan redraws. Returns the render passes begun.
+	///
+	/// It is drawn and not copied: with the first copy the driver of a Mac's
+	/// chip takes memory for copies too, until none came for a second.
+	pub(super) fn catch_up(&self, env: Env<'_>, commands: &mut gpu::Commands) -> u32 {
 		let (Some((last, behind)), Some(now)) = (&self.frame.onto.last, &self.frame.frame_target)
 		else {
-			return;
+			return 0;
 		};
 		let size = [now.w, now.h];
 		if self.whole(Tex::Frame, size) {
-			return;
+			return 0;
 		}
 		let redrawn = self.partial(Tex::Frame).unwrap_or(&[]);
 		let within = |a: &[u32; 4], b: &[u32; 4]| {
 			(0..2).all(|i| a[i] >= b[i] && a[i] + a[i + 2] <= b[i] + b[i + 2])
 		};
 		let all = [[0, 0, size[0], size[1]]];
-		for region in behind.as_deref().unwrap_or(&all) {
-			if redrawn.iter().any(|r| within(region, r)) {
-				continue;
-			}
-			let [x, y, w, h] = *region;
-			commands.copy(&TextureCopy {
-				src:       &last.texture,
-				src_at:    [x, y],
-				dst:       &now.texture,
-				dst_at:    [x, y],
-				size:      [w, h],
-				layers:    1,
-				dst_layer: 0,
-			});
+		let mut lacks = behind.as_deref().unwrap_or(&all).to_vec();
+		lacks.retain(|region| !redrawn.iter().any(|r| within(region, r)));
+		let Some(area) = bounds(&lacks) else {
+			return 0;
+		};
+		let (Some(frame), Some(copy)) =
+			(&self.stream.frame_data, env.sh.pipes.blit.get(&now.texture.format()))
+		else {
+			debug_assert!(false, "a plan for a surface was uploaded");
+			return 0;
+		};
+		let mut pass = commands.pass(&PassDesc {
+			area: Some(area),
+			..PassDesc::new("nova catch up", &now.texture, Load::Load)
+		});
+		pass.pipeline(copy);
+		pass.bind(0, &frame.filter, &[self.targets.copy_params]);
+		pass.bind(1, &last.bind, &[]);
+		pass.bind(2, &env.sh.dummy.bind, &[]);
+		for region in lacks {
+			pass.scissor(region);
+			pass.draw(0..3, 0..1);
 		}
+		1
 	}
 }

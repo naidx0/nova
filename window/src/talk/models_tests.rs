@@ -188,11 +188,11 @@ fn walks(s: &mut Screen) -> (usize, usize, f64) {
     }
 }
 
-/// What is in the way of three of them: signed out, too old, and a model that goes.
+/// What there is to say of three of them: signed out, a newer one is there, which is nothing for here, and a model that goes.
 fn states(it: &mut Value) {
     match it["name"].as_str() {
         Some("grok") => it["signed_in"] = json!(false),
-        Some("antigravity") => it["tried"] = json!("1.2.0"),
+        Some("antigravity") => it["newer"] = json!("1.2.0"),
         Some("codex") => {
             // 23 December 2127.
             it["retires"] = json!([{"model": "GPT-6.1 Terra", "label": "GPT-6.1 Terra", "at": 4_985_236_800_000_i64, "then": "GPT-6.2 Sol"}]);
@@ -216,7 +216,8 @@ fn all_six_providers_are_seen_at_once_in_every_window() {
         for (_, label, _, _) in SIX {
             assert!(in_sight(&mut s, ".models-provider", label).is_some(), "{wide}: {label} has to be looked for");
         }
-        assert!(lines[2].contains("1.0.0") && lines[2].contains("1.2.0"), "{wide}: both numbers: {}", lines[2]);
+        // It works, so that there is a newer one is nothing for here. That Nova needs one nobody can say.
+        assert_eq!(lines[2], format!("{}{}", SIX[2].1, SIX[2].3.len()), "{wide}: its name and how many it offers");
         assert!(lines[3].contains("not signed in") && lines[3].contains("Sign in"), "{wide}: {}", lines[3]);
         assert!(!s.says(".models").to_lowercase().contains("older"), "{wide}");
         // What was used last stands on top.
@@ -386,4 +387,57 @@ fn pictures_of_six_providers_and_eighty_models() {
     if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
         std::fs::write(std::path::Path::new(&folder).join("models-walk.txt"), walked).unwrap();
     }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_how_a_session_begins() {
+    let mut s = screen(states);
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.nova.act(|d| _ = d.set("frame", "gray"));
+    s.run(500.0);
+    s.shot("begins");
+    s.press(".pane.on .model");
+    s.run(600.0);
+    s.shot("begins-open");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    s.say("say The price changed from three to four.");
+    s.until("an answer", |s| s.says(".pane.on .answer").contains("price") && s.window.nova.desk.running().is_empty());
+    s.press(".pane.on .with-plus");
+    s.run(400.0);
+    s.shot("beside-plus");
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    s.press(".pane.on [aria-label=More]");
+    s.run(400.0);
+    s.shot("beside-more");
+    s.choose("New session beside");
+    s.run(900.0);
+    s.shot("beside");
+}
+
+/// Who answers is the one thing to choose. It stands in the box with the sign of its agent, the one that was used last, and
+/// Enter alone begins with it. The list has the agents as its groups.
+#[test]
+fn a_session_begins_with_its_model_and_nothing_else_to_choose() {
+    let mut s = screen(states);
+    assert_eq!(s.each(".pane.on .kind"), ["Page", "Terminal", "Canvas", "Project"]);
+    assert_eq!(s.says(".pane.on .box .model-name"), "Opus 5.6");
+    assert_eq!(s.all(".pane.on .box .model .model-sign").len(), 1);
+    // The arrow stands 6 beside the last word.
+    let (word, arrow) = (s.one(".pane.on .model .effort"), s.one(".pane.on .model .model-opens"));
+    let (word, arrow) = (s.rect(word), s.rect(arrow));
+    assert!((arrow[0] - (word[0] + word[2] - 14.0) - 6.0).abs() < 0.6, "{word:?} {arrow:?}");
+    s.press(".pane.on .box .model");
+    s.run(500.0);
+    assert_eq!(s.each(".models-provider b"), SIX.map(|it| it.1));
+    assert_eq!(s.all(".models-provider .models-mark").len(), 6);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    s.press(".pane.on textarea");
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".pane.on .answer").contains("Hello"));
+    assert_eq!(s.says(".pane.on .box .model-name"), "Opus 5.6");
+    assert!(s.all(".pane.on .box .model-sign").is_empty(), "it was chosen");
 }

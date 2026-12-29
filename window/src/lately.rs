@@ -1,5 +1,6 @@
 //! What was read for the window and can be read again, pictures above all. What stands in the window is with the graphics, and
-//! this is a second copy for who goes to and fro. Ten minutes after somebody asked for one last it goes.
+//! this is a second copy for who goes to and fro. Ten minutes after somebody asked for one last it goes. Each kind has the
+//! room that one tab needs, so that going there and back reads nothing again: older ones are read anew, which takes 20 ms.
 
 use std::borrow::Borrow;
 use std::cell::Cell;

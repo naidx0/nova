@@ -693,6 +693,39 @@ fn a_broadcast_leaves_line_notes_in_the_box() {
     assert_eq!(w.apps[DESK].desk.notes(w.home), &[note]);
 }
 
+/// Its session stands still until the helper is done. Where the program takes words for one helper, they do not wait for that,
+/// and each of several hears its own.
+#[test]
+fn words_for_a_helper_that_hears_them_itself_do_not_wait_for_its_session() {
+    for hears in [false, true] {
+        let mut w = World::new(1);
+        let pick = nova_model::Pick { agent: "omp".into(), model: None, effort: None };
+        w.all[0].agents = vec![nova_model::AgentInfo {
+            name: "omp".into(),
+            version: Some("1".into()),
+            can: nova_model::Can { tells_helper: hears, steer: true, ..Default::default() },
+            ..Default::default()
+        }];
+        w.apps[DESK].die();
+        let space = w.all[0].spaces()[0];
+        let all = ["Till", "Tea"].map(|name| {
+            let id = ThingId::new();
+            let new = Thing::new(id, space, Kind::Thread { pick: Some(pick.clone()) }, name.into(), w.all[0].now);
+            let mark = Mark::Working { work: Work::Run };
+            w.all[0].put(Thing { from: Some(w.home), inside: true, mark, ..new });
+            id
+        });
+        w.rest();
+        w.apps[DESK].desk.say_to_all(&all, "Status?");
+        w.act(DESK);
+        w.rest();
+        let both = [for_helpers(&["Till", "Tea"], true, "Status?")];
+        let each = ["Till", "Tea"].map(|it| for_helpers(&[it], true, "Status?"));
+        assert_eq!(w.said(), if hears { each.to_vec() } else { both.to_vec() });
+        assert!(!w.apps[DESK].desk.hears_itself(all[0], "/clear"), "that would be a command there");
+    }
+}
+
 #[test]
 fn a_broadcast_to_a_helper_preserves_its_parents_draft() {
     let mut w = World::new(2);

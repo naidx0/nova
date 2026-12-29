@@ -126,8 +126,11 @@ pub struct Card {
     pub came: String,
     /// It is on its way. There is nothing to answer until something comes of it.
     pub busy: bool,
-    /// The answers in their order, which never changes for what is likely. The keys 1 to 9 are for them.
+    /// The answers in their order, which never changes for what is likely. The keys 1 to 9 are for them, unless it `allows`.
     pub answers: Vec<Button>,
+    /// One of them gives a right, or cannot be taken back. A program that waits for a yes can ask for one with any words. A
+    /// digit is typed by habit, so none has a number.
+    pub allows: bool,
     /// They are sentences and stand below each other.
     pub tall: bool,
     /// Several of them can be chosen.
@@ -141,7 +144,7 @@ pub struct Card {
 }
 
 impl Card {
-    /// What the key with this number does. The first is 0.
+    /// The answer in this place. The first is 0. Its key does it where nothing is allowed by that.
     pub fn press(&self, n: usize) -> Option<&Press> {
         self.answers.get(n).map(|it| &it.does)
     }
@@ -155,6 +158,7 @@ impl Card {
         self.answers = vec![Button::main(format!("Yes, and {yes}"), Press::Allow(it.id, choice))];
         self.answers.push(Button::new("Not now", if choice.is_some() { Press::Shut } else { Press::Write(it.id) }));
         self.quiets.clear();
+        self.allows = true;
     }
 
     /// In place of the answers: its name does not say in which project an agent has to look.
@@ -347,6 +351,10 @@ impl Desk {
                 ];
             }
         }
+        card.allows |= card.answers.iter().any(|it| match &it.does {
+            Press::Decide(id, n) => self.way(*id, *n) == Some(&Does::Final),
+            does => matches!(does, Press::Send(_) | Press::Changed(..) | Press::ThrowAway(_)),
+        });
         Some(card)
     }
 
@@ -379,6 +387,7 @@ impl Desk {
         let would = would(q.would, q.choices.iter().map(|it| &it.label));
         card.because(q.why, &would, &self.goes_on(id).unwrap_or_default());
         let give = |answer| Press::Answer(id, q.id, answer);
+        card.allows = q.allows;
         if let Some(says) = q.always {
             card.quiets.push(Button::new(says, give(Answer::AllowAlways)));
         }

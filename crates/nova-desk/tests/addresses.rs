@@ -4,8 +4,14 @@ use nova_desk::settings::ASKS_WHOM;
 use std::path::{Path, PathBuf};
 
 /// Whom Nova asks by itself, in which file, and the word for it in the settings.
-const ITSELF: [(&str, &str, &str); 6] = [
+const ITSELF: [(&str, &str, &str); 12] = [
     ("window/src/setup/place.rs", "github.com", "GitHub for Nova"),
+    ("crates/nova-agents/src/makers.rs", "downloads.claude.ai", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "releases.openai.com", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "x.ai", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "static.devin.ai", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "build.stencil.so", "the makers"),
     ("crates/nova-host/src/logs/prices.rs", "raw.githubusercontent.com", "list of prices"),
     ("crates/nova-host/src/updates.rs", "registry.npmjs.org", "npm"),
     ("crates/nova-host/src/updates.rs", "pypi.org", "PyPI"),

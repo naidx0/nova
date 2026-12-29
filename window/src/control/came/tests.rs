@@ -2001,6 +2001,10 @@ fn the_tick_in_the_head_takes_all_that_the_filters_let_through() {
     // Escape lets go of them first, and the filter stays.
     plain(&mut s, Key::Escape);
     assert!(s.all(".centre-picked").is_empty() && s.each(".sift") == ["From Cleo"]);
+    // With Shift it is another key, which asks who waits.
+    s.key(Key::Char('a'), Modifiers { primary: true, shift: true, ..Modifiers::default() });
+    s.run(300.0);
+    assert!(s.all(".centre-picked").is_empty());
     s.key(Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
     s.until("with the keys, too", |s| s.says(".centre-picked").starts_with("75 chosen"));
     // Another filter, and nothing that is out of sight is still chosen.
@@ -2788,4 +2792,167 @@ fn pictures_of_pulling() {
     s.pulls(from, to);
     s.until("all of them", |s| s.all(".chip-letter").len() > 3);
     both_looks(&mut s, "pull-five", &[(1440.0, 900.0), (480.0, 900.0)]);
+}
+
+/// The row of an agent leads to a letter also while nobody was in the Inbox yet, and to one that is older than what the list
+/// shows at first. Another row leads to a search, and one to a page of the settings.
+#[test]
+fn a_row_in_the_talk_leads_to_the_letter_it_names_and_to_a_page_of_nova() {
+    use nova_model::{Body, tools::Did};
+    let names: Vec<_> = (0..nova_desk::came::FIRST + 5).map(|n| (format!("Bo{n}"), format!("Pears {n}"))).collect();
+    let mut all = vec![("Cleo", "Plums", true)];
+    all.extend(names.iter().map(|(who, title)| (&**who, &**title, true)));
+    let mut s = Screen::with(|data| letters(data, &all));
+    s.say("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good"));
+    let row = |leads: &str, name: &str| {
+        let did = serde_json::json!({"what": "opened", "thing": null, "name": name, "no": null, "leads": leads});
+        Body::Did(serde_json::from_value::<Did>(did).unwrap())
+    };
+    let talk = s.window.nova.desk.front();
+    let leads = |s: &mut Screen, words: &str, name: &str| {
+        s.window.nova.act(|d| d.go(talk));
+        s.run(300.0);
+        crate::talk::tests::hears(s, [row(words, name)]);
+        if s.all(".work-line").is_empty() {
+            s.press(".steps-more");
+            s.run(400.0);
+        }
+        let line =
+            s.all(".work-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).expect("its row");
+        s.press_with(line, PointerButton::Primary);
+    };
+    leads(&mut s, "mail:3 Pears 1", "Pears 1");
+    s.until("the letter", |s| s.says(".mail-head") == "Pears 1");
+    assert_eq!(s.window.nova.desk.front(), View::Control);
+    leads(&mut s, "mail:1 Plums", "Plums");
+    s.until("the oldest one", |s| s.says(".mail-head") == "Plums");
+    leads(&mut s, "inbox:Pears 7", "Pears 7 in the Inbox");
+    s.until("what is found", |s| s.window.nova.desk.came().look.words == "Pears 7" && s.all(".mail-head").is_empty());
+    leads(&mut s, "connections", "Connections");
+    s.until("the settings", |s| s.window.nova.desk.over() == nova_desk::Over::Settings);
+}
+
+/// It is looked for once. That it is not there is said, the window rests, and the search is the person's again.
+#[test]
+fn a_row_to_a_letter_that_is_gone_says_so_once_and_leaves_the_search_to_me() {
+    use crate::news::CAME;
+    use nova_model::tools::Lead;
+    for about in ["Quinces", ""] {
+        let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]));
+        opens(&mut s);
+        s.until("the letters", |s| s.window.nova.desk.came().talks().count() == 2);
+        let on = s.window.nova.desk.came().talks().next().unwrap().id.on;
+        leads(&mut s.window.nova, Some(on), Some(Lead::Letter(99, about.into())));
+        s.until("that it is not there", |s| s.window.nova.note() == Some("This letter was not found"));
+        s.until("all of them again", |s| s.all(".mail-one").len() == 2);
+        let field = s.one("#find-came");
+        assert_eq!((&*s.window.nova.desk.came().look.words, s.window.ui.input_value(field)), ("", ""));
+        s.run(600.0);
+        CAME.set(Some(Default::default()));
+        s.run(600.0);
+        let came = CAME.take().unwrap();
+        assert!(!came.keys().any(|it| it.ends_with("control::Mine")), "it rests: {came:?}");
+        s.press("#find-came");
+        s.types("Pears");
+        s.run(600.0);
+        assert_eq!(s.window.nova.desk.came().look.words, "Pears");
+    }
+}
+
+#[test]
+fn what_i_type_while_a_letter_is_looked_for_stays_and_nothing_opens_over_it() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]));
+    opens(&mut s);
+    s.until("the letters", |s| s.window.nova.desk.came().talks().count() == 2);
+    let on = s.window.nova.desk.came().talks().next().unwrap().id.on;
+    goes_to(&mut s.window.nova, Id { on, n: 99 }, "Quinces");
+    finds(&mut s.window.nova, "Pears");
+    s.run(600.0);
+    s.until("what I typed", |s| s.all(".mail-one").len() == 1);
+    assert_eq!((&*s.window.nova.desk.came().look.words, s.window.nova.note()), ("Pears", None));
+}
+
+/// Somebody is at a talk, and presses the notice that says a letter waits. `before`: they were in the Inbox already.
+#[test]
+fn a_notice_leads_to_its_letter_also_when_the_inbox_was_not_open() {
+    for before in [false, true] {
+        let mut s = Screen::with(|data| {
+            letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]);
+            let mut it = Brain::open(&data.join("brain.db")).unwrap();
+            let asks = Came {
+                ext: "asks".into(),
+                talk: "0".into(),
+                title: "Plums".into(),
+                handle: "cleo@example.com".into(),
+                name: "Cleo".into(),
+                at: crate::nova::now() - 1_000,
+                text: "When do you want them?".into(),
+                asks: Some(true),
+                ..Came::default()
+            };
+            it.put("ada", &[asks], None, crate::nova::now()).unwrap();
+        });
+        s.say("say Good");
+        s.until("it rests", |s| s.says(".answer").contains("Good"));
+        let talk = s.window.nova.desk.front();
+        if before {
+            opens(&mut s);
+            s.until("the letters", |s| s.window.nova.desk.came().talks().count() == 2);
+            s.window.nova.act(|d| d.go(talk));
+            s.run(600.0);
+        }
+        let on = s.window.nova.desk.is_on(s.window.nova.here().unwrap()).unwrap();
+        let id = nova_desk::came::Id { on, n: 1 };
+        s.until("it is known that it waits", |s| s.window.nova.desk.waiting_one(id).is_some());
+        crate::alerts::leads(&mut s.window.nova, View::Control, Some(nova_desk::notice::About::Talk(id)), None);
+        s.until("the letter", |s| s.says(".mail-head") == "Plums");
+        s.run(600.0);
+        assert_eq!(s.says(".mail-head"), "Plums", "it stays, before: {before}");
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: the rows that lead somewhere, and the switch for what opens by itself.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_an_agent_opened() {
+    use nova_model::Body;
+    let row = |did: serde_json::Value| Body::Did(serde_json::from_value(did).unwrap());
+    let sizes = [(1440.0, 900.0), (480.0, 800.0)];
+    for (theme, look) in [("gray", "night"), ("black", "ultra")] {
+        let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+        s.window.nova.act(|d| _ = d.set("frame", theme));
+        s.say("say Good");
+        s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+        s.run(600.0);
+        let drew =
+            serde_json::json!({"did": "added", "name": "Supplier and Review", "shapes": ["a", "b"], "unseen": true});
+        crate::talk::tests::hears(
+            &mut s,
+            [
+                row(
+                    serde_json::json!({"what": "opened", "thing": null, "name": "Plums", "no": null, "leads": "mail:1 Plums"}),
+                ),
+                row(serde_json::json!({"what": "drew", "thing": null, "name": "Orders", "no": null, "drew": drew})),
+                row(
+                    serde_json::json!({"what": "opened", "thing": null, "name": "Connections", "no": null, "leads": "connections"}),
+                ),
+                Body::Words { text: "Cleo asks when you want the plums. The order waits.".into(), done: true },
+            ],
+        );
+        s.press(".steps-more");
+        s.run(600.0);
+        assert_eq!(s.all(".work-line").len(), 3);
+        s.shots(&format!("open-rows-{look}"), &sizes, 600.0);
+        crate::control::open(&mut s.window.nova, crate::control::List::General);
+        s.run(400.0);
+        let says = "Agents open things";
+        let line = s.all(".settings-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(says)).unwrap();
+        for (wide, high) in sizes {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(300.0);
+            s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
+            s.shots(&format!("open-switch-{look}"), &[(wide, high)], 300.0);
+        }
+    }
 }

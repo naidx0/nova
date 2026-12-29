@@ -70,7 +70,6 @@ impl Agent for Made {
                 signed_in: self.signed_in.filter(|_| there),
                 models: vec![],
                 can: Can::default(),
-                tried: "2.0.0".into(),
                 says_who: true,
                 sign_in: String::new(),
                 ..AgentInfo::default()
@@ -272,6 +271,13 @@ async fn a_program_that_the_person_shows_is_found_from_then_on() {
     w.ok(show("shown", "")).await;
     assert_eq!(one(&mut raw, agent("shown")).await.is, Is::Unused);
     assert_eq!(list(&mut raw, 90).await.0, [("shown".to_owned(), Is::Missing)]);
+    raw.say(&Up::Get { id: 91, get: Get::Agents });
+    let out = loop {
+        if let Down::Got { id: 91, got: Ok(Got::Agents(all)) } = raw.hear().await {
+            break all[0].out;
+        }
+    };
+    assert!(out, "the list tells it from one that is not there");
     // With the file that was shown before, for no search finds that one. Taken out twice it still knows it.
     let looks = || Act::Program { agent: "shown".into(), file: None };
     w.ok(show("shown", "")).await;

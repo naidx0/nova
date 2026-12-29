@@ -249,6 +249,7 @@ pub fn perform(
         Act::Settle { id, settled } => {
             let mut row = thing_of(w, *id)?;
             row.settle(*settled);
+            row.shut = *settled && row.from.is_some() && !row.is_thread();
             w.put_thing(row)?;
             if *settled {
                 // Its helpers are away with it, so nothing of them is asked any more either.

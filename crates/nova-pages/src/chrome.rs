@@ -181,7 +181,14 @@ impl Inner {
     }
 
     fn ask(&self, ask: Ask, done: Done) -> Option<u64> {
-        let refuse = |end, words: &str| Answer { end, text: words.into(), now: None, pictures: Vec::new(), seen: None };
+        let refuse = |end, words: &str| Answer {
+            end,
+            text: words.into(),
+            now: None,
+            pictures: Vec::new(),
+            seen: None,
+            sign_in: None,
+        };
         let by = ask.by;
         let (run, change) = {
             let mut state = self.state();

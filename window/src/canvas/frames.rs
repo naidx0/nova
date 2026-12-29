@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use nova_model::plugs::canvas::is_unnamed;
+use stencil_canvas::camera::Camera;
 use stencil_canvas::doc::Doc;
 use stencil_canvas::editor::{Batch, Command, Editor, Make, Measure, ScriptError, StyleEdit, Tool};
 use stencil_canvas::geom::DRect;
@@ -15,24 +16,27 @@ use stencil_canvas::model::{
 use stencil_canvas::text::layout;
 use stencil_canvas::view::{CanvasView, MenuCommand};
 use stencil_math::DVec2;
-use stencil_ui::{Cursor, Document, Event, Key};
+use stencil_ui::{Cursor, Document, Event, EventKind, Key, PointerButton};
 
-use super::{Hand, around, hand_of, in_sight};
+use super::{Hand, around, bar, hand_of, may, sees, sight};
 use crate::press::taken;
 
 const FORM: Tool = Tool::Geo(Form::Rect);
 const LINE: Color = Color::Swatch(Swatch::MUTED);
 /// The words over its corner, and how far over it.
 const NAME: f32 = 18.0;
-const OVER: f64 = 6.0;
+pub const OVER: f64 = 6.0;
 /// One that is only pressed and not pulled.
 const SIZE: DVec2 = DVec2::new(800.0, 500.0);
 /// Around what it is put around.
-const AIR: f64 = 40.0;
+pub const AIR: f64 = 40.0;
 /// So near to its line is on it, in px.
 const NEAR: f64 = 8.0;
-/// What stands beside a chosen one is above it, and in a narrow pane something is in the corners above that.
-const ROOF: f64 = 96.0;
+/// So far from there one pulls and does not press, as the kit has it.
+const PULLS: f64 = 4.0;
+/// Around one that fills the pane, in px, and what it has to get larger by before a press on its name moves anything.
+pub const SIDE: f64 = 24.0;
+const LARGER: f64 = 1.25;
 /// So much between two shapes that an agent puts there without a place.
 const GAP: f64 = 60.0;
 
@@ -57,6 +61,12 @@ pub struct Holds {
     along: RefCell<Vec<Id>>,
     /// Where the next one is to be, once the kit has let go.
     next: Cell<Option<DRect>>,
+    /// The one whose name was pressed, and where. The second press of two may find it elsewhere.
+    name: Cell<Option<(Id, DVec2)>>,
+    /// So far from the pointer the name is that the kit knows.
+    by: Cell<DVec2>,
+    /// This one fills the pane next.
+    to: Cell<Option<Id>>,
     /// All that are there. Nothing: nobody has looked yet.
     known: RefCell<Option<Vec<Id>>>,
 }
@@ -65,6 +75,17 @@ impl Holds {
     pub fn are_there(&self) -> Option<bool> {
         self.known.borrow().as_ref().map(|it| !it.is_empty())
     }
+}
+
+/// What lies on the page: it, or the group that it is in.
+pub fn root(doc: &Doc, id: Id) -> Id {
+    std::iter::successors(Some(id), |it| doc.parent(*it)).last().unwrap_or(id)
+}
+
+/// What an arrow holds on to, as it lies on the page. A loose end is nothing.
+pub fn ends(doc: &Doc, id: Id) -> [Option<Id>; 2] {
+    let Some(Kind::Arrow(it)) = doc.shape(id).map(|it| &it.kind) else { return [None; 2] };
+    [&it.start, &it.end].map(|it| it.bind.as_ref().map(|it| root(doc, it.target)))
 }
 
 /// Its line has words that say nothing, and they look as nobody else's do.
@@ -149,7 +170,7 @@ fn unused(doc: &Doc) -> String {
     names.find(|it| !taken.contains(it)).unwrap_or_default()
 }
 
-fn has(it: &DRect, at: DVec2) -> bool {
+pub fn has(it: &DRect, at: DVec2) -> bool {
     at.x >= it.x && at.y >= it.y && at.x <= it.x + it.w && at.y <= it.y + it.h
 }
 
@@ -174,8 +195,8 @@ pub fn home<'a>(doc: &Doc, frames: &'a [Frame], id: Id) -> Option<&'a Frame> {
     let size = |it: &Frame| it.lies.w * it.lies.h;
     let least = frames.iter().filter(holds).map(size).min_by(f64::total_cmp)?;
     let mut same = frames.iter().filter(holds).filter(|it| size(it) == least);
-    let root = std::iter::successors(Some(id), |it| doc.parent(*it)).last().and_then(|it| doc.shape(it))?;
-    let behind = |it: &&Frame| doc.shape(it.id).is_some_and(|it| it.index < root.index);
+    let own = doc.shape(root(doc, id))?;
+    let behind = |it: &&Frame| doc.shape(it.id).is_some_and(|it| it.index < own.index);
     same.clone().rfind(behind).or_else(|| same.next())
 }
 
@@ -194,18 +215,13 @@ pub fn on(doc: &Doc, frame: Id) -> Vec<Id> {
         }
         false
     };
-    let ends = |id: Id| -> Vec<Id> {
-        let Some(Kind::Arrow(it)) = doc.shape(id).map(|it| &it.kind) else { return vec![] };
-        let ends = [&it.start, &it.end].into_iter().filter_map(|it| it.bind.as_ref().map(|it| it.target));
-        ends.map(|it| std::iter::successors(Some(it), |it| doc.parent(*it)).last().unwrap_or(it)).collect()
-    };
     super::goes_through(2 * doc.children(None).len());
     let others = || doc.children(None).iter().copied().filter(|it| *it != frame);
-    let mut there: Vec<_> = others().filter(|it| ends(*it).is_empty() && lies(*it)).collect();
+    let mut there: Vec<_> = others().filter(|it| ends(doc, *it) == [None; 2] && lies(*it)).collect();
     let known: HashSet<_> = there.iter().copied().chain([frame]).collect();
     there.extend(others().filter(|it| {
-        let ends = ends(*it);
-        !ends.is_empty() && ends.iter().all(|it| known.contains(it))
+        let ends = ends(doc, *it);
+        ends != [None; 2] && ends.iter().flatten().all(|it| known.contains(it))
     }));
     there
 }
@@ -286,7 +302,10 @@ fn alone(it: &mut Editor, along: &[Id]) {
 
 /// The same command, and what lies on a frame comes along where it has to.
 pub fn runs(doc: &mut Document, view: &CanvasView, command: MenuCommand) -> bool {
-    use Command::{Delete, Duplicate};
+    use Command::{Delete, Duplicate, ZoomToFit};
+    if command == MenuCommand::Run(ZoomToFit) {
+        return sight::shows_all(doc, view);
+    }
     shuts(doc, view);
     if !matches!(command, MenuCommand::Copy | MenuCommand::Cut | MenuCommand::Run(Delete | Duplicate)) {
         return view.menu_command(doc, command);
@@ -334,29 +353,38 @@ pub fn names(doc: &mut Document, view: &CanvasView, frame: &Frame) -> bool {
     view.run(doc, Command::EditText)
 }
 
-/// All of it is in sight, between what stands around the drawing, and it is what is chosen.
+/// The room for one frame in a pane that is so large, between what stands around a chosen one.
+pub fn space(size: DVec2) -> DVec2 {
+    (size - DVec2::new(2.0 * SIDE, bar::over(size.x) + bar::FOOT + SIDE / 2.0)).max(DVec2::ONE)
+}
+
+/// The camera that has all of it in sight, as large as there is room.
+pub fn fills(lies: &DRect, size: DVec2) -> Camera {
+    let (over, room) = (bar::over(size.x), space(size));
+    let zoom = (room / DVec2::new(lies.w, lies.h).max(DVec2::ONE)).min_element();
+    let zoom = zoom.clamp(stencil_canvas::camera::MIN_ZOOM, 1.0);
+    let middle = DVec2::new(size.x / 2.0, over + room.y / 2.0);
+    Camera { origin: lies.center() - middle / zoom, zoom }
+}
+
+/// It fills the pane, and it is what is chosen.
 pub fn goes(doc: &mut Document, view: &CanvasView, id: Id) {
-    let Some((lies, size)) = ({
-        let it = view.editor();
-        of(it.doc(), id).map(|frame| (frame.lies, it.view()))
-    }) else {
-        return;
-    };
-    // On another computer, and while a change stands over it, one only looks.
-    if hand_of(doc, view).is_some_and(|it| it.sketch.get().is_none() && it.keeps.borrow().is_some()) {
+    let seen = hand_of(doc, view).map_or_else(|| view.clone(), |it| it.seen(view));
+    let Some(frame) = ({ of(seen.editor().doc(), id) }) else { return };
+    if may(doc, view) {
         shuts(doc, view);
         view.edit(doc, |it, _| it.select(&[id]));
     }
-    let zoom = in_sight(&lies, size - DVec2::new(0.0, ROOF)).zoom;
-    let over = ROOF / zoom;
-    view.edit(doc, |it, _| it.show(DRect { y: lies.y - over, h: lies.h + over + super::bar::FOOT / zoom, ..lies }));
+    let size = view.editor().view();
+    sight::goes(doc, view, fills(&frame.lies, size));
 }
 
 /// From the one that is chosen, or else the one that one looks at. After the last one comes the first.
 pub fn next(doc: &mut Document, view: &CanvasView, back: bool) -> bool {
+    let (seen, sees) = (hand_of(doc, view).map(|it| it.seen(view)), sight::landing(doc, view));
     let to = {
         let it = view.editor();
-        let (all, sees, size) = (in_order(it.doc()), it.landing(), it.view());
+        let (all, size) = (in_order(seen.as_ref().unwrap_or(view).editor().doc()), it.view());
         let middle = sees.origin + size / sees.zoom / 2.0;
         let large = |it: &Frame| it.lies.w * sees.zoom > size.x / 2.0 || it.lies.h * sees.zoom > size.y / 2.0;
         let is = chosen(&it).and_then(|is| all.iter().position(|it| it.id == is.id));
@@ -398,18 +426,50 @@ pub fn is_tool(hand: &Hand, tool: Tool) -> bool {
     hand.frames.tool.get() && tool == FORM
 }
 
-fn on_paper(doc: &mut Document, view: &CanvasView, ev: &Event) -> DVec2 {
+fn in_pane(doc: &mut Document, view: &CanvasView, ev: &Event) -> DVec2 {
     let is = doc.rect(view.surface()).raw();
-    let at = DVec2::new((ev.x - is.x).into(), (ev.y - is.y).into());
-    view.editor().camera().to_page(at)
+    DVec2::new((ev.x - is.x).into(), (ev.y - is.y).into())
+}
+
+/// Before anybody else hears of the pointer. From afar a name is seen larger than it is, and what the hand does on it, it does
+/// on the small one, for the kit knows only that. A press on it, and no pull, leads to its frame.
+pub fn on_name(doc: &mut Document, view: &CanvasView, hand: &Hand, ev: &mut Event) {
+    let (holds, at) = (&hand.frames, in_pane(doc, view, ev));
+    let first = ev.button == PointerButton::Primary && ev.clicks < 2 && ev.mods == Default::default();
+    let pulls = hand.down.get() && ev.kind == EventKind::PointerMove;
+    if ev.kind == EventKind::PointerUp {
+        let pressed = holds.name.get().filter(|it| it.1.distance(at) < PULLS);
+        holds.to.set(pressed.filter(|_| ev.button == PointerButton::Primary).map(|it| it.0));
+    } else if !pulls {
+        let it = view.editor();
+        let on =
+            matches!(it.tool(), Tool::Select | Tool::Hand).then(|| sight::named(doc, &hand.seen(view), at)).flatten();
+        let small = on.and_then(|it| it.name).filter(|id| it.doc().shape(*id).is_some()).map(|id| it.doc().bounds(id));
+        let (camera, small) = (it.camera(), small.filter(|small| !small.contains_inclusive(it.camera().to_page(at))));
+        holds.by.set(small.map_or(DVec2::ZERO, |it| camera.to_view(it.center()) - at));
+        if ev.kind == EventKind::PointerDown && ev.clicks < 2 {
+            holds.name.set(on.filter(|_| first).map(|it| (it.id, at)));
+        }
+    }
+    let by = holds.by.get().as_vec2();
+    (ev.x, ev.y) = (ev.x + by.x, ev.y + by.y);
 }
 
 /// The pointer goes down.
 pub fn down(doc: &mut Document, view: &CanvasView, hand: &Hand, ev: &mut Event) {
     hand.frames.on.set(false);
-    let at = on_paper(doc, view, ev);
+    let at = in_pane(doc, view, ev);
+    // The second press of two on a name writes it, wherever the first one led.
+    let again = hand.frames.name.get().filter(|_| ev.clicks > 1 && view.editor().tool() == Tool::Select);
+    if let Some(frame) = ({ again.and_then(|it| of(view.editor().doc(), it.0)) }) {
+        hand.frames.name.take();
+        taken(ev);
+        names(doc, view, &frame);
+        return;
+    }
     let (frame, inside) = {
         let it = view.editor();
+        let at = it.camera().to_page(at);
         // With a handle in the hand its size changes, and what lies on it stays.
         if it.tool() != Tool::Select || it.cursor() != Cursor::Default {
             return;
@@ -479,6 +539,16 @@ pub fn rests(doc: &mut Document, view: &CanvasView, hand: &Hand) {
     let along = hand.frames.along.take();
     if !along.is_empty() {
         view.edit(doc, |it, _| alone(it, &along));
+    }
+    if let Some(id) = hand.frames.to.take() {
+        let (now, size) = (sight::landing(doc, view), view.editor().view());
+        let lies = of(hand.seen(view).editor().doc(), id).map(|it| it.lies);
+        // Who has all of it in sight, and would not see it much larger, only chose it.
+        let is_there =
+            |it: DRect| sees(&it, &now, size - DVec2::new(0.0, bar::FOOT)) && fills(&it, size).zoom < now.zoom * LARGER;
+        if lies.is_some_and(|it| !is_there(it)) {
+            goes(doc, view, id);
+        }
     }
     if let Some(lies) = hand.frames.next.take() {
         hand.frames.tool.set(false);
@@ -619,13 +689,8 @@ fn straightens(doc: &Doc, frame: &Frame) -> Vec<Shape> {
     vec![Shape { rotation: 0.0, ..group.clone() }, edge]
 }
 
-/// The first place on it where this has room, from its corner, line by line. Below all the others there always is one.
-pub fn room(doc: &Doc, frame: &Frame, size: DVec2) -> DVec2 {
-    let there: Vec<_> = on(doc, frame.id)
-        .into_iter()
-        .filter(|id| !matches!(doc.shape(*id).map(|it| &it.kind), Some(Kind::Arrow(_))))
-        .map(|id| of(doc, id).map_or_else(|| doc.bounds(id), |it| it.lies))
-        .collect();
+/// The first place on it where this has room beside these, from its corner, line by line. Below all of them there always is one.
+pub fn room(frame: &Frame, there: &[DRect], size: DVec2) -> DVec2 {
     let corner = DVec2::new(frame.lies.x, frame.lies.y) + DVec2::splat(AIR);
     let mut columns: Vec<_> = there.iter().map(|it| it.x + it.w + GAP).chain([corner.x]).collect();
     let mut rows: Vec<_> = there.iter().map(|it| it.y + it.h + GAP).chain([corner.y]).collect();
@@ -638,15 +703,4 @@ pub fn room(doc: &Doc, frame: &Frame, size: DVec2) -> DVec2 {
     };
     let all = rows.iter().flat_map(|y| columns.iter().map(|x| DVec2::new(*x, *y)));
     all.into_iter().find(|it| free(*it)).unwrap_or(corner)
-}
-
-/// It is as large as it has to be for this. Its corner stays.
-pub fn grows(all: &mut Batch, frame: Id, for_: &DRect) -> Result<(), ScriptError> {
-    let Some(is) = of(all.editor().doc(), frame) else { return Ok(()) };
-    let wide = is.lies.w.max(for_.x + for_.w + AIR - is.lies.x);
-    let high = is.lies.h.max(for_.y + for_.h + AIR - is.lies.y);
-    if (wide, high) != (is.lies.w, is.lies.h) {
-        all.reframe(&[is.edge], DRect { w: wide, h: high, ..is.lies })?;
-    }
-    Ok(())
 }

@@ -24,6 +24,14 @@ pub const ALL: &[(&str, fn())] = &[
     ("what_broke_off_is_got_again_and_the_page_stays", what_broke_off_is_got_again_and_the_page_stays),
     ("a_large_file_says_how_far_it_is_and_can_be_stopped", a_large_file_says_how_far_it_is_and_can_be_stopped),
     ("a_file_without_a_page_is_loaded_again", a_file_without_a_page_is_loaded_again),
+    ("a_file_gets_its_name_when_all_of_it_is_there", a_file_gets_its_name_when_all_of_it_is_there),
+    ("a_file_that_nobody_can_look_for_is_not_taken_for_gone", a_file_that_nobody_can_look_for_is_not_taken_for_gone),
+    (
+        "a_file_that_took_the_name_meanwhile_stays_and_so_does_mine",
+        a_file_that_took_the_name_meanwhile_stays_and_so_does_mine,
+    ),
+    ("a_file_that_somebody_took_away_did_not_come", a_file_that_somebody_took_away_did_not_come),
+    ("a_file_that_is_stopped_ends_no_other_of_its_name", a_file_that_is_stopped_ends_no_other_of_its_name),
     ("a_file_comes_to_its_end_though_its_page_is_closed", a_file_comes_to_its_end_though_its_page_is_closed),
 ];
 
@@ -221,6 +229,97 @@ fn a_large_file_says_how_far_it_is_and_can_be_stopped() {
     // Left alone it comes to its end.
     w.does(page, r#"press("Get the large one")"#);
     w.until("all of it", || said(page).last().is_some_and(|(_, it)| *it == Download::Done));
+}
+
+/// Until the last byte is there no file has the name, so nobody takes a half one for the whole.
+#[cfg_attr(windows, test)]
+fn a_file_gets_its_name_when_all_of_it_is_there() {
+    let (data, w) = world();
+    let folder = data.path().join("down");
+    w.pages.downloads_into(&folder);
+    let page = w.open_as(Profile::Mine, "/huge");
+    let whole = folder.join("huge.bin");
+    let early = std::cell::RefCell::new(vec![]);
+    let has = |state: fn(&Download) -> bool| {
+        let last = said(&w, page).pop().map(|(_, state)| state);
+        if whole.exists() && last != Some(Download::Done) {
+            early.borrow_mut().push(last.clone());
+        }
+        last.is_some_and(|it| state(&it))
+    };
+    w.until("half of it", || has(|it| matches!(it, Download::Comes(50..))));
+    w.until("its end", || has(|it| *it == Download::Done));
+    assert!(early.borrow().is_empty(), "it has its name already: {:?}", early.borrow().first());
+    assert_eq!(std::fs::metadata(folder.join("huge.bin")).expect("the file").len(), 700_000);
+    assert_eq!(std::fs::read_dir(&folder).expect("the folder").count(), 1, "nothing else is left there");
+}
+
+/// All of it came down, so it is no less there because another program, or another window, was quicker with the name.
+#[cfg_attr(windows, test)]
+fn a_file_that_took_the_name_meanwhile_stays_and_so_does_mine() {
+    let (data, w) = world();
+    let folder = data.path().join("down");
+    w.pages.downloads_into(&folder);
+    let page = w.open_as(Profile::Mine, "/huge");
+    w.until("half of it", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Comes(50..))));
+    std::fs::write(folder.join("huge.bin"), "another").expect("another file");
+    let ended = |it: &Download| matches!(it, Download::Done | Download::Stopped);
+    w.until("its end", || said(&w, page).iter().any(|(_, it)| ended(it)));
+    assert_eq!(said(&w, page).pop(), Some((folder.join("huge (2).bin"), Download::Done)));
+    assert_eq!(std::fs::metadata(folder.join("huge (2).bin")).expect("the file").len(), 700_000);
+    assert_eq!(std::fs::read(folder.join("huge.bin")).expect("the other"), b"another");
+}
+
+#[cfg_attr(windows, test)]
+fn a_file_that_somebody_took_away_did_not_come() {
+    let (data, w) = world();
+    let folder = data.path().join("down");
+    w.pages.downloads_into(&folder);
+    let page = w.open_as(Profile::Mine, "/huge");
+    w.until("half of it", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Comes(50..))));
+    let part = std::fs::read_dir(&folder).expect("the folder").flatten().next().expect("the part").path();
+    let gone = std::fs::remove_file(part).is_ok();
+    w.until("its end", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Done | Download::Stopped)));
+    // Windows does not let go of it while the engine writes.
+    let end = if gone { Download::Stopped } else { Download::Done };
+    assert_eq!(said(&w, page).pop(), Some((folder.join("huge.bin"), end)));
+    assert_eq!(folder.join("huge.bin").exists(), !gone);
+}
+
+/// A disk that is away for a moment gives no answer. The file is whole, and was deleted.
+#[cfg(target_os = "macos")]
+fn a_file_that_nobody_can_look_for_is_not_taken_for_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let (data, w) = world();
+    let folder = data.path().join("down");
+    w.pages.downloads_into(&folder);
+    let page = w.open_as(Profile::Mine, "/huge");
+    w.until("half of it", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Comes(50..))));
+    let may = |how| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(how)).expect("its rights");
+    may(0o000);
+    let ended = || said(&w, page).into_iter().find(|(_, it)| matches!(it, Download::Done | Download::Stopped));
+    w.until("its end", || ended().is_some());
+    may(0o755);
+    let (file, how) = ended().expect("its end");
+    assert_eq!((how, std::fs::metadata(file).map(|it| it.len()).ok()), (Download::Done, Some(700_000)));
+}
+
+/// The engine says that the first one ended when the second one of the same name comes already.
+#[cfg_attr(windows, test)]
+fn a_file_that_is_stopped_ends_no_other_of_its_name() {
+    let (data, w) = world();
+    let folder = data.path().join("down");
+    w.pages.downloads_into(&folder);
+    let page = w.open_as(Profile::Mine, "/loads");
+    w.pages.go(page, &w.site.at("/huge"));
+    w.until("the first", || !said(&w, page).is_empty());
+    w.clear();
+    w.pages.stop_download(page, &folder.join("huge.bin"));
+    w.pages.go(page, &w.site.at("/huge"));
+    w.until("half of it", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Comes(50..))));
+    w.until("its end", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Done | Download::Stopped)));
+    assert_eq!(said(&w, page).pop(), Some((folder.join("huge.bin"), Download::Done)));
+    assert_eq!(std::fs::metadata(folder.join("huge.bin")).expect("the file").len(), 700_000);
 }
 
 /// The person closes the tab, and the page would sleep long before all of the file is here.

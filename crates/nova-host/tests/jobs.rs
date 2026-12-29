@@ -76,7 +76,11 @@ impl Place {
     }
 
     async fn at(folder: tempfile::TempDir) -> Self {
-        let host = Engine::start(folder.path());
+        Self::by(folder, Engine::start).await
+    }
+
+    async fn by(folder: tempfile::TempDir, starts: fn(&std::path::Path) -> Engine) -> Self {
+        let host = starts(folder.path());
         let mut w = Window::open(folder.path());
         let (space, shop) = (WorkspaceId::new(), folder.path().join("shop"));
         std::fs::create_dir(&shop).unwrap();
@@ -523,4 +527,22 @@ async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_w
         does(&mut p, tool("settings", serde_json::json!({"what": "stop", "to": tools::short(terminal.0)}))).await;
     assert!(said.contains(&format!("1 server: {port}")), "{said}");
     p.w.until("it is stopped", |_| !till.open()).await;
+}
+
+/// Nova ends a program that has had nothing to do for a while. What ended with it is named, and what goes on is not.
+#[tokio::test]
+async fn what_ends_with_a_program_that_rests_is_named() {
+    let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
+    let (till, blog) = (p.site("till"), p.site("blog"));
+    let (one, other) = (p.session("Till").await, p.session("Blog").await);
+    p.leaves(other, &blog).await;
+    p.w.say(one, &format!("holds {}\nsay It runs", till.command())).await;
+    p.w.until("the server in the list", |w| on(w, one) == [till.port()]).await;
+    p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
+    let notes = p.w.notes(one);
+    assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
+    assert!(notes[0].contains("pretend-server") && !till.open(), "{notes:?}");
+    p.w.wait(1_000).await;
+    // On Windows whatever an agent starts goes with its program.
+    assert_eq!((blog.open(), p.w.notes(other).len()), if cfg!(windows) { (false, 1) } else { (true, 0) });
 }

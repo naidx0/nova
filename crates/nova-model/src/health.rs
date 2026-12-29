@@ -31,7 +31,8 @@ pub enum Is {
     Unused,
     Missing,
     SignedOut,
-    /// It works, and is older than what Nova was tried with.
+    /// It works. An engine from before said so of a program that was below a number of its own, which says nothing about
+    /// whether there is a newer one.
     Old,
     /// It did not answer in time.
     Silent,
@@ -45,7 +46,7 @@ impl Is {
             Self::Unused => "not used",
             Self::Missing => "not on this computer",
             Self::SignedOut => "not signed in",
-            Self::Old => "works, but is old",
+            Self::Old => "good",
             Self::Silent => "no answer",
             Self::Wrong => "does not work",
         }
@@ -462,7 +463,6 @@ impl AgentInfo {
             (_, Some(false)) => Is::SignedOut,
             // One that has a command to sign in and does not say whether somebody did.
             (_, None) if self.says_who => Is::Wrong,
-            (Some(version), _) if older(version, &self.tried) => Is::Old,
             _ => Is::Good,
         }
     }
@@ -494,12 +494,6 @@ pub fn first(all: &[AgentInfo]) -> First<'_> {
     First::Nobody
 }
 
-/// Whether `version` comes before `than`. Something without numbers is never older.
-fn older(version: &str, than: &str) -> bool {
-    let numbers = |text: &str| -> Option<Vec<u64>> { text.split('.').map(|n| n.parse().ok()).collect() };
-    matches!((numbers(version), numbers(than)), (Some(a), Some(b)) if a < b)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,7 +507,6 @@ mod tests {
             signed_in,
             models: vec![],
             can: Can::default(),
-            tried: "2.1.300".into(),
             says_who,
             sign_in: String::new(),
             ..AgentInfo::default()
@@ -529,13 +522,14 @@ mod tests {
         assert_eq!(agent(Some("2.1.300"), Some(true), true).is(), Is::Good);
     }
 
+    /// An engine of before still says what it was tried with. No number of Nova's own makes a program old.
     #[test]
-    fn versions_are_numbers_and_not_letters() {
-        for (version, is) in [("2.1.290", Is::Old), ("2.0.999", Is::Old), ("2.1.1000", Is::Good), ("10.0", Is::Good)] {
-            assert_eq!(agent(Some(version), Some(true), true).is(), is, "{version}");
-        }
-        for odd in ["", "nightly", "2.1.290-beta"] {
-            assert_eq!(agent(Some(odd), Some(true), true).is(), Is::Good, "{odd:?} says nothing about its age");
+    fn no_version_is_old_by_itself() {
+        for version in ["0.0.1", "2.1.290", "10.0", "nightly", ""] {
+            let said = serde_json::json!({"name": "a", "label": "A", "version": version, "signed_in": true, "models": [],
+                "can": Can::default(), "tried": "2.1.300"});
+            let it: AgentInfo = serde_json::from_value(said).unwrap();
+            assert_eq!(it.is(), Is::Good, "{version:?}");
         }
     }
 }

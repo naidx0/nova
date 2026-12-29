@@ -12,8 +12,17 @@ mod keeps;
 mod list;
 #[cfg(test)]
 mod measures;
+mod names;
+mod order;
 mod out;
+#[cfg(test)]
+mod placed_tests;
+mod reads;
+pub mod replaced;
+mod room;
 mod sets;
+mod settle;
+mod sight;
 mod sketch;
 mod strays;
 #[cfg(test)]
@@ -30,7 +39,7 @@ use stencil_canvas::doc::Doc;
 use stencil_canvas::editor::{CLIP_TYPE, Clip, Command, Editor, Tool};
 use stencil_canvas::export;
 use stencil_canvas::geom::DRect;
-use stencil_canvas::model::{Asset, Change, Id, Ids, Op, Snapshot};
+use stencil_canvas::model::{Asset, Change, Id, Ids, Look, Meta, Op, Snapshot};
 use stencil_canvas::render::PAPER_SPACING;
 use stencil_canvas::view::{self, CanvasEvent, CanvasView, ImageFormat, MenuCommand, Options};
 use stencil_math::DVec2;
@@ -57,7 +66,10 @@ pub use asks::gives;
 pub use sketch::{Proposals, line};
 
 pub fn changed(news: &News) -> bool {
-    news.own::<asks::Chosen>() || news.own::<sketch::Proposals>() || news.own::<strays::Strays>()
+    news.own::<asks::Chosen>()
+        || news.own::<sketch::Proposals>()
+        || news.own::<strays::Strays>()
+        || news.own::<replaced::Replaced>()
 }
 
 pub const PLUG: Plug = Plug {
@@ -234,9 +246,14 @@ struct Lit(RefCell<HashMap<ThingId, (f64, Vec<String>)>>);
 /// Its file may be read only a moment after the press. Later than this, in seconds, nobody expects it any more.
 const SOON: f64 = 5.0;
 
+/// A new one has the letters of Nova. One that is there keeps its own.
+fn empty() -> Snapshot {
+    Snapshot { meta: Meta { look: Look::Clean, ..Meta::default() }, ..Snapshot::default() }
+}
+
 fn read(bytes: &[u8]) -> Result<Box<dyn std::any::Any + Send + Sync>, String> {
     if bytes.is_empty() {
-        return Ok(Box::new(Snapshot::default()));
+        return Ok(Box::new(empty()));
     }
     let it = export::open(bytes, &mut Ids::new(luck())).map_err(|why| match why {
         export::ExportError::Version(_) => "A newer Nova drew this. Update this one to open it.",
@@ -281,6 +298,8 @@ struct Hand {
     keys: Cell<bool>,
     /// A change that is proposed stands over it, here. Until the person took or left it one only looks.
     sketch: Cell<Option<DRect>>,
+    /// What one sees then has a view of its own.
+    over: RefCell<Option<CanvasView>>,
     /// Its file was read, so what stands here is all of it.
     read: Cell<bool>,
     /// What an agent draws just now.
@@ -290,6 +309,11 @@ struct Hand {
 }
 
 impl Hand {
+    /// The drawing that one sees, which may be a sketch of this one.
+    fn seen(&self, own: &CanvasView) -> CanvasView {
+        self.over.borrow().as_ref().unwrap_or(own).clone()
+    }
+
     fn drew(&self, now: f64) {
         self.other.set(true);
         if self.new.replace(Some((self.new.get().map_or(now, |it| it.0), now))).is_none()
@@ -394,7 +418,7 @@ impl Canvas {
         let had = away.is_some();
         let (editor, keeps) = match away {
             Some((editor, keeps)) => (editor, Some(keeps)),
-            None => (Editor::new(Snapshot::default(), luck()), None),
+            None => (Editor::new(empty(), luck()), None),
         };
         let path = files::path(nova, thing).filter(|_| here);
         let keeps =
@@ -409,6 +433,7 @@ impl Canvas {
         );
         let view = CanvasView::mount(doc, place, editor, Options { keys: false, chrome: false });
         doc.set_attr(view.surface(), "id", body_id(thing));
+        sight::shows(doc, &view);
         let hand = Rc::new(Hand { keeps: RefCell::new(keeps), ..Hand::default() });
         if hand.keeps.borrow().is_some() {
             nova.see::<Open>().0.borrow_mut().push((hand.clone(), view.clone(), thing));
@@ -487,7 +512,7 @@ impl Canvas {
         if size.min_element() < 1.0 {
             return;
         }
-        let (all, now) = (self.view.editor().doc().content(), self.view.editor().landing());
+        let (all, now) = (self.view.editor().doc().content(), sight::landing(doc, &self.view));
         if all.is_some() && self.round.is_none() {
             return;
         }
@@ -525,24 +550,25 @@ impl Canvas {
 
     /// No further than it has to, and smaller only when there is no room for it.
     fn glides(&self, doc: &mut Document, to: DRect) {
-        let (size, now) = (self.size(doc), doc.now);
+        let size = self.size(doc);
         if size.min_element() < 1.0 {
             return;
         }
-        let was = self.view.editor().landing();
+        let was = sight::landing(doc, &self.view);
         let room = (size - DVec2::new(0.0, bar::FOOT)) / was.zoom;
         let (from, wide) = (DVec2::new(to.x, to.y), DVec2::new(to.w, to.h));
         let air = DVec2::splat(AIR / was.zoom).min((room - wide) / 2.0);
         if air.min_element() < 0.0 {
-            return self.view.edit(doc, |it, _| it.show(DRect { h: to.h + bar::FOOT, ..to }));
+            return sight::goes(doc, &self.view, in_sight(&to, size));
         }
         let origin = was.origin.max(from + wide + air - room).min(from - air);
         if origin != was.origin {
-            self.view.edit(doc, |it, _| it.center_on(origin + size / was.zoom / 2.0, false, now));
+            sight::goes(doc, &self.view, Camera { origin, ..was });
         }
     }
 
-    /// One that nobody named is called after the first words on it. Its file stays where it is: an agent may be at it.
+    /// One that nobody named is called after its first frame as one reads them, or else after the first words on it. Its file
+    /// stays where it is: an agent may be at it.
     fn names_it(&self, doc: &mut Document, nova: &Nova) {
         let (thing, it) = (self.thing, self.view.editor());
         let Some(is) = nova.desk.thing(thing).filter(|_| self.hand.keeps.borrow().is_some()) else {
@@ -552,11 +578,14 @@ impl Canvas {
         if !PLUG.is().is_unnamed(&is.name) {
             return;
         }
-        let words = it.doc().paint_order().iter().find_map(|id| {
-            goes_through(1);
-            words_on(it.doc(), *id)
-        });
-        if let Some(words) = words {
+        let first = frames::in_order(it.doc()).into_iter().find_map(|frame| words_on(it.doc(), frame.name?));
+        let words = || {
+            it.doc().paint_order().iter().find_map(|id| {
+                goes_through(1);
+                words_on(it.doc(), *id)
+            })
+        };
+        if let Some(words) = first.or_else(words) {
             let url = url.clone();
             hand(doc, move |n| n.act(|d| d.went(thing, &url, &words)));
         }
@@ -630,14 +659,15 @@ fn around(all: &[DRect]) -> Option<DRect> {
     })
 }
 
-/// The camera that has all of it in sight, over the bar.
+/// The camera that has all of it in sight, over the bar. A wide one is as wide as the pane: from there each px counts.
 fn in_sight(all: &DRect, size: DVec2) -> Camera {
-    let room = size - DVec2::new(0.0, bar::FOOT);
-    let fits = (room - DVec2::splat(2.0 * AIR)).max(DVec2::splat(1.0));
+    let over = DVec2::new(0.0, bar::corners(size.x));
+    let room = size - over - DVec2::new(0.0, bar::FOOT);
+    let fits = (room - 2.0 * DVec2::new(frames::SIDE, AIR)).max(DVec2::splat(1.0));
     let zoom = (fits / DVec2::new(all.w, all.h).max(DVec2::ONE)).min_element();
     let zoom = zoom.clamp(stencil_canvas::camera::MIN_ZOOM, 1.0);
     let middle = DVec2::new(all.x + all.w / 2.0, all.y + all.h / 2.0);
-    Camera { origin: middle - room / zoom / 2.0, zoom }
+    Camera { origin: middle - (over + room / 2.0) / zoom, zoom }
 }
 
 fn sees(all: &DRect, camera: &Camera, size: DVec2) -> bool {
@@ -708,11 +738,19 @@ impl Area for Canvas {
         self.lights(doc, nova);
         let comes = self.hand.comes.borrow_mut().beat(doc, &self.view);
         frames::rests(doc, &self.view, &self.hand);
+        sight::flies(doc, &self.view);
         let came = self.hand.comes.borrow_mut().came();
         if self.hand.other.take() || !came.is_empty() {
             self.hand.touches(came);
             let new = self.hand.touched.replace(Some(HashSet::new()));
             colors::reads(doc, &self.view, new.as_ref());
+            let led = new.as_ref().map(|new| {
+                let it = self.view.editor();
+                settle::follows(it.doc(), &mut agent::Letters(&mut doc.fonts), new)
+            });
+            if let Some(ops) = led.filter(|it| !it.is_empty()) {
+                self.view.receive(doc, &Change { ops });
+            }
             frames::knows(self.view.editor().doc(), &self.hand, new.as_ref());
             self.names |= has_words(self.view.editor().doc(), new.as_ref());
             self.untidy = true;
@@ -744,6 +782,7 @@ impl Area for Canvas {
     }
 
     fn fit(&mut self, doc: &mut Document, _: &Nova) {
+        self.view.sync_view(doc);
         self.place(doc);
     }
 
@@ -803,6 +842,11 @@ fn hand_of(doc: &Document, view: &CanvasView) -> Option<Rc<Hand>> {
     doc.inclusive_ancestors(view.root()).find_map(|it| doc.state::<Rc<Hand>>(it).cloned())
 }
 
+/// One may draw on it: it is on this computer, and no change that is proposed stands over it. Else one only looks.
+fn may(doc: &Document, view: &CanvasView) -> bool {
+    hand_of(doc, view).is_some_and(|it| it.keeps.borrow().is_some() && it.sketch.get().is_none())
+}
+
 fn listen(doc: &mut Document, thing: ThingId, place: NodeId, view: &CanvasView, hand_: &Rc<Hand>, here: bool) {
     doc.set_state(place, hand_.clone());
     let its = view.clone();
@@ -849,9 +893,12 @@ fn listen(doc: &mut Document, thing: ThingId, place: NodeId, view: &CanvasView, 
         let (its, view) = (hand_.clone(), view.clone());
         doc.on_capture_event(place, kind, move |doc, ev| {
             let first = ev.button == stencil_ui::PointerButton::Primary;
+            // A press beside the list only shuts it.
+            if kind == EventKind::PointerDown && list::shows(doc, &view, false) {
+                return taken(ev);
+            }
+            frames::on_name(doc, &view, &its, ev);
             match kind {
-                // A press beside the list only shuts it.
-                EventKind::PointerDown if list::shows(doc, &view, false) => taken(ev),
                 EventKind::PointerDown if here && first => frames::down(doc, &view, &its, ev),
                 EventKind::PointerMove if here => frames::moves(doc, &view, &its),
                 EventKind::PointerUp if here && first => frames::up(doc, &view, &its, ev),
@@ -943,7 +990,7 @@ fn key(doc: &mut Document, ev: &mut Event, view: &CanvasView) {
     if hand_of(doc, view).is_some_and(|it| it.sketch.get().is_some()) {
         use Command::{ZoomIn, ZoomOut, ZoomReset, ZoomToFit};
         if let Some(it @ (ZoomIn | ZoomOut | ZoomReset | ZoomToFit)) = Command::from_key(&key, ev.mods) {
-            view.run(doc, it);
+            frames::runs(doc, view, MenuCommand::Run(it));
         }
         return taken(ev);
     }
@@ -1006,7 +1053,7 @@ fn copies(doc: &mut Document, clip: Clip) {
 
 fn paste(doc: &mut Document, clipboard: &dyn Clipboard) -> bool {
     let Some(view) = front(doc) else { return false };
-    if hand_of(doc, &view).is_some_and(|it| it.sketch.get().is_some()) {
+    if !may(doc, &view) {
         return true;
     }
     frames::shuts(doc, &view);

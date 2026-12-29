@@ -10,6 +10,7 @@ pub mod lent;
 #[cfg(target_os = "macos")]
 pub mod letters;
 mod small;
+#[cfg(target_os = "macos")]
 mod still;
 #[cfg(test)]
 mod tests;

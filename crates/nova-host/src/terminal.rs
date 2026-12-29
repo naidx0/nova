@@ -44,6 +44,8 @@ const LAST: Duration = Duration::from_millis(300);
 /// The screen goes into its file this long after it changed, and not more often.
 const SOON: Duration = Duration::from_millis(500);
 const SELDOM: Duration = Duration::from_secs(5);
+/// Nothing came for so long: time to make the older rows small, one piece at a time.
+const CALM: Duration = Duration::from_millis(50);
 /// So long after something was written it is looked at where the shell is and what runs in it: a command that begins says
 /// nothing of itself.
 const LOOKS: Duration = Duration::from_millis(200);
@@ -471,6 +473,7 @@ impl Terminal {
             } else {
                 screen.ended = Some(kept.ended.unwrap_or_else(|| CUT_OFF.into()));
             }
+            screen.rests();
         }
         Some(Self {
             host: Arc::downgrade(host),
@@ -499,15 +502,21 @@ impl Terminal {
     }
 
     fn run(mut self, inbox: &Receiver<Order>) {
+        let mut heard = Instant::now();
         loop {
-            let next = match self.next() {
+            let calm = self.screen.is_loose().then(|| heard + CALM);
+            let next = match self.next().into_iter().chain(calm).min() {
                 Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
                 Ok(Order::Leave { deleted }) => return self.leave(inbox, deleted),
                 Err(RecvTimeoutError::Disconnected) => return,
-                Ok(order) => self.take(order),
+                Ok(order) => {
+                    self.take(order);
+                    heard = Instant::now();
+                }
+                Err(RecvTimeoutError::Timeout) if calm.is_some_and(|at| at <= Instant::now()) => self.screen.presses(),
                 Err(RecvTimeoutError::Timeout) => {}
             }
             // What is there already goes into the same frame, but a frame does not wait for a flood to end.
@@ -1126,6 +1135,7 @@ impl Terminal {
         };
         // On a full disk the shell goes on; only what it showed would be missing after an end of the host.
         let _ = put(&self.file, &kept);
+        self.screen.rests();
     }
 
     fn leave(mut self, inbox: &Receiver<Order>, deleted: bool) {

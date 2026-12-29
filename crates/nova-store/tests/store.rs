@@ -1969,3 +1969,53 @@ fn what_was_deleted_before_anybody_read_it_is_missing_until_a_day_that_is_known(
         .unwrap();
     assert_eq!(begins(&logs), [600]);
 }
+
+#[test]
+fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_sum() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let ids = [MemoryId::new(), MemoryId::new()];
+    let write = |store: &mut Store, days: &[i64]| {
+        let news = store.write(Keep::Soon, |w| {
+            let today = w.now / 86_400_000;
+            days.iter().try_for_each(|ago| w.gave(ids[0], today - ago, "a"))?;
+            Ok(today)
+        });
+        let (today, news) = news.unwrap();
+        assert!(news.rows.is_empty(), "no window hears of it");
+        today
+    };
+    let given = |store: &mut Store, n: usize| {
+        let all = store.write(Keep::Soon, |w| w.given(ids[n])).unwrap().0;
+        all.into_iter().filter(|it| it.1 == "a").map(|it| (it.0, it.2)).collect::<Vec<_>>()
+    };
+    for id in ids {
+        let one = |now| Memory::new(id, format!("Tea {}", id.0), None, None, now);
+        store.write(Keep::Soon, |w| w.put_memory(one(w.now))).unwrap();
+    }
+    let today = write(&mut store, &[40, 40, 30, 27, 1, 0, 0, 0]);
+    assert_eq!(given(&mut store, 0).len(), 5);
+    drop(store);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(given(&mut store, 0), [(0, 3), (today - 27, 1), (today - 1, 1), (today, 3)]);
+    assert_eq!(given(&mut store, 1), []);
+    write(&mut store, &[35, 0]);
+    store.write(Keep::Soon, |w| w.gave(ids[0], today - 35, "b")).unwrap();
+    drop(store);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(given(&mut store, 0), [(0, 4), (today - 27, 1), (today - 1, 1), (today, 4)], "the sum grows");
+    let all = store.write(Keep::Soon, |w| w.given(ids[0])).unwrap().0;
+    assert_eq!(all[1], (0, "b".into(), 1), "each agent has its own");
+    // A folder's sentence leaves no row behind, and so no numbers either.
+    let id = MemoryId::new();
+    store
+        .write(Keep::Soon, |w| {
+            w.put_memory(Memory::new(id, "Cups are blue".into(), Some("/shop".into()), None, w.now))?;
+            w.gave(id, today, "a")?;
+            w.delete_memory(id)
+        })
+        .unwrap();
+    drop(store);
+    let left = Store::open(&file).unwrap().write(Keep::Soon, |w| w.given(id)).unwrap().0;
+    assert_eq!(left, []);
+}

@@ -1203,6 +1203,19 @@ async fn a_hanging_server_records_its_deadline_and_gives_up_by_itself() {
     shop.none_runs(Duration::from_secs(3)).await;
 }
 
+/// Reading its answer broke, so it was never tried to the end, and it was started again and again for as long as Nova ran.
+#[tokio::test]
+async fn one_whose_list_of_tools_has_another_shape_is_started_once() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
+    let at = folder.path();
+    let _host = Engine::quick(at);
+    let mut w = Window::open(at);
+    shop.behave("bare-list");
+    let id = add_with(at, &shop.config("bare"), false).await.unwrap()[0];
+    w.until("tried to the end", |w| w.servers.get(&id).is_some_and(|it| it.works != Works::Trying)).await;
+    assert_eq!((shop.times("start"), w.servers[&id].tools.len()), (1, 0));
+}
+
 /// A program like npx or uvx that downloads on first start prints progress on stderr and must not be cut off at `start`.
 #[tokio::test]
 async fn a_slow_loading_server_says_that_it_loads_and_is_not_cut_off() {

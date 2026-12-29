@@ -277,6 +277,8 @@ pub enum Down {
     /// Of what came in all that waits for a word of the person, all of it each time. What is a question on a card of its
     /// own is not in it. Only to the owner.
     Waits(Vec<crate::brain::Talk>),
+    /// The program of an agent changed, or is about to. Only to the owner.
+    Renewal(Renewal),
     /// How busy this computer is: at most once in two seconds, and only to a window of the owner that said `Up::Busy`.
     Busy(Load),
     /// The host ends this connection, and why.
@@ -400,6 +402,9 @@ pub enum Get {
     Agents,
     /// Asks this part for real, now. One question for each, so that none waits for another.
     Check(Part),
+    /// The person wants the newer program of this agent now, or as soon as nothing works with the one it has. How that goes
+    /// comes as `Down::Renewal`. Only for the owner.
+    Renew(String),
     /// An agent uses one of Nova's own tools.
     Use(Use),
     Changes(AskChanges),
@@ -575,7 +580,7 @@ pub struct Folders {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Got {
-    /// `Runs` was taken.
+    /// `Runs` or `Renew` was taken.
     Runs,
     Folders(Folders),
     File(FilePiece),
@@ -797,9 +802,18 @@ pub struct AgentInfo {
     pub signed_in: Option<bool>,
     pub models: Vec<ModelInfo>,
     pub can: Can,
-    /// The oldest version that Nova was tried with. Empty: nobody knows.
+    /// The version that can be had in the place of this one. Empty: there is none, or nobody knows.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub tried: String,
+    pub newer: String,
+    /// Nova brings that one now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renewing: bool,
+    /// The file that Nova starts, where several programs of this name lie on this computer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// The other ones of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<String>,
     /// Its program has a way to say whether somebody is signed in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub says_who: bool,
@@ -827,6 +841,24 @@ pub struct AgentInfo {
     /// The folder that its program keeps for the first sign-in. Empty: nobody knows it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kept: String,
+    /// The person took it out of Nova there, and its program may still be there. So it has no version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub out: bool,
+}
+
+/// What is known of the updates of one agent, as in its `AgentInfo`. An older window does not know this and asks later.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Renewal {
+    pub agent: String,
+    pub version: String,
+    /// Empty: as before.
+    pub models: Vec<ModelInfo>,
+    pub newer: String,
+    pub renewing: bool,
+    pub renewed: Option<Ms>,
+    pub stuck: String,
+    pub renew: String,
 }
 
 /// A model that its maker takes away.
@@ -938,6 +970,9 @@ pub struct Can {
     /// One helper of its own is ended by itself, and the turn goes on.
     #[serde(default)]
     pub ends_helper: bool,
+    /// The person can say something to one helper of its own while that works, and its session does not have to pass it on.
+    #[serde(default)]
+    pub tells_helper: bool,
     /// It says which words behind `/` it knows.
     #[serde(default)]
     pub slashes: bool,

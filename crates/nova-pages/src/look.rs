@@ -113,6 +113,11 @@ struct Sight {
 
 /// Every document of the page, parents first.
 pub fn frames(line: &Line) -> Step<Vec<Frame>> {
+    Ok(all_frames(line)?.0)
+}
+
+/// The same, and whether none is missing: one that did not let us in is not among them.
+pub fn all_frames(line: &Line) -> Step<(Vec<Frame>, bool)> {
     let mut sessions = vec![Session::new()];
     sessions.extend(line.shared.board().sessions.iter().cloned());
     let mut found: Vec<(Session, Value, Option<String>)> = Vec::new();
@@ -124,7 +129,7 @@ pub fn frames(line: &Line) -> Step<Vec<Frame>> {
             Err(no) => return Err(no),
         }
     }
-    let mut frames: Vec<Frame> = Vec::new();
+    let (mut frames, many): (Vec<Frame>, _) = (Vec::new(), found.len());
     // Parents first, whatever order the programs behind the frames came in.
     while let Some(next) =
         found.iter().position(|(_, _, parent)| parent.as_ref().is_none_or(|p| frames.iter().any(|f| f.id == *p)))
@@ -153,7 +158,8 @@ pub fn frames(line: &Line) -> Step<Vec<Frame>> {
     }
     // Nobody gets a document in the hand without this.
     learn_secrets(line, &frames)?;
-    Ok(frames)
+    let all = frames.len() == many;
+    Ok((frames, all))
 }
 
 fn collect(session: &str, tree: &Value, parent: Option<&str>, into: &mut Vec<(Session, Value, Option<String>)>) {

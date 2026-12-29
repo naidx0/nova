@@ -1,5 +1,6 @@
-//! Under the box of a new tab: one row of pictures, the bookmarks and then the sites where the person was last in Nova. What
-//! another browser knew never stands here. What stands here, and which of them do not, the person says.
+//! Under the box of a new tab: one row of pictures, the bookmarks that the person made in Nova and then the sites where they
+//! were last in it, the newest first. Of what another browser knew only bookmarks stand here,
+//! behind all that, while there is room. What stands here, and which of them do not, the person says.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -58,22 +59,34 @@ fn hit(it: &Visit, name: String) -> Hit {
     Hit { is: Is::Known, address: it.address.clone(), name }
 }
 
-/// The bookmarks used most, by their names, and the sites that are not among them.
+/// The bookmarks of theirs used most, by their names, and the sites that are not among them. A bookmark that came over and
+/// was never opened here has no picture yet: it only takes a place that is left.
 fn all(nova: &Nova) -> Vec<Hit> {
     let (known, without) = (&seen(nova).known, &seen(nova).without);
     let hidden = |it: &str| without.these.contains(it);
     // What was looked for is offered nowhere.
     let fits = |it: &&Visit| !hidden(it.site()) && !nova.desk.looked_for(&it.address);
     let last: Vec<_> = if without.sites { vec![] } else { known.recent().filter(fits).take(2 * MOST).collect() };
-    let room = MOST - last.len().min(MOST - MARKS);
-    let mut marks = if without.bookmarks { vec![] } else { known.marked_like("", crate::nova::now(), usize::MAX) };
-    marks.retain(|it| !hidden(&it.address));
-    marks.truncate(room);
-    marks.sort_by_cached_key(|it| named(&it.title, &it.address).to_lowercase());
-    let there: HashSet<_> = marks.iter().map(|it| it.site()).collect();
-    let last = last.into_iter().filter(|it| !there.contains(it.site()));
-    let marks = marks.iter().map(|it| hit(it, named(&it.title, &it.address)));
-    marks.chain(last.map(|it| hit(it, it.site().to_owned()))).take(MOST).collect()
+    let all = if without.bookmarks { vec![] } else { known.marked_like("", crate::nova::now(), usize::MAX) };
+    let (mut marks, mut came): (Vec<_>, Vec<_>) =
+        all.into_iter().filter(|it| !hidden(&it.address)).partition(|it| known.is_theirs(it));
+    let of = |all: &[&Visit]| all.iter().map(|it| it.site().to_owned()).collect::<HashSet<_>>();
+    // A site keeps its place only when no bookmark of it is sure to stand here.
+    let mut there = of(&marks[..marks.len().min(MARKS)]);
+    let others = last.iter().filter(|it| !there.contains(it.site())).count();
+    marks.truncate(MOST - others.min(MOST - MARKS));
+    there = of(&marks);
+    let last: Vec<_> = last.into_iter().filter(|it| !there.contains(it.site())).collect();
+    // What only takes a place that is left repeats no site, and brings none back that is hidden.
+    there.extend(of(&last));
+    came.retain(|it| !hidden(it.site()) && there.insert(it.site().to_owned()));
+    came.truncate(MOST);
+    for some in [&mut marks, &mut came] {
+        some.sort_by_cached_key(|it| named(&it.title, &it.address).to_lowercase());
+    }
+    let mark = |it: &&Visit| hit(it, named(&it.title, &it.address));
+    let last = last.iter().map(|it| hit(it, it.site().to_owned()));
+    marks.iter().map(mark).chain(last).chain(came.iter().map(mark)).take(MOST).collect()
 }
 
 /// Its own picture, when one can make out something on it.
@@ -93,7 +106,9 @@ fn letter(address: &str) -> String {
 /// `side`: beside a talk, where nothing is offered but them.
 pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, side: bool) -> NodeId {
     let all = all(nova);
-    let begins = !side && brings::first(nova) && crate::first::minute(nova, thing).is_none();
+    // Who has one beside another is not setting up Nova.
+    let alone = nova.desk.tab().is_none_or(|it| it.panes().len() == 1);
+    let begins = !side && alone && brings::first(nova) && crate::first::minute(nova, thing).is_none();
     // Without any there is nothing to choose from, unless that is what was chosen.
     let row = !all.is_empty() || seen(nova).without != Without::default();
     let more = format!("sites-more-{thing}");
@@ -125,7 +140,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, hit: &Hit) -
                 let it = asked.clone();
                 float::asks(doc, ev, move |n, at| asks(n, &it, at));
             }}>
-            if icon.is_some() { <i ref={&mut place} class="site-face"></i> } else { <b class="site-letter" aria-hidden="true">{letter(&hit.address)}</b> }
+            if icon.is_some() { <i ref={&mut place} class="site-face"></i> } else { <b class="site-letter glass" aria-hidden="true">{letter(&hit.address)}</b> }
         </button>
     );
     if let Some(icon) = icon {

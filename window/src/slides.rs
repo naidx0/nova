@@ -8,6 +8,7 @@ use stencil_ui::NodeId;
 use stencil_ui::css::{Property, Value};
 
 use crate::glide;
+use crate::nova::WALL;
 use crate::tests::Screen;
 use crate::top::GAP;
 
@@ -97,6 +98,9 @@ fn six() -> Screen {
     s.window.rate.screen = 120.0;
     s.over_nothing();
     s.run(600.0);
+    // The time at the wall stands from here on. Where these tests take longer than a minute the six ages in the list got from
+    // "now" to "1 min" while something slid, and were counted as laid out for that.
+    WALL.set(Some(crate::nova::now()));
     s
 }
 
@@ -337,6 +341,46 @@ fn the_words_of_a_half_go_one_way_and_are_never_cut_at_their_left() {
             assert!(s.all(".pane-gone").is_empty(), "{name}: what went is gone");
         }
     }
+}
+
+/// The ages in the list get to another minute whenever it is time. Each of them is laid out where it stands, and what is on its
+/// way goes on as if nothing were.
+#[test]
+fn an_age_that_changes_on_the_way_of_a_half_moves_nothing_else() {
+    let mut s = six();
+    s.window.ui.set_viewport(1440.0, 620.0, 2.0);
+    s.run(400.0);
+    let said: Vec<_> = s.window.nova.desk.things().filter(|it| it.is_thread()).map(|it| it.touched).collect();
+    let (start, later) = (said.iter().min().copied().unwrap(), said.iter().max().copied().unwrap() + 60_000);
+    let ages = |s: &Screen| s.each(".list .session .first > .end");
+    let mut ways = vec![];
+    for passes in [false, true] {
+        WALL.set(Some(start));
+        s.run(100.0);
+        assert_eq!(ages(&s), ["now"; 6]);
+        by_hand(&mut s);
+        let nodes = [".pane .answer", ".pane .box"].map(|it| s.one(it));
+        SCENES[6].1(&mut s);
+        s.pictures.invalidate();
+        let (mut way, mut laid) = (vec![], vec![]);
+        for n in 0..26 {
+            if passes && n == 6 {
+                WALL.set(Some(later));
+            }
+            let it = s.moment();
+            laid.push(it.laid);
+            way.push(nodes.map(|it| s.window.ui.rect_now(it).raw().x));
+        }
+        if passes {
+            assert!(ages(&s).len() == 6 && ages(&s).iter().all(|it| it.ends_with("min")), "{:?}", ages(&s));
+            assert!(laid[6] > 0, "they are laid out: {laid:?}");
+            laid[6] = 0;
+        }
+        assert!(laid[3..18].iter().all(|it| *it == 0), "nothing else is: {laid:?}");
+        ways.push(way);
+        s.run(400.0);
+    }
+    assert_eq!(ways[0], ways[1], "the words go the same way");
 }
 
 /// The half that goes stays where it is until the edge of the other one has gone over it.

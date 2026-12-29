@@ -36,27 +36,6 @@ pub fn lets(nova: &mut Nova, rights: Rights) {
     });
 }
 
-/// One quiet row under the box of the very first page. What holds without a press is on already, and one press changes it
-/// for all agents. `STILL` and what each means come with the pointer.
-pub fn once(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    const ALL: [Rights; 3] = [Rights::Auto, Rights::All, Rights::Asks];
-    let id = |it| format!("may-once-{}", key(it));
-    let d = &nova.desk;
-    let now = d.rights_everywhere().unwrap_or(Rights::Auto);
-    let all = ALL.map(|it| (id(it), may(it).name.to_owned(), it));
-    let node = ui!(retain doc, at =>
-        <div class="may-once"><span>"Agents may"</span>{|doc: &mut Document, at| several(doc, at, AGENTS_MAY, "several", all, now, lets)}</div>
-    );
-    for it in ALL {
-        // Who has no check of its own is named there too.
-        let tip = [vec![may(it).about.to_owned()], d.differs(here(d).unwrap_or_default(), it)].concat().join(". ");
-        if let Some(one) = doc.get_element_by_id(&id(it)) {
-            doc.set_attr(one, "title", tip);
-        }
-    }
-    node
-}
-
 /// The three of them, large.
 fn three(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;

@@ -140,7 +140,7 @@ async fn one_sentence_to_nova_and_it_runs_every_day_and_says_so_in_the_talk() {
     // Begun by hand it does not say that the clock did it.
     w.ok(Act::Routine(DoRoutine::Now { id })).await;
     done(&mut w, id, 3).await;
-    let by_hand = |it: &Item| matches!(&it.body, Body::Did(did) if did.name.starts_with("Say 14 orders") && did.name.ends_with(", once now") && did.thing.is_some());
+    let by_hand = |it: &Item| matches!(&it.body, Body::Did(did) if did.name.starts_with("Say 14 orders") && did.name.ends_with(", tried by you") && did.thing.is_some());
     w.until("its line in the talk", |w| w.all(nova).any(by_hand)).await;
 }
 
@@ -417,6 +417,38 @@ async fn what_a_small_model_cannot_do_the_next_larger_one_does_and_then_every_ti
     clock.is(next(&w, id) + 1);
     done(&mut w, id, 5).await;
     assert_eq!((by(begun(&w, id)[0]), heard(at)), ("claude-sonnet-5-6", 5), "and nobody tries the small one again");
+}
+
+/// One that its maker took away stayed the one that does it, so every run went wrong until the routine rested.
+#[tokio::test]
+async fn a_model_that_is_gone_is_forgotten_and_the_smallest_one_there_does_it_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    agents(at, &[("one", true, &["claude-opus-5-6", "claude-sonnet-5-6"])]);
+    let _host = Engine::start(at);
+    let mut clock = Clock(at, 0);
+    let mut w = Window::open(at);
+    let _nova = nova(&mut w).await;
+    let id = routine(&mut w, "Every hour: say 14 orders came in").await;
+    clock.is(next(&w, id) + 1);
+    done(&mut w, id, 1).await;
+    assert_eq!(by_now(&w, id), "claude-sonnet-5-6");
+    agents(at, &[("one", true, &["claude-opus-5-6", "claude-haiku-5-5"])]);
+    // As its program answers for one that it does not have.
+    let text = "Every hour: weak sonnet 14 orders came in".to_owned();
+    w.ok(Act::Routine(DoRoutine::Put { id, text, project: None, name: None })).await;
+    clock.is(next(&w, id) + 1);
+    done(&mut w, id, 3).await;
+    assert_eq!(begun(&w, id)[0].came, Came::Done("14 orders came in".into()));
+    assert_eq!((by(begun(&w, id)[0]), by_now(&w, id)), ("claude-haiku-5-5", "claude-haiku-5-5"));
+    assert_eq!((w.routines[&id].wrong, open(&w).len()), (0, 0), "nobody is asked");
+    // Whom the person chose stays, and it is said why it does nothing.
+    let pick = Pick { agent: "one".into(), model: Some("claude-sonnet-5-6".into()), effort: None };
+    w.ok(Act::Routine(DoRoutine::Model { id, pick: Some(pick.clone()) })).await;
+    clock.is(next(&w, id) + 1);
+    w.until("the person is asked", |w| open(w).len() == 1).await;
+    assert_eq!(open(&w)[0].why, "claude-sonnet-5-6 is gone. Choose another model for it.");
+    assert_eq!((&w.routines[&id].pick, begun(&w, id).len()), (&Some(pick), 4));
 }
 
 fn by_now(w: &Window, id: RoutineId) -> &str {

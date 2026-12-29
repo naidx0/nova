@@ -228,9 +228,8 @@ impl Host {
             let (host, key) = (self.clone(), account_key(&is.name, &id));
             asks.spawn(async move {
                 let agent = host.agent_of(&key)?;
-                let _looks = host.looks.read().await;
-                let _stays = host.swaps.read().await;
-                Some((id, tokio::time::timeout(crate::LOOK, agent.signed_in()).await.ok().flatten()))
+                let asks = async { tokio::time::timeout(crate::LOOK, agent.signed_in()).await };
+                Some((id, host.asking(&*agent, asks).await.ok().flatten()))
             });
         }
         let mut said: Vec<_> = asks.join_all().await.into_iter().flatten().collect();

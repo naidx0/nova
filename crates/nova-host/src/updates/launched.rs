@@ -2,7 +2,7 @@
 //! it had once. So Nova names the version: one that is public for a day, that starts, and that still has every tool of the one
 //! before. Each version has a folder of its own there, and nothing that runs is touched.
 
-use super::{DAY, HOUR, Says};
+use super::{DAY, HOUR, Says, whole};
 use crate::Host;
 use nova_model::{
     Ms, Server,
@@ -89,7 +89,8 @@ impl Host {
             if known.next > now() || !self.may_renew() {
                 continue;
             }
-            let wait = if self.newer(it, &open, &mut known).await.is_ok() { DAY } else { HOUR };
+            let came = whole(self.newer(it, &open, &mut known)).await;
+            let wait = if matches!(came, Some(Ok(()))) { DAY } else { HOUR };
             known.next = now() + wait;
             let _ = self.write(Keep::Soon, |w| {
                 // Taken away meanwhile.

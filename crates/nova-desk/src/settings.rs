@@ -16,8 +16,6 @@ const HELPS: [(Help, &str, &str); 3] = [
 pub struct May {
     pub rights: Rights,
     pub name: &'static str,
-    /// What holds now, in one word.
-    pub word: &'static str,
     pub about: &'static str,
 }
 
@@ -26,10 +24,10 @@ pub const STILL: &str = "What you allowed in an agent\u{2019}s own settings stil
 
 /// The last one is offered no more. Who has it sees it until they choose another.
 const RIGHTS: [May; 4] = [
-    May { rights: Rights::Asks, name: "Ask before commands", word: "Asks", about: "You say yes first" },
-    May { rights: Rights::Auto, name: "Auto", word: "Auto", about: "Agents decide what to ask" },
-    May { rights: Rights::All, name: "Bypass", word: "Bypass", about: "Nothing is asked" },
-    May { rights: Rights::Reads, name: "Only read", word: "Reads", about: "Nothing is changed" },
+    May { rights: Rights::Asks, name: "Ask before commands", about: "You say yes first" },
+    May { rights: Rights::Auto, name: "Auto", about: "Agents decide what to ask" },
+    May { rights: Rights::All, name: "Bypass", about: "Nothing is asked" },
+    May { rights: Rights::Reads, name: "Only read", about: "Nothing is changed" },
 ];
 
 pub fn may(rights: Rights) -> &'static May {
@@ -46,6 +44,7 @@ pub const CALLS: &str = "calls";
 const CALLS_ALL: &str = "calls-for-all";
 pub const BEGINS: &str = "begins-with";
 const PAGES: &str = "agents-pages";
+const OPENS: &str = "agents-open";
 pub const MAY: &str = "agents-may";
 pub const AGENTS_MAY: &str = "What agents may do";
 /// Whom Nova asks by itself, in few words, and then each of them.
@@ -63,6 +62,7 @@ const BROWSER: &str = "agents-use";
 const BROWSERS: [(&str, &str, Browser); 3] =
     [("nova", "Nova's browser", Browser::Nova), ("ask", "Ask me", Browser::Ask), ("any", "Any browser", Browser::Any)];
 const MARKS: &str = "bookmarks-bar";
+pub const LEARNS: &str = "help-learns";
 const ON: &str = "on";
 const OFF: &str = "off";
 
@@ -114,13 +114,6 @@ impl Desk {
         self.taste.marks_bar
     }
 
-    /// The first page here offers what agents may do, once: until the person chose or said their first words.
-    pub fn asks_may(&self, thing: ThingId) -> bool {
-        let it = here(self).filter(|at| *at == self.host_for(thing)).map(|at| &self.hosts[at]);
-        let nova = it.filter(|it| it.lets.is_none()).and_then(|it| self.thing(it.nova?));
-        nova.is_some_and(|it| it.asks_may)
-    }
-
     /// Agents may look up where the person was on the web.
     pub fn shows_visits(&self) -> bool {
         self.taste.shows_visits
@@ -167,7 +160,7 @@ impl Desk {
             one(
                 "frame",
                 "Look",
-                "Look",
+                "Theme",
                 "",
                 Way::Several,
                 Ground::ALL.map(|it| (it.key().to_owned(), it.name().to_owned())).into(),
@@ -176,15 +169,6 @@ impl Desk {
             one("lines", "Look", "Lines per session", "", Way::Several, lines, now.into()),
             switch("slim", "Look", "Slim list", "", self.slim()),
             switch("number", "Look", "Number on the app icon", "", self.counts_at_icon()),
-            one(
-                PAGES,
-                "Pages",
-                "When agents use pages",
-                "",
-                Way::Several,
-                [(OFF, "In the background"), (ON, "Beside")].map(|(to, says)| (to.to_owned(), says.to_owned())).into(),
-                if self.taste.pages_beside { ON } else { OFF }.into(),
-            ),
             switch(MARKS, "Pages", "Bookmarks under the address", "", self.has_marks_bar()),
             switch(
                 VISITS,
@@ -192,6 +176,24 @@ impl Desk {
                 "Agents may look up your browsing history",
                 "Names and addresses only",
                 self.shows_visits(),
+            ),
+            one(
+                PAGES,
+                "Pages",
+                "Pages agents work in",
+                "",
+                Way::Several,
+                [(OFF, "In the background"), (ON, "Beside")].map(|(to, says)| (to.to_owned(), says.to_owned())).into(),
+                if self.taste.pages_beside { ON } else { OFF }.into(),
+            ),
+            one(
+                OPENS,
+                "Pages",
+                "Agents open things",
+                "",
+                Way::Several,
+                [(ON, "Beside"), (OFF, "As a row")].map(|(to, says)| (to.to_owned(), says.to_owned())).into(),
+                if self.taste.no_opens { OFF } else { ON }.into(),
             ),
             one(
                 SIGN_INS,
@@ -255,10 +257,9 @@ impl Desk {
         all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
         let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();
         let costs = if whose.is_empty() { String::new() } else { words::costs(whose) };
-        all.extend(HELPS.map(|(help, key, name)| {
-            let about = if help == Help::Next { &*costs } else { "" };
-            switch(key, "While you write", name, about, self.helps(help))
-        }));
+        let mut writes = |key, name, about: &str, is| all.push(switch(key, "While you write", name, about, is));
+        HELPS.iter().for_each(|it| writes(it.1, it.2, if it.0 == Help::Next { &costs } else { "" }, self.helps(it.0)));
+        writes(LEARNS, "Learn from what you write", "Only on this computer", self.learns());
         for (head, facts) in [
             ("The line under the box shows", Fact::UNDER.as_slice()),
             ("The line at the bottom shows", Fact::FOOT.as_slice()),
@@ -302,6 +303,7 @@ impl Desk {
                 self.show(crate::Show::Control);
             }
             PAGES => self.taste.pages_beside = to == ON,
+            OPENS => self.taste.no_opens = to != ON,
             MARKS => {
                 self.taste.marks_bar = to == ON;
                 self.stale = true;
@@ -321,6 +323,7 @@ impl Desk {
                     self.let_all(may.rights);
                 }
             }
+            LEARNS => self.learn_or_not(),
             _ => {
                 HELPS.iter().filter(|it| it.1 == key).for_each(|it| self.help_or_not(it.0));
                 Fact::UNDER.iter().chain(&Fact::FOOT).filter(|it| it.1 == key).for_each(|it| self.say_or_not(it.0));

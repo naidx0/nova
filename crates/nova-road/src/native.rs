@@ -386,6 +386,15 @@ impl Device {
         Door { task, ready }
     }
 
+    /// Who may not come in hears why.
+    fn lets_in(&self, peer: &Connection) -> io::Result<Arc<Live>> {
+        self.access.attach(peer.clone(), true).inspect_err(|error| {
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                peer.close(wire::NO_ENTRY.into(), b"");
+            }
+        })
+    }
+
     // Every later stream gets its own grant check. Never accept a new pairing here.
     async fn more(&self, peer: Connection, queue: mpsc::Sender<Checked>) {
         while let Ok((to, mut from)) = peer.accept_bi().await {
@@ -393,7 +402,7 @@ impl Device {
                 peer.close(1u32.into(), b"");
                 return;
             }
-            let Ok(live) = self.access.attach(peer.clone(), true) else { return };
+            let Ok(live) = self.lets_in(&peer) else { return };
             if queue.send(self.checked(live, from, to)).await.is_err() {
                 return;
             }
@@ -458,11 +467,7 @@ impl Device {
             }
             _ => return Err(refused(())),
         }
-        let live = self.access.attach(peer.clone(), true).inspect_err(|error| {
-            if request == OPEN && error.kind() == io::ErrorKind::PermissionDenied {
-                peer.close(wire::NO_ENTRY.into(), b"");
-            }
-        })?;
+        let live = if request == OPEN { self.lets_in(&peer) } else { self.access.attach(peer.clone(), true) }?;
         if request != OPEN {
             to.write_u8(READY).await?;
             if from.read_u8().await? != OPEN {
@@ -506,9 +511,10 @@ impl nova_link::Road for Road {
                 Some(peer) => peer,
                 None => self.device.reopen(self.host).await?,
             };
-            let (mut to, from) = peer.open_bi().await.map_err(gone)?;
-            let live = self.device.access.attach(peer, false)?;
-            to.write_u8(OPEN).await?;
+            // It can be cut on the way, from here or from there.
+            let live = self.device.access.attach(peer.clone(), false)?;
+            let (mut to, from) = peer.open_bi().await.map_err(|error| live.why(gone(error)))?;
+            to.write_u8(OPEN).await.map_err(|error| live.why(error))?;
             Ok(Box::new(self.device.checked(live, from, to)) as Box<dyn Stream>)
         })
     }
@@ -576,7 +582,7 @@ impl AsyncRead for Checked {
         if result.is_ready() && self.live.peer.side() == Side::Client && self.live.peer.alpn() == ALPN {
             self.live.answered.store(buf.filled().len() > before, Ordering::Release);
         }
-        result.map_err(|error| wire::why(&self.live.peer, error))
+        result.map_err(|error| self.live.why(error))
     }
 }
 
@@ -604,7 +610,7 @@ impl AsyncWrite for Checked {
         {
             progress.written.notify_one();
         }
-        result.map_err(|error| wire::why(&self.live.peer, error))
+        result.map_err(|error| self.live.why(error))
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.live.check()?;

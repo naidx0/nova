@@ -16,7 +16,7 @@ use crate::{Desk, Out};
 
 pub const PIECE: &str = "taste";
 /// The pieces that are the same in every window of the person, by their names.
-pub const SHARED: [&str; 3] = [PIECE, STARS, crate::chart::INDEX];
+pub const SHARED: [&str; 4] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE];
 
 /// What agents do where the person is signed in and said nothing of that site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,12 +103,19 @@ pub(crate) struct Taste {
     pub foot: Vec<String>,
     /// How the box does not help.
     pub no_help: BTreeSet<Help>,
+    /// Beside those, for an older Nova knows no more kinds of them.
+    pub no_learning: bool,
+    /// The guesses of an agent's program, and the words behind the caret.
+    pub guess_rests: crate::hints::Rests,
+    pub word_rests: crate::hints::Rests,
     /// Nova's sign in the dock or the task bar has no number.
     pub no_number: bool,
     /// When the person last had the Inbox in front of them.
     pub looked: Ms,
     /// Services that the person does not want offered in this project.
     pub not_now: BTreeSet<(Option<WorkspaceId>, String)>,
+    /// Whether updates of agents shall come by themselves was asked, and is not asked again.
+    pub asked_updates: bool,
     /// GitHub was there when it was asked last.
     pub github: bool,
     /// The person said that an admin has to let Nova into their Slack first.
@@ -131,6 +138,8 @@ pub(crate) struct Taste {
     pub size: Option<u16>,
     /// Pages of agents stand beside from the beginning.
     pub pages_beside: bool,
+    /// What agents open without being asked is only a row in the talk.
+    pub no_opens: bool,
     /// Agents may look up where the person was on the web.
     pub shows_visits: bool,
     /// Whether agents work with the sign-ins of the person.
@@ -202,6 +211,10 @@ impl Desk {
             let news = std::mem::take(&mut self.taste_was.stars);
             return (!news.is_empty()).then(|| serde_json::to_vec(&news).unwrap_or_default());
         }
+        if name == crate::habits::PIECE {
+            let news = std::mem::take(&mut self.lessons);
+            return (!news.is_empty()).then(|| serde_json::to_vec(&news).unwrap_or_default());
+        }
         if name != PIECE {
             return Some(bytes.to_vec());
         }
@@ -219,6 +232,11 @@ impl Desk {
                 }
             }
             return serde_json::to_vec(&self.stars).unwrap_or_default();
+        } else if name == crate::habits::PIECE {
+            let all: Vec<crate::habits::Lesson> = serde_json::from_slice(bytes).unwrap_or_default();
+            let habits = self.habits_mut();
+            all.iter().for_each(|it| habits.takes(it));
+            return serde_json::to_vec(habits).unwrap_or_default();
         } else if name == PIECE {
             self.hear_taste(bytes);
             return self.taste_was.kept.clone();

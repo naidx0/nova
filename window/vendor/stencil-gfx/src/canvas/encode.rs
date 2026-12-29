@@ -294,7 +294,7 @@ impl Canvas {
 		let mut draws_issued = 0;
 		let (mut filter_passes, mut backdrop_passes) = (0, 0);
 		let mut passes = self.encode_shift(env, commands);
-		self.catch_up(commands);
+		passes += self.catch_up(env, commands);
 		#[cfg(feature = "custom-gpu")]
 		{
 			filter_passes += self.encode_nodes(env.sh, &self.device, commands);

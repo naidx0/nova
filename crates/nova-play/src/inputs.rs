@@ -272,6 +272,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetFind => return send(get(Get::Find { text: "Stock".into(), count: 10 }), None),
         GetAgents => return send(get(Get::Agents), None),
         GetPlans => return send(get(Get::Plans), None),
+        GetRenew => return send(get(Get::Renew("pretend".into())), None),
         GetPaces => return send(get(Get::Paces), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());
@@ -1003,8 +1004,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         TerminalFind => return send(terminal(TerminalUp::Find { text: "till".into(), count: 3 }), None),
         TerminalWords => return send(terminal(TerminalUp::Words { era: 0, from: (0, 0), to: (0, 4) }), None),
-        KeyNew | KeyClose | KeyReopen | KeyControl | KeySettings | KeyUsage | KeySize | KeyNova | KeyList
-        | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab | KeyPane | KeyFind | KeyEscape => {
+        KeyNew | KeyClose | KeyReopen | KeyControl | KeySettings | KeyWaiting | KeyUsage | KeySize | KeyNova
+        | KeyList | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab | KeyPane | KeyFind
+        | KeyEscape => {
             let choices: Vec<_> = KEYS.iter().filter(|key| Verb::command(&key.1) == verb).collect();
             if choices.is_empty() {
                 return Err(issue("setup", "no key for command"));

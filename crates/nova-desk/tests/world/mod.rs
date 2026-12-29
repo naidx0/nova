@@ -593,6 +593,7 @@ impl Engine {
                         let feeds = self.feeds.iter().map(|key| brain::Feed {
                             key: key.clone(),
                             name: key.clone(),
+                            open: self.came.iter().filter(is).filter(|it| it.feed == *key).count() as u32,
                             site: self.sites.iter().find(|it| it.0 == *key).map(|it| it.1.clone()).unwrap_or_default(),
                             ..Default::default()
                         });
@@ -701,6 +702,7 @@ impl Engine {
                     Get::Hops { .. } => unreachable!("answered above"),
                     Get::Use(_)
                     | Get::Runs { .. }
+                    | Get::Renew(_)
                     | Get::Changes(_)
                     | Get::Check(_)
                     | Get::Server(_)
@@ -1069,6 +1071,23 @@ impl Engine {
                 if let Some(last) = it.last {
                     self.file.acts.remove(&last);
                 }
+                Outcome::Ok
+            }
+            Act::Program { agent, file } => {
+                let out = file.as_deref() == Some("");
+                for it in self.agents.iter_mut().filter(|it| it.name == agent) {
+                    (it.out, it.version) = (out, (!out).then(|| "1".into()));
+                }
+                let (part, is) = (health::Part::Agent(agent), if out { health::Is::Unused } else { health::Is::Good });
+                let stands = health::Health {
+                    part: part.clone(),
+                    is,
+                    words: String::new(),
+                    version: String::new(),
+                    took_ms: 1,
+                    breaks: vec![],
+                };
+                self.parts.insert(part, Ok(stands));
                 Outcome::Ok
             }
             _ => no(NoCode::Late),
@@ -1457,9 +1476,13 @@ impl Link {
             | Down::SetHere(_)
             | Down::PageCut { .. }
             | Down::PageMay { .. } => true,
-            Down::Devices(_) | Down::Plans(_) | Down::Rights(_) | Down::Jobs(_) | Down::Waits(_) | Down::Busy(_) => {
-                true
-            }
+            Down::Devices(_)
+            | Down::Plans(_)
+            | Down::Rights(_)
+            | Down::Jobs(_)
+            | Down::Waits(_)
+            | Down::Renewal(_)
+            | Down::Busy(_) => true,
         }
     }
 

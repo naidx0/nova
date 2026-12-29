@@ -335,7 +335,10 @@ fn bring(nova: &mut Nova, page: ThingId, it: Could) {
     looks(nova);
     // It may have been taken out of Nova before.
     if let Some(here) = nova_desk::connected::here(&nova.desk).filter(|_| !it.here) {
-        nova.act(|d| d.choose_program(here, &it.agent, None));
+        nova.act(|d| {
+            d.take_in(&it.agent);
+            d.choose_program(here, &it.agent, None);
+        });
     }
     let before = nova.see::<Minute>().brings.as_ref().filter(|was| was.agent == it.agent);
     let before = before.filter(|was| was.failed.is_some() || terminal::rests(nova, was.terminal));

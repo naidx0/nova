@@ -114,11 +114,13 @@ impl Agent for Omp {
                 pictures: true,
                 shorten: true,
                 ends_helper: true,
+                tells_helper: true,
                 slashes: true,
                 ..Can::default()
             };
-            let mut info = crate::unasked("omp", LABEL, can, "");
+            let mut info = crate::unasked("omp", LABEL, can);
             let Some(program) = find(&self.program).map(Program::quietly) else { return info };
+            (info.program, info.others) = crate::process::several(&self.program);
             info.sign_in = self.help().sign_in.unwrap_or_default();
             let here = env::temp_dir();
             let (version, all) =
@@ -141,7 +143,7 @@ impl Agent for Omp {
             let files = Files::new(vec![], None, Rights::Reads, false).ok()?;
             let mut args: Vec<String> = ["--mode", "rpc-ui", "--no-title"].map(Into::into).into();
             args.push(format!("--config={}", files.0.join("config.yml").to_string_lossy()));
-            let mut process = Process::start(&program, &args, &folder, &[]).ok()?;
+            let mut process = Process::asks(&program, &args, &folder).ok()?;
             let says = async {
                 loop {
                     let line = process.lines.recv().await?;
@@ -424,6 +426,7 @@ const HELPER: &str = "helper:";
 const END: &str = "end:";
 const STEER: &str = "steer:";
 const TAKE_BACK: &str = "back:";
+const TO_HELPER: &str = "to-helper:";
 const STOP: &str = "stop";
 const SHORTEN: &str = "shorten";
 const FILL: &str = "fill";
@@ -474,6 +477,10 @@ struct Helper {
     /// It has ended, and that is told once all of its talk is read.
     over: bool,
     calls: HashMap<String, (String, Value)>,
+    /// Its talk began, and that was with what its session asked.
+    began: bool,
+    /// What the person said to it and its talk does not have yet, each with its key.
+    told: Vec<(String, String)>,
     /// What it cost, over its whole life and as far as it is counted already.
     dollars: f64,
     counted: f64,
@@ -574,6 +581,23 @@ impl Speak for Speaks {
 
     fn take_back(&mut self, key: &str, desk: &mut Desk) {
         self.steers.iter().filter(|it| it.0 == key).for_each(|(key, words)| take_back(key, words, desk));
+        // What a helper was told it gives to nobody.
+        if self.helpers.values().any(|it| it.told.iter().any(|(told, _)| told == key)) {
+            desk.not_back(key);
+        }
+    }
+
+    /// There a word behind `/` is a command, as if it was typed into its own box.
+    fn tell_helper(&mut self, key: String, part: &str, text: String, desk: &mut Desk) {
+        let helper = part.strip_prefix(HELPER).and_then(|id| Some((id, self.helpers.get_mut(id)?)));
+        let Some((id, helper)) = helper.filter(|(_, it)| !it.over) else { return desk.steered(&key, false) };
+        if text.trim_start().starts_with('/') || words::loosens("omp", &text, false).is_some() {
+            return desk.steered(&key, false);
+        }
+        desk.send(
+            json!({"id": format!("{TO_HELPER}{key}"), "type": "steer_subagent", "subagentId": id, "message": text}),
+        );
+        helper.told.push((key, text));
     }
 
     /// Its last line names a file that one could write by hand.
@@ -791,6 +815,13 @@ impl Speaks {
                 } else if let Some(key) = id.strip_prefix(STEER).filter(|_| !good) {
                     self.steers.retain(|(open, _)| open != key);
                     desk.steered(key, false);
+                } else if let Some(key) = id.strip_prefix(TO_HELPER) {
+                    // One that says neither yes nor no may have it: its talk shows that.
+                    let Some(taken) = line["success"].as_bool() else { return };
+                    if !taken {
+                        self.helpers.values_mut().for_each(|it| it.told.retain(|(told, _)| told != key));
+                    }
+                    desk.steered(key, taken);
                 } else if let Some(key) = id.strip_prefix(TAKE_BACK) {
                     // It says no when it has read them. An error says nothing about that.
                     let Some(removed) = data["removed"].as_bool().filter(|_| good) else { return desk.not_back(key) };
@@ -1112,7 +1143,18 @@ impl Helper {
         let part = format!("{HELPER}{id}");
         for (n, message) in list(&talk["messages"]).iter().enumerate() {
             match text(&message["role"]) {
-                "user" => desk.helper(&part, Event::Began(Some(words::whole(&message["content"])))),
+                "user" => {
+                    let said = words::whole(&message["content"]);
+                    let first = !std::mem::replace(&mut self.began, true);
+                    let own = self.told.iter().position(|(_, it)| !first && *it == said);
+                    if let Some((key, said)) = own.map(|at| self.told.remove(at)) {
+                        // It has them, whenever its receipt comes.
+                        desk.steered(&key, true);
+                        desk.helper(&part, Event::Heard(said));
+                    } else {
+                        desk.helper(&part, Event::Began(Some(said)));
+                    }
+                }
                 "toolResult" => {
                     let id = text(&message["toolCallId"]);
                     if let Some((name, input)) = self.calls.remove(id) {

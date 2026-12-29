@@ -86,3 +86,30 @@ fn history_ends_at_its_limit_and_costs_little() {
     let frame = screen.frame(&mut Seen::default()).unwrap();
     assert_eq!(frame.top - frame.first, ROWS as u64);
 }
+
+/// Most lines are passed over without a look at each letter. That must not hide one.
+#[test]
+fn words_are_found_wherever_they_stand() {
+    let mut screen = Screen::new(SIZE, RunId::new(), 0);
+    let lines = [
+        "one Two three",
+        "a line that is longer than the screen",
+        "a re\u{301}sume\u{301} of it",
+        "Äpfel und Birnen",
+        "two and two",
+        "",
+        "",
+        "",
+        "",
+        "the last Two",
+    ];
+    screen.take(lines.join("\r\n").as_bytes());
+    let find = |words: &str| screen.find(words, 3);
+    // On the screen, then in the history, each with its row and its columns.
+    assert_eq!(find("two"), (vec![(10, 9, 12), (5, 8, 11), (5, 0, 3)], true), "the newest first, and one more");
+    assert_eq!(find("Two"), (vec![(10, 9, 12), (0, 4, 7)], false), "a capital letter counts once it is typed");
+    assert_eq!(find("TWO"), (vec![], false));
+    assert_eq!(find("longer than the"), (vec![(1, 15, 20)], false), "over the end of a row");
+    assert_eq!(find("resume"), (vec![(3, 2, 8)], false), "a letter made of two");
+    assert_eq!(find("äpfel"), (vec![(4, 0, 5)], false));
+}
