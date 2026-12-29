@@ -227,6 +227,7 @@ final class PhoneWalk: XCTestCase {
         let denial = app.buttons["inbox.deny"].firstMatch
         try reveal(denial, in: inbox)
         try require(denial.isHittable)
+        try require(inbox.frame.maxY <= app.buttons["newSession"].frame.minY)
         try picture("13 Inbox")
         let options = app.buttons.matching(identifier: "inbox.option")
         try reveal(options.element(boundBy: 1), in: inbox)
@@ -256,6 +257,7 @@ final class PhoneWalk: XCTestCase {
         let last = app.staticTexts["All three checks passed."]
         try require(last.waitForExistence(timeout: 20))
         try reveal(last, in: app.scrollViews.firstMatch)
+        try require(app.scrollViews.firstMatch.frame.maxY <= editor.frame.minY)
         try picture("24 Report")
         let first = app.staticTexts["The missing sailing"]
         try reveal(first, in: app.scrollViews.firstMatch, towardTop: true)

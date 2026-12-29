@@ -153,16 +153,11 @@ struct NovaView: View {
     @State private var minimized = false
 
     private var sessions: some View {
-        Group {
-            if size.isAccessibilitySize || solid {
-                VStack(spacing: 0) {
-                    page.clipped()
-                    dock
-                }
-            } else {
-                page.safeAreaInset(edge: .bottom, spacing: 0) { dock }
-            }
+        VStack(spacing: 0) {
+            page.modifier(ReadingEdges())
+            dock
         }
+        .background((ultra ? Ink.ultra : Ink.page).ignoresSafeArea())
         .onChange(of: desk.section) { _, _ in minimized = false }
     }
 

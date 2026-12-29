@@ -57,8 +57,7 @@ struct Talk: View {
         }
     }
 
-    // The transcript extends under the glass. Measure the readable end at
-    // the top of the inset, including the keyboard when it is up.
+    // Measure the visible transcript above the composer and keyboard.
     private nonisolated func distanceToEnd(_ geometry: ScrollGeometry) -> CGFloat {
         geometry.contentSize.height + geometry.contentInsets.bottom
             - geometry.contentOffset.y - geometry.containerSize.height
@@ -105,38 +104,39 @@ struct Talk: View {
 
     private var transcript: some View {
         ScrollViewReader { reader in
-            ScrollView {
-                if emptyDraft, let places = desk.places, let thread = desk.current {
-                    NewChatPrompt(desk: desk, places: places, thread: thread)
-                } else {
-                    messages
+            VStack(spacing: 8) {
+                ScrollView {
+                    if emptyDraft, let places = desk.places, let thread = desk.current {
+                        NewChatPrompt(desk: desk, places: places, thread: thread)
+                    } else {
+                        messages
+                    }
                 }
-            }
-            .defaultScrollAnchor(desk.rows.isEmpty ? .top : .bottom, for: .initialOffset)
-            .defaultScrollAnchor(emptyDraft ? .center : .top, for: .alignment)
-            // Only a gesture changes the reader's intent. A large burst of text can put the
-            // bottom hundreds of points away without the person ever moving their finger.
-            .defaultScrollAnchor(!desk.rows.isEmpty && follows && !reading ? .bottom : nil, for: .sizeChanges)
-            .onScrollPhaseChange { _, phase, context in
-                if phase == .interacting {
-                    reading = true
-                } else if phase == .idle && reading {
-                    let view = context.geometry
-                    follows = distanceToEnd(view) < 28
-                    reading = false
+                .defaultScrollAnchor(desk.rows.isEmpty ? .top : .bottom, for: .initialOffset)
+                .defaultScrollAnchor(emptyDraft ? .center : .top, for: .alignment)
+                // Only a gesture changes the reader's intent. A large burst of text can put the
+                // bottom hundreds of points away without the person ever moving their finger.
+                .defaultScrollAnchor(!desk.rows.isEmpty && follows && !reading ? .bottom : nil, for: .sizeChanges)
+                .onScrollPhaseChange { _, phase, context in
+                    if phase == .interacting {
+                        reading = true
+                    } else if phase == .idle && reading {
+                        let view = context.geometry
+                        follows = distanceToEnd(view) < 28
+                        reading = false
+                    }
                 }
-            }
-            .onChange(of: desk.revision) { _, _ in
-                if !desk.rows.isEmpty && follows && !reading { followTail(reader) }
-            }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                distanceToEnd(geometry) > 2
-            } action: { _, below in
-                if below && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .scrollEdgeEffectStyle(.hard, for: .top)
-            .safeAreaInset(edge: .bottom, spacing: 8) {
+                .onChange(of: desk.revision) { _, _ in
+                    if !desk.rows.isEmpty && follows && !reading { followTail(reader) }
+                }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    distanceToEnd(geometry) > 2
+                } action: { _, below in
+                    if below && !desk.rows.isEmpty && follows && !reading { followTail(reader) }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .scrollEdgeEffectStyle(.hard, for: .top)
+                .modifier(ReadingEdges())
                 VStack(alignment: .trailing, spacing: 8) {
                     if !follows {
                         Button("Latest message", systemImage: "arrow.down") {
