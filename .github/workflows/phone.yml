@@ -13,7 +13,8 @@ jobs:
   phone:
     runs-on: macos-26
     timeout-minutes: 90
-    steps:
+    env: { NOVA_GROUP: pictures }
+    steps: &phone_steps
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
       - uses: actions/cache@v4
@@ -40,6 +41,7 @@ jobs:
         run: |
           set -eu
           out="$RUNNER_TEMP/out"; name="${GITHUB_SHA:0:9}"; web="https://github.com/$GITHUB_REPOSITORY"
+          if [[ $NOVA_GROUP != pictures ]]; then name="$name/$NOVA_GROUP"; fi
           raw="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/phone-out/$name"
           # GitHub takes no file above 100 MB, and nobody needs one here.
           find "$out" -type f -size +40M -print -delete
@@ -51,19 +53,31 @@ jobs:
               git init -q -b phone-out "$at"; git -C "$at" remote add origin "$url"
             fi
             rm -rf "${at:?}/$name"; mkdir -p "$at/$name"; cp -R "$out/." "$at/$name/"
-            cp "$out/result.json" "$at/latest.json"
+            python3 phone/results.py "$at" "$out/result.json"
             git -C "$at" config user.name "github-actions[bot]"
             git -C "$at" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git -C "$at" add -A; git -C "$at" commit -q -m "$name: $RESULT"
             git -C "$at" push -q origin phone-out && break
             sleep $((try * 5))
           done
+          [[ $NOVA_GROUP == pictures ]] || exit 0
           issue=$(cat phone/ISSUE 2>/dev/null || true)
           [ -n "$issue" ] || exit 0
           {
-            echo "BUILD: \`$name\` on \`$GITHUB_REF_NAME\`: **$RESULT**. [Run]($web/actions/runs/$GITHUB_RUN_ID), [log and files]($web/tree/phone-out/$name)"
+            echo "BUILD: \`$name\` on \`$GITHUB_REF_NAME\`: pictures **$RESULT**. [Run]($web/actions/runs/$GITHUB_RUN_ID), [log and files]($web/tree/phone-out/$name)"
             [ -f "$out/summary.md" ] && { echo; head -c 6000 "$out/summary.md"; }
             echo
-            (cd "$out" && find . -maxdepth 2 -name '*.png' | sort | head -8) | while read -r it; do printf '<img src="%s/%s" width="220"> ' "$raw" "${it#./}"; done
+            (cd "$out" && find pictures -maxdepth 1 -name '*.png' | sort | head -8) | while read -r it; do printf '<img src="%s/%s" width="220"> ' "$raw" "${it#./}"; done
           } > "$RUNNER_TEMP/says.md"
           gh issue comment "$issue" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/says.md"
+  sizes:
+    needs: phone
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [small, large]
+    runs-on: macos-26
+    timeout-minutes: 90
+    env: { NOVA_GROUP: "${{ matrix.size }}" }
+    steps: *phone_steps
