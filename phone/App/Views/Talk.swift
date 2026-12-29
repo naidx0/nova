@@ -12,10 +12,12 @@ struct Talk: View {
 
     private var title: String { desk.places == nil ? desk.session?.name ?? "Nova" : "New chat" }
 
+    private var emptyDraft: Bool { desk.places != nil && desk.rows.isEmpty && !desk.older }
+
     private var subtitle: Text {
+        if emptyDraft { return Text("") }
         if let places = desk.places {
-            let destination = [places.computer, places.project].compactMap { $0 }.joined(separator: ", ")
-            return Text(verbatim: destination)
+            return Text(verbatim: [places.computer, places.project].compactMap { $0 }.joined(separator: ", "))
         }
         let session = desk.session
         let state: String
@@ -73,40 +75,48 @@ struct Talk: View {
         #endif
     }
 
+    private var messages: some View {
+        LazyVStack(alignment: .leading, spacing: 20) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.headline)
+                    subtitle.font(.subheadline).foregroundStyle(Ink.words)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+            if desk.older {
+                Button("Earlier messages") {
+                    desk.press(.init(action: .older, thread: desk.current))
+                }
+                .disabled(desk.locked)
+            }
+            let transcript = Transcript(rows: desk.rows)
+            let newest = transcript.newest
+            ForEach(transcript.rows) { row in
+                TalkItem(row: row, desk: desk, newest: row.id == newest).equatable()
+                    .transition(reduceMotion || row.by != "you" ? .opacity :
+                        .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+            }
+            Color.clear.frame(height: 1).id("talk.bottom")
+                .accessibilityHidden(true)
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.23), value: desk.sentFeedback)
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
+    }
+
     private var transcript: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    if typeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(title).font(.headline)
-                            subtitle.font(.subheadline).foregroundStyle(Ink.words)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isHeader)
-                    }
-                    if desk.older {
-                        Button("Earlier messages") {
-                            desk.press(.init(action: .older, thread: desk.current))
-                        }
-                        .disabled(desk.locked)
-                    }
-                    let transcript = Transcript(rows: desk.rows)
-                    let newest = transcript.newest
-                    ForEach(transcript.rows) { row in
-                        TalkItem(row: row, desk: desk, newest: row.id == newest).equatable()
-                            .transition(reduceMotion || row.by != "you" ? .opacity :
-                                .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
-                    }
-                    Color.clear.frame(height: 1).id("talk.bottom")
-                        .accessibilityHidden(true)
+                if emptyDraft, let places = desk.places, let thread = desk.current {
+                    NewChatPrompt(desk: desk, places: places, thread: thread)
+                } else {
+                    messages
                 }
-                .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.23), value: desk.sentFeedback)
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
             }
             .defaultScrollAnchor(desk.rows.isEmpty ? .top : .bottom, for: .initialOffset)
-            .defaultScrollAnchor(.top, for: .alignment)
+            .defaultScrollAnchor(emptyDraft ? .center : .top, for: .alignment)
             // Only a gesture changes the reader's intent. A large burst of text can put the
             // bottom hundreds of points away without the person ever moving their finger.
             .defaultScrollAnchor(!desk.rows.isEmpty && follows && !reading ? .bottom : nil, for: .sizeChanges)

@@ -30,16 +30,7 @@ struct Composer: View {
                     .glassEffect(solid ? .identity : .regular, in: .capsule)
                     .accessibilityIdentifier("talk.step")
                 }
-                HStack(alignment: .bottom, spacing: 8) {
-                    if !size.isAccessibilitySize {
-                        PhotoButton(desk: desk)
-                            .frame(width: 50, height: 50)
-                            .background(solid ? Ink.raised : .clear, in: .circle)
-                            .glassEffect(solid ? .identity : .regular.interactive(), in: .circle)
-                            .padding(.bottom, 5)
-                    }
-                    input
-                }
+                input
             }
         }
         .padding(.horizontal, 12)
@@ -49,7 +40,7 @@ struct Composer: View {
 
     private var input: some View {
         let address = composing ?? ComposerTarget(desk)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 0) {
             if !desk.attachments.isEmpty || !desk.uploading.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
@@ -75,32 +66,16 @@ struct Composer: View {
                     .font(.footnote).foregroundStyle(Ink.ask).lineLimit(2)
                     .padding(.horizontal, 12)
             }
-            Group {
-                if size.isAccessibilitySize {
-                    VStack(spacing: 6) {
-                        field(address)
-                        HStack(spacing: 8) {
-                            PhotoButton(desk: desk)
-                            if focused || desk.asksWho || choosing {
-                                NewWork(desk: desk, choosing: $choosing)
-                            }
-                            Spacer(minLength: 0)
-                            action(address)
-                        }
-                    }
-                } else {
-                    HStack(alignment: .bottom, spacing: 4) {
-                        field(address)
-                        action(address)
-                    }
-                }
-            }
-            if !size.isAccessibilitySize {
+            field(address)
+            HStack(spacing: 6) {
+                PhotoButton(desk: desk)
+                    .font(.title3)
+                    .layoutPriority(1)
                 NewWork(desk: desk, choosing: $choosing)
+                Spacer(minLength: 0)
+                action(address)
+                    .layoutPriority(1)
             }
-        }
-        .onChange(of: desk.places != nil, initial: true) { _, fresh in
-            if fresh { focused = true }
         }
         .onChange(of: desk.text.isEmpty) { _, empty in
             if empty { composing = nil }
@@ -111,7 +86,8 @@ struct Composer: View {
     }
 
     private func field(_ address: ComposerTarget) -> some View {
-        let hint = size.isAccessibilitySize && address.ask != nil ? "Reply" : address.placeholder ?? "Message"
+        let placeholder = desk.places == nil ? "Message" : "Ask anything"
+        let hint = size.isAccessibilitySize && address.ask != nil ? "Reply" : address.placeholder ?? placeholder
         return TextField(hint, text: Binding(get: { desk.text }, set: { value in
             if !desk.locked && desk.text.isEmpty && !value.isEmpty { composing = address }
             desk.edit(value)
@@ -121,9 +97,9 @@ struct Composer: View {
             .lineLimit(1...6)
             .frame(maxHeight: size.isAccessibilitySize ? 145 : 185, alignment: .bottom)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(minHeight: 48)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .focused($focused)
             .accessibilityIdentifier("message")
     }

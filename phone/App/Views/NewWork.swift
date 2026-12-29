@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Keep the destination with the title. Each entry holds the exact address
-/// projected by Rust so equal project names on two computers remain distinct.
+/// Both destination menus use the addresses shown in this projection, including
+/// when two computers have projects with identical display names.
 struct WorkDestination: View {
     let desk: PhoneDesk
     let places: WorkPlaces
@@ -10,29 +10,9 @@ struct WorkDestination: View {
     var body: some View {
         Menu {
             if !places.projects.isEmpty {
-                Section("Project") {
-                    ForEach(places.projects) { project in
-                        Button {
-                            desk.press(project.select(thread: thread))
-                        } label: {
-                            Text(project.name)
-                            Text([project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
-                        }
-                        .accessibilityIdentifier("work.project")
-                    }
-                }
+                Section("Project") { projects }
             }
-            Section("Computer") {
-                ForEach(places.computers, id: \.n) { computer in
-                    Button {
-                        desk.press(computer.select(thread: thread))
-                    } label: {
-                        Text(computer.name)
-                        Text(computer.words)
-                    }
-                    .accessibilityIdentifier("work.computer")
-                }
-            }
+            Section("Computer") { computers }
         } label: {
             Label("Project and computer", systemImage: "folder")
                 .labelStyle(.iconOnly)
@@ -40,6 +20,85 @@ struct WorkDestination: View {
         .accessibilityValue([places.computer, places.project].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("work.destination")
         .disabled(desk.locked)
+    }
+
+    fileprivate var projects: some View {
+        ForEach(places.projects) { project in
+            Button {
+                desk.press(project.select(thread: thread))
+            } label: {
+                Text(verbatim: project.name)
+                Text(verbatim: [project.computer, project.folder].compactMap { $0 }.joined(separator: ", "))
+            }
+            .accessibilityIdentifier("work.project")
+        }
+    }
+
+    fileprivate var computers: some View {
+        ForEach(places.computers, id: \.n) { computer in
+            Button {
+                desk.press(computer.select(thread: thread))
+            } label: {
+                Text(verbatim: computer.name)
+                Text(verbatim: computer.words)
+            }
+            .accessibilityIdentifier("work.computer")
+        }
+    }
+}
+
+struct NewChatPrompt: View {
+    let desk: PhoneDesk
+    let places: WorkPlaces
+    let thread: String
+
+    var body: some View {
+        let destination = WorkDestination(desk: desk, places: places, thread: thread)
+        VStack(spacing: 4) {
+            Text("What should we build?")
+                .font(.title2.weight(.medium))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("work.prompt")
+            if !places.projects.isEmpty {
+                Menu {
+                    destination.projects
+                } label: {
+                    Text(verbatim: places.project)
+                        .font(.title2.weight(.semibold))
+                        .underline(color: Ink.quiet)
+                        .frame(minHeight: 44)
+                }
+                .accessibilityLabel("Project")
+                .accessibilityValue(places.project)
+                .accessibilityIdentifier("work.prompt.project")
+            }
+            if let computer = places.computer {
+                Menu {
+                    destination.computers
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "desktopcomputer")
+                            .imageScale(.small)
+                        Text("on \(computer)")
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Ink.quiet)
+                    .frame(minHeight: 44)
+                }
+                .accessibilityLabel("Computer")
+                .accessibilityValue(computer)
+                .accessibilityIdentifier("work.prompt.computer")
+                .disabled(places.computers.isEmpty)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .buttonStyle(.plain)
+        .tint(Ink.words)
+        .disabled(desk.locked)
+        .frame(maxWidth: .infinity)
+        .padding(24)
     }
 }
 
@@ -50,21 +109,15 @@ struct NewWork: View {
 
     var body: some View {
         if let thread = desk.current, desk.asksWho || desk.model != nil || choosing {
-            Group {
-                if let model = desk.model?.first, !model.isEmpty {
-                    ViewThatFits(in: .horizontal) {
-                        modelButton(model, thread: thread)
-                        ScrollView(.horizontal) {
-                            modelButton(model, thread: thread)
-                        }
-                        .scrollIndicators(.hidden)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    Color.clear.frame(width: 0, height: 0)
+            let model = (desk.model?.first).flatMap { $0.isEmpty ? nil : $0 } ?? "Choose model"
+            ViewThatFits(in: .horizontal) {
+                modelButton(model, thread: thread)
+                ScrollView(.horizontal) {
+                    modelButton(model, thread: thread)
                 }
+                .scrollIndicators(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 12)
             .onChange(of: desk.asksWho, initial: true) { _, asks in
                 if asks && !choosing { showModels(thread) }
             }
@@ -82,6 +135,10 @@ struct NewWork: View {
         } label: {
             HStack(spacing: 6) {
                 Text(verbatim: model)
+                    .foregroundStyle(Ink.words)
+                if let effort = desk.model?.dropFirst().first, !effort.isEmpty {
+                    Text(verbatim: effort)
+                }
                 Image(systemName: "chevron.down")
                     .imageScale(.small)
                     .accessibilityHidden(true)
