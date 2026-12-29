@@ -1,0 +1,1181 @@
+//! Web pages in panes. What is open and where stands with the desk; here is the engine's page for each, what it says of
+//! itself, and who has the keyboard. The system draws a page into a place under the window's own picture (`under`), and
+//! that picture has a hole there (`seat`).
+
+pub mod allow;
+#[cfg(test)]
+mod allow_tests;
+mod behind;
+mod brings;
+mod does;
+pub mod extensions;
+mod fresh;
+mod gives;
+mod glass;
+mod hand;
+mod kept;
+pub use hand::page_of;
+mod keys;
+#[cfg_attr(target_os = "macos", path = "mac.rs")]
+mod seat;
+#[cfg(test)]
+mod storm;
+#[cfg(test)]
+pub mod tests;
+#[cfg(windows)]
+mod under;
+#[cfg(all(windows, feature = "harness"))]
+mod unseen;
+/// Opens a window that has no pages, and so none of the room for them.
+#[cfg(not(windows))]
+pub fn plain<T>(opens: impl FnOnce() -> T) -> T {
+    opens()
+}
+#[cfg(windows)]
+pub use under::{leaves, plain, swap};
+/// What a walk over the real window wants of it: see `unseen`. Nobody can want anything of the program that people get.
+pub fn asks(what: &str) -> bool {
+    cfg!(feature = "harness")
+        && std::env::var_os("NOVA_UNSEEN").is_some_and(|at| std::path::Path::new(&at).join(what).exists())
+}
+mod hits;
+mod icon;
+mod known;
+mod loads;
+pub mod makes;
+mod near;
+mod open;
+mod ports;
+pub mod signed;
+mod small;
+mod tiny;
+mod took;
+mod typed;
+mod view;
+mod wishes;
+mod zooms;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use nova_desk::{Opens, Over, Show, Strip, View, words};
+use nova_model::{Kind, PageAnswer, Profile, ThingId, Up, Yours};
+use nova_pages::{Dialog, Holder, News as Says, PageId, Pages, SAYS_WHOSE};
+use stencil_ui::gfx::{ImageData, ImageFormat};
+use stencil_ui::{Document, NodeId};
+use uuid::Uuid;
+
+use crate::areas::Area;
+use crate::files;
+use crate::news::News;
+use crate::nova::{HERE, Nova, Post};
+use crate::press::soon;
+use crate::talk::sees;
+
+pub use behind::{large, lines, rests, shows};
+pub use brings::{brings, ends, marked, marks};
+pub use does::{opens as says_why, was_slow};
+pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
+pub use glass::tells;
+pub use hand::{asked, cut, waits_there};
+pub use hits::{Hit, Is};
+pub use kept::list as bookmarks;
+#[cfg(test)]
+pub use keys::{from_page, ours};
+pub use keys::{key, on_key_up, paged};
+pub use known::{Known, bare};
+pub use near::near;
+pub use open::{Stands, close, open};
+#[cfg(target_os = "macos")]
+pub use seat::clears;
+#[cfg(windows)]
+pub use seat::listen;
+pub use seat::{Seats, backdrop};
+pub use small::{no_wider, small};
+pub use tiny::{begins as tiny_begins, stands as tiny_stands};
+pub use typed::{completes, turns_down, without};
+pub use view::{MENU, Page as Body, SHEET, again, has_line, is_tool, line, runs};
+pub use wishes::{listens, live};
+
+/// Seconds until the engine is made ready: from the first picture, when a page stands in one of the tabs, and after a page was
+/// opened, which loads by itself until then.
+const WARM: f64 = 0.7;
+const LOADS: f64 = 1.5;
+/// Seconds between two words about where the same page is.
+const AGAIN: f64 = 2.0;
+/// So many closed pages are remembered with their way back.
+const WAS: usize = 10;
+/// The sign-ins that agents work with, apart from the person's own.
+const AGENTS: nova_pages::Profile = nova_pages::Profile::Account(Uuid::from_u128(1));
+
+/// A small picture, as the kit takes it.
+#[derive(Clone)]
+pub struct Pixels(Arc<ImageData>);
+
+fn pixels(png: &[u8]) -> Option<Pixels> {
+    let dots = stencil_image::Limits::EMBEDDED.decode_premul(png)?;
+    let (width, height) = (dots.width, dots.height);
+    Some(Pixels(Arc::new(ImageData { width, height, format: ImageFormat::Rgba8Premul, bytes: dots.into_bytes() })))
+}
+
+#[derive(Default)]
+pub struct Web {
+    pages: Option<Rc<Pages>>,
+    /// Why there are none here.
+    trouble: Option<String>,
+    open: HashMap<ThingId, Page>,
+    /// Pages that come from another window and lie there until this one has room for them.
+    comes: Vec<(PageId, Rc<Pages>)>,
+    /// Things that came along and are not in the list here yet.
+    came: HashSet<ThingId>,
+    /// Pages that went into another window, and who hears there what still arrives here.
+    goes: HashMap<PageId, Post>,
+    /// Pages that are only there for a small picture of them, and who waits for it.
+    small: HashMap<PageId, small::Then>,
+    /// Small pages of agents within their answers.
+    tiny: tiny::Tiny,
+    /// The person's own that were closed last, as they were. In memory only: where one went in a tab is written down nowhere.
+    was: Vec<(ThingId, nova_pages::Was)>,
+    /// The page that has the keyboard.
+    keyboard: Option<ThingId>,
+    /// Ctrl is still held after Ctrl+Tab. The window has to hear when it is let go, so no page gets the keyboard yet.
+    ctrl: bool,
+    /// The page that has the whole screen, for a video.
+    full: Option<ThingId>,
+    /// Until when it stands there whose it is, and whether that goes already.
+    whose: Option<(f64, bool)>,
+    /// What agents wait for, and on which page.
+    asked: HashMap<Uuid, (PageId, u64)>,
+    /// The pages that the engine knows are alive here.
+    alive: Vec<ThingId>,
+    /// What may not go away by itself, as the engine knows it. None until it was told once.
+    keeps: Option<Vec<ThingId>>,
+    /// Those of them that the person has while an agent waits, as the engine knows it.
+    yours: Vec<Yours>,
+    known: Known,
+    loads: took::Loads,
+    zooms: zooms::Zooms,
+    signed: signed::Signed,
+    /// The mailbox for which the person makes a password now.
+    makes: Option<makes::Makes>,
+    /// Where services ask for the person's Allow.
+    allows: allow::Allows,
+    extensions: extensions::Extensions,
+    brings: brings::Brings,
+    opened: kept::Opened,
+    here: fresh::Here,
+    /// Where a line was opened ahead of the person, and when.
+    lines: HashMap<String, f64>,
+    /// The new page whose box was seen before.
+    begun: Option<ThingId>,
+    /// When the next page is made ready.
+    warm_at: Option<f64>,
+    /// One was made ready, or is about to be.
+    warmed: bool,
+    /// The empty tab that stood there from the start. Nobody opened it.
+    stood: Option<Option<ThingId>>,
+    /// What the engine was asked to do with a page, for a test that has none.
+    #[cfg(test)]
+    did: Vec<(ThingId, String)>,
+    #[cfg(test)]
+    closed: Vec<PageId>,
+    /// Sites where the engine finds the person signed in, for a test that has none.
+    #[cfg(test)]
+    doors: Vec<String>,
+    #[cfg(test)]
+    weighs: HashMap<PageId, u64>,
+    /// What the engine says of a page, for a test that has none.
+    #[cfg(test)]
+    doing: HashMap<PageId, (nova_pages::Doing, Option<u64>, Option<std::time::Duration>)>,
+}
+
+/// One page as the window knows it.
+#[derive(Default)]
+struct Page {
+    /// None until the window is there to draw it in.
+    id: Option<PageId>,
+    address: String,
+    title: String,
+    /// The address and title that its computer knows, and when it can be told the next.
+    told: (String, String),
+    tell_at: f64,
+    icon: Option<Pixels>,
+    /// The one to be kept for its address: what it had when it was loaded, not what it counts with it later.
+    to_keep: Option<Vec<u8>>,
+    has_kept: bool,
+    back: bool,
+    forward: bool,
+    loading: bool,
+    trouble: Option<String>,
+    /// It does not answer what the person does there.
+    hangs: bool,
+    /// It did not come only because the site proved nothing, so one can go there all the same.
+    unproven: bool,
+    zoom: f64,
+    held: Holder,
+    hand: Option<hand::Hand>,
+    /// What its agent does there now, in words.
+    does: String,
+    /// Its address is being typed.
+    types: bool,
+    /// What was typed there so far, and which of the offers under it is meant.
+    line: Option<(String, Option<usize>)>,
+    /// What the page asks and waits for.
+    asks: Option<Dialog>,
+    /// What it wants to be let do, and since when that stands there.
+    wish: Option<(nova_pages::Wish, f64)>,
+    /// The program that it wants to start.
+    starts: Option<wishes::Starts>,
+    /// What the system refused it.
+    refused: Option<nova_pages::May>,
+    /// Who listens or looks there, and with what.
+    listens: Vec<(String, nova_pages::May)>,
+    /// What is looked for in it.
+    find: Option<Find>,
+    /// What it does, while the person looks at that.
+    does_now: Option<does::Does>,
+    /// How long it took to come.
+    took: Option<took::Took>,
+    /// The person's own, with their sign-ins: only where these go is remembered.
+    mine: bool,
+    /// An agent works there with the person's sign-in.
+    as_person: bool,
+    /// It is an agent's, and the person's own store has something of this site too.
+    has_mine: bool,
+    /// A form for signing in stands there.
+    form: Option<nova_pages::Form>,
+    /// A sign-in that could be kept.
+    offer: Option<nova_pages::Offer>,
+    /// The file it brought last.
+    load: Option<loads::Load>,
+    /// Whether it plays something, and whether it was silenced.
+    sound: (bool, bool),
+    /// Something of it was there to look at.
+    came: bool,
+}
+
+#[derive(Default)]
+struct Find {
+    words: String,
+    /// Which match is chosen, and how many there are.
+    at: u32,
+    of: u32,
+}
+
+impl Page {
+    fn new(address: String) -> Self {
+        Self { told: (address.clone(), String::new()), address, loading: true, zoom: 1.0, ..Self::default() }
+    }
+}
+
+impl Web {
+    fn close(&mut self, id: PageId) {
+        #[cfg(test)]
+        self.closed.push(id);
+        self.pages.iter().for_each(|p| p.close(id));
+    }
+
+    /// With where the person was before.
+    pub fn knows(&mut self, kept: &[(String, Vec<u8>)]) {
+        self.known = Known::read(kept);
+        self.loads = took::Loads::read(kept);
+        self.zooms = zooms::Zooms::read(kept);
+        self.signed = signed::Signed::read(kept);
+        self.extensions = extensions::Extensions::read(kept);
+        self.brings = brings::Brings::read(kept);
+    }
+
+    fn id(&self, thing: ThingId) -> Option<PageId> {
+        self.open.get(&thing)?.id
+    }
+
+    #[cfg(test)]
+    fn did(&mut self, thing: ThingId, what: impl std::fmt::Display) {
+        self.did.push((thing, what.to_string()));
+    }
+
+    /// Does this with the engine's page for a thing, when it is there.
+    fn with(&self, thing: ThingId, does: impl FnOnce(&Pages, PageId)) {
+        if let Some((pages, id)) = self.pages.as_ref().zip(self.id(thing)) {
+            does(pages, id);
+        }
+    }
+}
+
+/// Whether an open page is silenced, when there is anything to say about its sound.
+pub fn silent(nova: &Nova, thing: ThingId) -> Option<bool> {
+    page(nova, thing).map(|page| page.sound).filter(|(plays, silent)| *plays || *silent).map(|(_, silent)| silent)
+}
+
+/// It plays something, somebody listens or looks there, or it brings a file.
+pub fn goes_on(nova: &Nova, thing: ThingId) -> bool {
+    page(nova, thing)
+        .is_some_and(|it| it.sound.0 || !it.listens.is_empty() || it.load.as_ref().is_some_and(loads::comes))
+}
+
+/// What a press on the sign of its sound does.
+pub fn sounds(silent: bool) -> &'static str {
+    if silent { "Let it be heard" } else { "Silence it" }
+}
+
+pub fn silence(nova: &mut Nova, thing: ThingId, on: bool) {
+    #[cfg(test)]
+    web(nova).did(thing, format_args!("silence {on}"));
+    seen(nova).with(thing, |pages, id| pages.silence(id, on));
+}
+
+/// What the engine was asked to do, for the tests of others.
+#[cfg(test)]
+pub fn did(nova: &Nova) -> &[(ThingId, String)] {
+    &seen(nova).did
+}
+
+fn web(nova: &mut Nova) -> &mut Web {
+    nova.my()
+}
+
+/// The own sign of a site, when it is known.
+pub fn shows_sign(doc: &mut Document, nova: &Nova, at: NodeId, url: &str) -> bool {
+    seen(nova).known.icon(url).map(|it| icon::shows(doc, at, it)).is_some()
+}
+
+pub fn has_sign(nova: &Nova, url: &str) -> bool {
+    seen(nova).known.icon(url).is_some()
+}
+
+fn seen(nova: &Nova) -> &Web {
+    nova.see()
+}
+
+fn page(nova: &Nova, thing: ThingId) -> Option<&Page> {
+    seen(nova).open.get(&thing)
+}
+
+fn page_mut(nova: &mut Nova, thing: ThingId) -> Option<&mut Page> {
+    web(nova).open.get_mut(&thing)
+}
+
+fn address_of(nova: &Nova, thing: ThingId) -> Option<(&str, Profile)> {
+    match &nova.desk.thing(thing)?.kind {
+        Kind::Page { url, profile } => Some((url, *profile)),
+        _ => None,
+    }
+}
+
+/// What tells it from others that are called the same: the address of a page, and else its project. That it has none tells
+/// nothing.
+pub fn whose(nova: &Nova, thing: ThingId) -> Option<String> {
+    let page = address_of(nova, thing).map(|it| bare(it.0).to_owned());
+    let project = || nova.desk.project_at(thing).filter(|it| it.name != nova_desk::words::NO_PROJECT);
+    page.or_else(|| Some(project()?.name.to_owned()))
+}
+
+/// The page in this place. Most files the window draws itself.
+pub fn of(nova: &Nova, view: View) -> Option<ThingId> {
+    let thing = view.thing().filter(|_| matches!(view, View::Thing(_) | View::New(_)))?;
+    address_of(nova, thing).filter(|_| !files::draws(nova, thing)).map(|_| thing)
+}
+
+/// Pages one was at that have these words and are open nowhere: the address and the name of each.
+pub fn visited(nova: &Nova, words: &str, most: usize) -> Vec<(String, String)> {
+    let open: Vec<_> = nova.desk.hits().filter_map(|it| address_of(nova, it.thing)).map(|it| bare(it.0)).collect();
+    let (known, now) = (&seen(nova).known, crate::nova::now());
+    // Who asks for the bookmarks by that word means those, and what stands behind it is looked for in them.
+    let (first, rest) = words.split_once(' ').unwrap_or((words, ""));
+    let all = if first.len() > 3 && "bookmarks".starts_with(&first.to_lowercase()) {
+        known.marked_like(rest, now, most + open.len())
+    } else {
+        known.like(words, now, most + open.len())
+    };
+    let new = all.into_iter().filter(|it| !open.contains(&bare(&it.address)));
+    new.take(most).map(|it| (it.address.clone(), hits::named(&it.title, &it.address))).collect()
+}
+
+#[cfg(test)]
+pub fn was_at(nova: &mut Nova, address: &str, title: &str) {
+    _ = web(nova).known.came(address, title, crate::nova::now());
+}
+
+/// The empty tab becomes one for pages, and an empty half becomes a page where it is.
+pub fn begin(nova: &mut Nova) {
+    nova.act(|d| match d.tab().map(|t| (t.id, t.at, t.panes().len() > 1)) {
+        Some((_, half, true)) => d.open_tool(half, Opens::Page),
+        here => {
+            d.new_tab(Strip::Browser);
+            here.into_iter().for_each(|(tab, ..)| d.close_tab(tab));
+        }
+    });
+    nova.focus_box();
+}
+
+/// And back: the empty tab for pages becomes one for an agent. In the side of a session, where all is for pages, that is a
+/// tab of its own. Gives the new one.
+pub fn turns_back(nova: &mut Nova, thing: ThingId) -> ThingId {
+    let tab = nova.desk.tab().map(|t| (t.id, t.panes().len() > 1));
+    let new = nova.act(|d| {
+        let new = d.new_tab(Strip::Agent);
+        match tab {
+            Some((_, true)) => d.leaves(thing),
+            tab => tab.into_iter().for_each(|(tab, _)| d.close_tab(tab)),
+        }
+        new
+    });
+    nova.focus_box();
+    new
+}
+
+/// Escape in its empty box. A half stays where it is.
+pub fn steps_back(nova: &mut Nova, thing: ThingId) {
+    if begins(nova, thing) && nova.desk.tab().is_some_and(|t| t.panes().len() == 1) {
+        turns_back(nova, thing);
+    }
+}
+
+/// Keeps the keyboard where it belongs, and gives a video the whole window.
+pub struct Watch {
+    window: NodeId,
+}
+
+impl Watch {
+    pub fn new(window: NodeId) -> Self {
+        Self { window }
+    }
+}
+
+impl Area for Watch {
+    fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
+        if news.own::<Web>() || news.any(|show| matches!(show, Show::Tabs)) {
+            doc.toggle_class(self.window, "only-page", seen(nova).full.is_some());
+            let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
+            let body = doc.body();
+            doc.toggle_class(
+                body,
+                "over-web",
+                panes.iter().any(|pane| allow::is(pane.view) || of(nova, pane.view).is_some()),
+            );
+        }
+    }
+
+    fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
+        tiny::beat(doc, nova);
+        // A key goes to the window in front, and only that one says what Escape is for.
+        if !nova.small && crate::over::calls(nova) {
+            keys::LARGE.store(nova.large(), std::sync::atomic::Ordering::Relaxed);
+        }
+        let to = keyboard(doc, nova);
+        // Each of its dots is one of the screen.
+        seen(nova).pages.iter().for_each(|pages| pages.icons((icon::SIDE * doc.scale).ceil() as u32));
+        let allow = allow::types(doc, nova).filter(|_| to.is_none() && is_free(doc, nova));
+        let page = to.and_then(|to| doc.get_element_by_id(&view::node_id(to)));
+        keys::has(doc, page.or(allow.map(|it| it.1)));
+        let allow = allow.map(|it| it.0);
+        if seen(nova).keyboard != to || seen(nova).allows.keyboard != allow {
+            soon(doc, move |n| give_keyboard(n, to, allow));
+        }
+        None
+    }
+
+    #[cfg(windows)]
+    fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        glass::fit(doc, nova);
+    }
+}
+
+/// Whether this empty place will be a page.
+pub fn begins(nova: &Nova, thing: ThingId) -> bool {
+    nova.desk.thing(thing).is_none() && nova.desk.is_for_page(thing)
+}
+
+/// The page the person has in front of them.
+fn front(nova: &Nova) -> Option<ThingId> {
+    of(nova, nova.desk.front())
+}
+
+/// A page with the sign-ins of agents, and none of the person's.
+fn is_agents(nova: &Nova, thing: ThingId) -> bool {
+    address_of(nova, thing).is_some_and(|(_, profile)| profile == Profile::Agents)
+}
+
+/// The engine lives as long as the first page needs it. False when there is none.
+fn start(nova: &mut Nova) -> bool {
+    if seen(nova).pages.is_some() {
+        return true;
+    }
+    // Without a window, as in tests, there is nothing to draw into.
+    let Some(window) = nova.window.filter(|_| seen(nova).trouble.is_none()) else { return false };
+    if !seat::is_there(window) {
+        web(nova).trouble = Some("Web pages cannot be shown here.".into());
+        return false;
+    }
+    let post = nova.post();
+    let hear = Rc::new(move |id, says| post.send(move |n: &mut Nova| hear(n, id, says)));
+    let made = Pages::new(window, &nova.data.join("pages"), hear, keys::ours);
+    let (logins, sites) = (signed::logins(nova), signed::open_to(nova));
+    let own_downloads = nova.pretend.then(|| nova.data.join("downloads"));
+    let web = web(nova);
+    match made {
+        Ok(pages) => {
+            pages.logins_in(logins);
+            pages.sites(sites);
+            own_downloads.iter().for_each(|folder| pages.downloads_into(folder));
+            web.pages = Some(Rc::new(pages));
+            extensions::tells(nova);
+            extensions::reads_signs(nova);
+        }
+        Err(why) => web.trouble = Some(why.to_string()),
+    }
+    seen(nova).pages.is_some()
+}
+
+/// Before each picture: pages come, go out of sight and close as the desk says. Gives when the next one is due though
+/// nothing happens.
+pub fn turn(nova: &mut Nova) -> Option<f64> {
+    allow::turn(nova);
+    // The pages stand in the large window.
+    if nova.small {
+        return None;
+    }
+    let clock = nova.clock;
+    signed::follows(nova);
+    arrives(nova);
+    brings::tells(nova);
+    seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
+    let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
+    if !seen(nova).warmed {
+        let new = panes.iter().find_map(|p| if let View::New(thing) = p.view { Some(thing) } else { None });
+        let stood = *nova.quiet::<Web>().stood.get_or_insert(new);
+        if new.is_some() && new != stood {
+            expects(nova);
+        } else if nova.desk.has_page_in_a_tab() {
+            warms_in(nova, WARM);
+        }
+    }
+    let mut next = warm(nova);
+    let shown: HashSet<ThingId> = panes.iter().filter_map(|p| of(nova, p.view)).collect();
+    if panes.iter().any(|p| matches!(p.view, View::New(thing) if begins(nova, thing))) {
+        next = earlier(next, fresh::look_here(nova));
+    }
+    let begun = panes
+        .iter()
+        .find_map(|p| if let View::New(thing) = p.view { begins(nova, thing).then_some(thing) } else { None });
+    if seen(nova).begun != begun {
+        web(nova).begun = begun;
+        if begun.is_some() {
+            near::finds(nova);
+        }
+    }
+    // An agent works on its pages while the person looks at something else.
+    let wanted: Vec<ThingId> = nova.desk.pages_at_work().chain(shown.iter().copied()).collect();
+    for thing in wanted {
+        if seen(nova).id(thing).is_some() || seen(nova).trouble.is_some() {
+            continue;
+        }
+        let Some((address, profile)) =
+            address_of(nova, thing).map(|(a, p)| (files::far::lies(nova, thing).unwrap_or_else(|| a.to_owned()), p))
+        else {
+            continue;
+        };
+        let there = start(nova);
+        if !there && page(nova, thing).is_some() {
+            continue;
+        }
+        let by = signed::agent_of(nova, thing).filter(|_| profile != Profile::Mine);
+        let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
+        let web = web(nova);
+        let page = web.open.entry(thing).or_insert_with(|| Page::new(address));
+        page.mine = profile == Profile::Mine;
+        if let Some(pages) = &web.pages {
+            let profile = if page.mine { nova_pages::Profile::Mine } else { AGENTS };
+            let was = web.was.iter().position(|it| it.0 == thing).map(|at| web.was.remove(at).1);
+            let id = match (was, by) {
+                (Some(was), _) => pages.open_again(profile, &page.address, was),
+                (None, Some((by, person))) => pages.open_for(by.0, person, profile, &page.address),
+                (None, None) => pages.open(profile, &page.address),
+            };
+            page.id = Some(id);
+            if let Some(zoom) = page.mine.then(|| web.zooms.of(&page.address)).filter(|it| *it != 1.0) {
+                pages.zoom(id, zoom);
+            }
+            // The next one of the person. An agent has no use for that.
+            if page.mine {
+                (web.warmed, web.warm_at) = (true, Some(clock + LOADS));
+                next = earlier(next, web.warm_at);
+            }
+        }
+    }
+    // One that nobody could find any more played its film on. A call beside a session goes on: the row of that says so.
+    let calls = |t: &ThingId| listens(nova, Some(*t)) && nova.desk.carrier(*t).is_some();
+    let known = |t: &ThingId| {
+        nova.desk.thing(*t).is_some_and(|it| !it.settled) && (nova.desk.needs_page(*t) || calls(t))
+            || shown.contains(t)
+            || seen(nova).came.contains(t)
+    };
+    let gone: Vec<_> = seen(nova).open.keys().filter(|t| !known(t)).copied().collect();
+    for thing in gone {
+        loads::goes_on(nova, thing);
+        let web = web(nova);
+        let page = web.open.remove(&thing);
+        if let Some((pages, (id, mine))) = web.pages.as_ref().zip(page.and_then(|it| Some((it.id?, it.mine)))) {
+            if let Some(was) = pages.was(id).filter(|_| mine) {
+                web.was.push((thing, was));
+                web.was.drain(..web.was.len().saturating_sub(WAS));
+            }
+            pages.close(id);
+        }
+    }
+    if seen(nova).full.is_some() && (seen(nova).full != front(nova) || nova.desk.over() != Over::Nothing) {
+        fill_screen(nova, None);
+    }
+    if let Some((at, goes)) = seen(nova).whose {
+        if clock >= at {
+            web(nova).whose = (!goes).then_some((clock + WHOSE_GOES, true));
+        }
+        next = earlier(next, seen(nova).whose.map(|it| it.0));
+    }
+    hand::turn(nova);
+    makes::turn(nova);
+    // Whether a question stood there long enough is told by the last picture, so one is due when a yes counts.
+    let counts = seen(nova).open.values().filter_map(wishes::since).map(|at| at + wishes::SEEN);
+    let counts = counts.filter(|at| *at > clock).reduce(f64::min);
+    let glances = earlier(behind::turn(nova), does::turn(nova, |it| shown.contains(&it)));
+    earlier(earlier(earlier(next, counts), glances), remember(nova))
+}
+
+/// Whether what stands there could go into another window now. Not while an agent has it, or while it waits for an answer.
+pub fn can_go(nova: &Nova, thing: ThingId) -> bool {
+    let web = seen(nova);
+    let free = |id| web.pages.as_ref().is_none_or(|pages| pages.is_free(id));
+    web.full != Some(thing) && page(nova, thing).is_none_or(|it| it.asks.is_none() && it.id.is_none_or(free))
+}
+
+/// These go into a window that opens for them, as they are: nothing loads again.
+pub fn goes_along(nova: &mut Nova, to: &mut Nova, things: &[ThingId]) {
+    let all = gives(nova, &to.post(), things);
+    receives(to, all);
+}
+
+/// Pages between two windows, each with who has it until the other one takes it.
+#[derive(Default)]
+pub struct Along(Vec<(ThingId, Page, Option<Rc<Pages>>)>);
+
+pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
+    let from = web(nova);
+    let mut all = vec![];
+    for thing in things {
+        let Some(page) = from.open.remove(thing) else { continue };
+        from.keyboard.take_if(|it| it == thing);
+        let has = page.id.and_then(|id| {
+            from.goes.insert(id, to.clone());
+            // It came itself just now, and still lies where it was before.
+            let at = from.comes.iter().position(|it| it.0 == id);
+            at.map(|at| from.comes.remove(at).1).or_else(|| from.pages.clone())
+        });
+        all.push((*thing, page, has));
+    }
+    Along(all)
+}
+
+pub fn receives(nova: &mut Nova, all: Along) {
+    let there = web(nova);
+    for (thing, page, has) in all.0 {
+        if let Some(id) = page.id {
+            there.goes.remove(&id);
+            there.comes.extend(has.map(|pages| (id, pages)));
+        }
+        there.came.insert(thing);
+        there.open.insert(thing, page);
+    }
+}
+
+/// There is a window for what came along.
+fn arrives(nova: &mut Nova) {
+    if seen(nova).came.iter().any(|it| nova.desk.thing(*it).is_some()) {
+        let all: Vec<_> = seen(nova).came.iter().copied().filter(|it| nova.desk.thing(*it).is_none()).collect();
+        web(nova).came = all.into_iter().collect();
+    }
+    if seen(nova).comes.is_empty() || !start(nova) {
+        return;
+    }
+    let web = web(nova);
+    let Some(pages) = web.pages.clone() else { return };
+    for (id, from) in std::mem::take(&mut web.comes) {
+        if !from.hands(id, &pages) {
+            // An agent was quicker. It loads again here.
+            from.close(id);
+            web.open.values_mut().filter(|it| it.id == Some(id)).for_each(|it| it.id = None);
+        }
+    }
+    // It gets the keyboard once more, now that it can take it.
+    web.keyboard = None;
+}
+
+fn earlier(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    a.into_iter().chain(b).reduce(f64::min)
+}
+
+/// Something was pointed at or opened that leads to a page: the engine and one empty page are made before somebody asks for
+/// them, so that a page is there as quickly as any other. Who opens none has neither, and pays no memory for them.
+pub fn expects(nova: &mut Nova) {
+    if !seen(nova).warmed {
+        warms_in(nova, 0.0);
+    }
+}
+
+fn warms_in(nova: &mut Nova, time: f64) {
+    let at = nova.clock + time;
+    let web = web(nova);
+    (web.warmed, web.warm_at) = (true, Some(at));
+}
+
+fn warm(nova: &mut Nova) -> Option<f64> {
+    let (clock, was) = (nova.clock, seen(nova));
+    let at = was.warm_at.filter(|_| was.trouble.is_none() && nova.window.is_some())?;
+    if clock < at {
+        return Some(at);
+    }
+    web(nova).warm_at = None;
+    if start(nova) {
+        seen(nova).pages.iter().for_each(|pages| pages.warm());
+    }
+    None
+}
+
+/// So long it fades, in seconds.
+const WHOSE_GOES: f64 = 0.1;
+
+fn fill_screen(nova: &mut Nova, page: Option<ThingId>) {
+    if seen(nova).full != page {
+        let until = nova.clock + SAYS_WHOSE.as_secs_f64();
+        let web = web(nova);
+        (web.full, web.whose) = (page, page.map(|_| (until, false)));
+        web.pages.iter().for_each(|p| p.fill_screen(page.is_some()));
+    }
+}
+
+/// Its computer hears where a page went, so that it opens there again. Not each time a title counts up.
+fn remember(nova: &mut Nova) -> Option<f64> {
+    let (clock, mut next) = (nova.clock, None);
+    let other = |p: &Page| !p.loading && !p.title.is_empty() && (p.told.0 != p.address || p.told.1 != p.title);
+    let went: Vec<_> = seen(nova)
+        .open
+        .iter()
+        .filter(|(t, p)| other(p) && files::far::lies(nova, **t).is_none())
+        .map(|(t, p)| (*t, p.tell_at))
+        .collect();
+    for (thing, at) in went {
+        if clock < at {
+            next = earlier(next, Some(at));
+            continue;
+        }
+        let web = web(nova);
+        let Some(page) = web.open.get_mut(&thing) else { continue };
+        page.told = (page.address.clone(), page.title.clone());
+        page.tell_at = clock + AGAIN;
+        let (url, title) = page.told.clone();
+        if let Some(known) = page.mine.then(|| web.known.called(&url, &title)).flatten() {
+            known.into_iter().for_each(|(name, bytes)| nova.keep(name, Some(bytes)));
+        }
+        nova.act(|d| d.went(thing, &url, &title));
+    }
+    next
+}
+
+/// The window keeps the keyboard while tabbing through its buttons, including after Escape closes a menu.
+/// A pointer press on an ordinary button leaves the keyboard with the page.
+fn is_free(doc: &Document, nova: &Nova) -> bool {
+    let in_window = doc.focused().is_some_and(|it| {
+        doc.matches(it, "textarea, input, .page-sign button, .page-does-now button, button:focus-visible")
+    });
+    !in_window && !seen(nova).ctrl && doc.top_layer().is_none()
+}
+
+fn keyboard(doc: &Document, nova: &Nova) -> Option<ThingId> {
+    let free = is_free(doc, nova);
+    // Where only words of ours stand there is no page that could do anything with Tab, and it leads to what stands under them.
+    let there = |it| page(nova, it).is_some_and(|p| p.asks.is_none() && p.trouble.is_none()) && !loads::alone(nova, it);
+    front(nova).filter(|it| free && there(*it))
+}
+
+/// Gives it to that page, or takes it back to the window.
+fn give_keyboard(nova: &mut Nova, to: Option<ThingId>, allow: Option<PageId>) {
+    if seen(nova).keyboard != to || seen(nova).allows.keyboard != allow {
+        let web = web(nova);
+        (web.keyboard, web.allows.keyboard) = (to, allow);
+        let id = to.and_then(|to| web.id(to)).or(allow);
+        web.pages.iter().for_each(|pages| pages.keyboard(id));
+    }
+}
+
+/// An address typed by the person belongs in their own profile. Leave an agent's page in place.
+fn go_to(nova: &mut Nova, thing: ThingId, typed: &str) {
+    let found = words::address(typed).or_else(|| nova.desk.search(typed));
+    types_no_more(nova, thing);
+    match found {
+        None => _ = words::no_file(typed).inspect(|why| nova.tell(why)),
+        Some((address, _)) if address.starts_with("file:") => _ = files::open(nova, thing, typed, false),
+        Some((address, name)) => goes(nova, thing, address, name),
+    }
+}
+
+fn goes(nova: &mut Nova, thing: ThingId, address: String, name: String) {
+    let own_page = nova.desk.in_a_tab().is_some() || is_agents(nova, thing);
+    let Some(page) = page_mut(nova, thing) else { return };
+    if own_page {
+        nova.act_then_type(|d| d.page_beside(thing, Kind::Page { url: address, profile: Profile::Mine }, &name));
+    } else {
+        page.address.clone_from(&address);
+        page.trouble = None;
+        seen(nova).with(thing, |pages, id| pages.go(id, &address));
+    }
+}
+
+/// The address can be typed over.
+fn edit_address(nova: &mut Nova, thing: ThingId) {
+    if let Some(page) = page_mut(nova, thing) {
+        (page.types, page.line) = (true, None);
+        let address = page.address.clone();
+        if page.mine {
+            near::finds(nova);
+        }
+        nova.later(move |doc, _| view::select(doc, &view::address_id(thing), Some(&address)));
+    }
+}
+
+/// The engine made the new page already. It gets a tab and stays the one that its opener can talk to.
+fn opened(nova: &mut Nova, opener: ThingId, id: PageId, address: String, behind: bool) {
+    let name = words::address(&address).map_or_else(|| "New page".into(), |(_, name)| name);
+    let made = nova.act(|d| d.page_from(opener, address.clone(), &name, behind));
+    let mine = !is_agents(nova, opener);
+    let web = web(nova);
+    match made {
+        Some(thing) => _ = web.open.insert(thing, Page { id: Some(id), mine, ..Page::new(address) }),
+        None => web.close(id),
+    }
+}
+
+/// WebKit reports a real mouse-down here. WebView2 also reports programmatic focus.
+#[cfg(target_os = "macos")]
+fn webkit_pressed(nova: &mut Nova, thing: ThingId, id: PageId) {
+    let displayed = move |n: &Nova| {
+        let page = page(n, thing)?;
+        if !n.desk.focused()
+            || n.unseen
+            || page.id != Some(id)
+            || page.asks.is_some()
+            || page.trouble.is_some()
+            || loads::alone(n, thing)
+        {
+            return None;
+        }
+        let tab = n.desk.tab()?;
+        let pane = tab.panes().into_iter().find(|p| of(n, p.view) == Some(thing))?;
+        Some((tab.id, pane.id))
+    };
+    let Some(place) = displayed(nova) else { return };
+    nova.later(move |doc, n| {
+        // Width fitting can leave a pane in the tab but out of the window.
+        let Some(node) = doc.get_element_by_id(&view::node_id(thing)) else { return };
+        if displayed(n) != Some(place)
+            || !doc.visible(node)
+            || !doc.layer_allows(node)
+            || doc.closest(node, &format!("#pane-{}", place.1)).is_none()
+            || doc.closest(node, ".bye, .page-gone").is_some()
+            || doc.native_slot(node).is_none()
+        {
+            return;
+        }
+        // Dismissal can queue a return to the opener. Focus the page after that.
+        doc.dismiss_top_layer();
+        soon(doc, move |n| {
+            if displayed(n) == Some(place) {
+                n.act(|d| d.focus_pane(place.1));
+                pressed(n, thing);
+            }
+        });
+    });
+}
+
+/// As soon as the page is there and the person was at it, whichever comes first.
+fn keeps_icon(nova: &mut Nova, thing: ThingId) {
+    let web = web(nova);
+    let Some(page) = web.open.get_mut(&thing).filter(|it| !it.loading) else { return };
+    let Some(png) = page.to_keep.take() else { return };
+    page.has_kept = true;
+    let files = web.known.has_icon(&page.address, &png);
+    files.into_iter().flatten().for_each(|(name, bytes)| nova.keep(&name, bytes));
+}
+
+fn hear(nova: &mut Nova, id: PageId, says: Says) {
+    if tiny::hear(nova, id, &says) || allow::hear(nova, id, &says) {
+        return;
+    }
+    let Some(thing) = seen(nova).open.iter().find(|(_, p)| p.id == Some(id)).map(|(thing, _)| *thing) else {
+        if let Some(to) = seen(nova).goes.get(&id).cloned() {
+            return to.send(move |n| hear(n, id, says));
+        }
+        // The browser already made the child. No opener remains to give it a tab.
+        if let Says::Opened { page, .. } = says {
+            return web(nova).close(page);
+        }
+        small::hear(nova, id, &says);
+        return loads::of_nobody(nova, says);
+    };
+    #[cfg(target_os = "macos")]
+    if let Says::Focus(true) = says {
+        return webkit_pressed(nova, thing, id);
+    }
+    // This comes with every move of the mouse and changes nothing that is drawn.
+    if let Says::Cursor(shape) = says {
+        return nova.later(move |doc, _| view::cursor(doc, thing, shape));
+    }
+    // So does this, with every picture of a page that moves below glass.
+    if let Says::Seen { jpeg, .. } = says {
+        return nova.later(move |doc, nova| {
+            if !glass::looks(doc, thing, &nova_pages::bytes(&jpeg)) {
+                seen(nova).with(thing, |pages, id| pages.watch(id, None));
+            }
+        });
+    }
+    if let Says::Does(_) | Says::Before { .. } | Says::Hand { presses: true, .. } = &says
+        && let Some(by) = hand::page_by(nova, thing)
+    {
+        match &says {
+            Says::Before { jpeg, size } => sees::came(nova, by, Some(*size), {
+                let jpeg = jpeg.clone();
+                move || nova_pages::bytes(&jpeg)
+            }),
+            Says::Does(words) => {
+                page_mut(nova, thing).into_iter().for_each(|it| it.does.clone_from(words));
+                sees::does(nova, by, words.clone());
+            }
+            Says::Hand { at, .. } => sees::presses(nova, by, *at),
+            _ => {}
+        }
+    }
+    if let Says::Gives(given) = says {
+        return gives::gives(nova, thing, given);
+    }
+    if let Says::Looks(words) = says {
+        // A whole article is no question.
+        let found = nova.desk.search(&words.chars().take(300).collect::<String>());
+        if let Some((url, name)) = found {
+            if is_agents(nova, thing) {
+                nova.act(|d| d.page_as_tab(thing, Kind::Page { url, profile: Profile::Mine }, &name));
+            } else {
+                nova.act(|d| d.page_from(thing, url, &name, false));
+            }
+        }
+        return;
+    }
+    let (is_front, now, clock) = (front(nova) == Some(thing), crate::nova::now(), nova.clock);
+    let spoke = if let Says::Held(Holder::Agent(by)) = says { hand::spoke(nova, ThingId(by)) } else { None };
+    let web = web(nova);
+    let Some(page) = web.open.get_mut(&thing) else { return };
+    match says {
+        Says::Address(address) => {
+            // It took the line that was open. The next one to go there needs another.
+            near::origin(&address).and_then(|it| web.lines.remove(it));
+            // A question of the site that one has left.
+            if known::site(&page.address) != known::site(&address) {
+                (page.starts, page.icon) = (None, None);
+            }
+            page.address = address;
+            zooms::arrives(nova, thing);
+        }
+        Says::Title(title) => page.title = title,
+        Says::Icon(icon) => {
+            page.icon = icon.as_deref().and_then(pixels);
+            if page.mine && (page.loading || !page.has_kept) {
+                page.to_keep = icon;
+                keeps_icon(nova, thing);
+            }
+        }
+        Says::Loading => {
+            (page.loading, page.trouble, page.load, page.refused) = (true, None, None, None);
+            (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
+            page.took = None;
+        }
+        Says::Unproven => page.unproven = page.mine,
+        Says::Loaded { ok } => {
+            page.loading = false;
+            page.came |= ok;
+            if !page.mine {
+                return;
+            }
+            let (address, title) = (page.address.clone(), page.title.clone());
+            if ok
+                && !nova.desk.looked_for(&address)
+                && let Some(came) = self::web(nova).known.came(&address, &title, now)
+            {
+                came.into_iter().for_each(|(name, bytes)| nova.keep(name, Some(bytes)));
+            }
+            keeps_icon(nova, thing);
+            signed::looks_at(nova, &address);
+        }
+        Says::Took(load) => {
+            let (took, files) = web.loads.came(&load, now);
+            page.took = Some(took).filter(|_| !load.cancelled);
+            files.into_iter().for_each(|(name, bytes)| nova.keep(&name, bytes));
+        }
+        Says::Hangs(on) => page.hangs = on,
+        Says::CanGo { back, forward } => (page.back, page.forward) = (back, forward),
+        Says::Zoom(zoom) => {
+            page.zoom = zoom;
+            zooms::chosen(nova, thing);
+        }
+        Says::Sound { plays, silent } => page.sound = (plays, silent),
+        // Only what the person has in front of them, and never for an agent.
+        Says::Full(on) => {
+            let may = on && !matches!(page.held, Holder::Agent(_)) && is_front;
+            if may || web.full == Some(thing) {
+                fill_screen(nova, may.then_some(thing));
+            }
+        }
+        Says::Held(holder) => {
+            page.held = holder;
+            if let Holder::Agent(by) = holder {
+                let was = page.hand.take().filter(|it| it.by.0 == by).map(|it| it.since);
+                let hand = page.hand.insert(hand::Hand::new(by, spoke));
+                hand.since = was.unwrap_or(hand.since);
+            }
+        }
+        Says::Hand { at, presses } => page.hand.iter_mut().for_each(|h| {
+            h.at = Some(at);
+            h.presses += u32::from(presses);
+        }),
+        Says::YourTurn { words, .. } => page.hand.iter_mut().for_each(|h| h.turn = Some(words.clone())),
+        Says::Failed(words) | Says::Died { words, back: false } => (page.loading, page.trouble) = (false, Some(words)),
+        Says::Chord { key, ctrl, shift, alt } => {
+            keys::from_page(nova, nova_pages::Chord { key, ctrl, shift, alt });
+        }
+        Says::Asks(dialog) => {
+            // The words of an agent's page never take the keyboard.
+            let takes = dialog.is_some() && !matches!(page.held, Holder::Agent(_));
+            let text = dialog.as_ref().and_then(|d| d.text.clone());
+            page.asks = dialog;
+            // An agent's gets its words, too, and the person's keyboard stays where it is.
+            nova.later(move |doc, _| {
+                let field = view::reply_id(thing);
+                if takes {
+                    view::select(doc, &field, text.as_deref());
+                } else if let (Some(node), Some(text)) = (doc.get_element_by_id(&field), &text) {
+                    doc.set_input_value(node, text);
+                }
+            });
+        }
+        Says::Found { at, of } => page.find.iter_mut().for_each(|f| (f.at, f.of) = (at, of)),
+        // An agent goes on in the page it has. Nothing comes up in front of the person for it.
+        Says::Opened { page: new, address, .. } if matches!(page.held, Holder::Agent(_)) => {
+            web.close(new);
+            if address.starts_with("http") {
+                web.with(thing, |pages, id| pages.go(id, &address));
+            }
+        }
+        Says::Link { address, front } if page.mine && !matches!(page.held, Holder::Agent(_)) => {
+            let name = words::address(&address).map_or_else(|| "New page".into(), |(_, name)| name);
+            crate::press::in_a_tab(nova, Some(front && is_front), move |n| {
+                n.act(|d| d.page_as_tab(thing, Kind::Page { url: address, profile: Profile::Mine }, &name));
+            });
+        }
+        Says::Opened { page, address, behind } => opened(nova, thing, page, address, behind),
+        Says::Download { file, state } => loads::came(nova, thing, file, state),
+        Says::Wishes(wish) => page.wish = wish.map(|wish| (wish, clock)),
+        Says::Starts(it) => wishes::starts(nova, thing, it),
+        Says::Refused(what) => wishes::refused(nova, thing, what),
+        Says::Listens(all) => page.listens = all,
+        Says::SignIn(form) => page.form = form,
+        Says::Offers(offer) => signed::offers(nova, thing, offer),
+        Says::Signed { address, door, marks } => signed::came(nova, &address, door, marks),
+        Says::AsPerson(on) => page.as_person = on,
+        Says::HasMine(on) => page.has_mine = on,
+        Says::Makes(far) => web.makes.iter_mut().filter(|it| it.thing == thing).for_each(|it| it.is_at(far)),
+        Says::WantsClose => nova.act(|d| d.settle(thing, true)),
+        Says::WantsFront => nova.act(|d| d.go(View::Thing(thing))),
+        _ => {}
+    }
+}
+
+/// The person pressed in it. What was open over it closes.
+fn pressed(nova: &mut Nova, thing: ThingId) {
+    pressed_away(nova, thing);
+    nova.focus_box();
+}
+
+/// The address is not typed any more.
+fn pressed_away(nova: &mut Nova, thing: ThingId) {
+    if page(nova, thing).is_some_and(|p| p.types) {
+        types_no_more(nova, thing);
+    }
+}
+
+fn types_no_more(nova: &mut Nova, thing: ThingId) {
+    page_mut(nova, thing).into_iter().for_each(|page| (page.types, page.line) = (false, None));
+}
+
+/// An agent opened the address of a page that it has already. What is typed there stays.
+pub fn anew(nova: &mut Nova, thing: ThingId) {
+    let Some(address) = address_of(nova, thing).map(|(address, _)| address.to_owned()) else { return };
+    #[cfg(test)]
+    web(nova).did(thing, format_args!("anew {address}"));
+    seen(nova).with(thing, |pages, id| {
+        if !pages.is_in_the_middle(id) {
+            pages.go(id, &address);
+        }
+    });
+}
+
+/// The first page an engine asks about is not here.
+fn not_here(nova: &mut Nova, thing: ThingId, id: Uuid) {
+    let text = "This window does not have that page.".into();
+    nova.ask(thing, Up::Paged { id, answer: PageAnswer { ok: false, text, pictures: vec![], ..Default::default() } });
+}
+
+/// What of this computer may not go away by itself now: what stands in a pane in front, and pages in the middle of something.
+fn keeps(nova: &Nova) -> Vec<ThingId> {
+    let in_front = nova.desk.tab().map_or(vec![], |tab| tab.panes()).into_iter().filter_map(|pane| pane.view.thing());
+    let is_tool = |it: &ThingId| {
+        nova.desk.thing(*it).is_some_and(|it| matches!(it.kind, Kind::Page { .. } | Kind::Terminal { .. }))
+    };
+    let web = seen(nova);
+    let in_the_middle = |page: &Page| {
+        let there = web.pages.as_ref().zip(page.id);
+        page.sound.0 || !page.listens.is_empty() || there.is_some_and(|(pages, id)| pages.is_in_the_middle(id))
+    };
+    let pages = web.open.iter().filter(|(_, page)| in_the_middle(page)).map(|(thing, _)| *thing);
+    let mut all: Vec<_> = in_front.filter(is_tool).chain(pages).collect();
+    all.retain(|&it| nova.road_for(it) == Some(HERE));
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// The engine hears which pages are alive here, and at which of them an agent waits for the person.
+fn tell_alive(nova: &mut Nova, mut alive: Vec<ThingId>, mut yours: Vec<Yours>) {
+    alive.retain(|&page| nova.road_for(page) == Some(HERE));
+    yours.retain(|it| nova.road_for(it.page) == Some(HERE) && nova.road_for(it.by) == Some(HERE));
+    if seen(nova).alive != alive {
+        web(nova).alive.clone_from(&alive);
+        nova.ask_road(HERE, Up::Pages(alive));
+    }
+    let (keeps, said) = (keeps(nova), seen(nova));
+    // With no page here and nothing to keep the engine thinks the same without a word: a window that starts asks nothing.
+    let counts = said.keeps.is_some() || !keeps.is_empty() || !said.alive.is_empty();
+    if counts && said.keeps.as_ref() != Some(&keeps) {
+        web(nova).keeps = Some(keeps.clone());
+        nova.ask_road(HERE, Up::Keeps(keeps));
+    }
+    if seen(nova).yours != yours {
+        web(nova).yours.clone_from(&yours);
+        nova.ask_road(HERE, Up::Yours(yours));
+    }
+}
+
+/// Everything closes. What was signed in stays signed in.
+pub fn leave(nova: &mut Nova) {
+    allow::leave(nova);
+    let web = web(nova);
+    web.open.clear();
+    web.was.clear();
+    web.pages = None;
+}

@@ -1,0 +1,30 @@
+# One run of tests on GitHub's free machines (private/tools/free.py puts this beside the source, and only there).
+name: try
+on: { push: { branches: ["try/**"] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", RUST_BACKTRACE: "1" }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { include: [{"name": "mac window", "on": "macos-15", "at": "window", "what": "", "part": "", "only": "test(agents_read_slack_from_the_start) + test(a_site_has_a_row_in_connections_with) + test(/^talk::thinks_tests::/) + test(find_connects_a_service_by_a_few)"}] } }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: tools
+        run: |
+          mkdir -p ~/.cargo/bin
+          case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
+          curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
+          cd ${{ matrix.at }} && rustc -V && cargo nextest --version && (nproc 2>/dev/null || sysctl -n hw.ncpu)
+      # Its own place for temporary files has a short name (RUNNER~1), as no person's has.
+      - if: runner.os == 'Windows'
+        run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
+      - name: build
+        working-directory: ${{ matrix.at }}
+        run: cargo nextest run --locked --no-run ${{ matrix.what }}
+      - name: test
+        working-directory: ${{ matrix.at }}
+        run: cargo nextest run --locked --no-fail-fast --status-level fail --final-status-level fail ${{ matrix.what }} ${{ matrix.part }} -E '${{ matrix.only }}'
