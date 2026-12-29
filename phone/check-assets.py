@@ -6,15 +6,21 @@ from xml.etree import ElementTree
 
 
 PHONE = Path(__file__).resolve().parent
-DESKTOP = ("chat", "chat-new", "usage", "settings", "inbox", "computer", "monitor",
+DEVICES = ("macbook", "desktop", "imac", "studio", "mini", "tower", "server", "phone")
+DESKTOP = ("chat", "chat-new", "usage", "settings", "inbox",
            "terminal", "folder", "stop", "cell-asks", "cell-done", "cell-error")
 
 
-def desktop_svg(name):
-    # These are the drawings selected in window/build.rs. For Xcode, make the size and paint
-    # explicit on each shape. The iOS template supplies the color at the point of use.
-    source = "carbon/email.svg" if name == "inbox" else f"own/{name}.svg"
-    root = ElementTree.parse(PHONE.parent / "window/icons" / source).getroot()
+def template_svg(name):
+    if name in DEVICES:
+        # Original drawings from https://github.com/naidx0/nova/issues/650#issuecomment-8198198530
+        source = PHONE / "DeviceIcons" / f"{name}.svg"
+    else:
+        # Follow the desktop selection in window/build.rs.
+        icon = "carbon/email.svg" if name == "inbox" else f"own/{name}.svg"
+        source = PHONE.parent / "window/icons" / icon
+    # Make size and paint explicit for Xcode. The template supplies the color at the point of use.
+    root = ElementTree.parse(source).getroot()
     box = root.attrib.pop("viewBox")
     _, _, width, height = box.split()
     icon = ElementTree.Element("svg", xmlns="http://www.w3.org/2000/svg", width=width, height=height, viewBox=box)
@@ -38,7 +44,7 @@ def desktop_svg(name):
 
 
 def sync(catalog):
-    for name in DESKTOP:
+    for name in DESKTOP + DEVICES:
         entry = catalog / f"nova-{name}.imageset"
         entry.mkdir(exist_ok=True)
         contents = {
@@ -47,22 +53,25 @@ def sync(catalog):
             "properties": {"preserves-vector-representation": True, "template-rendering-intent": "template"},
         }
         (entry / "Contents.json").write_text(json.dumps(contents, indent=2) + "\n")
-        (entry / f"{name}.svg").write_text(desktop_svg(name))
+        (entry / f"{name}.svg").write_text(template_svg(name))
 
 
 def check(catalog):
-    for name in DESKTOP:
+    for name in ("computer", "monitor"):
+        if (catalog / f"nova-{name}.imageset").exists():
+            raise SystemExit(f"Obsolete computer template nova-{name}")
+    for name in DESKTOP + DEVICES:
         entry = catalog / f"nova-{name}.imageset"
         if not entry.is_dir():
-            raise SystemExit(f"Missing desktop icon {entry.name}")
+            raise SystemExit(f"Missing icon {entry.name}")
         contents = json.loads((entry / "Contents.json").read_text())
         if contents["images"] != [{"filename": f"{name}.svg", "idiom": "universal"}]:
             raise SystemExit(f"Expected a single universal vector for {entry.name}")
         properties = contents.get("properties", {})
         if not properties.get("preserves-vector-representation") or properties.get("template-rendering-intent") != "template":
             raise SystemExit(f"Expected a scalable template for {entry.name}")
-        if (entry / f"{name}.svg").read_text() != desktop_svg(name):
-            raise SystemExit(f"Stale desktop icon {entry.name}. Run python3 phone/check-assets.py --sync")
+        if (entry / f"{name}.svg").read_text() != template_svg(name):
+            raise SystemExit(f"Stale icon {entry.name}. Run python3 phone/check-assets.py --sync")
     for entry in sorted(catalog.glob("*.imageset")):
         contents = json.loads((entry / "Contents.json").read_text())
         for image in contents["images"]:

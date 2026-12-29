@@ -15,7 +15,8 @@ final class AgentMarkTests: XCTestCase {
 
     @MainActor
     func testDesktopIconsDrawAsTemplates() throws {
-        let icons = ["chat", "chat-new", "usage", "settings", "inbox", "computer", "monitor",
+        let icons = ["chat", "chat-new", "usage", "settings", "inbox",
+                     "macbook", "desktop", "imac", "studio", "mini", "tower", "server", "phone",
                      "terminal", "folder", "stop", "cell-asks", "cell-done", "cell-error"]
         for name in icons {
             let image = try XCTUnwrap(UIImage(named: "nova-" + name), name)
