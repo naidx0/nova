@@ -77,7 +77,11 @@ fn proof(device: &Device, turns: &Path) -> Trial<Value> {
         Err(e) => return Err(e.into()),
     };
     let sent = log.lines().filter(|l| l.starts_with("say ")).count();
-    Ok(json!({"paired":peers.len(),"sent":sent,"relay":relay,"up":up,"down":down}))
+    let allowed = log.lines().filter(|l| l.starts_with("answer ") && l.ends_with(" Allow")).count();
+    let steered = log.lines().filter(|l| *l == "steer Try the east pier").count();
+    let stopped = log.lines().filter(|l| *l == "stop").count();
+    Ok(json!({"paired":peers.len(),"sent":sent,"relay":relay,"up":up,"down":down,
+        "allowed":allowed,"steered":steered,"stopped":stopped}))
 }
 
 // Never serve a browser origin or a host name that resolves to the loopback address.
@@ -121,6 +125,12 @@ async fn serve(listener: TcpListener) -> Trial<()> {
     let room = tempfile::tempdir()?;
     let folder = nova_model::files::real(room.path())?;
     let turns = folder.join("turns");
+    // Hold a real partial response until the walk has seen it, regardless of simulator speed.
+    let plays = json!({
+        "Check the beacon": "say The beacon\nhold\nmore \\sis offline.\nask cargo test --test beacon\nwait",
+        "Check again": "say The light is back."
+    });
+    std::fs::write(folder.join("plays.json"), plays.to_string())?;
     let options = Options {
         folder: folder.clone(),
         name: "Studio".into(),
@@ -143,6 +153,10 @@ async fn serve(listener: TcpListener) -> Trial<()> {
                 json!({"relay":url,"link":invite.link(),"digits":invite.digits()})
             }
             "GET /proof" => proof(&device, &turns)?,
+            "POST /continue" => {
+                std::fs::write(folder.join("go"), [])?;
+                json!(true)
+            }
             "POST /pause" => {
                 if let Some(active) = server.take() {
                     active.shutdown().await?;

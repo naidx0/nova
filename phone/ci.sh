@@ -11,57 +11,65 @@ cargo test --locked -p nova-road --features relay-test --example phone
 cargo test --locked -p nova-phone --test walk
 cargo build --locked -p nova-road --features relay-test --example phone
 command -v xcodegen >/dev/null || brew install xcodegen
-tmp=$(mktemp -d)
-target/debug/examples/phone > "$tmp/control" &
-host=$!
-cleanup() {
-  if [[ -n "${film:-}" ]]; then
-    kill -INT "$film" 2>/dev/null || true
-    wait "$film" || true
-  fi
-  kill "$host" 2>/dev/null || true
-  if [[ -d "$tmp/walk.xcresult" ]]; then
-    xcrun xcresulttool export attachments --path "$tmp/walk.xcresult" --output-path "$tmp/images" || return
-    python3 - "$tmp/images" "$OUT" <<'PY'
-from pathlib import Path
-import json, shutil, sys
-source, out = map(Path,sys.argv[1:])
-for case in json.loads((source/'manifest.json').read_text()):
-    for item in case['attachments']:
-        for name in ['01 Pair','02 Sessions','03 Message','04 Reply']:
-            if item['suggestedHumanReadableName'].startswith(name):
-                shutil.copyfile(source/item['exportedFileName'],out/(name.replace(' ','-')+'.png'))
-PY
-  fi
-}
-trap cleanup EXIT
-for _ in {1..200}; do
-  [[ -s "$tmp/control" ]] && break
-  kill -0 "$host"
-  sleep .2
-done
-read -r NOVA_FIXTURE < "$tmp/control"
-export NOVA_FIXTURE
-[[ $NOVA_FIXTURE == http://127.0.0.1:* ]]
-cd phone
-# Put only the ephemeral loopback address in the generated scheme.
-xcodegen generate --spec project.yml
-grep -Fq "$NOVA_FIXTURE" Nova.xcodeproj/xcshareddata/xcschemes/Nova.xcscheme || { echo "Missing loopback fixture in test scheme"; exit 1; }
-udid=$(xcrun simctl list devices available -j | python3 -c '
+root=$PWD
+work=$(mktemp -d)
+# Reuse products. Isolate every pairing, desktop, profile, result bundle and recording.
+walk() (
+    set -euo pipefail
+    export NOVA_CASE=$1 NOVA_ULTRA=$3 NOVA_LARGE_TEXT=$4
+    tmp=$work/$1
+    evidence=$OUT
+    if [[ $1 != phone ]]; then evidence=$OUT/$1; fi
+    mkdir -p "$tmp" "$evidence"
+    target/debug/examples/phone > "$tmp/control" &
+    host=$!
+    cleanup() {
+        if [[ -n "${film:-}" ]]; then
+            kill -INT "$film" 2>/dev/null || true
+            wait "$film" || true
+        fi
+        kill "$host" 2>/dev/null || true
+        if [[ -d "$tmp/walk.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$tmp/walk.xcresult" --output-path "$tmp/images"
+            python3 "$root/phone/evidence.py" "$tmp/images" "$evidence"
+        fi
+    }
+    trap cleanup EXIT
+    for _ in {1..200}; do
+        [[ -s "$tmp/control" ]] && break
+        kill -0 "$host"
+        sleep .2
+    done
+    read -r NOVA_FIXTURE < "$tmp/control"
+    export NOVA_FIXTURE
+    [[ $NOVA_FIXTURE == http://127.0.0.1:* ]]
+    cd phone
+    xcodegen generate --spec project.yml
+    grep -Fq "$NOVA_FIXTURE" Nova.xcodeproj/xcshareddata/xcschemes/Nova.xcscheme
+    udid=$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 devices=json.load(sys.stdin)["devices"]
 print(next(d["udid"] for key in sorted(devices, reverse=True) if "iOS-26-" in key
-           for d in devices[key] if d["name"]=="iPhone 17 Pro Max"))')
-xcrun simctl bootstatus "$udid" -b
-build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$tmp/Derived" -parallel-testing-enabled NO)
-"${build[@]}" build-for-testing
-xcrun simctl io "$udid" recordVideo --codec=h264 "$OUT/walk.mp4" &
-film=$!
-"${build[@]}" test-without-building -resultBundlePath "$tmp/walk.xcresult"
-trap - EXIT
-cleanup
-for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png walk.mp4; do
-  [[ -s "$OUT/$file" ]] || { echo "Missing $file"; exit 1; }
-  [[ $(wc -c < "$OUT/$file") -le 41943040 ]] || { echo "$file is too large to publish"; exit 1; }
-done
-echo "The simulator paired, typed a message and saw the reply. The host counted one turn over the private relay." > "$OUT/summary.md"
+           for d in devices[key] if d["name"]==sys.argv[1]))' "$2")
+    xcrun simctl bootstatus "$udid" -b
+    build=(xcodebuild -project Nova.xcodeproj -scheme Nova -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$work/Derived" -parallel-testing-enabled NO)
+    "${build[@]}" build-for-testing
+    if [[ $1 == phone ]]; then
+        "${build[@]}" test-without-building -only-testing:NovaTests
+    fi
+    xcrun simctl io "$udid" recordVideo --codec=h264 "$evidence/walk.mp4" &
+    film=$!
+    "${build[@]}" test-without-building -only-testing:PhoneWalk -resultBundlePath "$tmp/walk.xcresult"
+    trap - EXIT
+    cleanup
+    for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png walk.mp4; do
+        [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
+        [[ $(wc -c < "$evidence/$file") -le 41943040 ]] || { echo "$file is too large to publish"; exit 1; }
+    done
+    printf '%s passed on %s. Ultra dark %s. Largest type %s.\n' "$1" "$2" "$3" "$4" >> "$OUT/summary.md"
+)
+walk phone "iPhone 17 Pro Max" 0 0
+walk small-night "iPhone 17e" 0 1
+walk small-ultra "iPhone 17e" 1 1
+walk large-night "iPhone 17 Pro Max" 0 1
+walk large-ultra "iPhone 17 Pro Max" 1 1

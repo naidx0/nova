@@ -58,3 +58,6 @@ schemes:
       targets: [NovaTests, PhoneWalk]
       environmentVariables:
         NOVA_FIXTURE: "${NOVA_FIXTURE}"
+        NOVA_CASE: "${NOVA_CASE}"
+        NOVA_ULTRA: "${NOVA_ULTRA}"
+        NOVA_LARGE_TEXT: "${NOVA_LARGE_TEXT}"
