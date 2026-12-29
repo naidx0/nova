@@ -87,6 +87,55 @@ extension ReadingTests {
 }
 
 extension ReadingTests {
+    @MainActor
+    func testLiveProseKeepsItsLastLineWhenTheAnswerFinishes() async throws {
+        let desk = PhoneDesk { _ in nil }
+        func update(_ text: String, live: Bool = true) throws -> TalkRow {
+            let row: [String: Any] = ["id": "a", "md": true, "live": live, "text": text]
+            let change: [String: Any] = ["from": 0, "gone": desk.rows.count, "fresh": [row]]
+            let frame: [String: Any] = ["ack": 0, "paired": true, "pairing": false, "view": ["rows": change]]
+            try desk.apply(JSONSerialization.data(withJSONObject: frame))
+            return try XCTUnwrap(desk.rows.first)
+        }
+
+        let prefix = (1...199).map { "Pass \($0)" }.joined(separator: "\n\n")
+        let last = prefix + "\n\nTide 🌊\nAll done."
+        _ = try update(prefix)
+        _ = try update(prefix + "\n\nTide 🌊\n")
+        let live = try update(last)
+        let final = try update(last, live: false)
+        XCTAssertEqual(live.text, last)
+        XCTAssertEqual(final.text, last)
+        XCTAssertEqual(live.paragraphs?.count, 201)
+        XCTAssertEqual(live.paragraphs?.last, "All done.")
+        XCTAssertTrue(live.paragraphs == final.paragraphs)
+
+        _ = try update("Original\nline\n\nPartial")
+        let edited = try update("New\nline\n\nNext\npart")
+        XCTAssertEqual(edited.paragraphs, ["New", "line", "Next", "part"])
+        let code = "New\nline\n\n```swift\nlet a = 2\n```"
+        XCTAssertEqual(try update(code).paragraphs, StreamingText.blocks(code))
+        XCTAssertNil(try update(code, live: false).paragraphs)
+    }
+
+    func testLiveLineBreaksAndLateMarkdownSurviveEdits() {
+        var stream = ParagraphStream(markdown: true)
+        let first = "雪 🌊\n"
+        stream.accept(first)
+        XCTAssertEqual(stream.closedBytes, first.utf8.count)
+        for suffix in ["", "\n", "\nnext", "\nnext\npart", "\nnext\npart\n\n"] {
+            stream.accept(first + suffix)
+            XCTAssertEqual(stream.blocks, StreamingText.proseLines(first + suffix))
+        }
+        let tail = first + "\nnext\npart\n\n"
+        for suffix in ["**", "**bold**", "**bold**\nstep"] {
+            stream.accept(tail + suffix)
+            XCTAssertEqual(stream.blocks.joined(separator: "\n\n"), tail + suffix)
+        }
+        stream.accept(tail + "corrected")
+        XCTAssertEqual(stream.blocks, ["雪 🌊", "next", "part", "corrected"])
+    }
+
     func testAppendOnlyReplacesLiveTailAndHandlesRewriting() {
         var stream = ParagraphStream()
         let first = String(repeating: "one 🌊 ", count: 400)

@@ -22,7 +22,7 @@ struct AnswerText: View {
             // group's layout live without laying out the entire prefix.
             LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(ParagraphGroup.partition(blocks)) { group in
-                    ParagraphStack(group: group, rowID: rowID).equatable()
+                    ParagraphStack(lines: group.lines, rowID: rowID).equatable()
                 }
             }
             .accessibilityElement(children: .contain)
@@ -53,14 +53,13 @@ struct AnswerText: View {
 }
 
 private struct ParagraphStack: View, Equatable {
-    let group: ParagraphGroup
+    let lines: ArraySlice<String>
     let rowID: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(group.lines.indices, id: \.self) { index in
-                LiveParagraph(text: group.lines[index], rowID: rowID, index: index,
-                              closed: group.closed || index + 1 < group.lines.endIndex).equatable()
+            ForEach(lines.indices, id: \.self) { index in
+                LiveParagraph(text: lines[index], rowID: rowID, index: index).equatable()
             }
         }
     }
@@ -71,11 +70,10 @@ private struct LiveParagraph: View, Equatable {
 
     let rowID: String
     let index: Int
-    let closed: Bool
 
     var body: some View {
         #if NOVA_WALK && targetEnvironment(simulator)
-        let _ = FrameProbe.renderedBlock(rowID, index, closed: closed)
+        let _ = FrameProbe.renderedBlock(rowID, index)
         #endif
         Text(verbatim: text)
     }

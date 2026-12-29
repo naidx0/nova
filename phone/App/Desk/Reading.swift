@@ -114,6 +114,15 @@ struct Transcript {
 }
 
 enum StreamingText {
+    private static let markup = CharacterSet(charactersIn: "#*-_`[<~|\\\r")
+
+    /// Mirror the completed reader's one view per nonempty line. Any markup
+    /// needs the original paragraph boundaries until the full answer arrives.
+    static func proseLines(_ text: String) -> [String]? {
+        guard text.rangeOfCharacter(from: markup) == nil else { return nil }
+        return text.utf8.split(separator: 10).map { String(decoding: $0, as: UTF8.self) }
+    }
+
     /// Paragraph separators are ASCII. Split at byte boundaries so intermediate
     /// frames never have to segment the entire answer into grapheme clusters.
     static func blocks(_ text: String) -> [String] {
@@ -138,20 +147,41 @@ enum StreamingText {
 /// Keep the immutable prefix across frames. A replacement (including after a
 /// reconnect) invalidates the prefix if even one byte of a closed block differs.
 struct ParagraphStream {
+    let markdown: Bool
     private var previous = ""
+    private var prose: Bool
+    private var open = false
     private(set) var closedBytes = 0
     private(set) var blocks = [String]()
 
+    init(markdown: Bool = false) {
+        self.markdown = markdown
+        prose = markdown
+    }
+
     mutating func accept(_ text: String) {
         let bytes = text.utf8
-        if closedBytes > bytes.count || !bytes.starts(with: previous.utf8.prefix(closedBytes)) {
-            closedBytes = 0
-            blocks.removeAll(keepingCapacity: true)
+        // An edit can also remove the only Markdown marker in the open tail.
+        let keep = markdown && !prose ? previous.utf8.count : closedBytes
+        if keep > bytes.count || !bytes.starts(with: previous.utf8.prefix(keep)) {
+            self = Self(markdown: markdown)
         }
-        if !blocks.isEmpty { blocks.removeLast() }
+        if open { blocks.removeLast() }
         let suffix = String(decoding: bytes.dropFirst(closedBytes), as: UTF8.self)
-        blocks.append(contentsOf: StreamingText.blocks(suffix))
-        closedBytes = bytes.count - (blocks.last?.utf8.count ?? 0)
+        if prose, let lines = StreamingText.proseLines(suffix) {
+            blocks.append(contentsOf: lines)
+            open = !suffix.isEmpty && suffix.utf8.last != 10
+        } else {
+            if prose {
+                // The first marker can change the meaning of earlier lines.
+                prose = false
+                blocks = StreamingText.blocks(text)
+            } else {
+                blocks.append(contentsOf: StreamingText.blocks(suffix))
+            }
+            open = true
+        }
+        closedBytes = bytes.count - (open ? blocks.last?.utf8.count ?? 0 : 0)
         previous = text
     }
 }

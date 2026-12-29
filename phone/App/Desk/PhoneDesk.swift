@@ -93,7 +93,10 @@ import QuartzCore
             for i in fresh.indices {
                 let id = fresh[i].id
                 if fresh[i].live == true, let text = fresh[i].text {
-                    if growing?.id != id { growing = (id, ParagraphStream()) }
+                    let markdown = fresh[i].md == true
+                    if growing?.id != id || growing?.stream.markdown != markdown {
+                        growing = (id, ParagraphStream(markdown: markdown))
+                    }
                     growing?.stream.accept(text)
                     fresh[i].paragraphs = growing?.stream.blocks
                 } else if growing?.id == id {
@@ -119,7 +122,7 @@ import QuartzCore
                 if firstQuestion != nextQuestion { firstQuestion = nextQuestion }
             }
             #if NOVA_WALK && targetEnvironment(simulator)
-            FrameProbe.receive(splice.fresh)
+            FrameProbe.receive(fresh)
             #endif
         }
         ack = frame.ack

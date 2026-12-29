@@ -145,6 +145,7 @@ struct Talk: View {
         .animation(reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.23), value: desk.sentFeedback)
         .padding(.horizontal, 18)
         .padding(.top, 16)
+        .padding(.bottom, 14) // Keep the last line clear of the bottom fade.
     }
 
     private var transcript: some View {
