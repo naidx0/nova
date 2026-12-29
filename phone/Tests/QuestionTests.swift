@@ -2,6 +2,93 @@ import XCTest
 @testable import Nova
 
 final class QuestionTests: XCTestCase {
+    private let home = Data(#"""
+    {"ack":0,"paired":true,"pairing":false,"view":{"needs":[
+      {"thread":"one","row":{"id":"time","ask":"time","text":"When?"}},
+      {"thread":"one","row":{"id":"gate","ask":"gate","text":"Which gate?","own":"Type a gate"}}
+    ]}}
+    """#.utf8)
+
+    private func opened(draft: String = "") -> Data {
+        Data(#"""
+        {"ack":1,"paired":true,"pairing":false,"view":{"current":"one","draft":"\#(draft)","rows":{"from":0,"gone":0,"fresh":[
+          {"id":"r1","ask":"time","text":"When?"},
+          {"id":"r2","ask":"gate","text":"Which gate?","own":"Type a gate"}
+        ]}}}
+        """#.utf8)
+    }
+
+    @MainActor
+    func testWriteAnAnswerKeepsTheSecondCardAcrossOpenAndEdit() async throws {
+        var sent = [String]()
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(home)
+        desk.open("one", answering: "gate")
+        try desk.apply(opened())
+        let address = ComposerTarget(desk)
+        XCTAssertEqual(address.ask, "gate")
+        XCTAssertEqual(address.prompt, "Which gate?")
+        XCTAssertEqual(address.placeholder, "Type a gate")
+        desk.edit("North")
+        address.send(on: desk)
+        try desk.apply(Data(#"{"ack":2,"paired":true,"pairing":false,"view":{"draft":"North"}}"#.utf8))
+        let command = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((sent.last ?? "").utf8)) as? [String:String])
+        XCTAssertEqual(command, ["action":"send", "thread":"one", "ask":"gate", "text":"North"])
+        try desk.apply(Data(#"""
+        {"ack":3,"paired":true,"pairing":false,"view":{"draft":"","needs":[],"rows":{"from":1,"gone":1,"fresh":[]}}}
+        """#.utf8))
+        XCTAssertEqual(ComposerTarget(desk).ask, "time")
+    }
+
+    @MainActor
+    func testClosedCardCannotRedirectTypedWordsToTheFirstQuestion() async throws {
+        var sent = [String]()
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(home)
+        try desk.apply(opened())
+        desk.open("one", answering: "gate")
+        let address = ComposerTarget(desk)
+        XCTAssertEqual(address.ask, "gate")
+        desk.edit("North")
+        try desk.apply(Data(#"""
+        {"ack":2,"paired":true,"pairing":false,"view":{"draft":"North","needs":[],"rows":{"from":1,"gone":1,"fresh":[]}}}
+        """#.utf8))
+        address.send(on: desk)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(desk.text, "North")
+        XCTAssertNotNil(desk.note)
+    }
+
+    @MainActor
+    func testHomeReplyNeverAdoptsAnExistingDraftOrReopensAStaleCard() async throws {
+        let desk = PhoneDesk { _ in 1 }
+        try desk.apply(home)
+        desk.open("one", answering: "gate")
+        try desk.apply(opened(draft: "Already here"))
+        XCTAssertEqual(desk.text, "Already here")
+        XCTAssertNil(ComposerTarget(desk).ask)
+        desk.showChats()
+        desk.open("one", answering: "missing")
+        XCTAssertFalse(desk.reading)
+        XCTAssertNotNil(desk.note)
+    }
+
+    @MainActor
+    func testCardClosedWhileOpeningNeverShowsAnUnrelatedQuestion() async throws {
+        let desk = PhoneDesk { _ in 1 }
+        try desk.apply(home)
+        desk.open("one", answering: "gate")
+        try desk.apply(Data(#"""
+        {"ack":1,"paired":true,"pairing":false,"view":{"current":"one","needs":[],
+         "rows":{"from":0,"gone":0,"fresh":[{"id":"r1","ask":"time","text":"When?"}]}}}
+        """#.utf8))
+        XCTAssertFalse(desk.reading)
+        XCTAssertNotNil(desk.note)
+        desk.open("one")
+        XCTAssertTrue(desk.reading)
+        XCTAssertEqual(ComposerTarget(desk).ask, "time")
+    }
+
     @MainActor
     func testFreeAnswerKeepsTheQuestionAtThePressEvenIfItClosesBeforeEditAck() async throws {
         var sent = [String]()

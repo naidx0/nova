@@ -322,10 +322,12 @@ struct NovaView: View {
             Question(row: need.row, ask: ask, choices: need.row.choices ?? [], desk: desk, homeThread: need.thread)
                 .id(ask)
             if need.row.choices?.isEmpty != false {
-                Button { desk.open(need.thread) } label: {
+                Button { desk.open(need.thread, answering: ask) } label: {
                     Text("Write an answer").frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint(need.row.text ?? "")
+                .disabled(desk.locked)
             }
         }
         .padding(.horizontal, 16)

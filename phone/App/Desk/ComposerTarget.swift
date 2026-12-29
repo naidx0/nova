@@ -9,7 +9,15 @@ struct ComposerTarget {
     init(_ desk: PhoneDesk) {
         thread = desk.current
         // A restored draft predates this view. Never turn it into an answer without a new edit.
-        let question = desk.text.isEmpty ? desk.rows.first { $0.ask != nil } : nil
+        let question: TalkRow?
+        if !desk.text.isEmpty {
+            question = nil
+        } else if let card = desk.answerCard, card.thread == thread {
+            // Keep the tapped address even if a new question appears above it.
+            question = card.row
+        } else {
+            question = desk.rows.first { $0.ask != nil }
+        }
         ask = question?.ask
         prompt = question?.text
         placeholder = question?.own

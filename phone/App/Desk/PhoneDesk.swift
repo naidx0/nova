@@ -21,6 +21,7 @@ import QuartzCore
     private(set) var nova: String?
     private(set) var limits: [PlanLimit] = []
     private(set) var needs: [HomeQuestion] = []
+    private(set) var answerCard: HomeQuestion?
     private(set) var inbox: InboxState?
     private(set) var places: WorkPlaces?
     private(set) var choosing: ModelChoices?
@@ -138,6 +139,7 @@ import QuartzCore
             next = nil
             pictures.reset()
             current = value
+            if answerCard?.thread != current { answerCard = nil }
             text = draft
             if value == nil { path.removeAll { $0 == .talk } }
         }
@@ -148,18 +150,33 @@ import QuartzCore
         if frame.goes == true, current != nil { showTalk() }
     }
 
-    func open(_ thread: String) {
+    func open(_ thread: String, answering ask: String? = nil) {
+        guard !locked else { return }
+        let card = ask.flatMap { question(thread, $0) }
+        guard ask == nil || card != nil else { return }
         if current == thread {
+            answerCard = card
             showTalk()
-        } else {
-            press(.init(action: .open, thread: thread))
+        } else if press(.init(action: .open, thread: thread)) {
+            answerCard = card
         }
     }
 
     func showInbox() { path = []; section = .inbox }
     func showChats() { path = []; section = .chats }
 
+    private func question(_ thread: String, _ ask: String) -> HomeQuestion? {
+        let card = needs.first { $0.thread == thread && $0.row.ask == ask }
+        if card == nil { note = "This question changed. Check it again." }
+        return card
+    }
+
     private func showTalk() {
+        // The desk can close a question between a tap and the open acknowledgement.
+        if let card = answerCard, let ask = card.row.ask {
+            answerCard = question(card.thread, ask)
+            guard answerCard != nil else { return }
+        }
         if !reading { path.append(.talk) }
     }
 
@@ -172,6 +189,9 @@ import QuartzCore
 
     func send(steer: Bool = false, ask: String? = nil) {
         guard let current, (ask == nil && !attachments.isEmpty) || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let ask, let card = answerCard {
+            guard card.thread == current, card.row.ask == ask, question(current, ask) != nil else { return }
+        }
         press(.init(action: steer ? .steer : .send, thread: current, text: text, ask: ask))
     }
 
@@ -226,6 +246,10 @@ import QuartzCore
             switch command.action {
             case .open where current == command.thread, .new where current != nil:
                 showTalk()
+            case .open:
+                answerCard = nil
+            case .send where command.thread == current && command.ask == answerCard?.row.ask && draft.isEmpty:
+                answerCard = nil
             case .edit where command.thread == current && command.text != draft:
                 if !dirty, !text.isEmpty { unsaved = text }
                 next = nil
