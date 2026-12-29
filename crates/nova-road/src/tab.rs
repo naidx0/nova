@@ -64,9 +64,9 @@ enum Action {
     Now { thread: ThingId, item: ItemId },
     // Who answers: the list opens, and what is pressed in it.
     Models { thread: ThingId },
-    OlderModels { group: usize },
-    Model { n: usize, name: String },
-    Effort { step: usize },
+    OlderModels { group: usize, thread: Option<ThingId> },
+    Model { n: usize, name: String, thread: Option<ThingId> },
+    Effort { step: usize, thread: Option<ThingId> },
     // Where a new thread works, and on which computer.
     Project { thread: ThingId, project: WorkspaceId },
     Computer { thread: ThingId, n: usize, name: String },
@@ -212,6 +212,11 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
     let Ok(action) = serde_json::from_str::<Action>(message) else { return false };
     let current = desk.front().thing();
     let allowed = current.map_or(May::Read, |id| may(desk, id));
+    // Native sheets include the originating thread. Browsers without that field
+    // still operate only on the chooser visible in the current conversation.
+    let picker = |thread: Option<ThingId>| {
+        desk.choosing().filter(|it| Some(it.thing) == current && thread.is_none_or(|id| id == it.thing))
+    };
     match action {
         Action::New if desk.nova().is_some() => {
             desk.new_tab(Strip::Agent);
@@ -325,13 +330,13 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         }
         Action::Now { thread, item } if said(desk, thread, item).is_some_and(|it| it.2) => desk.send_now(thread, item),
         Action::Models { thread } if Some(thread) == current && desk.nova().is_some() => desk.choose_model(thread),
-        Action::OlderModels { group } if desk.choosing().is_some() => desk.unfold_models(group),
-        Action::Model { n, name }
-            if desk.choosing().is_some_and(|it| it.all.get(n).is_some_and(|it| it.name == name)) =>
+        Action::OlderModels { group, thread } if picker(thread).is_some() => desk.unfold_models(group),
+        Action::Model { n, name, thread }
+            if picker(thread).is_some_and(|it| it.all.get(n).is_some_and(|it| it.name == name)) =>
         {
             desk.take_model(n);
         }
-        Action::Effort { step } if desk.choosing().is_some_and(|it| step < it.efforts().len()) => {
+        Action::Effort { step, thread } if picker(thread).is_some_and(|it| step < it.efforts().len()) => {
             desk.take_effort(step)
         }
         Action::Project { thread, project }

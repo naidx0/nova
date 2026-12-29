@@ -143,6 +143,51 @@ async fn a_message_crosses_the_road_and_returns_once() {
 }
 
 #[tokio::test]
+async fn picker_changes_apply_only_to_the_displayed_session() {
+    let mut config = ServerConfig::default();
+    config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+    let relay = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let computer = tempfile::tempdir().unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    std::fs::write(computer.path().join("pretend-models"), "Quick\nDeep").unwrap();
+    let (desk, _host) = host(computer.path(), &url, "Studio", support::Memory::new()).await;
+    let keys = support::Memory::new();
+    let mut screen = Screen::open(phone.path(), &url, keys.clone());
+    let code = desk.invite().await.unwrap();
+    screen.press(json!({"action":"pair", "link":code.link(), "digits":code.digits()}));
+    screen.until("initial list", |v| v["reach"] == "Here" && v["nova"].is_string()).await;
+    screen.press(json!({"action":"new"}));
+    screen.until("new talk", |v| v["current"].is_string()).await;
+    let id = screen.view["current"].clone();
+
+    screen.press(json!({"action":"models","thread":id}));
+    screen.until("model picker", |v| v["choosing"]["efforts"].is_array()).await;
+    let original = screen.view["model"].clone();
+    let alternative = screen.view["choosing"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["n"].is_number() && r["on"] == false)
+        .unwrap()
+        .clone();
+    let choose =
+        |thread: &Value| json!({"action":"model","thread":thread,"name":alternative["name"],"n":alternative["n"]});
+    screen.press(choose(&screen.view["nova"]));
+    screen.until("declined stale picker", |_| true).await;
+    assert_eq!(screen.view["model"], original);
+    screen.press(choose(&id));
+    screen.until("model selected", |_| true).await;
+    assert_eq!(screen.view["model"][0], alternative["name"]);
+    screen.press(json!({"action":"effort","thread":id,"step":0}));
+    screen.until("low effort", |_| true).await;
+    assert_eq!(screen.view["model"][1], "Low");
+    screen.press(json!({"action":"effort","thread":id,"step":1}));
+    screen.until("high effort", |_| true).await;
+    assert_eq!(screen.view["model"][1], "High");
+}
+
+#[tokio::test]
 async fn home_receipt_waits_for_the_computer() {
     let mut config = ServerConfig::default();
     config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
