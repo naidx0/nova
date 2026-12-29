@@ -49,6 +49,7 @@ mod grip;
 #[cfg(test)]
 mod keyboard;
 mod keys;
+mod lately;
 mod left;
 #[cfg(windows)]
 mod letters;

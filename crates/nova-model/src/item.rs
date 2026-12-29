@@ -200,7 +200,16 @@ pub enum Tool {
     Other(String),
 }
 
+/// What an agent has in hand outside of Nova: a browser, or the computer of the person.
+pub const OUTSIDE: [&str; 6] =
+    ["Chrome", "Edge", "Playwright's browser", "a browser of Codex", "your Mac", "your computer"];
+
 impl Tool {
+    /// It works in a page or in another program, and its picture is a look at that.
+    pub fn is_outside(&self) -> bool {
+        matches!(self, Self::Other(name) if name == "JavaScript" || OUTSIDE.contains(&&**name))
+    }
+
     /// Whether Nova can keep a yes for this in a session: only what the person could see whole. A tool of a service has no
     /// more than its name, and one without a name could be anything.
     pub fn can_hold(&self, target: &str) -> bool {

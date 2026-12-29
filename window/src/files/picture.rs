@@ -1,17 +1,21 @@
 //! A picture: whole at first and never larger than it is. The wheel and two fingers bring what is under the pointer nearer,
 //! a hand pulls it along, and a double press goes there and back.
 
+use std::path::PathBuf;
+
+use nova_desk::{Over, View};
 use nova_model::ThingId;
 use stencil_media::Svg;
 use stencil_ui::gfx::{Radii, Rect, Sampling, Size, Vec2};
 use stencil_ui::{Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton, ScrollPhase, ui};
 
 use super::read::{Drawn, Got, Seen};
-use super::{Files, NO_BLENDER, body_id, gets, got};
+use super::{Files, NO_BLENDER, body_id, gets, got, path, shots};
 use crate::areas::Area;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::press::press;
+use crate::press::{hand, press, taken};
+use crate::start::Icon;
 
 /// How near something is, how far its middle was pulled from the middle of its room, and where the hand is.
 #[derive(Clone, Copy)]
@@ -177,6 +181,7 @@ pub struct Picture {
     at: NodeId,
     stage: NodeId,
     round: Option<u64>,
+    is: Option<PathBuf>,
 }
 
 impl Picture {
@@ -186,9 +191,29 @@ impl Picture {
             <div class="file-picture"><div ref={&mut stage} id={body_id(thing)} class="file-stage" role="img" tabindex="0"></div></div>
         );
         Near::listen(doc, stage, moved);
-        Self { thing, at, stage, round: None }
+        // Whole it is not pulled along, so the keys go to the picture before and after it.
+        doc.on_capture_event(stage, EventKind::KeyDown, move |doc, ev| {
+            let whole = doc.painted::<Stage>(stage).is_none_or(|it| it.near <= 1.0);
+            let plain = !ev.mods.primary && !ev.mods.alt && doc.state::<Among>(stage).is_some();
+            match ev.key.filter(|_| plain) {
+                Some(Key::Left | Key::Right) if whole => {
+                    let back = ev.key == Some(Key::Left);
+                    taken(ev);
+                    hand(doc, move |n| shots::steps(n, thing, back));
+                }
+                Some(Key::Escape) => {
+                    taken(ev);
+                    hand(doc, move |n| n.act_then_type(|d| d.shut_tool(View::Thing(thing))));
+                }
+                _ => {}
+            }
+        });
+        Self { thing, at, stage, round: None, is: None }
     }
 }
+
+/// It is one of several that an agent read.
+struct Among;
 
 fn moved(doc: &mut Document, ev: &mut Event) {
     let room = doc.rect(ev.current).raw();
@@ -203,16 +228,28 @@ fn moved(doc: &mut Document, ev: &mut Event) {
 
 impl Area for Picture {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, _: &News) {
+        let among = shots::among(nova, self.thing).map(|(_, at, all)| (at, all.len()));
+        if among.is_some() && doc.state::<Among>(self.stage).is_none() {
+            doc.set_state(self.stage, Among);
+            // Whoever pressed on it goes on with the keys. The page was not there yet when they pressed.
+            if nova.desk.front() == View::Thing(self.thing) && nova.desk.over() == Over::Nothing {
+                doc.focus(self.stage);
+            }
+        }
+        let Some(Got::Picture(seen)) = got(nova, self.thing) else { return };
         let round = nova.see::<Files>().open.get(&self.thing).map_or(0, |it| it.round);
-        let Some(Got::Picture(seen)) = got(nova, self.thing).filter(|_| self.round != Some(round)) else { return };
-        self.round = Some(round);
-        // One that was drawn again stands as the last one stood.
-        let (near, pulled, was) =
-            doc.painted::<Stage>(self.stage).map_or((1.0, Vec2::ZERO, None), |it| (it.near, it.pulled, it.key));
-        doc.toggle_class(self.at, "file-on-light", seen.on_light);
-        let stage = Stage::new(doc, self.stage, seen, near);
-        doc.set_painted(self.stage, Stage { pulled, ..stage });
-        was.into_iter().for_each(|it| doc.remove_image(it));
+        if self.round != Some(round) {
+            self.round = Some(round);
+            // One that was drawn again stands as the last one stood, and another one is whole at first.
+            let path = path(nova, self.thing);
+            let same = std::mem::replace(&mut self.is, path.clone()) == path;
+            let was = doc.painted::<Stage>(self.stage).map(|it| (it.near, it.pulled, it.key));
+            let (near, pulled) = was.filter(|_| same).map_or((1.0, Vec2::ZERO), |it| (it.0, it.1));
+            doc.toggle_class(self.at, "file-on-light", seen.on_light);
+            let stage = Stage::new(doc, self.stage, seen, near);
+            doc.set_painted(self.stage, Stage { pulled, ..stage });
+            was.and_then(|it| it.2).into_iter().for_each(|it| doc.remove_image(it));
+        }
         let says = match (&seen.is, seen.says) {
             (_, Some(says)) => says.into(),
             (Drawn::Dots(_), _) => format!("{} by {}", seen.size.w, seen.size.h),
@@ -221,6 +258,11 @@ impl Area for Picture {
         let (thing, lacks) = (self.thing, seen.says == Some(NO_BLENDER));
         ui!(retain doc, self.at =>
             <div class="file-size">
+                if let Some((at, all)) = among.filter(|it| it.1 > 1) {
+                    <button class="icon file-back" disabled={at == 0} title="The picture before" aria-label="The picture before" on:click={press(move |n| shots::steps(n, thing, true))}><i:{Icon::ChevronRight12} class="small"/></button>
+                    <span>{format!("{} of {all}", at + 1)}</span>
+                    <button class="icon" disabled={at + 1 == all} title="The next picture" aria-label="The next picture" on:click={press(move |n| shots::steps(n, thing, false))}><i:{Icon::ChevronRight12} class="small"/></button>
+                }
                 <span>{says}</span>
                 if lacks { <button class="act page-way" on:click={press(move |n| gets(n, thing))}>"Get Blender"</button> }
             </div>

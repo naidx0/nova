@@ -5,10 +5,12 @@
 mod card;
 mod draws;
 pub mod far;
+mod fits;
 pub mod kept;
 mod picture;
 pub mod read;
 mod rows;
+mod shots;
 mod small;
 mod solid;
 #[cfg(test)]
@@ -30,6 +32,7 @@ use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
 use crate::all;
 use crate::areas::Area;
+use crate::lately::{Lately, STAYS};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::plugs;
@@ -41,6 +44,9 @@ use read::{Reader, Reading, Stamps};
 pub use card::{card, changed, looks, row_height, sized, small_in};
 pub use picture::{Near, Stage};
 pub use read::{Drawn, Got, Seen};
+#[cfg(test)]
+pub use shots::steps;
+pub use shots::{called as shot_called, lies as lay_at, looks_at, still};
 
 pub const SHEET: Sheet = sheet!("files.css");
 
@@ -61,7 +67,13 @@ pub fn stopped(nova: &Nova, url: &str) -> bool {
 /// So long a picture waits for the words of a document. Tests run on computers that are busy with others.
 const WAITS: Duration = Duration::from_millis(if cfg!(test) { 9_000 } else { 4 });
 
-/// So much of pictures in tabs that nobody sees stays in memory, so that going to and fro between them is quick.
+/// Dots of a picture for each point of its place: as on a fine screen, for a window can go to another one.
+pub fn fine(nova: &Nova) -> f32 {
+    2.0 * nova.larger().max(1.0)
+}
+
+/// So much of pictures in tabs that nobody sees stays in memory, and as long as `lately`, so that going to and fro between them
+/// is quick.
 const HIDDEN: usize = 64 << 20;
 
 /// What is open, and how each was left. A tab one comes back to stands where it stood.
@@ -71,8 +83,7 @@ pub struct Files {
     /// Closed, and without what was in them: how each was left.
     left: HashMap<ThingId, Open>,
     /// The small pictures on cards, and which were asked for, each with its address.
-    small: HashMap<String, Got>,
-    arrival: std::collections::VecDeque<String>,
+    small: Lately<String, Got, { card::KEPT }, { card::WEIGH }>,
     asked: RefCell<HashMap<String, String>>,
     draws: draws::Draws,
     blender: Blender,
@@ -87,6 +98,8 @@ struct Open {
     round: u64,
     /// When somebody began to read what is there now.
     began: Option<Instant>,
+    /// When it was read or one could see it last, in seconds of the window.
+    seen: f64,
     known: Stamps,
     also: Arc<Mutex<Vec<PathBuf>>>,
     /// Without news: only the pane itself wants to know.
@@ -163,7 +176,7 @@ fn got(nova: &Nova, thing: ThingId) -> Option<&Got> {
         let path =
             path(nova, thing).filter(|it| nova.desk.is_here(thing) && kind(nova, thing, it) == FileKind::Picture)?;
         let its = |url: &str| files::file_path(url).is_some_and(|it| path == Path::new(&it));
-        mine.asked.borrow().iter().find_map(|(id, url)| mine.small.get(id).filter(|_| its(url)))
+        mine.asked.borrow().iter().find_map(|(id, url)| its(url).then(|| mine.small.get(id, nova.clock)).flatten())
     })
 }
 
@@ -207,6 +220,11 @@ pub fn leave(nova: &Nova) {
 pub fn comes(nova: &mut Nova) {
     nova.see::<watch::Watch>().rests(nova.undrawn);
     rests(nova);
+    let now = nova.clock;
+    let files = nova.quiet::<Files>();
+    for gone in files.small.rests(now, Got::is_held) {
+        files.asked.get_mut().remove(&gone);
+    }
     let all = nova.desk.tab().map(|it| it.panes()).unwrap_or_default();
     let new = |it: &ThingId| nova.desk.is_here(*it) && !nova.see::<Files>().open.contains_key(it);
     for thing in all.iter().filter_map(|it| of(nova, it.view)).filter(new).collect::<Vec<_>>() {
@@ -224,18 +242,23 @@ pub fn comes(nova: &mut Nova) {
 }
 
 /// Of a closed file only stays how one left it. Pictures in tabs that nobody sees stay whole until they weigh more than
-/// `HIDDEN` together. Then all of them go, and are read again when somebody looks.
+/// `HIDDEN` together, and models and pictures until nobody saw them for a while. Then they go, and are read again when somebody
+/// looks.
 fn rests(nova: &mut Nova) {
+    let (now, seen) = (nova.clock, nova.desk.tab().map(|it| it.panes()).unwrap_or_default());
+    let hidden = |it: &ThingId| !seen.iter().any(|pane| pane.view == View::Thing(*it));
+    let open = &mut nova.quiet::<Files>().open;
+    open.iter_mut().filter(|(id, _)| !hidden(id)).for_each(|(_, it)| it.seen = now);
     let files = nova.see::<Files>();
     let gone = |it: &ThingId| nova.desk.thing(*it).is_none_or(|it| it.settled);
     let closed: Vec<_> = files.open.keys().filter(|it| gone(it) || !nova.desk.needs_page(**it)).copied().collect();
     let over: Vec<_> = files.left.keys().filter(|it| gone(it)).copied().collect();
-    let seen = nova.desk.tab().map(|it| it.panes()).unwrap_or_default();
-    let hidden = |it: &ThingId| !seen.iter().any(|pane| pane.view == View::Thing(*it));
     let weighs = |it: &Open| it.got.as_ref().map_or(0, Got::weighs);
-    let hidden: Vec<_> = files.open.iter().filter(|(id, it)| weighs(it) > 0 && hidden(id)).collect();
-    let heavy = hidden.iter().map(|(_, it)| weighs(it)).sum::<usize>() > HIDDEN;
-    let heavy: Vec<_> = hidden.into_iter().filter(|_| heavy).map(|(id, _)| *id).collect();
+    let old = |it: &Open| now - it.seen > STAYS && matches!(it.got, Some(Got::Picture(_) | Got::Solid(_)));
+    let hidden: Vec<_> = files.open.iter().filter(|(id, _)| hidden(id)).collect();
+    let much = hidden.iter().map(|(_, it)| weighs(it)).sum::<usize>() > HIDDEN;
+    let heavy = hidden.into_iter().filter(|(_, it)| much && weighs(it) > 0 || old(it));
+    let heavy: Vec<_> = heavy.map(|(id, _)| *id).collect();
     if closed.is_empty() && over.is_empty() && heavy.is_empty() {
         return;
     }
@@ -261,7 +284,7 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
     if path(nova, thing).is_none_or(|it| it != at) || kind(nova, thing, at) != of {
         return;
     }
-    let here = nova.desk.is_here(thing);
+    let (here, now) = (nova.desk.is_here(thing), nova.clock);
     let unsaved = match (of, &it.got) {
         (FileKind::Plug(plug), Got::Not(_)) if here => plugs::unsaved(nova, plug, thing),
         _ => None,
@@ -291,6 +314,7 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
     let again = matches!((&open.got, &it.got), (Some(Got::Page), Got::Page));
     let made = of == FileKind::Blender && matches!(it.got, Got::Solid(_));
     (open.got, open.known, open.began, open.round) = (Some(it.got), it.known, Some(it.began), open.round + 1);
+    open.seen = now;
     if again {
         pages::again(nova, thing);
     }
@@ -383,7 +407,13 @@ pub fn open(nova: &mut Nova, from: ThingId, link: &str, alone: bool) -> bool {
 
 /// Its line stands in the head of its pane: what it is, and what one does with a file.
 pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-    let Some(file) = path(nova, thing) else { return at };
+    let Some(kept) = path(nova, thing) else { return at };
+    // Of a copy of what an agent read the file counts.
+    let read = shots::among(nova, thing).map(|(talk, at, all)| {
+        let shot = &all[at];
+        shots::lies(nova, talk, shot).unwrap_or_else(|| shots::called(nova, shot).into())
+    });
+    let (is_read, file) = (read.is_some(), read.unwrap_or(kept));
     let (is, far) = (FileKind::of(&file.to_string_lossy()), far::on(nova, thing));
     let name = nova.desk.file_called(&file.to_string_lossy()).to_owned();
     let as_text = nova.see::<Files>().open.get(&thing).is_some_and(|it| it.as_text);
@@ -392,6 +422,12 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let folder = file.parent().filter(|_| !own).map(|it| says::short_path(&it.to_string_lossy()));
     // A drawing is known by its name, and only then by its place.
     let (says, folder) = match folder {
+        // Its name, and in a project from there on. All of it is under the pointer.
+        _ if is_read => {
+            let project = nova.desk.project_at(thing).and_then(|it| it.folder);
+            let inside = project.and_then(|it| file.strip_prefix(it).ok()).map(|it| it.to_string_lossy().into_owned());
+            (inside.unwrap_or(name), None)
+        }
         folder if matches!(is, FileKind::Plug(_)) => (name, folder),
         Some(folder) if panes::is_said(nova, View::Thing(thing)) => (folder, None),
         _ => (name, None),
@@ -408,7 +444,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     ui!(retain doc, at =>
         <div class="file-line">
             <span class="file-icon" title={is.word()}><i:{icon}/></span>
-            <b class="fades" title={says::short_path(&file.to_string_lossy())}>{says}</b>
+            <b class="fades" title={if is_read { file.to_string_lossy().into_owned() } else { says::short_path(&file.to_string_lossy()) }}>{says}</b>
             if let Some(it) = &folder { <span class="file-lies fades">{it}</span> }
             if let Some(it) = &far { <span class="file-kind">{format!("on {it}")}</span> }
             <span class="file-gap"></span>
@@ -418,6 +454,10 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             if let Some((pane, full)) = pane {
                 <button class="icon file-large" title={large(full)} aria-label={large(full)} on:click={press(move |n| n.act(|d| d.fill(pane)))}><i:{if full { Icon::Smaller } else { Icon::Larger }}/></button>
             }
+            if is_read {
+                <button class="icon" title="Copy the picture" aria-label="Copy the picture" on:click={press(move |n| shots::copies(n, thing))}><i:{Icon::Copy}/></button>
+                <button class="icon" title="Open as a tab" aria-label="Open as a tab" on:click={press(move |n| shots::alone(n, thing))}><i:{Icon::Plus}/></button>
+            }
             if far.is_none() { <button class="icon" title="Show in its folder" aria-label="Show in its folder" on:click={press(move |n| shows(n, thing, true))}><i:folder/></button> }
         </div>
     )
@@ -425,7 +465,9 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
 
 fn shows(nova: &mut Nova, thing: ThingId, in_folder: bool) {
     if let Some(path) = path(nova, thing).filter(|_| nova.desk.is_here(thing)) {
-        nova.file(path, in_folder);
+        // The file that was read, as long as it is there. After that the copy.
+        let read = shots::stands_for(nova, thing).filter(|it| it.is_file());
+        nova.file(read.unwrap_or(path), in_folder);
     }
 }
 
@@ -439,7 +481,7 @@ type MenuAction = fn(&mut Nova, ThingId);
 pub const MENU: [(Icon, &str, &str, MenuAction); 2] = [
     (Icon::ExternalLink, PROGRAM, "", |nova, thing| shows(nova, thing, false)),
     (Icon::Copy, "Copy the path", "", |nova, thing| {
-        if let Some(path) = path(nova, thing) {
+        if let Some(path) = shots::stands_for(nova, thing).or_else(|| path(nova, thing)) {
             nova.copy(path.to_string_lossy().into_owned())
         }
     }),

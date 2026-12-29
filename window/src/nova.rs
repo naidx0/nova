@@ -22,7 +22,7 @@ use crate::news::News;
 use crate::own::Own;
 use crate::{
     alerts, calls, changes, control, devices, drafts, files, first, foot, pages, panes, plans, plugs, reach, rooms,
-    setup, talk, terminal, windows,
+    setup, shown, talk, terminal, windows,
 };
 
 pub use nova_desk::HERE;
@@ -831,6 +831,7 @@ impl Nova {
         let calls = calls::turn(self);
         talk::sends(self);
         talk::sees::turn(self);
+        shown::pictures::rest(self);
         let lent = windows::turn(self);
         let voice = talk::voice::turn(self);
         let digits = rooms::turn(self);

@@ -3304,6 +3304,43 @@ async fn omp_updates_the_running_command_before_it_finishes() {
     );
 }
 
+/// In its own terminal OMP has its model say what each step is for, elsewhere only when told to (`tools.intentTracing`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_says_what_each_step_is_for() {
+    let (name, program) = FAKES[3];
+    for rights in [Rights::Asks, Rights::All] {
+        let folder = Folder::new();
+        let start = Start { rights, ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say("progress").await;
+        let mut whys = vec![];
+        while let Some(event) = talk.next().await {
+            match event {
+                Event::Call { call, .. } => whys.push((call.state, call.why)),
+                Event::Ended(_, _) => break,
+                _ => {}
+            }
+        }
+        assert!(whys.len() > 2, "{whys:?}");
+        assert!(whys[1..].iter().all(|(_, why)| why == "Checking the till"), "{rights:?}: {whys:?}");
+    }
+    let mut talk = Talk::new(name, program).await;
+    talk.say("peek").await;
+    let mut whys = vec![];
+    while let Some(event) = talk.next().await {
+        match event {
+            Event::Helper { event, .. } => {
+                if let Event::Call { call, .. } = *event {
+                    whys.push(call.why);
+                }
+            }
+            Event::Ended(_, _) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(whys, ["Counting", "Counting"], "those of a helper too");
+}
+
 /// One turn of the real OMP with a model on the same computer. That small model only talked, so no call is in it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_the_real_omp_sent_is_a_turn() {
@@ -3930,6 +3967,76 @@ async fn omp_asks_before_it_uses_its_browser_and_once_a_turn() {
             }
         }
         assert_eq!((asked, &*words), (vec!["Use its own browser?".to_owned()], "value=Approvevalue=Approve"));
+    }
+}
+
+/// Seen in the source of 19.8.8: a server with more than twelve tools becomes one command of its shell, and so does each
+/// tool that is seldom used. Then its model has to ask that command for help before it can draw, ask or plan here, and
+/// where the shell is shut it has none of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_has_novas_tools_at_hand() {
+    let (name, program) = FAKES[3];
+    for rights in [Rights::All, Rights::Asks, Rights::Reads] {
+        for guarded in [false, true] {
+            let folder = Folder::new();
+            let start = Start { rights, guarded, ..plain(name, &folder.0) };
+            let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+            talk.say("settings").await;
+            let said = told(talk.turn().await).join("");
+            let config: serde_json::Value =
+                serde_json::from_str(&said[said.find('{').unwrap()..=said.rfind('}').unwrap()]).unwrap();
+            assert_eq!(config["tools"]["commands"], false, "{rights:?} {guarded}");
+            assert_eq!(config["mcp"]["namespaceThreshold"], 0, "{rights:?} {guarded}");
+            // Nobody here sees the small pictures that a cheaper model would make of each long command.
+            assert_eq!(config["async"]["widgets"], false, "{rights:?} {guarded}");
+        }
+    }
+}
+
+/// Who lets agents only read is not asked before each tool of Nova's own, which knows by itself what is allowed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_that_only_reads_uses_novas_tools_unasked() {
+    let (name, program) = FAKES[3];
+    let folder = Folder::new();
+    let start = Start { rights: Rights::Reads, ..plain(name, &folder.0) };
+    let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+    for (tool, asks) in [("mcp__nova_show", false), ("mcp__shop_show", true)] {
+        talk.say(&format!("wants {tool} {{}}")).await;
+        let mut asked = false;
+        loop {
+            match talk.next().await.unwrap() {
+                Event::Ask { key, .. } => {
+                    asked = true;
+                    talk.tell(Tell::Answer { key, answer: Answer::Deny }).await;
+                }
+                Event::Ended(..) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(asked, asks, "{tool}");
+    }
+}
+
+/// What the person wrote for every talk of theirs with OMP counts here too. Nova's own words took its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_person_wrote_for_omp_is_said_with_novas_words() {
+    let (name, program) = FAKES[3];
+    for (guarded, both) in [(false, true), (true, false)] {
+        let folder = Folder::new();
+        fs::create_dir(folder.0.join(".omp")).unwrap();
+        fs::write(folder.0.join(".omp/APPEND_SYSTEM.md"), "Answer in Polish.").unwrap();
+        let start = Start { about: "Be kind.".into(), guarded, ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say("arguments").await;
+        let said = told(talk.turn().await).join("\n");
+        let words = said.lines().find_map(|it| it.strip_prefix("--append-system-prompt=")).unwrap();
+        let words = fs::read_to_string(words).unwrap_or_else(|_| words.into());
+        assert!(words.starts_with("Be kind."), "{words}");
+        assert_eq!(
+            words.contains("Answer in Polish."),
+            both,
+            "in a room nobody hears what one wrote for oneself: {words}"
+        );
     }
 }
 

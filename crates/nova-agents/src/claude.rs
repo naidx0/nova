@@ -1263,7 +1263,8 @@ fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -
     };
     let state = if failed { CallState::Failed } else { CallState::Done };
     let changes = (tool == Tool::Write && !failed && !result.is_null()).then(|| changes(result));
-    Call { out, result: result_words, state, changes, ..call_of(name, input, desk) }
+    let saw = if !failed { words::saw(list(&block["content"]).iter()) } else { String::new() };
+    Call { out, result: result_words, state, changes, saw, ..call_of(name, input, desk) }
 }
 
 /// Everything one answer had in memory: it counts what came from the cache apart.
@@ -1427,6 +1428,22 @@ mod tests {
             .last();
         let last = last.expect("its call");
         assert_eq!((last.state, &*last.out), (CallState::Done, "The pear [green] is ripe.\n\nNothing else."));
+    }
+
+    /// The picture stands in the answer to its read. The file can be another one by the time somebody looks.
+    #[test]
+    fn a_picture_that_it_read_comes_with_the_call() {
+        let desk = Desk::new(words::Folder::new(Path::new("/work")));
+        let input = json!({"file_path": "/work/shot.png"});
+        let picture =
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        let block = json!({"type": "tool_result", "tool_use_id": "c1", "content": [picture]});
+        let call = came("Read", &input, &block, &Value::Null, &desk);
+        assert_eq!((&call.tool, &*call.target, &*call.saw), (&Tool::Read, "shot.png", "iVBORw0KGgo="));
+        let words = json!({"type": "tool_result", "tool_use_id": "c1", "content": "1\tone"});
+        assert_eq!(came("Read", &input, &words, &Value::Null, &desk).saw, "", "it gave none");
+        let given = came("mcp__cupshop__draw", &json!({}), &block, &Value::Null, &desk);
+        assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
     }
 
     /// A file is written for a minute; its name is there after a second.

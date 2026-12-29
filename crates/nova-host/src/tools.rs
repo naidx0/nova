@@ -3033,14 +3033,41 @@ impl Host {
         });
     }
 
-    /// Keeps what an agent saw on disk, at most 50 MB.
+    /// What this step read or saw, when that is a picture: as its program gave it, else the file as it is at this moment.
+    pub(crate) fn sees(&self, folder: &Path, item: Option<ItemId>, call: &mut nova_model::Call) {
+        let id = item.map_or_else(Uuid::now_v7, |it| it.0);
+        let saw = std::mem::take(&mut call.saw);
+        if !saw.is_empty() {
+            call.picture = self.keep_seen(id, &saw);
+        } else if call.tool == Tool::Read && call.state == CallState::Done && nova_changes::is_picture(&call.target) {
+            // Said once more, it is still the one that was read.
+            let kept = KINDS.iter().map(|it| self.seen_at(id, it.1)).find(|it| it.exists());
+            let read = || {
+                let path = nova_model::files::within(folder, &call.target)?;
+                let is = std::fs::metadata(&path).ok().filter(|it| it.is_file() && it.len() <= MOST_SEEN)?;
+                let bytes = std::fs::read(path).ok().filter(|it| it.len() as u64 <= is.len())?;
+                let (_, kind) = KINDS.iter().find(|it| bytes.starts_with(it.0))?;
+                self.keep_as(id, kind, &bytes)
+            };
+            call.picture = kept.map(|it| it.to_string_lossy().into_owned()).or_else(read);
+        }
+    }
+
+    fn seen_at(&self, id: Uuid, kind: &str) -> PathBuf {
+        self.folder.join("seen").join(format!("{id}.{kind}"))
+    }
+
     pub(crate) fn keep_seen(&self, id: Uuid, picture: &str) -> Option<String> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let bytes = STANDARD.decode(picture).ok()?;
-        let kind = if bytes.starts_with(&[0xff, 0xd8]) { "jpg" } else { "png" };
-        let dir = self.folder.join("seen");
-        let path = dir.join(format!("{id}.{kind}"));
-        if bytes.is_empty() || std::fs::create_dir_all(&dir).is_err() || std::fs::write(&path, &bytes).is_err() {
+        let kind = KINDS.iter().find(|it| bytes.starts_with(it.0)).map_or("png", |it| it.1);
+        self.keep_as(id, kind, &bytes)
+    }
+
+    /// Keeps what an agent saw on disk. The oldest go when all of them weigh too much.
+    fn keep_as(&self, id: Uuid, kind: &str, bytes: &[u8]) -> Option<String> {
+        let (dir, path) = (self.folder.join("seen"), self.seen_at(id, kind));
+        if bytes.is_empty() || std::fs::create_dir_all(&dir).is_err() || std::fs::write(&path, bytes).is_err() {
             return None;
         }
         let mut all: Vec<_> = std::fs::read_dir(&dir)
@@ -3053,10 +3080,10 @@ impl Host {
             })
             .collect();
         let mut total: u64 = all.iter().map(|it| it.1).sum();
-        if total > 50 << 20 {
+        if total > ALL_SEEN {
             all.sort_by_key(|it| it.0);
             for (_, size, old) in all.into_iter().filter(|it| it.2 != path) {
-                if total <= 50 << 20 {
+                if total <= ALL_SEEN {
                     break;
                 }
                 if std::fs::remove_file(old).is_ok() {
@@ -3067,6 +3094,13 @@ impl Host {
         Some(path.to_string_lossy().into_owned())
     }
 }
+
+/// How the pictures begin that can be drawn, and the ends of their names.
+const KINDS: [(&[u8], &str); 4] = [(b"\x89PNG", "png"), (&[0xff, 0xd8], "jpg"), (b"GIF8", "gif"), (b"RIFF", "webp")];
+/// As much as a program may give.
+const MOST_SEEN: u64 = 15 << 20;
+/// All that several agents look at on one day.
+const ALL_SEEN: u64 = 200 << 20;
 
 /// The words stay with the other thread, not sent, and the person decides whether they go on.
 fn too_often(w: &mut Write, me: &Me, to: &Thing, item: ItemId, text: &str) -> Result<String> {

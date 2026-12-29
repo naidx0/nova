@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [package]
 name = "nova-window"
 description = "Nova's window: it draws what `nova-desk` knows and hands presses over."
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -121,8 +121,27 @@ windows = { version = "0.62", features = [
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
-# Only what is not ours is worth it: the tests take as long, and a whole build takes a minute.
+# Only what is not ours is worth it: the tests take as long, and our own is built anew after nearly every change.
+package.nova-agents.opt-level = 0
+package.nova-brain.opt-level = 0
+package.nova-changes.opt-level = 0
+package.nova-chrome.opt-level = 0
+package.nova-desk.opt-level = 0
+package.nova-first.opt-level = 0
+package.nova-host.opt-level = 0
+package.nova-keys.opt-level = 0
+package.nova-link.opt-level = 0
+package.nova-mcp.opt-level = 0
+package.nova-model.opt-level = 0
+package.nova-pages.opt-level = 0
+package.nova-program.opt-level = 0
+package.nova-road.opt-level = 0
+package.nova-setup.opt-level = 0
+package.nova-small.opt-level = 0
+package.nova-store.opt-level = 0
+package.nova-terminal.opt-level = 0
 package.nova-window.opt-level = 0
+package.nova-windows.opt-level = 0
 
 [profile.dev.package."*"]
 debug = false

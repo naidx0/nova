@@ -33,9 +33,9 @@ use crate::talk::{self, rows};
 /// The room of a small picture beside others, in points. Alone it is smaller, of the same form.
 const ROOM: [f32; 2] = [132.0, 84.0];
 /// A new picture replaces just the oldest one at capacity.
-const KEPT: usize = 80;
+pub(super) const KEPT: usize = 80;
 /// And so much memory. The disk has them all.
-const WEIGH: usize = 24 << 20;
+pub(super) const WEIGH: usize = 24 << 20;
 /// Until a page that had nothing on it is looked at once more.
 const AGAIN: std::time::Duration = std::time::Duration::from_millis(1_500);
 /// So many stand beside each other. The rest comes with a press.
@@ -245,21 +245,24 @@ pub fn small_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: S
     picture_in(doc, room, nova, here, id, url, ROOM);
 }
 
+/// Whose picture stands there, and that one: a press opens it, and it is seen until the whole one was read. The same one is not
+/// made anew with every change around it.
+struct Whose(String, Option<Got>);
+
 /// The same, made for so many points.
 pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: String, url: &str, points: [f32; 2]) {
-    /// Whose picture stands there. The same one is not made anew with every change around it.
-    struct Whose(String, bool);
     let mine = nova.see::<Files>();
-    let got = mine.small.get(&id);
+    let got = mine.small.get(&id, nova.clock);
     // One that stands there needs no other copy of itself.
-    if got.is_none() && doc.state::<Whose>(room).is_some_and(|it| it.0 == id && it.1) && !doc.children(room).is_empty()
-    {
+    let stands = |doc: &Document, there: bool| {
+        doc.state::<Whose>(room).is_some_and(|it| it.0 == id && it.1.is_some() == there)
+            && !doc.children(room).is_empty()
+    };
+    if got.is_none() && stands(doc, true) {
         return;
     }
-    let whose = (&id, got.is_some());
-    if doc.state::<Whose>(room).is_none_or(|it| (&it.0, it.1) != whose) || doc.children(room).is_empty() {
-        fill(doc, room, got);
-        doc.set_state(room, Whose(id.clone(), got.is_some()));
+    if !stands(doc, got.is_some()) {
+        fill(doc, room, &id, got);
     }
     if got.is_none() && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
         asks(nova, id, url.into(), points, 2);
@@ -364,20 +367,14 @@ fn room_of(id: &str) -> [f32; 2] {
 
 pub(super) fn came(nova: &mut Nova, id: String, got: Option<Got>) {
     let Some(got) = got else { return };
+    let now = nova.clock;
     let mine = nova.my::<Files>();
-    if mine.small.insert(id.clone(), got.clone()).is_none() {
-        mine.arrival.push_back(id.clone());
-    }
-    let mut weigh: usize = mine.small.values().map(Got::weighs).sum();
-    while (mine.arrival.len() > KEPT || weigh > WEIGH && mine.arrival.len() > 1)
-        && let Some(oldest) = mine.arrival.pop_front()
-    {
-        weigh -= mine.small.remove(&oldest).map_or(0, |it| it.weighs());
-        mine.asked.get_mut().remove(&oldest);
+    for gone in mine.small.put(id.clone(), got.clone(), got.weighs(), now) {
+        mine.asked.get_mut().remove(&gone);
     }
     nova.later(move |doc, _| {
         if let Some(at) = doc.get_element_by_id(&id) {
-            fill(doc, at, Some(&got));
+            fill(doc, at, &id, Some(&got));
         }
     });
 }
@@ -409,7 +406,8 @@ pub fn sized(path: &Path, data: &Path, room: [f32; 2]) -> Option<Got> {
     }
 }
 
-fn fill(doc: &mut Document, at: NodeId, got: Option<&Got>) {
+fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
+    doc.set_state(at, Whose(id.into(), got.cloned()));
     doc.children(at).to_vec().into_iter().for_each(|it| doc.remove(it));
     match got {
         Some(Got::Picture(seen)) => {

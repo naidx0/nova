@@ -348,6 +348,8 @@ async fn a_helper_says_its_newest_step_and_never_that_it_waits() {
         (own("1", done(&read, "")), "Read pay.rs", Work::Think, 2),
         (Event::Words { part: "w".into(), more: "It is fine.".into() }, "Read pay.rs", Work::Think, 2),
         (own("3", run.clone()), "Running npm test", Work::Run, 3),
+        // An agent that says what a step is for is taken at its word.
+        (own("4", Call { why: "Checking the till".into(), ..read.clone() }), "Checking the till", Work::Read, 4),
     ] {
         helper(&p, "h", event).await;
         let is = move |w: &Window| {

@@ -2,7 +2,7 @@
 //! thinks. Where there is room a chart stands beside them. What stands in the list, and where, the desk knows.
 
 use nova_desk::connected::Row;
-use nova_desk::{Choosing, InList, Move, Show, words};
+use nova_desk::{Choosing, Did, InList, Move, Show, words};
 use nova_model::{Rights, ThingId};
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
@@ -22,6 +22,8 @@ const NAME: &str = "Models";
 /// As in the sheet of styles: the names alone, and with the chart.
 const WIDE: f32 = 560.0;
 pub const BOTH: f32 = 704.0;
+/// Leave room for the effort and index without taking it from the model name.
+const INDEX: f32 = 796.0;
 /// Of it the names, their air and the air of the sheet.
 pub const ALONE: f32 = 304.0;
 /// In a window that is less high there is no room for a chart.
@@ -52,7 +54,13 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
     }
     nova.my::<chart::Over>().0 = None;
     let charts = nova.roomy && nova.tall && nova.desk.has_chart();
-    let wide = if charts { BOTH } else { WIDE };
+    let wide = if !charts {
+        WIDE
+    } else if nova.desk.uses_index() {
+        INDEX
+    } else {
+        BOTH
+    };
     let under = Under::Above { place: format!("paper-{thing}"), pressed: format!("model-{thing}"), wide };
     nova.sheet(under, NAME, move |_, at, _| Box::new(Models { charts, short: false, ..Models::new(at) }));
 }
@@ -155,11 +163,30 @@ impl Area for Models {
             }
             inside = matches!(all.last(), Some((InList::Provider(_), _)));
         }
+        let index = nova.desk.uses_index();
+        let dots = if index || self.charts { nova.desk.chart() } else { vec![] };
+        let mut scores = vec![None; c.all.len()];
+        if index {
+            let step = nova.see::<chart::Held>().0.unwrap_or(c.effort);
+            for dot in &dots {
+                let mine = c.chosen.is_some_and(|i| dot.ways.contains(&i));
+                let (did, exact) = dot.at(if mine { step } else { dot.usual });
+                if exact {
+                    for &i in &dot.ways {
+                        // Providers can expose different steps for the same model.
+                        if c.all[i].efforts == c.all[dot.model].efforts {
+                            scores[i] = Some(did);
+                        }
+                    }
+                }
+            }
+        }
         let over = nova.see::<chart::Over>().0.filter(|_| self.charts);
+        let beside = Beside { over, scores, charts: self.charts };
         let one =
-            |doc: &mut Document, at_: NodeId, row: InList| row_of(doc, at_, c, row, at == Some(row), over, &rests);
+            |doc: &mut Document, at_: NodeId, row: InList| row_of(doc, at_, c, row, at == Some(row), &beside, &rests);
         ui!(retain doc, self.at =>
-            <div class="models" class:lines={lines} class:both={self.charts} class:short={self.short} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
+            <div class="models" class:lines={lines} class:both={self.charts} class:ranked={index} class:short={self.short} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
                 <div class="models-names">
                 if let Some(asks) = &c.asks { <p class="models-asks" role="status">{asks}</p> }
                 <label class="types models-find"><i:search/>
@@ -191,7 +218,7 @@ impl Area for Models {
                 </div>
                 if c.chosen.is_some() { {|doc: &mut Document, at| slider::draw(doc, at, c.efforts(), c.effort)} }
                 </div>
-                if self.charts { {|doc: &mut Document, at| chart::draw(doc, at, nova, c)} }
+                if self.charts { {|doc: &mut Document, at| chart::draw(doc, at, nova, c, &dots)} }
             </div>
         );
     }
@@ -232,6 +259,14 @@ impl Area for Models {
     }
 }
 
+/// What the chart and the index say to the lines of the list.
+struct Beside<'a> {
+    over: Option<usize>,
+    /// By the place of the model. Nothing where nobody measured it at its effort.
+    scores: Vec<Option<&'a Did>>,
+    charts: bool,
+}
+
 /// One line of the list: a head, a provider, a model, or that there are more.
 fn row_of(
     doc: &mut Document,
@@ -239,16 +274,25 @@ fn row_of(
     c: &Choosing,
     row: InList,
     on: bool,
-    over: Option<usize>,
+    beside: &Beside,
     rests: &impl Fn(&str) -> Option<Rights>,
 ) -> NodeId {
     let model = |doc: &mut Document, at: NodeId, i: usize, title: &str, mark: Option<Icon>| {
         ui!(retain doc, at =>
-            <div class="row model-row" class:on={on} class:over={over == Some(i)}
+            <div class="row model-row" class:on={on} class:over={beside.over == Some(i)}
                 on:pointerenter={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, true)}
                 on:pointerleave={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, false)}>
                 <button class="model-one" tabindex="-1" role="option" aria-selected={(c.chosen == Some(i)).to_string()}
                     on:click={press(move |n| takes(n, i))}>if let Some(mark) = mark { <i:{mark} class="models-mark"/> }<span class="fades models-name">{title}</span>if !c.all[i].retires.is_empty() { <span class="fades models-retires">{&c.all[i].retires}</span> }</button>
+                if let Some(did) = beside.scores[i] {
+                    <div class="model-result" title={format!("{}{}", c.title(i), did.says)}
+                        on:click={press(move |n| takes(n, i))}>
+                        if let Some(effort) = did.effort.and_then(|step| c.all[i].efforts.get(step)) {
+                            <span>{words::effort(effort)}</span>
+                        }
+                        <span class="model-index digits">{if beside.charts { did.score.to_string() } else { format!("AA {}", did.score) }}</span>
+                    </div>
+                }
                 <button class="model-star" tabindex="-1" class:on={c.starred(i)} aria-pressed={c.starred(i).to_string()}
                     aria-label={if c.starred(i) { "Take from the favourites" } else { "Make it a favourite" }}
                     on:click={press(move |n| n.act(|d| d.star_model(i)))}>

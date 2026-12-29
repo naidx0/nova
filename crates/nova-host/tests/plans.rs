@@ -1225,8 +1225,10 @@ async fn an_agent_takes_a_plan_away_that_has_begun_and_its_turn_goes_on() {
     shop.start().await;
     let helper = shop.thread_of(0).await;
     shop.until("it is gone, and nothing works on it", |it| it.gone && !it.at_work()).await;
-    shop.w.ended(helper, 1).await;
-    assert_eq!(shop.w.ends(helper), [Why::Stopped]);
+    // It was stopped in its work, or its words were taken back before it had begun: both begin in the same moment.
+    let back = |w: &Window| w.all(helper).any(|it| matches!(&it.body, Body::Said(it) if it.sent == Sent::TakenBack));
+    shop.w.until("the helper rests", |w| !w.busy(helper) && (back(w) || !w.ends(helper).is_empty())).await;
+    assert_eq!(shop.w.ends(helper), if back(&shop.w) { vec![] } else { vec![Why::Stopped] });
     shop.w.ended(thing, ends + 1).await;
     assert_eq!(shop.w.ends(thing).last(), Some(&Why::Done), "its own turn was not cut off");
     assert_eq!(shop.w.words(thing).last(), Some(&"And I go on"));

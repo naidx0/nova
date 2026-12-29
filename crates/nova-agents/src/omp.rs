@@ -244,7 +244,9 @@ impl Agent for Omp {
             }
             // Without a word of Nova's it would take that of the person's own file.
             if !start.about.is_empty() || start.guarded {
-                add("--append-system-prompt", &start.about);
+                let own = if start.guarded { None } else { self.written(&start.folder) };
+                let both = own.and_then(|own| files.says(&format!("{}\n\n{own}", start.about)).ok());
+                add("--append-system-prompt", both.as_deref().unwrap_or(&start.about));
             }
             let speak = Speaks {
                 model: start.pick.model.clone(),
@@ -257,6 +259,15 @@ impl Agent for Omp {
             };
             talk::start(speak, program, args, start)
         })
+    }
+}
+
+impl Omp {
+    /// What the person wrote for all of their talks with it: of the project, else their own. It takes that only as long as
+    /// nobody else says something there.
+    fn written(&self, folder: &Path) -> Option<String> {
+        let places = [Some(folder.join(".omp")), self.kept()];
+        places.into_iter().flatten().find_map(|at| fs::read_to_string(at.join("APPEND_SYSTEM.md")).ok())
     }
 }
 
@@ -337,25 +348,32 @@ impl Files {
             // Nobody but the person sends a talk to another model.
             "retry": {"modelFallback": false},
             // Shared between threads, Nova's tools would act for the thread that was there first.
-            "mcp": {"shared": false},
+            // And with more than twelve tools a server would be one command of its shell.
+            "mcp": {"shared": false, "namespaceThreshold": 0},
             // It would ask with a page of HTML. Nova has a tool for that, the same for all agents.
             "ask": {"enabled": false},
+            // What each step is for, in the words of the model. It says so by itself only in its own terminal.
+            // The tools of a server stand beside its own. As commands of its shell it had to ask each for help first,
+            // and had none of them where the shell is shut.
+            "tools": {"intentTracing": true, "commands": false},
+            // Small pictures of long commands, made by a model for its own window.
+            "async": {"widgets": false},
         });
         if guarded {
             let is = |tool| if rights == Rights::Reads && CHANGES.contains(&tool) { "deny" } else { "prompt" };
             let all: Value = ASKED.map(|tool| (tool.to_owned(), Value::from(is(tool)))).into_iter().collect();
-            config["tools"] = json!({ "approval": all });
+            config["tools"]["approval"] = all;
             config["mcp"]["enableProjectConfig"] = false.into();
             config["memory"] = json!({"backend": "off"});
             config["web_search"] = json!({"enabled": false});
         } else if rights == Rights::Reads {
             // What only reads runs by itself. These are not even asked for.
             let no: Value = CHANGES.map(|tool| (tool.to_owned(), Value::from("deny"))).into_iter().collect();
-            config["tools"] = json!({ "approval": no });
+            config["tools"]["approval"] = no;
         } else if rights == Rights::All {
             // It adds this to what the person set there.
             let ask: Value = OUTSIDE.map(|tool| (tool.to_owned(), Value::from("prompt"))).into_iter().collect();
-            config["tools"] = json!({ "approval": ask });
+            config["tools"]["approval"] = ask;
         }
         // YAML takes JSON as it is.
         fs::write(files.0.join("config.yml"), config.to_string())?;
@@ -370,6 +388,13 @@ impl Files {
             fs::write(files.0.join("package.json"), json!({"name": "nova", "version": "1.0.0"}).to_string())?;
         }
         Ok(files)
+    }
+
+    /// Words that are too long for a command line, as a file.
+    fn says(&self, words: &str) -> io::Result<String> {
+        let at = self.0.join("about.md");
+        fs::write(&at, words)?;
+        Ok(at.to_string_lossy().into())
     }
 }
 
@@ -620,7 +645,8 @@ impl Speak for Speaks {
             "message_update" => self.streamed(&line, desk),
             "message_end" if line["message"]["role"] == "assistant" => self.wrote(&line, desk),
             "tool_execution_start" => {
-                self.call(text(&line["toolCallId"]), text(&line["toolName"]), line["args"].clone(), desk);
+                let input = meant(line["args"].clone(), &line["intent"]);
+                self.call(text(&line["toolCallId"]), text(&line["toolName"]), input, desk);
             }
             "tool_execution_update" => self.progress(&line, desk),
             "tool_execution_end" => self.came_of(&line, desk),
@@ -840,14 +866,14 @@ impl Speaks {
     fn call(&mut self, id: &str, name: &str, input: Value, desk: &mut Desk) {
         self.calls.insert(id.into(), (name.into(), input.clone()));
         if !silent(name) {
-            desk.call(id, begun(what(name, &input, desk)));
+            desk.call(id, begins(name, &input, desk));
         }
     }
 
     fn progress(&self, line: &Value, desk: &mut Desk) {
         let id = text(&line["toolCallId"]);
         let Some((name, input)) = self.calls.get(id) else { return };
-        if name != "bash" {
+        if !["bash", "eval"].contains(&&**name) {
             return;
         }
         // Each preview already contains the earlier output.
@@ -855,7 +881,7 @@ impl Speaks {
         let Some(last) = preview.lines().rev().find(|s| !s.trim().is_empty()) else { return };
         let result = words::one_line(&words::plain(last), 160);
         if !result.is_empty() {
-            desk.call(id, Call { out: words::said(preview), result, ..begun(what(name, input, desk)) });
+            desk.call(id, Call { out: words::said(preview), result, ..begins(name, input, desk) });
         }
     }
 
@@ -918,18 +944,23 @@ impl Speaks {
         }
     }
 
-    /// The tool outside of Nova that it asks for.
+    /// The tool outside of Nova that it asks for. It opens those out of a piece of code, and such a call has begun nowhere:
+    /// only its id says what it is.
     fn outside(&self, request: &Value) -> Option<&'static str> {
-        let (name, _) = self.calls.get(text(&request["toolCallId"])).filter(|_| request["approval"] == true)?;
-        OUTSIDE.into_iter().find(|it| it == name)
+        let id = text(&request["toolCallId"]);
+        let name = match id.strip_prefix("prelude-") {
+            Some(rest) => rest.split('-').next()?,
+            None => self.calls.get(id)?.0.as_str(),
+        };
+        OUTSIDE.into_iter().find(|it| *it == name && request["approval"] == true)
     }
 
     fn asked(&mut self, line: &Value, desk: &mut Desk) {
         let id = &line["id"];
-        if let Some(folder) = &self.kept
-            && line["approval"] == true
+        if line["approval"] == true
             && let Some((name, input)) = self.calls.get(text(&line["toolCallId"]))
-            && stays(folder, name, input, &desk.folder)
+            && (name.starts_with(OURS)
+                || self.kept.as_ref().is_some_and(|folder| stays(folder, name, input, &desk.folder)))
         {
             return self.answer(line.clone(), Answer::Allow, desk);
         }
@@ -1095,8 +1126,9 @@ impl Helper {
             }
             "thinking" => Event::Thought { part, more: words("thinking") },
             "toolCall" if !silent(text(&block["name"])) => {
-                let (id, name, input) = (words("id"), words("name"), block["arguments"].clone());
-                let call = begun(what(&name, &input, desk));
+                let input = meant(block["arguments"].clone(), &block["intent"]);
+                let (id, name) = (words("id"), words("name"));
+                let call = begins(&name, &input, desk);
                 self.calls.insert(id.clone(), (name, input));
                 Event::Call { part: id, call }
             }
@@ -1144,6 +1176,7 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         }
         _ => words::found(&said),
     };
+    let saw = if !failed { words::saw(list(&result["content"]).iter()) } else { String::new() };
     let result = match tool {
         Tool::Run if !failed || exit.is_some() => words::ran(printed, exit),
         _ if failed => words::one_line(&words::plain(&said), 80),
@@ -1153,7 +1186,27 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
     };
     let state = if failed { CallState::Failed } else { CallState::Done };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
-    Call { out, tool, target, result, state, changes, ..Call::default() }
+    Call { out, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
+}
+
+/// Where its model writes what a step is for. It takes that out of what the tool gets.
+const MEANT: &str = "i";
+
+fn meant(mut input: Value, intent: &Value) -> Value {
+    if let Some(all) = input.as_object_mut().filter(|_| intent.is_string()) {
+        all.insert(MEANT.into(), intent.clone());
+    }
+    input
+}
+
+/// "Reading the settings" of "Reading the settings: which model it takes".
+fn why(input: &Value) -> String {
+    let all = text(&input[MEANT]);
+    words::one_line(&words::plain(all.split_once(": ").map_or(all, |it| it.0)), 120)
+}
+
+fn begins(name: &str, input: &Value, desk: &Desk) -> Call {
+    Call { why: why(input), ..begun(what(name, input, desk)) }
 }
 
 impl Used {
@@ -1227,11 +1280,11 @@ fn edited<'a>(change: &'a str) -> &'a str {
     change.lines().find_map(file).unwrap_or_default().trim()
 }
 
+/// Nova's own tools. Nova knows by itself what each of them may do, and asks the person where it has to.
+const OURS: &str = "mcp__nova_";
+
 /// Whether a call keeps to the files of the folder. Whatever is not plainly so is no: then the person is asked.
 fn stays(folder: &Path, name: &str, input: &Value, seen: &words::Folder) -> bool {
-    if name.starts_with("mcp__nova_") {
-        return true;
-    }
     // Another name in there is one that Nova does not know.
     let known: &[&str] = match name {
         "read" => &["path"],
@@ -1326,6 +1379,19 @@ fn changes(name: &str, input: &Value, details: &Value) -> Option<Changes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_that_it_read_comes_with_the_call() {
+        let desk = Desk::new(words::Folder::new(std::path::Path::new("/work")));
+        let input = json!({"path": "/work/shot.png"});
+        let result = json!({"content": [{"type": "text", "text": "Read image file"},
+            {"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}]});
+        let call = came("read", &input, &result, false, &desk);
+        assert_eq!((&call.tool, &*call.target, &*call.saw), (&Tool::Read, "shot.png", "iVBORw0KGgo="));
+        assert_eq!(came("read", &input, &result, true, &desk).saw, "", "a read that failed saw nothing");
+        let given = came("mcp__cupshop_draw", &json!({}), &result, false, &desk);
+        assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
+    }
 
     #[test]
     fn no_to_a_choice_picks_nothing_even_when_an_option_is_called_that() {

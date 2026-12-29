@@ -1,5 +1,8 @@
 use crate::system;
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// With this set to a folder, everything stays in that folder and in a branch of the registry of its own.
 pub const TRY: &str = "NOVA_SETUP_TRY";
@@ -57,7 +60,7 @@ impl Places {
             root,
             shortcuts: folder.join("Start"),
             branch: format!(r"Software\nova-setup-try-{id}\"),
-            data: folder.join("app.trysequence.nova"),
+            data: work(&folder),
             name: format!("app.trysequence.nova-try-{id}"),
             shows: std::env::var("NOVA_SETUP_SHOWS")
                 .ok()
@@ -76,7 +79,7 @@ impl Places {
             root,
             shortcuts: PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Start Menu\Programs"),
             branch: String::new(),
-            data: local.join("app.trysequence.nova"),
+            data: work(&local),
             name: "app.trysequence.nova".into(),
             shows: SHOWS,
         })
@@ -93,14 +96,40 @@ impl Places {
             before,
             shortcuts: PathBuf::new(),
             branch: String::new(),
-            data: library.join("app.trysequence.nova"),
+            data: work(&library),
             name: "app.trysequence.nova".into(),
             shows: SHOWS,
         })
     }
 }
 
+/// Whoever had Nova before it was given out has their work under the name of then. It stays there: the sessions and sign-ins
+/// of the agents know it by its path.
+fn work(at: &Path) -> PathBuf {
+    let (now, before) = (at.join("app.trysequence.nova"), at.join("nova-work-new"));
+    if !now.exists() && before.join("nova.db").is_file() { before } else { now }
+}
+
 /// Whoever dragged Nova to all programs of a Mac looks for it there, and has only that one. Else it goes to their own.
 fn door(all: PathBuf, own: PathBuf) -> (PathBuf, Option<PathBuf>) {
     if system::ours(&all.join(system::PROGRAM)) { (all, Some(own)) } else { (own, None) }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_work_from_before_is_the_work_and_never_in_place_of_newer_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = || Places::in_folder(folder.path().into()).data;
+        let (now, before) = (folder.path().join("app.trysequence.nova"), folder.path().join("nova-work-new"));
+        std::fs::create_dir(&before).unwrap();
+        assert_eq!(data(), now, "there is no work in it");
+        std::fs::write(before.join("nova.db"), "").unwrap();
+        assert_eq!(data(), before);
+        std::fs::create_dir(&now).unwrap();
+        assert_eq!(data(), now);
+    }
 }

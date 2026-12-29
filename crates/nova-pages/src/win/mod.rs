@@ -297,13 +297,17 @@ impl Drop for Pages {
     fn drop(&mut self) {
         self.0.small_ends(None);
         self.0.no_lines();
-        self.0.makes_last_now();
+        let quit = self.0.makes_last_now();
         self.close_all();
         // SAFETY: after this nobody holds the pointer to `Inner` any more.
         unsafe {
             let _ = RemoveWindowSubclass(self.0.window, Some(on_window), self.0.own.0 as usize);
             SetWindowLongPtrW(self.0.own, GWLP_USERDATA, 0);
             let _ = DestroyWindow(self.0.own);
+            // Posting it inside the loop that keeps sign-ins would let that loop take it again.
+            if let Some(code) = quit {
+                PostQuitMessage(code);
+            }
         }
     }
 }
@@ -371,7 +375,8 @@ impl Inner {
 
     /// Nova closes, and what a site renewed a moment ago is to last too. The engine answers in milliseconds, or never. A page
     /// that sleeps renewed nothing since, and answers nobody.
-    fn makes_last_now(&self) {
+    fn makes_last_now(&self) -> Option<i32> {
+        let mut quit = None;
         let (open, end) = (Rc::new(Cell::new(0)), Instant::now() + Duration::from_secs(1));
         for page in self.pages.borrow().iter().filter(|it| it.uses() == Profile::Mine && it.asleep.get().is_none()) {
             page.lasts_now(&page.shared.board().address.clone(), open.clone());
@@ -382,13 +387,16 @@ impl Inner {
                 let mut message = MSG::default();
                 MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
                 while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    if message.hwnd != self.window {
+                    if message.message == WM_QUIT {
+                        quit = Some(message.wParam.0 as i32);
+                    } else if message.hwnd != self.window {
                         let _ = TranslateMessage(&message);
                         DispatchMessageW(&message);
                     }
                 }
             }
         }
+        quit
     }
 
     fn gone(self: &Rc<Self>, id: PageId) {

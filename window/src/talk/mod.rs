@@ -50,6 +50,8 @@ mod may;
 mod passed;
 mod prints;
 pub mod projects;
+#[cfg(test)]
+mod read_tests;
 mod retired;
 pub mod rows;
 pub mod sees;

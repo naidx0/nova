@@ -51,6 +51,9 @@
 .file-picture .file-stage { inset: 8px 20px 48px; }
 .file-on-light .file-stage { background: var(--words); }
 .file-size { position: absolute; left: 0; right: 0; bottom: 12px; display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--words3); font: var(--second); text-align: center; font-variant-numeric: tabular-nums; }
+.file-size .icon { width: 28px; height: 28px; margin: 0 -8px; }
+.file-size .icon:disabled { opacity: 0.35; }
+.file-back .ico { transform: rotate(180deg); }
 .file-foot { position: absolute; left: 0; right: 0; bottom: 20px; display: flex; justify-content: center; pointer-events: none; }
 .file-tools { background: var(--raised); pointer-events: auto; }
 

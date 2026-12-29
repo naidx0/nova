@@ -33,6 +33,21 @@ fn world() -> (tempfile::TempDir, World) {
     (data, world)
 }
 
+#[test]
+fn keeping_sign_ins_leaves_quit_for_the_window() {
+    use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, WM_QUIT};
+
+    let (_data, w) = world();
+    w.open_as(Profile::Mine, "/count");
+    // SAFETY: only this test thread uses its queue.
+    unsafe { PostQuitMessage(37) };
+    drop(w.pages);
+    let mut message = MSG::default();
+    // SAFETY: the same queue, without waiting forever if the page took the message.
+    assert!(unsafe { PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+    assert_eq!(message.wParam.0, 37);
+}
+
 /// The person's mouse on the page, as the window hands it over.
 fn touch(w: &World, page: PageId, does: Does, at: (i32, i32)) {
     let held = [matches!(does, Does::Down(Button::Left)), false, false];

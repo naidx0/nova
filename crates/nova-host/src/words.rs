@@ -88,6 +88,12 @@ pub fn doing(call: &Call) -> (Work, String) {
     (work, clip(format!("{verb} {what}").trim_end(), LINE))
 }
 
+/// The same for a person: what it is for, when its agent said so. Another agent is told what was really done.
+pub fn doing_for(call: &Call) -> (Work, String) {
+    let (work, does) = doing(call);
+    (work, if call.why.is_empty() { does } else { line(&call.why) })
+}
+
 pub fn line(text: &str) -> String {
     clip(&plain_line(text), LINE)
 }

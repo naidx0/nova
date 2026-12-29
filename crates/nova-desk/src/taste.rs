@@ -16,7 +16,7 @@ use crate::{Desk, Out};
 
 pub const PIECE: &str = "taste";
 /// The pieces that are the same in every window of the person, by their names.
-pub const SHARED: [&str; 2] = [PIECE, STARS];
+pub const SHARED: [&str; 3] = [PIECE, STARS, crate::chart::INDEX];
 
 /// Up to the first of these files all of it lay among the places, under the same names.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

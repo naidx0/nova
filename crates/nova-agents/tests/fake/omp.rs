@@ -240,7 +240,8 @@ impl Omp {
         let from = line["fromByte"].as_u64().unwrap_or(0);
         let says =
             |content: Value| json!({"role": "assistant", "provider": "ollama", "model": "tiny", "content": content});
-        let ls = json!({"type": "toolCall", "id": "l1", "name": "bash", "arguments": {"command": "ls"}});
+        let ls = json!({"type": "toolCall", "id": "l1", "name": "bash", "arguments": {"command": "ls"},
+            "intent": "Counting: the files"});
         let messages = match from {
             0 if self.text.starts_with("sends") => json!([{"role": "user", "content": "Look at the pear."}]),
             _ if self.text != "peek" => json!([]),
@@ -392,19 +393,26 @@ impl Omp {
             return self.over("completed", Value::Null);
         }
         let id = format!("b{}", self.again);
-        self.call(&id, "browser", json!({"url": "https://example.com"}));
+        // The real one (19.8.8) opens it out of a piece of code: the call that asks has begun nowhere, and names the one it is in.
+        self.call(&id, "eval", json!({"language": "js", "code": "await browser.open('https://example.com')"}));
+        let inner = format!("prelude-browser-0c5e-{}", self.again);
         // One that was set to ask offers no yes for the session.
         send(event(
             "extension_ui_request",
-            json!({"id": id, "method": "select", "title": "Allow browser?", "approval": true, "toolCallId": id,
-                "options": ["Approve", "Deny"]}),
+            json!({"id": id, "method": "select", "title": "Allow tool: browser", "approval": true, "toolCallId": inner,
+                "parentToolCallId": id, "options": ["Approve", "Deny"]}),
         ));
     }
 
     fn call(&mut self, id: &str, name: &str, args: Value) {
         let block = json!({"type": "toolCall", "id": id, "name": name, "arguments": {}});
         send(self.update(json!({"type": "toolcall_start", "contentIndex": 1, "block": block})));
-        send(event("tool_execution_start", json!({"toolCallId": id, "toolName": name, "args": args})));
+        let mut began = json!({"toolCallId": id, "toolName": name, "args": args});
+        // It takes the reason out of what the tool gets, and gives none unless it was told to.
+        if self.settings()["tools"]["intentTracing"] == true {
+            began["intent"] = "Checking the till: all of it".into();
+        }
+        send(event("tool_execution_start", began));
     }
 
     fn came(id: &str, name: &str, text: &str, details: Value, failed: bool) {

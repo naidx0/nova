@@ -486,6 +486,9 @@ pub fn short(tool: &Tool, target: &str) -> String {
 
 /// One thing that the agent does or did: "Running npm test". While it does not say yet on what: "Editing a file".
 pub fn line(call: &Call) -> String {
+    if let Some(why) = purpose(call) {
+        return why.into();
+    }
     let thing = short(&call.tool, &call.target);
     let verb = verb(&call.tool, call.state);
     let some = match call.tool {
@@ -635,13 +638,10 @@ pub fn many_of(tool: &Tool, calls: &[&Call]) -> String {
     }
 }
 
-/// A command longer than this is said by what it is for, when its agent said that.
-const LONG: usize = 40;
-
-/// What a long command is for, in place of all of it.
+/// What a step is for, in the words of its agent. It stands there in place of the tool and what it was used on, which a
+/// press shows.
 pub fn purpose(call: &Call) -> Option<&str> {
-    (call.tool == Tool::Run && !call.why.is_empty() && short(&call.tool, &call.target).chars().count() > LONG)
-        .then_some(&*call.why)
+    Some(&*call.why).filter(|why| !why.is_empty())
 }
 
 /// The lines that it changed. Those in the file of a drawing say nothing to a person.

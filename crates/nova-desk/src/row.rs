@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use crate::{
     View,
-    chat::{Chat, File, Made, Part, RowId, State, was_stopped},
+    chat::{Chat, File, Made, Part, RowId, State, read_picture, was_stopped},
     hops::Passed,
     words,
 };
@@ -58,6 +58,8 @@ pub enum Is<'a> {
     Rest {
         steps: usize,
         kinds: Vec<Line<'a>>,
+        /// The pictures that were read in them, oldest first.
+        reads: Vec<Shot<'a>>,
         about: &'a str,
         open: bool,
     },
@@ -79,6 +81,7 @@ pub enum Is<'a> {
         says: &'a str,
         failed: Option<&'a str>,
         changes: Option<Changes>,
+        reads: Vec<Shot<'a>>,
         open: bool,
     },
     /// What came out of a turn to be looked at, each by its address.
@@ -178,12 +181,47 @@ pub struct Line<'a> {
     pub looks: Option<[bool; 2]>,
     /// Pictures of what it looked at, oldest first: each with its file, what the step did there and what that is called.
     pub pictures: Vec<(&'a str, &'a str, String)>,
+    /// The pictures that it read, oldest first: the same file twice when it was read twice.
+    pub reads: Vec<Shot<'a>>,
+    /// They stand at the line that this one is under.
+    pub shown: bool,
     /// The setting or routine that it changed, or proposes to.
     pub set: Option<&'a nova_model::tools::Set>,
     /// What it did on a drawing: a press shows it there.
     pub drew: Option<&'a nova_model::tools::Drew>,
     /// It sorted something in the Inbox: whether that was taken back, and until then the number that does it.
     pub sorted: Option<(bool, Option<i64>)>,
+}
+
+/// A picture that an agent saw, as it was then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot<'a> {
+    /// The copy that was kept, on the computer of its agent.
+    pub kept: &'a str,
+    /// The file that it read. Empty: a tool gave the picture, or it is of a page.
+    pub path: &'a str,
+    /// What gave it then.
+    pub name: String,
+}
+
+/// The one that belongs to the line of its step.
+pub(crate) fn shot(item: &Item) -> Option<Shot<'_>> {
+    seen(item).filter(|_| read_picture(item).is_some())
+}
+
+pub(crate) fn seen(item: &Item) -> Option<Shot<'_>> {
+    match &item.body {
+        Body::Call(call) => {
+            let (kept, reads) = (call.picture.as_deref()?, call.tool == Tool::Read);
+            let name = if reads { String::new() } else { words::short(&call.tool, &call.target) };
+            Some(Shot { kept, path: if reads { &call.target } else { "" }, name })
+        }
+        Body::Did(did) => {
+            let kept = did.picture.as_deref().filter(|it| did.no.is_none() && !it.is_empty())?;
+            Some(Shot { kept, path: "", name: words::named(did) })
+        }
+        _ => None,
+    }
 }
 
 impl<'a> Line<'a> {
@@ -409,7 +447,8 @@ fn together<'a>(line: &mut Line<'a>, all: &[&'a Item]) {
         }
         let (long, said) = match &item.body {
             Body::Call(call) => {
-                if let Some(path) = &call.picture {
+                line.reads.extend(shot(item));
+                if let Some(path) = call.picture.as_ref().filter(|_| call.tool.is_outside()) {
                     line.looks = Some([false, false]);
                     line.pictures.push((
                         path,
@@ -542,13 +581,17 @@ impl Chat {
         }
     }
 
+    fn shots(&self, places: &[u64]) -> Vec<Shot<'_>> {
+        places.iter().filter_map(|n| shot(self.at(*n)?)).collect()
+    }
+
     /// `sending` says whether an act about this item has no answer yet.
     pub(crate) fn row(&self, at: usize, sending: impl Fn(&Item) -> bool, wall: Wall) -> Option<Row<'_>> {
         let (slot, item, typed) = self.slot_item(at)?;
         let mut all = vec![item];
         let mut is = match self.made(slot.id) {
             Some(Made::Fold { took, about, open }) => Is::Fold { took: *took, about, open: *open },
-            Some(Made::Rest { steps, kinds, about, open }) => {
+            Some(Made::Rest { steps, kinds, reads, about, open }) => {
                 let line = |n: &u64| match is(self.at(*n)?, self.thing, false, wall) {
                     // Only what its sign needs. What it says may change without this line.
                     Is::Work(Line { tool, did, to, looks, whole, .. }) => {
@@ -558,16 +601,20 @@ impl Chat {
                     }
                     _ => None,
                 };
-                Is::Rest { steps: *steps, kinds: kinds.iter().filter_map(line).collect(), about, open: *open }
+                let kinds = kinds.iter().filter_map(line).collect();
+                // Open it leaves them to the lines under it.
+                let reads = if *open { vec![] } else { self.shots(reads) };
+                Is::Rest { steps: *steps, kinds, reads, about, open: *open }
             }
             Some(Made::Files(files)) => Is::Files(files),
             Some(Made::Chapter { name, wrong, figure, changes, open }) => {
                 Is::Chapter { name, wrong: *wrong, figure, changes: *changes, open: *open }
             }
-            Some(Made::Kind { says, failed, changes, open }) => {
+            Some(Made::Kind { says, failed, changes, reads, open }) => {
                 let tool = if let Body::Call(call) = &item.body { Some(&call.tool) } else { None };
                 let did = if let Body::Did(did) = &item.body { Some(did) } else { None };
-                Is::Kind { tool, did, says, failed: failed.as_deref(), changes: *changes, open: *open }
+                let (failed, reads) = (failed.as_deref(), self.shots(reads));
+                Is::Kind { tool, did, says, failed, changes: *changes, reads, open: *open }
             }
             Some(Made::Job { away, open, .. }) => Is::Job { away: *away, open: *open },
             Some(Made::Says(text)) => Is::Words { text, live: false },
@@ -589,6 +636,7 @@ impl Chat {
             Is::Work(line) => {
                 line.open = self.is_open(slot.id);
                 line.thoughts = slot.thoughts;
+                line.shown = read_picture(item).is_some() && self.is_under(at);
                 together(line, &all);
                 line.changes = line.changes.filter(|it| !self.is_counted_below(item.n, *it));
                 if slot.inside > 0 {

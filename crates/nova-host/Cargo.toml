@@ -73,10 +73,12 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 ring = "0.17"
 url = "2"
 zeroize = "1"
-# A real agent in a real window, by hand: examples/window.rs.
-nova-windows = { path = "../nova-windows" }
 # To look into the file from outside.
 rusqlite = { version = "0.44", features = ["bundled", "uuid"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dev-dependencies]
+# A real agent in a real window, by hand: examples/window.rs. Linux, where the free machines are quickest, has no such windows.
+nova-windows = { path = "../nova-windows" }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }

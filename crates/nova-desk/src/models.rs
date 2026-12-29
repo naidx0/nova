@@ -91,6 +91,8 @@ pub struct Choosing {
     on: Option<InList>,
     pub chosen: Option<usize>,
     pub effort: usize,
+    /// Each model's last setting, first from its latest thread, then from this comparison.
+    pub(crate) compared: Vec<usize>,
     /// How long ago each was used, of those that were.
     used: Vec<Option<usize>>,
     /// Those that stand on top: the one that was chosen when the list opened, and those that were used last.
@@ -346,7 +348,9 @@ impl Choosing {
 
     fn choose(&mut self, i: usize) {
         let step = self.efforts().get(self.effort).cloned();
-        if self.chosen.replace(i).is_none() {
+        if let Some(was) = self.chosen.replace(i) {
+            self.compared[was] = self.effort;
+        } else {
             self.effort = self.efforts().len() / 2;
         }
         // The same step by its name; else as far as this one goes.
@@ -589,6 +593,14 @@ impl Desk {
             .iter()
             .map(|m| picks.iter().position(|(_, p)| m.computer == h && p.agent == m.agent && p.model == m.id))
             .collect();
+        let compared = all
+            .iter()
+            .zip(&used)
+            .map(|(m, last)| {
+                let effort = last.and_then(|i| picks[i].1.effort.as_ref());
+                m.efforts.iter().position(|e| Some(e) == effort).unwrap_or(m.usual)
+            })
+            .collect();
         let stood = |i: usize| used[i].is_some() || chosen == Some(i) && !picks.is_empty();
         let mut last: Vec<usize> = (0..all.len()).filter(|i| all[*i].signed_in && stood(*i)).collect();
         last.sort_by_key(|i| (chosen != Some(*i), used[*i]));
@@ -598,8 +610,19 @@ impl Desk {
         if computers.iter().all(|it| it.0 == self.home()) {
             computers.clear();
         }
-        let mut new =
-            Choosing { thing, asks, all, chosen, effort, used, last, providers, computers, ..Choosing::default() };
+        let mut new = Choosing {
+            thing,
+            asks,
+            all,
+            chosen,
+            effort,
+            compared,
+            used,
+            last,
+            providers,
+            computers,
+            ..Choosing::default()
+        };
         new.group(&self.stars);
         let first = || new.providers.iter().position(|it| it.usable);
         new.open = chosen.and_then(|i| new.provider_of(i)).or_else(first);

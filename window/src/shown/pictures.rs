@@ -1,7 +1,6 @@
 //! Pictures of the project in an answer: two of the same thing with a line to pull between how it was and how it is, or
 //! several in one row, of which a press opens one large. They are read once and kept small.
 
-use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
 use nova_model::ThingId;
@@ -9,6 +8,7 @@ use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ui};
 
 use super::picks::{named, within};
 use crate::files::{self, Got, Seen, Stage, sized};
+use crate::lately::Lately;
 use crate::nova::Nova;
 use crate::press::{hand, open, taken};
 use crate::start::Icon;
@@ -17,10 +17,13 @@ use crate::start::Icon;
 pub const TWO: &str = "compare";
 pub const ROW: &str = "pictures";
 
-/// So many points a picture is read for.
+/// So many points a picture is read for, and the most that one of two and one in a row has.
 const LARGE: [f32; 2] = [760.0, 520.0];
-/// So many are kept.
+const OF_TWO: [f32; 2] = [800.0, 520.0];
+const IN_A_ROW: [f32; 2] = [360.0, 150.0];
+/// So many are kept, and so many bytes of them.
 const KEPT: usize = 32;
+const WEIGH: usize = 24 << 20;
 
 /// `shots/before.png | Before`.
 #[derive(Debug, PartialEq)]
@@ -45,11 +48,11 @@ enum Is {
     Gone,
 }
 
+/// A file, and for how many dots there is room.
+type Wants = (PathBuf, [u32; 2]);
+
 #[derive(Default)]
-pub struct Shots {
-    all: HashMap<PathBuf, Is>,
-    arrival: VecDeque<PathBuf>,
-}
+pub struct Shots(Lately<Wants, Is, KEPT, WEIGH>);
 
 /// Where the line stands, and whether a hand is on it.
 struct Pulls {
@@ -119,49 +122,70 @@ pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, thing: ThingId) {
         if let Some(part) = doc.closest(shot, ".part") {
             doc.set_state(part, Of(thing));
         }
-        let path = files::find(nova, thing, &name);
-        match path.as_ref().map(|it| nova.see::<Shots>().all.get(it)) {
+        let room = if doc.closest(shot, ".part-row").is_some() { IN_A_ROW } else { OF_TWO };
+        let dots = room.map(|it| (it * files::fine(nova)) as u32);
+        let wants = files::find(nova, thing, &name).map(|path| (path, dots));
+        match wants.as_ref().map(|it| nova.see::<Shots>().0.get(it, nova.clock)) {
             None => fills(doc, shot, &Is::Gone),
-            Some(Some(is)) => fills(doc, shot, &is.clone()),
+            Some(Some(is)) => fills(doc, shot, is),
+            // One that stands there needs no other copy of itself.
+            Some(None) if doc.painted::<Stage>(shot).is_some() => {}
             Some(None) => {
-                let path = path.clone().unwrap_or_default();
-                hand(doc, move |n| asks(n, path));
+                let wants = wants.clone().unwrap_or_default();
+                hand(doc, move |n| asks(n, wants));
             }
         }
-        doc.set_state(shot, File(path));
+        doc.set_state(shot, File(wants));
     }
 }
 
 /// Which file it shows.
-struct File(Option<PathBuf>);
+struct File(Option<Wants>);
 
-fn asks(nova: &mut Nova, path: PathBuf) {
-    if nova.see::<Shots>().all.contains_key(&path) {
+fn asks(nova: &mut Nova, wants: Wants) {
+    if nova.see::<Shots>().0.contains_key(&wants) {
         return;
     }
-    nova.quiet::<Shots>().all.insert(path.clone(), Is::Asked);
+    let now = nova.clock;
+    nova.quiet::<Shots>().0.put(wants.clone(), Is::Asked, 0, now);
     let (post, data) = (nova.post(), nova.data.clone());
     std::thread::spawn(move || {
-        let is = match sized(&path, &data, LARGE) {
-            Some(Got::Picture(seen)) => Is::There(Box::new(seen)),
+        let is = match sized(&wants.0, &data, LARGE) {
+            Some(Got::Picture(seen)) => Is::There(Box::new(seen.fitting(wants.1.map(|it| it as f32)))),
             _ => Is::Gone,
         };
-        post.send(move |n| came(n, path, is));
+        post.send(move |n| came(n, wants, is));
     });
 }
 
-fn came(nova: &mut Nova, path: PathBuf, is: Is) {
-    let shots = nova.quiet::<Shots>();
-    shots.all.insert(path.clone(), is.clone());
-    shots.arrival.push_back(path.clone());
-    if shots.arrival.len() > KEPT
-        && let Some(oldest) = shots.arrival.pop_front()
-    {
-        shots.all.remove(&oldest);
-    }
+/// How many dots each has that is kept here.
+#[cfg(test)]
+pub fn copies(nova: &Nova) -> Vec<[u32; 2]> {
+    let dots = |is: &Is| match is {
+        Is::There(it) => {
+            if let files::Drawn::Dots(it) = &it.is {
+                Some([it.width, it.height])
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    nova.see::<Shots>().0.values().filter_map(dots).collect()
+}
+
+/// Before each picture.
+pub fn rest(nova: &mut Nova) {
+    let now = nova.clock;
+    nova.quiet::<Shots>().0.rests(now, |_| false);
+}
+
+fn came(nova: &mut Nova, wants: Wants, is: Is) {
+    let (now, weighs) = (nova.clock, if let Is::There(it) = &is { it.weighs() } else { 0 });
+    nova.quiet::<Shots>().0.put(wants.clone(), is.clone(), weighs, now);
     nova.later(move |doc, _| {
         for shot in doc.query_all(".part-shot").unwrap_or_default() {
-            if doc.state::<File>(shot).is_some_and(|it| it.0.as_ref() == Some(&path)) {
+            if doc.state::<File>(shot).is_some_and(|it| it.0.as_ref() == Some(&wants)) {
                 fills(doc, shot, &is);
             }
         }

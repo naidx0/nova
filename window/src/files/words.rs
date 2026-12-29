@@ -14,7 +14,7 @@ use stencil_ui::gfx::Size;
 use stencil_ui::{Document, NodeId, ScrollBlock, Tag, ui};
 
 use super::read::{Drawn, Got, SIDE, Seen};
-use super::{Files, Place, body_id, folders, lies_in, path, says_all};
+use super::{Files, Place, body_id, fine, folders, lies_in, path, says_all};
 use crate::all;
 use crate::areas::Area;
 use crate::float::Under;
@@ -178,6 +178,8 @@ fn facts(text: &str) -> usize {
 }
 
 const OUTSIDE: &str = "This picture lies outside of the project.";
+/// No picture stands wider than the words, in points.
+const COLUMN: f32 = 780.0;
 
 /// One that it names is read away from the window. When it is written again, all is read again.
 fn ask(nova: &mut Nova, thing: ThingId, name: String) {
@@ -194,9 +196,10 @@ fn ask(nova: &mut Nova, thing: ThingId, name: String) {
     {
         also.push(file.clone());
     }
-    let (post, folders) = (nova.post(), folders(nova, thing));
+    let (post, folders, wide) = (nova.post(), folders(nova, thing), COLUMN * fine(nova));
     std::thread::spawn(move || {
         let seen = if lies_in(&folders, &file) { Seen::read(&file, SIDE / 2) } else { Err(OUTSIDE.into()) };
+        let seen = seen.map(|it| it.fitting([wide, f32::MAX]));
         post.send(move |n| n.my::<Came>().0.push((thing, name, seen)));
     });
 }

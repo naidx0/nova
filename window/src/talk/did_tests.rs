@@ -121,6 +121,39 @@ fn no_line_has_the_name_of_a_tool_in_it() {
     assert!(first >= all, "each has a sign: {first} for {all}");
 }
 
+/// Steps with a sentence of their agent, and one without.
+fn with_why() -> Vec<Body> {
+    let of = |tool: Tool, target: &str, why: &str, state| {
+        let Body::Call(call) = call(tool, target, state) else { unreachable!() };
+        Body::Call(Call { why: why.into(), ..call })
+    };
+    let done = CallState::Done;
+    vec![
+        of(Tool::Run, "npm test -- till", "Run the tests of the till", done),
+        of(Tool::Run, "rg -n 'round' src | sort | uniq -c", "Find everybody who rounds", done),
+        of(Tool::Read, "src/receipt.ts", "", done),
+        of(Tool::Run, "npm test", "Run all tests once more", CallState::Failed),
+    ]
+}
+
+#[test]
+fn a_step_says_what_it_is_for() {
+    let mut s = shows(with_why(), true);
+    for what in [".took", ".steps-more"] {
+        for it in s.all(what) {
+            s.window.ui.click(it);
+            s.run(400.0);
+        }
+    }
+    let says = s.says(".work-line");
+    for why in ["Run the tests of the till", "Find everybody who rounds", "Run all tests once more", "receipt.ts"] {
+        assert!(says.contains(why), "{why}: {says:?}");
+    }
+    let sizes = [(1440.0, 900.0), (480.0, 900.0)];
+    s.shots("why-opened", &sizes, 400.0);
+    shows(with_why(), false).shots("why-at-work", &sizes, 400.0);
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_what_an_agent_did() {

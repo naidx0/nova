@@ -21,6 +21,7 @@ use stencil_model::{Texture, Textures};
 use stencil_ui::color::PremulRgba8;
 use stencil_ui::gfx::{ImageData, ImageFormat, Size};
 
+use super::fits::{fills, fits};
 use super::{Blender, came};
 use crate::nova::Post;
 use crate::plugs::{self, Plugged};
@@ -65,14 +66,48 @@ impl Got {
     /// What a picture takes in memory. Words and rows are small beside it.
     pub fn weighs(&self) -> usize {
         match self {
-            Got::Picture(Seen { is: Drawn::Dots(it), .. }) => it.bytes.len(),
+            Got::Picture(it) => it.weighs(),
             Got::Plug(it) => it.size,
             _ => 0,
+        }
+    }
+
+    /// To let go of it gives nothing back: somebody else has it too, or it is small.
+    pub fn is_held(&self) -> bool {
+        match self {
+            Got::Picture(Seen { is: Drawn::Dots(it), .. }) => Arc::strong_count(it) > 1,
+            Got::Plug(it) => Arc::strong_count(it) > 1,
+            _ => true,
         }
     }
 }
 
 impl Seen {
+    pub fn weighs(&self) -> usize {
+        if let Drawn::Dots(it) = &self.is { it.bytes.len() } else { 0 }
+    }
+
+    /// With no more dots than a place has. It still says how large it is as a file.
+    pub fn fitting(mut self, place: [f32; 2]) -> Self {
+        if let Drawn::Dots(it) = &self.is
+            && let Some(small) = fits(it, place)
+        {
+            self.is = Drawn::Dots(Arc::new(small));
+        }
+        self
+    }
+
+    /// With no more dots than a place has that it fills from the top, and without what lies under the foot of it.
+    pub fn filling(mut self, place: [f32; 2]) -> Self {
+        if let Drawn::Dots(it) = &self.is
+            && let Some(small) = fills(it, place)
+        {
+            self.size = Size::new(small.width as f32, small.height as f32);
+            self.is = Drawn::Dots(Arc::new(small));
+        }
+        self
+    }
+
     pub fn dots(bitmap: PremulBitmap) -> Self {
         let on_light = Backdrop::of(&bitmap, |it| it) == Backdrop::Light;
         let (width, height) = (bitmap.width, bitmap.height);

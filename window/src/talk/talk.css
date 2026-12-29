@@ -268,6 +268,18 @@
 .sees-small .seen-shot { width: 240px; height: 150px; padding: 0; border-radius: var(--r-row); }
 .seen-shot:hover, .seen-old:hover { opacity: 0.9; }
 .seen-stage { position: absolute; inset: 0; }
+/* The pictures that were read, under the line that says so. Each place has its size before there is a picture. */
+.read-shots { display: flex; align-items: center; gap: 6px; padding: 4px 0 8px 26px; }
+.read-shots.read-none { display: none; }
+.seen-shot.read-newest { background: var(--raised); width: 240px; height: 150px; padding: 0; margin: 0; border-radius: var(--r-row); }
+.read-tiny { position: relative; flex: none; width: 56px; height: 40px; background: var(--raised); overflow: hidden; border-radius: var(--r-strip); transition: opacity var(--goes) var(--lands); }
+.read-tiny:hover { opacity: 0.85; }
+.read-tiny:focus-visible { outline-offset: 2px; }
+.read-more { height: 40px; padding: 0 8px; font: var(--second); color: var(--words3); }
+.read-more:hover { color: var(--words); }
+.read-gone { font: var(--second); color: var(--words3); }
+.if-few-shots { display: none; }
+@container pane (max-width: 640px) { .read-tiny.if-room, .if-wide-shots { display: none; } .if-few-shots { display: block; } }
 .seen-ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: radial-gradient(circle closest-side, transparent 78%, var(--hand) 90%, transparent 100%); opacity: 0; animation: seen-ring var(--rings) var(--lands); }
 @keyframes seen-ring { from { opacity: 0.9; transform: scale(0.3); } }
 @media (prefers-reduced-motion: reduce) { .seen-ring { animation: none; } }
@@ -944,6 +956,7 @@ a.named:hover { background: var(--pressed); }
 .models { max-height: 100%; width: min(560px, calc(100vw - 16px)); display: flex; gap: 14px; padding: 10px; border-radius: var(--r-sheet); }
 /* Beside a chart the names have less room, and the word beside the slider is its step. */
 .models.both { width: min(704px, calc(100vw - 16px)); gap: 10px; padding: 8px; }
+.models.both.ranked { width: min(796px, calc(100vw - 16px)); }
 .both .models-all { flex-basis: 176px; }
 .both.lines .models-all { flex-basis: 320px; }
 .both .hard { margin-top: 4px; }
@@ -987,6 +1000,9 @@ a.named:hover { background: var(--pressed); }
 .models-all > :first-child > .model-row { margin-top: 12px; }
 .models-none { padding: 14px 10px; font: var(--second); color: var(--on-glass); }
 .model-one { flex: 1; min-width: 0; display: flex; align-items: center; height: 26px; padding-left: 10px; }
+.model-result { flex: none; display: flex; align-items: center; gap: 10px; font: var(--second); color: var(--words3); }
+.model-index { min-width: 18px; text-align: right; color: var(--words2); }
+.model-row.on .model-index { color: var(--words); }
 .model-star { flex: none; display: grid; place-items: center; width: 26px; height: 26px; color: var(--words2); opacity: 0; }
 .model-star svg { width: 16px; height: 16px; }
 .model-row:hover .model-star, .model-star.on, .model-star:focus-visible { opacity: 1; }
@@ -1001,6 +1017,7 @@ a.named:hover { background: var(--pressed); }
 /* Up is better at work, right costs more. How large the field is, `chart.rs` says. */
 .chart { position: relative; flex: none; padding-left: 40px; color: var(--words3); font: var(--second); }
 .chart-score { position: absolute; left: 0; top: 0; }
+.chart-score.index { position: static; height: 22px; color: var(--words2); }
 /* The colour of each maker, only here. */
 .by-anthropic { --by: var(--claude); }
 .by-openai { --by: var(--codex); }

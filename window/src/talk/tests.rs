@@ -9845,21 +9845,78 @@ fn a_picture_that_was_read_late_comes_and_a_broken_one_goes() {
     opens_a_turn(&mut s, all);
     s.until("the first of three", |s| drawn(s) == [true, false, false]);
     s.run(1_000.0);
-    super::sees::was_read(&mut s.window.nova, (slow.clone(), true), read(&slow));
+    super::sees::was_read(&mut s.window.nova, (slow.clone(), 1), read(&slow));
     s.until("the late one", |s| drawn(s) == [true, true, false]);
     // This one ends while its place is folded away.
     s.press(".seen-strip .more-steps");
     s.until("all five", |s| drawn(s) == [false, true, true, true, false]);
     s.press(".seen-strip .more-steps");
     s.run(300.0);
-    super::sees::was_read(&mut s.window.nova, (first.clone(), true), read(&first));
+    super::sees::was_read(&mut s.window.nova, (first.clone(), 1), read(&first));
     s.run(300.0);
     s.press(".seen-strip .more-steps");
     s.until("it was read meanwhile", |s| drawn(s) == [true, true, true, true, false]);
     s.press(".seen-strip .more-steps");
     s.run(1_000.0);
-    super::sees::was_read(&mut s.window.nova, (broken, true), None);
+    super::sees::was_read(&mut s.window.nova, (broken, 1), None);
     s.until("the broken one is gone", |s| drawn(s) == [true, true, true]);
+}
+
+/// What stands there is with the graphics. Nova's own copy, for who goes to and fro, goes after a while, and then the file is
+/// read again.
+#[test]
+fn a_picture_that_an_agent_looked_at_stands_there_without_a_copy_of_it() {
+    use super::sees::copies;
+    let mut s = Screen::new();
+    let all = looked_and_failed(&s, 5);
+    opens_a_turn(&mut s, all);
+    let drawn = |s: &Screen| {
+        s.all(".seen-stage").into_iter().filter(|it| super::sees::drawn(&s.window.ui, *it).is_some()).count()
+    };
+    s.until("the last three", |s| drawn(s) == 3);
+    assert_eq!(copies(&s.window.nova).len(), 3);
+    s.jump(crate::lately::STAYS + 1.0);
+    assert_eq!((drawn(&s), copies(&s.window.nova).len()), (3, 0));
+    for again in 0..2 {
+        s.press(".seen-strip .more-steps");
+        s.until("all five", |s| drawn(s) == 5);
+        s.press(".seen-strip .more-steps");
+        s.run(1_000.0);
+        assert!(!copies(&s.window.nova).is_empty(), "{again}: who goes to and fro reads nothing twice");
+        s.jump(crate::lately::STAYS + 1.0);
+        assert_eq!((drawn(&s), copies(&s.window.nova).len()), (3, 0), "{again}");
+    }
+}
+
+/// The one of a whole screen had half the dots that its place has, one of a long page a fifth, and one that rested as many as
+/// if it still stood there large.
+#[test]
+fn a_look_has_as_many_dots_as_its_place() {
+    use super::sees::copies;
+    let mut s = talk("say I look into it.\nwait");
+    s.until("words", |s| s.says(".answer").contains("I look into it."));
+    let (t, dot) = (thing(&s), stencil_ui::color::Rgba8([240, 240, 240, 255]));
+    s.window.ui.set_viewport(890.0, 900.0, 1.0);
+    let [screen, long] = [("screen.png", 2_880, 1_800), ("long.png", 1_280, 4_000)].map(|(name, wide, high)| {
+        let path = s.window.nova.data.join(name);
+        stencil_image::write_png(&path, wide, high, &vec![dot; (wide * high) as usize]).unwrap();
+        path.to_string_lossy().into_owned()
+    });
+    looks_at(&mut s, "Orders", &[&screen]);
+    s.until("a whole screen", |s| copies(&s.window.nova) == [[1_600, 1_000]]);
+    looks_at(&mut s, "Orders", &[&screen, &long]);
+    s.until("a long page", |s| copies(&s.window.nova).contains(&[1_280, 800]));
+    let stage = s.one(".seen-shot .seen-stage");
+    let large = super::sees::drawn(&s.window.ui, stage);
+    s.window.nova.act(|d| d.stop(t));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    looks_at(&mut s, "Orders", &[&screen, &long]);
+    s.until("a small one", |s| !s.all(".sees-small").is_empty() && copies(&s.window.nova).contains(&[528, 330]));
+    s.run(300.0);
+    let stage = s.one(".seen-shot .seen-stage");
+    assert_eq!(s.rect(stage)[2..], [240.0, 150.0], "a tile is larger");
+    let small = super::sees::drawn(&s.window.ui, stage);
+    assert!(small.is_some() && small != large, "the large one goes from its place");
 }
 
 /// The pictures of the last chapter that has some stand under it at once, three beside each other and 74 high. A press on

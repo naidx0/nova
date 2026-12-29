@@ -822,7 +822,7 @@ fn ways(params: &Value) -> Vec<Value> {
 
 /// This call, when it works outside of Nova.
 fn away(call: &Value, desk: &Desk) -> Option<Call> {
-    Some(describe(call, desk)).filter(|call| words::is_away(&call.tool))
+    Some(describe(call, desk)).filter(|call| call.tool.is_outside())
 }
 
 /// A call is told in pieces, each with only what is new.
@@ -921,7 +921,7 @@ impl Speaks {
 
     /// Whether the person said yes to this already. What cannot be read is theirs to answer.
     fn may(&self, call: &Call) -> bool {
-        !is_unknown(&call.tool) && (!words::is_away(&call.tool) || self.lets.contains(&words::may(&call.tool)))
+        !is_unknown(&call.tool) && (!call.tool.is_outside() || self.lets.contains(&words::may(&call.tool)))
     }
 
     fn request(&mut self, method: &str, params: Value, sent: Sent, desk: &mut Desk) {
@@ -1169,7 +1169,7 @@ impl Speaks {
                     desk.ask(key(&id), kind, title, &told.target, Wants::Leave, line);
                 } else if let Some(yes) = once().next().filter(|_| self.nods && self.may(&told)) {
                     desk.send(chosen(&id, Some(&yes["optionId"])));
-                } else if self.nods && words::is_away(&told.tool) {
+                } else if self.nods && told.tool.is_outside() {
                     // Many tools for one thing: a yes is for all of them in this turn, or in this session.
                     let kind = AskKind::Permission { tool: told.tool.clone(), target: String::new(), always: true };
                     let why = "It is outside of Nova, with your own sign-ins.";
@@ -1605,7 +1605,7 @@ fn is_said(call: &Value, told: &Call) -> bool {
             let named = !text(&call["_meta"]["cognition.ai/inferenceToolName"]).is_empty();
             named
                 || of_server(call).is_some()
-                || words::is_away(tool)
+                || tool.is_outside()
                 || !title.contains(' ')
                 || title.contains("MCP Server")
         }
@@ -1685,7 +1685,8 @@ fn describe(call: &Value, desk: &Desk) -> Call {
         }
         _ => words::found(&said),
     };
-    Call { out, tool, target, result, state, changes, ..Call::default() }
+    let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
+    Call { out, tool, target, result, state, changes, saw, ..Call::default() }
 }
 
 /// The exit code of a command, which every program puts somewhere else.
@@ -1760,6 +1761,27 @@ mod tests {
                 assert_eq!(told.target, "", "{kind}: {call}");
             }
         }
+    }
+
+    /// Grok, Devin and Antigravity speak this. Who gives the picture gives it as a block, and who does not names the file.
+    #[test]
+    fn a_picture_that_it_read_comes_with_the_call() {
+        let desk = Desk::new(words::Folder::new(Path::new("/work")));
+        let block =
+            json!({"type": "content", "content": {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="}});
+        let read = |status: &str, content: Value| {
+            let call = json!({"title": "Read shot.png", "kind": "read", "status": status,
+                "locations": [{"path": "/work/shot.png"}], "content": content});
+            describe(&call, &desk)
+        };
+        let whole = read("completed", json!([block]));
+        assert_eq!((&whole.tool, &*whole.target, &*whole.saw), (&Tool::Read, "shot.png", "iVBORw0KGgo="));
+        let named = read("completed", json!([]));
+        assert_eq!((&*named.target, &*named.saw), ("shot.png", ""));
+        assert_eq!(read("failed", json!([block])).saw, "");
+        let call = json!({"name": "mcp_cupshop_draw", "title": "Draw", "kind": "other", "status": "completed", "content": [block]});
+        let given = describe(&call, &desk);
+        assert_eq!((given.tool.is_outside(), &*given.saw), (false, "iVBORw0KGgo="), "a tool of a server gave it");
     }
 
     /// Grok says that it has the words, and reads them once its command is over. Stopped before that it never does.

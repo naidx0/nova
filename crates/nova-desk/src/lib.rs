@@ -94,7 +94,7 @@ pub use names::{Offer, Offered, Wish, sign};
 pub use notice::Notice;
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
-pub use row::{Is, Line, Message, Question, Reads, Row, Told};
+pub use row::{Is, Line, Message, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
 pub use swap::{Speaker, Swap};
@@ -451,6 +451,7 @@ impl Luck {
 #[derive(Default)]
 pub struct Desk {
     tried: Vec<chart::Tried>,
+    index: bool,
     now: Ms,
     luck: Luck,
     outs: Vec<Out>,
@@ -637,8 +638,12 @@ impl Desk {
         let mut kept: Vec<_> = kept.into_iter().collect();
         kept.sort_by_cached_key(|(name, bytes)| !(name.starts_with("host-") && is_here(bytes)));
         for (name, bytes) in kept {
-            if name == SOURCE {
-                desk.tried = chart::table(&bytes);
+            if name == SOURCE || name == chart::INDEX {
+                let rows = chart::table(&bytes);
+                if !desk.index && !rows.is_empty() {
+                    desk.index = name == chart::INDEX;
+                    desk.tried = rows;
+                }
                 continue;
             }
             let read = if name == "places" {
@@ -2580,6 +2585,11 @@ impl Desk {
             }
         }
         Some(row)
+    }
+
+    /// All pictures of the turn in which this one was seen, oldest first: whoever looks at one goes on to the others.
+    pub fn seen_with(&self, thing: ThingId, kept: &str) -> Vec<Shot<'_>> {
+        self.chat(thing).map(|it| it.seen_with(kept)).unwrap_or_default()
     }
 
     /// Who was told to leave this message out.

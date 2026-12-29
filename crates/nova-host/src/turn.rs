@@ -2418,7 +2418,7 @@ impl Worker {
                 if let Some(live) = self.live.as_mut().filter(|live| starts && !live.says_left) {
                     live.left = None;
                 }
-                let (work, line) = words::doing(&call);
+                let (work, line) = words::doing_for(&call);
                 let at = t.calls.iter().position(|(of, ..)| *of == part);
                 match at {
                     Some(at) if call.state == CallState::Running => (t.calls[at].1, t.calls[at].2) = (work, line),
@@ -2577,7 +2577,10 @@ impl Worker {
     fn behind(&mut self, event: Event) -> Result<Option<Event>> {
         let Some(live) = &mut self.live else { return Ok(Some(event)) };
         match event {
-            Event::Helper { part, event } => {
+            Event::Helper { part, mut event } => {
+                if let Event::Call { call, .. } = &mut *event {
+                    self.host.sees(&live.folder, None, call);
+                }
                 self.host.write(Keep::Soon, |w| live.inside.hear(w, &part, *event))?;
             }
             Event::Call { part, call } if call.behind && live.inside.item(&part).is_some() => {
@@ -2608,11 +2611,10 @@ impl Worker {
     }
 
     fn call(&mut self, t: &mut Running, part: String, mut call: Call) -> Result<()> {
-        let saw = std::mem::take(&mut call.saw);
-        if !saw.is_empty() {
-            call.picture = self.host.keep_seen(uuid::Uuid::now_v7(), &saw);
-        }
         let known = t.parts.get(&('c', part.clone())).copied();
+        if let Some(live) = &self.live {
+            self.host.sees(&live.folder, known, &mut call);
+        }
         let Some(live) = &mut self.live else { return Ok(()) };
         let item = self.host.write(Keep::Soon, |w| {
             // Of several the one that began last. When none runs, it thinks about what came of them.

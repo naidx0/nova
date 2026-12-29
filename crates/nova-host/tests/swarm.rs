@@ -310,7 +310,8 @@ async fn words_that_wait_for_a_helper_whose_program_dies_come_once() {
             Want::Say {
                 to,
                 words: "And the phone, too.".into(),
-                when: Default::default(),
+                // Without this they go into its work at once, and then nobody knows whether it read them (below).
+                when: tools::When::Next,
                 wait: false,
                 wake: false,
                 take: false,

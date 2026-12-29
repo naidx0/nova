@@ -317,16 +317,18 @@ pub(crate) fn differ(old: &str, new: &str) -> Changes {
     Changes { files: 1, added: (new.len() - kept) as u32, removed: (old.len() - kept) as u32 }
 }
 
-const CHROME: &str = "Chrome";
-const EDGE: &str = "Edge";
-const PLAYWRIGHT: &str = "Playwright's browser";
-const OF_CODEX: &str = "a browser of Codex";
+const CHROME: &str = nova_model::OUTSIDE[0];
+const EDGE: &str = nova_model::OUTSIDE[1];
+const PLAYWRIGHT: &str = nova_model::OUTSIDE[2];
+const OF_CODEX: &str = nova_model::OUTSIDE[3];
+const A_MAC: &str = nova_model::OUTSIDE[4];
+const A_COMPUTER: &str = nova_model::OUTSIDE[5];
 /// What a program of an agent runs by itself, and not in a shell.
 const SCRIPT: &str = "JavaScript";
 
 /// How the person says it: what an agent has in hand then is not a tool, but their own computer.
 pub(crate) fn computer() -> &'static str {
-    if cfg!(target_os = "macos") { "your Mac" } else { "your computer" }
+    if cfg!(target_os = "macos") { A_MAC } else { A_COMPUTER }
 }
 
 /// Whether such a step has one word for something that is not of Nova. All others with one word are tools of the agent's own.
@@ -334,18 +336,11 @@ pub fn is_outside(name: &str) -> bool {
     [CHROME, EDGE, SCRIPT].contains(&name)
 }
 
-/// It is outside of Nova, whichever of its names it has.
-pub(crate) fn is_away(tool: &Tool) -> bool {
-    let away = |name: &str| is_outside(name) || [computer(), PLAYWRIGHT, OF_CODEX].contains(&name);
-    matches!(tool, Tool::Other(name) if away(name))
-}
-
 /// The last picture of what a tool gave, in base64. A larger one than a screen gives is not kept.
-pub(crate) fn saw(blocks: &[Value]) -> String {
-    let picture = |block: &&Value| block["type"] == "image";
-    let data = |block: &Value| block["data"].as_str().or(block["source"]["data"].as_str()).map(ToOwned::to_owned);
-    let last = blocks.iter().rev().find(picture).and_then(data);
-    last.filter(|it| it.len() < 20 << 20).unwrap_or_default()
+pub(crate) fn saw<'a>(blocks: impl DoubleEndedIterator<Item = &'a Value>) -> String {
+    let last = blocks.rev().find(|it| it["type"] == "image");
+    let data = last.and_then(|it| it["data"].as_str().or(it["source"]["data"].as_str()));
+    data.filter(|it| it.len() < 20 << 20).unwrap_or_default().into()
 }
 
 /// A tool of a server that works in a browser outside of Nova or with the programs of the computer: which, and on what.

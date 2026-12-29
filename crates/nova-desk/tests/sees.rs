@@ -15,15 +15,15 @@ use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 use world::*;
 
-struct World {
-    app: App,
-    all: Vec<Engine>,
+pub struct World {
+    pub app: App,
+    pub all: Vec<Engine>,
     rng: Rng,
 }
 
 impl World {
     /// Computers with a workspace "Shop" each, and a window that has seen them.
-    fn new(count: usize) -> Self {
+    pub fn new(count: usize) -> Self {
         let mut all: Vec<_> = (0..count).map(|at| Engine::new(&format!("PC {at}"), 7 + at as u64)).collect();
         for c in &mut all {
             (c.calm, c.part) = (true, 1000);
@@ -34,7 +34,7 @@ impl World {
         world
     }
 
-    fn rest(&mut self) {
+    pub fn rest(&mut self) {
         self.app.settle(&mut self.all, &mut self.rng);
     }
 
@@ -43,7 +43,7 @@ impl World {
     }
 
     /// A thread on a computer, open in the window.
-    fn thread(&mut self, at: usize, name: &str) -> ThingId {
+    pub fn thread(&mut self, at: usize, name: &str) -> ThingId {
         let space = self.all[at].spaces()[0];
         let id = self.all[at].thread(space, name);
         self.rest();
@@ -57,7 +57,7 @@ impl World {
         self.act();
     }
 
-    fn rows(&self, thing: ThingId) -> Vec<Is<'_>> {
+    pub fn rows(&self, thing: ThingId) -> Vec<Is<'_>> {
         (0..self.app.desk.rows(thing)).map(|at| self.app.desk.row(thing, at).unwrap().is).collect()
     }
 
@@ -824,9 +824,9 @@ fn what_failed_stays_in_sight_under_the_line() {
     assert_eq!(w.sees()[3..], ["> Ran 2 commands, read 1 file", "\"It is green.\""]);
 }
 
-/// A long command is said by what it is for. A question, a helper or a sentence parts the work, and thoughts do not count.
+/// A step is said by what it is for, when its agent said so. A question, a helper or a sentence parts the work, and thoughts do not count.
 #[test]
-fn a_long_command_is_said_by_its_purpose() {
+fn a_step_is_said_by_its_purpose() {
     let mut w = Works::new();
     let long =
         "cd /home/shop && git -C /home/shop/till show origin/pr/16:tests/orders-shown-by-id.test.ts > /tmp/a.log 2>&1";
@@ -838,25 +838,62 @@ fn a_long_command_is_said_by_its_purpose() {
     w.says("One.");
     w.add(with(long, ""));
     w.says("Two.");
+    // It was only so for a long command. OMP says it of every step, and one reads that without knowing the command.
     w.add(with("cd a && npm test 2>&1", "Run the tests"));
     w.says("Three.");
+    let Body::Call(read) = call(Tool::Read, "src/prices.rs", None) else { unreachable!() };
+    w.add(Body::Call(Call { why: "Looking for the price rules".into(), ..read }));
+    w.says("Four.");
     w.add(Body::Thought { text: "Hm.".into(), took: Some(9_000) });
     w.add(call(Tool::Read, "a.ts", None));
     let short = "Ran git show origin/pr/16:tests/orders-shown-by-id.test.ts";
     assert_eq!(
         w.sees(),
-        ["Show the tests of the branch", "\"One.\"", short, "\"Two.\"", "Ran npm test", "\"Three.\"", "+ Read a.ts"],
+        [
+            "Show the tests of the branch",
+            "\"One.\"",
+            short,
+            "\"Two.\"",
+            "Run the tests",
+            "\"Three.\"",
+            "Looking for the price rules",
+            "\"Four.\"",
+            "+ Read a.ts"
+        ],
         "what it thought is in the line of its work"
     );
     let whole =
         |at: usize| if let Is::Work(it) = w.0.rows(w.1).swap_remove(at) { it.whole.to_owned() } else { panic!() };
     assert_eq!(whole(0), long, "a press shows all of it");
+    assert_eq!(whole(6), "src/prices.rs", "and which file it was");
     let old = r#"{"tool":"run","target":"npm test","result":"","state":"done","took":null,"changes":null}"#;
     assert_eq!(
         serde_json::from_str::<Call>(old).unwrap(),
         Call { tool: Tool::Run, target: "npm test".into(), state: CallState::Done, ..Call::default() },
         "an older record reads the same"
     );
+}
+
+/// Between two steps the line over the box keeps the words of the last one, so it does not jump to "At work" and back.
+#[test]
+fn what_a_step_was_for_stays_until_the_next() {
+    let mut w = Works::new();
+    let thing = w.1;
+    w.0.all[0].change(thing, |t| t.mark = Mark::Working { work: Work::Think });
+    let now = |w: &Works| w.0.app.desk.at_work(w.1).map(|it| it.1).unwrap_or_default();
+    let step = |why: &str| {
+        let Body::Call(call) = runs(Tool::Read, "src/prices.rs") else { unreachable!() };
+        Body::Call(Call { why: why.into(), ..call })
+    };
+    let one = w.add(step("Looking for the price rules"));
+    assert_eq!(now(&w), "Looking for the price rules");
+    w.ends(&one, CallState::Done);
+    assert_eq!(now(&w), "Looking for the price rules");
+    let two = w.add(step("Rounding all prices"));
+    assert_eq!(now(&w), "Rounding all prices");
+    w.ends(&two, CallState::Done);
+    w.add(Body::Thought { text: "Hm.".into(), took: None });
+    assert_eq!(now(&w), words::THINKING);
 }
 
 /// Put away with its turn the same work has the same words.
@@ -11156,6 +11193,29 @@ fn without_a_local_table_the_model_list_has_no_chart() {
     assert!(!w.app.desk.choosing().unwrap().all.is_empty());
     assert!(w.app.desk.chart().is_empty());
     assert!(!w.app.desk.has_chart());
+}
+
+#[test]
+fn intelligence_index_matches_versions_and_efforts() {
+    assert!(nova_desk::SHARED.contains(&"intelligence.csv"));
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app
+        .disk
+        .insert("intelligence.csv".into(), b"header\n1,Claude Opus 5.6,low,64,4\n2,Claude Opus 5.6,max,88,16".to_vec());
+    w.app.disk.insert("comparison.csv".into(), include_bytes!("synthetic-comparison.csv").to_vec());
+    w.app.die();
+    let t = w.thread(0, "a");
+    w.app.desk.choose_model(t);
+    w.rest();
+    let dots = w.app.desk.chart();
+    assert_eq!(dots.len(), 1);
+    let opus = &dots[0];
+    assert_eq!(w.app.desk.choosing().unwrap().title(opus.model), "Opus 5.6");
+    assert_eq!(opus.at(0).0.score, 64.0);
+    assert_eq!(opus.at(4).0.score, 88.0);
+    assert!(!opus.at(2).1);
+    assert!(!opus.at(4).0.says.contains('%'));
 }
 
 /// One dot for a model however many ways lead to it, and none without a price or a score. The best are those that nobody

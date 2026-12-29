@@ -295,6 +295,127 @@ async fn a_question_that_its_program_takes_back_is_over() {
     assert!(w.busy(thing), "the turn goes on");
 }
 
+/// What an agent read is kept as it was then: the picture that its program gave, else the file at that moment. A file that
+/// only calls itself a picture is none.
+#[tokio::test]
+async fn a_picture_that_was_read_is_kept_as_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "look at them").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    let png = |more: &str| [b"\x89PNG\r\n\x1a\n", more.as_bytes()].concat();
+    let at = |name: &str| work.path().join(name);
+    std::fs::write(at("live.png"), png("first")).unwrap();
+    std::fs::write(at("words.png"), "no picture").unwrap();
+    std::fs::write(at("notes.md"), png("as words")).unwrap();
+    let reads = |part: &str, name: &str, state, saw: &str| Event::Call {
+        part: part.into(),
+        call: Call {
+            tool: Tool::Read,
+            target: at(name).to_string_lossy().into(),
+            state,
+            saw: saw.into(),
+            ..Call::default()
+        },
+    };
+    p.tell(reads("c1", "live.png", CallState::Running, "")).await;
+    p.tell(reads("c1", "live.png", CallState::Done, "")).await;
+    p.tell(reads("c2", "live.png", CallState::Done, "iVBORw0KGgo=")).await;
+    p.tell(reads("c3", "words.png", CallState::Done, "")).await;
+    p.tell(reads("c4", "notes.md", CallState::Done, "")).await;
+    p.tell(reads("c5", "gone.png", CallState::Done, "")).await;
+    p.tell(reads("c6", "live.png", CallState::Failed, "")).await;
+    let all = |w: &Window| {
+        let one =
+            |it: &Item| if let Body::Call(call) = &it.body { Some((call.state, call.picture.clone())) } else { None };
+        w.all(thing).filter_map(one).collect::<Vec<_>>()
+    };
+    w.until("all of them", |w| all(w).len() == 6 && all(w)[0].0 == CallState::Done).await;
+    // Written anew and said once more: it stays what was read.
+    std::fs::write(at("live.png"), png("second")).unwrap();
+    p.tell(reads("c1", "live.png", CallState::Done, "")).await;
+    w.wait(200).await;
+    let has: Vec<_> = all(&w).into_iter().map(|it| it.1.map(|it| std::fs::read(it).unwrap())).collect();
+    assert_eq!(has, [Some(png("first")), Some(png("")), None, None, None, None]);
+}
+
+/// A day of several agents stays. Beyond that the oldest goes, and what was just read never does.
+#[tokio::test]
+async fn two_hundred_megabytes_of_what_was_read_stay() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let seen = folder.path().join("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    let weighs = |name: &str, megabytes: u64, ago: u64| {
+        let file = std::fs::File::create(seen.join(name)).unwrap();
+        file.set_len(megabytes << 20).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(ago)).unwrap();
+    };
+    weighs("morning.png", 90, 3_000);
+    weighs("noon.png", 100, 2_000);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "look at them").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    let there = |w: &Window| {
+        let one = |it: &Item| if let Body::Call(call) = &it.body { call.picture.clone() } else { None };
+        w.all(thing).filter_map(one).filter(|it| std::path::Path::new(it).exists()).count()
+    };
+    for (n, all) in [["morning.png", "noon.png"].as_slice(), &["noon.png"]].into_iter().enumerate() {
+        let call = Call {
+            tool: Tool::Read,
+            target: "shot.png".into(),
+            state: CallState::Done,
+            saw: "iVBORw0KGgo=".into(),
+            ..Call::default()
+        };
+        p.tell(Event::Call { part: format!("c{n}"), call }).await;
+        w.until("it is kept", |w| there(w) == n + 1).await;
+        let left: Vec<_> = ["morning.png", "noon.png"].into_iter().filter(|it| seen.join(it).exists()).collect();
+        assert_eq!(left, all);
+        weighs("evening.png", 11, 1_000);
+    }
+}
+
+/// The same of what a helper read.
+#[tokio::test]
+async fn a_picture_that_a_helper_read_is_kept_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "send somebody").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    let sent = Call { tool: Tool::Agent, target: "Look".into(), state: CallState::Running, ..Call::default() };
+    p.tell(Event::Call { part: "h".into(), call: sent }).await;
+    let read = Call {
+        tool: Tool::Read,
+        target: "shot.png".into(),
+        state: CallState::Done,
+        saw: "iVBORw0KGgo=".into(),
+        ..Call::default()
+    };
+    let event = Box::new(Event::Call { part: "c1".into(), call: read });
+    p.tell(Event::Helper { part: "h".into(), event }).await;
+    w.until("the helper", |w| w.things.values().any(|it| it.from == Some(thing))).await;
+    let helper = w.things.values().find(|it| it.from == Some(thing)).unwrap().id;
+    w.look_at(helper).await;
+    let picture = |w: &Window| {
+        w.all(helper).find_map(|it| if let Body::Call(call) = &it.body { call.picture.clone() } else { None })
+    };
+    w.until("its picture", |w| picture(w).is_some()).await;
+    assert_eq!(std::fs::read(picture(&w).unwrap()).unwrap(), b"\x89PNG\r\n\x1a\n");
+}
+
 /// What an agent saw outside of Nova is kept as a file, as what it saw in a page.
 #[tokio::test]
 async fn the_picture_of_a_step_outside_is_kept_beside_it() {

@@ -140,9 +140,13 @@ impl Inside {
                 let known = helper.calls.get(&own).copied();
                 helper.runs.retain(|it| it.0 != own);
                 if call.state == CallState::Running {
-                    helper.runs.push((own.clone(), words::doing(&call)));
+                    helper.runs.push((own.clone(), words::doing_for(&call)));
                 }
-                work = helper.runs.last().map(|it| it.1.clone()).or_else(|| Some((Work::Think, words::doing(&call).1)));
+                work = helper
+                    .runs
+                    .last()
+                    .map(|it| it.1.clone())
+                    .or_else(|| Some((Work::Think, words::doing_for(&call).1)));
                 steps = u32::from(known.is_none());
                 let ended = known.filter(|_| call.state != CallState::Running && call.took.is_none());
                 if let Some(item) = ended.map_or(Ok(None), |id| w.item(id))? {

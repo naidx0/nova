@@ -1,9 +1,10 @@
-//! Compare models using an optional local table in the window's data folder.
+//! Compare the available models using a local Artificial Analysis snapshot or a custom table.
 
 use crate::{Desk, Host, models::AGAIN, sorts::Named, words};
 
 /// UTF-8 with a header, then place, model, effort, score in percent and dollars per task.
 pub const SOURCE: &str = "comparison.csv";
+pub(crate) const INDEX: &str = "intelligence.csv";
 
 const NAMES: &[(&str, &str)] = &[
     ("Gemini Neon", "Gemini 4 Neon"),
@@ -76,7 +77,7 @@ pub struct Did {
     pub effort: Option<usize>,
     /// Effort, score and cost after the model name.
     pub says: String,
-    /// In per cent, and dollars a task.
+    /// Index points (percent for local tables), and dollars a task.
     pub score: f32,
     pub cost: f32,
 }
@@ -98,6 +99,10 @@ fn maker(is: &Named) -> &'static str {
 }
 
 impl Desk {
+    pub fn uses_index(&self) -> bool {
+        self.index
+    }
+
     /// The models that this person has: those of the list when nothing is typed whose program is signed in, as far as the
     /// test knows them, each once.
     pub fn chart(&self) -> Vec<Dot> {
@@ -111,6 +116,9 @@ impl Desk {
         let listed = |i: &usize| (c.folds() || c.stands(*i)) && c.all[*i].signed_in && c.all[*i].computer == at;
         for i in c.groups.order.iter().copied().filter(listed) {
             let is = Named::of_model(&c.all[i]);
+            if self.index && !self.tried.iter().any(|it| it.is == is) {
+                continue;
+            }
             if let Some((_, model, ways)) = models.iter_mut().find(|(other, ..)| *other == is) {
                 ways.push(i);
                 if c.chosen == Some(i) {
@@ -126,10 +134,22 @@ impl Desk {
                 .tried
                 .iter()
                 .filter(|it| it.is == is)
+                .filter(|it| {
+                    !self.uses_index()
+                        || step(it).is_some()
+                        || (it.effort.is_empty() && c.all[model].efforts.is_empty())
+                })
                 .map(|it| {
                     let named =
                         if it.effort.is_empty() { String::new() } else { format!(", {}", words::effort(&it.effort)) };
-                    let says = format!("{named}: {:.1} %, ${:.2} a task", it.score, it.cost);
+                    let says = if self.uses_index() {
+                        format!(
+                            "{named}: {} on the Artificial Analysis Intelligence Index, ${} a task",
+                            it.score, it.cost
+                        )
+                    } else {
+                        format!("{named}: {:.1} %, ${:.2} a task", it.score, it.cost)
+                    };
                     Did { effort: step(it), says, score: it.score, cost: it.cost }
                 })
                 .collect();
@@ -137,7 +157,11 @@ impl Desk {
                 did.retain(|it| it.effort.is_some());
             }
             did.sort_by(|a, b| a.effort.cmp(&b.effort).then(a.cost.total_cmp(&b.cost)));
-            let (maker, older, usual) = (maker(&is), c.groups.under[model], c.all[model].usual);
+            let (maker, older, usual) = (
+                maker(&is),
+                c.groups.under[model],
+                if self.uses_index() { c.compared[model] } else { c.all[model].usual },
+            );
             (!did.is_empty()).then_some(Dot { model, ways, maker, older, usual, did })
         };
         models.into_iter().filter_map(dot).collect()

@@ -495,7 +495,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         picture: if let Is::Work(it) = &row.is { Some(picture(nova, it)) } else { None },
         site: matches!(&row.is, Is::Work(it) if site(nova, it).is_some()),
         sees: if let Is::Work(it) = &row.is { sees::state(nova, thing, it) } else { None },
-        there: if let Is::Work(it) = &row.is { sees::there(nova, it) } else { 0 },
+        there: sees::there(nova, thing, &row.is),
         messenger: around.messenger,
         above: around.above == Some(row.id.item),
         comes_back: matches!(&row.is, Is::Work(it) if comes_back(nova, thing, it)),
@@ -698,6 +698,7 @@ fn kind(is: &Is) -> &'static str {
 
 fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row, shown: Shown, told: Option<Under>) {
     let id = row.id;
+    let read = sees::read_here(nova, thing, &row.is);
     match row.is {
         Is::Words { text, live } => {
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
@@ -763,7 +764,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                 },
             );
         }
-        Is::Kind { tool, did, says, failed, changes, open } => {
+        Is::Kind { tool, did, says, failed, changes, open, .. } => {
             let (what, whole) = (did.map(|it| it.what), did.map_or("", |it| &it.name));
             let to = did.and_then(|it| it.thing).map(View::Thing);
             let thought = tool.is_none() && did.is_none();
@@ -805,6 +806,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::End(words) => _ = ended(doc, node, &words),
         Is::Speaks(who) => _ = swap::line(doc, node, nova, thing, who),
     }
+    sees::read_stands(doc, node, nova, thing, read);
 }
 
 /// Of a folder its name. Where it lay stands under the pointer.
@@ -1370,7 +1372,8 @@ fn opens(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, it: Opens)
 /// The picture before a step. One on a page, a terminal or another talk has that of the thing itself.
 fn picture(nova: &Nova, it: &Line) -> Icon {
     match it.tool {
-        Some(Tool::Read) => Icon::FileText,
+        Some(Tool::Read) if it.reads.is_empty() => Icon::FileText,
+        Some(Tool::Read) => Icon::Image,
         Some(Tool::Write) => Icon::Pencil,
         Some(Tool::Run) => Icon::Terminal,
         Some(Tool::Search) => Icon::Search,
@@ -1449,8 +1452,15 @@ fn work(
     let verb = !it.verb.is_empty();
     let file = matches!(it.tool, Some(Tool::Read | Tool::Write)).then_some(it.whole);
     let bare = it.is_bare();
+    // A picture that was read is looked at. All else that is known of that step is its name.
+    let shot = it
+        .reads
+        .last()
+        .filter(|it| !it.path.is_empty() && sees::is_read_here(nova, thing, it))
+        .map(|it| it.kept.to_owned());
+    let is_shot = shot.is_some();
     // Where a press goes elsewhere, its arrow opens what it thought.
-    let (opens, beside) = (to.is_none() && (!bare || it.thoughts), to.is_some() && it.thoughts);
+    let (opens, beside) = (to.is_none() && !is_shot && (!bare || it.thoughts), to.is_some() && it.thoughts);
     let undo = it.sorted.and_then(|it| it.1).filter(|_| nova.desk.may_undo_sorted(thing));
     // What it was told is for the agent, and small. The line says it for the person.
     let told = it.did.is_some() && it.wrong.is_some();
@@ -1465,8 +1475,9 @@ fn work(
     let at = ui!(retain doc, node =>
         <div class="work">
             <div class="work-head">
-                <button class="work-line" disabled={bare && !it.thoughts} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
+                <button class="work-line" disabled={bare && !it.thoughts && !is_shot} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
                     on:click={move |doc: &mut Document, ev: &mut Event| match to {
+                        None if let Some(kept) = shot.clone() => open(doc, move |n| crate::files::looks_at(n, thing, &kept)),
                         None => unfold(doc, ev, thing, id),
                         // Beside the talk, with what it drew lit.
                         Some(to) if let Some(shapes) = drawn.clone() => open(doc, move |n| {
@@ -1501,7 +1512,7 @@ fn work(
             } else if !it.last.is_empty() {
                 <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{*line}</pre> }</div>
             }
-            if !bare && !beside { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
+            if !bare && !beside && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>
                     if let Some(about) = about { <pre class="gave-of">{about}</pre> }
                     if changed {

@@ -18,6 +18,7 @@ mod opens;
 mod plans;
 mod real;
 mod sees;
+mod shots;
 mod skills;
 mod storm;
 mod swap;

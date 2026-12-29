@@ -13,7 +13,7 @@ use crate::{
     words::{self, Ends},
 };
 pub use nova_model::Wrote as File;
-use nova_model::files::one_thing;
+use nova_model::files::{self, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
     NOT_ENDED, Plan, Sent, Since, ThingId, Tool, What, Who, Why, plain_line,
@@ -230,6 +230,8 @@ pub(crate) enum Made {
     Rest {
         steps: usize,
         kinds: Vec<u64>,
+        /// The places of pictures that were read.
+        reads: Vec<u64>,
         about: String,
         open: bool,
     },
@@ -247,6 +249,7 @@ pub(crate) enum Made {
         says: String,
         failed: Option<String>,
         changes: Option<Changes>,
+        reads: Vec<u64>,
         open: bool,
     },
     /// What it said beside the name of a chapter.
@@ -414,8 +417,16 @@ fn went_wrong(item: &Item) -> bool {
 pub(crate) fn has_picture(item: &Item) -> bool {
     match &item.body {
         Body::Did(did) => did.no.is_none() && did.picture.as_deref().is_some_and(|p| !p.is_empty()),
-        Body::Call(call) => call.picture.is_some(),
+        Body::Call(call) => call.picture.is_some() && call.tool.is_outside(),
         _ => false,
+    }
+}
+
+/// The picture that this step read, or that a tool gave it. Its line is as that of any step, and the picture belongs to it.
+pub(crate) fn read_picture(item: &Item) -> Option<&str> {
+    match &item.body {
+        Body::Call(call) if !call.tool.is_outside() => call.picture.as_deref(),
+        _ => None,
     }
 }
 
@@ -893,6 +904,23 @@ impl Chat {
     /// A step stands closed until it is pressed.
     pub fn is_open(&self, id: RowId) -> bool {
         self.unfolded.contains(&id)
+    }
+
+    /// Whether this step stands under an open line of its kind: "Read 4 files" has the pictures of all four.
+    pub(crate) fn is_under(&self, at: usize) -> bool {
+        let inside = self.slots[at].inside;
+        self.slots[..at].iter().rev().find(|it| it.inside < inside).is_some_and(|it| it.id.part == Part::Kind)
+    }
+
+    /// All pictures of the turn in which it saw this one, oldest first: read, given by a tool, or a look at a page.
+    pub(crate) fn seen_with(&self, kept: &str) -> Vec<crate::Shot<'_>> {
+        // A page knows it by its address, and Windows writes a path in another way than that.
+        let kept = files::written(kept);
+        let is = |i: &&Item| crate::row::seen(i).is_some_and(|it| files::written(it.kept) == kept);
+        let Some(n) = self.items.iter().rev().find(is).map(|it| it.n) else { return vec![] };
+        let (first, last) =
+            self.turn_of(n).map_or_else(|| (self.before(n).last().map_or(n, |it| it.n), u64::MAX), |it| (it.0, it.1));
+        (first..=last).map_while(|n| self.at(n)).filter_map(crate::row::seen).collect()
     }
 
     /// The first and last place of the turn that `n` is in, when that is over, and whether it ended well.
@@ -1478,7 +1506,7 @@ impl Chat {
     pub(crate) fn last_look(&self) -> Option<ItemId> {
         let looks = |i: &Item| match &i.body {
             Body::Did(did) => did.picture.is_some() && did.no.is_none(),
-            Body::Call(call) => call.picture.is_some(),
+            Body::Call(call) => call.picture.is_some() && call.tool.is_outside(),
             _ => false,
         };
         let (mut said, mut asks) = (false, false);
@@ -1579,6 +1607,7 @@ impl Chat {
                 let rest = Made::Rest {
                     steps: mates,
                     kinds: vec![all.iter().find(|i| is_live(i)).map_or(slots[at].n, |i| i.n)],
+                    reads: vec![],
                     about,
                     open,
                 };
@@ -1679,8 +1708,12 @@ impl Chat {
         let mut kinds: Vec<(Option<&Tool>, Vec<&Step>)> = vec![];
         for step in steps {
             let tool = if let Body::Call(call) = &step.1[0].body { Some(&call.tool) } else { None };
-            let is = |it: &Step| (crate::story::is_thought(it.1[0]), crate::story::is_opened(it.1[0]));
-            let mates = tool.is_some() || is(step).1 || is(step).0 && thoughts > crate::story::THOUGHTS;
+            let is = |it: &Step| {
+                let first = it.1[0];
+                (crate::story::is_thought(first), crate::story::is_opened(first), crate::story::says_why(first))
+            };
+            // One that says what it is for stands by itself: "Ran 3 commands" would hide it.
+            let mates = tool.is_some() && !is(step).2 || is(step).1 || is(step).0 && thoughts > crate::story::THOUGHTS;
             let same = |it: Option<&Tool>| it == tool || it.zip(tool).is_some_and(|(a, b)| words::is_same(a, b));
             match kinds.iter_mut().find(|it| mates && same(it.0) && is(it.1[0]) == is(step)) {
                 Some(kind) => kind.1.push(step),
@@ -1690,7 +1723,14 @@ impl Chat {
         let all = || steps.iter().flat_map(|it| it.1.iter().copied());
         let open = is_open(Part::Rest);
         let is_work = |it: &&Item| !matches!(it.body, Body::Thought { .. });
-        let signs = kinds.iter().map(|it| it.1[0].1[0]).filter(is_work).take(KINDS).map(|i| i.n).collect();
+        let mut signs: Vec<(Option<&Tool>, _)> = vec![];
+        for (tool, of) in kinds.iter().filter(|it| is_work(&it.1[0].1[0])) {
+            let is_there = |it: &Tool| signs.iter().any(|a| a.0.is_some_and(|a| words::is_same(a, it)));
+            if signs.len() < KINDS && !tool.is_some_and(is_there) {
+                signs.push((*tool, of[0].1[0].n));
+            }
+        }
+        let signs = signs.into_iter().map(|it| it.1).collect();
         let mut made = vec![];
         let mut new = vec![];
         let mut put = |new: &mut Vec<Slot>, part, item, is: Made, inside| {
@@ -1709,7 +1749,13 @@ impl Chat {
             &mut new,
             Part::Rest,
             first.id.item,
-            Made::Rest { steps: all().filter(is_work).count(), kinds: signs, about, open },
+            Made::Rest {
+                steps: all().filter(is_work).count(),
+                kinds: signs,
+                reads: all().filter(|i| read_picture(i).is_some()).map(|i| i.n).collect(),
+                about,
+                open,
+            },
             0,
         );
         let mut seen = HashSet::new();
@@ -1851,9 +1897,9 @@ impl Chat {
             (Body::Did(did), None) if did.no.is_none() && did.picture.as_deref() == Some("") => {
                 (last.at, words::small(last).unwrap_or_else(|| idle.into()))
             }
-            (Body::Thought { took, .. } | Body::Call(Call { took, .. }), None) => {
-                (last.at + took.unwrap_or(0), idle.into())
-            }
+            // What the last step was for stays until something else is said, so the line does not jump between two of them.
+            (Body::Call(call), None) => (last.at + call.took.unwrap_or(0), words::purpose(call).unwrap_or(idle).into()),
+            (Body::Thought { took, .. }, None) => (last.at + took.unwrap_or(0), idle.into()),
             _ => (last.at, idle.into()),
         })
     }

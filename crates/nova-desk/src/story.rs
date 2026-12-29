@@ -3,7 +3,7 @@
 //! nothing the steps stand by themselves.
 
 use crate::{
-    chat::{Away, Chat, Made, Part, RowId, has_picture, is_blank, was_stopped},
+    chat::{Away, Chat, Made, Part, RowId, has_picture, is_blank, read_picture, was_stopped},
     words,
 };
 use nova_model::{AskKind, Body, Call, CallState, Changes, Item, ItemId, StepName, Tool, step_name, tools::What};
@@ -59,12 +59,18 @@ pub(crate) fn is_opened(item: &Item) -> bool {
     matches!(&item.body, Body::Did(did) if did.what == What::Opened)
 }
 
-/// Steps that stand together and have the same one share a line. Of what was opened there is no tool.
+/// Its agent says in a sentence what it is for.
+pub(crate) fn says_why(item: &Item) -> bool {
+    call(item).is_some_and(|it| words::purpose(it).is_some())
+}
+
+/// Steps that stand together and have the same one share a line. Of what was opened there is no tool, and one that says
+/// what it is for stands by itself.
 fn groups<'a>(step: &Step<'a>, alone: bool) -> Option<Option<&'a Tool>> {
     if is_opened(step.at) {
         return Some(None);
     }
-    let tool = &call(step.at)?.tool;
+    let tool = &call(step.at).filter(|_| !says_why(step.at))?.tool;
     let shares = if *tool == Tool::Run { alone } else { *tool != Tool::Agent };
     shares.then_some(Some(tool))
 }
@@ -171,7 +177,13 @@ pub(crate) fn of_a_kind(tool: Option<&Tool>, items: &[&Item], open: bool) -> Mad
         None if !opened.is_empty() => words::opened(&opened),
         None => words::many(items.len(), "thought", "thoughts"),
     };
-    Made::Kind { says, failed, changes: changes(items.iter().copied()), open }
+    Made::Kind {
+        says,
+        failed,
+        changes: changes(items.iter().copied()),
+        reads: items.iter().filter(|i| read_picture(i).is_some()).map(|i| i.n).collect(),
+        open,
+    }
 }
 
 /// "14 passed" out of "14 passed, 2 skipped".
@@ -309,7 +321,7 @@ impl Chat {
             order: 2,
             id,
             inside,
-            made: Some(Made::Rest { steps, kinds: vec![], about, open }),
+            made: Some(Made::Rest { steps, kinds: vec![], reads: vec![], about, open }),
             of: vec![],
         });
         if open {
@@ -328,8 +340,10 @@ impl Chat {
             let open = self.is_open(id);
             let last: Vec<_> = steps.iter().filter_map(|it| it.all.last().copied()).collect();
             let mut made = of_a_kind(tool, &last, open);
-            if let Made::Kind { changes: sum, .. } = &mut made {
-                *sum = changes(steps.iter().flat_map(|it| it.all.iter().copied()));
+            if let Made::Kind { changes: sum, reads, .. } = &mut made {
+                let all = || steps.iter().flat_map(|it| it.all.iter().copied());
+                *sum = changes(all());
+                *reads = all().filter(|i| read_picture(i).is_some()).map(|i| i.n).collect();
             }
             told.push(Told { n: first.at.n, order: 3, id, inside, made: Some(made), of: vec![] });
             if !open {

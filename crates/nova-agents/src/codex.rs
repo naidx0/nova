@@ -1446,9 +1446,7 @@ impl Speaks {
                 };
                 call.result = words::one_line(&words::plain(text(&item["error"]["message"])), 80);
                 let blocks = item["result"]["content"].as_array().or(item["contentItems"].as_array());
-                if words::is_away(&call.tool) {
-                    call.saw = words::saw(list(&item["result"]["content"]));
-                }
+                call.saw = words::saw(list(&item["result"]["content"]).iter());
                 let said = blocks.into_iter().flatten().map(|block| text(&block["text"]));
                 call.out = words::found(&said.collect::<Vec<_>>().join("\n"));
                 // Its own program for the computer asks macOS in a window of its own, and goes on without the person.

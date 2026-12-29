@@ -4,17 +4,20 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use nova_desk::{Line, RowId, View};
-use nova_model::files::file_url;
+use nova_desk::{Is, Line, RowId, Shot, View};
 use nova_model::{Kind, Mark, ThingId, What};
 use stencil_image::Limits;
-use stencil_ui::gfx::{Radii, Rect, Sampling};
-use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, ui};
+use stencil_kit::drag::{Arm, Axis};
+use stencil_ui::gfx::{Radii, Rect, Sampling, Vec2};
+use stencil_ui::{
+    Document, DragData, DragOps, Event, EventKind, ImageKey, NodeId, PaintCx, Painted, PointerButton, ui,
+};
 
 use super::rows::unfold;
-use crate::files::{Drawn, Seen};
+use crate::files::{Drawn, Seen, fine};
+use crate::lately::Lately;
 use crate::nova::Nova;
 use crate::press::{open, opens, soon};
 use crate::start::Icon;
@@ -22,8 +25,11 @@ use crate::{control, pages, reach, windows};
 
 /// So many of the looks before the last one are shown. Of older ones the computer keeps no picture.
 const MOST: usize = 24;
-/// The most dots across of a large one and of a small one, and the memory for those that were read from the disk.
+/// The most dots across of a live one, large and small.
 const DOTS: [u32; 2] = [1_400, 320];
+/// The places of those that are read from the disk, in points: one that goes on is as wide as the words, the largest of the
+/// small ones is a tile, and those that were read stand whole, tiny in a row and one that goes on. And the memory for them.
+const PLACES: [[f32; 2]; 4] = [[800.0, 500.0], [264.0, 165.0], [56.0, 40.0], [240.0, 150.0]];
 const KEEPS: usize = 32 << 20;
 /// How long one picture takes to become the next, in seconds.
 const FADES: f64 = 0.12;
@@ -95,6 +101,11 @@ pub fn turn(nova: &mut Nova) {
     if nova.see::<Sees>().0.keys().any(|by| !works(nova, *by)) {
         let rest: Vec<_> = nova.see::<Sees>().0.keys().copied().filter(|by| !works(nova, *by)).collect();
         rest.iter().for_each(|by| _ = nova.my::<Sees>().0.remove(by));
+    }
+    let now = nova.clock;
+    let cache = nova.quiet::<Read>();
+    for gone in cache.0.rests(now, |_| false) {
+        cache.1.get_mut().remove(&gone);
     }
 }
 
@@ -220,11 +231,11 @@ pub fn draw(
                         let file = file.clone();
                         open(doc, move |n| match (to, file) {
                             (Some(to), _) => n.act_then_type(|d| d.go(to)),
-                            (None, Some(path)) => super::follow(n, thing, &file_url(&path)),
+                            (None, Some(path)) => crate::files::looks_at(n, thing, &path),
                             _ => {}
                         });
                     }}>
-                    <span class="seen-stage" data-path={newest}></span>
+                    <span class="seen-stage" class:small={!large} data-path={newest}></span>
                     if let Some((n, at)) = &ring { for n in [*n], key = n { <i class="seen-ring" style={at.clone()}></i> } }
                 </button>
             }
@@ -232,7 +243,7 @@ pub fn draw(
                 <div class="seen-older">
                     for (i, (old, verb, name)) in older.iter().rev().take(MOST).enumerate(), key = i {
                         <button class="seen-old" title={format!("{verb} {name}")} aria-label={format!("Look at {name}")}
-                            on:click={opens({ let link = file_url(old); move |n| super::follow(n, thing, &link) })}>
+                            on:click={opens({ let kept = (*old).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                             <span class="seen-stage small" data-path={*old}></span>
                         </button>
                     }
@@ -275,7 +286,7 @@ pub fn strip(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: 
             <div class="seen-row">
                 for (i, (path, verb, name)) in all.iter().copied().enumerate(), key = i {
                     <button class="seen-tile" style={if i == 0 && more > 0 { format!("grid-column: {begins}") } else { String::new() }} title={format!("{verb} {name}")} aria-label={format!("Look at {name}")}
-                        on:click={opens({ let link = file_url(path); move |n| super::follow(n, thing, &link) })}>
+                        on:click={opens({ let kept = (*path).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
                         <span class="seen-pane"><span class="seen-stage small" data-path={*path}></span></span>
                         <span class="seen-says fades">{name.as_str()}</span>
                     </button>
@@ -301,15 +312,33 @@ pub fn strip(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: 
     at
 }
 
-/// The file of a stage, and whether it is a small one.
-fn path_of(doc: &Document, stage: NodeId) -> Option<(String, bool)> {
-    Some((doc.attr(stage, "data-path")?.text()?.into_owned(), doc.has_class(stage, "small")))
+/// The file of a stage, and which of `PLACES` it is.
+fn path_of(doc: &Document, stage: NodeId) -> Option<(String, usize)> {
+    let place = [(2, "tiny"), (3, "newest"), (1, "small")]
+        .into_iter()
+        .find(|it| doc.has_class(stage, it.1))
+        .map_or(0, |it| it.0);
+    Some((doc.attr(stage, "data-path")?.text()?.into_owned(), place))
 }
 
-/// Those that were read from the disk, those that are being read, and all that were found there and whether they can be drawn.
-/// A file that is gone has none.
+/// Those that were read from the disk, those and all that are being read, and all that were found there and whether they can
+/// be drawn. A file that is gone has none.
 #[derive(Default)]
-struct Read(HashMap<(String, bool), Option<Seen>>, RefCell<HashSet<(String, bool)>>, RefCell<HashMap<String, bool>>);
+struct Read(
+    Lately<(String, usize), Option<Seen>, { usize::MAX }, KEEPS>,
+    RefCell<HashSet<(String, usize)>>,
+    RefCell<HashMap<String, bool>>,
+);
+
+/// How many dots each has that is kept here.
+#[cfg(test)]
+pub fn copies(nova: &Nova) -> Vec<[u32; 2]> {
+    let dots = |it: &Option<Seen>| match &it.as_ref()?.is {
+        Drawn::Dots(it) => Some([it.width, it.height]),
+        Drawn::Lines(_) => None,
+    };
+    nova.see::<Read>().0.values().filter_map(dots).collect()
+}
 
 /// As after a restart.
 #[cfg(test)]
@@ -320,7 +349,7 @@ pub fn forgets(nova: &mut Nova) {
 /// This one is read for as long as the test goes on.
 #[cfg(test)]
 pub fn takes_long(nova: &mut Nova, path: &str) {
-    nova.my::<Read>().1.borrow_mut().extend([true, false].map(|small| (path.into(), small)));
+    nova.my::<Read>().1.borrow_mut().extend([0, 1, 2, 3].map(|place| (path.into(), place)));
 }
 
 /// It lies there, so it gets its room before it was read.
@@ -330,33 +359,158 @@ fn kept(nova: &Nova, path: &str) -> bool {
 }
 
 /// How many of its pictures can be drawn.
-pub fn there(nova: &Nova, it: &Line) -> usize {
-    it.pictures.iter().filter(|it| kept(nova, it.0)).count()
+pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
+    let looks = if let Is::Work(it) = is { it.pictures.iter().filter(|it| kept(nova, it.0)).count() } else { 0 };
+    looks + of(is).iter().filter(|it| nova.desk.is_here(thing) && kept(nova, it.kept)).count()
 }
 
-fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, bool)) {
+/// The pictures that were read here and stand under this line.
+fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
+    match is {
+        Is::Work(it) if !it.shown => &it.reads,
+        Is::Kind { reads, .. } | Is::Rest { reads, .. } => reads,
+        _ => &[],
+    }
+}
+
+/// This one can be looked at.
+pub fn is_read_here(nova: &Nova, thing: ThingId, it: &Shot) -> bool {
+    nova.desk.is_here(thing) && kept(nova, it.kept)
+}
+
+/// So many stand in the row under a line, in a wide pane and in a narrow one.
+const TINY: [usize; 2] = [8, 5];
+
+/// Those that can be drawn, how many are gone, and whether they are of work that goes on.
+pub fn read_here<'a>(nova: &Nova, thing: ThingId, is: &Is<'a>) -> (Vec<Shot<'a>>, usize, bool) {
+    let all = if nova.desk.is_here(thing) { of(is) } else { &[] };
+    let there: Vec<_> = all.iter().filter(|it| kept(nova, it.kept)).cloned().collect();
+    let gone = all.len() - there.len();
+    (there, gone, matches!(is, Is::Rest { .. }))
+}
+
+/// Where the picture of a place lies, and its copy.
+struct Pulled(Option<PathBuf>, PathBuf);
+
+/// One is pulled out as a file: into a box, or into any program that takes one.
+fn pulls(doc: &mut Document, at: NodeId) {
+    /// Where the button went down.
+    struct Held(Option<Arm>);
+    doc.on(at, EventKind::PointerDown, |doc, ev| {
+        if ev.button == PointerButton::Primary {
+            doc.set_pointer_capture(ev.current);
+            doc.set_state(ev.current, Held(Some(Arm::new(Vec2::new(ev.x, ev.y), 6.0, Axis::Both))));
+        }
+    });
+    doc.on(at, EventKind::PointerMove, |doc, ev| {
+        let Some(held) = doc.state_mut::<Held>(ev.current) else { return };
+        if held.0.as_mut().is_some_and(|it| it.advance(Vec2::new(ev.x, ev.y))) {
+            held.0 = None;
+            let Some(Pulled(lies, kept)) = doc.state::<Pulled>(ev.current) else { return };
+            let files = vec![crate::files::still(lies.clone(), kept.clone())];
+            doc.start_drag(DragData { files, ..DragData::default() }, None, DragOps::COPY);
+        }
+    });
+    for kind in [EventKind::PointerUp, EventKind::LostPointerCapture] {
+        doc.on(at, kind, |doc, ev| doc.set_state(ev.current, Held(None)));
+    }
+}
+
+/// The pictures that were read, under the line that says so. While it works that is the newest one, which changes in its
+/// place, and afterwards a row of tiny ones. A computer that is not this one has them there, and the line says it alone.
+pub fn read_stands(
+    doc: &mut Document,
+    node: NodeId,
+    nova: &Nova,
+    thing: ThingId,
+    (all, gone, works): (Vec<Shot<'_>>, usize, bool),
+) {
+    // A row that never had one has no place for it.
+    if all.is_empty() && gone == 0 && doc.query_all_in(node, ".read-shots").is_ok_and(|it| it.is_empty()) {
+        return;
+    }
+    let named = |it: &Shot| crate::files::shot_called(nova, it);
+    let newest = all.last().filter(|_| works).map(|it| (it.kept, named(it)));
+    let tiny = if newest.is_some() { &[][..] } else { &all[..all.len().min(TINY[0])] };
+    let over = TINY.map(|most| all.len().saturating_sub(most));
+    let rest = |most: usize| all.get(most).map(|it| it.kept.to_owned());
+    // Of a turn that goes on only the newest one counts.
+    let gone = if newest.is_some() { 0 } else { gone };
+    let more = [
+        ("read-more if-wide-shots digits", over[0], rest(TINY[0])),
+        ("read-more if-few-shots digits", over[1], rest(TINY[1])),
+    ];
+    let at = ui!(retain doc, node =>
+        <div class="read-shots" class:read-none={all.is_empty() && gone == 0}>
+            if let Some((path, name)) = &newest {
+                <button class="seen-shot read-newest" title={name} aria-label={format!("Look at {name}")}
+                    on:click={opens({ let kept = (*path).to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
+                    <span class="seen-stage newest" data-path={*path}></span>
+                </button>
+            }
+            for (i, (path, name)) in tiny.iter().map(|it| (it.kept, named(it))).enumerate(), key = i {
+                <button class="read-tiny" class:if-room={i >= TINY[1]} title={&name} aria-label={format!("Look at {name}")}
+                    on:click={opens({ let kept = path.to_owned(); move |n| crate::files::looks_at(n, thing, &kept) })}>
+                    <span class="seen-stage tiny" data-path={path}></span>
+                </button>
+            }
+            for (class, many, kept) in more.into_iter().filter(|it| it.1 > 0 && newest.is_none()), key = class {
+                <button class={class} aria-label={format!("Look at {many} more")}
+                    on:click={opens(move |n| if let Some(kept) = &kept { crate::files::looks_at(n, thing, kept) })}>{format!("+{many}")}</button>
+            }
+            if gone > 0 { <span class="read-gone">{if gone == 1 { "1 picture is gone".to_owned() } else { format!("{gone} pictures are gone") }}</span> }
+        </div>
+    );
+    for stage in doc.query_all_in(at, ".seen-stage").unwrap_or_default() {
+        if let Some(path) = path_of(doc, stage) {
+            // Its place is kept when another one comes there, so whoever pulls asks which one it is.
+            let shot = all.iter().find(|it| it.kept == path.0);
+            let lies = shot.and_then(|it| crate::files::lay_at(nova, thing, it));
+            let new = doc.state::<Pulled>(stage).is_none();
+            doc.set_state(stage, Pulled(lies, PathBuf::from(&path.0)));
+            if new {
+                pulls(doc, stage);
+            }
+            read(doc, stage, nova, path);
+        }
+    }
+}
+
+/// Which one stands in a place. One that came to rest stands there large until the small one was read.
+fn name((path, place): &(String, usize)) -> String {
+    format!("{} {path}", ["large", "small", "tiny", "newest"][*place])
+}
+
+fn read(doc: &mut Document, stage: NodeId, nova: &Nova, path: (String, usize)) {
+    let name = name(&path);
+    // One that stands there needs no other copy of itself.
+    if doc.painted::<Drawing>(stage).is_some_and(|it| it.is.0 == name) {
+        return;
+    }
     let cache = nova.see::<Read>();
-    if let Some(Some(seen)) = cache.0.get(&path) {
-        return paint(doc, stage, &path.0, seen);
+    if let Some(Some(seen)) = cache.0.get(&path, nova.clock) {
+        return paint(doc, stage, &name, seen);
     }
     if !cache.1.borrow_mut().insert(path.clone()) {
         return;
     }
-    let post = nova.post();
+    let (post, fine) = (nova.post(), fine(nova));
     std::thread::spawn(move || {
-        let seen = Seen::read(Path::new(&path.0), DOTS[usize::from(path.1)]).ok();
+        let place = PLACES[path.1].map(|it| it * fine);
+        let seen = Seen::read(Path::new(&path.0), u32::MAX)
+            .ok()
+            .map(|it| if path.1 > 1 { it.fitting(place) } else { it.filling(place) });
         post.send(move |n| was_read(n, path, seen));
     });
 }
 
-pub(super) fn was_read(nova: &mut Nova, path: (String, bool), seen: Option<Seen>) {
+pub(super) fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {
+    let now = nova.clock;
     let cache = nova.my::<Read>();
-    let size = |it: &Seen| if let Drawn::Dots(it) = &it.is { it.bytes.len() } else { 0 };
-    if cache.0.values().flatten().chain(&seen).map(size).sum::<usize>() > KEEPS {
-        cache.0.clear();
-        cache.1.take();
+    let weighs = seen.as_ref().map_or(0, Seen::weighs);
+    for gone in cache.0.put(path.clone(), seen.clone(), weighs, now) {
+        cache.1.get_mut().remove(&gone);
     }
-    cache.0.insert(path.clone(), seen.clone());
     let Some(seen) = seen else {
         // It is a line from now on, as one that is gone.
         cache.2.borrow_mut().insert(path.0, false);
@@ -367,18 +521,20 @@ pub(super) fn was_read(nova: &mut Nova, path: (String, bool), seen: Option<Seen>
     nova.later(move |doc, _| {
         for at in doc.query_all(".seen-stage").unwrap_or_default() {
             if path_of(doc, at).as_ref() == Some(&path) {
-                paint(doc, at, &path.0, &seen);
+                paint(doc, at, &name(&path), &seen);
             }
         }
     });
 }
 
 /// A picture fills its place from the top, with no dark bars at the sides, and comes over the one before it.
-struct Shot {
+struct Drawing {
     /// Which it is, its size and its dots.
     is: (String, [f32; 2], ImageKey),
     was: Option<([f32; 2], ImageKey)>,
     since: Option<f64>,
+    /// All of it stands in the middle of its place, and no dot of it is larger than one.
+    whole: bool,
 }
 
 /// Which picture stands small in a place, since when, and whether the next one waits for its second.
@@ -413,7 +569,7 @@ pub fn small(doc: &mut Document, at: NodeId, nova: &Nova, by: ThingId) -> bool {
 
 pub fn paint(doc: &mut Document, at: NodeId, name: &str, seen: &Seen) {
     let Drawn::Dots(dots) = &seen.is else { return };
-    let before = doc.painted::<Shot>(at).map(|it| (it.is.clone(), it.was));
+    let before = doc.painted::<Drawing>(at).map(|it| (it.is.clone(), it.was));
     if before.as_ref().is_some_and(|(is, _)| is.0 == name) {
         return;
     }
@@ -429,17 +585,19 @@ pub fn paint(doc: &mut Document, at: NodeId, name: &str, seen: &Seen) {
     } else if was.is_some() {
         // The final screenshot may sit here for hours. Retire the old one even if no third one arrives.
         doc.after_for(at, FADES * 1000.0 + 16.0, move |doc| {
-            let old = doc.painted_mut::<Shot>(at).filter(|shot| shot.is.2 == key).and_then(|mut shot| shot.was.take());
+            let old =
+                doc.painted_mut::<Drawing>(at).filter(|shot| shot.is.2 == key).and_then(|mut shot| shot.was.take());
             if let Some((_, gone)) = old {
                 doc.remove_image(gone);
                 doc.mark_paint(at);
             }
         });
     }
-    doc.set_painted(at, Shot { is: (name.into(), [seen.size.w, seen.size.h], key), was, since: None });
+    let whole = ["tiny", "newest"].iter().any(|it| doc.has_class(at, it));
+    doc.set_painted(at, Drawing { is: (name.into(), [seen.size.w, seen.size.h], key), was, since: None, whole });
 }
 
-impl Painted for Shot {
+impl Painted for Drawing {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let room = cx.content.raw();
         let since = *self.since.get_or_insert(cx.now);
@@ -449,10 +607,15 @@ impl Painted for Shot {
             ((cx.now - since) / 1000.0 / FADES).min(1.0)
         };
         cx.scene.push_clip(room, Radii::default());
-        let before = self.was.filter(|_| there < 1.0).map(|(size, key)| (size, key, 1.0));
+        let before = self
+            .was
+            .filter(|_| there < 1.0)
+            .map(|(size, key)| (size, key, if self.whole { 1.0 - there as f32 } else { 1.0 }));
         for ([w, h], key, light) in before.into_iter().chain([(self.is.1, self.is.2, there as f32)]) {
-            let by = (room.w / w.max(1.0)).max(room.h / h.max(1.0));
-            let at = Rect::new(room.x + (room.w - w * by) / 2.0, room.y, w * by, h * by);
+            let [wide, high] = [room.w / w.max(1.0), room.h / h.max(1.0)];
+            let by = if self.whole { wide.min(high).min(1.0) } else { wide.max(high) };
+            let y = if self.whole { room.y + (room.h - h * by) / 2.0 } else { room.y };
+            let at = Rect::new(room.x + (room.w - w * by) / 2.0, y, w * by, h * by);
             if let Some(id) = cx.image(key) {
                 cx.scene.image(at, Radii::default(), id, light, Sampling::HighQuality);
             }
@@ -466,13 +629,13 @@ impl Painted for Shot {
 
 #[cfg(test)]
 pub fn held_images(doc: &Document, at: NodeId) -> usize {
-    doc.painted::<Shot>(at).map_or(0, |shot| 1 + usize::from(shot.was.is_some()))
+    doc.painted::<Drawing>(at).map_or(0, |shot| 1 + usize::from(shot.was.is_some()))
 }
 
 /// Which picture is drawn in a place.
 #[cfg(test)]
 pub fn drawn(doc: &Document, at: NodeId) -> Option<String> {
-    doc.painted::<Shot>(at).map(|it| it.is.0.clone())
+    doc.painted::<Drawing>(at).map(|it| it.is.0.clone())
 }
 
 #[cfg(test)]
