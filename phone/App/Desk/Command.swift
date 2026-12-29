@@ -3,7 +3,13 @@ import Foundation
 /// Only the fields of the selected action go over the bridge. Rust checks every action against the live desk.
 struct DeskCommand: Encodable, Sendable {
     enum Action: String, Encodable, Sendable {
-        case photo, detach, small, look, pair, active, open, new, edit, send, steer, stop, choose, picks, older, unfold, again, now, pin, settle
+        case file, photo, detach, small, look, pair, active, open, new, edit, send, steer, stop, choose, picks, older, unfold, again, now, pin, settle
+        case models, model, project, computer, effort
+        case olderModels = "older_models"
+        case turn, press, reply, ticked, undo
+        case stopHome = "stop_home"
+        case refreshPlans = "refresh_plans"
+        case answerHome = "answer_home"
         case takeBack = "take_back"
     }
 
@@ -15,7 +21,13 @@ struct DeskCommand: Encodable, Sendable {
     var data, name, file: String?
     var request: UInt32?
     var n: Int?
+    var step, group: Int?
+    var project: String?
     var index: Int?
     var picks: [Int]?
     var pinned, settled: Bool?
+    var at, seen: String?
+    var button: Int?
+    var sure: Bool?
+    var just: UInt64?
 }

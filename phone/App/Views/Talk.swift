@@ -3,16 +3,30 @@ import SwiftUI
 struct Talk: View {
     let desk: PhoneDesk
     @State private var follows = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reading = false
     @AppStorage("ultraDark") private var ultra = false
 
     private var offline: Bool { desk.session?.reach == "Away" || desk.reach == "Away" }
 
-    private var subtitle: String {
-        let reach = desk.session?.reach ?? desk.reach
-        let state = offline || reach == "Here" ? nil : reach
-        return [desk.session?.computer, state]
-            .compactMap { $0 }.joined(separator: ", ")
+    private var subtitle: Text {
+        let session = desk.session
+        let state: String
+        if session?.state == "asks" {
+            state = "Needs you"
+        } else if let words = session?.stands, !words.isEmpty {
+            state = words
+        } else if session?.state == "working" {
+            state = "Working"
+        } else {
+            state = desk.places == nil ? "Resting" : "New session"
+        }
+        guard let computer = session?.computer ?? desk.places?.computer else { return Text(state) }
+        let machine = Image(systemName: "desktopcomputer")
+        if let project = session?.project, !project.isEmpty {
+            return Text("\(state)   \(machine) \(computer)   \(Image(systemName: "folder")) \(project)")
+        }
+        return Text("\(state)   \(machine) \(computer)")
     }
 
     var body: some View {
@@ -25,7 +39,7 @@ struct Talk: View {
                         }
                         .disabled(desk.locked)
                     }
-                    ForEach(desk.rows) { row in
+                    ForEach(readingOrder(desk.rows)) { row in
                         TalkItem(row: row, desk: desk)
                     }
                     Color.clear.frame(height: 1).id("talk.bottom")
@@ -53,7 +67,9 @@ struct Talk: View {
                 if !follows {
                     Button("Latest message", systemImage: "arrow.down") {
                         follows = true
-                        reader.scrollTo("talk.bottom", anchor: .bottom)
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+                            reader.scrollTo("talk.bottom", anchor: .bottom)
+                        }
                     }
                     .labelStyle(.iconOnly).buttonStyle(.glass)
                     .controlSize(.large).padding(12)
@@ -136,16 +152,30 @@ private struct TalkItem: View {
             AnswerText(text: text, rowID: row.id, markdown: row.md == true, live: row.live)
                 .foregroundStyle(Ink.answer)
                 .textSelection(.enabled)
+            if row.md == true && row.live == false {
+                CopyAnswer(text: text)
+            }
         }
     }
 }
 
-private struct Question: View {
+struct Question: View {
     let row: TalkRow
     let ask: String
     let choices: [String]
     let desk: PhoneDesk
+    var homeThread: String?
     @State private var picks = Set<Int>()
+
+    private func answer(_ indexes: [Int]) {
+        if let thread = homeThread {
+            desk.press(.init(action: .answerHome, thread: thread, ask: ask, picks: indexes))
+        } else if row.many == true {
+            desk.press(.init(action: .picks, thread: desk.current, ask: ask, picks: indexes))
+        } else if let index = indexes.first {
+            desk.press(.init(action: .choose, thread: desk.current, ask: ask, index: index))
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -159,7 +189,7 @@ private struct Question: View {
                     if row.many == true {
                         if !picks.insert(index).inserted { picks.remove(index) }
                     } else {
-                        desk.press(.init(action: .choose, thread: desk.current, ask: ask, index: index))
+                        answer([index])
                     }
                 } label: {
                     HStack {
@@ -176,18 +206,26 @@ private struct Question: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(minHeight: 44)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+                    .background(Ink.ask.opacity(0.12), in: .rect(cornerRadius: 14))
+                    .contentShape(Rectangle())
                 }
+                .accessibilityIdentifier(homeThread == nil ? choices[index] : "home." + choices[index].lowercased())
                 .accessibilityAddTraits(picks.contains(index) ? .isSelected : [])
             }
             if row.many == true && !choices.isEmpty {
-                Button("Answer") {
-                    desk.press(.init(action: .picks, thread: desk.current, ask: ask, picks: picks.sorted()))
+                Button {
+                    answer(picks.sorted())
+                } label: {
+                    Text("Answer").font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(picks.isEmpty)
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
+        .multilineTextAlignment(.leading)
         .disabled(desk.locked)
-        .sensoryFeedback(.selection, trigger: picks)
     }
 }

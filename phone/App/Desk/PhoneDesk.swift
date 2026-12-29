@@ -13,6 +13,12 @@ import Observation
     var path: [Page] = []
     private(set) var current: String?
     private(set) var nova: String?
+    private(set) var limits: [PlanLimit] = []
+    private(set) var needs: [HomeQuestion] = []
+    private(set) var inbox: InboxState?
+    private(set) var places: WorkPlaces?
+    private(set) var choosing: ModelChoices?
+    private(set) var asksWho = false
     private(set) var threads: [Session] = []
     private(set) var computers: [Computer] = []
     private(set) var saved = false
@@ -59,12 +65,21 @@ import Observation
                 let range = try splice.range(in: rows.count)
                 rows.replaceSubrange(range, with: splice.fresh)
             }
+            #if DEBUG && targetEnvironment(simulator)
+            FrameProbe.receive(splice.fresh)
+            #endif
             revision &+= 1
         }
         ack = frame.ack
         if paired != frame.paired { paired = frame.paired }
         if pairing != frame.pairing { pairing = frame.pairing }
         if let value = frame.note { note = value }
+        if let value = change.limits { limits = value }
+        if let value = change.needs { needs = value }
+        if case .set(let value) = change.inbox { inbox = value }
+        if case .set(let value) = change.places { places = value }
+        if case .set(let value) = change.choosing { choosing = value }
+        if let value = change.asksWho { asksWho = value }
         if let value = change.threads { threads = value }
         if let value = change.computers { computers = value }
         if let value = change.saved { saved = value }
@@ -88,6 +103,7 @@ import Observation
         if let value = change.uploading { uploading = value }
         if let reply = frame.copy, reply.thread == current { pictures.deliver(reply) }
         receive()
+        if frame.goes == true, current != nil { showTalk() }
     }
 
     func open(_ thread: String) {
@@ -112,7 +128,7 @@ import Observation
     }
 
     func send(steer: Bool = false, ask: String? = nil) {
-        guard let current, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let current, (ask == nil && !attachments.isEmpty) || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         press(.init(action: steer ? .steer : .send, thread: current, text: text, ask: ask))
     }
 

@@ -3,6 +3,12 @@ import LocalAuthentication
 
 @main
 struct NovaApp: App {
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+        FrameProbe.start()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup { Gate().preferredColorScheme(.dark) }
     }
@@ -17,7 +23,7 @@ private struct Gate: View {
     @State private var core = Core()
     @State private var opened = false
     @State private var authenticating = false
-    @State private var pairing = false
+    @State private var pairing: PairMode?
     @State private var incoming: URL?
     @State private var fixture: Join?
     @State private var problem: String?
@@ -26,12 +32,16 @@ private struct Gate: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if opened {
-                NovaView(desk: core.desk) {
-                    if let fixture { submit(fixture.link, fixture.digits) }
-                    else { pairing = true }
+                NovaView(desk: core.desk) { mode in
+                    if mode == .scan, let fixture { submit(fixture.link, fixture.digits) }
+                    else { pairing = mode }
                 }
-                .sheet(isPresented: $pairing, onDismiss: { incoming = nil }) {
-                    PairSheet(initial: incoming, submit: submit)
+                .novaGlance(core.desk)
+                #if DEBUG && targetEnvironment(simulator)
+                .onAppear { FrameProbe.visible() }
+                #endif
+                .sheet(item: $pairing, onDismiss: { incoming = nil }) { mode in
+                    PairSheet(initial: incoming, mode: mode, submit: submit)
                 }
                 .onChange(of: core.desk.reading, initial: true) { _, reading in
                     core.desk.press(.init(action: .active, reading: reading))
@@ -47,16 +57,22 @@ private struct Gate: View {
         }
         .onOpenURL { url in
             incoming = url
-            if opened { pairing = true }
+            if opened && pairing == nil { pairing = .manual }
         }
         .onChange(of: phase) { _, phase in
             if phase == .background {
                 opened = false
-                pairing = false
+                pairing = nil
                 core.desk.press(.init(action: .active, reading: false))
             }
         }
-        .task { await unlock() }
+        .task {
+            #if DEBUG && targetEnvironment(simulator)
+            // The unit-test host has no desk. Only the UI runner launches a paired fixture.
+            if ProcessInfo.processInfo.environment["NOVA_WALK_URL"] != nil && ProcessInfo.processInfo.environment["NOVA_FIXTURE"] == nil { return }
+            #endif
+            await unlock()
+        }
     }
 
     private func submit(_ link: String, _ digits: String) {
@@ -83,7 +99,7 @@ private struct Gate: View {
             guard phase != .background else { return }
             try core.start(relay: fixture?.relay)
             opened = true
-            pairing = incoming != nil
+            pairing = incoming == nil ? nil : .manual
             problem = nil
         } catch {
             problem = "Couldn’t open Nova. Try again."

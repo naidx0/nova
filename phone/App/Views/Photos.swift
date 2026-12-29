@@ -8,17 +8,62 @@ struct PhotoButton: View {
     @State private var selection: PhotosPickerItem?
     @State private var loading = false
 
+    @State private var pickingPhoto = false
+    @State private var pickingFile = false
+    @State private var destination: String?
+    @State private var document: URL?
+
     var body: some View {
-        PhotosPicker(selection: $selection, matching: .images) {
-            Label("Attach photo", systemImage: "photo")
+        Menu {
+            Button("Photo", systemImage: "photo") {
+                destination = desk.current
+                pickingPhoto = true
+            }
+            Button("File", systemImage: "doc") {
+                destination = desk.current
+                pickingFile = true
+            }
+        } label: {
+            Label("Attach", systemImage: "plus")
+                .labelStyle(.iconOnly)
                 .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .labelStyle(.iconOnly)
+        .accessibilityIdentifier("attach")
         .disabled(desk.locked || loading)
+        .photosPicker(isPresented: $pickingPhoto, selection: $selection, matching: .images)
+        .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.data]) { result in
+            Task { @MainActor in
+                switch result {
+                case .success(let url): document = url
+                case .failure: desk.note = "Couldn’t open this file."
+                }
+            }
+        }
+        .task(id: document) {
+            guard let url = document, let thread = destination else { return }
+            loading = true
+            defer { loading = false; document = nil }
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try Self.readDocument(url)
+                }.value
+                try Task.checkCancellation()
+                guard thread == desk.current else { return }
+                guard let data else {
+                    desk.note = "Choose a file up to 4 MB."
+                    return
+                }
+                if !desk.press(.init(action: .file, thread: thread, data: data, name: url.lastPathComponent)) {
+                    desk.note = "Couldn’t attach the file. Try again."
+                }
+            } catch {
+                if !Task.isCancelled { desk.note = "Couldn’t read this file." }
+            }
+        }
         .task(id: selection) {
-            guard let item = selection, let thread = desk.current else { return }
+            guard let item = selection, let thread = destination else { return }
             loading = true
             defer { loading = false; selection = nil }
             do {
@@ -37,6 +82,28 @@ struct PhotoButton: View {
                 if !Task.isCancelled { desk.note = "Couldn’t read this photo." }
             }
         }
+    }
+
+    // A provider can return short chunks or change its reported size while downloading.
+    // Read at most one byte over the bridge limit, with access only for this selection.
+    nonisolated private static func readDocument(_ url: URL) throws -> String? {
+        guard url.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw CocoaError(.fileReadUnsupportedScheme)
+        }
+        let limit = 4 << 20
+        if let size = values.fileSize, size > limit { return nil }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var bytes = Data()
+        while bytes.count <= limit {
+            guard let part = try file.read(upToCount: min(64 << 10, limit + 1 - bytes.count)),
+                  !part.isEmpty else { return bytes.base64EncodedString() }
+            bytes.append(part)
+        }
+        return nil
     }
 
     // Bake in orientation and create a fresh JPEG without the original location or EXIF.

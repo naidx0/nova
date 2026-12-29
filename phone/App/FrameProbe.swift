@@ -1,0 +1,121 @@
+#if DEBUG && targetEnvironment(simulator)
+import UIKit
+import QuartzCore
+
+/// Opt-in simulator diagnostics. Store timings and counts only. The display link
+/// measures the opportunity to draw, not whether a compositor presented pixels.
+@MainActor
+final class FrameProbe: NSObject {
+    private struct Report: Encodable {
+        var firstFrameMS: Double?
+        var launchToFrameMS: Double?
+        var words = 0
+        var liveUpdates = 0
+        var stream: FrameGaps?
+        var control: FrameGaps?
+    }
+
+    private static var active: FrameProbe?
+    private let startTime = CACurrentMediaTime()
+    private let output = URL.documentsDirectory.appending(path: "frame-probe.json")
+    private var visibleAt: Double?
+    private var priorTick: (Double, Double)?
+    private var report = Report()
+    private var rowID: String?
+    private var stream = FrameGaps()
+    private var control = FrameGaps()
+    private var tailFrames = 0
+
+    static func start() {
+        guard active == nil, ProcessInfo.processInfo.environment["NOVA_METRICS"] == "1" else { return }
+        let probe = FrameProbe()
+        active = probe
+        // An interrupted launch must never leave the last run's evidence in place.
+        probe.save()
+    }
+
+    static func visible() {
+        guard let probe = active, probe.visibleAt == nil else { return }
+        probe.visibleAt = CACurrentMediaTime()
+        let link = CADisplayLink(target: probe, selector: #selector(tick(_:)))
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            let hz = Float(scene.screen.maximumFramesPerSecond)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
+        }
+        link.add(to: .main, forMode: .common)
+    }
+
+    static func receive(_ fresh: [TalkRow]) {
+        guard let probe = active, probe.tailFrames == 0, probe.report.stream == nil else { return }
+        for row in fresh where row.md == true {
+            if row.live == true {
+                if probe.rowID != row.id {
+                    probe.rowID = row.id
+                    probe.report.liveUpdates = 0
+                    probe.stream = FrameGaps()
+                    if let (time, next) = probe.priorTick {
+                        probe.stream.tick(at: time, next: next)
+                    }
+                }
+                probe.report.liveUpdates += 1
+            } else if row.live == false, probe.rowID == row.id {
+                // Count once, after streaming has ended. A cached completed answer
+                // with no live updates never qualifies as the streaming test.
+                let count = row.text?.split(whereSeparator: { $0.isWhitespace }).count ?? 0
+                if count >= 10_000 {
+                    probe.report.words = count
+                    probe.tailFrames = 2
+                    return
+                }
+                probe.rowID = nil
+            }
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let time = link.timestamp
+        let next = link.targetTimestamp
+        priorTick = (time, next)
+        if report.firstFrameMS == nil, let visibleAt, time >= visibleAt {
+            let now = CACurrentMediaTime()
+            report.firstFrameMS = (now - startTime) * 1000
+            let process = ProcessInfo.processInfo
+            if let raw = process.environment["NOVA_LAUNCHED_AT"], let launch = Double(raw),
+               launch > 0 && launch <= process.systemUptime {
+                report.launchToFrameMS = (process.systemUptime - launch) * 1000
+            }
+            save()
+        }
+
+        if report.stream != nil {
+            control.tick(at: time, next: next)
+            if control.frames == 1 {
+                // Deliberately miss multiple display callbacks after the measured run.
+                Thread.sleep(forTimeInterval: 0.2)
+            } else if control.frames >= 4 {
+                report.control = control
+                save()
+                link.invalidate()
+                Self.active = nil
+            }
+        } else if rowID != nil {
+            stream.tick(at: time, next: next)
+            if tailFrames > 0 {
+                tailFrames -= 1
+                if tailFrames == 0 {
+                    report.stream = stream
+                    control.tick(at: time, next: next)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            try JSONEncoder().encode(report).write(to: output, options: .atomic)
+        } catch {
+            assertionFailure("Unable to write simulator frame measurements.")
+        }
+    }
+}
+#endif

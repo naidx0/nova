@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WorkStep: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: TalkRow
     let desk: PhoneDesk
 
@@ -19,8 +20,10 @@ struct WorkStep: View {
                     HStack {
                         headline
                         Spacer(minLength: 2)
-                        Image(systemName: row.open == true ? "chevron.down" : "chevron.right")
-                            .font(.footnote).accessibilityHidden(true)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote)
+                            .rotationEffect(.degrees(row.open == true ? 90 : 0))
+                            .accessibilityHidden(true)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -37,6 +40,7 @@ struct WorkStep: View {
                 }
             }
         }
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.24), value: row.open)
         .font(.subheadline)
         .foregroundStyle(row.wrong == true ? Ink.stopped : Ink.quiet)
         .padding(.leading, row.inside == nil ? 0 : 12)
@@ -44,10 +48,15 @@ struct WorkStep: View {
 
     private var headline: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text([row.fold, row.line, row.verb, row.thing, row.times].compactMap { $0 }.joined(separator: " "))
-                .lineLimit(row.open == true ? nil : 2)
-            if let detail = row.result ?? row.about, !detail.isEmpty {
-                Text(detail).font(.footnote)
+            if let fold = row.fold {
+                Text([fold, row.about].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+                    .lineLimit(row.open == true ? nil : 2)
+            } else {
+                Text([row.line, row.verb, row.thing, row.times].compactMap { $0 }.joined(separator: " "))
+                    .lineLimit(row.open == true ? nil : 2)
+                if let detail = row.result ?? row.about, !detail.isEmpty {
+                    Text(detail).font(.footnote)
+                }
             }
             if let lines = row.lines { Counts(lines: lines) }
         }

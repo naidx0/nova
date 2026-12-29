@@ -12,7 +12,7 @@ targets:
   Nova:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared/SessionCounts.swift]
     info:
       path: Info.plist
       properties:
@@ -23,15 +23,36 @@ targets:
         NSCameraUsageDescription: Scan the pairing code on your computer.
         NSLocalNetworkUsageDescription: Reach Nova on your computers.
         UILaunchScreen: {}
+        NSSupportsLiveActivities: true
+        CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone
+        CODE_SIGN_ENTITLEMENTS: Shared/Glance.entitlements
         OTHER_LDFLAGS: ["$(inherited)", "-lc++", "-lz", "-lresolv", "-framework", "SystemConfiguration", "-framework", "Security", "-framework", "Network"]
     dependencies:
+      - target: NovaWidget
+        embed: true
       - framework: NovaCore.xcframework
         embed: false
+  NovaWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared/SessionCounts.swift, App/Views/NovaFace.swift]
+    info:
+      path: Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Nova
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nova.phone.widget
+        CODE_SIGN_ENTITLEMENTS: Shared/Glance.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   NovaTests:
     type: bundle.unit-test
     platform: iOS
@@ -57,7 +78,7 @@ schemes:
     test:
       targets: [NovaTests, PhoneWalk]
       environmentVariables:
-        NOVA_FIXTURE: "${NOVA_FIXTURE}"
+        NOVA_WALK_URL: "${NOVA_FIXTURE}"
         NOVA_CASE: "${NOVA_CASE}"
         NOVA_ULTRA: "${NOVA_ULTRA}"
         NOVA_LARGE_TEXT: "${NOVA_LARGE_TEXT}"

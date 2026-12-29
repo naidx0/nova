@@ -1,0 +1,62 @@
+import Foundation
+
+/// Rows arrive in desk order, including folded groups and temporary undo rows.
+struct InboxState: Decodable, Sendable {
+    let count: [Int]
+    let rows: [InboxRow]
+}
+
+struct InboxRow: Decodable, Identifiable, Sendable {
+    let at: String
+    var id: String { at }
+    let seen, kind, talk: String?
+    let count: Int?
+    let open, goes, undo: Bool?
+    let just: UInt64?
+    let who, what, about, title, chose: String?
+    let notice: InboxNotice?
+    let card: InboxCard?
+    var heading: String { card?.title ?? notice?.what ?? what ?? title ?? kind ?? "" }
+    var actions: [InboxButton] { card?.buttons ?? notice?.answers ?? [] }
+}
+
+struct InboxNotice: Decodable, Sendable {
+    let who, what, more, place, sign: String
+    let runs: Bool
+    let answers: [InboxButton]
+}
+
+struct InboxCard: Decodable, Sendable {
+    let title, from, came: String
+    let why, speaks: [String]
+    let lines: [Int]?
+    let shows: Contents?
+    let busy: Bool
+    let buttons: [InboxButton]
+
+    struct Contents: Decodable, Sendable {
+        let words, command, by: String?
+        let answer: [String]?
+        let many: [[String?]]?
+    }
+}
+
+struct InboxButton: Decodable, Sendable {
+    let n: Int?
+    let words: String
+    let note, at, seen, url: String?
+    let main, quiet, ticked, final, elsewhere, turns: Bool?
+    let writes: [String]?
+
+    /// Keep the exact card revision present when the person began typing or confirming.
+    func command(in row: InboxRow, text: String? = nil, confirmed: Bool = false) -> DeskCommand? {
+        if turns == true { return .init(action: .turn, at: row.at) }
+        guard let n, let revision = seen ?? row.seen else { return nil }
+        let target = at ?? row.at
+        if writes != nil {
+            guard let text else { return nil }
+            return .init(action: .reply, text: text, at: target, seen: revision, button: n)
+        }
+        return .init(action: .press, at: target, seen: revision, button: n, sure: confirmed ? true : nil)
+    }
+}

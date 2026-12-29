@@ -3,6 +3,14 @@ import XCTest
 
 final class PictureTests: XCTestCase {
     @MainActor
+    func testPhotoCanBeSentWithoutACaption() async throws {
+        var sent = [String]()
+        let desk = PhoneDesk { sent.append($0); return UInt64(sent.count) }
+        try desk.apply(Data(#"{"ack":0,"paired":true,"pairing":false,"view":{"current":"a","attachments":["card.jpg"]}}"#.utf8))
+        desk.send()
+        XCTAssertEqual(sent.count, 1)
+    }
+    @MainActor
     func testImageCannotCrossSessionsOrInterruptAnEdit() async throws {
         var serial: UInt64 = 0
         let desk = PhoneDesk { _ in serial += 1; return serial }

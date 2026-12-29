@@ -15,7 +15,8 @@ enum Ink {
 
 struct NovaView: View {
     @Bindable var desk: PhoneDesk
-    let pair: () -> Void
+    let pair: (PairMode) -> Void
+    @State private var search = ""
     @AppStorage("ultraDark") private var ultra = false
 
     var body: some View {
@@ -32,7 +33,7 @@ struct NovaView: View {
                 switch page {
                 case .talk: Talk(desk: desk).id(desk.current)
                 case .computers: computers
-                case .inbox: sessions
+                case .inbox: InboxView(desk: desk)
                 }
             }
         }
@@ -63,32 +64,81 @@ struct NovaView: View {
             .frame(maxWidth: .infinity)
             .padding(24)
         }
-        .defaultScrollAnchor(.center, for: .alignment)
+        .defaultScrollAnchor(UnitPoint(x: 0.5, y: 0.7), for: .alignment)
         .safeAreaInset(edge: .bottom) {
-            Button(action: pair) {
-                Label(desk.pairing ? "Pairing…" : "Scan the code", systemImage: "qrcode.viewfinder")
-                    .font(.headline).foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+            VStack(spacing: 8) {
+                Button { pair(.scan) } label: {
+                    Label(desk.pairing ? "Pairing…" : "Pair a computer", systemImage: "qrcode.viewfinder")
+                        .font(.headline).foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.white)
+                .accessibilityIdentifier("pair")
+                .accessibilityHint("Opens the camera to scan the code on your computer.")
+                Button { pair(.manual) } label: {
+                    Text("Type the code")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pair.manual")
+                .accessibilityHint("Use a pairing link and six digits without the camera.")
             }
-            .buttonStyle(.glassProminent)
-            .tint(.white)
             .disabled(desk.pairing)
-            .accessibilityIdentifier("pair")
             .padding(20)
         }
     }
 
     private var sessions: some View {
-        List {
-            if desk.waitingCount > 0 {
-                Section("Needs you") { rows(desk.threads.filter { $0.state == "asks" }) }
-            }
-            rows(desk.threads.filter { $0.state != "asks" })
+        let visible = Set(desk.needs.map(\.thread))
+        let other = desk.threads.filter { session in
+            if search.isEmpty { return !visible.contains(session.id) }
+            return [session.name, session.computer, session.project, session.line]
+                .compactMap { $0 }.contains { $0.localizedStandardContains(search) }
         }
+        return List {
+            if search.isEmpty && (!desk.needs.isEmpty || desk.waitingCount > 0) {
+                Section("Needs you") {
+                    ForEach(desk.needs) { need in
+                        if let session = desk.threads.first(where: { $0.id == need.thread }),
+                           let ask = need.row.ask {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Button { desk.open(need.thread) } label: {
+                                    Text([session.name, session.computer].compactMap { $0 }.joined(separator: ", "))
+                                        .foregroundStyle(Ink.quiet)
+                                        .frame(minHeight: 44, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                                Question(row: need.row, ask: ask, choices: need.row.choices ?? [],
+                                         desk: desk, homeThread: need.thread)
+                                if need.row.choices?.isEmpty != false {
+                                    Button("Write an answer") { desk.open(need.thread) }.buttonStyle(.glass)
+                                }
+                            }
+                            .padding(.bottom, 12)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                    rows(other.filter { $0.state == "asks" })
+                }
+            } else if !search.isEmpty {
+                rows(other.filter { $0.state == "asks" })
+            }
+            rows(other.filter { $0.state == "working" })
+            rows(other.filter { $0.state == "fresh" })
+            rows(other.filter { !["asks", "working", "fresh"].contains($0.state) })
+            if search.isEmpty {
+                StatusRows(desk: desk)
+            }
+        }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a session")
+        .refreshable { _ = desk.press(.init(action: .refreshPlans)) }
+        .sensoryFeedback(.warning, trigger: desk.needs.count) { $1 > $0 }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay {
-            if desk.threads.isEmpty {
+            if desk.threads.isEmpty && desk.computers.isEmpty {
                 ContentUnavailableView(desk.reach, systemImage: "desktopcomputer")
             }
         }
@@ -101,13 +151,21 @@ struct NovaView: View {
             }
             ToolbarItemGroup(placement: .bottomBar) {
                 if let nova = desk.nova {
-                    Button("Nova", systemImage: "waveform") { desk.open(nova) }
+                    Button { desk.open(nova) } label: {
+                        NovaFace().frame(width: 30, height: 30)
+                    }
+                    .accessibilityLabel("Nova")
                         .disabled(desk.locked)
+                }
+                if desk.inbox != nil {
+                    Button("Inbox", systemImage: "tray") { desk.showInbox() }
+                        .accessibilityIdentifier("inbox")
                 }
                 Spacer()
                 Button("New session", systemImage: "square.and.pencil") {
                     desk.press(.init(action: .new))
                 }
+                .accessibilityIdentifier("newSession")
                 .disabled(desk.locked)
             }
         }
@@ -120,6 +178,26 @@ struct NovaView: View {
             }
             .disabled(desk.locked)
             .listRowBackground(Color.clear)
+            .swipeActions(edge: .leading) {
+                if let nova = desk.nova {
+                    Button("Nova", systemImage: "waveform") { desk.open(nova) }
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button("Settle", systemImage: "archivebox") {
+                    desk.press(.init(action: .settle, thread: session.id, settled: true))
+                }
+                if session.state == "working" {
+                    Button("Stop", systemImage: "stop.fill", role: .destructive) {
+                        desk.press(.init(action: .stopHome, thread: session.id))
+                    }
+                }
+            }
+            .contextMenu {
+                Button(session.pinned == true ? "Unpin" : "Pin", systemImage: "pin") {
+                    desk.press(.init(action: .pin, thread: session.id, pinned: session.pinned != true))
+                }
+            }
         }
     }
 
@@ -132,47 +210,11 @@ struct NovaView: View {
                     Text(computer.reach).font(.caption)
                 }
             }
-            Button("Pair a computer", action: pair).disabled(desk.pairing)
+            Button("Pair a computer") { pair(.scan) }.disabled(desk.pairing)
             Section("Appearance") {
                 Toggle("Ultra dark", isOn: $ultra)
             }
         }
         .navigationTitle("Computers")
-    }
-}
-
-private struct SessionLabel: View {
-    let session: Session
-
-    private var state: (String, Color, String) {
-        switch session.state {
-        case "asks": ("questionmark.circle.fill", Ink.ask, "Needs you")
-        case "working": ("waveform", Ink.words, "Working")
-        case "stopped": ("stop.circle", Ink.stopped, "Stopped")
-        case "fresh": ("checkmark.circle.fill", Ink.working, "New reply")
-        default: ("circle", Ink.quiet, session.state)
-        }
-    }
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            if session.state != "idle" {
-                Image(systemName: state.0).foregroundStyle(state.1).accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(session.name).font(.headline).foregroundStyle(Ink.words)
-                if let line = session.line, !line.isEmpty {
-                    Text(line).lineLimit(2).font(.subheadline).foregroundStyle(Ink.quiet)
-                }
-                Text([session.computer, session.project == session.line ? nil : session.project, session.reach == "Here" ? nil : session.reach].compactMap { $0 }.joined(separator: ", "))
-                    .font(.footnote).foregroundStyle(Ink.quiet)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([session.name, session.computer, session.project, state.2, session.reach, session.line]
-            .compactMap { $0 }.joined(separator: ", "))
     }
 }

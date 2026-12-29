@@ -150,3 +150,29 @@ private struct DiffLine: View {
             .background(tint.opacity(0.07))
     }
 }
+
+struct CopyAnswer: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            copied = true
+        } label: {
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.footnote)
+                .foregroundStyle(Ink.quiet)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? "Answer copied" : "Copy answer")
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) }
+            catch { return }
+            copied = false
+        }
+    }
+}

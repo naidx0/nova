@@ -38,6 +38,10 @@ struct Composer: View {
             GlassEffectContainer(spacing: 4) {
                 controls(layout, address: address)
             }
+            NewWork(desk: desk)
+        }
+        .onChange(of: desk.places != nil, initial: true) { _, fresh in
+            if fresh { focused = true }
         }
         .onChange(of: desk.text.isEmpty) { _, empty in
             if empty { composing = nil }
@@ -56,7 +60,7 @@ struct Composer: View {
             }), axis: .vertical)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .lineLimit(1...5)
+                .lineLimit(1...6)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .frame(minHeight: 48)
@@ -64,26 +68,33 @@ struct Composer: View {
                 .focused($focused)
                 .accessibilityIdentifier("message")
             HStack(spacing: 4) {
-                if desk.running && desk.text.isEmpty {
+                if desk.running && desk.text.isEmpty && desk.attachments.isEmpty {
                     Button("Stop", systemImage: "stop.fill") {
                         desk.press(.init(action: .stop, thread: desk.current))
                     }
                     .accessibilityIdentifier("stop")
-                } else {
-                    if desk.running && address.ask == nil {
-                        Button("Steer", systemImage: "arrow.turn.up.right") { desk.send(steer: true) }
-                            .accessibilityIdentifier("steer")
+                } else if desk.running && address.ask == nil {
+                    Button("Steer", systemImage: "arrow.turn.up.right") {
+                        desk.send(steer: true)
+                        focused = false
                     }
+                    .buttonStyle(.glassProminent)
+                    .tint(.white)
+                    .foregroundStyle(.black)
+                    .disabled(!desk.uploading.isEmpty)
+                    .accessibilityIdentifier("steer")
+                } else {
+                    let empty = desk.text.isEmpty && (address.ask != nil || desk.attachments.isEmpty)
                     Button {
                         address.send(on: desk)
                         focused = false
                     } label: {
                         Label(address.ask == nil ? "Send" : "Answer", systemImage: "arrow.up")
-                            .foregroundStyle(.black).fontWeight(.bold)
+                            .foregroundStyle(empty ? Color.white : Color.black).fontWeight(.bold)
                     }
                     .buttonStyle(.glassProminent)
-                    .tint(.white)
-                    .disabled(desk.text.isEmpty || !desk.uploading.isEmpty)
+                    .tint(empty ? Color.gray : Color.white)
+                    .disabled(empty || !desk.uploading.isEmpty)
                     .accessibilityIdentifier("send")
                 }
             }

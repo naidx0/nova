@@ -18,7 +18,7 @@ extension KeyedDecodingContainer {
 
 struct DeskFrame: Decodable, Sendable {
     let ack: UInt64
-    let full: Bool?
+    let full, goes: Bool?
     let paired, pairing: Bool
     let note: String?
     let copy: PictureReply?
@@ -27,6 +27,12 @@ struct DeskFrame: Decodable, Sendable {
 
 struct DeskChanges: Decodable, Sendable {
     let threads: [Session]?
+    let needs: [HomeQuestion]?
+    let limits: [PlanLimit]?
+    let inbox: Change<InboxState>
+    let places: Change<WorkPlaces>
+    let choosing: Change<ModelChoices>
+    let asksWho: Bool?
     let computers: [Computer]?
     let reach: String?
     let saved: Bool?
@@ -81,4 +87,17 @@ struct TalkRow: Decodable, Identifiable, Sendable {
     let files: [TalkFile]?
     let made: [TalkArtifact]?
     let passed: [TalkPass]?
+}
+
+struct HomeQuestion: Decodable, Identifiable, Sendable {
+    let thread: String
+    let row: TalkRow
+    var id: String { thread + ":" + row.id }
+}
+
+
+struct PlanLimit: Decodable, Sendable {
+    let provider, name, until: String
+    let computer: String?
+    let percent: Int
 }

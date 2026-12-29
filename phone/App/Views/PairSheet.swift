@@ -3,7 +3,16 @@ import SwiftUI
 import Vision
 import VisionKit
 
+enum PairMode: String, Identifiable {
+    case scan, manual
+    var id: String { rawValue }
+}
+
 struct PairSheet: View {
+    @State private var mode: PairMode
+    @State private var enteredLink = ""
+    @FocusState private var typingLink: Bool
+    let initial: URL?
     @Environment(\.dismiss) private var dismiss
     @State private var invitation: Invitation?
     @State private var digits = ""
@@ -12,7 +21,9 @@ struct PairSheet: View {
     @FocusState private var enteringCode: Bool
     let submit: (String, String) -> Void
 
-    init(initial: URL?, submit: @escaping (String, String) -> Void) {
+    init(initial: URL?, mode: PairMode, submit: @escaping (String, String) -> Void) {
+        self.initial = initial
+        _mode = State(initialValue: initial == nil ? mode : .manual)
         let invitation = initial.flatMap { Invitation($0.absoluteString) }
         _invitation = State(initialValue: invitation)
         if initial != nil && invitation == nil {
@@ -44,23 +55,7 @@ struct PairSheet: View {
                         .buttonStyle(.glassProminent)
                         .disabled(!Invitation.accepts(digits))
                     } else {
-                        Text("Choose Add a device on your computer. Scan the square code or paste the link.")
-                        if scanning {
-                            CodeScanner(found: receive, failed: unavailable)
-                                .frame(height: 260)
-                                .clipShape(.rect(cornerRadius: 20))
-                                .accessibilityLabel("Point the camera at the code")
-                        } else {
-                            Button("Scan code", systemImage: "qrcode.viewfinder") {
-                                Task { await scan() }
-                            }
-                            .buttonStyle(.glass)
-                            .controlSize(.large)
-                        }
-                        PasteButton(payloadType: String.self) { values in
-                            if let link = values.first { receive(link) }
-                        }
-                        .accessibilityLabel("Paste pairing link")
+                        if mode == .scan { camera } else { manual }
                     }
                     if let problem { Text(problem).foregroundStyle(Ink.stopped) }
                 }
@@ -75,14 +70,73 @@ struct PairSheet: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task { if invitation == nil && problem == nil { await scan() } }
-        .sensoryFeedback(.selection, trigger: invitation != nil)
+        .task(id: mode) {
+            if mode == .scan && invitation == nil { await scan() }
+        }
+        .onChange(of: initial) { _, url in
+            if let url { receive(url.absoluteString) }
+        }
+    }
+
+    @ViewBuilder
+    private var camera: some View {
+        Text("Choose Add a device in Nova on your computer. Point the camera at the code.")
+        if scanning {
+            CodeScanner(found: receive, failed: unavailable)
+                .frame(height: 260)
+                .clipShape(.rect(cornerRadius: 20))
+                .accessibilityLabel("Point the camera at the code")
+        } else {
+            ProgressView("Opening camera")
+        }
+        Button("Type the code") {
+            scanning = false
+            problem = nil
+            mode = .manual
+        }
+        .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
+    private var manual: some View {
+        Text("Choose Add a device on your computer. Paste the pairing link first, then enter the six digits.")
+        SecureField("Pairing link", text: $enteredLink)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .textFieldStyle(.roundedBorder)
+            .focused($typingLink)
+            .accessibilityIdentifier("pair.link")
+            .submitLabel(.next)
+            .onSubmit { receive(enteredLink) }
+        HStack {
+            PasteButton(payloadType: String.self) { values in
+                if let link = values.first { receive(link) }
+            }
+            .accessibilityLabel("Paste pairing link")
+            Spacer()
+            Button("Next") { receive(enteredLink) }
+                .disabled(enteredLink.isEmpty)
+        }
+        .controlSize(.large)
+        if DataScannerViewController.isSupported {
+            Button("Scan code", systemImage: "qrcode.viewfinder") {
+                typingLink = false
+                problem = nil
+                mode = .scan
+            }
+            .frame(minHeight: 44)
+        }
     }
 
     private func scan() async {
-        guard DataScannerViewController.isSupported,
-              await AVCaptureDevice.requestAccess(for: .video),
-              DataScannerViewController.isAvailable else {
+        guard DataScannerViewController.isSupported else {
+            unavailable()
+            return
+        }
+        let access = await AVCaptureDevice.requestAccess(for: .video)
+        guard !Task.isCancelled, mode == .scan, invitation == nil else { return }
+        guard access && DataScannerViewController.isAvailable else {
             unavailable()
             return
         }
@@ -98,12 +152,15 @@ struct PairSheet: View {
         }
         problem = nil
         scanning = false
+        enteredLink = ""
+        typingLink = false
         invitation = value
     }
 
     private func unavailable() {
         scanning = false
-        problem = "Camera unavailable. Paste the link instead."
+        mode = .manual
+        problem = "Camera unavailable. Use the pairing link."
     }
 }
 
