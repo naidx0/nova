@@ -16,6 +16,11 @@ fn only_the_service_itself_is_taken_for_it() {
     assert_eq!(of("linear", "https://notlinear.app/mcp"), None);
     assert_eq!(of("notion-2", "http://127.0.0.1:4000/mcp"), Some(Which::Notion), "a made-up one, for a walk");
     assert_eq!(of("shop", "http://127.0.0.1:4000/mcp"), None);
+    // Of Slack only what Nova itself brings. A server that somebody else made for it has other tools.
+    assert_eq!(of("x", "https://slack.com/api"), Some(Which::Slack));
+    for url in ["https://mcp.slack.com/mcp", "https://slack.com.example/api", "http://127.0.0.1:4000/mcp"] {
+        assert_eq!(of("slack", url), None, "{url}");
+    }
 }
 
 #[test]

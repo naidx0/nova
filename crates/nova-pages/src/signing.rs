@@ -14,7 +14,7 @@ use super::{Inner, Pages};
 use crate::line::Job;
 #[cfg(windows)]
 use crate::signs::lasting;
-use crate::signs::{OTHER, Sent, has_marks, list_of, signed_in};
+use crate::signs::{Agents, OTHER, Sent, has_marks, list_of, signed_in};
 use crate::{End, Form, Holder, Logins, Making, News, Offer, PageId, Profile, Secret, Uuid, origin_of, site_of};
 
 /// A site has taken a sign-in when its form is gone for so long. Some take it away while they look.
@@ -35,11 +35,29 @@ impl Pages {
 
     /// The sites that the person is signed in to, and whether agents may go there as the person. An agent that is on one
     /// which is closed now goes on with its own sign-ins.
-    pub fn sites(&self, sites: Vec<(String, bool)>) {
-        self.0.sites.borrow_mut().are(sites);
+    pub fn sites(&self, sites: Vec<(String, impl Into<Agents>)>) {
+        self.0.sites.borrow_mut().are(sites.into_iter().map(|(site, may)| (site, may.into())).collect());
         for page in self.0.pages.borrow().clone() {
             self.0.turns(&page);
             self.0.at_the_door(&page);
+        }
+    }
+
+    /// Who has this page now, and whether that one may have the sign-ins of the person at all: not beside others, and not
+    /// where nobody sits, whatever counts for all agents. Told before each of its programs.
+    pub fn person(&self, id: PageId, by: Uuid, yes: bool) {
+        let Some(page) = self.0.page(id).filter(|page| page.profile != Profile::Mine) else { return };
+        let holder = page.shared.board().holder;
+        if holder != Holder::Nobody && holder != Holder::Agent(by) {
+            return;
+        }
+        page.by.set(Some(by));
+        if page.person.replace(yes) != yes {
+            self.0.turns(&page);
+            // Nothing loads where it stays as it is, and their own sign-in can be offered there now.
+            if yes && !page.as_person.get() {
+                page.has_mine(&self.0);
+            }
         }
     }
 
@@ -152,7 +170,7 @@ impl Inner {
 
     /// Whether nobody said yet whose sign-in the agent of this page has where it is.
     pub fn unsaid(&self, page: &Page) -> bool {
-        page.profile != Profile::Mine && self.sites.borrow().unsaid(&page.at(), page.by.get())
+        page.profile != Profile::Mine && self.sites.borrow().unsaid(&page.at(), page.who())
     }
 
     pub fn makes(&self, address: &str) -> bool {
@@ -170,7 +188,7 @@ impl Inner {
         let known = was_theirs || site_of(&address).is_some();
         if page.profile != Profile::Mine
             && known
-            && self.sites.borrow().open(&address, page.by.get()) != page.as_person.get()
+            && self.sites.borrow().open(&address, page.who()) != page.as_person.get()
         {
             // One that begins on what was the person's has done nothing there yet.
             if page.as_person.get() && !was_theirs {
@@ -246,7 +264,7 @@ impl Inner {
         page.moves_on(&address);
         page.closes(true);
         let as_person =
-            page.profile != Profile::Mine && (page.theirs.get() || self.sites.borrow().open(&address, page.by.get()));
+            page.profile != Profile::Mine && (page.theirs.get() || self.sites.borrow().open(&address, page.who()));
         if page.as_person.replace(as_person) != as_person {
             page.changed_profile();
         }
@@ -303,6 +321,11 @@ impl Page {
         }
     }
 
+    /// The agent that has it, where that one may have the sign-ins of the person at all.
+    pub fn who(&self) -> Option<Uuid> {
+        self.by.get().filter(|_| self.person.get())
+    }
+
     /// Whose sign-ins it works with now.
     pub fn uses(&self) -> Profile {
         if self.as_person.get() { Profile::Mine } else { self.profile }
@@ -322,7 +345,7 @@ impl Page {
         let Some(inner) = self.up.upgrade().filter(|_| self.profile != Profile::Mine && !self.theirs.get()) else {
             return true;
         };
-        if site_of(address).is_none() || inner.sites.borrow().open(address, self.by.get()) == self.as_person.get() {
+        if site_of(address).is_none() || inner.sites.borrow().open(address, self.who()) == self.as_person.get() {
             return true;
         }
         self.moving.set(true);
@@ -343,13 +366,13 @@ impl Page {
             return true;
         };
         let sites = inner.sites.borrow();
-        sites.at(address).is_none() || sites.open(address, self.by.get())
+        sites.at(address).is_none() || sites.open(address, self.who())
     }
 
     /// What an agent hears of whose sign-in it has here.
     pub fn whose(&self, address: &str) -> Option<String> {
         let inner = self.up.upgrade().filter(|_| self.profile != Profile::Mine)?;
-        inner.sites.borrow().whose(address, self.by.get())
+        inner.sites.borrow().whose(address, self.who())
     }
 
     /// An agent that comes where passwords for programs are made ends there, before it sees anything.
@@ -567,7 +590,7 @@ impl Page {
     /// Whether the person's own store has anything of the site where an agent is with its own.
     fn has_mine(self: &Rc<Self>, inner: &Inner) {
         let address = self.shared.board().address.clone();
-        let Some(mine) = inner.mine().filter(|_| site_of(&address).is_some()) else {
+        let Some(mine) = inner.mine().filter(|_| self.person.get() && site_of(&address).is_some()) else {
             return self.tell(News::HasMine(false));
         };
         let page = Rc::downgrade(self);

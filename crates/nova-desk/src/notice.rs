@@ -224,7 +224,7 @@ impl Desk {
             About::Need(need) => self.notice_need(need),
             About::Talk(id) => {
                 let it = self.waiting_one(id)?;
-                let (what, more) = if it.title.trim().is_empty() { (&it.line, "") } else { (&it.title, &*it.line) };
+                let (what, more) = crate::table::beside(it);
                 let card = it.card.and_then(|id| self.decision(id)).filter(|it| it.replies && !it.busy);
                 let reply = match card {
                     Some(it) => Reply::new(words::REPLY, Act::Press(Press::Write(it.id))),

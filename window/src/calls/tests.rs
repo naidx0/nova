@@ -738,12 +738,12 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     assert_eq!(titles(&s), ["Who gets the money back when a gift is returned?"]);
     assert_eq!(s.says(".call:not(.bye) .call-note"), says);
     let whole = |s: &Screen| s.says(".window");
-    assert_eq!(whole(&s).matches("did not go through").count(), 1, "{}", whole(&s));
+    assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));
     assert!(!whole(&s).contains("no longer open"), "a question is open");
     s.press("#control");
     s.run(500.0);
     assert_eq!(s.says(".need-came"), says);
-    assert_eq!(whole(&s).matches("did not go through").count(), 1, "{}", whole(&s));
+    assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));
     assert!(s.all(".need-undo").is_empty(), "nothing says that it is answered: {}", whole(&s));
     let asks = s.window.nova.desk.needs()[0];
     let asks = s.window.nova.desk.session_of(asks).unwrap().id;

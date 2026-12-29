@@ -285,6 +285,26 @@ async fn an_agent_that_stalls_is_ended_and_the_thread_says_so() {
     w.assert_closed(thing);
 }
 
+/// Its model gives no answer, and its program says for how long it waits before it asks again. That is no silence.
+#[tokio::test]
+async fn an_agent_that_says_how_long_it_waits_is_not_ended_for_that() {
+    let (_folder, _host, mut w, thing) = quick().await;
+    w.say(thing, "say One\nagain 1500 1 10 Overloaded\nsleep 900\nsay Two").await;
+    w.ended(thing, 1).await;
+    assert_eq!((w.ends(thing), w.words(thing)), (vec![Why::Done], vec!["One", "Two"]));
+    // Who says nothing more after that is ended as ever.
+    w.say(thing, "again 300 1 10 Overloaded\nwait").await;
+    w.ended(thing, 2).await;
+    assert!(matches!(&w.ends(thing)[1], Why::Failed(words) if words.contains("said nothing")));
+    // After a press on Stop it gets no time for that.
+    w.say(thing, "deaf\nsay Three\nsleep 100\nagain 60000 1 10 Overloaded\nwait").await;
+    w.until("words", |w| w.words(thing).last() == Some(&"Three")).await;
+    let start = std::time::Instant::now();
+    w.ok(Act::Stop { thing }).await;
+    w.ended(thing, 3).await;
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+}
+
 #[tokio::test]
 async fn an_agent_that_does_not_stop_is_ended() {
     let (_folder, _host, mut w, thing) = quick().await;
@@ -831,6 +851,90 @@ async fn one_session_may_less_or_more_than_the_others_on_its_computer() {
     let workspace = w.things[&thing].workspace;
     w.ok(Act::Make { id: page, workspace, kind, name: None }).await;
     assert_eq!(w.no(Act::RightsHere { thing: page, rights: Some(Rights::All) }).await, NoCode::Invalid);
+}
+
+/// Each of the six by itself: one that may more or less than the others is told so with its next words, and no other one is.
+#[tokio::test]
+async fn one_agent_may_differ_from_the_others_and_its_program_is_told_so() {
+    // With whether its maker has a check of its own.
+    let six =
+        [("claude", true), ("codex", true), ("antigravity", true), ("grok", true), ("omp", false), ("devin", true)];
+    let folder = tempfile::tempdir().unwrap();
+    let can = |auto: bool| serde_json::json!({"holds_asks": true, "holds_auto": auto});
+    let all = six.map(|(name, auto)| {
+        serde_json::json!({"name": name, "label": name, "version": "1", "signed_in": true, "can": can(auto)})
+    });
+    std::fs::write(folder.path().join("agents.json"), serde_json::json!(all).to_string()).unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    w.until("who it is", |w| w.nova.is_some()).await;
+    let nova = w.nova.unwrap();
+    let rights = || told(folder.path()).into_iter().filter(|line| line.starts_with("rights ")).collect::<Vec<_>>();
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let mut sessions = vec![];
+    for (name, _) in six {
+        sessions.push(w.thread_with(Pick { agent: name.into(), model: None, effort: None }).await);
+    }
+    let may = |agent: &str, rights| Act::AgentMay { id: nova, agent: agent.into(), rights };
+    for (n, (name, auto)) in six.into_iter().enumerate() {
+        let (one, other) = (sessions[n], (n + 1) % six.len());
+        let mut turns = 0;
+        for (chosen, says) in [
+            (Some(Rights::Auto), Some(if auto { "rights Auto" } else { "rights Asks" })),
+            // It asks nobody, and so nothing is written of it.
+            (Some(Rights::All), None),
+            (None, Some("rights Asks")),
+        ] {
+            w.ok(may(name, chosen)).await;
+            let before = rights().len();
+            w.say_to(one, "say One", name).await;
+            turns += 1;
+            w.ended(one, turns).await;
+            assert_eq!(rights()[before..].first().map(String::as_str), says, "{name} {chosen:?}");
+            if chosen == Some(Rights::All) {
+                let new = w.thread_with(Pick { agent: six[other].0.into(), model: None, effort: None }).await;
+                w.say_to(new, "say Two", six[other].0).await;
+                w.ended(new, 1).await;
+                assert_eq!(rights()[before..], ["rights Asks"], "{} is as it was", six[other].0);
+            }
+        }
+    }
+
+    // Who makes the computer stricter means this one too. After a restart it is the same.
+    w.ok(may("codex", Some(Rights::All))).await;
+    host.kill_and_start();
+    let mut w = Window::open(folder.path());
+    w.look_at(sessions[1]).await;
+    w.until("the row of the computer", |w| w.things.contains_key(&nova)).await;
+    let row = w.things[&nova].differs.clone();
+    let its = JustHere { rights: Rights::All, over: Rights::Asks };
+    assert_eq!(row, [nova_model::AgentMay { agent: "codex".into(), may: its }], "every window can say it");
+    for (computer, says) in [(Rights::Reads, vec!["rights Reads"]), (Rights::Asks, vec![])] {
+        w.ok(Act::Rights(computer)).await;
+        let before = rights().len();
+        let turns = w.ends(sessions[1]).len();
+        w.say_to(sessions[1], "say Three", "codex").await;
+        w.ended(sessions[1], turns + 1).await;
+        assert_eq!(rights()[before..], says);
+    }
+
+    // What a session chose for itself is said over what counts for its agent.
+    w.ok(Act::RightsHere { thing: sessions[1], rights: Some(Rights::Asks) }).await;
+    let turns = w.ends(sessions[1]).len();
+    w.say_to(sessions[1], "say Four", "codex").await;
+    w.ended(sessions[1], turns + 1).await;
+    assert_eq!(rights().last().map(String::as_str), Some("rights Asks"));
+    let row = w.things[&sessions[1]].rights;
+    assert_eq!(row, Some(JustHere { rights: Rights::Asks, over: Rights::All }));
+
+    assert_eq!(w.no(may("nobody", Some(Rights::All))).await, NoCode::Missing);
+    let other = Act::AgentMay { id: sessions[0], agent: "codex".into(), rights: None };
+    assert_eq!(w.no(other).await, NoCode::Invalid);
+    // A device that was away does not widen what was narrowed since.
+    let hour = u128::from(60 * 60_000_u64) << 80;
+    let ago = ActId(uuid::Uuid::from_u128(ActId::new().0.as_u128() - hour));
+    let late = w.act_as(ago, may("codex", Some(Rights::Auto))).await;
+    assert!(matches!(late, Outcome::No(no) if no.code == NoCode::Late));
 }
 
 /// Neither by a helper nor through a session beside it an agent comes to more than the person lets it.

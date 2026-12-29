@@ -18,7 +18,7 @@ use crate::{
     Host,
     acts::Then,
     decisions::{self, Which, clean, offers_mail},
-    foreign, health, rooms, tools,
+    foreign, health, loops, rooms, tools,
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::client::{self, Client, Fault};
@@ -276,7 +276,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
 }
 
 /// Whether the agent of this thread may use it. Not where others are in the room: it reaches what is the owner's, and
-/// words of a guest come in many ways. And not the person's own mailbox before they say so.
+/// words of a guest come in many ways. And not the person's own letters and talks while they say no.
 fn may(w: &Write, thing: ThingId, it: &Server) -> Result<bool> {
     Ok(w.thing(thing)?.is_some_and(|t| enabled(it, t.workspace)) && rooms::table(w, thing)?.is_none())
 }
@@ -470,6 +470,8 @@ impl Host {
             names.insert(name.clone());
             let id = same.map_or_else(ServerId::new, |it| it.id);
             let now = nova_store::now();
+            // Slack is connected so that agents know what was said there. A mailbox waits for a word of its own.
+            let slack = one.reach.is_slack();
             let server = Server {
                 id,
                 rev: 0,
@@ -482,8 +484,8 @@ impl Host {
                 works: Works::Trying,
                 tools: same.map(|it| it.tools.clone()).unwrap_or_default(),
                 mail: same.and_then(|it| it.mail).filter(|_| !mail).or(mail.then_some(true)),
-                agents: same.is_some_and(|it| it.agents),
-                inbox: same.is_some_and(|it| it.inbox),
+                agents: same.map_or(slack, |it| it.agents),
+                inbox: same.map_or(slack, |it| it.inbox),
                 thinks: same.is_some_and(|it| it.thinks),
                 writes: same.is_some_and(|it| it.writes),
                 presses: same.is_some_and(|it| it.presses),
@@ -590,6 +592,14 @@ impl Host {
         _ = self.checked(&it, came.as_ref());
     }
 
+    /// Nova itself broke at it. It is not tried anew all the time, only when somebody asks for that.
+    fn not_tried(self: &Arc<Self>, id: ServerId) {
+        let Ok(Some(it)) = self.write(Keep::Soon, |w| w.server(id)) else { return };
+        if it.works == Works::Trying {
+            _ = self.checked(&it, Err(&Fault::Says("Nova could not try it. The log says why.".into())));
+        }
+    }
+
     pub(crate) fn checked(self: &Arc<Self>, it: &Server, came: std::result::Result<&Client, &Fault>) -> Result<()> {
         self.write(Keep::Disk, |w| {
             // Changed meanwhile: it is tried once more, as it is now.
@@ -633,11 +643,8 @@ impl Host {
     }
 }
 
-/// Tries what is to be tried, each beside the others, and takes away keys that nobody needs.
-pub async fn keep(host: Arc<Host>) {
-    let (mut tries, mut at): (JoinSet<ServerId>, HashSet<ServerId>) = (JoinSet::new(), HashSet::new());
-    let mut attempted = HashSet::new();
-    // Of an engine that died before a server was there.
+/// Sign-ins of an engine that died before a server was there. Only at its start: later one may be under way.
+pub fn cut(host: &Arc<Host>) {
     _ = host.write(Keep::Disk, |w| {
         for mut it in w.servers()?.into_iter().filter(|it| it.login == Some(Login::Waiting)) {
             sign_in::needed(w, &mut it, "Sign-in did not finish. Try again.")?;
@@ -645,6 +652,12 @@ pub async fn keep(host: Arc<Host>) {
         }
         Ok(())
     });
+}
+
+/// Tries what is to be tried, each beside the others, and takes away keys that nobody needs.
+pub async fn keep(host: Arc<Host>) {
+    let (mut tries, mut at): (JoinSet<ServerId>, HashSet<ServerId>) = (JoinSet::new(), HashSet::new());
+    let mut attempted = HashSet::new();
     loop {
         let look = |w: &mut Write| Ok((w.servers()?, w.all_kept::<Vec<String>>(LEFT)?));
         if let Ok((all, left)) = host.write(Keep::Soon, look) {
@@ -668,7 +681,9 @@ pub async fn keep(host: Arc<Host>) {
                     }
                     tries.spawn(async move {
                         let id = it.id;
-                        host.try_server(it).await;
+                        if loops::whole(host.clone().try_server(it)).await.is_none() {
+                            host.not_tried(id);
+                        }
                         id
                     });
                 }
@@ -680,18 +695,19 @@ pub async fn keep(host: Arc<Host>) {
                     attempted.insert(id);
                     let host = host.clone();
                     tries.spawn(async move {
-                        host.drop_keys(id).await;
+                        loops::whole(host.drop_keys(id)).await;
                         id
                     });
                 }
             }
         }
+        loops::point(&host, "connections");
         tokio::select! {
             // Finishing a failed removal must not by itself start the same removal again.
             () = host.servers.wake.notified() => attempted.clear(),
             Some(done) = tries.join_next() => match done {
                 Ok(id) => _ = at.remove(&id),
-                Err(_) => at.clear(),
+                Err(_) => {}
             },
         }
     }

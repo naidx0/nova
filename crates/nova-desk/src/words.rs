@@ -57,10 +57,9 @@ pub fn costs(whose: Vec<String>) -> String {
 }
 
 /// In the place of a new routine, where no agent could run one.
-pub const NOBODY_ALONE: &str = "No agent here asks before it leaves its folder, so nothing can run by itself yet.";
+pub const NOBODY_ALONE: &str = "No agent here can work alone yet";
 /// In the place of an invitation.
-pub const NOT_WITH_OTHERS: &str =
-    "Its agent cannot be kept to one folder, so it does not work with others. Another model can.";
+pub const NOT_WITH_OTHERS: &str = "It does not work in rooms. Another model can";
 
 /// What an agent cannot be told, behind its name in the list of models.
 pub fn cannot_hold(rights: Rights) -> &'static str {
@@ -75,33 +74,33 @@ pub fn asks_instead(whose: Vec<String>) -> String {
 
 /// Over the box, before one sends.
 pub fn held_back(rights: Rights) -> &'static str {
-    if rights == Rights::Reads { "It cannot be told to only read." } else { "It cannot be told to ask first." }
+    if rights == Rights::Reads { "It cannot only read" } else { "It cannot ask first" }
 }
 
 /// Who still may do more than the person just said.
 pub fn as_begun(many: usize) -> String {
     match many {
-        1 => "One session at work may do more until its turn is over.".into(),
-        _ => format!("{many} sessions at work may do more until their turn is over."),
+        1 => "One session still works as before".into(),
+        _ => format!("{many} sessions still work as before"),
     }
 }
 
 /// Its program does not say who settled that.
 pub fn forbidden(label: &str) -> String {
-    format!("Your organisation, or a setting of its own, does not let {label} work without asking.")
+    format!("{label} may not work without asking here")
 }
 
 /// The way out of it, and what is so then.
 pub fn lets(next: Rights) -> (&'static str, &'static str) {
     if next == Rights::Asks {
-        ("Let agents ask first", "Agents on this computer ask before a command now.")
+        ("Let agents ask first", "Agents ask first now")
     } else {
-        ("Let agents do everything", "Agents on this computer work without asking now.")
+        ("Let agents do everything", "Agents do not ask now")
     }
 }
 
 pub const GONE_TAB: &str = "Not here any more";
-pub const GONE_LINK: &str = "What this link names is not here any more.";
+pub const GONE_LINK: &str = "It is not here any more";
 
 pub const ASK_FIRST: &str = "Say what to do, or type an address";
 pub const ASK_MORE: &str = "Say something";
@@ -160,13 +159,12 @@ pub const DRAFT: &str = "Draft";
 pub const TAKE_IT: &str = "Take it";
 pub const BOTH: &str = "Both";
 pub const LEAVE_IT: &str = "Leave it";
-pub const TYPED_BEFORE_IT_WENT: &str = "Open this draft in a new session to review it before sending.";
-pub const UNREADABLE: &str = "Something Nova kept could not be read by this version. A copy of it was put aside.";
-pub const DISK: &str = "Nova cannot write to this disk, so nothing is sent. Make some room, then it goes on by itself.";
-pub const DISK_TYPED: &str =
-    "Nova cannot write to this disk, so what you type is not kept. Make some room, then it goes on by itself.";
+pub const TYPED_BEFORE_IT_WENT: &str = "You typed this before";
+pub const UNREADABLE: &str = "Something could not be read. A copy is kept";
+pub const DISK: &str = "The disk is full, so nothing is sent. Make some room";
+pub const DISK_TYPED: &str = "The disk is full, so your words are not kept. Make some room";
 /// The window closes.
-pub const DISK_LEAVES: &str = "Nova cannot write to this disk, so what you typed last is not kept. Make some room before you press OK, then it is.";
+pub const DISK_LEAVES: &str = "The disk is full. Make room before you press OK, or your last words are lost.";
 /// What the disk refuses beside words when the window closes.
 pub struct Unkept {
     /// Its name, and why.
@@ -179,32 +177,29 @@ pub struct Unkept {
 pub fn leaves(typed: bool, unkept: &[Unkept]) -> String {
     let mut lines: Vec<String> = typed.then(|| DISK_LEAVES.into()).into_iter().collect();
     lines.extend(unkept.iter().map(|it| match it.comes_back {
-        true => format!("{} It is kept in Nova and comes back at the next start.", it.says),
+        true => format!("{} It comes back at the next start.", it.says),
         false => it.says.clone(),
     }));
     if unkept.iter().any(|it| !it.comes_back) {
-        lines.push(
-            "When you press OK, Nova tries once more. What still cannot be saved then is lost, so fix the cause first."
-                .into(),
-        );
+        lines.push("OK tries once more. What fails then is lost.".into());
     }
     lines.join("\n\n")
 }
-pub const TWIN: &str = "This is a copy of a computer that is already here, so it was not added a second time.";
-pub const NO_PLAN: &str = "No agent has said yet how much of its plan is used.";
+pub const TWIN: &str = "This computer is already here";
+pub const NO_PLAN: &str = "Nothing known yet";
 /// The same while somebody can be signed in.
-pub const NO_PLAN_YET: &str = "Sign in to see how much of your plan is left.";
+pub const NO_PLAN_YET: &str = "Sign in to see your plan";
 /// Who is away. One sits at this computer, so of the two only Nova's engine can be gone there.
 pub const ENGINE: &str = "Nova's engine";
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// The computer did not take what they chose, and a question is open.
-pub const CHOOSE_AGAIN: &str = "Your answer did not go through. Please choose again.";
-pub const BACK_IN_THE_BOX: &str = "What you wrote is in the box of the session.";
+pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
+pub const BACK_IN_THE_BOX: &str = "Your words are in its box";
 /// What a later version made and this one has no words for.
-pub const NEWER_ITEM: &str = "Something is here that only a newer Nova can show.";
-pub const NEWER_THING: &str = "A newer Nova made this. Update Nova to open it.";
-pub const NEWER_ROWS: &str = "Some things on it were made by a newer Nova and do not show here.";
+pub const NEWER_ITEM: &str = "Update Nova to see this";
+pub const NEWER_THING: &str = "Update Nova to open this";
+pub const NEWER_ROWS: &str = "Update Nova to see all of it";
 
 /// In the place of the model, until it is known who can answer.
 pub const LOOKS_FOR_AGENTS: &str = "Looking for your agents";
@@ -433,7 +428,17 @@ pub fn says_nothing(line: &str) -> bool {
 
 /// What it does with nothing but its model.
 pub fn is_its_own(line: &str) -> bool {
-    [WAITS, LOOKS, AGAIN, AT_WORK, THINKING, WRITES].contains(&line)
+    [WAITS, LOOKS, AT_WORK, THINKING, WRITES].contains(&line) || tries(line)
+}
+
+/// Its request got no answer, and its program sends it once more. The engine says why: "Overloaded. Trying again, 2 of 10".
+pub fn tries(line: &str) -> bool {
+    line.contains(nova_model::TRIES)
+}
+
+/// The same line while it still waits before that: "Overloaded. Again in 8 s, 2 of 10". `ms`: since it tries.
+pub fn tries_in(line: &str, ms: Ms) -> String {
+    if ms >= 0 { line.into() } else { line.replacen(nova_model::TRIES, &format!(". Again in {}", counts(-ms)), 1) }
 }
 
 pub const THINKING: &str = "Thinking";
@@ -441,8 +446,6 @@ pub const THINKING: &str = "Thinking";
 pub const WAITS: &str = "Waiting for the model";
 /// Before its turn begins, when that takes long. As the engine says it.
 pub const LOOKS: &str = "Looking at the project";
-/// Its request got no answer, and its program sends it once more. As the engine says it.
-pub const AGAIN: &str = "The model did not answer. Trying again";
 /// It has answered, and says of this moment neither what it thinks nor what it does.
 pub const AT_WORK: &str = "At work";
 /// As the engine says it.
@@ -844,10 +847,9 @@ pub const SENT: &str = "Sent";
 /// Under one that was said into the work, once it is read.
 pub const STEERED: &str = "Steered";
 /// What that is.
-pub const WHAT_STEERED: &str =
-    "It read this in the middle of its work and went on from there. It still knows all that was before.";
+pub const WHAT_STEERED: &str = "It read this and went on";
 /// What "Send now" does.
-pub const WHAT_NOW: &str = "It leaves this step and reads it at once. It still knows all that was before.";
+pub const WHAT_NOW: &str = "It leaves this step and reads it";
 /// Under one that this command keeps it from.
 pub fn reads_after(command: &str) -> String {
     format!("Reads it after {command}")

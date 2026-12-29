@@ -458,10 +458,7 @@ fn activity(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let cost = sums[index].costs();
     let of = if index > 0 { format!(", {}", rows[index].name) } else { String::new() };
     let missing = without(&sums[index]);
-    let plan = format!(
-        "What this costs by the token. With a plan you do not pay it{}",
-        if missing.is_empty() { "." } else { &missing }
-    );
+    let plan = format!("Price by the token, without a plan{}", if missing.is_empty() { "." } else { &missing });
     let here =
         if nova.desk.own_computers().len() > 1 { "elsewhere on your computers" } else { "elsewhere on this computer" };
     ui!(retain doc, at =>
@@ -486,8 +483,8 @@ fn activity(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 if divides {
                     <p class="usage-counts usage-where">
                         if sum > elsewhere { <span class="usage-in-nova">{format!("{} in Nova", words::tokens(sum - elsewhere))}</span> }
-                        if elsewhere > unsure { <span class="usage-elsewhere" title="From the logs that the agents keep of their sessions">{format!("{} {here}", words::tokens(elsewhere - unsure))}</span> }
-                        if unsure > 0 { <span class="usage-unsure" title="From before Nova kept the names of all its sessions. Some of it may be counted in Nova already.">{format!("{} of unknown origin", words::tokens(unsure))}</span> }
+                        if elsewhere > unsure { <span class="usage-elsewhere" title="From the agents' own logs">{format!("{} {here}", words::tokens(elsewhere - unsure))}</span> }
+                        if unsure > 0 { <span class="usage-unsure" title="From before. Some may count twice">{format!("{} of unknown origin", words::tokens(unsure))}</span> }
                     </p>
                 }
                 <div class="usage-providers" on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| points(n, ""))}>

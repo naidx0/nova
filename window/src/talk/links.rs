@@ -11,7 +11,7 @@ use crate::nova::Nova;
 use crate::press::{hand, item, open, soon, taken};
 use crate::start::Icon;
 
-const FAR: &str = "This site runs on another computer, and only that one can open it.";
+const FAR: &str = "It opens only on its own computer";
 
 fn address(doc: &Document, at: NodeId) -> Option<String> {
     ["data-href", "href", "data-go"].iter().find_map(|name| Some(doc.attr(at, name)?.text()?.into_owned()))

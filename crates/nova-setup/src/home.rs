@@ -550,4 +550,16 @@ impl Home {
         patient(|| fs::remove_file(self.file("said"))).ok()?;
         Some(words)
     }
+
+    /// The version that counts, once, when the person had an older one before.
+    pub fn is_new(&self) -> Option<Version> {
+        let (now, file) = (self.now().ok()?, self.file("seen"));
+        let version = now.now?.version;
+        let seen = fs::read_to_string(&file).ok().and_then(|it| it.parse().ok());
+        if seen == Some(version) {
+            return None;
+        }
+        whole(&file, version.whole().as_bytes()).ok()?;
+        seen.or(now.before.map(|it| it.version)).filter(|before| *before < version).map(|_| version)
+    }
 }

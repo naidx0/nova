@@ -35,7 +35,7 @@ pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
 fn opens(nova: &mut Nova, thing: ThingId) {
     let d = &nova.desk;
     let (Some(now), least) = (d.rights_of(thing), d.least_here(thing)) else { return };
-    let (everywhere, asks) = (d.rights_at(d.host_for(thing)), d.asks_instead(thing));
+    let (everywhere, asks) = (d.usual_rights(thing), d.asks_instead(thing));
     let one = |it: &'static May| {
         let about = match &asks {
             Some(asks) if it.rights == Rights::Auto => asks.clone(),

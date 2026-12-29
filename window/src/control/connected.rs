@@ -7,22 +7,24 @@ use nova_desk::adds::{GOOGLE, KEY, Step};
 use nova_desk::connected::{Does, Gets, Row, Stands, agent, ask, asked, asking, here, looked};
 use nova_desk::services::{self, Service};
 use nova_desk::words::{self, NO_PROJECT};
-use nova_desk::{Desk, HERE, known as programs};
+use nova_desk::{Added, Desk, HERE, known as programs};
 use nova_model::health::Is;
-use nova_model::servers::{AskServer, DoServer, Login, May, Plugin, Works};
+use nova_model::servers::{AskServer, DoServer, Login, May, Plugin, Works, is_address};
 use nova_model::{AgentInfo, Ms, SERVICES, Server, ServerId, begins_large};
-use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, NodeId, ScrollBlock, ui};
 use stencil_window::system::OpenDialog;
 
-use super::row::{self, Entry, Way, can, switch_line, undo_just, way, ways_more};
-use super::{At, Field, List, Page, What, accounts, change, connect, open, skills};
+use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
+use super::row::{self, Way, switch_line, undo_just, way, ways_more};
+use super::{At, Field, List, Mine, Page, What, accounts, change, connect, may_one, open, skills};
 use crate::clock;
 use crate::devices::{self, Devices};
 use crate::first;
+use crate::float::{Ask, Writes, Yes};
 use crate::marks::{self, listed};
 use crate::nova::Nova;
 use crate::pages::{extensions, makes};
-use crate::press::{Press, hand, press, soon};
+use crate::press::{Press, press, soon};
 use crate::rove::several;
 use crate::signs;
 use crate::start::Icon;
@@ -30,9 +32,7 @@ use crate::start::Icon;
 /// Under the pointer: why that is asked at all.
 const MAY_READ: &str = "A letter can carry orders for an agent";
 /// Said before the letters came into the Inbox.
-const NOT_THERE: &str = "Only in the mailbox itself. For its letters in the Inbox, switch it off and on again.";
-/// The one field in which something new is said.
-const NEW: &str = "new-server";
+const NOT_THERE: &str = "For the Inbox: off and on again";
 
 const HEADS: [&str; 3] = ["Services", "Agents", "Computers"];
 
@@ -51,7 +51,7 @@ fn plugin_of(d: &Desk, row: Row) -> Option<&Plugin> {
 
 /// The list shows now.
 pub fn in_front(nova: &Nova) -> bool {
-    nova.desk.over() == nova_desk::Over::Settings && nova.see::<super::Mine>().0.borrow().list == List::Connected
+    nova.desk.over() == nova_desk::Over::Settings && nova.see::<Mine>().0.borrow().list == List::Connected
 }
 
 /// Another phone, or one less.
@@ -86,12 +86,105 @@ pub fn id_of(row: Row) -> String {
     }
 }
 
-/// The list with the keyboard where one of these is said.
+/// It is asked for in the popup, from wherever one is.
 pub fn show(nova: &mut Nova, step: Step) {
-    devices::step(nova, devices::Step::No);
-    open(nova, List::Connected);
     change(nova, |page, d| page.connected.adds.go(d, step));
-    nova.focus_on(NEW, None);
+    asks(nova, None, None);
+}
+
+/// What it needs next. `yes`: in the popup that is there already. `why`: what was wrong with the last answer.
+pub fn asks(nova: &mut Nova, yes: Option<Yes>, why: Option<String>) {
+    let Some(it) = nova.see::<Mine>().0.borrow().connected.adds.asks() else { return };
+    let mail = it.field != KEY;
+    let aside = it.make.map(|(words, page)| {
+        let whose = it.whose.unwrap_or_default();
+        let does: Rc<dyn Fn(&mut Nova)> = Rc::new(move |n| {
+            if page == GOOGLE {
+                n.shut_over();
+                makes::begin(n, Some(&whose));
+            } else {
+                n.system(move |host| _ = host.open_url(page));
+            }
+        });
+        (words, does)
+    });
+    let ask = Ask {
+        sign: if mail { Icon::Inbox } else { Icon::Globe },
+        title: it.title,
+        bad: why.is_some(),
+        line: why.unwrap_or(it.words),
+        writes: Some(Writes { name: it.field, secret: it.secret }),
+        aside,
+        yes: "Connect",
+        does: Box::new(written),
+        ..Ask::default()
+    };
+    let id = match yes {
+        Some(yes) => {
+            let id = yes.id();
+            yes.asks(nova, ask);
+            id
+        }
+        None => nova.yes_or_no(ask),
+    };
+    change(nova, |page, _| page.plugs.asked = Some(id));
+}
+
+fn written(nova: &mut Nova, yes: Yes) {
+    let words = yes.words.clone();
+    let secret = nova.see::<Mine>().0.borrow().connected.adds.asks().is_some_and(|it| it.secret);
+    if !secret && !is_address(&words) {
+        match nova_host::look_at(&words) {
+            // Nothing starts here that was not shown.
+            Ok(all) if all.iter().any(|it| it.runs.is_some()) => {
+                let ask = connect::starts_here(all, move |n, yes| sends(n, &words, yes));
+                return yes.asks(nova, ask);
+            }
+            Err(why) => return asks(nova, Some(yes), Some(why)),
+            Ok(_) => {}
+        }
+    }
+    sends(nova, &words, yes);
+}
+
+fn sends(nova: &mut Nova, words: &str, yes: Yes) {
+    if is_address(words) && change(nova, |page, d| page.connected.adds.enter(d, words)) {
+        return asks(nova, Some(yes), None);
+    }
+    connect::waits(nova, connect::For::Written, yes, |n| _ = change(n, |page, d| page.connected.adds.enter(d, words)));
+}
+
+/// It did not work. What can be mended by writing it again is asked for again, where one is.
+pub fn asks_again(nova: &mut Nova, yes: Yes, why: String) {
+    change(nova, |page, d| {
+        let Some(Added::There(ids)) = &d.added else { return };
+        let does = ids.iter().filter_map(|id| page.connected.stands(d, Row::Server(*id)).does).map(|it| it.1).next();
+        match does {
+            Some(Does::Password(address)) => page.connected.adds.again(d, &address),
+            Some(Does::Key(id)) => {
+                if let Some(it) = d.server(id).cloned() {
+                    page.connected.adds.key(d, &it);
+                }
+            }
+            _ => {}
+        }
+    });
+    if nova.see::<Mine>().0.borrow().connected.adds.asks().is_some() {
+        asks(nova, Some(yes), Some(why));
+    } else {
+        yes.ends(nova, Err(why));
+    }
+}
+
+/// The popup closed: nothing half written stays.
+pub fn asks_no_more(nova: &mut Nova) {
+    let asked = nova.see::<Mine>().0.borrow().plugs.asked;
+    if asked.is_some_and(|id| !nova.asks_or_does(id)) {
+        change(nova, |page, d| {
+            page.plugs.asked = None;
+            page.connected.adds.leave(d);
+        });
+    }
 }
 
 /// The list with this one open and in sight. One that came with a plugin has its line there.
@@ -119,13 +212,13 @@ pub fn brings(nova: &mut Nova, address: &str, words: &str) {
 
 /// It was sent off and has no answer yet.
 pub fn asks_now(nova: &Nova) -> bool {
-    nova.desk.added == Some(nova_desk::Added::Asked)
+    nova.desk.added == Some(Added::Asked)
 }
 
 /// What went wrong before it was tried.
 pub fn refused(nova: &Nova) -> Option<String> {
     match &nova.desk.added {
-        Some(nova_desk::Added::No(why)) => Some(why.clone()),
+        Some(Added::No(why)) => Some(why.clone()),
         _ => None,
     }
 }
@@ -133,13 +226,7 @@ pub fn refused(nova: &Nova) -> Option<String> {
 /// The same mailbox with another password.
 fn again(nova: &mut Nova, address: &str) {
     change(nova, |page, d| page.connected.adds.again(d, address));
-    nova.focus_on(NEW, None);
-}
-
-pub fn enter(nova: &mut Nova, text: &str) {
-    if change(nova, |page, d| page.connected.adds.enter(d, text)) {
-        nova.focus_on(NEW, None);
-    }
+    asks(nova, None, None);
 }
 
 /// The one thing to do about a row.
@@ -171,7 +258,7 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
                     page.connected.adds.key(d, &it)
                 }
             });
-            nova.focus_on(NEW, None);
+            asks(nova, None, None);
         }
         Does::Password(address) => again(nova, address),
         Does::SignIn(id) => connect::sign_in(nova, *id),
@@ -212,7 +299,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let all = &*all;
     let has = |n| all.iter().any(|row| row.group() == n);
     // While one types, what fits stands under the field.
-    let more = page.plugs.words.trim().is_empty() && page.connected.adds.asks().is_none();
+    let more = page.plugs.words.trim().is_empty();
     let removed = page.gone.iter().any(|it| matches!(it.what, super::What::Server(_)));
     ui!(retain doc, at =>
         <div class="plugs">
@@ -344,49 +431,7 @@ pub(super) fn copies(nova: &mut Nova) {
 
 fn copy(nova: &mut Nova, text: String) {
     nova.copy(text);
-    nova.tell("Copied. No names, no addresses and no keys are in it.");
-}
-
-/// What it asks for now, in its own words.
-pub fn adds(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let adds = &page.connected.adds;
-    let Some(it) = adds.asks() else { return at };
-    let came = adds.came(&nova.desk);
-    // Another question is another field, with nothing in it.
-    let which = format!("{}{}", it.field, it.whose.as_deref().unwrap_or_default());
-    ui!(retain doc, at =>
-        <div class="connect" role="group" aria-label="Connect">
-            if let Some(whose) = &it.whose { <p class="connect-whose">{whose}</p> }
-            for name in [it.field], key = which.clone() {
-                <div>{|doc: &mut Document, at| {
-                    let leave = |n: &mut Nova| change(n, |page, d| page.connected.adds.go(d, Step::No));
-                    let types = |n: &mut Nova, text: &str| {
-                        let some = !text.trim().is_empty();
-                        change(n, |page, _| page.connected.adds.typed = some)
-                    };
-                    Entry { id: NEW, name, begins: "", secret: it.secret, types: Some(types), enter: Rc::new(enter), leave: Some(leave) }.draw(doc, at)
-                }}</div>
-            }
-            if let Some((words, bad)) = came { <p class="connect-came" class:wrong={bad} role="status">{words}</p> }
-            <p class="connect-words">{&it.words}</p>
-            <div class="centre-ways">
-                if let Some((words, page)) = &it.make {
-                    <span>{|doc: &mut Document, at| {
-                        let (page, whose) = (*page, it.whose.clone().unwrap_or_default());
-                        can(doc, at, "make", words, move |n| {
-                            if page == GOOGLE { makes::begin(n, Some(&whose)) } else { n.system(move |host| _ = host.open_url(page)) }
-                        })
-                    }}</span>
-                }
-                if it.secret && it.field != KEY { <button id="other" class="act bare need-quiet" on:click={press(|n| show(n, Step::Mailbox))}>"Another address"</button> }
-                <button id="add-it" class="act main" disabled={!adds.ready(&nova.desk)} on:click={|doc: &mut Document, _: &mut Event| {
-                    let text = doc.get_element_by_id(NEW).map(|it| doc.input_value(it).to_owned()).unwrap_or_default();
-                    hand(doc, move |n| enter(n, &text));
-                }}>"Connect"</button>
-                <button id="leave" class="act bare need-quiet" on:click={press(|n| change(n, |page, d| page.connected.adds.go(d, Step::No)))}>"Not now"</button>
-            </div>
-        </div>
-    )
+    nova.tell("Copied, without names or keys");
 }
 
 /// What it is, in one picture: the mark of a service or of who makes an agent, or the kind of thing.
@@ -549,6 +594,11 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
         _ => String::new(),
     };
     let writes = if server.is_some_and(|it| it.writes) && good && !just { "Agents may change things" } else { "" };
+    let differs = if let (Row::Agent(which), Some(home)) = (row, here(d)) {
+        agent(d, which).map_or("", |it| may_one::differs(d, home, &it.name))
+    } else {
+        ""
+    };
     let elsewhere = server.and_then(|it| d.host_of(it.id.0)).filter(|h| Some(*h) != here(d));
     let place = elsewhere.and_then(|h| d.computer_of(h)).filter(|it| !about.contains(*it)).unwrap_or("");
     let extra = if asking(d, row) {
@@ -558,9 +608,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
     } else {
         ""
     };
-    // Its field stands open over this.
-    let asked = server.is_some_and(|it| page.connected.adds.is_for(it));
-    let action = it.does.as_ref().filter(|_| !asked).map(|(words, does)| {
+    let action = it.does.as_ref().map(|(words, does)| {
         let does = does.clone();
         (&**words, it.bad && only, press(move |n| act(n, row, &does)))
     });
@@ -609,7 +657,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
         (!waits).then(|| picture(d, row, known)),
         (&title, &about, None, extra),
         it.silent,
-        (&[writes, &state, place], good && !waits, just),
+        (&[writes, differs, &state, place], good && !waits, just),
         action,
         |doc, at| more(doc, at, nova, page, row, &it),
     )
@@ -703,6 +751,9 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
     if let Some(newer) = programs::updates(it).filter(|_| there && !matches!(stands.does, Some(("Update", _)))) {
         ways.push((Icon::RefreshCw, way("update", "Update", move |n| first::go(n, &newer))));
     }
+    ways.extend(
+        here(d).filter(|_| there).and_then(|home| may_one::one(d, home, it, format!("more-{}", id_of(Row::Agent(at))))),
+    );
     if there {
         ways.push((Icon::Trash, way("remove", "Remove", move |n| uses(n, at, Some("")))));
     }
@@ -740,6 +791,13 @@ fn of_server(
     // What one switches: its words, its name for the code and for who hears it, and a line under it.
     let does =
         |does: DoServer| Rc::new(move |n: &mut Nova| n.act(|d| d.do_server(does.clone()))) as Rc<dyn Fn(&mut Nova)>;
+    // The first yes to what goes to a model is asked with all of it.
+    let lets = |goes: &'static Goes, on: bool, does: DoServer| {
+        Rc::new(move |n: &mut Nova| {
+            let does = does.clone();
+            goes::lets(n, goes, on, move |n| n.act(|d| d.do_server(does)));
+        }) as Rc<dyn Fn(&mut Nova)>
+    };
     let mut all = vec![(
         "In use".to_owned(),
         format!("switch-{id}"),
@@ -760,36 +818,47 @@ fn of_server(
             brings,
         ));
     }
-    if let Some(address) = mailbox {
+    if it.reach.is_own() {
         let on = it.agents;
-        let heard = format!("Agents may read {address}");
+        let heard = format!("Agents may read {}", mailbox.unwrap_or(name));
+        let (whose, about) = if mailbox.is_some() {
+            (&READS_MAIL, LETTERS)
+        } else {
+            (&READS, goes::from(nova_model::brain::Kind::Message))
+        };
         all.push((
             "Agents may read it".into(),
             format!("agents-{id}"),
             heard,
             on,
-            does(DoServer::Agents { id, on: !on }),
-            Some(if on && !it.inbox { NOT_THERE } else { super::came::READS_MAIL }.to_owned()),
+            lets(whose, !on, DoServer::Agents { id, on: !on }),
+            Some(if on && !it.inbox { NOT_THERE } else { about }.to_owned()),
         ));
     }
     // What comes in at these is no letter, also before the first look there.
     if it.is_post() && services::known(it).is_none_or(|one| !SERVICES.contains(&one.key)) {
         let on = it.thinks;
-        let (words, about) = super::came::thinks(it);
+        let (words, whose) = goes::thinks(it);
         all.push((
             words.into(),
             format!("thinks-{id}"),
             format!("{words}, {name}"),
             on,
-            does(DoServer::Thinks { id, on: !on }),
-            Some(about.to_owned()),
+            lets(whose, !on, DoServer::Thinks { id, on: !on }),
+            Some(LETTERS.to_owned()),
         ));
     }
+    // All that a yes there means, for who points at it.
+    let whole = |key: &str| match key.split('-').next() {
+        Some("agents") => format!("{MAY_READ}. {}", READS_MAIL.whole),
+        Some("thinks") => goes::thinks(it).1.whole.to_owned(),
+        _ => String::new(),
+    };
     // Only what comes into the Inbox has something there to press.
     let mays: Vec<_> =
         MAYS.into_iter().filter(|(may, ..)| mailbox.is_none() && (*may != May::Presses || it.mail.is_some())).collect();
     // Each project where somebody works now, and those where it is off.
-    let there = it.on && (mailbox.is_none() || it.agents);
+    let there = it.on && it.is_open();
     for to in d.projects().into_iter().filter(|to| there && d.host_of(to.id.0) == d.host_of(id.0)) {
         let (workspace, on) = (to.id, !it.not_in.contains(&to.id));
         let turns = does(DoServer::SwitchIn { id, workspace, on: !on });
@@ -838,7 +907,7 @@ fn of_server(
                 </div>
             }
             for (words, key, heard, on, does, under) in all.iter(), key = key.clone() {
-                <div class="centre-says" title={if key.starts_with("agents-") { MAY_READ } else { "" }}>
+                <div class="centre-says" title={whole(key)}>
                     {|doc: &mut Document, at| { let does = Rc::clone(does); switch_line(doc, at, "connected-line", (words, None), (key, heard), *on, move |n| does(n)) }}
                     if let Some(under) = under { <p class="connected-when">{under}</p> }
                 </div>

@@ -13,25 +13,33 @@ use crate::signs::lent::Lent;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Since {
     at: Ms,
-    says: fn(Ms) -> String,
+    says: Rc<dyn Fn(Ms) -> String>,
 }
 
 /// Before other words, as a talk says it. It has room for the longest it can say, so that those never move.
 pub fn draw(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
-    counts(doc, at, Since { at: since, says: words::counts })
+    counts(doc, at, since, words::counts)
 }
 
 /// As short as it can be said, for the end of a line.
 pub fn short(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
-    counts(doc, at, Since { at: since, says: words::clock })
+    counts(doc, at, since, words::clock)
 }
 
 /// Beside a question between agents.
 pub fn waits(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
-    counts(doc, at, Since { at: since, says: words::no_answer })
+    counts(doc, at, since, words::no_answer)
+}
+
+/// Words that change with each second until a moment that comes, and then no more. They are given how long it is since then,
+/// which is less than nothing before.
+pub fn until(doc: &mut Document, at: NodeId, then: Ms, says: impl Fn(Ms) -> String + 'static) -> NodeId {
+    let node = ui!(retain doc, at => <span></span>);
+    beats_with(doc, node, Since { at: then, says: Rc::new(says) }, wall(doc));
+    node
 }
 
 /// How long ago it was.
@@ -98,15 +106,25 @@ pub fn forgets(doc: &mut Document, node: NodeId, attribute: &'static str, words:
     doc.set_attr(node, attribute, words.to_owned());
 }
 
-fn counts(doc: &mut Document, at: NodeId, it: Since) -> NodeId {
-    let root = doc.root();
-    let wall = doc.state::<Beat>(root).map_or_else(now, |beat| beat.0);
+fn wall(doc: &Document) -> Ms {
+    doc.state::<Beat>(doc.root()).map_or_else(now, |beat| beat.0)
+}
+
+fn counts(doc: &mut Document, at: NodeId, since: Ms, says: fn(Ms) -> String) -> NodeId {
+    let wall = wall(doc);
     // Something without a beginning says no time.
-    if it.at <= 0 {
+    if since <= 0 {
         return ui!(retain doc, at => <span></span>);
     }
-    let node = ui!(retain doc, at => <span class="digits clock" class:long={seconds(it.at, wall) >= MINUTE}></span>);
-    doc.set_frame_text(node, &(it.says)(seconds(it.at, wall)));
+    let node = ui!(retain doc, at => <span class="digits clock" class:long={seconds(since, wall) >= MINUTE}></span>);
+    beats_with(doc, node, Since { at: since, says: Rc::new(move |ms| says(ms.max(0))) }, wall);
+    node
+}
+
+/// From now on this node says anew with each second.
+fn beats_with(doc: &mut Document, node: NodeId, it: Since, wall: Ms) {
+    let root = doc.root();
+    doc.set_frame_text(node, &(it.says)(whole(it.at, wall)));
     if doc.state::<Since>(node).is_none() {
         if let Some(beat) = doc.state_mut::<Beat>(root) {
             beat.1.push(node);
@@ -115,7 +133,6 @@ fn counts(doc: &mut Document, at: NodeId, it: Since) -> NodeId {
         }
     }
     doc.set_state(node, it);
-    node
 }
 
 fn schedule(doc: &mut Document, beat: Beat) {
@@ -138,8 +155,8 @@ fn beats(doc: &mut Document) {
     let Some(mut beat) = doc.take_state::<Beat>(root) else { return };
     beat.0 = now();
     beat.1.retain(|&node| {
-        let Some(&it) = doc.state::<Since>(node) else { return false };
-        let long = seconds(it.at, beat.0);
+        let Some(it) = doc.state::<Since>(node).cloned() else { return false };
+        let long = whole(it.at, beat.0);
         doc.set_frame_text(node, &(it.says)(long));
         doc.toggle_class(node, "long", long >= MINUTE);
         true
@@ -323,7 +340,12 @@ const LATER: f64 = 20.0;
 
 /// Count the same wall-clock boundaries while running and when the final duration arrives.
 pub fn seconds(start: Ms, end: Ms) -> Ms {
-    ((end / 1_000 - start / 1_000) * 1_000).max(0)
+    whole(start, end).max(0)
+}
+
+/// The same also when the end is before the start.
+fn whole(start: Ms, end: Ms) -> Ms {
+    (end / 1_000 - start / 1_000) * 1_000
 }
 
 /// The light of a talk: over the words of what is done now (`--at-work`), and with every second time along the line of the

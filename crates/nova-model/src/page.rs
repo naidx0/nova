@@ -17,6 +17,10 @@ pub struct PageAsk {
     /// A page of the person: where it was when they gave it (`place_of`). It is read there and nowhere else.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub given: Vec<String>,
+    /// This thread may have the sign-ins of the person at all. Where others are at the table and where nobody sits it may not,
+    /// whatever the person lets agents do. An older engine does not say it, and then nobody has them.
+    #[serde(default)]
+    pub person: bool,
 }
 
 /// To an agent that wants to read on where the person went after they gave it the page.
@@ -65,18 +69,26 @@ pub struct PageAnswer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SiteMay {
-    /// Every agent, from now on.
+    /// Every agent on every site, from now on. It travels as `Always` with a word beside it: see `Down::PageMay`.
+    #[serde(skip)]
+    Everywhere,
+    /// Every agent on this site, from now on.
     Always,
     /// This one, until Nova is closed.
     Once,
     No,
 }
 
-/// What Nova asks before an agent works with a sign-in of the person, and its three answers in the order of `SiteMay`.
-pub const SITE_MAY: [&str; 3] = ["Always, for every agent", "This time", "No"];
+/// What Nova asks when an agent comes to the first site where the person is signed in, and the answers.
+pub const SIGN_INS: &str = "Let agents use your sign-ins?";
+pub const SITE_MAY: [&str; 3] = ["Everywhere", "This site", "No"];
+/// The person pressed for this agent at its page, while it asked: neither for all agents nor for good. No answer in the talk
+/// says this.
+pub const JUST_THIS: &str = "This agent, this time";
 
-pub fn site_may(site: &str) -> String {
-    format!("Use your sign-in on {site}?")
+/// The line under it. `extended`: their extensions would be there, too.
+pub fn site_may(site: &str, extended: bool) -> String {
+    format!("You are signed in on {site}{}.", if extended { ", with your extensions" } else { "" })
 }
 
 /// The person has a page, and whoever works there waits for them.

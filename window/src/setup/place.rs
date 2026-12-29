@@ -1,6 +1,7 @@
 //! How a program knows where it lies, and which version counts. Nothing here knows any kit: both windows use it, each with
 //! its own way to be the only one and to show a line.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
@@ -10,15 +11,16 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::sleep;
 use std::time::Duration;
 
+use nova_model::Ms;
 use nova_setup::{Fault, HANDED, Home, Id, No, Only, Places, Source, Start, Trial, Version, bytes, get, known_as};
 
 /// Where new versions come from: the folder with `latest.txt`, ending in `/`, and the public half of the key that signs
 /// it, in hex. Both empty: nobody is ever asked.
 const FROM: &str = "https://github.com/naidx0/nova/releases/latest/download/";
 const KEY: &str = "5344b17e1db87d1007933d85105b82814d387df5b7cf37011b4391af29f7ac3b";
-/// The first look for a new version leaves the start alone; then a few times a day is enough.
+/// The first look for a new version leaves the start alone.
 const FIRST: Duration = Duration::from_secs(60);
-const AGAIN: Duration = Duration::from_secs(6 * 3600);
+const AGAIN: Duration = Duration::from_secs(3600);
 
 /// Said by `tools/pack.py`.
 const PACKED: bool = option_env!("NOVA_PACKED").is_some();
@@ -47,6 +49,20 @@ pub enum Line {
     Ready(Version),
     /// Something was offered and not taken, and why.
     Refused(String),
+}
+
+/// How far the look for a newer version is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// None since Nova began.
+    #[default]
+    Not,
+    Looks,
+    /// One is there, and on its way here.
+    Comes,
+    /// Nobody answered.
+    Away,
+    Looked(Ms),
 }
 
 /// What is left to do.
@@ -117,12 +133,9 @@ pub fn begin<O: Only>(args: &[String], only: impl Fn(&Places) -> O) -> Result<Be
 
 fn no_place(why: &io::Error) -> String {
     if why.kind() == io::ErrorKind::StorageFull {
-        return "This disk is too full to install Nova. You can work, but make some room and open it again.".into();
+        return "The disk is too full to install Nova. Make room and open it again".into();
     }
-    format!(
-        "Nova could not be installed: {}. You can work, and open it again later.",
-        why.to_string().trim_end_matches('.')
-    )
+    format!("Nova could not be installed: {}", why.to_string().trim_end_matches('.'))
 }
 
 pub fn stays_out() -> Option<&'static str> {
@@ -137,6 +150,11 @@ impl Here {
     /// For the next window that asks.
     pub fn said(&self) -> Option<String> {
         self.home.said()
+    }
+
+    /// For the first window of a newer version.
+    pub fn is_new(&self) -> Option<Version> {
+        self.home.is_new()
     }
 
     /// The window is there.
@@ -254,7 +272,7 @@ fn source(home: &Home) -> Option<Source> {
 }
 
 /// A window opened during a download gets its result. One opened later starts a fresh check.
-pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Line)) {
+pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Look, Option<Line>)) {
     let Some(source) = source(&here.home) else { return };
     let Ok((mut window, check)) = windows.recv() else { return };
     if !check
@@ -264,11 +282,24 @@ pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Line
         window = newer;
     }
     loop {
-        let line = match source.look(&here.home, &get, &sleep) {
-            Ok(Some(version)) => Line::Ready(version),
-            // Nobody has to do anything about a line that is down.
-            Ok(None) | Err(No::Away(_)) => Line::Nothing,
-            Err(no) => Line::Refused(no.to_string()),
+        if here.home.looks() {
+            show(&window, Look::Looks, None);
+        }
+        let comes = Cell::new(false);
+        let gets = |url: &str, part: Option<(u64, u64)>| {
+            if part.is_some() && !comes.replace(true) {
+                show(&window, Look::Comes, None);
+            }
+            get(url, part)
+        };
+        let looked = source.look(&here.home, &gets, &sleep);
+        let at = crate::nova::now();
+        let (how, line) = match looked {
+            Ok(Some(version)) => (Look::Looked(at), Some(Line::Ready(version))),
+            Ok(None) => (Look::Looked(at), Some(Line::Nothing)),
+            // Nobody has to do anything about a line that is down, and what waits here already goes on waiting.
+            Err(No::Away(_)) => (Look::Away, None),
+            Err(no) => (Look::Looked(at), Some(Line::Refused(no.to_string()))),
         };
         // An explicit check can arrive while a previous one is finishing with updates off.
         let mut again = false;
@@ -279,7 +310,7 @@ pub fn look<T>(here: &Here, windows: Receiver<(T, bool)>, show: impl Fn(&T, Line
         if again {
             continue;
         }
-        show(&window, line);
+        show(&window, how, line);
         match windows.recv_timeout(AGAIN) {
             Ok((newer, _)) => window = newer,
             Err(RecvTimeoutError::Timeout) => (),
@@ -296,12 +327,9 @@ mod tests {
     #[test]
     fn why_it_is_not_in_its_place_is_said_with_what_to_do() {
         let full = no_place(&io::ErrorKind::StorageFull.into());
-        assert_eq!(full, "This disk is too full to install Nova. You can work, but make some room and open it again.");
+        assert_eq!(full, "The disk is too full to install Nova. Make room and open it again");
         let other = no_place(&io::Error::other("Another program lies in there, so Nova cannot go there."));
-        assert_eq!(
-            other,
-            "Nova could not be installed: Another program lies in there, so Nova cannot go there. You can work, and open it again later."
-        );
+        assert_eq!(other, "Nova could not be installed: Another program lies in there, so Nova cannot go there");
     }
 
     #[test]
@@ -332,16 +360,32 @@ mod tests {
         s.run(350.0);
         s.press("#newer");
         assert_eq!(looks(), Some(true));
-        s.until("a check without reopening Nova", |_| {
+        let away = |s: &crate::tests::Screen| {
             let Ok((mut stream, _)) = server.accept() else { return false };
             stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut line = [0; 16];
             stream.read_exact(&mut line).unwrap();
             assert_eq!(&line, b"GET /latest.txt ");
+            assert_eq!(s.window.nova.see::<Said>().look, Look::Looks, "one sees that it looks");
             stream.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n").unwrap();
             true
-        });
+        };
+        s.until("a check without reopening Nova", away);
+        s.until("that nobody answered", |s| s.text().contains("No connection to check"));
+
+        // What waits here already goes on waiting when the line is down.
+        s.press("#newer-look");
+        s.window.nova.my::<Said>().line = Line::Ready(Version(9, 0, 1));
+        s.until("the next check", away);
+        s.until("its end", |s| s.window.nova.see::<Said>().look == Look::Away);
+        s.run(48.0);
+        assert_eq!((s.says("#ready"), s.says("#newer-opens")), ("Nova 9.0.1 is ready".into(), "Restart".into()));
+        s.window.nova.my::<Said>().line = Line::Nothing;
+        s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+        s.run(48.0);
+        assert!(s.text().contains("Up to date, checked just now"), "{}", s.text());
+        s.shots("updates", &[(1440.0, 900.0), (480.0, 800.0)], 300.0);
     }
 
     #[test]
@@ -353,6 +397,9 @@ mod tests {
         s.press("#settings");
         s.until("the settings", |s| s.text().contains("Your work is kept in"));
         assert!(s.all("#newer").is_empty(), "this one has no place, so nothing can come");
+        assert!(s.text().contains("This copy does not update itself") && s.all("#newer-look").is_empty());
+        assert_eq!(s.says("#newer-gets"), "Get the newest");
+        assert!(s.text().contains(concat!("Nova ", env!("CARGO_PKG_VERSION"))));
 
         let home = Home::new(Places::here().unwrap());
         std::fs::create_dir_all(&home.places.root).unwrap();
@@ -400,12 +447,12 @@ mod tests {
         s.window.ui.scroll_into_view(s.one("#take-off"), stencil_ui::ScrollBlock::Center);
         s.run(500.0);
         s.press("#take-off");
-        s.until("what goes", |s| s.says(".settings-goes").starts_with("What agents do now stops. Your work stays ("));
+        s.until("what goes", |s| s.says(".settings-goes").starts_with("Your work stays ("));
         s.run(500.0);
         assert_eq!(s.says("#takes-off"), "Take Nova off", "off, until somebody wants it");
         let (page, last) = (s.rect(s.one(".set-page")), s.rect(s.one("#takes-off")));
         assert!(last[1] + last[3] <= page[1] + page[3], "whoever presses sees what goes: {last:?} in {page:?}");
-        let warns = "This cannot be undone.";
+        let warns = "No undo";
         assert!(!s.says(".set-page").contains(warns));
         for (says, work) in [("Take Nova off and delete my work", "goes"), ("Take Nova off", "stays")] {
             s.press("#take-work");

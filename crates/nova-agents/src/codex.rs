@@ -1232,7 +1232,15 @@ impl Speaks {
             "item/started" if params["item"]["type"] == "contextCompaction" => desk.shortens(true),
             // Most of its models give no words for it.
             "item/started" if params["item"]["type"] == "reasoning" => desk.thinks(),
-            "error" if params["willRetry"] == true => desk.again(),
+            "error" if params["willRetry"] == true => {
+                // "Reconnecting... 2/5". The kind of the error is the same one for nearly all of them.
+                let (error, kind) = (&params["error"], &params["error"]["codexErrorInfo"]);
+                let status = kind.as_object().and_then(|it| it.values().find_map(|it| it["httpStatusCode"].as_u64()));
+                let said = format!("{} {}", text(kind), text(&error["additionalDetails"]));
+                let nth = text(&error["message"]).rsplit(' ').next().and_then(|it| it.split_once('/'));
+                let nth = nth.and_then(|(nth, of)| Some((nth.parse().ok()?, of.parse().ok()?)));
+                desk.again(words::no_answer(status, &said), None, nth);
+            }
             "item/started" => self.item(&params["item"], false, desk),
             "item/completed" if params["item"]["type"] == "contextCompaction" => desk.shortened(),
             "item/completed" => self.item(&params["item"], true, desk),

@@ -277,7 +277,7 @@ pub fn cut(m: &mut dyn Measure, all: &Snapshot, ids: &[Id]) -> Result<Vec<u8>, S
 /// Where one of this name would lie, and whether it does already. An agent makes one for its project.
 pub fn place(nova: &Nova, thing: ThingId, name: &str) -> Result<PathBuf, String> {
     if !nova.desk.is_here(thing) {
-        return Err("A set can be saved only from a drawing on this computer.".into());
+        return Err("Only from a drawing on this computer".into());
     }
     let folder = project(nova, thing).map_or_else(|| sets::own(&nova.data), |it| it.join(sets::THEIRS));
     let name = as_file(name).ok_or("A set needs a name: words.")?;

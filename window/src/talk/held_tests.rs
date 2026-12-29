@@ -46,10 +46,10 @@ fn an_agent_that_cannot_be_held_says_so_before_one_sends() {
         ("both", Rights::Reads, "", ""),
         ("asks", Rights::All, "", ""),
         ("asks", Rights::Asks, "", ""),
-        ("asks", Rights::Reads, "cannot be told to only read", "Let agents ask first"),
+        ("asks", Rights::Reads, "cannot only read", "Let agents ask first"),
         ("none", Rights::All, "", ""),
-        ("none", Rights::Asks, "cannot be told to ask first", "Let agents do everything"),
-        ("none", Rights::Reads, "cannot be told to only read", "Let agents do everything"),
+        ("none", Rights::Asks, "cannot ask first", "Let agents do everything"),
+        ("none", Rights::Reads, "cannot only read", "Let agents do everything"),
     ] {
         begins(&mut s, agent, rights);
         let line = if s.all(LINE).is_empty() { String::new() } else { s.says(LINE) };

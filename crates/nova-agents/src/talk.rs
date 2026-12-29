@@ -10,8 +10,8 @@ use crate::{
 };
 use nova_model::health::Span;
 use nova_model::{
-    Answer, AskKind, Call, CallState, Choice, Fill, ModelInfo, NOT_ENDED, Phase, Pick, Plan, Spent, Step, Tool, Wants,
-    Why,
+    Answer, AskKind, Call, CallState, Choice, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent, Step, Tool,
+    Wants, Why,
 };
 use serde_json::Value;
 use std::{
@@ -86,6 +86,10 @@ pub(crate) trait Speak: Send + 'static {
     /// In words for the person, where these complaints of its program have a known cause.
     fn why_it_ended(&self, _complaints: &str) -> Option<String> {
         None
+    }
+    /// It ended before it was ready, and this is why. True: with these words it can begin.
+    fn begins_with(&self, _complaints: &str, _args: &mut [String]) -> bool {
+        false
     }
     /// Only for an open question, once, and with an answer that fits it. `request` is what the program sent.
     fn answer(&mut self, request: Value, answer: Answer, desk: &mut Desk);
@@ -282,10 +286,12 @@ impl Desk {
         self.events.push(Event::Thinks);
     }
 
-    /// Before the turn began the message is still on its way.
-    pub fn again(&mut self) {
+    /// Before the turn began the message is still on its way. `wait` is in milliseconds, and nobody waits for longer than a day.
+    pub fn again(&mut self, why: &str, wait: Option<f64>, nth: Option<(u64, u64)>) {
         if self.running() {
-            self.events.push(Event::Again);
+            let wait = wait.map_or(0, |ms| ms.clamp(0.0, 86_400_000.0) as Ms);
+            let nth = nth.and_then(|(nth, of)| Some((nth.try_into().ok()?, of.try_into().ok()?)));
+            self.events.push(Event::Again { why: why.into(), wait, nth });
         }
     }
 
@@ -875,18 +881,16 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
     let (into, events) = mpsc::channel(256);
     tokio::spawn(async move {
         let label = speak.label().to_owned();
-        let process = match &program {
+        let begin = |args: &[String]| match &program {
             None => Err(format!("{label} is not installed on this computer.")),
             Some(_) if !start.folder.is_dir() => Err(format!("The folder {} is not there.", start.folder.display())),
-            Some(program) => {
-                Process::start(program, &args, &start.folder, start.tools.as_ref().map_or(&[], |t| &t.env))
-                    .map_err(|error| format!("{label} could not be started: {error}"))
-            }
+            Some(program) => Process::start(program, args, &start.folder, start.tools.as_ref().map_or(&[], |t| &t.env))
+                .map_err(|error| format!("{label} could not be started: {error}")),
         };
-        match process {
+        match begin(&args) {
             Ok(process) => {
                 let desk = Desk::new(Folder::new(&start.folder));
-                speak_with(process, speak, desk, tells, into).await;
+                speak_with(process, (args, begin), speak, desk, tells, into).await;
             }
             Err(words) => _ = into.send(Event::Gone(Why::Failed(words))).await,
         }
@@ -896,6 +900,7 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
 
 async fn speak_with(
     mut process: Process,
+    (mut args, begin): (Vec<String>, impl Fn(&[String]) -> Result<Process, String>),
     mut speak: impl Speak,
     mut desk: Desk,
     mut tells: mpsc::Receiver<Tell>,
@@ -1110,6 +1115,14 @@ async fn speak_with(
                 Some(line) => speak.hear(line, &mut desk),
                 None => {
                     let words = process.last_words().await;
+                    if desk.known.is_none()
+                        && speak.begins_with(&process.complaints(), &mut args)
+                        && let Ok(anew) = begin(&args)
+                    {
+                        process = anew;
+                        speak.open(&mut desk);
+                        continue;
+                    }
                     let known = speak.why_it_ended(&process.complaints());
                     desk.gone(Why::Failed(
                         known.unwrap_or_else(|| format!("{} ended by itself{words}", speak.label())),

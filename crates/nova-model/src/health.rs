@@ -435,6 +435,9 @@ pub struct Health {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
     pub took_ms: u64,
+    /// Of a computer: what Nova does there by itself and what broke again and again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breaks: Vec<String>,
 }
 
 /// A phone, a tablet or another computer that came in through the other door.

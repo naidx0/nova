@@ -7,7 +7,7 @@ use crate::{Desk, HERE};
 use Way::{At, GitHub, Mailbox, No};
 use nova_model::{
     Body, Routine, RoutineId, Server, ServerId, ThingId, What, Who,
-    servers::{Login, Reach, Works},
+    servers::{Login, Reach, SLACK, SLACK_APP, Works},
 };
 
 /// How one gets there.
@@ -34,9 +34,9 @@ pub struct Service {
     site: &'static str,
 }
 
-const DEAL: &str = "{} has to approve Nova first, and has not yet.";
-const CHECK: &str = "Google has to check Nova first, and has not yet.";
-const SILENT: &str = "{} does not let Nova sign in yet.";
+const DEAL: &str = "{} has not approved Nova yet";
+const CHECK: &str = "Google has not approved Nova yet";
+const SILENT: &str = "{} has no sign-in for Nova yet";
 
 const fn it(key: &'static str, name: &'static str, what: &'static str, way: Way, site: &'static str) -> Service {
     Service { key, name, what, way, site }
@@ -50,6 +50,7 @@ const ALL: &[Service] = &[
     it("github", "GitHub", "Code and reviews", GitHub, "github.com"),
     it("granola", "Granola", "Notes of your meetings", At("https://mcp.granola.ai/mcp"), "granola.ai"),
     it("wispr", "Wispr Flow", "Notes of your meetings", At("https://api.wisprflow.ai/connect/mcp"), "wisprflow.ai"),
+    it("slack", "Slack", "Messages", if SLACK_APP.is_empty() { No(DEAL) } else { At(SLACK) }, "slack.com"),
     it("figma", "Figma", "Designs", At("https://mcp.figma.com/mcp"), "figma.com"),
     it("stripe", "Stripe", "Payments", At("https://mcp.stripe.com"), "stripe.com"),
     it("sentry", "Sentry", "Errors in your programs", At("https://mcp.sentry.dev/mcp"), "sentry.io"),
@@ -78,7 +79,6 @@ const ALL: &[Service] = &[
     it("context7", "Context7", "Docs of libraries", At("https://mcp.context7.com/mcp"), "context7.com"),
     it("deepwiki", "DeepWiki", "What a repository does", At("https://mcp.deepwiki.com/mcp"), "deepwiki.com"),
     it("atlassian", "Jira", "Tickets and pages", No(SILENT), "atlassian.net"),
-    it("slack", "Slack", "Messages", No(DEAL), "slack.com"),
     it("asana", "Asana", "Tasks and projects", No(DEAL), "asana.com"),
     it("hubspot", "HubSpot", "Customers", No(DEAL), "hubspot.com"),
     it("box", "Box", "Files", No(DEAL), "box.com"),
@@ -181,13 +181,13 @@ pub fn by_key(key: &str) -> Option<&'static Service> {
 }
 
 /// Those that put something into the Inbox.
-const FILLS: [&str; 6] = ["gmail", "github", "linear", "notion", "sentry", "vercel"];
+const FILLS: [&str; 7] = ["gmail", "github", "slack", "linear", "notion", "sentry", "vercel"];
 
 impl Desk {
     /// What fills the Inbox: each service, and whether it is connected.
     pub fn fills(&self) -> impl Iterator<Item = (&'static Service, bool)> {
         FILLS.iter().filter_map(|key| {
-            let it = by_key(key)?;
+            let it = by_key(key).filter(|it| !matches!(it.way, No(_)))?;
             let there = match it.way {
                 Mailbox => self.servers().iter().any(|it| it.mail == Some(true)),
                 GitHub => self.taste.github,
@@ -417,10 +417,9 @@ mod tests {
     #[test]
     fn who_does_not_let_a_program_in_is_only_found_by_name() {
         assert!(find("").iter().all(|it| it.no().is_none()));
-        let slack = find("slack")[0];
-        assert!(slack.no().unwrap() == "Slack has to approve Nova first, and has not yet.");
-        assert_eq!(find("google cal")[0].no().unwrap(), "Google has to check Nova first, and has not yet.");
-        assert_eq!(find("jira")[0].no().unwrap(), "Jira does not let Nova sign in yet.");
+        assert_eq!(find("asana")[0].no().unwrap(), "Asana has not approved Nova yet");
+        assert_eq!(find("google cal")[0].no().unwrap(), "Google has not approved Nova yet");
+        assert_eq!(find("jira")[0].no().unwrap(), "Jira has no sign-in for Nova yet");
         // Our client speaks only the way in one address, not the old one in two.
         assert!(!ALL.iter().any(|it| matches!(it.way, At(url) if url.ends_with("/sse"))));
         // Each that is offered was asked, and let a program in: see the file.

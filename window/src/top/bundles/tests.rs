@@ -182,7 +182,7 @@ fn a_group_that_is_closed_waits_on_a_new_page_also_after_a_new_start() {
     s.choose("Close its tabs, keep the group");
     s.run(400.0);
     assert_eq!(row(&mut s)[1..], ["Mail"]);
-    assert!(s.text().contains("Lisbon is kept."), "it says where it is now");
+    assert!(s.text().contains("Lisbon is kept under Saved groups"), "it says where it is now");
     let mut s = s.again();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("the page", |s| s.window.nova.desk.tabs().iter().any(|it| it.look.name == "Mail"));

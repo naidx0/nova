@@ -246,7 +246,7 @@ impl Desk {
 
     /// Something that came in. `feed`: what its place is called.
     pub fn line_of_talk<'a, T>(&self, is: T, it: &'a Talk, feed: &'a str) -> Line<'a, T> {
-        let (title, about) = if it.title.trim().is_empty() { (&*it.line, "") } else { (&*it.title, &*it.line) };
+        let (title, about) = beside(it);
         let session = it.thing.filter(|_| it.kind == Kind::Agent).and_then(|id| self.entry(id));
         let works = session.as_ref().is_some_and(|it| matches!(it.sign, Sign::Works(_)));
         Line {
@@ -267,6 +267,12 @@ impl Desk {
             unseen: it.stand == Stand::New,
         }
     }
+}
+
+/// What it is about, and its first words, where who wrote stands beside them. A talk with one person is called like them.
+pub(crate) fn beside(it: &Talk) -> (&str, &str) {
+    let named = it.kind == Kind::Message && it.title == it.who;
+    if named || it.title.trim().is_empty() { (&it.line, "") } else { (&it.title, &it.line) }
 }
 
 #[cfg(test)]

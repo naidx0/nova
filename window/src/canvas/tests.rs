@@ -2669,7 +2669,7 @@ fn steps_that_come_again_are_not_drawn_twice() {
             program["again"] = it.to_string().into();
         }
         let want = PageWant::Run { program: program.to_string(), folder: String::new() };
-        let it = PageAsk { id, page: thing, by: ThingId::new(), limit: 1_000, want, given: vec![] };
+        let it = PageAsk { id, page: thing, by: ThingId::new(), limit: 1_000, want, given: vec![], person: true };
         super::agent::asked(&mut s.window.nova, it);
         id
     };
@@ -3115,7 +3115,7 @@ fn a_set_is_saved_only_from_a_drawing_on_this_computer() {
     let to = work.join(nova_model::plugs::sets::THEIRS).join("Till.canvas.stx");
     assert_eq!(super::sets::place(nova, near, "Till"), Ok(to));
     let why = super::sets::place(nova, far, "Till").unwrap_err();
-    assert_eq!(why, "A set can be saved only from a drawing on this computer.");
+    assert_eq!(why, "Only from a drawing on this computer");
 }
 
 /// A set of a stranger with a long name, and one that was just put in beside something.
@@ -3154,7 +3154,7 @@ fn one_that_just_came(s: &Screen, work: &Path) -> (nova_model::Thing, nova_model
     let program = serde_json::json!([{"add": "box", "at": [0, 0], "words": "Pay"}]);
     let want = PageWant::Run { program: serde_json::json!({"do": program}).to_string(), folder: String::new() };
     let id = uuid::Uuid::now_v7();
-    let ask = PageAsk { id, page: it.id, by: ThingId::new(), limit: 1_000, want, given: vec![] };
+    let ask = PageAsk { id, page: it.id, by: ThingId::new(), limit: 1_000, want, given: vec![], person: true };
     (it, ask, file)
 }
 
@@ -3518,7 +3518,7 @@ fn what_the_disk_refused_is_there_at_the_next_start_and_goes_on() {
             says.starts_with("The drawing “Drawing” could not be saved: a file stands where its folder should be"),
             "{says}"
         );
-        assert!(says.ends_with("It is kept in Nova and comes back at the next start."), "{says}");
+        assert!(says.ends_with("It comes back at the next start."), "{says}");
     }
     // One of theirs is new meanwhile, and they moved the one that was there.
     let away = work.with_extension("away").join("Drawing.canvas.stx");
@@ -3704,7 +3704,7 @@ fn no_picture_goes_through_all_of_a_drawing_but_for_its_one_copy() {
             let program = serde_json::json!({"do": [{"add": "box", "at": to, "size": [30, 30]}]});
             let want = nova_model::PageWant::Run { program: program.to_string(), folder: String::new() };
             let (id, by) = (uuid::Uuid::now_v7(), ThingId::new());
-            let ask = nova_model::PageAsk { id, page: thing, by, limit: 1_000, want, given: vec![] };
+            let ask = nova_model::PageAsk { id, page: thing, by, limit: 1_000, want, given: vec![], person: true };
             super::agent::asked(&mut s.window.nova, ask);
         }
         picture(&mut s, &mut all);

@@ -316,11 +316,26 @@ pub struct Offer {
     pub other: bool,
 }
 
+/// What the person says of agents and their sign-in at one site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Agents {
+    May,
+    #[default]
+    Ask,
+    /// Without a question.
+    Never,
+}
+
+impl From<bool> for Agents {
+    fn from(may: bool) -> Self {
+        if may { Self::May } else { Self::Ask }
+    }
+}
+
 /// Where the person is signed in, and which agents may go there as they do.
 #[derive(Default)]
 pub struct Sites {
-    /// Each site, and whether every agent may.
-    all: Vec<(String, bool)>,
+    all: Vec<(String, Agents)>,
     /// What the person answered to one agent, until Nova is closed.
     said: Vec<(Uuid, String, bool)>,
 }
@@ -328,11 +343,12 @@ pub struct Sites {
 impl Sites {
     /// A site that is closed to agents now is closed to those too that had a yes of their own. An answer is for the
     /// sign-in that it was given for: with the next one they are asked again.
-    pub fn are(&mut self, all: Vec<(String, bool)>) {
-        let open = |all: &[(String, bool)], site: &str| all.iter().find(|it| it.0 == site).map(|it| it.1);
-        self.said.retain(|(_, site, _)| match open(&all, site) {
-            None => false,
-            Some(now) => now || open(&self.all, site) != Some(true),
+    pub fn are(&mut self, all: Vec<(String, Agents)>) {
+        let at = |all: &[(String, Agents)], site: &str| all.iter().find(|it| it.0 == site).map(|it| it.1);
+        self.said.retain(|(_, site, _)| match (at(&self.all, site), at(&all, site)) {
+            (_, None) => false,
+            (Some(was), Some(now)) if was != now => was == Agents::Never || now == Agents::May,
+            _ => true,
         });
         self.all = all;
     }
@@ -349,7 +365,7 @@ impl Sites {
     }
 
     /// Nothing for a site of which nobody knows a sign-in.
-    pub fn at(&self, address: &str) -> Option<bool> {
+    pub fn at(&self, address: &str) -> Option<Agents> {
         let site = site_of(address)?;
         self.all.iter().find(|(known, _)| *known == site).map(|(_, open)| *open)
     }
@@ -359,14 +375,15 @@ impl Sites {
         self.said.iter().find(|it| Some(it.0) == by && it.1 == site).map(|it| it.2)
     }
 
-    /// Whether this agent goes there with the person's sign-in.
+    /// Whether this agent goes there with the person's sign-in. Nobody does of whom nothing is known (`Page::who`).
     pub fn open(&self, address: &str, by: Option<Uuid>) -> bool {
-        self.at(address).is_some_and(|all| all || self.answer(address, by) == Some(true))
+        let may = |all| all == Agents::May || self.answer(address, by) == Some(true);
+        by.is_some() && self.at(address).is_some_and(may)
     }
 
     /// The person is signed in there and did not say yet whether this agent may use that.
     pub fn unsaid(&self, address: &str, by: Option<Uuid>) -> bool {
-        self.at(address) == Some(false) && self.answer(address, by).is_none()
+        by.is_some() && self.at(address) == Some(Agents::Ask) && self.answer(address, by).is_none()
     }
 
     /// What an agent hears of whose sign-in it has there.

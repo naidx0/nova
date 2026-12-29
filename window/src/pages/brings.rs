@@ -174,6 +174,7 @@ pub(super) fn asks(nova: &mut Nova, title: String, from: String, file: Option<Pa
         along: it.logins.is_some().then_some(concat!("Move the file to the ", bin!())),
         yes: if file.is_some() { "Bring in" } else { "Bring over" },
         does: Box::new(move |n, yes| comes_in(n, file, it, yes)),
+        ..Ask::default()
     });
 }
 

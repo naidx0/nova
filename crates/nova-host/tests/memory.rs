@@ -171,6 +171,35 @@ async fn that_it_thinks_without_words_and_asks_again_is_said() {
     assert!(!w.all(thing).any(|it| matches!(&it.body, Body::Words { done: false, .. })), "nobody writes any more");
 }
 
+/// Why it asks again, when it does so and which time that is: as its program says it, and for as long as it is so.
+#[tokio::test]
+async fn why_it_asks_again_is_said_and_when_it_does() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    let all = "again 8000 2 10 Overloaded\nsleep 200\nthinks\nsleep 200\nagain 0 3 10 Overloaded\nsleep 200\n\
+               run npm test\nagain 8000 4 10 Overloaded\nsleep 400\nran npm test\nagain 8000 5 10 Overloaded\nwait";
+    w.say(thing, all).await;
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as Ms;
+    for (line, waits) in [
+        ("Overloaded. Trying again, 2 of 10", true),
+        ("Thinking", false),
+        ("Overloaded. Trying again, 3 of 10", false),
+        ("Running npm test", false),
+    ] {
+        w.until(line, |w| w.thing(thing).line == line).await;
+        let left = w.thing(thing).again.map(|at| at - now());
+        assert_eq!(left.is_some(), waits, "{line}");
+        assert!(left.is_none_or(|left| (1..=8_000).contains(&left)), "{left:?}");
+    }
+    // What runs says more.
+    w.wait(200).await;
+    assert_eq!((&*w.thing(thing).line, w.thing(thing).again), ("Running npm test", None));
+    w.until("once more", |w| w.thing(thing).line == "Overloaded. Trying again, 5 of 10").await;
+    assert!(w.thing(thing).again.is_some());
+    w.ok(Act::Stop { thing }).await;
+    w.ended(thing, 1).await;
+    assert_eq!(w.thing(thing).again, None, "it waits for nothing any more");
+}
+
 /// Claude thinks for a while and then sends all of it at once. How long it took counts from when it began. One that comes in
 /// pieces, or without a sign before it, counts from its first word.
 #[tokio::test]

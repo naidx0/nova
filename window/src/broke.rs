@@ -7,11 +7,15 @@ use crate::nova::Nova;
 const NEW: &str = "https://github.com/naidx0/nova/issues/new";
 
 pub fn tell(nova: &mut Nova) {
-    let url = address(env!("CARGO_PKG_VERSION"), &nova_setup::runs_on());
+    opens(nova, address(env!("CARGO_PKG_VERSION"), &nova_setup::runs_on()), "Tell us what broke");
+}
+
+/// A page where Nova is made, in a tab of its own.
+pub fn opens(nova: &mut Nova, url: String, name: &str) {
     nova.shut();
     nova.act(|d| {
         let new = d.new_tab(nova_desk::Strip::Browser);
-        d.start(new, Kind::Page { url, profile: Profile::Mine }, "Tell us what broke");
+        d.start(new, Kind::Page { url, profile: Profile::Mine }, name);
     });
 }
 

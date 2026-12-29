@@ -174,6 +174,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
+        // At the time that `Rights` has, too: the clocks of these windows are hours apart, and the later choice counts.
+        AgentMay => {
+            let id = desk.own_novas().find(|it| it.0 == home).expect("its computer").1.id;
+            let rights = (index % 2 == 0).then_some(nova_model::Rights::All);
+            return send(act(Act::AgentMay { id, agent: "pretend".into(), rights }), None);
+        }
         NameAnew => return send(act(Act::NameAnew { id: gone }), missing),
         AccountNew => desk.do_account(home, DoAccount::New { agent: "pretend".into(), account: "2".into() }),
         AccountName => desk.do_account(home, DoAccount::Name { agent: "pretend".into(), account: String::new(), name }),

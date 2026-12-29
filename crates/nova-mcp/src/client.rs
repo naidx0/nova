@@ -1,6 +1,8 @@
 //! Nova as the one who uses a server: a program that it starts, or an address that it calls. The words of the protocol
 //! are at modelcontextprotocol.io, version 2025-11-25.
 
+mod slack;
+
 use crate::{KNOWN, PROTOCOL};
 use nova_agents::process::{Process, find};
 use nova_model::servers::{Access, NO_PROGRAM, Patience, Reach, Ready, WANTS_KEY};
@@ -290,6 +292,7 @@ impl Client {
                 _ = tell.send(Told::Ask { id, line, silent, back });
                 answer.await.unwrap_or_else(|_| Err(Fault::Lost("It has ended.".into())))
             }
+            To::Address(address) if address.slack.is_some() => address.slack(&line, silent).await,
             To::Address(address) => address.ask(id, &line, silent).await,
         }
     }
@@ -303,6 +306,7 @@ impl Client {
         let line = json!({"jsonrpc": "2.0", "method": method, "params": params});
         match &self.to {
             To::Program(tell) => _ = tell.send(Told::Note(line)),
+            To::Address(address) if address.slack.is_some() => {}
             To::Address(address) => _ = address.post(&line).await,
         }
     }
@@ -411,6 +415,8 @@ struct Address {
     version: String,
     session: Mutex<Option<String>>,
     folder: String,
+    /// It is Slack, and what Nova knows of it.
+    slack: Option<slack::Known>,
 }
 
 /// Its errors would name the address, and that can hold a key.
@@ -482,6 +488,7 @@ impl Address {
             version: PROTOCOL.into(),
             session: Mutex::default(),
             folder,
+            slack: slack::is(url).then(Default::default),
         })
     }
 
@@ -515,14 +522,7 @@ impl Address {
         if came.status() == StatusCode::UNAUTHORIZED
             && let (Some(old), Some(renew)) = (access.as_ref(), &self.renew)
         {
-            let fresh = renew(old.grant).await?;
-            {
-                let mut current = self.access();
-                if current.as_ref().is_some_and(|it| it.grant == old.grant) {
-                    *current = Some(fresh);
-                }
-                access = current.clone();
-            }
+            access = self.renewed(old, renew).await?;
             came = sent(self.send(line, access.as_ref())).await.map_err(lost)?;
         }
         if came.status().is_success()
@@ -545,6 +545,16 @@ impl Address {
             status => format!("The address answers with the error {}.", status.as_u16()),
         };
         Err(Fault::Says(words))
+    }
+
+    /// The next one after this. Somebody else may have asked for it at the same moment.
+    async fn renewed(&self, old: &Access, renew: &Renew) -> Result<Option<Access>, Fault> {
+        let fresh = renew(old.grant).await?;
+        let mut current = self.access();
+        if current.as_ref().is_some_and(|it| it.grant == old.grant) {
+            *current = Some(fresh);
+        }
+        Ok(current.clone())
     }
 
     async fn ask(&self, id: u64, line: &Value, silence: Duration) -> Answer {

@@ -50,7 +50,7 @@ pub use shots::{called as shot_called, lies as lay_at, looks_at, still};
 
 pub const SHEET: Sheet = sheet!("files.css");
 
-const NO_BLENDER: &str = "This file needs Blender, which is not on this computer. It is free at blender.org.";
+const NO_BLENDER: &str = "Needs Blender, free at blender.org";
 const AT_IT: &str = "Blender makes its model ready to turn.";
 const GET_BLENDER: &str = "https://www.blender.org/download/";
 /// In its menu. Only a file of this computer has one here.

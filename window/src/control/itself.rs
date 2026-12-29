@@ -182,7 +182,7 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
                 <h3 class="head centre-head">{RULES}</h3>
                 for it in d.rules(), key = it.id.to_string() { <div>{|doc: &mut Document, at| rule(doc, at, nova, page, it)}</div> }
                 <div class="centre-new">{|doc: &mut Document, at|
-                    Entry { id: FIELD, name: "Say what Nova may decide, like: newsletters can wait", begins: "", secret: false, types: None, enter: Rc::new(add), leave: None }.draw(doc, at)
+                    Entry { id: FIELD, name: "Like: newsletters can wait", begins: "", secret: false, types: None, enter: Rc::new(add), leave: None }.draw(doc, at)
                 }</div>
             </section>
             <section aria-label={MAY}>
@@ -218,8 +218,7 @@ fn line(doc: &mut Document, at: NodeId, name: &str, about: &str, goes: impl Fn(&
 /// What Nova may use, what it may do there, and where that is changed.
 fn uses(nova: &Nova) -> Vec<(String, &'static str, List, Option<Row>)> {
     let d = &nova.desk;
-    // A mailbox is the person's own until they say that agents may read it.
-    let servers = d.servers().into_iter().filter(|it| it.on && (it.agents || it.reach.mailbox().is_none())).map(|it| {
+    let servers = d.servers().into_iter().filter(|it| it.on && it.is_open()).map(|it| {
         let name = services::known(it).map_or(&*it.name, |it| it.name);
         (
             begins_large(name),
@@ -230,7 +229,7 @@ fn uses(nova: &Nova) -> Vec<(String, &'static str, List, Option<Row>)> {
     });
     let sites = pages::signed::open_to(nova)
         .into_iter()
-        .filter(|it| it.1)
+        .filter(|it| it.1 == nova_pages::Agents::May)
         .map(|it| (it.0, "Go there as you", List::Connected, None));
     servers.chain(sites).collect()
 }

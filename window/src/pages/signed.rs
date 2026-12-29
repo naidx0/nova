@@ -2,12 +2,14 @@
 //! page into the key store of the system and back, and never through here, but for one that is typed anew.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use nova_desk::{Strip, View};
+use nova_desk::{SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, ThingId};
-use nova_pages::{Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, Start, hello, scheme, site_of};
+use nova_pages::{
+    Agents, Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, Start, hello, scheme, site_of,
+};
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -46,7 +48,7 @@ macro_rules! lie {
     };
 }
 /// Said where agents are let in, and nowhere else.
-const TERMS: &str = "They can do there what you can. Many sites forbid programs and may close an account for it.";
+const TERMS: &str = "Some sites close accounts for this";
 
 /// A site where the person signed in with Nova's own browser. No name of theirs is in it: this lies in a file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -58,7 +60,9 @@ pub struct Site {
     /// The cookies that say that one still is. Their names, not what is in them.
     marks: Vec<String>,
     pub signed: bool,
-    /// Agents may go there as the person.
+    /// A yes from before what the person says of a site was the same in all windows (`Desk::signed`). It counts in this one,
+    /// until they say anything of the site.
+    #[serde(default)]
     pub agents: bool,
     /// The person does not want to be asked here.
     #[serde(default)]
@@ -73,10 +77,11 @@ pub struct Site {
 
 impl Site {
     /// What the row says of it.
-    fn says(&self) -> &'static str {
-        match (self.signed, self.agents) {
-            (true, true) => "Signed in, agents may use it",
-            (true, false) => "Signed in, agents ask first",
+    fn says(&self, agents: Agents) -> &'static str {
+        match (self.signed, agents) {
+            (true, Agents::May) => "Signed in, agents may use it",
+            (true, Agents::Ask) => "Signed in, agents ask first",
+            (true, Agents::Never) => "Signed in, closed to agents",
             _ if self.doors.is_empty() && !self.starts.is_empty() => "It may open a program",
             _ if self.doors.is_empty() => "Not signed in, but it asked you for something",
             _ if self.only_kept() => "A password is kept",
@@ -93,6 +98,8 @@ impl Site {
 #[derive(Default)]
 pub struct Signed {
     pub(super) all: Vec<Site>,
+    /// What the setting said when the browser heard of it last.
+    uses: Option<(SignIns, BTreeMap<String, bool>)>,
     pub(super) logins: Option<Logins>,
     /// Who signs in where, as it was read last.
     names: HashMap<String, Result<Vec<String>, String>>,
@@ -358,16 +365,49 @@ pub(super) fn sealing(nova: &mut Nova, then: impl FnOnce(&mut Nova) + Send + 'st
 }
 
 /// What the browser has to know of the sites where one is signed in.
-pub fn open_to(nova: &Nova) -> Vec<(String, bool)> {
-    seen(nova).signed.all.iter().filter(|it| it.signed).map(|it| (it.site.clone(), it.agents)).collect()
+pub fn open_to(nova: &Nova) -> Vec<(String, Agents)> {
+    seen(nova).signed.all.iter().filter(|it| it.signed).map(|it| (it.site.clone(), agents_at(nova, &it.site))).collect()
+}
+
+/// What agents do at a site where the person is signed in.
+fn agents_at(nova: &Nova, site: &str) -> Agents {
+    let before = || seen(nova).signed.all.iter().any(|it| it.site == site && it.agents).then_some(true);
+    match (nova.desk.signed().get(site).copied().or_else(before), nova.desk.sign_ins()) {
+        (Some(true), _) | (None, SignIns::Everywhere) => Agents::May,
+        (_, SignIns::Ask) => Agents::Ask,
+        (_, SignIns::Everywhere | SignIns::Never) => Agents::Never,
+    }
+}
+
+fn tells(nova: &mut Nova) {
+    let sites = open_to(nova);
+    // Where every agent may, or nobody is signed in any more, nothing is left to say of one.
+    let says = |site: &str| sites.iter().any(|it| it.0 == site && it.1 != Agents::May);
+    web(nova).signed.once.retain(|(_, site)| says(site));
+    seen(nova).pages.iter().for_each(|pages| pages.sites(sites.clone()));
 }
 
 fn changed(nova: &mut Nova) {
-    let (sites, bytes) = (open_to(nova), serde_json::to_vec(&seen(nova).signed.all).ok());
-    // Where every agent may, or nobody is signed in any more, nothing is left to say of one.
-    web(nova).signed.once.retain(|(_, site)| sites.contains(&(site.clone(), false)));
-    seen(nova).pages.iter().for_each(|pages| pages.sites(sites.clone()));
+    tells(nova);
+    let bytes = serde_json::to_vec(&seen(nova).signed.all).ok();
     nova.keep(PIECE, bytes);
+}
+
+/// The setting and what counts for one site can change in any window.
+pub fn follows(nova: &mut Nova) {
+    let was = seen(nova).signed.uses.as_ref();
+    let same = was.map(|it| (it.0 == nova.desk.sign_ins(), it.1 == *nova.desk.signed()));
+    if same == Some((true, true)) {
+        return;
+    }
+    let now = (nova.desk.sign_ins(), nova.desk.signed().clone());
+    let signed = &mut web(nova).signed;
+    // What they let an agent do since then stays.
+    if now.0 == SignIns::Never && !same.is_some_and(|it| it.0) {
+        signed.once.clear();
+    }
+    signed.uses = Some(now);
+    tells(nova);
 }
 
 /// The person signed in.
@@ -486,8 +526,19 @@ fn sets(nova: &mut Nova, site: &str, does: impl FnOnce(&mut Site)) {
 
 /// What the person answered to an agent that came to a site of theirs.
 pub fn said(nova: &mut Nova, by: ThingId, site: &str, may: SiteMay) {
-    if may == SiteMay::Always {
-        return let_agents(nova, site, true);
+    match may {
+        SiteMay::Everywhere => {
+            nova.act(|d| {
+                // They say it at this very site, so that one is open too.
+                if d.signed().get(site) == Some(&false) {
+                    d.say_signed(site, None);
+                }
+                d.set(nova_desk::SIGN_INS, "everywhere")
+            });
+            return follows(nova);
+        }
+        SiteMay::Always => return let_agents(nova, site, true),
+        SiteMay::Once | SiteMay::No => {}
     }
     let yes = may == SiteMay::Once;
     let once = &mut web(nova).signed.once;
@@ -499,16 +550,20 @@ pub fn said(nova: &mut Nova, by: ThingId, site: &str, may: SiteMay) {
 }
 
 pub fn let_agents(nova: &mut Nova, site: &str, on: bool) {
-    sets(nova, site, |it| it.agents = on);
+    web(nova).signed.once.retain(|(_, at)| on || at != site);
+    nova.act(|d| d.say_signed(site, Some(on)));
+    follows(nova);
 }
 
+/// What the browser would say of this agent at a site where the person is signed in.
 #[cfg(test)]
-pub fn may_once(nova: &Nova, by: ThingId, site: &str) -> bool {
-    seen(nova).signed.once.iter().any(|(who, at)| (*who, &**at) == (by, site))
+pub fn may_be(nova: &Nova, by: ThingId, site: &str) -> Agents {
+    let once = seen(nova).signed.once.iter().any(|(who, at)| (*who, &**at) == (by, site));
+    if once { Agents::May } else { agents_at(nova, site) }
 }
 
 /// The agent that works at this page, or that opened it.
-fn agent_of(nova: &Nova, thing: ThingId) -> Option<ThingId> {
+pub(super) fn agent_of(nova: &Nova, thing: ThingId) -> Option<ThingId> {
     super::hand::page_by(nova, thing).or_else(|| nova.desk.thing(thing).and_then(|it| it.from.or(it.with)))
 }
 
@@ -523,11 +578,14 @@ fn gives(nova: &mut Nova, thing: ThingId, yes: bool) {
     seen(nova).with(thing, |pages, id| pages.as_person(id, by.0, yes));
     said(nova, by, &site, if yes { SiteMay::Once } else { SiteMay::No });
     // It asks for the very same right now.
-    let text = nova_model::site_may(&site);
-    let same =
-        |it: &nova_desk::Question| it.text == text && it.choices.iter().map(|it| &*it.label).eq(nova_model::SITE_MAY);
+    let whys = [false, true].map(|extended| nova_model::site_may(&site, extended));
+    let same = |it: &nova_desk::Question| {
+        it.text == nova_model::SIGN_INS
+            && whys.iter().any(|why| it.why == why)
+            && it.choices.iter().map(|it| &*it.label).eq(nova_model::SITE_MAY)
+    };
     if let Some(ask) = nova.desk.questions(by).iter().find(|it| yes && same(it)).map(|it| it.id) {
-        nova.act(|d| d.answer(by, ask, nova_model::Answer::Picked(vec![1])));
+        nova.act(|d| d.answer(by, ask, nova_model::Answer::Words(nova_model::JUST_THIS.into())));
     }
 }
 
@@ -535,15 +593,15 @@ fn gives(nova: &mut Nova, thing: ThingId, yes: bool) {
 pub fn whose(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let its = page(nova, thing).filter(|it| !it.mine && !it.types && agent_of(nova, thing).is_some());
     let site = its.and_then(|it| site_of(&it.address)).unwrap_or_default();
-    let all = seen(nova).signed.all.iter().any(|it| it.site == site && it.agents);
+    let all = agents_at(nova, &site) == Agents::May;
     let has = its.filter(|it| it.as_person || it.has_mine).map(|it| it.as_person);
     ui!(retain doc, at =>
         <div class="page-mine">
             if let Some(has) = has {
                 if has && all {
-                    <span class="page-mine-is" title={format!("Every agent may use it on {site}. You change that in Connections.")}>"Your sign-in"</span>
+                    <span class="page-mine-is" title={format!("Every agent may use it on {site}")}>"Your sign-in"</span>
                 } else if has {
-                    <button class="act bare" title="The agent works here as you. Press to give the page its own sign-in again." on:click={press(move |n| gives(n, thing, false))}>"Your sign-in"</button>
+                    <button class="act bare" title="It works as you. Press to stop that" on:click={press(move |n| gives(n, thing, false))}>"Your sign-in"</button>
                 } else {
                     <button class="act bare" title={TERMS} on:click={press(move |n| gives(n, thing, true))}>"Use my sign-in"</button>
                 }
@@ -741,6 +799,10 @@ fn forget(nova: &mut Nova, door: &str, name: &str) {
 
 fn sign_out(nova: &mut Nova, site: &str) {
     let (all, mut address) = (logins(nova), String::new());
+    // A yes is for the sign-in that it was given for. A no stands.
+    if nova.desk.signed().get(site) == Some(&true) {
+        nova.act(|d| d.say_signed(site, None));
+    }
     sets(nova, site, |it| {
         (it.signed, it.agents) = (false, false);
         it.doors.retain(|door| all.names(door).map_or(true, |names| !names.is_empty()));
@@ -777,7 +839,8 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> NodeId {
-    let heard = format!("{}, {}", it.site, it.says());
+    let says = it.says(agents_at(nova, &it.site));
+    let heard = format!("{}, {says}", it.site);
     let mut place = NodeId::default();
     let icon = seen(nova).known.icon(&it.address);
     let site = || it.site.clone();
@@ -786,7 +849,7 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> No
             <div class="plug-line">
                 <button class="entry plug-entry" aria-expanded={open.to_string()} aria-label={heard} on:click={press({ let site = site(); move |n| toggle(n, &site) })}>
                     <i class="plug-mark">if icon.is_some() { <i ref={&mut place} class="plug-site-icon"></i> } else { <i:globe/> }</i>
-                    <span class="plug-what"><b class:fades={!open}>{&it.site}</b><span class:fades={!open}>{it.says()}</span></span>
+                    <span class="plug-what"><b class:fades={!open}>{&it.site}</b><span class:fades={!open}>{says}</span></span>
                 </button>
                 if !it.signed && !it.doors.is_empty() {
                     <button class="act bare plug-no" on:click={press({ let address = it.address.clone(); move |n| _ = goes(n, &address) })}>"Sign in"</button>
@@ -822,7 +885,8 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site) -> NodeId {
         .flat_map(|(door, names)| names.iter().map(move |name| (door, name)))
         .collect();
     let trouble = it.doors.iter().find_map(|door| signed.names.get(door)?.as_ref().err());
-    let (agents, never, knows) = (it.agents, it.never, it.signed || !it.doors.is_empty());
+    let agents = agents_at(nova, &it.site) == Agents::May;
+    let (never, knows) = (it.never, it.signed || !it.doors.is_empty());
     let may = may_of(nova, Some(&it.site));
     let once = signed.once.iter().filter(|(_, site)| *site == it.site);
     let once: Vec<_> = once.map(|(by, _)| (*by, nova.desk.look(View::Thing(*by)).name)).collect();

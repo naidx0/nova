@@ -20,6 +20,13 @@ impl FromStr for Version {
     }
 }
 
+impl Version {
+    /// All three numbers, as a release is called.
+    pub fn whole(self) -> String {
+        format!("{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.0, self.1)?;

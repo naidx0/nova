@@ -21,8 +21,8 @@ const LEAVES: Duration = Duration::from_secs(10);
 /// What somebody has just typed there is on the disk after a second.
 const KEEPS: Duration = Duration::from_millis(1500);
 const LOOK: Duration = Duration::from_millis(20);
-const BEFORE: &str = "The newer Nova did not open, so this is the one from before.";
-const STAYS: &str = "The Nova that is open does not close, so the newer one could not take its place.";
+const BEFORE: &str = "The update did not start. Nova is as before";
+const STAYS: &str = "Close Nova to update it";
 
 /// The folder of work of this window, and what it is when that is known.
 static HERE: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
@@ -100,7 +100,7 @@ fn begin_as(data: &Path, args: &[String], me: Option<PathBuf>) -> Option<ExitCod
             Place::Not((pid, program)) => {
                 if asked.as_ref().is_none_or(|(it, _, _)| *it != pid) {
                     if let Err(why) = me.as_deref().map_or(Ok(()), |me| could(me, data)) {
-                        words = Some(format!("The newer Nova cannot open your work, so this one stays. {why}"));
+                        words = Some(format!("The update cannot open your work. {why}"));
                         continue;
                     }
                     sleep(KEEPS.saturating_sub(began.elapsed()));

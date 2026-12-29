@@ -278,6 +278,9 @@ async fn a_look_that_finds_nothing_new_says_nothing_and_a_letter_that_needs_nobo
     let _host = Engine::start(at);
     let mut s = Post::open(at);
     let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    // Each letter gets a card too, by another reader with a clock of its own. That is news for the windows, whenever it comes.
+    let cards = |n: usize| move |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).count() == n;
+    s.w.until("the card of the first letter", cards(1)).await;
     // The engine looks by itself when it starts and puts in order what came. After that it is at rest.
     let mut said = usize::MAX;
     for _ in 0..40 {
@@ -295,12 +298,18 @@ async fn a_look_that_finds_nothing_new_says_nothing_and_a_letter_that_needs_nobo
     post.comes("From: The club <club@example.com>\nSubject: Summer\n\nWe are closed in August.\n");
     s.asked(AskBrain::Now).await;
     assert!(s.w.waits.is_empty() && s.stream(Which::Open).await.talks.iter().any(|it| it.title == "Summer"));
-    assert_eq!(s.w.waits_said, said + 1, "the other computers show it at once");
+    assert!(s.w.waits_said > said, "the other computers show it at once");
+    s.w.until("its card", cards(2)).await;
     s.asked(AskBrain::Now).await;
-    assert_eq!(s.w.waits_said, said + 1, "and only once");
+    let once = s.w.waits_said;
+    assert!(once <= said + 2, "once for the letter, and once for its card when that came later");
+    for _ in 0..2 {
+        s.asked(AskBrain::Now).await;
+    }
+    assert_eq!(s.w.waits_said, once, "and only once");
     let talk = s.stream(Which::Open).await.talks[0].id;
     s.asked(AskBrain::Do { talks: vec![talk], does: DoTalk::Seen, how: How::default() }).await;
-    assert_eq!(s.w.waits_said, said + 2, "what the person does is said");
+    assert_eq!(s.w.waits_said, once + 1, "what the person does is said");
 }
 
 /// Gmail has judged its letters already, and says so over the way that Nova reads them.

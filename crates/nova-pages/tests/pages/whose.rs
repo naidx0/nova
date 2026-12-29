@@ -52,6 +52,14 @@ pub const ALL: &[(&str, fn())] = &[
         an_agent_has_my_sign_in_only_where_i_let_it_and_only_there,
     ),
     (
+        "an_agent_that_is_not_for_my_sign_ins_is_nobody_also_where_all_may",
+        an_agent_that_is_not_for_my_sign_ins_is_nobody_also_where_all_may,
+    ),
+    (
+        "my_sign_in_is_offered_once_an_agent_may_have_it_without_a_new_load",
+        my_sign_in_is_offered_once_an_agent_may_have_it_without_a_new_load,
+    ),
+    (
         "goto_ends_when_the_next_page_is_there_whosever_sign_in_it_has",
         goto_ends_when_the_next_page_is_there_whosever_sign_in_it_has,
     ),
@@ -396,7 +404,7 @@ fn an_agent_has_my_sign_in_only_where_i_let_it_and_only_there() {
     theirs(its);
     let asks =
         |by, program: String| Ask { by, want: Want::Run { program, folder: None }, limit: Duration::from_secs(20) };
-    let page = w.pages.open(ACCOUNT, &other);
+    let page = w.opens(ACCOUNT, &other);
     let second = Uuid::from_u128(77);
     let said: Rc<RefCell<Option<Answer>>> = Rc::default();
     let into = said.clone();
@@ -434,13 +442,59 @@ fn an_agent_has_my_sign_in_only_where_i_let_it_and_only_there() {
     let there = Site::new();
     let frames = |open: bool| {
         w.pages.sites(vec![(site(&w), open), (format!("127.0.0.1:{}", there.port), true)]);
-        let its = w.pages.open(ACCOUNT, &there.at(&format!("/frames?{}", w.site.port)));
+        let its = w.opens(ACCOUNT, &there.at(&format!("/frames?{}", w.site.port)));
         w.until("the page", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
         w.look(its, true)
     };
     let (open, closed) = (frames(true), frames(false));
     assert!(open.contains("Around") && open.contains("ada"), "{open}");
     assert!(closed.contains("Around") && !closed.contains("ada"), "{closed}");
+}
+
+/// One that works beside others or where nobody sits. Not in its first picture either, for that asks the site as somebody.
+#[cfg_attr(windows, test)]
+fn an_agent_that_is_not_for_my_sign_ins_is_nobody_also_where_all_may() {
+    let (_data, w) = world();
+    let page = w.open_as(Profile::Mine, "/single");
+    w.until("the word", || w.heard(page, |n| matches!(n, News::Signed { .. })));
+    w.pages.sites(vec![(site(&w), Agents::May)]);
+    let home = w.site.at("/home");
+    let loaded = |id| w.until("the page", || w.heard(id, |n| matches!(n, News::Loaded { .. })));
+    // The specimen: whoever may, is the person at once.
+    let its = w.pages.open_for(w.agent, true, ACCOUNT, &home);
+    loaded(its);
+    assert_eq!(w.does(its, WHO), "ada");
+    // One of which nothing is known, and one of which it is known.
+    for its in [w.pages.open(ACCOUNT, &home), w.pages.open_for(w.agent, false, ACCOUNT, &home)] {
+        loaded(its);
+        assert_eq!(w.does(its, WHO), "nobody");
+        assert!(!w.heard(its, |n| *n == News::AsPerson(true)));
+        // Nor by a yes for this agent alone.
+        w.pages.may_use(w.agent, &site(&w), true);
+        assert_eq!(w.does(its, WHO), "nobody");
+    }
+    // Others sit down at its table, and go again.
+    w.pages.person(its, w.agent, false);
+    assert_eq!(w.does(its, WHO), "nobody");
+    w.pages.person(its, w.agent, true);
+    assert_eq!(w.does(its, WHO), "ada");
+    // Closed without a question, also for one that may.
+    w.pages.sites(vec![(site(&w), Agents::Never)]);
+    let answer = w.run(its, WHO);
+    assert_eq!((answer.end, &*answer.text), (End::Done, "nobody"));
+}
+
+/// Others sat at its table when it came there, and went again.
+#[cfg_attr(windows, test)]
+fn my_sign_in_is_offered_once_an_agent_may_have_it_without_a_new_load() {
+    let (_data, w) = world();
+    let mine = w.open_as(Profile::Mine, "/shop-in");
+    w.until("inside", || w.heard(mine, |n| matches!(n, News::Loaded { .. })));
+    let its = w.pages.open_for(w.agent, false, ACCOUNT, &w.site.at("/shop"));
+    w.until("nothing of mine", || w.heard(its, |n| *n == News::HasMine(false)));
+    w.pages.person(its, w.agent, true);
+    w.until("something of mine", || w.heard(its, |n| *n == News::HasMine(true)));
+    assert_eq!(w.does(its, WHO), "nobody", "it is only offered");
 }
 
 /// Between a site that agents may use as the person and one that they may not, the page starts anew each time.
@@ -475,7 +529,7 @@ fn a_yes_for_this_time_ends_with_the_sign_in() {
     let its = w.open_as(ACCOUNT, "/home");
     assert_eq!(w.does(its, who), "ada");
     // Signed out, as the window says it, and signed in again later.
-    w.pages.sites(vec![]);
+    w.pages.sites(Vec::<(String, Agents)>::new());
     assert_eq!(w.does(its, who), "nobody");
     w.pages.sites(vec![(site(&w), false)]);
     let answer = w.run(its, who);

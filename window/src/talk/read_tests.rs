@@ -370,7 +370,7 @@ fn two_hundred_pictures_weigh_as_much_as_the_few_that_are_seen() {
 
 /// For who looks at them.
 #[test]
-#[ignore]
+#[ignore = "pictures to look at"]
 fn pictures_of_what_an_agent_reads() {
     for frame in ["gray", "black"] {
         let (mut s, mut told) = works();

@@ -4,7 +4,7 @@
 //! A session that is put away stops all of it, once its agent and its helpers are done. Brought back, it starts it again.
 
 use crate::{
-    Host, inside,
+    Host, inside, loops,
     terminal::Shell,
     tools::{by_shell, did},
     turn::Order,
@@ -250,9 +250,14 @@ impl Host {
     }
 
     async fn look_now(self: &Arc<Self>) {
+        // Whoever asked has what the look before found.
+        let _ = self.looks_now().await;
+    }
+
+    async fn looks_now(self: &Arc<Self>) -> std::result::Result<(), tokio::task::JoinError> {
         let _one = self.jobs.looking.lock().await;
         let host = self.clone();
-        let _ = spawn_blocking(move || host.sees_jobs()).await;
+        spawn_blocking(move || host.sees_jobs()).await
     }
 
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
@@ -699,7 +704,8 @@ pub async fn keep(host: Arc<Host>) {
     let mut told = Instant::now();
     loop {
         host.settles().await;
-        host.look_now().await;
+        loops::joined(host.looks_now().await);
+        loops::point(&host, "background-commands");
         let moves = |known: &Known| !known.ends.is_empty() || !known.starts.is_empty();
         let pause = if moves(&host.jobs()) {
             SOON

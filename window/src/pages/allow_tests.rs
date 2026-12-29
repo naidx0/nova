@@ -265,12 +265,17 @@ fn the_address_of_a_sign_in_is_written_down_nowhere() {
     }
 }
 
-/// No agent sees it, reads it, presses in it or gets it lent, whatever it asks for and whatever the page says of itself.
+/// No agent sees it, reads it, presses in it or gets it lent, whatever it asks for and whatever the page says of itself. Also
+/// not where I let every agent use my sign-ins everywhere, and am signed in at that very service.
 #[test]
 fn no_agent_has_any_part_in_the_page_of_a_sign_in() {
     let site = Orchard::open();
     let mut s = Screen::new();
-    let (id, _) = connects(&mut s, &site);
+    let (id, visit) = connects(&mut s, &site);
+    super::signed::came(&mut s.window.nova, &visit, None, vec!["pear".into()]);
+    assert!(s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere")));
+    s.run(100.0);
+    assert!(super::signed::open_to(&s.window.nova).iter().all(|it| it.1 == nova_pages::Agents::May));
     let by = s.window.nova.desk.nova().unwrap();
     // It has only the id of the service, and that names no page.
     for want in [PageWant::Look, PageWant::Run { program: "press()".into(), folder: "/".into() }] {
@@ -281,6 +286,7 @@ fn no_agent_has_any_part_in_the_page_of_a_sign_in() {
             limit: 100,
             want,
             given: vec!["127.0.0.1".into()],
+            person: true,
         };
         super::asked(&mut s.window.nova, ask);
         assert!(seen(&s.window.nova).asked.is_empty());

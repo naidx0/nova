@@ -220,7 +220,7 @@ impl Inbox {
             }).collect::<Vec<_>>(),
             "learned":learned.iter().map(|it| {
                 let from = it.from.and_then(|id| d.thing(id));
-                let about = if !it.counts() { Some("From outside, so no agent hears it yet") } else { from.map(|it| &*it.name) };
+                let about = if !it.counts() { Some("No agent hears it yet") } else { from.map(|it| &*it.name) };
                 json!({"text":it.text, "from":about, "thread":from.map(|it| it.id)})
             }).collect::<Vec<_>>(),
             "done":done.into_iter().filter_map(|(at, it)| over(d, at, it)).collect::<Vec<_>>(),

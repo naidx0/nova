@@ -21,14 +21,17 @@ use windows_sys::Win32::System::Memory::{
     QUOTA_LIMITS_HARDWS_MAX_DISABLE, QUOTA_LIMITS_HARDWS_MIN_DISABLE, QUOTA_LIMITS_HARDWS_MIN_ENABLE,
     SetProcessWorkingSetSizeEx,
 };
-use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows_sys::Win32::System::Power::{
+    GetSystemPowerStatus, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest, SYSTEM_POWER_STATUS,
+};
 use windows_sys::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, AvSetMmThreadCharacteristicsW, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess,
-    GetCurrentProcessId, GetCurrentThread, GetThreadPriority, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-    PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION, ProcessPowerThrottling, SetPriorityClass,
-    SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_IDLE,
-    THREAD_PRIORITY_NORMAL, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_LIMITED_INFORMATION,
+    GetCurrentProcessId, GetCurrentThread, GetThreadPriority, OpenProcess, POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
+    ProcessPowerThrottling, REASON_CONTEXT, REASON_CONTEXT_0, SetPriorityClass, SetProcessInformation,
+    SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_IDLE, THREAD_PRIORITY_NORMAL,
+    THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_LIMITED_INFORMATION,
 };
 
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
@@ -221,6 +224,44 @@ pub fn saves_power() -> bool {
     unsafe {
         let mut now: SYSTEM_POWER_STATUS = std::mem::zeroed();
         GetSystemPowerStatus(&mut now) != 0 && now.SystemStatusFlag == 1
+    }
+}
+
+/// A computer that does not know it has no battery.
+pub fn on_power() -> bool {
+    // SAFETY: zeros are a valid value, and the system fills it in.
+    unsafe {
+        let mut now: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        GetSystemPowerStatus(&mut now) == 0 || now.ACLineStatus != 0
+    }
+}
+
+pub struct Awake(HANDLE);
+
+// SAFETY: a request belongs to the program and to none of its threads.
+unsafe impl Send for Awake {}
+
+pub fn awake() -> Option<Awake> {
+    let mut why: Vec<u16> = "An agent works in Nova\0".encode_utf16().collect();
+    let why = REASON_CONTEXT {
+        Version: 0,
+        Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+        Reason: REASON_CONTEXT_0 { SimpleReasonString: why.as_mut_ptr() },
+    };
+    // SAFETY: the words live until the call returns, and end with a zero.
+    let it = unsafe { PowerCreateRequest(&why) };
+    if it.is_null() || it == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let it = Awake(it);
+    // SAFETY: the request that was just made.
+    (unsafe { PowerSetRequest(it.0, PowerRequestSystemRequired) } != 0).then_some(it)
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // SAFETY: what `awake` made, closed once. What was asked with it ends then.
+        unsafe { CloseHandle(self.0) };
     }
 }
 

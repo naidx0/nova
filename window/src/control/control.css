@@ -345,7 +345,7 @@
 .settings-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; padding: 4px var(--side, 12px); }
 .settings-line > span:first-child { flex: 1 1 150px; min-width: 0; }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
-.settings-about { display: block; margin-top: 2px; font: var(--interface); color: var(--words3); }
+.settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
 .settings-goes { margin: 0; white-space: pre-wrap; }
 .settings-is { font: var(--interface); color: var(--words3); }
 .settings-own { width: 300px; }
@@ -580,6 +580,7 @@
 .logo-linear { color: var(--linear); }
 .logo-sentry { color: var(--sentry); }
 .gmail-a { fill: var(--gmail-a); } .gmail-b { fill: var(--gmail-b); } .gmail-c { fill: var(--gmail-c); } .gmail-d { fill: var(--gmail-d); } .gmail-e { fill: var(--gmail-e); }
+.slack-a { fill: var(--slack-a); } .slack-b { fill: var(--slack-b); } .slack-c { fill: var(--slack-c); } .slack-d { fill: var(--slack-d); }
 .messages-a { fill: var(--messages); } .messages-b { fill: var(--row-light); }
 
 .inbox-page { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
@@ -718,9 +719,9 @@
 .came-sorted > .mail-since { margin-left: auto; }
 
 .came-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 2px; padding: 4px 12px 4px 4px; border-radius: var(--r-row); background: var(--kind); }
-.came-about > :first-child { flex: 1; min-width: 240px; }
-.came-about > .need-small { flex-basis: 100%; }
-.came-about .centre-ways { margin: 0; padding: 0; }
+/* One under the other, so that all switches stand at the same edge. */
+.came-about > :not(.centre-ways) { flex: 1 1 100%; min-width: 0; }
+.came-about .centre-ways { margin: 0; padding: 0 0 4px 12px; }
 /* With less room first where it is from goes, then how it stands. The names at the left take some, too. */
 @container pane (max-width: 640px) {
   .mail:not(.mail-reads) { --cols: 20px min(var(--from) * 1px, 28%) minmax(0, 1fr) calc(var(--state) * 1px) var(--when); }

@@ -99,7 +99,7 @@ fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
 /// A press on a name in a talk. Only its computer knows which file that is, and whether it is there.
 pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
     if nova.desk.computer_for(from).is_some_and(|it| it.room) {
-        return nova.tell("Ask the owner to share this file in the room.");
+        return nova.tell("Its owner has to share it");
     }
     match ask(nova, from, name, u64::MAX) {
         Some(id) => {
@@ -109,7 +109,7 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
         }
         None => {
             let name = on(nova, from).unwrap_or("The other computer").to_owned();
-            nova.tell(format!("{name} is away, and this file lies there."));
+            nova.tell(format!("{name} is away"));
         }
     }
 }
@@ -147,7 +147,7 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     let id = ask(nova, thing, name, at);
     if id.is_none() && nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none()) {
         let name = on(nova, thing).unwrap_or("The other computer").to_owned();
-        not(nova, thing, format!("{name} is away. The file shows when that is back."));
+        not(nova, thing, format!("{name} is away"));
     }
     if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
         it.waits = id;
@@ -158,7 +158,7 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
 fn why(nova: &Nova, thing: ThingId, got: Result<Answer, No>) -> String {
     match got {
         Err(no) if no.code != NoCode::Invalid => no.words,
-        _ => format!("Update Nova on {} to open files from there.", on(nova, thing).unwrap_or("the other computer")),
+        _ => format!("Update Nova on {} first", on(nova, thing).unwrap_or("the other computer")),
     }
 }
 
@@ -200,7 +200,7 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
     let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) else { return };
     let is = (piece.written, piece.size);
     if piece.size > LARGE {
-        return not(nova, thing, "This file has more than 32 MB. Open it on the computer it lies on.".into());
+        return not(nova, thing, "Too large. Open it on its computer".into());
     }
     if it.is != is {
         // Somebody wrote it since the last piece.
@@ -397,7 +397,7 @@ mod tests {
         crate::talk::follow(&mut s.window.nova, talk, &files::file_url(&local.to_string_lossy()));
         assert_eq!(s.window.nova.here(), Some(talk));
         assert!(s.window.nova.see::<Files>().far.opens.is_none());
-        assert!(s.window.nova.note().is_some_and(|it| it.contains("room")));
+        assert!(s.window.nova.note().is_some_and(|it| it.contains("owner has to share it")));
         s.run(300.0);
         assert!(s.all(".file-line").is_empty());
         assert!(s.window.nova.went.is_empty());
@@ -596,7 +596,7 @@ mod tests {
         assert!(s.all(".file-line").is_empty());
     }
 
-    const UPDATE: &str = "Update Nova on Studio to open files from there.";
+    const UPDATE: &str = "Update Nova on Studio first";
 
     /// What the engines from before this question say to it, word for word (`Get::Unknown` in nova-host).
     fn old() -> Result<Answer, No> {

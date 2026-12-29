@@ -1671,7 +1671,7 @@ impl Host {
             _ => foreign::sees(w, thing, page.id),
         })?;
         let Some(site) = done.signed.clone() else { return Ok(done) };
-        let may = match self.may_use(thing, &site, done.extended).await? {
+        let may = match self.may_use((thing, page.id), &site, done.extended).await? {
             Ok(may) => may,
             Err(words) => {
                 let text = format!(
@@ -1681,9 +1681,6 @@ impl Host {
                 return Ok(PageAnswer { text: text.trim().into(), signed: None, ..done });
             }
         };
-        for window in self.core().windows.values().filter(|w| w.pages.contains(&page.id)) {
-            crate::say(&window.line, &Down::PageMay { by: thing, site: site.clone(), may });
-        }
         if done.text.is_empty() {
             return self.in_page(thing, proof, ids, page, want).await;
         }
@@ -1691,68 +1688,103 @@ impl Host {
             SiteMay::No => {
                 "The person said no: go on there without their sign-in. If the work needs one, hand them the page once with yourTurn(\"why\")."
             }
-            _ => "The person lets you use their sign-in there, and the page loads again with it. Look, then go on.",
+            _ => "The person lets agents use their sign-ins. Look whose you have there now, then go on.",
         };
         Ok(PageAnswer { text: format!("{}\n{words}", done.text), signed: None, ..done })
     }
 
-    /// They said that every agent may, so whoever else asks the same has that answer. One that is over by now stays over.
-    fn answers_all(self: &Arc<Self>, site: &str) {
-        let same: Vec<_> =
-            crate::lock(&self.signed).iter().filter(|(it, _)| it.1 == site).map(|(_, ask)| *ask).collect();
-        for ask in same {
-            let yes = Act::Answer { ask, answer: Answer::Picked(vec![0]) };
-            _ = self.change(|w| {
-                let orders = crate::acts::perform(w, &yes, Who::Me, self.nova, true, |_| true)?;
-                Ok(((), orders.into_iter().collect()))
+    /// The person answered a question about their sign-ins. It counts now and once: also when its call waits no more, and never
+    /// again when they changed their mind since. Whoever else asks the same has the answer too, but that says nothing of the
+    /// site of the other one, which can be closed.
+    pub fn heard_of_sign_ins(self: &Arc<Self>, core: &mut Core, ask: AskId, answer: &Answer) {
+        let begun = core.store.write(Keep::Disk, |w| {
+            let it = w.kept::<Signs>(SIGNS, ask.0)?;
+            w.keep::<Signs>(SIGNS, ask.0, None)?;
+            Ok((it, w.all_kept::<Signs>(SIGNS)?))
+        });
+        let Ok(((Some(it), others), _)) = begun else { return };
+        let may = site_said(answer);
+        if !core.says_may(&it, may) && matches!(may, SiteMay::Everywhere | SiteMay::Always) {
+            _ = core.store.write(Keep::Disk, |w| w.keep(UNHEARD, ask.0, Some(&(&it, may == SiteMay::Everywhere))));
+        }
+        let same = |other: &Signs| match may {
+            SiteMay::Everywhere => true,
+            SiteMay::Always => other.site == it.site,
+            SiteMay::Once | SiteMay::No => false,
+        };
+        for (id, _) in others.into_iter().filter(|(_, other)| same(other)) {
+            let yes = Act::Answer { ask: AskId(id), answer: answer.clone() };
+            // One that is over by now stays over.
+            let done = core.store.write(Keep::Disk, |w| {
+                w.keep::<Signs>(SIGNS, id, None)?;
+                crate::acts::perform(w, &yes, Who::Me, self.nova, true, |_| true)
             });
+            if let Ok((order, news)) = done {
+                if let Some((thing, order)) = order {
+                    self.order(core, thing, order);
+                }
+                self.after(core, news);
+            }
         }
     }
 
-    /// What the person says to this thread about a site where they are signed in, or why nobody knows that yet.
+    /// Whether the sign-ins of the person are for this thread at all. Not where others are at the table, for a yes there would
+    /// be one for them too, and not where nobody sits.
+    fn has_person(w: &Write, thing: ThingId) -> Result<bool> {
+        Ok(rooms::table(w, thing)?.is_none() && !routines::alone(w, thing)?)
+    }
+
+    /// What the person says to this thread about a site where they are signed in, or why nobody knows that yet. The windows
+    /// have heard it by then.
     async fn may_use(
         self: &Arc<Self>,
-        thing: ThingId,
+        (thing, page): (ThingId, ThingId),
         site: &str,
         extended: bool,
     ) -> Result<std::result::Result<SiteMay, String>> {
-        let key = (thing, site.to_owned());
-        let pending = || crate::lock(&self.signed);
-        let state = |id: AskId| {
-            self.write(Keep::Soon, |w| {
-                Ok(w.item(ItemId(id.0))?
-                    .and_then(|it| if let Body::Ask(ask) = it.body { Some(ask.state) } else { None }))
-            })
+        let state = |w: &Write, id: Uuid| {
+            let ask =
+                w.item(ItemId(id))?.and_then(|it| if let Body::Ask(ask) = it.body { Some(ask.state) } else { None });
+            Ok::<_, Error>(ask)
         };
-        let before = pending().get(&key).copied();
-        let mut now = before.map(state).transpose()?.flatten().filter(|it| *it != AskState::Over);
-        let mut held = Held::Later;
-        if now.is_none() {
-            if self.write(Keep::Soon, |w| routines::alone(w, thing))? {
+        let id = Uuid::now_v7();
+        let it = Signs { thing, page, site: site.to_owned() };
+        let asks = self.write(Keep::Soon, |w| {
+            if !Self::has_person(w, thing)? {
+                return Ok(None);
+            }
+            for (id, was) in w.all_kept::<Signs>(SIGNS)? {
+                if (was.thing, &was.site) != (thing, &it.site) {
+                    continue;
+                }
+                match state(w, id)? {
+                    Some(AskState::Open) => return Ok(Some(false)),
+                    // Another call of it asks just now.
+                    None => {}
+                    Some(_) => w.keep::<Signs>(SIGNS, id, None)?,
+                }
+            }
+            w.keep(SIGNS, id, Some(&it))?;
+            Ok(Some(true))
+        })?;
+        match asks {
+            None => {
+                self.core().says_may(&it, SiteMay::No);
                 return Ok(Ok(SiteMay::No));
             }
-            let id = AskId(Uuid::now_v7());
-            pending().insert(key.clone(), id);
-            let choice = |label: &str| Choice { label: label.into(), note: String::new() };
-            let options = nova_model::SITE_MAY.map(choice).into();
-            let kind = AskKind::Choice { options, many: false, free: false };
-            let also = if extended { ", and your extensions are on there too" } else { "" };
-            let why = format!(
-                "It can then do there what you can{also}. Many sites forbid programs in their terms and may close an account for it. You take it back in Connections."
-            );
-            held = self.question(thing, id.0, kind, nova_model::site_may(site), why, None, Wants::Leave).await?;
-            now = state(id)?;
+            // It stands there since before, and nobody is asked twice.
+            Some(false) => return Ok(Err(Held::Later.words())),
+            Some(true) => {}
         }
-        let Some(AskState::Answered(answer)) = now else { return Ok(Err(held.words())) };
-        pending().remove(&key);
-        Ok(Ok(match answer {
-            Answer::Picked(it) if it == [0] => {
-                self.answers_all(site);
-                SiteMay::Always
-            }
-            Answer::Picked(it) if it == [1] => SiteMay::Once,
-            _ => SiteMay::No,
-        }))
+        let choice = |label: &str| Choice { label: label.into(), note: String::new() };
+        let options = nova_model::SITE_MAY.map(choice).into();
+        let kind = AskKind::Choice { options, many: false, free: false };
+        let why = nova_model::site_may(site, extended);
+        let held = self.question(thing, id, kind, nova_model::SIGN_INS.into(), why, None, Wants::Leave).await?;
+        Ok(match self.write(Keep::Soon, |w| state(w, id))? {
+            Some(AskState::Answered(answer)) => Ok(site_said(&answer)),
+            _ => Err(held.words()),
+        })
     }
 
     /// Lets the window that has this page do something there, and waits for it.
@@ -1790,7 +1822,7 @@ impl Host {
                 && !t.settled
                 && t.from.or(t.with) == Some(thing)
         };
-        let (turn, wake) = self.write(Keep::Soon, |w| {
+        let (turn, wake, person) = self.write(Keep::Soon, |w| {
             let wake = own(page) && w.thing(thing)?.is_some_and(|t| t.busy());
             let Some(turn) = w.turn(thing)? else {
                 return refuse(NoCode::Failed, "Your turn has ended.");
@@ -1798,7 +1830,7 @@ impl Host {
             if w.item(ItemId(id))?.and_then(|it| it.run) != Some(turn.run) {
                 return refuse(NoCode::Failed, "Your turn has ended.");
             }
-            Ok((turn, wake))
+            Ok((turn, wake, Self::has_person(w, thing)?))
         })?;
         let limit = self.limits.page.min(self.patience(&turn.agent));
         let started = turn.run;
@@ -1850,6 +1882,7 @@ impl Host {
                 limit: limit.as_millis() as u32,
                 want: want.clone(),
                 given: given.clone().unwrap_or_default(),
+                person,
             };
             crate::say(&w.line, &Down::Page(ask));
             Some(Ok((*window, w.line.clone(), answer)))
@@ -2280,10 +2313,11 @@ impl Host {
                 return Ok((it, false, vec![]));
             }
             let me = self.me(w, thing)?;
+            let person = matches!(kind, Kind::Page { .. }) && Self::has_person(w, thing)?;
             if let Some(mut it) = opened::same_address(w, thing, &kind)? {
                 it.settle(false);
                 it.behind &= behind;
-                it.wanted = asked;
+                (it.wanted, it.person) = (asked, person);
                 w.put_thing(it.clone())?;
                 self.uses(w, needed, thing, &mut it)?;
                 did(w, &me, What::Opened, Some(it.id), &it.name)?;
@@ -2307,6 +2341,7 @@ impl Host {
                 from: Some(thing),
                 behind,
                 wanted: asked,
+                person,
                 ..Thing::new(ThingId(id), me.thing.workspace, kind, name, w.now)
             };
             w.put_thing(it.clone())?;
@@ -2875,6 +2910,51 @@ fn tried(want: &Want) -> (What, String) {
         Want::GaveUp => return (What::Other, String::new()),
     };
     (what, words::line(name))
+}
+
+/// What stands open about the sign-ins of the person, by the id of the question.
+const SIGNS: &str = "signs";
+/// A yes while no large window was there, by the same id, and whether it is for every site.
+const UNHEARD: &str = "signs-unheard";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Signs {
+    thing: ThingId,
+    page: ThingId,
+    site: String,
+}
+
+fn site_said(answer: &Answer) -> SiteMay {
+    match answer {
+        Answer::Picked(it) if *it == [0] => SiteMay::Everywhere,
+        Answer::Picked(it) if *it == [1] => SiteMay::Always,
+        Answer::Words(it) if it == nova_model::JUST_THIS => SiteMay::Once,
+        _ => SiteMay::No,
+    }
+}
+
+impl Core {
+    /// To every window of this computer, for each has a browser of its own, and to whoever has its page. False: only the small
+    /// one is there, which sets nothing for them.
+    fn says_may(&self, it: &Signs, may: SiteMay) -> bool {
+        let everywhere = may == SiteMay::Everywhere;
+        let may = if everywhere { SiteMay::Always } else { may };
+        let said = Down::PageMay { by: it.thing, site: it.site.clone(), may, everywhere };
+        let has = |w: &crate::Window| w.guest.is_none() && w.pages.contains(&it.page);
+        let hears = || self.windows.values().filter(|w| w.is_here() || has(w));
+        hears().for_each(|window| crate::say(&window.line, &said));
+        hears().any(|window| !window.small)
+    }
+
+    /// A large window came, and hears what the person answered while there was none.
+    pub fn says_unheard(&mut self) {
+        let all = self.store.write(Keep::Soon, |w| w.all_kept::<(Signs, bool)>(UNHEARD));
+        for (id, (it, everywhere)) in all.map(|it| it.0).unwrap_or_default() {
+            if self.says_may(&it, if everywhere { SiteMay::Everywhere } else { SiteMay::Always }) {
+                _ = self.store.write(Keep::Disk, |w| w.keep::<Signs>(UNHEARD, id, None));
+            }
+        }
+    }
 }
 
 /// Whoever reads a web address wants the page: the one it has open with that address, else it is opened, in one step.

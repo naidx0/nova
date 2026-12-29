@@ -149,8 +149,10 @@ impl Area for Models {
         }
         // An agent that cannot be told what the person lets agents do says so before it is chosen.
         let home = nova.desk.host_for(c.thing);
-        let rights = nova.desk.rights_at(home);
-        let rests = |agent: &str| rights.filter(|_| nova.desk.unheld(home, nova_model::of_account(agent).0).is_some());
+        let rests = |agent: &str| {
+            let agent = nova_model::of_account(agent).0;
+            nova.desk.agent_may(home, agent).filter(|_| nova.desk.unheld(home, agent).is_some())
+        };
         // What a provider offers stands in its line and comes and goes with it.
         let mut all: Vec<(InList, Vec<InList>)> = vec![];
         let mut inside = false;
@@ -200,7 +202,7 @@ impl Area for Models {
                         <p class="models-none">{if c.find.is_empty() && nova.here().is_some_and(|it| nova.desk.looks_for_agents(it)) {
                             words::LOOKS_FOR_AGENTS.to_owned()
                         } else if c.find.is_empty() {
-                            "No program here is signed in, so no model can answer yet.".to_owned()
+                            "Sign in to an agent first".to_owned()
                         } else {
                             words::no_model(&c.find)
                         }}</p>

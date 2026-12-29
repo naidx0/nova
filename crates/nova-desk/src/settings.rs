@@ -1,6 +1,6 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
-use crate::{Desk, Fact, Help, Lines, SIZES, connected::here, models::models, search::WAYS, words};
+use crate::{Desk, Fact, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
 use nova_model::{PageAnswer, Rights, tools::Set};
 
 const LINES: [(Lines, &str, &str); 3] =
@@ -49,6 +49,12 @@ const PAGES: &str = "agents-pages";
 pub const MAY: &str = "agents-may";
 pub const AGENTS_MAY: &str = "What agents may do";
 const VISITS: &str = "visits";
+pub const SIGN_INS: &str = "sign-ins";
+const USES: [(SignIns, &str, &str); 3] = [
+    (SignIns::Everywhere, "everywhere", "Everywhere"),
+    (SignIns::Ask, "ask", "Ask"),
+    (SignIns::Never, "never", "Never"),
+];
 const MARKS: &str = "bookmarks-bar";
 const ON: &str = "on";
 const OFF: &str = "off";
@@ -106,6 +112,23 @@ impl Desk {
         self.taste.shows_visits
     }
 
+    /// Whether agents work with the sign-ins of the person. A site that they answered for keeps its own.
+    pub fn sign_ins(&self) -> SignIns {
+        self.taste.sign_ins
+    }
+
+    pub fn signed(&self) -> &std::collections::BTreeMap<String, bool> {
+        &self.taste.signed
+    }
+
+    /// What the person says of one site, in every window. Nothing: it is as all others.
+    pub fn say_signed(&mut self, site: &str, open: Option<bool>) {
+        match open {
+            Some(open) => _ = self.taste.signed.insert(site.into(), open),
+            None => _ = self.taste.signed.remove(site),
+        }
+    }
+
     pub fn settings(&self) -> Vec<Setting> {
         let one = |key, head, name, about: &str, way, all: Vec<(String, String)>, now: String| Setting {
             key,
@@ -153,8 +176,17 @@ impl Desk {
                 VISITS,
                 "Pages",
                 "Agents may look up your browsing history",
-                "They get the names and addresses of pages, not what stood there.",
+                "Names and addresses only",
                 self.shows_visits(),
+            ),
+            one(
+                SIGN_INS,
+                "Pages",
+                "Agents use your sign-ins",
+                "",
+                Way::Several,
+                USES.map(|(_, to, says)| (to.to_owned(), says.to_owned())).into(),
+                USES.iter().find(|it| it.0 == self.sign_ins()).map_or("", |it| it.1).into(),
             ),
             one(
                 SEARCH,
@@ -174,7 +206,7 @@ impl Desk {
                     "names",
                     "Look",
                     "Name sessions automatically",
-                    "Counts a little toward the plan of their agent.",
+                    "Uses a little of your plan",
                     self.names_sessions(),
                 ),
             );
@@ -201,14 +233,8 @@ impl Desk {
             all.push(switch("renews", "Agents", "Keep agents up to date", "", self.renews()));
         }
         all.push(switch(CALLS, "Notifications", "Say when something needs you", "", self.calls()));
-        let about = "Without it both only stand in the list and in the Inbox.";
-        all.push(switch(
-            CALLS_ALL,
-            "Notifications",
-            "Also say what is done and who wrote",
-            about,
-            self.calls_for_all(),
-        ));
+        let about = "";
+        all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
         let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();
         let costs = if whose.is_empty() { String::new() } else { words::costs(whose) };
         all.extend(HELPS.map(|(help, key, name)| {
@@ -263,6 +289,7 @@ impl Desk {
                 self.show(crate::Show::Tabs);
             }
             VISITS => self.taste.shows_visits = to == ON,
+            SIGN_INS => USES.iter().filter(|it| it.1 == to).for_each(|it| self.taste.sign_ins = it.0),
             "slim" => self.make_slim(!self.slim()),
             "number" => self.number_or_not(),
             "names" => self.name_or_not(),
@@ -306,7 +333,7 @@ impl Desk {
         if known.is_some_and(|one| one.0 == it.now) {
             return Ok(says(format!("{} is {} already.", it.whole(), it.says(&it.now))));
         }
-        if matches!(it.key, MAY | VISITS | "renews") || it.key == SEARCH && known.is_none() {
+        if matches!(it.key, MAY | VISITS | SIGN_INS | "renews") || it.key == SEARCH && known.is_none() {
             let fits = known.is_some()
                 || it.key == SEARCH && to.contains("%s") && words::address(&to.replace("%s", "")).is_some();
             if !fits {

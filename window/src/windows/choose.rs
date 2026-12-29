@@ -76,7 +76,7 @@ impl Area for Tiles {
                 <h2 class="lend-head">{NAME}</h2>
                 if it.blind {
                     <div class="lend-blind">
-                        <p>"Nova needs your word to record the screen of this Mac."</p>
+                        <p>"Allow Nova to record the screen"</p>
                         <button id="let-see" class="act" on:click={press(asks)}>"Let Nova see them"</button>
                     </div>
                 }

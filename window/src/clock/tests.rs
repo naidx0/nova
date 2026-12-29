@@ -94,6 +94,28 @@ fn the_hour_of_a_limit_goes_when_it_has_come() {
     WALL.set(None);
 }
 
+/// "Overloaded. Again in 8 s, 2 of 10": it counts down by itself, and then it says that it tries. A reader hears that it does
+/// so once, and no seconds.
+#[test]
+fn how_long_it_waits_before_it_tries_again_counts_down() {
+    let mut s = Screen::new();
+    s.say("again 8000 2 10 Overloaded\nwait");
+    s.until("why", |s| s.says(".talk-says").starts_with("Overloaded. "));
+    let at = s.window.nova.desk.thing(s.window.nova.here().unwrap()).unwrap().again.unwrap();
+    let tries = "Overloaded. Trying again, 2 of 10";
+    for (left, says) in
+        [(8, "Overloaded. Again in 8 s, 2 of 10"), (3, "Overloaded. Again in 3 s, 2 of 10"), (0, tries), (-5, tries)]
+    {
+        WALL.set(Some(at - left * 1_000));
+        s.run(1_100.0);
+        assert_eq!((s.says(".talk-says"), heard(&s, ".talk-does")), (says.into(), tries.into()));
+        if left == 8 {
+            s.shots("tries-again", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
+        }
+    }
+    WALL.set(None);
+}
+
 /// So many that were so long ago, in a window with nothing else in it.
 fn many(doc: &mut Document, wall: Ms, ago: impl Iterator<Item = Ms>) -> Vec<(NodeId, Ms)> {
     let body = doc.body();

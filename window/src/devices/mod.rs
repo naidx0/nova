@@ -16,10 +16,12 @@ use tokio::sync::oneshot::{Receiver, channel};
 use crate::areas::Area;
 use crate::control;
 use crate::engine::Talk;
+use crate::float::{Ask, Yes};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{drawn, ends, focus, hand, press, soon};
 use crate::rooms;
+use crate::start::Icon;
 
 #[cfg(test)]
 pub mod tests;
@@ -39,8 +41,6 @@ pub enum Step {
     Offer { made: Option<Invitation>, until: f64, before: Vec<EndpointId>, phone: Option<Squares> },
     /// Those that another computer shows are typed here.
     Join { busy: bool },
-    /// One just came in this way. Whether it may use this computer too: its road and its name.
-    Both { road: String, name: String, busy: bool },
     #[cfg(test)]
     Sample,
 }
@@ -80,11 +80,26 @@ pub struct Devices {
     trouble: Option<String>,
     /// The next press removes this one.
     sure: Option<EndpointId>,
+    /// The computers that the person is asked about.
+    lets: Vec<Let>,
+    /// Counts the links that they get.
+    sent: u64,
     /// Counts the steps. An answer to one that is over is not for the next.
     count: u64,
     next_look: f64,
     /// Done when the last thing about digits is.
     digits: Option<Receiver<()>>,
+}
+
+/// Whether another computer may use this one, too.
+struct Let {
+    road: String,
+    /// The question in the window.
+    asks: u64,
+    /// The person said yes.
+    yes: Option<Yes>,
+    /// Under this number it got its link.
+    sent: Option<u64>,
 }
 
 impl Devices {
@@ -289,7 +304,7 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
     // As they are shown, and as people write them.
     let six: String = digits.chars().filter(|c| !c.is_whitespace()).collect();
     if !link.starts_with("nova://join/") || six.len() != 6 || !six.bytes().all(|b| b.is_ascii_digit()) {
-        it.trouble = Some("It takes the whole link and all six digits.".into());
+        it.trouble = Some("Paste the link and all six digits".into());
         return;
     }
     (*busy, it.trouble) = (true, None);
@@ -302,7 +317,7 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
             let waits = nova.see::<Devices>().count == count;
             match answer {
                 Ok(id) => {
-                    rooms::joined(nova, id);
+                    rooms::joined(nova, id.to_string());
                     if waits {
                         step(nova, Step::No);
                     }
@@ -321,57 +336,98 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
 }
 
 /// A computer came in. It is the person's own, so mostly they want both on both, but that lets it do everything here, and a
-/// link can come from anybody: so it is asked.
+/// link can come from anybody: so it is asked, by the name that it has itself.
 pub fn both(nova: &mut Nova, road: &str) {
-    let known = nova.see::<Devices>().peers.iter().any(|p| p.incoming && p.id.to_string() == road);
+    let it = nova.see::<Devices>();
+    let known =
+        it.peers.iter().any(|p| p.incoming && p.id.to_string() == road) || it.lets.iter().any(|l| l.road == road);
     let name = nova.desk.computer_at(road).map(|it| it.name.to_owned());
     if let Some(name) = name.filter(|_| !known && control::connected::in_front(nova)) {
-        step(nova, Step::Both { road: road.into(), name, busy: false });
+        let at = road.to_owned();
+        let asks = nova.yes_or_no(Ask {
+            sign: Icon::Laptop,
+            title: format!("Let {name} use this computer?"),
+            line: "It can do everything here".into(),
+            yes: "Allow",
+            by_itself: true,
+            does: Box::new(move |n, yes| lets(n, at, yes)),
+            ..Ask::default()
+        });
+        nova.my::<Devices>().lets.push(Let { road: road.into(), asks, yes: None, sent: None });
     }
 }
 
 /// It gets a link and digits of its own from here, on the line that is there already.
-fn lets(nova: &mut Nova) {
-    let Step::Both { road, busy, .. } = &mut nova.my::<Devices>().step else { return };
-    if std::mem::replace(busy, true) {
-        return;
-    }
-    let road = road.clone();
+fn lets(nova: &mut Nova, road: String, yes: Yes) {
+    let Some(it) = nova.my::<Devices>().lets.iter_mut().find(|it| it.road == road) else { return yes.leaves(nova) };
+    it.yes = Some(yes);
     in_turn(
         nova,
         |c| async move { c.invite().await },
-        move |nova, answer| match answer {
-            Ok(made) => {
-                let get = Get::Join { link: made.link().into(), digits: made.digits().into() };
-                nova.ask_road(&road, Up::Get { id: MINE + 1, get });
+        move |nova, answer| {
+            let its = nova.my::<Devices>();
+            let Some(it) = its.lets.iter_mut().find(|it| it.road == road) else {
+                // It is gone, so these digits are for nobody.
+                return cancel(nova);
+            };
+            match answer {
+                Ok(made) => {
+                    its.sent += 1;
+                    let id = MINE + its.sent;
+                    it.sent = Some(id);
+                    let get = Get::Join { link: made.link().into(), digits: made.digits().into() };
+                    nova.ask_road(&road, Up::Get { id, get });
+                }
+                Err(why) => {
+                    if let Some(yes) = take(&mut its.lets, |it| it.road == road).and_then(|it| it.yes) {
+                        yes.ends(nova, Err(why.to_string()));
+                    }
+                }
             }
-            Err(why) => fails(nova, why.to_string()),
         },
     );
 }
 
-/// What the other computer came to.
-pub fn hear(nova: &mut Nova, got: Result<Got, No>) {
-    match got {
-        Ok(_) => {
-            if matches!(nova.see::<Devices>().step, Step::Both { .. }) {
-                step(nova, Step::No);
-            }
-            look(nova);
-        }
-        Err(no) => {
-            // Nobody used these digits.
-            cancel(nova);
-            fails(nova, no.words);
-        }
-    }
+fn take(lets: &mut Vec<Let>, which: impl Fn(&Let) -> bool) -> Option<Let> {
+    lets.iter().position(which).map(|at| lets.remove(at))
 }
 
-fn fails(nova: &mut Nova, why: String) {
-    let it = nova.my::<Devices>();
-    if let Step::Both { busy, .. } = &mut it.step {
-        (*busy, it.trouble) = (false, Some(why));
+/// What a computer came to with its link. Only the one that was asked answers.
+pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
+    let lets = &mut nova.my::<Devices>().lets;
+    let Some(it) = take(lets, |it| it.road == road && it.sent == Some(id)) else { return };
+    let last = !lets.iter().any(|it| it.sent.is_some());
+    // Nobody used these digits. Those of another one are newer, and stay.
+    if got.is_err() && last {
+        cancel(nova);
     }
+    if let Some(yes) = it.yes {
+        yes.ends(nova, got.map(|_| ()).map_err(|no| no.words));
+    }
+    look(nova);
+}
+
+/// Before each picture: a computer that is away waits for no answer. When it comes back it asks again.
+pub fn gave_up(nova: &mut Nova) {
+    if nova.see::<Devices>().lets.is_empty() {
+        return;
+    }
+    let mut stay = Vec::new();
+    for it in std::mem::take(&mut nova.quiet::<Devices>().lets) {
+        let here = nova.desk.computer_at(&it.road).filter(|at| at.reach != Reach::Away);
+        if it.yes.is_none() && !nova.still_asks(it.asks) {
+            // The person said no.
+        } else if here.is_some() {
+            stay.push(it);
+        } else {
+            nova.asks_no_more(it.asks);
+            if it.sent.is_some() {
+                cancel(nova);
+            }
+            rooms::joined(nova, it.road);
+        }
+    }
+    nova.quiet::<Devices>().lets = stay;
 }
 
 /// The first press asks, the second does it.
@@ -412,8 +468,7 @@ impl Area for Watch {
         if nova.clock >= until {
             soon(doc, |n| {
                 step(n, Step::No);
-                n.my::<Devices>().trouble =
-                    Some("The digits were good for ten minutes. Add a device again for new ones.".into());
+                n.my::<Devices>().trouble = Some("These digits are over. Add it again".into());
             });
             return None;
         }
@@ -434,8 +489,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let name = match &it.step {
         Step::No => String::new(),
         Step::Join { .. } => "I have a link".into(),
-        Step::Both { name, .. } => format!("Can {name} use this computer, too?"),
-        Step::Offer { phone: Some(_), .. } => "Point the camera of your phone here".into(),
+        Step::Offer { phone: Some(_), .. } => "Scan this with your phone".into(),
         _ => "On the other computer: Connections, I have a link".into(),
     };
     ui!(retain doc, at =>
@@ -450,12 +504,6 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         #[cfg(test)]
                         Step::Sample => <div>{|doc: &mut Document, at| offers(doc, at, &tests::link(), "000000")}</div>,
                         Step::Join { busy } => <div>{|doc: &mut Document, at| joins(doc, at, *busy, it.trouble.as_deref())}</div>,
-                        Step::Both { busy, .. } => <div class="device">
-                            <div class="centre-ways">
-                                <button id="device-both" class="act main" disabled={*busy} on:click={press(lets)}>{if *busy { "Connecting" } else { "Yes, both ways" }}</button>
-                                <button id="device-one" class="act bare need-quiet" on:click={press(|n| step(n, Step::No))}>"No"</button>
-                            </div>
-                        </div>,
                         Step::No => {}
                     }
                 </div>

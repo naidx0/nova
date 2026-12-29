@@ -15,9 +15,9 @@ use crate::{
     servers, words,
 };
 use nova_model::{
-    ALONG, Act, ActId, AgentInfo, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId, Do, DoControl,
-    Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode, Outcome, Pick, Profile,
-    Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
+    ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId, Do,
+    DoControl, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode, Outcome, Pick,
+    Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
     changes::DoChanges,
     files,
     plans::DoPlan,
@@ -114,6 +114,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
+                    | Act::AgentMay { .. }
             )
     }
 }
@@ -252,6 +253,11 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         // What counted on its computer then it says itself. Until it does, what was pressed last counts.
         (Act::RightsHere { rights, .. }, Row::Thing(thing)) => {
             thing.rights = rights.map(|rights| JustHere { rights, over: Rights::Reads });
+        }
+        (Act::AgentMay { agent, rights, .. }, Row::Thing(thing)) => {
+            thing.differs.retain(|it| it.agent != *agent);
+            let may = |rights| AgentMay { agent: agent.clone(), may: JustHere { rights, over: Rights::Reads } };
+            thing.differs.extend(rights.map(may));
         }
         (Act::DropLasting(it), Row::Thing(thing)) => thing.lasting.retain(|one| one != it),
         (Act::Pin { pinned, .. }, Row::Thing(thing)) => thing.pinned = *pinned,
@@ -1039,9 +1045,9 @@ impl Desk {
         chat.items().filter_map(words).collect()
     }
 
-    /// What its agent may do, for this session alone. The same as on its computer: it follows that one again.
+    /// What its agent may do, for this session alone. The same as without it: it follows that again.
     pub fn let_here(&mut self, thing: ThingId, rights: Rights) {
-        let own = Some(rights).filter(|it| self.rights_at(self.host_for(thing)) != Some(*it));
+        let own = Some(rights).filter(|it| self.usual_rights(thing) != Some(*it));
         if self.thing(thing).is_some() {
             return self.act(thing.0, Act::RightsHere { thing, rights: own });
         }

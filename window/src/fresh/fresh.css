@@ -1,4 +1,8 @@
-.others { padding-top: 8px; }
+.others { padding: 8px 0 28px; }
+/* What is under the first comes when one goes down, and goes at the top. */
+.further { animation: appears var(--slides) var(--lands); }
+.further.bye { position: absolute; left: 0; right: 0; opacity: 0; transition: opacity var(--slides) var(--lands); }
+.others:has(> .ways) > .further.bye { display: none; }
 .kinds { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 0 2px; }
 /* The least window has all five in one line. */
 @container pane (max-width: 480px) { .kinds:has(> #new-agent) { gap: 0; } .kinds:has(> #new-agent) > .kind { padding: 0 8px; } }
@@ -10,8 +14,6 @@
 /* Beside a talk everything begins with the box: its words, the signs of the row and those of the list. */
 .in-side .kinds { justify-content: flex-start; padding: 0; }
 .kinds-last { align-self: center; flex: none; margin: 0 4px 0 12px; color: var(--words3); font: var(--second); white-space: nowrap; }
-/* In a low half there is room for the kinds alone. */
-@container pane (max-height: 480px) { .lasts { display: none; } }
 .waits > .others { visibility: hidden; }
 .in-side .lasts { padding: 0 0 12px; }
 .run-line { position: relative; }

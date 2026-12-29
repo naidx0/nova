@@ -765,7 +765,7 @@ fn what_nova_made_stands_beside_its_talk() {
     let mut s = screen();
     place(&mut s);
     s.press("#nova-library");
-    s.run(200.0);
+    s.until("it knows what is there", |s| !s.all(".nova-does .centre-lead").is_empty());
     assert_eq!(s.says(".nova-does .centre-lead"), "Nothing made yet.");
     s.window.nova.focus_box();
     s.run(100.0);

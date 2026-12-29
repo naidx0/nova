@@ -5,7 +5,7 @@
 pub(crate) mod prices;
 mod read;
 
-use crate::{Host, load};
+use crate::{Host, load, loops};
 use nova_model::{
     Ms,
     health::{Logged, QUARTER, Ran},
@@ -127,6 +127,7 @@ pub(crate) async fn keep(host: Arc<Host>) {
         sleep(load::FIRST).await;
         if (host.limits.calm)(clock.since_last().map_or(0.0, |it| it.busy)) {
             _ = reads_on(&host).await;
+            loops::point(&host, "usage");
         }
     }
 }
@@ -145,7 +146,7 @@ async fn reads_on(host: &Arc<Host>) -> Option<()> {
         let all = of.logs_since(&logs, now() - OLDEST)?;
         Result::Ok((*asked, logs, all, of.had()?.1))
     };
-    let (asked, mut logs, mut all, known) = spawn_blocking(begins).await.ok()?.ok()?;
+    let (asked, mut logs, mut all, known) = loops::joined(spawn_blocking(begins).await)?.ok()?;
     let known = Arc::new(known);
     for _ in 0..SLICES {
         let (of, known) = (host.clone(), known.clone());
@@ -163,7 +164,7 @@ async fn reads_on(host: &Arc<Host>) -> Option<()> {
             Result::Ok((left, logs, all))
         };
         let left;
-        (left, logs, all) = spawn_blocking(step).await.ok()?.ok()?;
+        (left, logs, all) = loops::joined(spawn_blocking(step).await)?.ok()?;
         if left == 0 {
             break;
         }

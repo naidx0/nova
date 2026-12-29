@@ -299,6 +299,8 @@ struct Running {
     pick: Option<Pick>,
     /// When something last happened: the program spoke, or was asked to do something.
     heard: Instant,
+    /// Until then its program waits by its own word, whatever else is told meanwhile.
+    waits: Option<Instant>,
     /// When that was last written down for the windows.
     beat: Ms,
     tell: VecDeque<(Tell, Option<Attempt>)>,
@@ -449,7 +451,7 @@ fn end_turn(
     waits |= tools::over(w, thing)?;
     let own = tools::waiting(w, thing)?;
     let Some(mut thing) = w.thing(thing)? else { return Ok(()) };
-    (thing.mark, thing.line) = came;
+    (thing.mark, thing.line, thing.again) = (came.0, came.1, None);
     thing.limit = words::limit(&why).filter(|_| !hands_on);
     // It stands there with its task, which another one can go on with.
     thing.at_it = thing.at_it.filter(|_| thing.limit.is_some());
@@ -797,7 +799,7 @@ fn show(w: &mut Write, thing: ThingId, mark: Mark, line: Option<String>) -> Resu
     }
     let now = w.now;
     w.change_thing(thing, |it| {
-        (it.mark, it.limit) = (mark, None);
+        (it.mark, it.limit, it.again) = (mark, None, None);
         it.does(now);
         it.line = line.unwrap_or_else(|| std::mem::take(&mut it.line));
     })
@@ -1459,7 +1461,7 @@ impl Worker {
         let Ok((table, (skill_revision, off), rights, alone)) = host.write(Keep::Soon, |w| {
             let (table, skills) = (rooms::table(w, self.thing)?, skills::settings(w, self.thing)?);
             health::shows_here(w, self.thing)?;
-            Ok((table, skills, health::rights_of(w, self.thing)?, routines::alone(w, self.thing)?))
+            Ok((table, skills, health::rights_with(w, self.thing, Some(&pick.agent))?, routines::alone(w, self.thing)?))
         }) else {
             return no("Nova could not read its file.".into());
         };
@@ -1908,6 +1910,7 @@ impl Worker {
             speaks: false,
             pick: who.clone(),
             heard: Instant::now(),
+            waits: None,
             beat: now(),
             tell: say.into_iter().chain(name).map(|tell| (tell, None)).collect(),
             diary,
@@ -2287,7 +2290,7 @@ impl Worker {
         let thinks = std::mem::replace(&mut t.thinks, event == Event::Thinks);
         match event {
             Event::Thinks => _ = t.thought.get_or_insert_with(now),
-            Event::Words { .. } | Event::Call { .. } | Event::Again => t.thought = None,
+            Event::Words { .. } | Event::Call { .. } | Event::Again { .. } => t.thought = None,
             _ => {}
         }
         match event {
@@ -2391,11 +2394,20 @@ impl Worker {
             _ if t.runs == Runs::Nothing || t.shortens.is_some() && t.runs == Runs::Message => {}
             // Said once. After that it is only a sign that it still does.
             Event::Thinks if thinks => {}
-            Event::Thinks | Event::Again => {
-                let line = if event == Event::Again { words::AGAIN } else { words::THINKING };
+            Event::Thinks => {
                 host.write(Keep::Soon, |w| {
                     hush(w, thing, None)?;
-                    t.mark(w, thing, Work::Think, Some(line.into()))
+                    t.mark(w, thing, Work::Think, Some(words::THINKING.into()))
+                })?;
+            }
+            Event::Again { why, wait, nth } => {
+                let line = words::again(&why, nth);
+                t.waits = Some(Instant::now() + Duration::from_millis(wait as u64));
+                host.write(Keep::Soon, |w| {
+                    hush(w, thing, None)?;
+                    t.mark(w, thing, Work::Think, Some(line.clone()))?;
+                    let at = Some(w.now + wait).filter(|_| wait > 0);
+                    w.change_thing(thing, |it| it.again = at.filter(|_| it.line == line))
                 })?;
             }
             Event::Words { part, more } => self.grow(t, ('w', part), &more)?,
@@ -3030,7 +3042,9 @@ impl Running {
     /// When the program has had long enough.
     fn limit(&self, host: &Host, late: bool) -> Instant {
         let limits = &host.limits;
-        self.heard
+        // After a press on Stop that buys it no time.
+        let waits = self.waits.filter(|_| self.stopped.is_none());
+        waits.map_or(self.heard, |it| it.max(self.heard))
             + if self.stopped.is_some() {
                 limits.stop
             } else if self.runs == Runs::Nothing && !late {

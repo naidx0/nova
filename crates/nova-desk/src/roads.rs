@@ -128,7 +128,8 @@ impl Desk {
         }
     }
 
-    pub(crate) fn own_novas(&self) -> impl Iterator<Item = (usize, &Thing)> {
+    /// By the number of the computer.
+    pub fn own_novas(&self) -> impl Iterator<Item = (usize, &Thing)> {
         let own = self.hosts.iter().enumerate().filter(|(_, h)| !h.over && !h.room() && h.road.is_some());
         own.filter_map(|(at, h)| Some((at, self.thing(h.nova?)?)))
     }

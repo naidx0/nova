@@ -1269,6 +1269,10 @@ fn processed(s: &mut Screen, times: u64) {
 /// which day, and what it costs.
 #[test]
 fn everything_processed_counts_and_says_its_kinds_its_cost_and_its_sessions() {
+    // The made-up days are 24 hours apart. An hour before midnight two of them were one day, where the clock had changed.
+    let noon = chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap();
+    let noon = noon.and_local_timezone(chrono::Local).unwrap().timestamp_millis();
+    crate::nova::WALL.set(Some(noon));
     let mut s = opened();
     s.window.ui.set_viewport(1440.0, 1900.0, 1.0);
     processed(&mut s, 1);
@@ -1297,10 +1301,7 @@ fn everything_processed_counts_and_says_its_kinds_its_cost_and_its_sessions() {
     let free = |it: &String| matches!(it.split(' ').next(), Some("$0" | "$0.00"));
     assert!(!s.each(".usage-cost, .usage-costs").iter().any(free), "{costs:?}");
     let plan = s.window.ui.attr(s.one(".usage-costs"), "title").unwrap().text().unwrap().into_owned();
-    assert_eq!(
-        plan,
-        "What this costs by the token. With a plan you do not pay it. 1.5B tokens are not in it, as nobody knows their price."
-    );
+    assert_eq!(plan, "Price by the token, without a plan. 1.5B tokens are not in it, as nobody knows their price.");
     assert_eq!(s.says(".usage-costs"), "at least $23,317 at list prices", "it does not look as if that was all");
     assert!(s.all(".usage-where").is_empty(), "all of it from elsewhere says the sum once more");
     // The same by days, the last one first, and where there is one of the other list nothing of it is left.
@@ -1673,7 +1674,7 @@ fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
         s.run(300.0);
         let says = s.each(".pop:not(.closing) .mi").concat();
         let name = if who == "claude-2" { "Remove Studio" } else { "from Nova" };
-        assert!(says.contains(name) && says.contains("on this computer.") && says.contains("Keep it"), "{who}: {says}");
+        assert!(says.contains(name) && says.contains("stays") && says.contains("Keep it"), "{who}: {says}");
         s.choose("Keep it");
         s.run(300.0);
     }

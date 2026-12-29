@@ -76,7 +76,17 @@ impl Desk {
             Some(since) if self.now >= self.gives_up(at, since) => {
                 let words = "It did not answer within 10 seconds.".into();
                 let took_ms = PATIENCE_MS;
-                Some((since, Health { part: part.clone(), is: Is::Silent, words, version: String::new(), took_ms }))
+                Some((
+                    since,
+                    Health {
+                        part: part.clone(),
+                        is: Is::Silent,
+                        words,
+                        version: String::new(),
+                        took_ms,
+                        breaks: vec![],
+                    },
+                ))
             }
             _ => it.came.clone(),
         }
@@ -106,20 +116,59 @@ impl Desk {
         self.hosts[at].rights
     }
 
+    /// What the person chose for this agent alone, on the first of their computers that has it. Nothing: as the others.
+    pub fn agent_choice(&self, agent: &str) -> Option<Rights> {
+        self.own_novas().find_map(|(at, it)| self.choice_at(at, it, agent))
+    }
+
+    fn choice_at(&self, at: usize, nova: &Thing, agent: &str) -> Option<Rights> {
+        let may = nova.differs.iter().find(|it| it.agent == agent)?.may;
+        Some(self.rights_at(at).map_or(may.rights, |computer| may.counts(computer)))
+    }
+
+    /// The person says it once, for this agent on all their computers. Nothing: as the others. What was chosen before.
+    pub fn let_agent(&mut self, agent: &str, rights: Option<Rights>) -> Vec<(ThingId, Option<Rights>)> {
+        let was: Vec<_> = self.own_novas().map(|(at, it)| (it.id, self.choice_at(at, it, agent))).collect();
+        was.iter().for_each(|(id, _)| self.let_agent_at(*id, agent, rights));
+        was
+    }
+
+    pub fn let_agent_at(&mut self, nova: ThingId, agent: &str, rights: Option<Rights>) {
+        self.act(nova.0, Act::AgentMay { id: nova, agent: agent.into(), rights });
+        self.show(Show::Control);
+    }
+
+    /// What counts for an agent there, in a session without a choice of its own.
+    pub fn agent_may(&self, at: usize, agent: &str) -> Option<Rights> {
+        let computer = self.rights_at(at)?;
+        let nova = self.hosts[at].nova.and_then(|id| self.thing(id));
+        Some(nova.map_or(computer, |it| nova_model::agent_may(&it.differs, agent, computer)))
+    }
+
+    /// The same for the agent of this session.
+    pub fn usual_rights(&self, thing: ThingId) -> Option<Rights> {
+        let at = self.host_for(thing);
+        self.pick_of(thing).map_or_else(|| self.rights_at(at), |pick| self.agent_may(at, &pick.agent))
+    }
+
     /// What the agent of a session may do: see `health::rights_of` in the engine.
     pub fn rights_of(&self, thing: ThingId) -> Option<Rights> {
-        let computer = self.rights_at(self.host_for(thing))?;
+        let computer = self.usual_rights(thing)?;
         if self.thing(thing).is_none() {
             return Some(self.slips.get(&thing.0).and_then(|it| it.rights).unwrap_or(computer));
         }
         let from = |it: &&Thing| self.thing(it.from?);
         let all = std::iter::successors(self.thing(thing), from).take(8);
-        Some(all.map(|it| it.rights.map_or(computer, |it| it.counts(computer))).max().unwrap_or(computer))
+        let counts = |it: &Thing| {
+            let usual = self.usual_rights(it.id).unwrap_or(computer);
+            it.rights.map_or(usual, |it| it.counts(usual))
+        };
+        Some(all.map(counts).max().unwrap_or(computer))
     }
 
-    /// What holds in this session and not on its computer.
+    /// What holds in this session and not for its agent elsewhere.
     pub fn own_rights(&self, thing: ThingId) -> Option<Rights> {
-        self.rights_of(thing).filter(|it| self.rights_at(self.host_for(thing)) != Some(*it))
+        self.rights_of(thing).filter(|it| self.usual_rights(thing) != Some(*it))
     }
 
     /// The least that can be chosen for this session alone: one that was started may no more than who started it.
@@ -150,7 +199,7 @@ impl Desk {
 
     /// The same of one agent there. An engine from before it was told says of nobody that they can.
     pub fn unheld(&self, at: usize, agent: &str) -> Option<&AgentInfo> {
-        self.held_by(at, agent, self.rights_at(at)?)
+        self.held_by(at, agent, self.agent_may(at, agent)?)
     }
 
     fn held_by(&self, at: usize, agent: &str, rights: Rights) -> Option<&AgentInfo> {
@@ -181,10 +230,19 @@ impl Desk {
         let was: Vec<_> =
             self.own_computers().into_iter().filter_map(|(at, _)| Some((at, self.rights_at(at)?))).collect();
         // What runs now was begun with more, and ends as it began.
-        let busy = self.running().iter().filter(|it| self.rights_of(**it).is_some_and(|it| it < rights));
-        self.as_begun = busy.filter_map(|it| Some((*it, self.begun(*it)?))).collect();
+        let busy: Vec<_> = self.running().iter().map(|it| (*it, self.rights_of(*it))).collect();
         was.iter().for_each(|(at, _)| self.let_agents(*at, rights));
+        // One whose session or agent has a choice of its own may be as it was.
+        let less = busy.into_iter().filter(|(it, had)| *had < self.rights_of(*it));
+        self.as_begun = less.filter_map(|(it, _)| Some((it, self.begun(it)?))).collect();
         was
+    }
+
+    /// What one can choose for this agent alone: only what its program can be told.
+    pub fn agent_ways(&self, at: usize, agent: &str) -> Vec<Rights> {
+        let Some(it) = self.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent)) else { return vec![] };
+        let can = [(Rights::Asks, it.can.holds_asks), (Rights::Auto, it.can.holds_auto), (Rights::All, true)];
+        can.into_iter().filter(|it| it.1).map(|it| it.0).collect()
     }
 
     /// What holds on every computer of the person that said so. Nothing: they differ, or none did.
@@ -291,9 +349,14 @@ impl Desk {
         let came = match got {
             Ok(Got::Checked(it)) => it,
             Ok(_) => return,
-            Err(no) => {
-                Health { part: part.clone(), is: Is::Wrong, words: no.words, version: String::new(), took_ms: 0 }
-            }
+            Err(no) => Health {
+                part: part.clone(),
+                is: Is::Wrong,
+                words: no.words,
+                version: String::new(),
+                took_ms: 0,
+                breaks: vec![],
+            },
         };
         let is = came.is;
         let there = !matches!(is, Is::Missing | Is::Unused);

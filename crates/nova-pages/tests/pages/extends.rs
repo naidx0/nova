@@ -147,7 +147,7 @@ fn an_extension_works_in_the_persons_pages_and_never_in_an_agents() {
     w.until("the person's sign-in", || w.heard(its, |n| *n == News::AsPerson(true)));
     w.until("the extension to write", || hat(&w, its).is_some());
     assert!(w.does(its, "return look()").contains("the person's own sign-in"));
-    w.pages.sites(vec![]);
+    w.pages.sites(Vec::<(String, Agents)>::new());
     w.until("its own again", || w.heard(its, |n| *n == News::AsPerson(false)));
     w.news.borrow_mut().clear();
     w.wait(Duration::from_secs(1));

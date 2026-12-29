@@ -12,10 +12,9 @@ pub const GOOGLE: &str = "https://myaccount.google.com/apppasswords";
 const GMAIL: Maker = ("Gmail", "Google", GOOGLE);
 const GMAIL_IN: &str = "imap.gmail.com:993";
 const GMAIL_OUT: &str = "smtp.gmail.com:465";
-const MAILBOX: &str = "Or the command of a mail server, if you have one.";
-const SERVER: &str = "What needs a key says so. Keys lie in the key store of this computer, and no agent sees them.";
-const OUTLOOK: &str = "Outlook lets a program in only when you sign in to it in the browser, and Nova cannot do that yet. A mail \
-                       server that does it works here: paste its command.";
+const MAILBOX: &str = "New mail comes to the Inbox";
+const SERVER: &str = "No agent sees your keys";
+const OUTLOOK: &str = "Outlook needs a mail server's command";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Step {
@@ -57,6 +56,7 @@ type Maker = (&'static str, &'static str, &'static str);
 /// What it asks for now, in its own words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asks {
+    pub title: String,
     /// What the field is for.
     pub field: &'static str,
     /// Nobody may read it from the screen.
@@ -72,8 +72,6 @@ pub struct Asks {
 pub struct Adds {
     step: Step,
     sent: bool,
-    /// Something stands in the field.
-    pub typed: bool,
     wants_mail: bool,
     /// Where the letters of every address are, for a test: in and out.
     pub pretend: Option<(String, String)>,
@@ -87,7 +85,7 @@ impl Adds {
 
     /// It begins with this one. The field is empty from here on. What was sent off goes on.
     pub fn go(&mut self, d: &mut Desk, step: Step) {
-        (self.step, self.typed) = (step, false);
+        self.step = step;
         if !self.waits(d) {
             (self.sent, d.added) = (false, None);
         }
@@ -98,6 +96,8 @@ impl Adds {
         let at = self.pretend.clone().unwrap_or_else(|| (GMAIL_IN.into(), GMAIL_OUT.into()));
         self.go(d, Step::Password(Place { address: address.into(), imap: at.0, smtp: at.1, maker: Some(GMAIL) }));
         self.enter(d, words);
+        // Its page asks for another one.
+        self.step = Step::No;
     }
 
     /// The same mailbox again, with another password.
@@ -122,19 +122,11 @@ impl Adds {
         self.go(d, step);
     }
 
-    /// The field for the key of this one is open.
-    pub fn is_for(&self, it: &Server) -> bool {
-        matches!(&self.step, Step::Key(key) if key.name == it.name && key.reach == it.reach)
-    }
-
-    /// There is something to send, and it was not sent yet.
-    pub fn ready(&self, d: &Desk) -> bool {
-        self.typed && !self.waits(d)
-    }
-
     /// Nobody looks at it any longer. What was sent off goes on, and says here what came of it.
     pub fn leave(&mut self, d: &mut Desk) {
-        if !self.sent {
+        if self.sent {
+            self.step = Step::No;
+        } else {
             self.go(d, Step::No);
         }
     }
@@ -217,20 +209,29 @@ impl Adds {
     }
 
     pub fn asks(&self) -> Option<Asks> {
-        let plain = |field, words: &str| Asks { field, secret: false, words: words.into(), whose: None, make: None };
+        let plain = |title: &str, field, words: &str| Asks {
+            title: title.into(),
+            field,
+            secret: false,
+            words: words.into(),
+            whose: None,
+            make: None,
+        };
         Some(match &self.step {
             Step::No => return None,
-            Step::Server => plain("Paste a command, an address, or a config", SERVER),
-            Step::Mailbox => plain("Your mail address", MAILBOX),
-            Step::Closed => plain("Your mail address", OUTLOOK),
+            Step::Server => plain("Connect a service?", "Paste a command, an address, or a config", SERVER),
+            Step::Mailbox => plain("Connect a mailbox?", "Your mail address", MAILBOX),
+            Step::Closed => plain("Connect a mailbox?", "Your mail address", OUTLOOK),
             Step::Key(it) => Asks {
+                title: format!("Connect {}?", it.name),
                 field: KEY,
                 secret: true,
-                words: "Nova keeps it in the key store of this computer, and no agent sees it.".into(),
+                words: "No agent sees it".into(),
                 whose: Some(it.name.clone()),
                 make: None,
             },
             Step::Password(it) => Asks {
+                title: format!("Connect {}?", it.address),
                 field: "The password for apps",
                 secret: true,
                 words: needs(it),
@@ -277,15 +278,8 @@ impl Adds {
 }
 
 fn needs(it: &Place) -> String {
-    let stays = "Nova keeps it in the key store of this computer, reads what is new, and sends only what you send.";
     match it.maker {
-        Some((name, ..)) => format!(
-            "{name} lets a program in only with a password that is made for it. That takes a minute, and works when you \
-             sign in there in two steps. {stays}"
-        ),
-        None => {
-            let host = it.imap.split(':').next().unwrap_or_default();
-            format!("Nova looks for your mail at {host}, with your password there. {stays}")
-        }
+        Some((name, ..)) => format!("{name} needs a password for apps"),
+        None => format!("Nova looks at {}", it.imap.split(':').next().unwrap_or_default()),
     }
 }

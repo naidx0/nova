@@ -133,7 +133,7 @@ fn usual(d: &Desk) -> Option<WorkspaceId> {
 
 pub fn look(nova: &mut Nova, link: &str) {
     let Some(project) = usual(&nova.desk) else {
-        return nova.tell("A skill goes into a project. Choose a folder in a new session first.");
+        return nova.tell("Open a project first");
     };
     look_in(nova, project, link);
 }
@@ -151,7 +151,7 @@ pub fn says(d: &Desk, page: &Page) -> Option<(String, bool)> {
     match d.skill_links(*project, link) {
         None => Some(("Looking at what is in there".into(), false)),
         Some(Err(why)) => Some((why.into(), true)),
-        Some(Ok([])) => Some(("No skill is in there. A skill is a folder with a file called SKILL.md.".into(), false)),
+        Some(Ok([])) => Some(("No SKILL.md is in there".into(), false)),
         Some(Ok(_)) => None,
     }
 }

@@ -116,11 +116,12 @@ use nova_model::{
 };
 use places::Places;
 use serde::{Deserialize, Serialize};
+pub use settings::SIGN_INS;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-pub use taste::SHARED;
 use taste::Taste;
+pub use taste::{SHARED, SignIns};
 use uuid::Uuid;
 
 /// Items a thread opens with, and how many a page before them has.
@@ -1255,6 +1256,9 @@ impl Desk {
                 if a.at_it != b.at_it {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
+                }
+                if a.again != b.again {
+                    self.show(Show::Box(thing));
                 }
                 if a.nick != b.nick {
                     // It stands on every session of that computer, and where computers are listed.
@@ -3087,9 +3091,9 @@ impl Desk {
         // What the list says last can be of a call that has ended.
         Some(match line {
             // Of these nothing stands in the talk.
-            line if [words::THINKING, words::LOOKS, words::AGAIN].contains(&&*line) && words::says_nothing(&words) => {
-                (since, line)
-            }
+            line if [words::THINKING, words::LOOKS].contains(&&*line) && words::says_nothing(&words) => (since, line),
+            // The last step has ended, and what that was for says nothing of it.
+            line if words::tries(&line) && !chat.has_in_hand() => (since, line),
             // Its program has not begun, so no model is at it.
             line if self.thing(thing).is_some_and(|it| it.waits) => (since, line),
             _ if !self.stopping(thing) => (since, words),

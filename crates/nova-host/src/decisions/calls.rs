@@ -107,6 +107,13 @@ impl Calls {
         Ok(client)
     }
 
+    /// Nova itself wrote something about this server and nothing else changed: what runs goes on, with all that it knows.
+    pub fn still(&self, was: &Server, now: Server) {
+        if let Some((had, _)) = lock(&self.open).get_mut(&was.id).filter(|(had, _)| had.rev == was.rev) {
+            *had = now;
+        }
+    }
+
     pub async fn call(&self, it: &Server, client: &Client, name: &str, given: &Value) -> Result<Value, Fault> {
         let came = client.call(name, given).await;
         if matches!(came, Err(Fault::Lost(_))) {

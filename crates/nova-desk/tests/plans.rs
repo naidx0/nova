@@ -130,7 +130,7 @@ fn words_for_a_step_that_is_gone_come_back_into_the_box() {
     assert_eq!(w.words(), ["Ten to four"]);
     let paper = w.app.desk.paper(w.home);
     assert_eq!(paper.text, "Tell everybody, also those without the page");
-    assert!(w.app.notes.iter().any(|note| note.contains("in the box")), "{:?}", w.app.notes);
+    assert!(w.app.notes.iter().any(|note| note.contains("in its box")), "{:?}", w.app.notes);
 }
 
 #[test]

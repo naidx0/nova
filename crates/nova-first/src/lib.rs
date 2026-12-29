@@ -56,6 +56,20 @@ pub fn saves_power() -> bool {
     system::saves_power()
 }
 
+/// The computer runs on the wall and not on a battery.
+pub fn on_power() -> bool {
+    system::on_power()
+}
+
+/// The computer does not go to sleep by itself as long as this is held, whoever sits there. Its screen may go dark, and
+/// closing the lid still sends it to sleep. The system lets go of it when this program ends in any way.
+#[must_use = "it ends when this is dropped"]
+pub struct Awake(#[allow(dead_code, reason = "held for its end")] Option<system::Awake>);
+
+pub fn awake() -> Awake {
+    Awake(system::awake())
+}
+
 /// Nobody can see this window, because it is small or others lie over all of it. `window` is its `HWND`. On a Mac the
 /// kit hears that from the system, so there it is always no.
 pub fn covered(window: isize) -> bool {

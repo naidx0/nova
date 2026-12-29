@@ -25,7 +25,7 @@ pub use counted::{Reach, counts};
 pub use logs::{Are, GROK, Logs, Memo, Reads, Rows, Said, Talk, grok, grok_counts, priced_as};
 use nova_model::health::{Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, Can, Fill, ModelInfo, Pick, Plan, Rights, Slash, Spent, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, Can, Fill, ModelInfo, Ms, Pick, Plan, Rights, Slash, Spent, Wants, Why,
 };
 pub use omp::Omp;
 pub use reads::Read;
@@ -345,7 +345,14 @@ pub enum Event {
     /// It thinks, and its program has no words for that yet, or never gives any. Told again as a sign that it still does.
     Thinks,
     /// The model gave no answer, or broke off in the middle of one, and its program asks it again by itself.
-    Again,
+    Again {
+        /// In two or three words. Nothing where nobody can tell.
+        why: String,
+        /// So long it waits first, as far as it says.
+        wait: Ms,
+        /// Which time that is, and how often it does so at most.
+        nth: Option<(u32, u32)>,
+    },
     /// A call began, changed or ended. The whole call each time. One that is `behind` also between turns.
     Call {
         part: String,

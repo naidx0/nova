@@ -311,7 +311,10 @@ fn short(event: Event) -> String {
         Event::Shortened => "shortened".into(),
         Event::Summed(name) => format!("summed {name}"),
         Event::Thinks => "thinks".into(),
-        Event::Again => "again".into(),
+        Event::Again { why, wait, nth } => {
+            let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));
+            format!("again {why} after {wait}{nth}")
+        }
         Event::Named(name) => format!("named {name}"),
         Event::Offers(words) => format!("offers {words}"),
         Event::Note(words) => format!("note {words}"),
@@ -2534,12 +2537,23 @@ async fn who_would_do_more_than_auto_does_nothing() {
     }
 }
 
-/// Its help does not name the word any more with which it is told to ask, and still takes it. The day it does not, nothing runs.
+/// Its help names another word for asking first, and still takes this one. The day it does not, it begins with the other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_that_took_the_new_word_for_asking_is_told_that_one() {
+    let (_, it) = six().into_iter().find(|it| it.0 == "claude").unwrap();
+    let mut talk = chose(&*it, "claude", Rights::Asks, "knows no default").await;
+    talk.say("rights").await;
+    let lines = told(talk.turn().await);
+    assert!(lines.contains(&"words manual files no=".to_owned()), "{lines:?}");
+    assert!(!lines.iter().any(|it| it.starts_with("note ")), "{lines:?}");
+}
+
+/// Where neither word is there, nothing runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claude_that_does_not_know_how_to_ask_does_not_work() {
     let (_, it) = six().into_iter().find(|it| it.0 == "claude").unwrap();
     let folder = Folder::new();
-    fs::write(folder.0.join("start"), "knows no default").unwrap();
+    fs::write(folder.0.join("start"), "knows neither").unwrap();
     let mut session = it.start(Start { rights: Rights::Asks, ..plain("claude", &folder.0) }).await;
     let say = Tell::Say { key: "1".into(), text: "say Hello".into(), files: vec![], pick: pick("claude") };
     _ = session.tell.send(say).await;
@@ -3802,15 +3816,23 @@ async fn what_the_real_programs_sent_reads_the_same() {
 }
 
 /// It thinks, and its program gives no words for that: only that it does. And a request that got no answer is sent again.
-/// Of both nothing was told, so the line said "Waiting for the model" for minutes.
+/// Of both nothing was told, so the line said "Waiting for the model" for minutes. Why that is, how long it waits and which
+/// time it is are told by those of the six that say it: Antigravity and Devin have no word for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn that_it_thinks_without_words_and_asks_again_is_told() {
-    let [claude, codex, ..] = FAKES;
+    let [claude, codex, _, omp, .., grok] = FAKES;
     for (seen, (name, program), want) in [
-        ("claude-quiet", claude, &["again", "thinks", "thinks", "words done"][..]),
+        ("claude-quiet", claude, &["again Overloaded after 500, 1 of 10", "thinks", "thinks", "words done"][..]),
         // As the real one sent it.
         ("codex", codex, &["thinks", "words done"]),
-        ("codex-again", codex, &["again", "thinks", "words done"]),
+        ("codex-again", codex, &["again Connection lost after 0, 2 of 5", "thinks", "words done"]),
+        ("omp-again", omp, &["again Server error after 2000, 1 of 10", "words done"]),
+        // Its helper has a third one, which is not its own.
+        (
+            "grok-again",
+            grok,
+            &["again Connection lost after 0, 1 of 3", "again Too many requests after 0, 2 of 3", "words done"],
+        ),
     ] {
         let mut talk = Talk::new(name, program).await;
         talk.say(&format!("seen {seen}")).await;

@@ -20,7 +20,7 @@ pub mod sort;
 mod trouble;
 
 use crate::{
-    Host, acts, copies, foreign, goals, lock, memory, plans, routines, tools::refuse, turn::Order, words::GO_ON,
+    Host, acts, copies, foreign, goals, lock, loops, memory, plans, routines, tools::refuse, turn::Order, words::GO_ON,
 };
 pub use clash::{both, keeps, keeps_at, knows, over};
 pub use github::GitHub;
@@ -605,6 +605,7 @@ pub async fn errands(host: Arc<Host>) {
     loop {
         // What cannot be read now is tried with the next word that wakes this.
         let next = host.begin_errands().unwrap_or(None);
+        loops::point(&host, "questions");
         let woken = host.control.wake.notified();
         match next {
             Some(next) => _ = timeout(TIMER.min(Duration::from_millis((next - now()).max(1) as u64)), woken).await,
@@ -647,10 +648,12 @@ impl Host {
             lock(&self.control.doing).insert(id);
             let host = self.clone();
             self.spawn(async move {
-                let done = host.go_and_do(id, it).await;
-                if done.is_err() {
+                match loops::whole(host.go_and_do(id, it)).await {
+                    Some(Ok(())) => {}
                     // A full disk, say.
-                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    Some(Err(_)) => tokio::time::sleep(Duration::from_secs(5)).await,
+                    // It broke. What had begun is looked for first, as after a start.
+                    None => tokio::time::sleep(Duration::from_secs(300)).await,
                 }
                 lock(&host.control.doing).remove(&id);
                 host.control.wake.notify_one();

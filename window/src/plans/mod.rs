@@ -400,7 +400,7 @@ fn new_at(nova: &mut Nova, thing: ThingId, place: Place) {
 
 pub fn start(nova: &mut Nova, thing: ThingId, rev: nova_model::Rev) {
     if !nova.desk.plan(thing).is_some_and(|it| it.rev == rev) {
-        nova.tell("The plan changed. Review it before starting it.");
+        nova.tell("The plan changed. Look again");
         return;
     }
     hand_on_all(nova);

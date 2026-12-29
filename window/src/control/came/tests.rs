@@ -372,9 +372,15 @@ fn what_goes_to_a_model_every_day_is_asked_by_itself() {
     let on = |s: &Screen| s.window.nova.desk.came().feed("chat").is_some_and(|it| it.asks);
     assert!(!on(&s));
     let says = s.says(".came-about");
-    assert!(says.contains("Once a day") && says.contains("go to the company that runs Nova's model"), "{says}");
+    assert!(says.contains("Messages go to the model's company"), "{says}");
+    assert_eq!(s.all(".came-about [title*=\"Once a day\"]").len(), 1, "all of it, for who points at it");
     s.press("#came-asks");
+    s.until("it asks", |s| !s.all("#yes").is_empty());
+    assert_eq!(s.says(".yes-line"), "New talks once a day, your words too");
+    assert!(!on(&s));
+    s.press("#yes");
     s.until("it is said", on);
+    s.run(1_500.0);
     s.press("#came-agents");
     s.until("closed, and with it the other", |s| !on(s) && s.all("#came-asks").is_empty());
 }
@@ -1134,6 +1140,120 @@ fn of_ten_thousand_only_those_in_sight_are_built() {
     crate::tests::notes("ten-thousand", &words);
 }
 
+/// What Slack brings: one that somebody wrote to the person alone, and a thread where they were named.
+fn slack(folder: &Path) {
+    let mut it = Brain::open(&folder.join("brain.db")).unwrap();
+    let now = crate::nova::now();
+    it.feed("slack", Kind::Message, "Slack", "").unwrap();
+    it.looked("slack", now, "").unwrap();
+    let one = |talk: &str, title: &str, who: &str, minutes: i64, text: &str| Came {
+        ext: format!("{talk} {minutes}"),
+        talk: talk.into(),
+        title: title.into(),
+        handle: if who == "Me" { String::new() } else { format!("U0{who}") },
+        name: who.into(),
+        mine: who == "Me",
+        at: now - minutes * 60_000,
+        text: text.into(),
+        ..Came::default()
+    };
+    let all = [
+        one("D1", "Grace Hopper", "Grace Hopper", 14, "Did the new paper come?"),
+        one("D1", "Grace Hopper", "Me", 12, "This morning. It is heavier than I thought."),
+        one("D1", "Grace Hopper", "Grace Hopper", 3, "Can you send me two sheets of it today?"),
+        one("C1:1", "#design", "Me", 50, "Which blue do we take for the cover?"),
+        one("C1:1", "#design", "Bo Ek", 44, "The darker one. It prints better."),
+        one("C1:1", "#design", "Grace Hopper", 31, "@Max do we have it as a file, too?"),
+    ];
+    it.put("slack", &all, None, now).unwrap();
+}
+
+/// A talk in Slack is a talk, and stands under the sign that Slack has everywhere.
+#[test]
+fn a_talk_in_slack_has_its_own_sign_and_reads_as_a_talk() {
+    let mut s = Screen::with(|data| {
+        week(data, 5);
+        slack(data);
+    });
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 7);
+    assert!(!s.all("#from-slack .slack-a").is_empty() && s.all("#from-slack .messages-a").is_empty());
+    s.press("#from-slack");
+    s.until("only Slack", |s| s.all(".mail-one").len() == 2);
+    let all: Vec<_> = s.all(".mail-one").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+    assert!(all[0].matches("Grace Hopper").count() == 1 && all[0].contains("two sheets"), "their name once: {all:?}");
+    assert!(all[1].contains("Grace Hopper") && all[1].contains("#design"), "{all:?}");
+    presses(&mut s, ".mail-one");
+    s.until("the talk", |s| s.all(".mail-bubbles .mail-place").len() == 3);
+    let says = s.says(".mail-open");
+    assert!(says.contains("two sheets") && says.contains("heavier"), "{says}");
+}
+
+/// The switch in the Inbox is the one of Slack itself: what it says is what agents can do.
+#[test]
+fn agents_read_slack_from_the_start_and_one_switch_ends_that() {
+    let mut s = Screen::with(slack);
+    opens(&mut s);
+    s.until("the place", |s| !s.all("#from-slack").is_empty());
+    s.press("#from-slack");
+    // Its two lines stood there before the press, too.
+    s.until("what one can do with it", |s| s.all("[data-does=\"take-away\"]").len() == 1);
+    assert!(s.all("#came-agents").is_empty() && s.all(".mail-one").len() == 2, "Slack is not connected");
+    s.window.nova.act(|d| d.add_server("http://127.0.0.1:9/slack/api", true));
+    let may = |s: &Screen| s.window.nova.desk.servers().first().map(|it| (it.agents, it.inbox));
+    let reads = |s: &Screen| s.window.nova.desk.came().feed("slack").is_some_and(|it| it.agents);
+    s.until("it is there", |s| may(s) == Some((true, true)));
+    s.window.nova.act(|d| d.look_at_came());
+    s.until("on, and it says so", |s| reads(s) && !s.all("#came-agents").is_empty());
+    assert!(s.all("[data-does=\"take-away\"]").is_empty(), "it would come back with the next look");
+    for on in [false, true] {
+        s.press("#came-agents");
+        if on {
+            s.until("what goes where, once", |s| !s.all("#yes").is_empty());
+            s.press("#yes");
+        }
+        s.until("both", |s| may(s) == Some((on, on)) && reads(s) == on);
+    }
+}
+
+/// Slack in the Inbox and in the Connections: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_slack() {
+    nova_desk::services::pretend("Slack", "http://127.0.0.1:9/slack/api");
+    let mut s = Screen::with(|data| {
+        week(data, 24);
+        slack(data);
+    });
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() > 8);
+    s.run(1_200.0);
+    s.still_at("slack-table", 1440.0, 900.0);
+    s.press("#from-slack");
+    s.until("only Slack", |s| s.all(".mail-one").len() == 2);
+    for (n, name) in ["alone", "thread"].iter().enumerate() {
+        let one = s.all(".mail-one")[n];
+        s.press_with(one, PointerButton::Primary);
+        s.run(800.0);
+        s.still_at(&format!("slack-{name}"), 1440.0, 900.0);
+        plain(&mut s, Key::Escape);
+        s.run(400.0);
+    }
+    crate::control::tests::connected(&mut s);
+    s.run(800.0);
+    s.still_at("slack-connections", 1440.0, 900.0);
+    s.press("#connect");
+    s.types("Slack");
+    s.run(800.0);
+    s.still_at("slack-found", 1440.0, 900.0);
+    s.window.nova.act(|d| d.add_server("http://127.0.0.1:9/slack/api", true));
+    opens(&mut s);
+    s.press("#from-slack");
+    s.until("its switch", |s| !s.all("#came-agents").is_empty());
+    s.run(1_200.0);
+    s.still_at("slack-source", 1440.0, 900.0);
+}
+
 /// The table, night and Ultra dark: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -1579,7 +1699,7 @@ fn a_letter_whose_words_are_away_says_so_where_they_would_stand() {
     assert!(s.all(".mail-rest").is_empty() && s.all("#mail-worth").len() == 1);
     assert!(s.says(".mail-open").contains("Let agents read"));
     Beside::goes(&mut s);
-    assert_eq!(s.says(".mail-rest"), "Studio is away. The rest of this letter comes when it is back.");
+    assert_eq!(s.says(".mail-rest"), "Studio is away. This is not all of this letter");
     assert_eq!(s.says(".mail-line"), "Can you bring them on Friday?");
     assert!(!s.says(".mail-open").contains("Let agents read") && s.all("#mail-worth").is_empty());
     assert_eq!(

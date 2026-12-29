@@ -213,11 +213,18 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
     let book = MemoryLookup::new();
     let mut a = screen("Desk", &book);
     let (mut b, _) = joined(&mut a, &book);
-    b.until("whether the other one may, too", |s| !s.all("#device-both").is_empty());
-    assert_eq!(b.says(".connect-whose"), "Can Desk use this computer, too?");
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+    assert_eq!(
+        (b.says(".yes-title"), b.says(".yes-line")),
+        ("Let Desk use this computer?".into(), "It can do everything here".into())
+    );
+    // It comes by itself, so an Enter that was meant for something else is no yes.
+    assert_eq!(b.window.ui.focused(), Some(b.one("#yes-no")));
+    b.shots("asks-computer", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
     assert_eq!(a.window.nova.desk.own_computers().len(), 1, "nothing before that press");
-    b.press("#device-both");
-    b.until("the question is over", |s| s.all("#device-both").is_empty());
+    b.press("#yes");
+    b.until("the question is over", |s| s.says(".yes-done") == "Done");
+    b.run(1_500.0);
     a.until("the second one, without a press here", |s| s.window.nova.desk.own_computers().len() == 2);
     a.until("its name", |s| s.says(".set [id^=\"computer-\"]") == "LaptopShort name");
     assert!(a.all("[id^=\"phone-\"]").is_empty(), "it is a computer now, and not one more device");
@@ -249,8 +256,9 @@ fn of_two_computers_with_one_name_only_the_chosen_one_has_the_mark() {
     let (link, digits) = shown(&mut a);
     joins_with(&mut b, &link, &digits);
     b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
-    b.until("the question", |s| !s.all("#device-one").is_empty());
-    b.press("#device-one");
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
     b.press("#settings-close");
     b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.window.nova.desk.front().thing().unwrap();
@@ -268,8 +276,9 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
     let there = nova_model::files::real(there.path()).unwrap();
     std::fs::create_dir_all(there.join("Work/shop")).unwrap();
     let (mut b, road) = joined(&mut a, &book);
-    b.until("the question", |s| !s.all("#device-one").is_empty());
-    b.press("#device-one");
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
     b.press("#settings-close");
     b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.window.nova.desk.front().thing().unwrap();
@@ -316,7 +325,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away"), "Desk is away. What you send waits here until it is back.");
+    assert_eq!(b.says(".foot-away"), "Desk is away. Your words wait here");
 }
 
 #[test]
@@ -352,7 +361,7 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
     s.jump(until - s.window.nova.clock + 0.1);
     s.run(64.0);
     assert!(gone(&s), "their time is over");
-    assert!(s.says(".device-trouble").contains("good for ten minutes"));
+    assert!(s.says(".device-trouble").contains("These digits are over"));
 }
 
 /// The row led to a link for another computer, which no camera reads.
@@ -428,15 +437,10 @@ fn a_second_computer_joins_with_two_presses_on_each_side() {
 fn a_device_is_added_without_a_line_that_explains() {
     let mut s = screen("Desk", &MemoryLookup::new());
     connected(&mut s);
-    let steps = [
-        (Step::Sample, "On the other computer: Connections, I have a link"),
-        (Step::Both { road: String::new(), name: "Laptop".into(), busy: false }, "Can Laptop use this computer, too?"),
-    ];
-    for (to, head) in steps {
-        step(&mut s.window.nova, to);
-        s.run(200.0);
-        assert_eq!((s.says(".connect-whose").as_str(), s.all(".connect-words").len()), (head, 0));
-    }
+    step(&mut s.window.nova, Step::Sample);
+    s.run(200.0);
+    let head = "On the other computer: Connections, I have a link";
+    assert_eq!((s.says(".connect-whose").as_str(), s.all(".connect-words").len()), (head, 0));
 }
 
 /// Else all other computers would be gone from the list without a word.
@@ -458,7 +462,7 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
 fn words_that_are_no_link_are_sent_to_nobody() {
     let mut s = screen("Desk", &MemoryLookup::new());
     joins_with(&mut s, "https://example.com", "123456");
-    assert_eq!(s.says(".device-trouble"), "It takes the whole link and all six digits.");
+    assert_eq!(s.says(".device-trouble"), "Paste the link and all six digits");
     assert!(matches!(s.window.nova.see::<Devices>().step, Step::Join { busy: false }));
     let (says, link) = (s.one(".device-trouble"), s.one("#join-link"));
     assert!(s.rect(says)[1] < s.rect(link)[1], "in sight, over the fields that it is about");
@@ -474,7 +478,7 @@ fn pictures() {
     connected(&mut s);
     type PictureStep = (&'static str, fn(&mut Nova));
     // A picture must never have real digits in it.
-    let steps: [PictureStep; 6] = [
+    let steps: [PictureStep; 5] = [
         ("list", |_| ()),
         ("offer", |n| step(n, Step::Sample)),
         ("join", join),
@@ -483,10 +487,79 @@ fn pictures() {
             step(n, Step::Join { busy: false });
             n.my::<Devices>().trouble = Some("The other computer did not let you in. Ask for a new code.".into());
         }),
-        ("both", |n| step(n, Step::Both { road: String::new(), name: "Laptop".into(), busy: false })),
     ];
     for (name, go) in steps {
         go(&mut s.window.nova);
         s.shots(&format!("devices-{name}"), &[(420.0, 800.0), (900.0, 800.0), (1440.0, 800.0)], 400.0);
     }
+}
+
+/// Another one that joined, without the list in front: a question may lie over that.
+fn joins_too(b: &mut Screen, a: &mut Screen, name: &str) {
+    let (link, digits) = shown(a);
+    step(&mut b.window.nova, Step::Join { busy: false });
+    connect(&mut b.window.nova, &link, &digits);
+    b.until("the other one", |s| {
+        s.window.nova.desk.own_computers().iter().any(|(_, it)| it.name == name && it.reach == Reach::Here)
+    });
+    b.until("that it asks", |s| s.window.nova.see::<Devices>().lets.len() == 2);
+}
+
+#[test]
+fn a_computer_that_gave_up_asks_no_longer() {
+    let book = MemoryLookup::new();
+    let (mut a, mut c) = (screen("Desk", &book), screen("Attic", &book));
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("the question", |s| s.says(".yes-title") == "Let Desk use this computer?");
+    joins_too(&mut b, &mut c, "Attic");
+    assert_eq!(b.says(".yes-title"), "Let Desk use this computer?", "one after the other");
+
+    // The one that waits behind it goes, and nothing moves for that.
+    c.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
+    c.press("[id^=\"phone-\"] .entry");
+    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    b.until("only one asks", |s| s.window.nova.see::<Devices>().lets.len() == 1);
+    assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
+
+    a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
+    a.press("[id^=\"phone-\"] .entry");
+    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    b.until("nobody asks", |s| s.window.nova.see::<Devices>().lets.is_empty());
+    b.run(600.0);
+    assert!(b.all("#yes").is_empty(), "and the question went by itself: {}", b.text());
+}
+
+#[test]
+fn a_yes_is_for_the_computer_that_was_asked_about_also_when_another_one_asks() {
+    let book = MemoryLookup::new();
+    let (mut a, mut c) = (screen("Desk", &book), screen("Attic", &book));
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("the question", |s| s.says(".yes-title") == "Let Desk use this computer?");
+    joins_too(&mut b, &mut c, "Attic");
+    b.press("#yes");
+    b.until("the tick", |s| s.says(".yes-done") == "Done");
+    a.until("it may", |s| s.window.nova.desk.own_computers().len() == 2);
+    assert_eq!(c.window.nova.desk.own_computers().len(), 1, "that yes was not for this one");
+    b.until("the next question", |s| s.says(".yes-title") == "Let Attic use this computer?");
+    b.press("#yes-no");
+    b.run(600.0);
+    assert!(b.window.nova.see::<Devices>().lets.is_empty(), "a no is an answer, too");
+    assert_eq!(c.window.nova.desk.own_computers().len(), 1);
+}
+
+#[test]
+fn only_the_computer_that_got_the_link_answers_for_it() {
+    let one = |road: &str, sent| Let { road: road.into(), asks: 0, yes: None, sent };
+    let mut s = Screen::new();
+    s.window.nova.my::<Devices>().lets =
+        vec![one("desk", Some(MINE + 1)), one("attic", Some(MINE + 2)), one("loft", None)];
+    let left = |s: &Screen| s.window.nova.see::<Devices>().lets.iter().map(|it| it.road.clone()).collect::<Vec<_>>();
+    let ok = || Ok(Got::Older { items: vec![], older: false });
+    hear(&mut s.window.nova, "attic", MINE + 1, ok());
+    hear(&mut s.window.nova, "loft", MINE + 2, ok());
+    assert_eq!(left(&s), ["desk", "attic", "loft"], "the number of another one");
+    hear(&mut s.window.nova, "attic", MINE + 2, ok());
+    assert_eq!(left(&s), ["desk", "loft"]);
 }

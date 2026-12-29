@@ -95,7 +95,7 @@ fn lands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
             }
             nova.act_then_type(|d| d.attach(thing, files));
         }
-        Some((name, false)) => nova.tell(format!("{name} is not there now. Files can go to it when it is back.")),
+        Some((name, false)) => nova.tell(format!("{name} is away")),
         Some((_, true)) => all.into_iter().for_each(|path| goes(nova, thing, path)),
     }
 }
@@ -108,7 +108,7 @@ fn goes(nova: &Nova, thing: ThingId, path: PathBuf) {
         let path = path.to_string_lossy().into_owned();
         post.send(move |n| match data {
             Some(data) => n.act_then_type(|d| d.give(thing, path, data)),
-            None => n.tell(format!("{} cannot go to another computer. A file of at most 32 MB can.", short(&path))),
+            None => n.tell(format!("{} is too large. Up to 32 MB can go", short(&path))),
         });
     });
 }
@@ -160,7 +160,7 @@ pub fn paste(doc: &mut Document, nova: &Nova, clipboard: &dyn Clipboard) -> bool
         Got::Files(all) => hand(doc, move |n| put(n, thing, all)),
         Got::Words(text) if focus(doc, &box_id(thing)) => _ = doc.handle_input(InputEvent::Paste(text)),
         Got::Words(_) | Got::Nothing => {}
-        Got::Lost => hand(doc, |n| n.tell("This picture could not be kept. Look whether the disk is full.")),
+        Got::Lost => hand(doc, |n| n.tell("Not kept. Is the disk full?")),
     };
     // Who copied may answer slowly, so nobody waits for them.
     match clipboard.detach() {

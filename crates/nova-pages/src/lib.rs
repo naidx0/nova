@@ -36,7 +36,7 @@ pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
 pub use nova_keys::{Keys, SystemKeys};
 pub use nova_model::{origin_of, site_of};
 pub use shut::{Shut, shut_in};
-pub use signs::{Form, HELLO, Hello, Logins, Offer, Opened, Secret};
+pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret};
 pub use starts::{Start, scheme};
 pub use times::{Load, Spent};
 pub use uuid::Uuid;

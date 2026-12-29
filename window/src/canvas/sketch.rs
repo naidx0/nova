@@ -244,7 +244,7 @@ fn gone(nova: &mut Nova, thing: ThingId, id: Uuid) {
             all.all.remove(&thing);
             all.became.insert((thing, by), Became::Lost);
         });
-        nova.tell("The change that was proposed does not fit the drawing any more.");
+        nova.tell("The change does not fit any more");
     }
 }
 

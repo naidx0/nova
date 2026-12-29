@@ -19,6 +19,8 @@ pub enum Doable {
     Go(Where),
     /// A new issue where Nova is made.
     Broke,
+    /// Which version this is, and whether there is a newer one.
+    Updates,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +106,7 @@ fn also(setting: &str) -> &'static str {
         "names" => "title rename",
         "agents-pages" => "browser headless",
         "bookmarks-bar" => "bookmarks favorites favourites bar",
+        "sign-ins" => "login logins signed websites sites browser cookies",
         "visits" => "visited visits pages websites sites browser",
         "search-with" => "google duckduckgo bing engine",
         "begins-with" => "default model models agent claude codex antigravity grok omp devin",
@@ -192,6 +195,7 @@ impl Desk {
                     |fit| (fit, CanDo { does: Doable::Broke, name: BROKE.into(), end: String::new(), is_key: false });
                 fit.map(can)
             })
+            .chain(plain(Doable::Updates, "Updates of Nova", "version newest check release changelog what is new"))
             .chain(plain(Doable::Terminal, "New terminal", "shell console command open"))
             .chain(
                 PLUGS

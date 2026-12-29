@@ -49,12 +49,11 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
                 } </div>
             }
             <h3 class="head centre-head">"This Nova"</h3>
-            <div class="settings-line"><span>"Version"</span><span class="settings-is digits">{env!("CARGO_PKG_VERSION")}</span></div>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
             <div class="settings-line settings-told"><span>"Your work is kept in"<span class="settings-about">{nova.data.display().to_string()}</span></span>
                 <button id="show-work" class="act" on:click={press(|n| { let data = n.data.clone(); n.system(move |host| _ = host.reveal_path(&data)); })}>{SHOW}</button>
             </div>
-            <div class="settings-line settings-told"><span>{nova_desk::BROKE}<span class="settings-about">"With the version of Nova and of your system, and nothing else."</span></span>
+            <div class="settings-line" title="With the version of Nova and of your system, and nothing else."><span>{nova_desk::BROKE}</span>
                 <button id="tell-broke" class="act" on:click={press(crate::broke::tell)}>"Open"</button>
             </div>
             {|doc: &mut Document, at| crate::setup::away(doc, at, nova)}

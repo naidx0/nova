@@ -1,0 +1,69 @@
+# Builds the iPhone app on a free Mac with Xcode, walks through it in the simulator and shows what it looks like.
+# What phone/ci.sh puts into $OUT lies afterwards on the branch phone-out, where everybody can read it without signing in.
+name: phone
+on:
+  push:
+    branches: [phone, "phone/**", "codex/**"]
+    paths: ["phone/**", "crates/**", ".github/workflows/phone.yml"]
+permissions: { contents: write, issues: write }
+concurrency: { group: "phone-${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0" }
+jobs:
+  phone:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: phone-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: phone-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - name: walk
+        id: walk
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          set +e
+          OUT="$RUNNER_TEMP/out" bash phone/ci.sh > "$RUNNER_TEMP/log.txt" 2>&1
+          code=$?
+          tail -c 3000000 "$RUNNER_TEMP/log.txt" > "$RUNNER_TEMP/out/log.txt"
+          tail -n 60 "$RUNNER_TEMP/log.txt"
+          exit $code
+      - name: show
+        if: ${{ !cancelled() }}
+        env: { GH_TOKEN: "${{ github.token }}", RESULT: "${{ steps.walk.outcome }}" }
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"; name="${GITHUB_SHA:0:9}"; web="https://github.com/$GITHUB_REPOSITORY"
+          raw="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/phone-out/$name"
+          # GitHub takes no file above 100 MB, and nobody needs one here.
+          find "$out" -type f -size +40M -print -delete
+          printf '{"commit":"%s","branch":"%s","result":"%s","run":"%s"}\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$RESULT" "$web/actions/runs/$GITHUB_RUN_ID" > "$out/result.json"
+          at="$RUNNER_TEMP/show"; url="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          for try in 1 2 3 4; do
+            rm -rf "$at"
+            if ! git clone -q --depth 1 --branch phone-out "$url" "$at" 2>/dev/null; then
+              git init -q -b phone-out "$at"; git -C "$at" remote add origin "$url"
+            fi
+            rm -rf "${at:?}/$name"; mkdir -p "$at/$name"; cp -R "$out/." "$at/$name/"
+            cp "$out/result.json" "$at/latest.json"
+            git -C "$at" config user.name "github-actions[bot]"
+            git -C "$at" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$at" add -A; git -C "$at" commit -q -m "$name: $RESULT"
+            git -C "$at" push -q origin phone-out && break
+            sleep $((try * 5))
+          done
+          issue=$(cat phone/ISSUE 2>/dev/null || true)
+          [ -n "$issue" ] || exit 0
+          {
+            echo "BUILD: \`$name\` on \`$GITHUB_REF_NAME\`: **$RESULT**. [Run]($web/actions/runs/$GITHUB_RUN_ID), [log and files]($web/tree/phone-out/$name)"
+            [ -f "$out/summary.md" ] && { echo; head -c 6000 "$out/summary.md"; }
+            echo
+            (cd "$out" && find . -maxdepth 2 -name '*.png' | sort | head -8) | while read -r it; do printf '<img src="%s/%s" width="220"> ' "$raw" "${it#./}"; done
+          } > "$RUNNER_TEMP/says.md"
+          gh issue comment "$issue" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/says.md"

@@ -22,7 +22,8 @@
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
 //! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to),
-//! `thinks` (it does, without a word of it), `again` (its request got no answer and is sent once more).
+//! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
+//! that long, the nth time of m; all of it can be left out).
 //!
 //! `use <server> <tool> <arguments as JSON>` does the same with a server of the person, and `servers` says which it was
 //! given and what each can do.
@@ -1058,7 +1059,13 @@ impl Talk {
                 }
                 "note" => self.tell(Event::Note(rest.into())).await?,
                 "thinks" => self.tell(Event::Thinks).await?,
-                "again" => self.tell(Event::Again).await?,
+                "again" => {
+                    let mut all = rest.splitn(4, ' ');
+                    let mut count = || all.next().and_then(|it| it.parse::<u32>().ok());
+                    let (wait, nth, of) = (count().unwrap_or(0).into(), count(), count());
+                    let why = all.next().unwrap_or_default().into();
+                    self.tell(Event::Again { why, wait, nth: nth.zip(of) }).await?
+                }
                 "think" => self.thought(&rest.replace("\\n", "\n")).await?,
                 "ponder" => {
                     for word in rest.replace("\\n", "\n").split_inclusive(' ') {

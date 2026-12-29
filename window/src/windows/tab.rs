@@ -21,8 +21,8 @@ use crate::reach;
 use crate::start::Icon;
 
 const CHROME: &str = "Chrome";
-const NOWHERE: &str = "Open the talk that is to use the tab, then press Nova's button in Chrome again.";
-const GUEST: &str = "This talk is somebody else's, so your tab is not lent there. Open one of yours and press again.";
+const NOWHERE: &str = "Open a talk, then press Nova's button again";
+const GUEST: &str = "This talk is not yours. Open one of yours and press again";
 
 #[derive(Default)]
 pub struct Chrome {
@@ -201,9 +201,9 @@ pub(super) fn ask(
 
 /// A Mac hides the Library, where the folder lies, from who looks for it.
 const LOAD: &str = if cfg!(target_os = "macos") {
-    "Press Load unpacked there, then Cmd Shift G, and paste this folder:"
+    "Press Load unpacked, Cmd Shift G, and paste:"
 } else {
-    "Press Load unpacked there and choose this folder:"
+    "Press Load unpacked and choose:"
 };
 
 /// At the foot of the sheet that lends a window.
@@ -212,9 +212,9 @@ pub(super) fn offer(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let folder = it.made.as_ref().map(|it| it.display().to_string());
     let more = match (&folder, &it.door) {
         (Some(_), _) => "Three steps, once.",
-        (None, None) => "Chrome needs a small extension for it, once.",
+        (None, None) => "Needs a small extension, once",
         // Chrome does not tell whether the extension is there.
-        (None, Some(_)) => "Press Nova's button in Chrome, on the tab you want to lend.",
+        (None, Some(_)) => "Press Nova's button on that tab",
     };
     let does = if it.door.is_none() { "Set it up" } else { "Show me how" };
     ui!(retain doc, at =>
@@ -234,9 +234,9 @@ pub(super) fn offer(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 </section>
                 if let Some(folder) = &folder {
                     <ol class="lend-steps">
-                        <li>"Open chrome://extensions in Chrome and switch on Developer mode."</li>
+                        <li>"Open chrome://extensions, switch on Developer mode"</li>
                         <li>{LOAD}<span class="lend-folder">{folder}</span></li>
-                        <li>"On the tab you want to lend, press Nova's button. Chrome keeps it behind the puzzle piece."</li>
+                        <li>"On your tab, press Nova's button behind the puzzle piece"</li>
                     </ol>
                 }
             }

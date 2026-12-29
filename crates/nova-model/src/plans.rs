@@ -619,7 +619,7 @@ impl Plan {
                     return Ok(());
                 }
                 if seen.is_nil() || *act != self.start() {
-                    return Err("The plan changed. Review it before starting it.");
+                    return Err("The plan changed. Look again");
                 }
                 if self.real().next().is_none() {
                     return Err("There is no step in it yet.");

@@ -1,8 +1,8 @@
 //! The few words Nova writes itself: names, what is happening, what came of it.
 
 use nova_model::{
-    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, Thing, ThingId, Tool, Who, Why, Work,
-    by_name, command, first_line, first_name, given_name, own_name, plain_line,
+    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
+    Why, Work, by_name, command, first_line, first_name, given_name, own_name, plain_line,
     tools::{What, short},
 };
 pub use nova_model::{NEW, clip};
@@ -47,8 +47,12 @@ pub const WAITS: &str = "Waiting for the model";
 pub const LOOKS: &str = "Looking at the project";
 pub const SHORTENS: &str = "Shortening its memory";
 pub const THINKING: &str = "Thinking";
-/// Its request got no answer, and its program sends it once more.
-pub const AGAIN: &str = "The model did not answer. Trying again";
+/// Its request got no answer, and its program sends it once more: "Overloaded. Trying again, 2 of 10".
+pub fn again(why: &str, nth: Option<(u32, u32)>) -> String {
+    let why = if why.is_empty() { "The model did not answer" } else { why };
+    let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));
+    format!("{why}{TRIES}{nth}")
+}
 
 /// A message waits and its program is about to begin.
 pub const STARTING: &str = "Starting";

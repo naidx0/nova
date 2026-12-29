@@ -397,7 +397,7 @@ fn what_did_not_come_says_why_and_at_once_when_there_is_no_net() {
     s.until("it says so", |s| !s.all(".minute-why").is_empty());
     assert!(s.window.nova.clock < clock + 2.0 * super::AGAIN);
     assert_eq!(minute(&s), ["Claude Code did not install", "Try again", "Another plan"]);
-    assert_eq!(s.says(".minute-why"), "The internet cannot be reached from here.");
+    assert_eq!(s.says(".minute-why"), "You are offline");
     // Its shell writes the prompt anew for each size, and the page said "Installing" once more, for ever.
     for wide in [480.0, 860.0, 1440.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
@@ -428,7 +428,7 @@ fn what_stopped_for_no_known_reason_shows_its_last_lines_with_one_press() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert_eq!(minute(&s), ["Claude Code did not install", "Try again", "Another plan"]);
-    assert_eq!(s.says(".minute-why"), "The installer of Claude Code stopped.");
+    assert_eq!(s.says(".minute-why"), "The installer of Claude Code stopped");
     assert_eq!(s.says(".minute-details"), "Show what it says");
     s.press(".minute-details");
     s.until("its last lines", |s| {
@@ -455,7 +455,7 @@ fn who_went_to_another_tab_hears_that_the_install_failed() {
     s.run(300.0);
     assert!(s.all(".term").is_empty(), "it is in the other tab");
     std::fs::write(&go, "").unwrap();
-    hears(&mut s, "Claude Code did not install. The disk is full, so make room and try it again.");
+    hears(&mut s, "Claude Code did not install. The disk is full. Make room");
     s.press(".note button");
     s.until("one press shows it", |s| typed(s).contains("No space left"));
 }
@@ -480,7 +480,7 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     s.press("#new-tab");
     s.run(300.0);
     std::fs::write(&go, "").unwrap();
-    hears(&mut s, "Codex did not install. The disk is full, so make room and try it again.");
+    hears(&mut s, "Codex did not install. The disk is full. Make room");
     s.press("#connections");
     s.until("why, in its row", |s| row(s).contains("The disk is full"));
     assert!(row(&s).contains("Install"), "one can try it again: {}", row(&s));
@@ -526,13 +526,13 @@ fn codex_row(s: &Screen) -> Option<stencil_ui::NodeId> {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_one_that_did_not_install() {
-    not_installed("tar: No space left on device", "The disk is full, so make room and try it again.", "known");
+    not_installed("tar: No space left on device", "The disk is full. Make room", "known");
 }
 
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_one_that_did_not_install_and_nobody_knows_why() {
-    not_installed("The sums of the files differ", "The installer of Codex stopped.", "unknown");
+    not_installed("The sums of the files differ", "The installer of Codex stopped", "unknown");
 }
 
 fn not_installed(reason: &str, says: &str, name: &str) {
@@ -639,7 +639,7 @@ fn what_did_not_install_says_so() {
     s.jump(2.0 * super::AGAIN);
     s.until("it says so", |s| s.all(".minute-press").len() == 1);
     assert_eq!(minute(&s), ["Sign in to Fig", "Sign in", "Another plan"]);
-    assert_eq!(s.says(".minute-why"), "The sign-in did not finish.");
+    assert_eq!(s.says(".minute-why"), "The sign-in did not finish");
     s.press(".minute-press");
     s.until("again in the same place", |s| typed(s).matches("\nFig\n").count() == 2);
     assert_eq!(s.all(".term").len(), 1);

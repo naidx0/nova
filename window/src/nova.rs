@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use nova_desk::{Desk, Out, Over, Show, Strip, View, words};
 use nova_model::terminal::TerminalUp;
-use nova_model::{Act, Down, Ms, ThingId, Up};
+use nova_model::{Act, Down, Ms, SiteMay, ThingId, Up};
 use stencil_ui::{Document, ScrollBlock};
 use stencil_window::system::{OpenDialog, SaveDialog};
 use stencil_window::{Host, Wake};
@@ -189,7 +189,8 @@ impl Nova {
             setup::change_engine(&nova, program.clone());
         }
         let engine = Engine::of(&nova.data, start.program, start.pretend).map_err(|why| trouble(&nova.data, &why))?;
-        nova.link(HERE, |hear| Talk::start(engine, hear));
+        let name = if start.small { nova_model::SMALL } else { "window" };
+        nova.link(HERE, |hear| Talk::start_as(name, engine, hear));
         nova.focus_box();
         Ok(nova)
     }
@@ -207,6 +208,7 @@ impl Nova {
         own.my::<pages::Web>().knows(&kept);
         own.my::<crate::talk::Watched>().knows(&kept);
         own.my::<plans::Dismissed>().knows(&kept);
+        own.my::<crate::control::goes::Allowed>().knows(&kept);
         own.my::<files::kept::Kept>().knows(&kept);
         own.my::<crate::canvas::Proposals>().knows(&kept);
         let blocks = crate::talk::chosen_blocks(&kept);
@@ -721,13 +723,16 @@ impl Nova {
                 // The list that has this page may have come right before it, and is heard only after this loop.
                 Down::Page(ask) if self.desk.thing(ask.page).is_none() => rest.push(Down::Page(ask)),
                 Down::Page(ask) => self.asks_page(ask),
-                Down::PageMay { by, site, may } => pages::signed::said(self, by, &site, may),
+                Down::PageMay { by, site, may, everywhere } => {
+                    let may = if everywhere { SiteMay::Everywhere } else { may };
+                    pages::signed::said(self, by, &site, may)
+                }
                 Down::Busy(load) => foot::heard(self, road, load),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
                 Down::Got { id, got } if id > files::far::MINE => files::far::hear(self, road, id, got),
                 Down::Got { id, got } if id > talk::elsewhere::MINE => talk::elsewhere::hear(self, id, got),
-                Down::Got { id, got } if id > devices::MINE => devices::hear(self, got),
+                Down::Got { id, got } if id > devices::MINE => devices::hear(self, road, id, got),
                 Down::Got { id, got } if id > rooms::MINE => rooms::hear(self, id, got),
                 Down::Got { id, got } if id > changes::MINE => changes::got(self, id, got),
                 Down::Done { id, outcome } if changes::did(self, id) => changes::done(self, id, outcome),

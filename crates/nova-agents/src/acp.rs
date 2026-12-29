@@ -764,7 +764,12 @@ impl Speak for Speaks {
                 }
             }
             (Some("_x.ai/session/update" | "_x.ai/session_notification"), None) if self.opened => {
-                self.of_grok(&line["params"]["update"], desk);
+                let update = &line["params"]["update"];
+                // Of its memory and its requests each helper says the same under its own session.
+                let its = ["auto_compact_", "retry_"].iter().any(|it| text(&update["sessionUpdate"]).starts_with(it));
+                if !its || line["params"]["sessionId"] == self.session.as_str() {
+                    self.of_grok(update, desk);
+                }
             }
             (Some("_x.ai/task_backgrounded" | "_x.ai/task_completed"), None)
                 if self.opened && line["params"]["sessionId"] == self.session.as_str() =>
@@ -1371,6 +1376,13 @@ impl Speaks {
                     };
                     self.ended(update, why, desk);
                 }
+            }
+            "retry_state" if update["type"] == "retrying" => {
+                // The first request of a turn comes before its first word.
+                self.took(desk);
+                let kind = if update["error_type"] == "http" { "connection" } else { text(&update["error_type"]) };
+                let nth = update["attempt"].as_u64().zip(update["max_retries"].as_u64());
+                desk.again(words::no_answer(None, &format!("{kind} {}", text(&update["reason"]))), None, nth);
             }
             "auto_compact_started" => desk.shortens(true),
             "auto_compact_failed" | "auto_compact_cancelled" => desk.shortens(false),

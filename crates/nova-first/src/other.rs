@@ -22,3 +22,11 @@ pub struct Work;
 pub fn work() -> Work {
     Work
 }
+
+pub fn on_power() -> bool {
+    true
+}
+pub struct Awake;
+pub fn awake() -> Option<Awake> {
+    None
+}

@@ -139,7 +139,7 @@ fn a_link_from_outside_shows_what_it_names_and_waits_for_the_list() {
     links(&mut s.window.nova, &link);
     s.until("the first session", |s| s.window.nova.here() == Some(one));
     links(&mut s.window.nova, &["nova://000000".into()]);
-    s.until("that it is gone", |s| s.window.nova.note() == Some("What this link names is not here any more."));
+    s.until("that it is gone", |s| s.window.nova.note() == Some("It is not here any more"));
     assert_eq!(s.window.nova.here(), Some(one));
 
     // One that starts the window is there before anything else is.
