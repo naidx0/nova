@@ -75,7 +75,7 @@ PYTHON
     trap - EXIT
     cleanup
     if [[ $1 == phone ]]; then test -s "$evidence/17-Logbook.png"; fi
-    for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png walk.mp4; do
+    for file in 01-Pair.png 02-Sessions.png 03-Message.png 04-Reply.png 05-Stream.png 06-Permission.png 07-Steer.png 08-Stopped.png 09-Offline.png 10-Reconnected.png 11-New.png 12-Home.png 13-Inbox.png 14-Cleared.png 15-Sessions.png 16-Changes.png 18-PairingLink.png 19-Computers.png walk.mp4; do
         [[ -s "$evidence/$file" ]] || { echo "Missing $file"; exit 1; }
         [[ $(wc -c < "$evidence/$file") -le 41943040 ]] || { echo "$file is too large to publish"; exit 1; }
     done
@@ -86,3 +86,4 @@ walk small-night "iPhone 17e" 0 1
 walk small-ultra "iPhone 17e" 1 1
 walk large-night "iPhone 17 Pro Max" 0 1
 walk large-ultra "iPhone 17 Pro Max" 1 1
+python3 phone/metrics.py "$OUT"

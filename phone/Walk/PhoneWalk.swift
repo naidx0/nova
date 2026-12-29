@@ -16,6 +16,16 @@ final class PhoneWalk: XCTestCase {
         add(attachment)
     }
 
+    // Lists can omit offscreen rows from the accessibility tree at large type.
+    private func reveal(_ element: XCUIElement, in list: XCUIElement, towardTop: Bool = false) {
+        for _ in 0..<8 {
+            if element.exists && element.isHittable { return }
+            if towardTop { list.swipeDown(velocity: .slow) }
+            else { list.swipeUp(velocity: .slow) }
+        }
+        XCTAssertTrue(element.exists && element.isHittable)
+    }
+
     private struct Witness: Decodable {
         let paired, sent, up, down: Int
         let relay: Bool
@@ -61,11 +71,19 @@ final class PhoneWalk: XCTestCase {
         let join = app.buttons["pair"]
         XCTAssertTrue(join.waitForExistence(timeout: 20))
         picture("01 Pair")
+        app.buttons["pair.manual"].tap()
+        XCTAssertTrue(app.secureTextFields["pair.link"].waitForExistence(timeout: 10))
+        picture("18 PairingLink")
+        app.buttons["Cancel"].tap()
         join.tap()
         let session = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
                                                         "Harbour lights", "Studio")).firstMatch
         XCTAssertTrue(session.waitForExistence(timeout: 40))
         picture("02 Sessions")
+        app.buttons["Computers"].tap()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 10))
+        picture("19 Computers")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         session.tap()
         let field = app.descendants(matching: .any)["message"]
         XCTAssertTrue(field.waitForExistence(timeout: 12))
@@ -96,6 +114,7 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(words("The beacon is offline.").waitForExistence(timeout: 20))
         let allow = app.buttons["Allow"]
         XCTAssertTrue(allow.waitForExistence(timeout: 20))
+        reveal(allow, in: app.scrollViews.firstMatch, towardTop: true)
         picture("06 Permission")
         allow.tap()
         XCTAssertTrue(words("Heard Allow").waitForExistence(timeout: 20))
@@ -157,6 +176,7 @@ final class PhoneWalk: XCTestCase {
         try await post("permission", on: base)
         let homeAllow = app.buttons["home.allow"]
         XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
+        reveal(homeAllow, in: app.collectionViews.firstMatch)
         picture("12 Home")
         homeAllow.tap()
         XCTAssertTrue(homeAllow.waitForNonExistence(timeout: 20))
@@ -169,6 +189,7 @@ final class PhoneWalk: XCTestCase {
             format: "identifier == %@ AND label CONTAINS %@", "inbox.action", "Take it off this list"
         )).firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 12))
+        reveal(clear, in: app.collectionViews.firstMatch)
         picture("13 Inbox")
         clear.tap()
         let confirm = app.buttons["inbox.confirm"]
@@ -187,8 +208,7 @@ final class PhoneWalk: XCTestCase {
         XCTAssertTrue(homeAllow.waitForExistence(timeout: 20))
         picture("15 Sessions")
         let dock = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Dock colours")).firstMatch
-        for _ in 0..<5 where !dock.isHittable { app.swipeUp() }
-        XCTAssertTrue(dock.isHittable)
+        reveal(dock, in: app.collectionViews.firstMatch)
         dock.tap()
         let changes = app.buttons["Changes"]
         XCTAssertTrue(changes.waitForExistence(timeout: 15))
