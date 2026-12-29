@@ -1,4 +1,5 @@
 //! The phone has one desk. Each computer speaks to it over its own road.
+mod failure;
 mod ffi;
 mod store;
 #[allow(dead_code, unused_imports)]
@@ -15,7 +16,10 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -28,6 +32,7 @@ type Sender = mpsc::UnboundedSender<(Option<HostId>, Up)>;
 pub struct Phone {
     input: Option<mpsc::Sender<Command>>,
     drawn: Arc<Notify>,
+    accepted: Arc<AtomicU64>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -43,26 +48,34 @@ impl Phone {
         let (input, actions) = mpsc::channel(16);
         let drawn = Arc::new(Notify::new());
         let ready = drawn.clone();
-        let worker=thread::Builder::new().name("Nova desk".into()).spawn(move||{
-            let run=async {
-                let identity=Identity::open(keys)?;
-                let device=match custom {
-                    Some(url)=>identity.bind(Endpoint::builder(presets::Minimal).clear_ip_transports(),RelayMode::Custom(url.into())).await?,
-                    None=>identity.online(RelayMode::Default).await?,
+        let accepted = Arc::new(AtomicU64::default());
+        let latest = accepted.clone();
+        let worker = thread::Builder::new().name("Nova desk".into()).spawn(move || {
+            let result = runtime.block_on(async {
+                let identity = Identity::open(keys)?;
+                let device = match custom {
+                    Some(url) => {
+                        let builder = Endpoint::builder(presets::Minimal).clear_ip_transports();
+                        identity.bind(builder, RelayMode::Custom(url.into())).await?
+                    }
+                    None => identity.online(RelayMode::Default).await?,
                 };
-                let result=run(&root,&device,actions,ready,&show).await;
+                let result = run(&root, &device, actions, ready, &show).await;
                 device.close().await;
                 result
-            };
-            if runtime.block_on(run).is_err() {
-                show(r#"{"ack":0,"paired":false,"pairing":false,"note":"Could not open or save Nova. Reopen the app.","view":{}}"#);
+            });
+            if result.is_err() {
+                show(&failure::terminal(latest.load(Ordering::Acquire)));
             }
         })?;
-        Ok(Self { input: Some(input), drawn, worker: Some(worker) })
+        Ok(Self { input: Some(input), drawn, accepted, worker: Some(worker) })
     }
 
     pub fn press(&self, serial: u64, message: String) -> bool {
-        self.input.as_ref().is_some_and(|tx| tx.try_send((serial, Zeroizing::new(message))).is_ok())
+        let Some(slot) = self.input.as_ref().and_then(|tx| tx.try_reserve().ok()) else { return false };
+        self.accepted.store(serial, Ordering::Release);
+        slot.send((serial, Zeroizing::new(message)));
+        true
     }
 
     pub fn drawn(&self) {

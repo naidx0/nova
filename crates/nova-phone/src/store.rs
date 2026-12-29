@@ -25,7 +25,13 @@ pub fn keep(root: &Path, name: &str, bytes: Option<&[u8]>, urgent: bool) -> io::
     let path = root.join(name);
     if let Some(bytes) = bytes {
         let stage = root.join(".writing");
-        let mut file = fs::File::create(&stage)?;
+        // A process killed before rename can leave a partial file. Never follow a stale link.
+        if let Err(e) = fs::remove_file(&stage)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
+        let mut file = fs::File::create_new(&stage)?;
         file.write_all(bytes)?;
         if urgent {
             file.sync_all()?;
@@ -40,4 +46,23 @@ pub fn keep(root: &Path, name: &str, bytes: Option<&[u8]>, urgent: bool) -> io::
         fs::File::open(root)?.sync_all()?;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_stale_stage_cannot_overwrite_another_piece() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("nova-store-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        keep(&root, "places", Some(b"old"), true)?;
+        symlink(root.join("places"), root.join(".writing"))?;
+        keep(&root, "slip", Some(b"new"), true)?;
+        let previous = fs::read(root.join("places"))?;
+        fs::remove_dir_all(&root)?;
+        assert_eq!(previous, b"old");
+        Ok(())
+    }
 }

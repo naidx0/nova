@@ -1,0 +1,4 @@
+module NovaCore {
+    header "NovaCore.h"
+    export *
+}
