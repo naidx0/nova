@@ -137,6 +137,7 @@ private struct Gate: View {
                     .accessibilityLabel("Opening Nova")
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .onOpenURL { url in
             incoming = url
             if opened { navigate() }
