@@ -162,7 +162,17 @@ async fn picker_changes_apply_only_to_the_displayed_session() {
     let id = screen.view["current"].clone();
 
     screen.press(json!({"action":"models","thread":id}));
-    screen.until("model picker", |v| v["choosing"]["efforts"].is_array()).await;
+    // The sheet can open before the host has finished listing its agents.
+    // Its first frame already contains an empty efforts array.
+    screen
+        .until("both models and their effort choices", |v| {
+            let picker = &v["choosing"];
+            picker["efforts"] == json!(["Low", "High"])
+                && picker["rows"].as_array().is_some_and(|rows| {
+                    ["Quick", "Deep"].iter().all(|name| rows.iter().any(|r| r["name"] == *name && r["n"].is_number()))
+                })
+        })
+        .await;
     let original = screen.view["model"].clone();
     let alternative = screen.view["choosing"]["rows"]
         .as_array()
