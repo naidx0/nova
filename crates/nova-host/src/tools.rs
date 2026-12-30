@@ -374,6 +374,11 @@ pub fn lies(w: &Write, thing: &Thing) -> Result<Lies> {
     })
 }
 
+/// The name of what a helper only watches, in one line.
+fn watches(follows: Option<String>) -> Option<String> {
+    given(follows).map(|it| words::clip(&it.split_whitespace().collect::<Vec<_>>().join(" "), 40))
+}
+
 /// How it ran, for an agent that checks it: a line for each time that something of it was another one. The engine wrote it down.
 fn how_it_ran(thing: &Thing) -> Vec<String> {
     let line = |it: &Ran| {
@@ -2614,7 +2619,7 @@ impl Host {
             alone,
             copy,
             part,
-            follows: _,
+            follows,
             computer: _,
             bring: _,
         } = want
@@ -2671,6 +2676,7 @@ impl Host {
             let mut there = Thing {
                 from: (!alone).then_some(me.thing.id),
                 part: given(part).map(|it| words::clip(&it, 60)),
+                follows: watches(follows),
                 copy: copy.then(|| self.copied(w, new, workspace)).transpose()?,
                 ..Thing::new(new, workspace, Kind::Thread { pick: Some(pick) }, name, w.now)
             };

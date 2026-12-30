@@ -392,6 +392,8 @@ mod tests {
         assert_eq!(call("remember", json!({"instead": "9f3ab2"})), Want::Forget { what: "9f3ab2".into() });
         assert!(matches!(call("remember", json!({"instead": "9f3ab2", "words": "Now so"})), Want::Remember { .. }));
         assert!(matches!(call("use_tool", json!({"tool": "a/goal"})), Want::UseTool { .. }));
+        let watches = call("start", json!({"words": "Watch it", "follows": "DESKTOP"}));
+        assert!(matches!(watches, Want::Start { follows: Some(it), .. } if it == "DESKTOP"));
     }
 
     #[test]
@@ -490,7 +492,7 @@ mod tests {
             ]
         );
         let start = tools.iter().find(|it| it["name"] == "start").unwrap();
-        for word in ["computer", "bring", "follows"] {
+        for word in ["computer", "bring"] {
             assert!(start["inputSchema"]["properties"][word].is_object(), "{word}: {start}");
         }
         // Told by the answer of the tool, so that nobody reads them at each step.

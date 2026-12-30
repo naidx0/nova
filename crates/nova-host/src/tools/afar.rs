@@ -315,15 +315,22 @@ fn owner(w: &Write, thing: ThingId) -> Result<Option<Owner>> {
     w.kept(OWNER, thing.0)
 }
 
-/// Where it works, for a line of `find`.
-pub fn stands_on(thing: &Thing, _here: nova_model::HostId) -> String {
-    let Some(on) = &thing.on else { return String::new() };
+/// Where it works, for a line of `find`, when that is not this computer. And what it only watches.
+pub fn stands_on(thing: &Thing, here: nova_model::HostId) -> String {
+    let follows = thing.follows.as_ref().map(|it| format!(" | follows {}", plain(it))).unwrap_or_default();
+    let Some(on) = &thing.on else {
+        return match thing.ran.last() {
+            _ if thing.cloud => " | in the cloud".into(),
+            Some(ran) if ran.host.id != here => format!(" | on {}{follows}", plain(&ran.host.name)),
+            _ => follows,
+        };
+    };
     let away = match on.away {
         _ if on.lost => ", which is not paired any more".into(),
         Some(at) => format!(", away since {}", ago(at)),
         None => String::new(),
     };
-    format!(" | on {}{away}", called(on))
+    format!(" | on {}{away}{follows}", called(on))
 }
 
 /// The least that whoever started it may there: it never may more here.
@@ -426,6 +433,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             from: mine.from,
             made: mine.made,
             part: mine.part.clone(),
+            follows: mine.follows.clone(),
             group: mine.group.clone(),
             pinned: mine.pinned,
             // These are about programs and folders of the other computer.
@@ -1900,6 +1908,7 @@ impl Host {
         w.put_thing(Thing {
             from: Some(it.by),
             part: it.part.clone(),
+            follows: watches(it.follows.clone()),
             copy: it.copy.then(|| self.copied(w, it.thing, workspace)).transpose()?,
             ..Thing::new(it.thing, workspace, Kind::Thread { pick: Some(pick) }, it.name.clone(), w.now)
         })?;
@@ -2467,7 +2476,7 @@ impl Host {
             alone,
             copy,
             part,
-            follows: _,
+            follows,
             computer,
             bring,
         } = want
@@ -2576,7 +2585,8 @@ impl Host {
             let name = words::helper(w, me.thing.id, name.as_deref(), text)?;
             let part = given(part.clone()).map(|it| words::clip(&it, 60));
             let home = Home { me: &me.thing, space: space.id, on: on.clone(), repo: repo.clone() };
-            let start = Begin { new, name, pick, named, part, copy: *copy };
+            let follows = watches(follows.clone());
+            let start = Begin { new, name, pick, named, part, follows, copy: *copy };
             begins_there(w, &home, start)?;
             let item = ItemId::new();
             let there = w.thing(new)?.unwrap_or_else(|| me.thing.clone());
@@ -2798,6 +2808,7 @@ pub struct Begin {
     pub pick: Pick,
     pub named: bool,
     pub part: Option<String>,
+    pub follows: Option<String>,
     pub copy: bool,
 }
 
@@ -2808,6 +2819,7 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
     let there = Thing {
         from: Some(by),
         part: it.part.clone(),
+        follows: it.follows.clone(),
         on: Some(Box::new(home.on.clone())),
         ..Thing::new(it.new, home.space, Kind::Thread { pick: Some(it.pick.clone()) }, it.name.clone(), w.now)
     };
@@ -2833,7 +2845,7 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         pick: it.pick,
         named: it.named,
         part: it.part,
-        follows: None,
+        follows: it.follows,
         copy: it.copy,
         rights,
         depth,

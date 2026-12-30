@@ -260,7 +260,7 @@ impl Guest {
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
                     // On which computer it ran, in which folder and as whom before.
-                    t.ran = vec![];
+                    (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // Which computers the owner has, too.

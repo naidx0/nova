@@ -62,10 +62,11 @@ async fn both_computers_say_what_a_helper_follows_and_a_guest_hears_nothing_of_i
     asks(&mut near, it.boss, &tool("start", start)).await;
     let id = helper(&mut near, it.boss, "Watch").await.id;
     let row = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
-    let there = until_row(&mut far, id, "there too", |it| !it.busy()).await;
+    let there = until_row(&mut far, id, "there too", |it| !it.busy() && !it.ran.is_empty()).await;
     for row in [&row, &there] {
         assert_eq!((row.follows.as_deref(), &*row.ran[0].host.name), (Some("The build"), "Desk"));
     }
+    near.open(it.boss);
     asks(&mut near, it.boss, &tool("find", json!({"words": "Watch"}))).await;
     until(&mut near, "what it follows", |s| answers(s).contains("| follows The build")).await;
     let mut ada = guest(&it, &mut near, id).await;

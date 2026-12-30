@@ -65,7 +65,7 @@ const ALL: [Can; 16] = [
     Can {
         words: "helper subagent",
         tool: "start",
-        says: "Helper: `start` with all that it has to know. What it found comes back to you.",
+        says: "Helper: `start` with all that it has to know. What it found comes back to you. When it only watches work somewhere else, say where with follows: \"DESKTOP\", and the person sees it.",
     },
     Can {
         words: "computer",
