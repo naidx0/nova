@@ -243,7 +243,7 @@ pub struct Thing {
 }
 
 /// So many of them a row keeps.
-pub const RAN: usize = 20;
+pub const RAN: usize = 6;
 
 /// The computer, the agent and the folder of its turns from this time on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
