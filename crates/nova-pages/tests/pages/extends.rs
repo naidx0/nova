@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use nova_pages::extension::{door, unpack};
+use nova_pages::extension::{OFFERS, door, unpack};
 use nova_pages::*;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, GetWindowRect, GetWindowThreadProcessId, MSG, PM_REMOVE, PeekMessageW,
@@ -328,6 +329,91 @@ fn a_password_manager_fills_in_when_the_person_presses() {
         w.until("it to fill in", || title(&w, page, "keys filled 10"));
         // What the window writes down has no word of it.
         assert!(!w.news.borrow().iter().any(|(_, n)| matches!(n, News::Address(it) | News::Title(it) if leaks(it))));
+    }
+}
+
+/// What stands on the screen in this window, as a file, and how many colours it has.
+fn drawn(window: HWND) -> (Vec<u8>, usize) {
+    let mut at = RECT::default();
+    // SAFETY: a live window of this thread, and the picture is as large as the buffer it is read into.
+    unsafe {
+        GetWindowRect(window, &raw mut at).expect("its place");
+        let (wide, high) = (at.right - at.left, at.bottom - at.top);
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let picture = CreateCompatibleBitmap(screen, wide, high);
+        let old = SelectObject(memory, picture.into());
+        let copied = BitBlt(memory, 0, 0, wide, high, Some(screen), at.left, at.top, SRCCOPY);
+        let head = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: wide,
+            biHeight: -high,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        };
+        let mut about = BITMAPINFO { bmiHeader: head, ..Default::default() };
+        let mut dots = vec![0u32; (wide * high) as usize];
+        let to = Some(dots.as_mut_ptr().cast());
+        let lines = GetDIBits(memory, picture, 0, high as u32, to, &mut about, DIB_RGB_COLORS);
+        SelectObject(memory, old);
+        _ = DeleteObject(picture.into());
+        _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        assert!(copied.is_ok() && lines == high, "no picture of it");
+        let mut file = b"BM".to_vec();
+        [54 + dots.len() as u32 * 4, 0, 54, 40, wide as u32, (-high) as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0]
+            .iter()
+            .for_each(|it: &u32| file.extend(it.to_le_bytes()));
+        dots.iter().for_each(|it| file.extend(it.to_le_bytes()));
+        (file, dots.iter().collect::<std::collections::HashSet<_>>().len())
+    }
+}
+
+/// The one of the list itself, as its maker published it, without an account: it starts, and its small window stands at the
+/// page and shows something, also after a restart.
+#[test]
+#[ignore = "fetches it from its maker, and it speaks to its maker by itself"]
+fn bitwarden_starts_and_opens_its_small_window_also_after_a_restart() {
+    let data = Data::new();
+    let offer = OFFERS.iter().find(|it| it.name.starts_with("Bitwarden")).expect("it is offered");
+    let (file, all) = (data.path().join("it.zip"), data.path().join("extensions"));
+    std::fs::create_dir_all(&all).expect("a folder");
+    let got =
+        std::process::Command::new("curl").args(["-fsSL", "--retry", "3", "-o"]).arg(&file).arg(offer.from).status();
+    assert!(got.is_ok_and(|it| it.success()), "it did not come");
+    assert!(offer.is(&std::fs::read(&file).expect("its file")), "it is another one than the one that is offered");
+    let it = unpack(&file, &all.join("new")).expect("one that can be read");
+    let to = all.join(&it.key);
+    std::fs::rename(all.join("new"), &to).expect("its place");
+    let all = vec![(it.key, to)];
+    for time in ["first", "again"] {
+        let w = World::new(data.path());
+        on(&w, &all);
+        let page = w.open_as(Profile::Mine, "/login");
+        w.looks(page);
+        w.wait(Duration::from_secs(8));
+        w.pages.press_extension(page, &all[0].0);
+        w.until("its window", || small().is_some());
+        let mut last = (vec![], 0);
+        w.until("something in it", || {
+            last = small().map(drawn).unwrap_or_default();
+            last.1 > 50
+        });
+        w.wait(Duration::from_secs(5));
+        let window = small().expect("it stays");
+        last = drawn(window);
+        println!("{time}: {} colours", last.1);
+        for (_, news) in &*w.news.borrow() {
+            if let News::Opened { address, .. } = news {
+                println!("{time}: it opened {address}");
+            }
+        }
+        if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) {
+            std::fs::create_dir_all(&folder).expect("a folder for pictures");
+            std::fs::write(folder.join(format!("bitwarden-{time}.bmp")), &last.0).expect("a picture is kept");
+        }
+        assert!(last.1 > 50, "{time}: nothing stands in it");
     }
 }
 
