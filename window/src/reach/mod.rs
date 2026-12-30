@@ -157,8 +157,9 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     // Before the first word there is no time to say.
     let time = it.as_ref().filter(|_| says.is_some());
     let says = says.unwrap_or_else(|| "Say what to do".into());
-    ui!(retain doc, at =>
-        <button id="nova-tile" class="nova-tile" class:on={nova.desk.at_nova()} class:unread={sign == Sign::New} aria-label={marks::listed(&["Nova", words::sign(sign), &says])} on:click={press(page)}>
+    let gone = who_is_gone(nova).filter(|_| !matches!(sign, Sign::NeedsYou | Sign::Works(_)));
+    let node = ui!(retain doc, at =>
+        <button id="nova-tile" class="nova-tile" class:on={nova.desk.at_nova()} class:unread={sign == Sign::New} on:click={press(page)}>
             <span class="nova-face">
                 {|doc: &mut Document, at| signs::nova(doc, at, nova, if nova.slim() { 28 } else { 36 })}
                 if sign == Sign::New { <i class="nova-new"><i:done/></i> }
@@ -169,10 +170,13 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         if let Some(since) = it.since { {|doc: &mut Document, at| clock::short(doc, at, since)} } else { {|doc: &mut Document, at| clock::brief(doc, at, it.touched)} }
                     </span> }
                 </span>
-                <span class="nova-says fades">{&says}</span>
+                <span class="nova-says fades">if let Some(who) = &gone { {|doc: &mut Document, at| signs::gone(doc, at, who, true)} } else { {&says} }</span>
             </span>
         </button>
-    )
+    );
+    let before = marks::listed(&["Nova", words::sign(sign), if gone.is_some() { "" } else { &says }]);
+    signs::hears_gone(doc, node, before, gone.as_ref());
+    node
 }
 
 /// It comes and does not go again when it is there.
@@ -285,6 +289,11 @@ pub fn changed(news: &News) -> bool {
     news.own::<Mine>() || over::changed(news)
 }
 
+/// The computer that Nova itself is on, when that is another one and away.
+fn who_is_gone(nova: &Nova) -> Option<nova_desk::Absent> {
+    nova.desk.absent_from(nova.desk.nova()?).filter(|it| !it.engine)
+}
+
 /// What it is at, when that is anything.
 pub fn at_work(nova: &Nova) -> Option<String> {
     let away = nova.desk.nova().filter(|id| nova.desk.entry(*id).is_some_and(|it| it.away));
@@ -312,7 +321,7 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <h2 class="reach-name">
             if !is_new(nova) { {|doc: &mut Document, at| signs::nova(doc, at, nova, 24)} }
-            <b>"Nova"</b><span class="fades">{says}</span>
+            <b>"Nova"</b><span class="fades">if let Some(who) = who_is_gone(nova) { {|doc: &mut Document, at| signs::gone(doc, at, &who, true)} } else { {says} }</span>
         </h2>
     )
 }

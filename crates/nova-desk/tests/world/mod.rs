@@ -122,6 +122,9 @@ pub struct Engine {
     pub full: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
+    /// An `old` one tells nobody else of them.
+    pub plugins: Vec<servers::Plugin>,
+    pub asked_plugins: usize,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -197,6 +200,8 @@ impl Engine {
             room: false,
             old: false,
             parts: HashMap::new(),
+            plugins: vec![],
+            asked_plugins: 0,
             given: HashMap::new(),
             full: false,
             paces: vec![],
@@ -574,6 +579,14 @@ impl Engine {
                     if let Some(got) = self.parts.get(part).cloned() {
                         line.down.push_back(Down::Got { id, got: got.map(Got::Checked) });
                     }
+                    return true;
+                }
+                if get == Get::Server(servers::AskServer::Plugins) {
+                    self.asked_plugins += 1;
+                    let words = "Open Nova on the computer that has this service.".into();
+                    let no = No { code: NoCode::Forbidden, words };
+                    let got = if self.old { Err(no) } else { Ok(Got::Plugins(self.plugins.clone())) };
+                    line.down.push_back(Down::Got { id, got });
                     return true;
                 }
                 if let Get::Bring { name, .. } = &get

@@ -32,13 +32,13 @@ pub fn link() -> String {
     format!("nova://join/#{}.{}", "5d".repeat(32), "a0".repeat(16))
 }
 
-async fn device(book: &MemoryLookup) -> Device {
+async fn device(book: &MemoryLookup, own: Arc<Memory>) -> Device {
     let builder = Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()
         .address_lookup(book.clone());
-    let identity = Identity::open(Arc::new(Memory::default())).unwrap();
+    let identity = Identity::open(own).unwrap();
     let device = identity.bind(builder, RelayMode::Disabled).await.unwrap();
     book.set_endpoint_info(EndpointAddr::new(device.id()).with_ip_addr(device.sockets()[0]));
     device
@@ -50,17 +50,55 @@ pub fn screen(name: &str, book: &MemoryLookup) -> Screen {
 }
 
 pub fn screen_with(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> Screen {
+    screen_and_engine(name, book, before).0
+}
+
+/// The same, and with it the engine, which one can turn off and on again.
+pub fn screen_and_engine(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::path::Path)) -> (Screen, TurnsOff) {
     let data = tempfile::tempdir().unwrap();
     before(data.path());
-    engine(&data, name, book);
-    Screen::on(data)
+    let engine = TurnsOff { path: data.path().into(), name: name.into(), book: book.clone(), own: Arc::default() };
+    engine.on();
+    (Screen::on(data), engine)
 }
 
 fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
-    let (path, name, book) = (data.path().to_path_buf(), name.to_string(), book.clone());
+    TurnsOff { path: data.path().into(), name: name.into(), book: book.clone(), own: Arc::default() }.on();
+}
+
+/// The engine of one computer. It keeps who it is, as a real one does in its key store.
+pub struct TurnsOff {
+    path: std::path::PathBuf,
+    name: String,
+    book: MemoryLookup,
+    own: Arc<Memory>,
+}
+
+impl TurnsOff {
+    /// As `nova stop` does it, whatever runs there.
+    pub fn off(&self) {
+        use nova_link::Road;
+        Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let stream = nova_link::Local::of(&self.path).unwrap().dial().await.unwrap();
+            let (mut ear, line, send) = nova_link::open(stream);
+            let it = nova_model::MakeRoom { program: String::new(), now: true, idle: false, stops: true };
+            line.send(nova_link::Out::words(&it).unwrap());
+            tokio::select! {
+                said = ear.next::<nova_model::Stays>() => assert_eq!(said.unwrap(), nova_model::Stays::Leaves),
+                _ = send => panic!("the line ended before the engine said anything"),
+            }
+        });
+    }
+
+    pub fn on(&self) {
+        runs(self.path.clone(), self.name.clone(), self.book.clone(), self.own.clone());
+    }
+}
+
+fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Memory>) {
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
-            let device = device(&book).await;
+            let device = device(&book, own).await;
             let agents = nova_host::pretend_agents(&path);
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());
@@ -330,7 +368,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away"), "Desk is away. Your words wait here");
+    assert_eq!(b.says(".foot-away .gone"), "Desk");
 }
 
 #[test]
@@ -598,6 +636,68 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     b.until("the answer", |s| s.says(".answer").contains("Done on the desk"));
     let session = b.window.nova.here().unwrap();
     a.until("the session ran there", |s| s.window.nova.desk.thing(session).is_some());
+}
+
+/// Both fields began well inside their card and ended at its very edge.
+#[test]
+fn the_fields_for_a_link_have_the_same_margin_on_both_sides() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    for (wide, high) in [(480.0, 700.0), (860.0, 700.0), (1440.0, 900.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        super::join(&mut s.window.nova);
+        s.until("the fields", |s| !s.all("#join-link").is_empty());
+        s.run(400.0);
+        let card = s.rect(s.window.ui.query_all(".connect").unwrap()[0]);
+        for id in ["#join-link", "#join-digits"] {
+            let it = s.rect(s.one(id));
+            let [left, right] = [it[0] - card[0], card[0] + card[2] - it[0] - it[2]];
+            assert!(left > 0.0 && (left - right).abs() <= 0.5, "{id} at {wide}: {left} and {right}");
+        }
+    }
+}
+
+/// It comes from anywhere, so it only fills in what one would paste. The digits and the yes stay with the person.
+#[test]
+fn a_pressed_link_opens_the_sheet_with_it_and_sends_nothing_before_the_sixth_digit() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    // In another program, as the system hands it on.
+    crate::setup::links(&mut b.window.nova, &[link.clone()]);
+    b.until("the sheet", |s| !s.all("#join-digits").is_empty());
+    b.run(300.0);
+    let value = |s: &Screen, id: &str| s.window.ui.input_value(s.one(id)).to_owned();
+    assert_eq!((value(&b, "#join-link"), value(&b, "#join-digits")), (link.clone(), String::new()));
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-digits")));
+    b.types(&digits[..5]);
+    b.run(300.0);
+    assert!(matches!(b.window.nova.see::<Devices>().step, Step::Join { busy: false }), "five are not enough");
+    assert_eq!((b.window.nova.roads().len(), a.window.nova.see::<Devices>().any()), (1, false));
+
+    // Pressed in a talk, it is the same, and what was typed for another link is gone.
+    let thing = b.window.nova.desk.front().thing().unwrap_or_default();
+    crate::talk::follow(&mut b.window.nova, thing, &super::tests::link());
+    b.run(64.0);
+    assert_eq!((value(&b, "#join-link"), value(&b, "#join-digits")), (super::tests::link(), String::new()));
+    crate::setup::links(&mut b.window.nova, &["nova://join/#5d5d".into()]);
+    b.run(64.0);
+    assert_eq!(b.says(".device-trouble"), "This link is not whole. Copy it once more");
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-link")));
+
+    // Pressed where it was made, it leaves the digits as they are.
+    crate::setup::links(&mut a.window.nova, &[link.clone()]);
+    a.run(64.0);
+    assert_eq!(
+        (a.says("#device-digits"), a.window.nova.note()),
+        (digits.clone(), Some("This link is for the other computer"))
+    );
+
+    crate::setup::links(&mut b.window.nova, &[link]);
+    b.run(64.0);
+    b.types(&digits);
+    b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
 }
 
 /// Two talks of a real other computer, and a press in each on a file that lies only there, one right after the other. The first

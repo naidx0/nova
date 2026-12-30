@@ -221,7 +221,8 @@ fn kind(s: &Screen, name: &str) -> NodeId {
 fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     let mut s = everybody();
     connections(&mut s);
-    let says = s.window.ui.text_content(kind(&s, "Agents"));
+    // With other computers of one's own the agents stand under where they work, and all of them are in the list.
+    let says = s.each("[id^=\"program-\"]").join("\n");
     assert!(!says.contains("Signed in"), "the tick says it: {says}");
     assert_eq!(says.matches("Not signed in").count(), 1, "{says}");
     assert_eq!((says.matches("Claude Code").count(), says.matches("Codex").count()), (1, 1), "{says}");

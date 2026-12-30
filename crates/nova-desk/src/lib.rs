@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod able;
+mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
@@ -85,7 +86,9 @@ mod usage;
 mod waits;
 pub mod went;
 pub mod words;
+pub mod works;
 
+pub use absent::Absent;
 pub use acts::LineNote;
 pub use away::Back;
 pub use bundles::{Bundle, COLOURS};
@@ -393,6 +396,10 @@ pub(crate) struct Host {
     /// Something can have been made there that the other computers have to hear of.
     makes: bool,
     pub health: HashMap<Of, health::Checked>,
+    /// Of another computer of the person: whether GitHub is signed in there. Nothing without its program.
+    pub(crate) github: Option<bool>,
+    /// And the names of its plugins, with the services that came with each.
+    pub(crate) plugins: Vec<nova_model::servers::Plugin>,
     /// It said who can answer there, now or the last time.
     pub agents_known: bool,
     /// When the first of them that could answer was asked last and said nothing, and whether that took too long already.
@@ -412,6 +419,11 @@ impl Host {
     /// It lets this window into one thread only, so it has no main agent for it.
     pub fn room(&self) -> bool {
         self.nova.is_some_and(|nova| nova.0.is_nil())
+    }
+
+    /// The pairing is over at its end. It is awake and lets nobody in, so nothing there works by waiting for it.
+    pub(crate) fn refused(&self) -> bool {
+        self.reach != Reach::Here && self.trouble == nova_model::NO_ENTRY
     }
 
     /// Who has to come back before anything goes on there.
@@ -446,6 +458,8 @@ enum Asked {
     Find,
     Server,
     Plugins,
+    /// Those of another computer.
+    TheirPlugins,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -512,6 +526,8 @@ pub struct Desk {
     pub added: Option<Added>,
     pub plugins: Vec<nova_model::servers::Plugin>,
     plugin_query: u64,
+    /// This computer said which it has.
+    pub(crate) plugins_known: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
@@ -659,6 +675,10 @@ struct Last {
     seen: Ms,
     since: Option<Since>,
     agents: Vec<AgentInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    plugins: Vec<nova_model::servers::Plugin>,
 }
 
 /// What was kept is of the computer that the window is at.
@@ -838,7 +858,7 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, system, nova, seen, agents, .. } = last;
+        let Last { id, road, name, laptop, made, system, nova, seen, agents, github, plugins, .. } = last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -852,6 +872,8 @@ impl Desk {
             since,
             agents,
             agents_known,
+            github,
+            plugins,
             ..Host::default()
         });
         self.tells_apart();
@@ -1137,6 +1159,9 @@ impl Desk {
             Reach::Here => host.seen = self.now,
         }
         host.trouble = words;
+        if host.refused() {
+            self.offers_no_more(h);
+        }
         self.keep_host(h);
         self.came_lost(h);
         self.reached(h);
@@ -1249,6 +1274,7 @@ impl Desk {
         self.stale = true;
         self.drafts_listed(h);
         self.gives_again(h);
+        self.ask_what_works(h);
         self.list_in();
         if self.focus {
             self.plans_again();
@@ -1619,7 +1645,7 @@ impl Desk {
                 if id == self.plugin_query {
                     match got {
                         Ok(Got::Plugins(list)) => {
-                            self.plugins = list;
+                            (self.plugins, self.plugins_known) = (list, true);
                             let projects: Vec<_> = self.skills.keys().copied().collect();
                             for project in projects {
                                 self.refresh_skills(project);
@@ -1631,6 +1657,7 @@ impl Desk {
                     }
                 }
             }
+            (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
@@ -3020,9 +3047,7 @@ impl Desk {
         let trouble = chat.and_then(|c| c.trouble.clone());
         let why = match self.thing(thing).map(|t| &t.kind) {
             Some(Kind::Unknown(_)) => Some(words::NEWER_THING.to_owned()),
-            _ => h
-                .filter(|_| away && !loaded)
-                .map(|h| format!("{}. The conversation shows when it is back.", self.who_is_away(h))),
+            _ => h.filter(|_| away && !loaded).map(|h| format!("{}. {}.", self.who_is_away(h), words::SHOWS_LATER)),
         };
         let stopping = self.stopping(thing);
         let now = self.entry(thing).and_then(|e| match e.sign {
@@ -3065,7 +3090,7 @@ impl Desk {
     pub fn helping(&self, thing: ThingId) -> Vec<Helper> {
         let Some(chat) = self.chat(thing) else { return vec![] };
         // Of a computer that is away the last thing known stays in sight.
-        let away = self.gone_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
+        let away = self.absent_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
         let works = away.is_some() || self.around(thing).now.is_some();
         // When its turn is over and they go on it waits for them, and those that were sent with them stand there too.
         let goes_on = works || self.helpers(thing) > 0;
@@ -3159,19 +3184,6 @@ impl Desk {
         all
     }
 
-    /// How one says that its computer is away, and since when. Of this one only the engine can be.
-    pub fn gone_from(&self, thing: ThingId) -> Option<(String, Ms)> {
-        let h = self.host_of(thing.0)?;
-        let far = self.thing(thing).and_then(|it| it.on.as_ref()?.away.zip(self.works_on(it)));
-        if let Some((seen, on)) = far.filter(|_| !self.away(h)) {
-            return Some((format!("{} is away", on.name), seen));
-        }
-        let it = self.hosts.get(h).filter(|_| self.away(h))?;
-        let says =
-            if it.road.as_deref() == Some(HERE) { words::ENGINE_AWAY.into() } else { format!("{} is away", it.name) };
-        Some((says, it.seen))
-    }
-
     /// Who of the helpers within its program waits for an answer. Their questions stand in its session.
     pub(crate) fn helpers_asking(&self, thing: ThingId) -> Vec<ThingId> {
         let asks = self.thing(thing).is_some_and(|t| t.mark == Mark::Asks);
@@ -3199,7 +3211,7 @@ impl Desk {
             ..Helper::default()
         };
         self.filled(&mut it);
-        it.away = self.gone_from(id).filter(|_| it.took.is_none());
+        it.away = self.absent_from(id).filter(|_| it.took.is_none());
         Some(it)
     }
 
@@ -3782,6 +3794,8 @@ impl Desk {
             // Half a list is not worth going on from.
             since: host.since.filter(|_| host.known()),
             agents: host.agents.clone(),
+            github: host.github,
+            plugins: host.plugins.clone(),
         };
         let mut bytes = serde_json::to_vec(&last).unwrap_or_default();
         // What the host said, not what was asked of it: also a row that does not show because it is to be deleted.
