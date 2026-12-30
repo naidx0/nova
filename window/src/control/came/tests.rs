@@ -1007,8 +1007,8 @@ fn sent_says_that_older_mail_is_still_being_sorted() {
     s.until("nothing is lost", |s| s.each(".mail-one .mail-title") == ["Plums"]);
     assert!(s.all(".came-says").is_empty());
     s.press("#way-sent");
-    s.until("it says so", |s| s.each(".came-says") == ["Older mail is still being sorted."]);
-    assert_eq!(s.each(".mail-one .mail-title"), ["Proof"]);
+    s.until("what was sent", |s| s.each(".mail-one .mail-title") == ["Proof"]);
+    assert_eq!(s.each(".came-says"), ["Older mail is still being sorted."]);
 }
 
 /// With `NOVA_PICTURES=<folder>` it leaves each of them there, in night and dusk, at 860 and 1440.
