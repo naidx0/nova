@@ -2,9 +2,10 @@
 
     python window/tests/streams.py <nova-window.exe with --features measure> <the one before it> [--rounds 6]
 
-With `NOVA_SEEN=1` it is the desktop that one sees: on the other one Nova knows that nobody looks and hardly draws.
-A pretended agent writes for ten seconds with a list, code and a table. For each round and program: pictures drawn, what one costs the
-thread that draws (middle, 19 of 20 within), and the seconds of all processors that the window took in that time, and those of the engine behind it.
+A pretended agent writes for fourteen seconds with a list, code and a table, and eight of them count. For each round and program:
+pictures drawn, what one costs the thread that draws (middle, 19 of 20 within), and the seconds of all processors that the window
+took in that time, and those of the engine behind it. GitHub's Windows draws on its processor, so there the window's seconds are
+mostly that. One program against itself came within 2 of 100 after 40 rounds.
 """
 import argparse, os, pathlib, shutil, statistics, sys, tempfile, time, traceback
 
