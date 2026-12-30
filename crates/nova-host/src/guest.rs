@@ -284,6 +284,7 @@ impl Guest {
                 // What a command printed can hold anything. That it ran is enough.
                 Body::Call(call) => {
                     call.out.clear();
+                    call.at.clear();
                     call.picture = None;
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
                         call.result.clear();

@@ -3404,7 +3404,7 @@ fn take(w: &mut Write, item: Option<ItemId>, sent: Sent) -> Result<()> {
 
 /// As much of a call as is kept.
 pub fn clipped(mut call: Call) -> Call {
-    call.at.clear();
+    call.at = if call.tool == Tool::Run { words::clip(&call.at, nova_model::TARGET) } else { String::new() };
     call.target = words::clip(&call.target, nova_model::TARGET);
     call.result = words::clip(&call.result, RESULT);
     call.out = words::clip(&call.out, OUT);
