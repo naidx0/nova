@@ -3073,6 +3073,9 @@ fn notes_on_two() -> (Screen, Screen, String) {
     };
     begins(&mut a, "Till");
     let (mut b, road) = joined(&mut a, &book);
+    b.until("the question about the way back", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(500.0);
     begins(&mut b, "Shop");
     settings(&mut b, "connected");
     b.until("one of both", |s| !s.all(".skill").is_empty() && s.window.nova.desk.projects().len() >= 2);
@@ -3142,9 +3145,16 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     assert_eq!(went, ["Removed from Desk", "Removed from this computer"]);
     letter(&mut b, 'z');
     b.until("the last one is back, and the other one in its row", |s| {
-        skill_names(s) == ["notes"] && s.each(".need-chose") == ["Removed from this computer"]
+        skill_names(s) == ["notes"] && s.each(".skill.open .need-chose") == ["Removed from this computer"]
     });
     assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
+
+    // One saw that line a moment ago, so it is still in sight, and the key brings it back, too.
+    b.until("the key is on it", |s| s.says(".skill.open .need-undo") == "Bring backZ");
+    letter(&mut b, 'z');
+    b.until("both", |s| s.each(REMOVES) == FROM_BOTH && has_notes(s));
+    removes(&mut b, "Remove from this computer");
+    b.until("it is gone here", |s| s.each(".skill.open .need-chose") == ["Removed from this computer"]);
 
     // Left and opened anew, it stands with the earlier ones, and says from which one it went.
     list(&mut b, "general");
@@ -3160,25 +3170,28 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
 /// Nobody waits for a press that does nothing.
 #[test]
 fn from_a_computer_that_is_away_nothing_is_removed_or_brought_back_and_the_row_says_so() {
-    let (mut a, mut b, road) = notes_on_two();
-    opened(&mut b, "notes");
-    b.until("what one can do", |s| s.each(REMOVES) == FROM_BOTH);
-    let goes = |s: &mut Screen| {
-        s.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
-        s.run(100.0);
-    };
-    goes(&mut b);
-    assert_eq!(b.each(REMOVES), FROM_BOTH[..1]);
-    let says = b.says(".skill.open .plug-more");
-    assert!(says.contains("Desk is away") && b.all(".skill.open .plug-more .gone-mark").len() == 1, "{says}");
-    b.until("it is there again", |s| s.each(REMOVES) == FROM_BOTH);
-    removes(&mut b, "Remove from Desk");
-    b.until("it is gone there", |s| s.each(".need-chose") == ["Removed from Desk"]);
-    goes(&mut b);
-    assert!(b.all(".need-undo").is_empty(), "{}", b.says(".skill.open .plug-more"));
-    let says = b.says(".skill.open .plug-more");
-    assert!(says.contains("Removed from Desk") && says.contains("Desk is away"), "{says}");
-    a.run(16.0);
+    for went in [false, true] {
+        let (mut a, mut b, road) = notes_on_two();
+        opened(&mut b, "notes");
+        b.until("what one can do", |s| s.each(REMOVES) == FROM_BOTH);
+        if went {
+            removes(&mut b, "Remove from Desk");
+            b.until("it is gone there", |s| s.each(".need-chose") == ["Removed from Desk"]);
+            assert_eq!(b.all(".need-undo").len(), 1);
+        }
+        b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
+        b.run(100.0);
+        assert_eq!(b.each(REMOVES), FROM_BOTH[..1]);
+        let says = b.says(".skill.open .plug-more");
+        assert!(says.contains("Desk is away"), "{says}");
+        assert_eq!(b.all(".skill.open .plug-more .gone-mark").len(), 1, "with its sign, once");
+        assert_eq!(says.contains("Removed from Desk"), went, "{says}");
+        assert!(b.all(".need-undo").is_empty(), "{says}");
+        letter(&mut b, 'z');
+        b.run(100.0);
+        assert_eq!(b.says(".skill.open .plug-more"), says, "the key does nothing either");
+        a.run(16.0);
+    }
 }
 
 /// Home, project, project in git and plugin, each open, and then gone.

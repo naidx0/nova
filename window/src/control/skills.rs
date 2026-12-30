@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::skills::Is;
 use nova_desk::works::{self, Place};
-use nova_desk::{Desk, words};
+use nova_desk::{Absent, Desk, words};
 use nova_model::{Skill, SkillGoes, SkillGoneId, SkillId, SkillLink, WorkspaceId};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -16,6 +16,7 @@ use super::{At, Mine, Page, change, connected};
 use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{choice, press};
+use crate::signs;
 use crate::start::Icon;
 
 /// So many stand there until one wants them all: the agents and the computers come below.
@@ -32,6 +33,8 @@ pub struct One {
     skill: Skill,
     /// The computers that have it. In the home folder of several it is one skill.
     hosts: Vec<usize>,
+    /// It was taken away from these computers while one is here, and another one still has it.
+    went: Vec<Went>,
     projects: Vec<In>,
     /// One plain reason why it is not quite as the switch says.
     note: Option<&'static str>,
@@ -45,6 +48,8 @@ pub struct Went {
     name: String,
     host: Option<usize>,
     is: Is,
+    /// Every computer that has it or just had it.
+    around: Vec<usize>,
 }
 
 pub enum Row {
@@ -54,10 +59,14 @@ pub enum Row {
 }
 
 impl Row {
+    /// Under which head it stands. It keeps that until one leaves the page, wherever it was taken away.
     pub fn place(&self, d: &Desk) -> Place {
         match self {
-            Self::Here(it) => works::among(d, &it.hosts),
-            Self::Went(it) => works::among(d, it.host.as_slice()),
+            Self::Here(it) => {
+                let went = it.went.iter().filter_map(|it| it.host);
+                works::among(d, &it.hosts.iter().copied().chain(went).collect::<Vec<_>>())
+            }
+            Self::Went(it) => works::among(d, &it.around),
         }
     }
 
@@ -107,7 +116,8 @@ impl Skills {
         Self { known, cleared, ..Self::default() }
     }
 
-    pub fn turn(&mut self, d: &Desk) {
+    /// The row that opens by itself: what stood in a line of its own is in there now, and stays in sight.
+    pub fn turn(&mut self, d: &Desk) -> Option<At> {
         self.trouble = None;
         for it in d.skills_went() {
             if it.is == Is::Going {
@@ -119,6 +129,8 @@ impl Skills {
                 }
             }
         }
+        let of = |it: &nova_desk::skills::Went| (d.host_of(it.project.0), key(it.project, &it.skill));
+        let going: Vec<_> = d.skills_went().iter().filter(|it| it.is == Is::Going).map(of).collect();
         let mut rows: Vec<One> = vec![];
         let mut before: Vec<(nova_model::Ms, Went)> = vec![];
         for project in d.projects() {
@@ -145,11 +157,14 @@ impl Skills {
                 if !self.now.contains(&it.id) && before.iter().all(|(_, old)| old.id != it.id) {
                     let is = d.skills_went().iter().find(|now| now.id == it.id).map_or(Is::Gone, |now| now.is);
                     let (key, name) = (key(id, &it.skill), it.name.clone());
-                    before.push((it.until, Went { id: it.id, project: id, key, name, host, is }));
+                    before.push((it.until, Went { id: it.id, project: id, key, name, host, is, around: vec![] }));
                 }
             }
             for skill in self.known.get(&id).into_iter().flatten() {
                 let key = key(id, &skill.id);
+                if going.contains(&(host, key)) {
+                    continue;
+                }
                 let there = In { id, name: project.name.into(), on: d.skill_on(id, &skill.id) };
                 match rows.iter_mut().find(|it| it.key == key) {
                     Some(it) => {
@@ -160,6 +175,7 @@ impl Skills {
                         key,
                         skill: skill.clone(),
                         hosts: host.into_iter().collect(),
+                        went: vec![],
                         projects: vec![there],
                         note: d.skill_note(id, skill),
                     }),
@@ -168,20 +184,30 @@ impl Skills {
         }
         let mut went: Vec<Went> = vec![];
         for it in d.skills_went().iter().filter(|it| self.now.contains(&it.id)) {
-            let host = d.host_of(it.project.0);
-            let key = key(it.project, &it.skill);
-            match it.is {
-                Is::Going => rows.retain(|it| it.key != key),
-                // The list has it before its computer said so.
-                Is::Coming if rows.iter().any(|it| it.key == key) => continue,
-                _ => {}
+            let (host, key) = of(it);
+            if host.is_some_and(|at| works::taken_back(d, at)) {
+                continue;
             }
-            went.push(Went { id: it.id, project: it.project, key, name: it.name.clone(), host, is: it.is });
+            let gone =
+                Went { id: it.id, project: it.project, key, name: it.name.clone(), host, is: it.is, around: vec![] };
+            match rows.iter_mut().find(|it| it.key == key) {
+                // The list has it before its computer said so.
+                Some(row) if it.is == Is::Coming && host.is_none_or(|at| row.hosts.contains(&at)) => {}
+                Some(row) => row.went.push(gone),
+                None => went.push(gone),
+            }
+        }
+        let around: Vec<_> = went.iter().filter_map(|it| Some((it.key, it.host?))).collect();
+        for it in &mut went {
+            it.around = around.iter().filter(|(key, _)| *key == it.key).map(|it| it.1).collect();
         }
         before.sort_by_key(|(until, it)| std::cmp::Reverse((*until, it.id)));
         self.before = before.into_iter().map(|it| it.1).collect();
+        let line = |id| self.rows.iter().any(|it| matches!(it, Row::Went(it) if it.id == id));
+        let opens = rows.iter().find(|it| it.went.iter().any(|it| line(it.id))).map(|it| At::Skill(it.key));
         self.rows = rows.into_iter().map(Row::Here).chain(went.into_iter().map(Row::Went)).collect();
         self.rows.sort_by_cached_key(Row::order);
+        opens
     }
 
     /// Those that the keys can go to.
@@ -189,15 +215,20 @@ impl Skills {
         self.shown().iter().filter_map(Row::key)
     }
 
-    /// The one that went last while one is here.
-    fn last(&self, d: &Desk) -> Option<(WorkspaceId, SkillGoneId)> {
-        let last = d.skills_went().iter().rfind(|it| it.is == Is::Gone && self.now.contains(&it.id));
-        last.map(|it| (it.project, it.id))
+    /// The one that went last, of those that one sees and that can come back now.
+    fn last(&self, d: &Desk, open: Option<At>) -> Option<&Went> {
+        let seen = self.shown().iter().flat_map(|row| match row {
+            Row::Went(it) => std::slice::from_ref(it),
+            Row::Here(it) if open == Some(At::Skill(it.key)) => &it.went,
+            Row::Here(_) => &[],
+        });
+        let at = |it: &&Went| d.skills_went().iter().position(|went| went.id == it.id);
+        seen.filter(|it| it.is == Is::Gone && absent(d, it.host).is_none()).max_by_key(at)
     }
 
-    pub fn brings_last(&self, d: &mut Desk) {
-        if let Some((project, id)) = self.last(d) {
-            d.bring_skill(project, id);
+    pub fn brings_last(&self, d: &mut Desk, open: Option<At>) {
+        if let Some(it) = self.last(d, open) {
+            d.bring_skill(it.project, it.id);
         }
     }
 
@@ -334,7 +365,7 @@ pub fn draw(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
 pub fn row(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &Row) -> NodeId {
     match it {
         Row::Here(it) => one(doc, at, d, page, it),
-        Row::Went(it) => went(doc, at, d, it, page.skills.last(d).is_some_and(|last| last.1 == it.id)),
+        Row::Went(it) => went(doc, at, d, page, it),
     }
 }
 
@@ -354,7 +385,7 @@ pub fn ends(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
                     <div class="skills-gone" role="group" aria-label="Removed skills">
                         <p>"Kept for 30 days"</p>
                         for it in skills.before.iter(), key = it.id.to_string() {
-                            <div>{|doc: &mut Document, at| went(doc, at, d, it, false)}</div>
+                            <div>{|doc: &mut Document, at| went(doc, at, d, page, it)}</div>
                         }
                     </div>
                 }
@@ -372,8 +403,20 @@ fn which(d: &Desk, word: &str, host: Option<usize>) -> String {
     }
 }
 
-/// In place of one that was taken away. `key`: Z brings this one back.
-fn went(doc: &mut Document, at: NodeId, d: &Desk, it: &Went, key: bool) -> NodeId {
+fn absent(d: &Desk, host: Option<usize>) -> Option<Absent> {
+    host.and_then(|h| d.absent(h))
+}
+
+/// Why nothing can be done there now.
+fn is_away(doc: &mut Document, at: NodeId, it: &Absent) -> NodeId {
+    if it.engine {
+        return ui!(retain doc, at => <p class="connected-when">{it.says()}</p>);
+    }
+    ui!(retain doc, at => <p class="connected-when skill-away">{|doc: &mut Document, at| signs::gone(doc, at, it, false)}<span>" is away"</span></p>)
+}
+
+/// In place of one that was taken away.
+fn went(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &Went) -> NodeId {
     let (project, id) = (it.project, it.id);
     let does = || press(move |n| change(n, |_, d| d.bring_skill(project, id)));
     let says = match it.is {
@@ -381,8 +424,16 @@ fn went(doc: &mut Document, at: NodeId, d: &Desk, it: &Went, key: bool) -> NodeI
         Is::Gone => format!("Removed{}", which(d, "from", it.host)),
         Is::Coming => "Coming back".into(),
     };
-    let back = (it.is == Is::Gone).then(|| Back { words: "Bring back", key, does: does() });
-    was(doc, at, &it.name, (&says, it.is == Is::Gone), back)
+    let away = absent(d, it.host);
+    // Z brings this one back.
+    let key = page.skills.last(d, page.open).is_some_and(|last| last.id == it.id);
+    let back = (it.is == Is::Gone && away.is_none()).then(|| Back { words: "Bring back", key, does: does() });
+    ui!(retain doc, at =>
+        <div>
+            {|doc: &mut Document, at| was(doc, at, &it.name, (&says, it.is == Is::Gone), back)}
+            if let Some(it) = &away { {|doc: &mut Document, at| is_away(doc, at, it)} }
+        </div>
+    )
 }
 
 /// Where it lies. One of a plugin lies with that plugin in Nova's own folder, and in none of the two.
@@ -391,7 +442,7 @@ fn lies(d: &Desk, host: Option<usize>, id: &SkillId) -> String {
     match id {
         SkillId::Home(path) if path.starts_with("plugins/") => {
             let of = path.split('/').nth(1).and_then(|it| it.parse().ok());
-            match d.plugins.iter().find(|it| Some(it.id) == of) {
+            match works::plugins(d).iter().find(|it| Some(it.id) == of) {
                 Some(it) => format!("Comes with the plugin {}", it.name),
                 None => "Comes with a plugin".into(),
             }
@@ -401,31 +452,92 @@ fn lies(d: &Desk, host: Option<usize>, id: &SkillId) -> String {
     }
 }
 
+/// It on one of the computers that have it, or just had it: where it lies, and the way to take it away there or bring it back.
+struct On<'a> {
+    host: usize,
+    /// Nothing when a computer before it said the same.
+    lies: Option<String>,
+    why: Option<&'a str>,
+    away: Option<Absent>,
+    /// By which project one asks for it, and whether others get it by git, too.
+    goes: Option<(WorkspaceId, bool)>,
+    went: Option<&'a Went>,
+}
+
+/// The one that one sits at comes first.
+fn each<'a>(d: &'a Desk, it: &'a One, note: Option<&str>) -> Vec<On<'a>> {
+    let id = &it.skill.id;
+    let mut hosts: Vec<usize> = it.hosts.iter().copied().chain(it.went.iter().filter_map(|it| it.host)).collect();
+    hosts.sort_by_key(|at| (Some(*at) != nova_desk::connected::here(d), *at));
+    hosts.dedup();
+    let mut all: Vec<On> = vec![];
+    for host in hosts {
+        let went = it.went.iter().find(|it| it.host == Some(host));
+        let project = it.projects.iter().map(|it| it.id).find(|it| d.host_of(it.0) == Some(host));
+        let Some(project) = project.filter(|_| went.is_none()) else {
+            all.push(On { host, lies: None, why: None, away: None, goes: None, went });
+            continue;
+        };
+        let (goes, lies) = (d.skill_goes(project, id), lies(d, Some(host), id));
+        // Neither where it lies nor the note says it twice.
+        let why = match goes {
+            Some(SkillGoes::Stays(why)) if *why != lies && note != Some(&**why) => Some(&**why),
+            _ => None,
+        };
+        let goes = match goes {
+            Some(SkillGoes::Alone) => Some((project, false)),
+            Some(SkillGoes::Shared) => Some((project, true)),
+            _ => None,
+        };
+        let lies = Some(lies).filter(|it| all.iter().all(|on| on.lies.as_ref() != Some(it)));
+        all.push(On { host, lies, why, away: d.absent(host), goes, went });
+    }
+    all
+}
+
+fn on(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, skill: &Skill, on: &On) -> NodeId {
+    if let Some(it) = on.went {
+        return went(doc, at, d, page, it);
+    }
+    let host = Some(on.host);
+    ui!(retain doc, at =>
+        <div class="centre-says">
+            if let Some(lies) = &on.lies { <p class="connected-when">{lies}</p> }
+            if let Some(it) = &on.away { {|doc: &mut Document, at| is_away(doc, at, it)} }
+            if let Some(why) = on.why { <p class="connected-when">{why}</p> }
+            if let Some((project, shared)) = on.goes {
+                if let SkillId::Home(_) = skill.id { <p>{format!("It goes for all your projects{}.", which(d, "on", host))}</p> }
+                else if shared { <p>"It is in the git of this project, so others see that it is gone once you commit."</p> }
+                <div class="centre-ways"><button class="act" data-does="remove" on:click={press({
+                    let skill = skill.clone();
+                    move |n| change(n, |_, d| d.remove_skill(project, &skill))
+                })}>{format!("Remove{}", which(d, "from", host))}</button></div>
+            }
+        </div>
+    )
+}
+
 fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeId {
-    let Skill { id, name, description, .. } = &it.skill;
+    let skill = &it.skill;
+    let Skill { id, name, description, .. } = skill;
     let switchable = it.skill.switchable();
-    let (on, off): (Vec<&In>, Vec<&In>) = it.projects.iter().partition(|p| p.on);
-    let state = match (id, &on[..]) {
+    let (ons, offs): (Vec<&In>, Vec<&In>) = it.projects.iter().partition(|p| p.on);
+    let state = match (id, &ons[..]) {
         (SkillId::Project(_), [one]) => connected::only(&one.name),
-        (SkillId::Home(_), [_, ..]) if off.is_empty() => "In all projects".into(),
+        (SkillId::Home(_), [_, ..]) if offs.is_empty() => "In all projects".into(),
         _ => {
-            let on: Vec<_> = on.iter().map(|p| &*p.name).collect();
-            let off: Vec<_> = off.iter().map(|p| &*p.name).collect();
+            let on: Vec<_> = ons.iter().map(|p| &*p.name).collect();
+            let off: Vec<_> = offs.iter().map(|p| &*p.name).collect();
             connected::reaches(&on, &off)
         }
     };
     // Beside the switch it is always said, and before that where one would believe something else.
-    let note = it.note.filter(|_| page.open == Some(At::Skill(it.key)) || !switchable || !off.is_empty());
-    let (goes, lies) = (d.skill_goes(it.projects[0].id, id), lies(d, it.hosts.first().copied(), id));
-    // Neither where it lies nor the note says it twice.
-    let why = match goes {
-        Some(SkillGoes::Stays(why)) if *why != lies && note != Some(&**why) => Some(why),
-        _ => None,
-    };
+    let note = it.note.filter(|_| page.open == Some(At::Skill(it.key)) || !switchable || !offs.is_empty());
+    let all = each(d, it, note);
     let place = works::among(d, &it.hosts);
     let gone = super::places::away(d, place);
     let nick = place.needs.filter(|_| gone.is_none()).map(|at| d.nick(at)).unwrap_or_default();
-    let away = gone.as_ref().map(nova_desk::Absent::says);
+    let away = gone.as_ref().map(Absent::says);
     let heard = note.map(str::to_owned).or(away).unwrap_or_default();
     connected::plug_row(
         doc,
@@ -438,7 +550,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         gone.as_ref(),
         (name, description, note, &heard),
         None,
-        (&[if switchable { &state } else { "" }, &nick], !on.is_empty() && note.is_none() && gone.is_none(), false),
+        (&[if switchable { &state } else { "" }, &nick], !ons.is_empty() && note.is_none() && gone.is_none(), false),
         None,
         |doc, at| {
             ui!(retain doc, at =>
@@ -452,16 +564,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
                             }}</div>
                         }
                     }
-                    <p class="connected-when">{&lies}</p>
-                    if let Some(why) = why { <p class="connected-when">{why}</p> }
-                    if let Some(SkillGoes::Alone | SkillGoes::Shared) = goes {
-                        if let SkillId::Home(_) = id { <p>"It goes for all your projects."</p> }
-                        else if goes == Some(&SkillGoes::Shared) { <p>"It is in the git of this project, so others see that it is gone once you commit."</p> }
-                        <div class="centre-ways"><button class="act" data-does="remove" on:click={press({
-                            let (project, skill) = (it.projects[0].id, it.skill.clone());
-                            move |n| change(n, |_, d| d.remove_skill(project, &skill))
-                        })}>{format!("Remove{}", which(d, "from", it.hosts.first().copied()))}</button></div>
-                    }
+                    for it in all.iter(), key = it.host { <div>{|doc: &mut Document, at| on(doc, at, d, page, skill, it)}</div> }
                 </div>
             )
         },
