@@ -804,6 +804,9 @@ pub struct AgentInfo {
     pub version: Option<String>,
     pub signed_in: Option<bool>,
     pub models: Vec<ModelInfo>,
+    /// Whose list that is.
+    #[serde(default, skip_serializing_if = "Listed::is_unknown")]
+    pub listed: Listed,
     pub can: Can,
     /// The version that can be had in the place of this one. Empty: there is none, or nobody knows.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -847,6 +850,25 @@ pub struct AgentInfo {
     /// The person took it out of Nova there, and its program may still be there. So it has no version.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
+}
+
+/// Of whom the models are that an agent names, for the sign-in that is in use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Listed {
+    /// An older engine did not say it, or they were heard where nobody works, or from another sign-in or version.
+    #[default]
+    Unknown,
+    /// The program gave them without a talk.
+    Program,
+    /// A talk in this project named them. In another one it can name others.
+    In(WorkspaceId),
+}
+
+impl Listed {
+    pub fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
 }
 
 /// What is known of the updates of one agent, as in its `AgentInfo`. An older window does not know this and asks later.
@@ -897,7 +919,17 @@ pub struct ModelInfo {
     pub is: Option<String>,
 }
 
+/// The word for "without a choice". A program that has it takes it always, and lists it only as long as no other line is the
+/// same model.
+pub const DEFAULT: &str = "default";
+
 impl ModelInfo {
+    /// The one with this id. Whoever has the default without a line of its own has the first: what a program takes by itself
+    /// stands there.
+    pub fn listed<'a>(all: &'a [Self], id: &str) -> Option<&'a Self> {
+        all.iter().find(|it| it.id == id).or_else(|| all.first().filter(|_| id == DEFAULT))
+    }
+
     /// Which of these is meant. An agent writes a name otherwise, or with the effort at its end: "Gemini 4 Neon",
     /// "gemini-4-neon-high". An effort that this one does not have is the nearest it has. Nothing: there is none like it.
     pub fn meant(all: &[Self], pick: crate::Pick) -> Option<crate::Pick> {

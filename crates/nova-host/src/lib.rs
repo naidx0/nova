@@ -64,8 +64,9 @@ mod words;
 use nova_agents::Agent;
 use nova_link::{Accepted, Door, Ear, Line, Local, Out};
 use nova_model::{
-    Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, MakeRoom, Mark, Ms,
-    No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who, WorkspaceId,
+    Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, Listed, MakeRoom,
+    Mark, Ms, No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who,
+    WorkspaceId,
 };
 use nova_model::{
     LIBRARY,
@@ -98,7 +99,7 @@ pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
-pub use pretend::{Pretend, PretendKeys, Within};
+pub use pretend::{Pretend, PretendKeys, Within, agents as pretend_agents};
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
@@ -1712,7 +1713,8 @@ impl Host {
         let sign_in = agent.help().sign_in.unwrap_or_default();
         match timeout(LOOK, agent.look()).await {
             Ok(info) => {
-                let mut info = self.with_said(agent, info, by).await;
+                let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
+                let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by).await;
                 info.can = nova_agents::can(agent, info.can);
                 lock(&self.models).insert(agent.name().into(), info.models.clone());
                 lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());

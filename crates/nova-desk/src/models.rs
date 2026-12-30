@@ -11,7 +11,7 @@ use crate::{
     words,
 };
 use nova_model::health::{self, First, Is};
-use nova_model::{Act, AgentInfo, Does, Kind, Ms, Pick, Retires, Thing, ThingId};
+use nova_model::{Act, AgentInfo, Does, Kind, ModelInfo, Ms, Pick, Retires, Thing, ThingId};
 
 /// The favourites are kept under this name.
 pub(crate) const STARS: &str = "stars.json";
@@ -164,7 +164,7 @@ impl Provider {
 }
 
 impl InList {
-    fn model(self) -> Option<usize> {
+    pub fn model(self) -> Option<usize> {
         if let Self::Model(i) | Self::Last(i) = self { Some(i) } else { None }
     }
 }
@@ -380,12 +380,14 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
             && it.version.is_some()
             && it.signed_in != Some(false)
             && pick.model.as_ref().is_none_or(|id| {
-                it.models.iter().any(|m| &m.id == id && pick.effort.as_ref().is_none_or(|e| m.efforts.contains(e)))
+                ModelInfo::listed(&it.models, id)
+                    .is_some_and(|m| pick.effort.as_ref().is_none_or(|e| m.efforts.contains(e)))
             })
     })
 }
 
 impl Desk {
+    /// What the person's new sessions begin with, once there is one.
     pub(crate) fn last_pick(&self, h: usize) -> Option<&Pick> {
         self.taste.picks.get(&self.hosts.get(h)?.id?).filter(|it| nova_model::gone(&it.agent).is_none())
     }
@@ -396,12 +398,25 @@ impl Desk {
         self.stale = true;
     }
 
+    /// The first one on a computer is the person's own, until they say another. True: it was the first.
+    pub(crate) fn first_pick(&mut self, h: usize, pick: &Pick) -> bool {
+        let first = self.last_pick(h).is_none();
+        if first {
+            self.remember_pick(h, pick);
+        }
+        first
+    }
+
     /// Who would answer the next message here.
     pub fn pick_of(&self, thing: ThingId) -> Option<Pick> {
         let own = self.slips.get(&thing.0).and_then(|s| s.pick.as_ref());
         let usual = || if let Kind::Thread { pick } = &self.thing(thing)?.kind { pick.as_ref() } else { None };
-        let h = self.host_for(thing);
-        if let Some(pick) = own.or_else(usual).or_else(|| self.last_pick(h)) {
+        own.or_else(usual).cloned().or_else(|| self.pick_for_new(self.host_for(thing)))
+    }
+
+    /// Who answers in a new session on this computer.
+    fn pick_for_new(&self, h: usize) -> Option<Pick> {
+        if let Some(pick) = self.last_pick(h) {
             return Some(pick.clone());
         }
         // The first in their order that can answer, else one that is only signed out, or any.
@@ -413,7 +428,29 @@ impl Desk {
         }))
     }
 
-    /// New sessions begin with this agent from now on, until another model is chosen in one.
+    /// With the id that its model has in the list of this computer.
+    fn as_listed(&self, h: usize, pick: &Pick) -> Pick {
+        let agent = self.hosts.get(h).and_then(|it| it.agents.iter().find(|it| it.name == pick.agent));
+        let there = agent.zip(pick.model.as_ref()).and_then(|(it, id)| ModelInfo::listed(&it.models, id));
+        Pick { model: there.map(|it| it.id.clone()).or(pick.model.clone()), ..pick.clone() }
+    }
+
+    /// The model in the open list, when new sessions begin with another one or with another effort.
+    pub fn for_new(&self) -> Option<Pick> {
+        let c = self.choosing.as_ref().filter(|c| !c.waits)?;
+        let h = self.host_for(c.thing);
+        let own = self.pick_for_new(h).map(|it| self.as_listed(h, &it));
+        c.pick().filter(|it| own.as_ref() != Some(it))
+    }
+
+    /// And from now on they begin with it.
+    pub fn use_for_new(&mut self) {
+        let Some((thing, pick)) = self.choosing.as_ref().map(|c| c.thing).zip(self.for_new()) else { return };
+        self.remember_pick(self.host_for(thing), &pick);
+        [Show::Models, Show::Control, Show::Tabs].into_iter().for_each(|it| self.show(it));
+    }
+
+    /// New sessions begin with this agent from now on.
     pub fn begin_with(&mut self, at: usize, agent: &str) {
         let Some(it) = self.agents_at(at).and_then(|all| all.iter().find(|a| a.name == agent)) else { return };
         self.remember_pick(at, &first_of(it));
@@ -506,7 +543,7 @@ impl Desk {
     /// The model and the effort of a pick, as the computer of this thread names them.
     pub fn pick_name(&self, thing: ThingId, pick: &Pick) -> (String, String) {
         let agent = self.agents_for(thing).iter().find(|a| a.name == pick.agent);
-        let model = agent.and_then(|a| a.models.iter().find(|m| Some(&m.id) == pick.model.as_ref()));
+        let model = agent.zip(pick.model.as_ref()).and_then(|(a, id)| ModelInfo::listed(&a.models, id));
         let gone =
             || agent?.retires.iter().find(|it| Some(&it.model) == pick.model.as_ref()).map(|it| it.label.clone());
         let name =
@@ -597,7 +634,7 @@ impl Desk {
     pub fn choose_model_of(&mut self, thing: ThingId, waits: bool) {
         let (all, h) = (self.offered_in(thing), self.host_for(thing));
         let own = self.edits(thing).filter(|_| waits).and_then(|(_, it)| it.pick.clone());
-        let pick = own.or_else(|| self.pick_of(thing));
+        let pick = own.or_else(|| self.pick_of(thing)).map(|it| self.as_listed(h, &it));
         let is = |m: &Model| m.computer == h && pick.as_ref().is_some_and(|p| p.agent == m.agent && p.model == m.id);
         let near = all.iter().take_while(|m| m.computer == h).count();
         let real = || pick.as_ref().and_then(|p| Named::find(&all[..near], &p.agent, self.really(thing, p)?));
@@ -607,7 +644,8 @@ impl Desk {
         let effort = chosen.and_then(step).unwrap_or(0);
         // The models of the threads that the person began, the last one first, in a tab or not.
         let of = |it: &'_ Thing| {
-            if let Kind::Thread { pick } = &it.kind { pick.clone().map(|pick| (it.touched, pick)) } else { None }
+            let Kind::Thread { pick } = &it.kind else { return None };
+            pick.as_ref().map(|pick| (it.touched, self.as_listed(h, pick)))
         };
         let mut picks: Vec<_> = self.things().filter(|it| it.from.is_none() && !it.inside).filter_map(of).collect();
         picks.sort_by_key(|it| std::cmp::Reverse(it.0));

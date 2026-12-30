@@ -1521,7 +1521,7 @@ impl Worker {
                         host.rests(thing, true);
                     }
                     Some(Event::Serves(serves)) => drop(self.serves(serves)),
-                    Some(Event::Who { signed_in, models }) => host.hears_who(&live.agent, signed_in, models),
+                    Some(Event::Who { signed_in, models }) => host.hears_who(self.thing, &live.agent, signed_in, models),
                     Some(Event::Used(spans, plan)) => host.core().used(&live.agent, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
                     Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
@@ -1844,7 +1844,9 @@ impl Worker {
                         match session.events.recv().await {
                             Some(Event::Ready { resume, model }) => return Ok((session, resume, model)),
                             Some(Event::Gone(why)) => return Err(why),
-                            Some(Event::Who { signed_in, models }) => host.hears_who(agent.name(), signed_in, models),
+                            Some(Event::Who { signed_in, models }) => {
+                                host.hears_who(thing, &pick.agent, signed_in, models)
+                            }
                             None => return Err(Why::CutOff),
                             Some(_) => {}
                         }
@@ -2636,7 +2638,7 @@ impl Worker {
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
             Event::Used(spans, plan) => host.core().used(&t.agent, spans, plan),
-            Event::Who { signed_in, models } => host.hears_who(&t.agent, signed_in, models),
+            Event::Who { signed_in, models } => host.hears_who(thing, &t.agent, signed_in, models),
             Event::Fill(fill) => host.write(Keep::Soon, |w| fills(w, thing, fill))?,
             Event::Forbidden(is) => {
                 let agent = is.then(|| of_account(&t.agent).0.to_owned());
