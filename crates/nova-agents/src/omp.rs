@@ -171,6 +171,11 @@ impl Agent for Omp {
         true
     }
 
+    /// Its talk counts as settled while one of them runs on.
+    fn says_its_commands(&self) -> bool {
+        false
+    }
+
     fn reads(&self) -> Option<&'static str> {
         Some("")
     }
