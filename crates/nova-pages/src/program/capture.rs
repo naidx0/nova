@@ -19,6 +19,8 @@ enum Cut {
     Swaps,
     /// Nor here, but one frame lets nobody in.
     Shut,
+    /// Nor here, on a wide screen with two dots for each point. The picture says how many it has.
+    Wide,
 }
 
 // Only the fake worker that handled back() arms this callback.
@@ -71,6 +73,11 @@ fn reply(page: &Arc<Shared>, method: &str, params: &Value, cut: Cut) -> Value {
         "DOMSnapshot.captureSnapshot" => json!({"strings": [], "documents": []}),
         "Accessibility.getFullAXTree" => json!({"nodes": []}),
         "Page.captureScreenshot" if cut == Cut::Swaps && !SHOT.replace(true) => json!({"data": PNG}),
+        "Page.captureScreenshot" if cut == Cut::Wide => {
+            let part = |of: &str, all: f64| params["clip"][of].as_f64().unwrap_or(all);
+            let dots = |of: &str, all: f64| (part(of, all) * part("scale", 1.0) * 2.0).round();
+            json!({"data": format!("{} x {}", dots("width", 1440.0), dots("height", 900.0))})
+        }
         "Page.captureScreenshot" => match params["format"].as_str() {
             Some("jpeg") => json!({"data": JPEG}),
             Some("png") => json!({"data": PNG}),
@@ -84,6 +91,9 @@ fn reply(page: &Arc<Shared>, method: &str, params: &Value, cut: Cut) -> Value {
                 "nova.stands()" => json!(false),
                 "nova.asksIn()" if cut == Cut::Swaps && !SHOT.get() => json!(true),
                 "nova.asksIn()" => json!("https://shop.example/till"),
+                "[scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]" if cut == Cut::Wide => {
+                    json!([0, 300, 1440, 900, 2])
+                }
                 "[scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]" => json!([0, 0, 800, 600, 1]),
                 "nova.cover(false)" => {
                     // Both checks and the screenshot have returned. Cleanup is best effort.
@@ -132,7 +142,7 @@ fn capture(want: Want, cut: Cut) -> Answer {
     launch(&page, 1, want);
     let (run, end) = rx.recv_timeout(LIMIT).expect("A finished");
     assert_eq!(run, 1);
-    if matches!(cut, Cut::Never | Cut::Swaps | Cut::Shut) {
+    if matches!(cut, Cut::Never | Cut::Swaps | Cut::Shut | Cut::Wide) {
         assert_eq!(end, End::Done);
         return answer(&page, end);
     }
@@ -159,6 +169,12 @@ fn live_captures_reach_their_own_answer() {
     let explicit = capture(program("picture()"), Cut::Never);
     assert_eq!(explicit.pictures, [PNG]);
     assert_eq!(explicit.seen, None);
+}
+
+/// It had all 2880 x 1800 dots of the screen, and an agent pays for each of them.
+#[test]
+fn a_picture_of_a_page_on_a_wide_screen_has_no_side_with_more_than_1568_dots() {
+    assert_eq!(capture(program("picture()"), Cut::Wide).pictures, ["1568 x 980"]);
 }
 
 /// Whoever does not know says that one signs in there.

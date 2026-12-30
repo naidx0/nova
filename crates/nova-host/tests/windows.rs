@@ -326,7 +326,7 @@ async fn a_break_between_two_parts_of_the_list_leaves_nothing_out() {
     std::fs::rename(&copy, &file).unwrap();
     host.kill_and_start();
     let mut raw = Raw::open(folder.path()).await;
-    raw.say(&Up::Watch { since: Some(Since { start, rev, half: None }) });
+    raw.say(&Up::Watch { since: Some(Since { start, rev, half: None, tail: None }) });
     let mut all = rows;
     while !has(&all, first) {
         match timeout(Duration::from_secs(3), raw.hear()).await {

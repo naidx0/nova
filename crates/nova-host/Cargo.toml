@@ -78,6 +78,8 @@ zeroize = "1"
 flate2 = "1.1"
 # An hour that passes at once.
 tokio = { workspace = true, features = ["test-util"] }
+# Bytes that are held, counted: examples/held.rs. Already in nova-desk.
+peak_alloc = "0.3"
 # To look into the file from outside.
 rusqlite = { version = "0.44", features = ["bundled", "uuid"] }
 
@@ -94,6 +96,10 @@ name = "pretend-starts"
 path = "tests/desk/starts.rs"
 test = false
 doc = false
+
+[[example]]
+name = "held"
+required-features = ["pretend"]
 
 # One program for all tests: each one more is linked anew after every change, with the whole engine in it.
 [[test]]
