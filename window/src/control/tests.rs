@@ -2928,19 +2928,40 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     let state = |s: &Screen, name: &str| s.window.ui.text_content(s.part(skill_row(s, name), ".plug-end"));
     assert_eq!(state(&s, "hours-00"), "Only in Shop");
     assert_eq!(state(&s, "notes"), "On this computer, in all projects");
+    let wide = |s: &mut Screen| {
+        let it = s.part(skill_row(s, "notes"), ".plug-state");
+        s.rect(it)[2]
+    };
+    for width in WIDE {
+        s.window.ui.set_viewport(width, 900.0, 1.0);
+        s.run(300.0);
+        let is = wide(&mut s);
+        assert!((165.0..199.0).contains(&is), "cut at {width}: {is}");
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+    let next = skill_row(&s, "hours-01");
+    let before = s.rect(next)[1];
     let folder = work.join(".agents/skills/hours-00");
     let file = std::fs::read(folder.join("SKILL.md")).unwrap();
     opened(&mut s, "hours-00");
     s.until("what one can do", |s| s.all(REMOVES).len() == 1);
     s.run(400.0);
-    let (says, top) = (s.says(".skill.open .plug-more"), s.rect(skill_row(&s, "hours-00"))[1]);
-    assert!(says.ends_with("Remove") && !says.contains("next commit"), "{says}");
+    let (says, row) = (s.says(".skill.open .plug-more"), skill_row(&s, "hours-00"));
+    let top = s.rect(row)[1];
+    assert!(says.ends_with("Remove") && !says.contains("commit") && !says.contains("all your projects"), "{says}");
     s.press(REMOVES);
     s.until("it is gone", |s| s.says(".need-chose") == "Removed");
     assert!(!folder.exists());
     s.run(400.0);
     assert_eq!((s.says(".need-was"), s.says(".need-undo")), ("hours-00".into(), "Bring backZ".into()));
-    assert!((s.rect(s.one(".need-just"))[1] - top).abs() < 1.0, "where it stood");
+    let under = |s: &mut Screen| {
+        let it = skill_row(s, "hours-01");
+        s.rect(it)[1]
+    };
+    let line = s.one(".need-just");
+    assert!((s.rect(line)[1] - top).abs() < 1.0, "where it stood");
+    assert!((under(&mut s) - before).abs() < 1.0, "and what is under it stays, too");
     assert_eq!(skill_names(&s), ["hours-01", "notes"]);
     s.press(".need-undo");
     s.until("it is back", |s| skill_names(s) == ["hours-00", "hours-01", "notes"] && s.all(".need-just").is_empty());
@@ -2972,7 +2993,9 @@ fn a_skill_that_went_earlier_is_found_at_the_end_of_the_list_and_overwrites_noth
         s.until("what one can do", |s| s.all(REMOVES).len() == 1);
         s.run(400.0);
         s.press(REMOVES);
-        s.until("it is gone", |s| s.all(".skill").len() + s.all(".need-just").len() == 2 && s.all(".skill.open").is_empty());
+        s.until("it is gone", |s| {
+            s.all(".skill").len() + s.all(".need-just").len() == 2 && s.all(".skill.open").is_empty()
+        });
     }
     s.until("no more is there", |s| s.each(".need-chose") == ["Removed", "Removed"]);
     assert!(s.all("#skills-gone").is_empty(), "they stand where they stood");
@@ -3010,11 +3033,11 @@ fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
     list(&mut s, "general");
     list(&mut s, "connected");
     s.until("both", |s| s.all(".skill").len() == 2);
-    let end = "This is a file of the project, so others lose it with your next commit.Remove";
+    let end = "It is in the git of this project, so others see that it is gone once you commit.Remove";
     opened(&mut s, "hours-00");
     s.until("whose it is", |s| s.says(".skill.open .plug-more").ends_with(end));
     let says = opened(&mut s, "notes");
-    assert!(!says.contains("commit") && says.ends_with("Remove"), "{says}");
+    assert!(!says.contains("commit") && says.ends_with("It goes for all your projects.Remove"), "{says}");
 }
 
 /// The same skill can be on both, and it goes from one.
@@ -3092,7 +3115,11 @@ fn pictures_of_skills_that_come_and_go() {
     };
     let (mut s, work) = shop(2);
     let long = "receipts-of-the-whole-year-by-month-and-by-shop";
-    cookbook::put(&work, long, "Sort what was paid in every month by the shop and by the kind, and say what is missing.");
+    cookbook::put(
+        &work,
+        long,
+        "Sort what was paid in every month by the shop and by the kind, and say what is missing.",
+    );
     for args in [&["init", "-q"][..], &["add", ".agents/skills/hours-01"]] {
         assert!(std::process::Command::new("git").args(args).current_dir(&work).status().unwrap().success());
     }

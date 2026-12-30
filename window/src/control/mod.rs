@@ -893,6 +893,8 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
                 page.through.undo_decision(d, id);
             } else if let Some(id) = page.gone.iter().rfind(|it| it.list == list).map(|it| it.id) {
                 page.undo(d, id);
+            } else if list == List::Connected {
+                page.skills.brings_last(d);
             }
         }),
         Key::Char('e') => change(nova, |page, d| {

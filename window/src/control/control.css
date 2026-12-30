@@ -273,6 +273,12 @@
 .skill-added { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; font: var(--interface); color: var(--good); }
 .skills-trouble { padding: 6px 0; font: var(--second); color: var(--words3); }
 #skills-all { margin-left: 24px; }
+/* It says where it counts, whole when the computer has no long name. */
+.skill .plug-state { max-width: 200px; }
+/* As high as the row that stood there, so nothing under it moves. */
+.skills .need-just { min-height: 52px; }
+.skills > .centre-ways { margin: 4px 0 0 -10px; }
+.skills-gone > p { padding: 10px 0 0; font: var(--second); color: var(--words3); }
 .connected-when { color: var(--words3); }
 .connected-line { display: flex; align-items: center; gap: 12px; min-height: 32px; }
 .connected-line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
