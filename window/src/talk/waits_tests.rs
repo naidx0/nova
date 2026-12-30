@@ -299,7 +299,8 @@ fn comes_too_late(s: &mut Screen, text: &str) {
     let mut row = s.window.nova.desk.thing(it).unwrap().clone();
     let draft = waiting::Words { text: text.into(), ..Default::default() };
     let item = nova_model::ItemId::new();
-    let held = waiting::Held { item, by: Default::default(), at: 1, draft, done: true, read: true, was: None };
+    let held =
+        waiting::Held { item, by: Default::default(), at: 1, draft, done: true, read: true, was: None, kept: None };
     row.waiting.held = Some(Box::new(held));
     act(s, |d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows: vec![Row::Thing(row)], anew: false }));
 }

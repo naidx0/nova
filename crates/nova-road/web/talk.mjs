@@ -14,9 +14,19 @@ const ended = () => bottom &&= history.scrollTop >= put || follow()
 history.addEventListener("scroll", () => {
     bottom = follow()
     down.hidden = history.scrollHeight - history.clientHeight - history.scrollTop < 400
+    places()
     if (history.scrollTop < 600) older?.()
 }, {passive:true})
 down.onclick = end
+/** The desk hears whether somebody reads further up: then it keeps that place when much was missed. */
+let stands, tell
+export const placed = to => tell = to
+function places() {
+    const thread = shownNow?.current, above = !bottom
+    if (!thread || stands?.thread === thread && stands.above === above) return
+    stands = {thread, above}
+    tell?.(stands)
+}
 export function fit() {
     const draft = el("draft"), stay = ended(), at = draft.scrollTop
     draft.style.height = "auto"
@@ -672,4 +682,6 @@ export function talk(view, thread, press, open, changed) {
         found.scrollIntoView({block:"center"})
     } else if (stay) end()
     else if (line?.isConnected) history.scrollTop += line.getBoundingClientRect().top - top
+    if (changed) stands = undefined
+    places()
 }

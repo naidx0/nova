@@ -192,7 +192,7 @@ impl Desk {
             self.outs.extend(splices.into_iter().map(|splice| Out::Show(Show::Rows { thing, splice })));
         }
         let gone = self.front() != View::Thing(thing);
-        let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.coming()) else {
+        let Some(chat) = self.chat(thing).filter(|c| !gone && c.loaded() && !c.lacks()) else {
             self.seek = self.seek.filter(|_| !gone);
             return;
         };
@@ -210,7 +210,10 @@ impl Desk {
                 }
                 return;
             }
-            Some(row) => self.show(Show::At { thing, row }),
+            Some(row) => {
+                self.reads_above(thing, true);
+                self.show(Show::At { thing, row });
+            }
             // It quotes no message, only what the work was called.
             None => session.into_iter().for_each(|it| self.go(View::Thing(it))),
         }

@@ -7,7 +7,7 @@ import {Input, Sentence, invitation, replies} from "./input.mjs"
 import {draw} from "./draw.mjs"
 import {button, lower, node, sheet} from "./kit.mjs"
 import {computers} from "./list.mjs"
-import {came, closeCopy, fit, loader} from "./talk.mjs"
+import {came, closeCopy, fit, loader, placed} from "./talk.mjs"
 import {people, closeRoom} from "./room.mjs"
 
 const el = id => document.getElementById(id)
@@ -22,6 +22,7 @@ const send = el("send")
 const connect = el("connect")
 const input = new Input(command => worker.postMessage(command))
 loader(small => worker.postMessage({small}))
+placed(place => worker.postMessage({place}))
 const keeps = keep => new Sentence(text => worker.postMessage({keep, text}))
 const kept = {sentence:keeps("sentence"), replies:keeps("replies")}, routine = kept.sentence
 replies.keep = text => kept.replies.edit(text)

@@ -16407,3 +16407,194 @@ fn a_session_that_a_closed_page_began_is_in_the_list() {
     w.rest();
     assert!(w.app.desk.threads().contains(&session), "{:?} {:?}", w.app.desk.threads(), w.app.desk.settled());
 }
+
+/// Each of these lines is a turn that is over. Of the newest turn a window asks for all by itself.
+fn turns(w: &mut World, t: ThingId, all: std::ops::Range<usize>) -> Vec<ItemId> {
+    let mut one = |n| {
+        let id = w.all[0].add(t, Body::Words { text: format!("Line {n}"), done: true });
+        w.all[0].add(t, Body::Ended(Ended::default()));
+        id
+    };
+    all.map(&mut one).collect()
+}
+
+/// An agent went on for hours without this window. At the end one sees the newest at once, and who reads further up does not
+/// lose the place: what came meanwhile stands below it, without a hole. Either way a question is seen, wherever it stands.
+#[test]
+fn after_a_long_break_the_end_shows_the_newest_and_who_reads_further_up_stays_there() {
+    for above in [false, true] {
+        let mut w = World::new(1);
+        w.all[0].page = 20;
+        let t = w.thread(0, "Long");
+        let ids = turns(&mut w, t, 0..30);
+        w.rest();
+        let had: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+        w.app.desk.reads_above(t, above);
+
+        w.away(0);
+        let mut old = w.all[0].file.items[&t].iter().find(|it| it.id == ids[3]).unwrap().clone();
+        old.body = Body::Words { text: "Line 300".into(), done: true };
+        w.all[0].write(vec![], vec![old]);
+        let ask = w.asks(0, t, "Which one?");
+        turns(&mut w, t, 31..100);
+        let mut seen = vec![];
+        while w.app.step(&mut w.all, 0, &mut w.rng) {
+            w.act();
+            let asked = w.app.desk.questions(t).iter().any(|it| it.id == ask);
+            let here: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+            assert!(!above || here.starts_with(&had[..3]), "the place is lost");
+            seen.push((asked, here.len()));
+        }
+        w.rest();
+        assert_eq!(w.all[0].holes, 1);
+        // With the first answer, and not when all of it is there.
+        let first = seen.iter().find(|it| it.0).expect("a question that nobody sees");
+        assert!(first.1 < 40, "{seen:?}");
+        let texts = |w: &World| -> Vec<String> {
+            let text = |it: Is| if let Is::Words { text, .. } = it { Some(text.to_owned()) } else { None };
+            w.rows(t).into_iter().filter_map(text).collect()
+        };
+        assert_eq!(texts(&w).last().unwrap(), "Line 99");
+        assert_eq!(texts(&w).len(), if above { 99 } else { 10 });
+        assert_eq!(w.app.desk.around(t).older, !above);
+        while w.app.desk.around(t).older {
+            w.app.desk.scrolled_up(t);
+            w.rest();
+        }
+        let whole: Vec<_> = (0..30).chain(31..100).map(|n| format!("Line {}", if n == 3 { 300 } else { n })).collect();
+        assert_eq!(texts(&w), whole, "above: {above}");
+    }
+}
+
+/// What was missed is still on its way when the person goes to the end: there the newest counts.
+#[test]
+fn who_goes_to_the_end_does_not_wait_for_what_lies_between() {
+    let mut w = World::new(1);
+    w.all[0].page = 20;
+    let t = w.thread(0, "Long");
+    turns(&mut w, t, 0..30);
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 30..200);
+    let last = |w: &World| w.rows(t).last() == Some(&Is::Words { text: "Line 199", live: false });
+    // Up to the first page of what lies between.
+    while w.app.desk.rows(t) < 40 && w.app.step(&mut w.all, 0, &mut w.rng) {
+        w.act();
+        if w.all[0].holes > 0
+            && w.app.ups.iter().any(|up| matches!(up, Up::Get { get: Get::Older { count: 500, .. }, .. }))
+        {
+            break;
+        }
+    }
+    assert!(!last(&w));
+    w.app.desk.reads_above(t, false);
+    w.act();
+    assert!(last(&w) && w.app.desk.around(t).older);
+    w.rest();
+    assert!(last(&w) && w.app.desk.rows(t) == 10);
+    while w.app.desk.around(t).older {
+        w.app.desk.scrolled_up(t);
+        w.rest();
+    }
+    assert_eq!(w.app.desk.rows(t), 200);
+}
+
+/// They ask for what lies between, go to the end, and come back up after one more break: what comes then for the hole that was
+/// left says nothing about the new one.
+#[test]
+fn a_page_of_a_hole_that_was_left_does_not_take_who_reads_away_from_the_next_one() {
+    let mut w = World::new(1);
+    w.all[0].page = 20;
+    let t = w.thread(0, "Long");
+    turns(&mut w, t, 0..30);
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 30..100);
+    let asks = |up: &Up| matches!(up, Up::Get { get: Get::Older { count: 500, .. }, .. });
+    while !w.app.ups.iter().any(asks) {
+        assert!(w.app.step(&mut w.all, 0, &mut w.rng), "nobody asks for the hole");
+        w.act();
+    }
+    w.app.desk.reads_above(t, false);
+    w.away(0);
+    w.app.desk.reads_above(t, true);
+    let had: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+    turns(&mut w, t, 100..200);
+    while w.app.step(&mut w.all, 0, &mut w.rng) {
+        w.act();
+        let here: Vec<_> = w.app.desk.row_ids(t).map(|it| it.0).collect();
+        assert!(here.starts_with(&had), "the place is lost");
+    }
+    w.rest();
+    assert_eq!((w.all[0].holes, w.app.desk.rows(t)), (2, 110));
+}
+
+/// They do not wait for what lies between, go to its end and on to another session. The answer finds nobody there, and the
+/// next hole is filled all the same.
+#[test]
+fn a_hole_is_filled_also_when_the_answer_for_the_one_before_it_found_the_talk_closed() {
+    let mut w = World::new(1);
+    w.all[0].page = 20;
+    let other = w.thread(0, "Other");
+    let t = w.thread(0, "Long");
+    turns(&mut w, t, 0..30);
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 30..100);
+    let asks = |up: &Up| matches!(up, Up::Get { get: Get::Older { count: 500, .. }, .. });
+    while !w.app.ups.iter().any(asks) {
+        assert!(w.app.step(&mut w.all, 0, &mut w.rng), "nobody asks for the hole");
+        w.act();
+    }
+    w.app.desk.reads_above(t, false);
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    assert!(w.app.ups.iter().any(|up| matches!(up, Up::Close { thing } if *thing == t)));
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    turns(&mut w, t, 100..200);
+    w.rest();
+    assert_eq!(w.all[0].holes, 2);
+    assert_eq!(w.app.desk.rows(t), 110, "the end of the talk is not there, and nobody asks for it");
+}
+
+/// Another window answered the last question that stands here, and that message lies in the hole. Once it is there the question
+/// does not say the answer as well.
+#[test]
+fn a_question_whose_answer_lay_in_a_hole_does_not_say_it_twice() {
+    let mut w = World::new(1);
+    w.all[0].page = 10;
+    let t = w.thread(0, "Long");
+    let line = |n: usize| Body::Words { text: format!("Line {n}"), done: true };
+    (0..5).for_each(|n| _ = w.all[0].add(t, line(n)));
+    let id = w.asks(0, t, "Which one?");
+    w.rest();
+    w.app.desk.reads_above(t, true);
+    w.away(0);
+    let mut ask = w.all[0].file.items[&t].iter().find(|it| it.id.0 == id.0).unwrap().clone();
+    if let Body::Ask(ask) = &mut ask.body {
+        ask.state = AskState::Answered(Answer::Words("Both".into()));
+    }
+    w.all[0].write(vec![], vec![ask]);
+    w.all[0].add(t, line(5));
+    w.all[0].add(t, i_say("You asked: Which one?\nMy answer: Both"));
+    (6..100).for_each(|n| _ = w.all[0].add(t, line(n)));
+    // Each step looks whether a row changed and nobody was told.
+    w.rest();
+    assert_eq!(w.all[0].holes, 1);
+    let mut fresh = App::new(1, 2);
+    fresh.settle(&mut w.all, &mut w.rng);
+    fresh.desk.go(View::Thing(t));
+    fresh.settle(&mut w.all, &mut w.rng);
+    while fresh.desk.around(t).older {
+        fresh.desk.scrolled_up(t);
+        fresh.settle(&mut w.all, &mut w.rng);
+    }
+    let says = |app: &App| -> Vec<String> { app.desk.talk(t).map(|it| format!("{:?}", it.is)).collect() };
+    assert_eq!(says(&w.app), says(&fresh));
+}

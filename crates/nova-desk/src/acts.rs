@@ -346,9 +346,9 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Waiting { does, .. }, Row::Thing(it)) => match does {
             DoWaiting::Order { items } => it.waiting.order.clone_from(items),
             DoWaiting::Hold { item, by, draft } if it.waiting.held.as_ref().is_none_or(|it| it.by == *by) => {
-                let draft = draft.clone();
-                it.waiting.held =
-                    Some(Box::new(Held { item: *item, by: *by, at, draft, done: false, read: false, was: None }));
+                let (draft, done, read) = (draft.clone(), false, false);
+                let kept = it.waiting.held.as_ref().filter(|it| it.item == *item).and_then(|it| it.agreed().cloned());
+                it.waiting.held = Some(Box::new(Held { item: *item, by: *by, at, draft, done, read, was: None, kept }));
             }
             DoWaiting::Keep { item, by, .. } | DoWaiting::LetGo { item, by } => {
                 it.waiting.held.take_if(|it| it.item == *item && it.by == *by);
@@ -1907,7 +1907,7 @@ impl Desk {
     pub(crate) fn settle_acts(&mut self) {
         for about in std::mem::take(&mut self.answered) {
             let Some(slip) = self.slips.get_mut(&about) else { continue };
-            if !self.hosts[slip.h].listed() || self.chats.iter().any(|c| c.thing.0 == about && c.coming()) {
+            if !self.hosts[slip.h].listed() || self.chats.iter().any(|c| c.thing.0 == about && c.lacks()) {
                 self.answered.insert(about);
                 continue;
             }
