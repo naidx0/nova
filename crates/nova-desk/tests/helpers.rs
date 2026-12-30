@@ -334,3 +334,73 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     assert_eq!(app.desk.thing(id).unwrap().name, "Copy");
     assert_eq!(app.desk.helpers_of(boss).len(), 2);
 }
+
+/// It wants a window of the computer on which it works. A yes to that is given there: here stand one line and the way there,
+/// and nothing here gives one, neither the box nor the Inbox. At its own computer it is asked as ever.
+#[test]
+fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
+    use nova_desk::{Need, relay::Next};
+    use nova_model::{Answer, Ask, AskId, AskKind, AskState, Body, Choice, ItemId, Wants};
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    hosts.iter_mut().for_each(|it| it.calm = true);
+    let (here, there) = (hosts[0].space("Shop"), hosts[1].space("Till"));
+    let boss = hosts[0].thread(here, "Boss");
+    let id = hosts[1].thread(there, "Clerk");
+    hosts[1].change(id, |t| (t.from, t.mark) = (Some(boss), Mark::Asks));
+    let mut copy = hosts[1].things().into_iter().find(|it| it.id == id).unwrap();
+    (copy.workspace, copy.on) = (here, Some(Box::new(elsewhere("Mac mini"))));
+    hosts[0].put(copy.clone());
+    let options = ["Lend it", "Do not lend it"].map(|it| Choice { label: it.into(), note: String::new() }).to_vec();
+    let ask = AskId(hosts[1].id());
+    let asked = Ask {
+        id: ask,
+        kind: AskKind::Choice { options, many: false, free: false },
+        text: "May I use the window \"Invoices\"?".into(),
+        why: "The numbers are only there.".into(),
+        window: Some("Invoices".into()),
+        needs: None,
+        would: None,
+        helper: None,
+        wants: Wants::Leave,
+        state: AskState::Open,
+    };
+    let mut item = hosts[1].item(id, None, Body::Ask(asked.clone()));
+    item.id = ItemId(ask.0);
+    hosts[1].write(vec![], vec![item]);
+    let (mut app, mut rng) = (App::new(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    app.desk.go(View::Thing(id));
+    app.settle(&mut hosts, &mut rng);
+    let line = |app: &App| app.desk.stands_at(id).map(|it| (it.head, it.says, it.next));
+    let waits =
+        ("Waits for a yes at Mac mini".to_owned(), "May I use the window \"Invoices\"?".to_owned(), Next::Waits);
+    assert_eq!(line(&app), Some(waits.clone()));
+    assert!(app.desk.questions(id).is_empty());
+    // Another one of the same session asks what is answered here. It does not stand behind the first one.
+    let near = hosts[0].thread(here, "Near");
+    hosts[0].change(near, |t| (t.from, t.mark) = (Some(boss), Mark::Asks));
+    let mut item = hosts[0].item(near, None, Body::Ask(Ask { window: None, ..asked }));
+    item.at += 1_000;
+    hosts[0].write(vec![], vec![item]);
+    app.desk.go(View::Thing(boss));
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(app.desk.who_asks(boss), near);
+    app.desk.go(View::Thing(id));
+    app.settle(&mut hosts, &mut rng);
+    app.desk.answer(id, ask, Answer::Picked(vec![0]));
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app), Some(waits.clone()), "nothing was answered");
+    assert!(app.desk.needs().contains(&Need::Asks(id)), "but the person hears of it");
+    let card = app.desk.card(Need::Asks(id), None).unwrap();
+    assert_eq!((&*card.title, &*card.reason), (&*waits.1, "Waits for a yes at Mac mini."));
+    assert!(card.answers.is_empty() && card.own.is_none() && card.opens.is_some(), "{card:?}");
+
+    copy.on.as_mut().unwrap().away = Some(5);
+    hosts[0].put(copy.clone());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app).unwrap().0, "Mac mini is away");
+    copy.on.as_mut().unwrap().away = None;
+    hosts[0].put(copy);
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app), Some(waits));
+}

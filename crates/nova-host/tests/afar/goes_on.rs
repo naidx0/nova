@@ -5,7 +5,7 @@ use super::*;
 use nova_model::Fares;
 
 /// Six parts, each with what came of it. It holds after the fourth, and what it does then comes too late.
-fn six() -> String {
+pub fn six() -> String {
     let names = ["One", "Two", "Three", "Four", "Five", "Six"];
     let plan = |done: usize| {
         let all = names.iter().enumerate().map(|(i, it)| format!("{}{it}", if i < done { "+" } else { "" }));
@@ -25,12 +25,12 @@ fn six() -> String {
 }
 
 /// The computer of whoever is stopped lets it go on from its fourth part.
-fn lets_go(it: &Two, which: usize) {
+pub fn lets_go(it: &Two, which: usize) {
     std::fs::write(it.folders[which].path().join("go"), "").unwrap();
 }
 
 /// A helper on the second computer that has four of six parts, and that computer is away.
-async fn four_of_six(it: &Two, near: &mut Seat, far: &mut Seat) -> ThingId {
+pub async fn four_of_six(it: &Two, near: &mut Seat, far: &mut Seat) -> ThingId {
     near.open(it.boss);
     asks(near, it.boss, &starts("Prices", &six())).await;
     let old = helper(far, it.boss, "Prices").await.id;
@@ -117,11 +117,11 @@ fn place(all: &[Place], name: &str) -> HostId {
 }
 
 /// How often each part stands in what its session hears.
-fn count(text: &str, words: &str) -> usize {
+pub fn count(text: &str, words: &str) -> usize {
     text.matches(words).count()
 }
 
-async fn quiet(seat: &mut Seat) {
+pub async fn quiet(seat: &mut Seat) {
     let more = async { while seat.hear().await.is_ok() {} };
     let _ = timeout(Duration::from_millis(1_200), more).await;
 }
@@ -414,4 +414,26 @@ async fn after_a_new_start_only_what_is_missing_is_asked_for() {
     let all = came(&near, it.boss);
     assert_eq!(all.len(), 1, "{all:?}");
     assert!((1..=4).all(|n| count(&all[0], &format!("costs {n} euros")) == 1), "{}", all[0]);
+}
+
+/// A yes for always, given at one computer, is none at the next. There it asks anew, and it may what may be done there.
+#[tokio::test]
+async fn a_yes_that_was_given_there_is_asked_again_here() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Asks) }).await;
+    let words = "say One costs 1 euros\nplan +One, Run rm -r old\nask rm -r old\nhold\nsay It is gone";
+    asks(&mut near, it.boss, &starts("Prices", words)).await;
+    let old = helper(&mut far, it.boss, "Prices").await.id;
+    until_row(&mut near, old, "it asks there", |it| it.mark == Mark::Asks).await;
+    near.open(old);
+    until(&mut near, "the question", |s| question(s, old).is_some()).await;
+    let ask = question(&near, old).unwrap();
+    near.does(Act::Answer { ask, answer: Answer::AllowAlways }).await;
+    until_row(&mut near, old, "it goes on there", |it| it.busy() && it.mark != Mark::Asks && it.allowed).await;
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    let row = until_row(&mut near, new, "it asks here", |it| it.mark == Mark::Asks).await;
+    assert!(!row.allowed && row.on.is_none(), "{row:?}");
+    until_told(&it, 0, "rights Asks").await;
 }

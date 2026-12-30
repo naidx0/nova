@@ -788,6 +788,7 @@ impl Engine {
                     | Get::Shared { .. }
                     | Get::Folders(_)
                     | Get::Places(_)
+                    | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
@@ -1580,6 +1581,7 @@ impl Link {
             | Down::Again { .. }
             | Down::SetHere(_)
             | Down::PageCut { .. }
+            | Down::ShowLent { .. }
             | Down::PageMay { .. } => true,
             Down::Devices(_)
             | Down::Plans(_)

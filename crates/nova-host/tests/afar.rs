@@ -30,6 +30,7 @@ use tokio::{
 /// What of these computers meets the other pieces of Nova.
 mod folders;
 mod goes_on;
+mod line_ends;
 mod models;
 mod people;
 mod programs;
@@ -184,7 +185,28 @@ impl Outside for Paired {
     }
 }
 
-struct Gate(mpsc::Receiver<Accepted>, Option<Arc<Wire>>);
+struct Nobody;
+
+impl Outside for Nobody {
+    fn look(&self) -> Later<'_, io::Result<Option<Way>>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// The second one: whether the first one may still come in.
+struct LetsIn(Arc<Wire>);
+
+impl Outside for LetsIn {
+    fn look(&self) -> Later<'_, io::Result<Option<Way>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn lets_in(&self, _: &str) -> bool {
+        self.0.paired.load(SeqCst)
+    }
+}
+
+struct Gate(mpsc::Receiver<Accepted>, Arc<dyn Outside>);
 
 impl Door for Gate {
     fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>> {
@@ -196,7 +218,7 @@ impl Door for Gate {
     }
 
     fn outside(&self) -> Option<Arc<dyn Outside>> {
-        self.1.clone().map(|wire| Arc::new(Paired(wire)) as _)
+        Some(self.1.clone())
     }
 }
 
@@ -238,7 +260,7 @@ fn agents(folder: &Path) -> Vec<Arc<dyn nova_agents::Agent>> {
 fn engine(
     folder: &Path,
     name: &str,
-    wire: Option<Arc<Wire>>,
+    outside: Arc<dyn Outside>,
     more: &[Arc<dyn nova_agents::Agent>],
 ) -> (mpsc::Sender<Accepted>, Within) {
     let mut agents = agents(folder);
@@ -259,7 +281,7 @@ fn engine(
         keys: None,
     };
     let (door, take) = mpsc::channel(4);
-    (door, Within::new(options, Some(Box::new(Gate(take, wire)))))
+    (door, Within::new(options, Some(Box::new(Gate(take, outside)))))
 }
 
 struct Two {
@@ -336,8 +358,9 @@ impl Two {
     }
 
     fn starts(&mut self, which: usize) {
-        let wire = (which == 0).then(|| self.wire.clone());
-        let (door, host) = engine(self.folders[which].path(), &self.names[which], wire, &self.more[which]);
+        let wire = self.wire.clone();
+        let outside: Arc<dyn Outside> = if which == 0 { Arc::new(Paired(wire)) } else { Arc::new(LetsIn(wire)) };
+        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which]);
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
@@ -969,7 +992,7 @@ async fn at_rest_nothing_goes_round() {
     const SOME: Duration = Duration::from_secs(5);
     let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
     let folder = tempfile::tempdir().unwrap();
-    let (_door, alone) = engine(folder.path(), "Alone", None, &[]);
+    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[]);
     let seat = house::here(folder.path()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before = rounds();
@@ -1252,7 +1275,8 @@ async fn what_was_brought_goes_with_its_last_helper() {
     assert!(it.shop(1).join("till.txt").exists());
 }
 
-/// The person takes that computer away and gives it back. Its helper stands here again as it does there, and hears more.
+/// The person takes that computer away and gives it back. Its helper was stopped there and does not go on by itself. It stands
+/// here again as it does there, and hears more.
 #[tokio::test]
 async fn a_computer_that_is_paired_again_has_its_helpers_again() {
     let (it, mut near, mut far) = Two::new().await;
@@ -1263,9 +1287,10 @@ async fn a_computer_that_is_paired_again_has_its_helpers_again() {
     it.wire.paired.store(false, SeqCst);
     until_row(&mut near, id, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
     it.wire.paired.store(true, SeqCst);
-    until_row(&mut far, id, "done there", |it| !it.busy() && it.line == "Found it").await;
+    let is_stopped = |it: &Thing| matches!(it.stands(0), Fares::Stopped { .. });
+    until_row(&mut far, id, "it is stopped there", is_stopped).await;
     // Nova sees it by itself.
-    until_row(&mut near, id, "done here", |it| !it.on.as_ref().unwrap().lost && it.line == "Found it").await;
+    until_row(&mut near, id, "it is here again", |it| !it.on.as_ref().unwrap().lost && is_stopped(it)).await;
     asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say More"}))).await;
     until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "More").await;
 }

@@ -607,7 +607,7 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.window.nova.act(|d| d.stop(first));
     b.until("it is stopped", |s| s.says(".talk-relay").contains("Stopped4 of 6 done, next: Five"));
     assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE], "it goes on here with a word in its box");
-    b.shots("relay-stopped", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    b.in_all_looks("relay-stopped");
     off.send(()).unwrap();
     b.until("it is away", |s| s.says(".talk-relay").contains("Desk is away4 of 6 done, next: Five"));
     assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE]);
@@ -646,6 +646,50 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     let said = b.each(".row-answer").pop().unwrap();
     assert_eq!(said.matches("costs 4 euros").count(), 1, "{said}");
     assert!(!said.contains("Five costs"), "{said}");
+}
+
+/// It wants a window of the computer on which it works. The other one says in one line that it waits for a yes there and has
+/// no button that says one, only the way there: a press brings its session in front on that computer, where it is asked.
+#[test]
+fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
+    let book = MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    let (mut b, _) = joined(&mut a, &book);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    b.until("the question is over", |s| s.says(".yes-done") == "Done");
+    b.run(1_500.0);
+    b.press("#settings-close");
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let borrow = "tool borrow {\\\"window\\\": \\\"Invoices\\\", \\\"why\\\": \\\"The numbers are only there.\\\"}";
+    b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Clerk\", \"words\": \"{borrow}\"}}"));
+    let boss = b.window.nova.here().unwrap();
+    let helper = |s: &Screen| s.window.nova.desk.helpers_of(boss).first().and_then(|it| it.thing);
+    b.until("it is there", |s| helper(s).is_some());
+    let clerk = helper(&b).unwrap();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(clerk)));
+    let waits = "Waits for a yes at DeskMay I use the window \"Invoices\"?";
+    b.until("one line says so", |s| s.says(".talk-relay").starts_with(waits));
+    assert!(b.all(".question").is_empty(), "nothing here says yes");
+    assert_eq!(b.each(".talk-relay button"), ["Show it there"]);
+    b.in_all_looks("yes-there");
+
+    a.until("the session is known there", |s| s.window.nova.desk.thing(clerk).is_some());
+    assert_ne!(a.window.nova.here(), Some(clerk));
+    b.press(".talk-relay [data-does=\"shows\"]");
+    for _ in 0..200 {
+        a.run(16.0);
+        b.run(16.0);
+        if a.window.nova.here() == Some(clerk) && b.window.nova.note().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Open on Desk now. Say yes there")));
+    a.until("it is asked there", |s| s.each(".question .pill") == ["Lend it", "Do not lend it"]);
+    a.in_all_looks("yes-here");
+    a.press(".question .pill:not(.main)");
+    b.until("it goes on by itself", |s| s.all(".talk-relay").is_empty() && s.text().contains("Do not lend it"));
 }
 
 #[test]

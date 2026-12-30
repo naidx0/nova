@@ -185,6 +185,8 @@ pub struct Window {
     /// What agents want of a page here, and which of it nobody waits for any more.
     pub pages: Vec<PageAsk>,
     pub windows: Vec<WindowAsk>,
+    /// The windows that are to come in front, with the question that waits for it.
+    pub shows: Vec<(uuid::Uuid, LentId)>,
     /// What Nova does here.
     pub heres: Vec<tools::DoHere>,
     pub sets: Vec<tools::SetHere>,
@@ -259,6 +261,7 @@ impl Window {
             done: vec![],
             pages: vec![],
             windows: vec![],
+            shows: vec![],
             heres: vec![],
             sets: vec![],
             answered: HashSet::new(),
@@ -390,6 +393,7 @@ impl Window {
             Down::Waits(it) => (self.waits, self.waits_said) = (it, self.waits_said + 1),
             Down::Page(ask) => self.pages.push(ask),
             Down::Window(ask) => self.windows.push(ask),
+            Down::ShowLent { id, lent } => self.shows.push((id, lent)),
             Down::Here(it) => self.heres.push(it),
             Down::Again { page } => self.again.push(page),
             Down::SetHere(it) => self.sets.push(it),

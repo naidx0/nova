@@ -832,6 +832,14 @@ impl Screen {
         }
     }
 
+    /// In each of the four looks, narrow and wide.
+    pub fn in_all_looks(&mut self, name: &str) {
+        for look in nova_desk::Ground::ALL.into_iter().filter(|_| std::env::var_os("NOVA_PICTURES").is_some()) {
+            self.window.nova.act(|d| d.set("frame", look.key()));
+            self.shots(&format!("{name}-{}", look.key()), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+        }
+    }
+
     /// At rest and without the name of this computer. `NOVA_LOOK`: another look over ours, to choose between several without
     /// building each.
     pub fn still(&mut self, name: &str) {
