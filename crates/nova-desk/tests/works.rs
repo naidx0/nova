@@ -530,11 +530,109 @@ fn an_address_of_the_computer_itself_belongs_to_that_one() {
     let mut two = Two::new(&["Mac", "Desk"]);
     let own = || Reach::Address("http://localhost:3000/mcp".into());
     let (here, there) = (ServerId::new(), ServerId::new());
-    two.all[MAC].write(vec![Row::Server(server(here, own(), Broken))], vec![]);
-    two.all[DESK].write(vec![Row::Server(server(there, own(), Good))], vec![]);
+    let runs = |id, set| Row::Server(Server { login: None, ..server(id, own(), set) });
+    two.all[MAC].write(vec![runs(here, Broken)], vec![]);
+    two.all[DESK].write(vec![runs(there, Good)], vec![]);
     two.rest();
     let d = &two.app.desk;
     let at = |id| two.list.place(d, Line::Server(id)).at;
     assert_eq!((at(here), at(there)), (Where::SignIn, Where::There));
     assert_eq!(two.list.stands(d, Line::Server(there)).does, None);
+}
+
+/// One `turn`, as it runs before each picture, and all that the list asks for one. Each service is on all three computers.
+#[test]
+#[ignore = "a time to look at: with --release, before and after a change"]
+fn a_list_of_a_hundred_services_at_each_of_three_computers() {
+    let mut many = Two::new(&["Mac", "Desk", "Attic"]);
+    for at in 0..3 {
+        let one = |n: usize| {
+            let reach = match n % 4 {
+                0 => mailbox(&format!("shop{n}@fruit.invalid")),
+                _ => Reach::Address(format!("https://fruit{n}.invalid/mcp")),
+            };
+            Row::Server(server(ServerId::new(), reach, if (n + at).is_multiple_of(3) { SignedOut } else { Good }))
+        };
+        many.all[at].write((0..100).map(one).collect(), vec![]);
+    }
+    many.rest();
+    let d = &many.app.desk;
+    assert_eq!(many.list.rows().iter().filter(|it| matches!(it, Line::Server(_))).count(), 100);
+    let ms = |began: std::time::Instant| began.elapsed().as_secs_f64() * 1000.0;
+    let mut list = Connected::default();
+    let began = std::time::Instant::now();
+    list.turn(d, None, 1.0);
+    let first = ms(began);
+    let began = std::time::Instant::now();
+    (0..20).for_each(|_| drop(list.turn(d, None, 1.0)));
+    let turn = ms(began) / 20.0;
+    let began = std::time::Instant::now();
+    for _ in 0..20 {
+        let rows: usize = list.groups(d).iter().map(|it| it.1.len()).sum();
+        assert!(rows >= 100);
+        list.rows().iter().for_each(|row| drop((list.place(d, *row), list.stands(d, *row))));
+    }
+    println!("the first turn {first:.2} ms, the next {turn:.2} ms, what the rows say {:.2} ms", ms(began) / 20.0);
+}
+
+/// One signs in with the pointer on the row of the other computer. The new one takes its place when the pointer has left.
+#[test]
+fn a_row_does_not_change_into_the_one_of_this_computer_under_the_pointer() {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    let there = two.set(DESK, Kind::Service, Good).unwrap();
+    two.rest();
+    two.list.still = true;
+    let here = two.set(MAC, Kind::Service, Good).unwrap();
+    two.rest();
+    let (old, new) = (Line::Server(there), Line::Server(here));
+    let has = |two: &Two, row| two.list.rows().contains(&row);
+    assert!(has(&two, old) && !has(&two, new), "{:?}", two.list.rows());
+    let says = two.list.stands(&two.app.desk, old);
+    assert_eq!((&*says.about, says.does), ("1 tool for every agent", None), "only its place waits");
+    let group = two.list.groups(&two.app.desk).into_iter().find(|it| it.1.contains(&old)).unwrap().0;
+    assert_eq!(group, Where::There);
+    two.list.still = false;
+    two.rest();
+    assert!(!has(&two, old) && has(&two, new), "{:?}", two.list.rows());
+    assert_eq!(two.list.place(&two.app.desk, new).at, Where::Here);
+}
+
+/// One agent signed in with one account here and another one there is one row, and nobody shall take the other for this one.
+#[test]
+fn an_agent_with_another_account_there_says_both() {
+    let of = |name: &str| {
+        let one = |id: &str, name: &str| Account {
+            id: id.into(),
+            name: name.into(),
+            signed_in: Some(true),
+            sign_in: String::new(),
+            sign_out: String::new(),
+        };
+        let all = vec![one("", name), one("b", "Spare")];
+        AgentInfo { accounts: Some(Accounts { all, uses: String::new(), next: one("c", "") }), ..agent("codex", Good) }
+    };
+    let said = |here: AgentInfo, there: AgentInfo| {
+        let mut two = Two::new(&["Mac", "Desk"]);
+        two.all[MAC].agents.push(here);
+        two.all[DESK].agents.push(there);
+        two.rest();
+        works::accounts(&two.app.desk, Line::Agent(1))
+    };
+    assert_eq!(said(of("Work"), of("Home")), [(MAC, "Work".to_owned()), (DESK, "Home".to_owned())]);
+    assert_eq!(said(of("Work"), of("Work")), [], "it is the same one");
+    assert_eq!(said(of("Work"), agent("codex", Good)), [], "there nobody says one");
+}
+
+/// What a first page offers while nobody can answer here: who works now, on a computer that is on.
+#[test]
+fn a_first_page_offers_only_who_can_answer_now() {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    two.all[MAC].agents = vec![agent("codex", Missing), agent("grok", SignedOut), agent("claude", Good)];
+    two.all[DESK].agents =
+        vec![agent("codex", Good), agent("grok", SignedOut), agent("claude", Good), agent("omp", Good)];
+    two.rest();
+    let names = |two: &Two| works::lends(&two.app.desk).into_iter().map(|it| it.agent).collect::<Vec<_>>();
+    assert_eq!(names(&two), ["codex", "omp"], "neither who is here anyway nor who is signed out there");
+    two.app.cut(&mut two.all, DESK);
+    assert_eq!(names(&two), [""; 0], "it is away");
 }

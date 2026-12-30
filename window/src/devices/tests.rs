@@ -599,3 +599,46 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     let session = b.window.nova.here().unwrap();
     a.until("the session ran there", |s| s.window.nova.desk.thing(session).is_some());
 }
+
+/// It comes from anywhere, so it only fills in what one would paste. The digits and the yes stay with the person.
+#[test]
+fn a_pressed_link_opens_the_sheet_with_it_and_sends_nothing_before_the_sixth_digit() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    // In another program, as the system hands it on.
+    crate::setup::links(&mut b.window.nova, &[link.clone()]);
+    b.until("the sheet", |s| !s.all("#join-digits").is_empty());
+    b.run(300.0);
+    let value = |s: &Screen, id: &str| s.window.ui.input_value(s.one(id)).to_owned();
+    assert_eq!((value(&b, "#join-link"), value(&b, "#join-digits")), (link.clone(), String::new()));
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-digits")));
+    b.types(&digits[..5]);
+    b.run(300.0);
+    assert!(matches!(b.window.nova.see::<Devices>().step, Step::Join { busy: false }), "five are not enough");
+    assert_eq!((b.window.nova.roads().len(), a.window.nova.see::<Devices>().any()), (1, false));
+
+    // Pressed in a talk, it is the same, and what was typed for another link is gone.
+    let thing = b.window.nova.desk.front().thing().unwrap_or_default();
+    crate::talk::follow(&mut b.window.nova, thing, &super::tests::link());
+    b.run(64.0);
+    assert_eq!((value(&b, "#join-link"), value(&b, "#join-digits")), (super::tests::link(), String::new()));
+    crate::setup::links(&mut b.window.nova, &["nova://join/#5d5d".into()]);
+    b.run(64.0);
+    assert_eq!(b.says(".device-trouble"), "This link is not whole. Copy it once more");
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-link")));
+
+    // Pressed where it was made, it leaves the digits as they are.
+    crate::setup::links(&mut a.window.nova, &[link.clone()]);
+    a.run(64.0);
+    assert_eq!(
+        (a.says("#device-digits"), a.window.nova.note()),
+        (digits.clone(), Some("This link is for the other computer"))
+    );
+
+    crate::setup::links(&mut b.window.nova, &[link]);
+    b.run(64.0);
+    b.types(&digits);
+    b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
+}
