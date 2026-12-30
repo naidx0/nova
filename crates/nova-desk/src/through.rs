@@ -146,6 +146,9 @@ pub struct Through {
     letters: HashMap<DecisionId, String>,
     pub whole: Option<DecisionId>,
     writes: Option<Writes>,
+    /// The letter of the answer that one writes, and what Nova wrote to it, as they were while one could answer it. Of one that
+    /// is done the desk keeps no words.
+    letter: Option<(DecisionId, Card, String)>,
     likely: Option<DecisionId>,
     /// What stood on the button that it asks about.
     about: String,
@@ -185,6 +188,12 @@ impl Through {
 
     pub fn writes(&self) -> Option<Writes> {
         self.writes
+    }
+
+    /// One writes an answer to this letter, and meanwhile it was answered or cleared elsewhere.
+    pub fn too_late(&self, d: &Desk) -> Option<DecisionId> {
+        let Some(Writes::Reply(id)) = self.writes else { return None };
+        d.decision(id).filter(|it| it.busy || it.state != Decided::Open).map(|it| it.id)
     }
 
     pub fn marks(&self) -> &[Need] {
@@ -263,6 +272,13 @@ impl Through {
     /// Everything the keys can go to.
     fn places(&self, d: &Desk) -> Vec<At> {
         let mut all = self.each(d);
+        // Whoever writes an answer to one goes on in it, whatever became of its line.
+        if let Some(Writes::Reply(id)) = self.writes {
+            let at = At::Need(Need::Decision(id));
+            all.extend(
+                Some(at).filter(|at| !all.contains(at) && self.wrote_to(id).is_some() && d.decision(id).is_some()),
+            );
+        }
         all.extend(self.away(d).into_iter().map(|(_, need)| At::Away(need)));
         all
     }
@@ -275,6 +291,7 @@ impl Through {
 
     pub fn card(&self, d: &Desk, at: At) -> Option<Card> {
         match at {
+            At::Need(Need::Decision(id)) if self.too_late(d) == Some(id) => self.wrote_to(id).map(|it| it.1.clone()),
             At::Need(need) => {
                 let own = if let Need::Decision(id) = need { self.letters.get(&id) } else { None };
                 let mut card = d.card(need, own.map(|it| &**it))?;
@@ -296,7 +313,23 @@ impl Through {
     /// The answer to a letter as it would go now.
     pub fn words(&self, d: &Desk, id: DecisionId) -> String {
         let own = self.letters.get(&id).cloned();
-        own.unwrap_or_else(|| d.decision(id).map(|it| it.draft.clone()).unwrap_or_default())
+        own.or_else(|| self.wrote_to(id).map(|it| it.2.clone()))
+            .unwrap_or_else(|| d.decision(id).map(|it| it.draft.clone()).unwrap_or_default())
+    }
+
+    fn wrote_to(&self, id: DecisionId) -> Option<&(DecisionId, Card, String)> {
+        self.letter.as_ref().filter(|it| it.0 == id)
+    }
+
+    /// While one writes it is kept as it is, until it is too late.
+    fn keeps_letter(&mut self, d: &Desk) {
+        let Some(Writes::Reply(id)) = self.writes else { return self.letter = None };
+        if self.too_late(d).is_none()
+            && let Some(it) = d.decision(id)
+        {
+            let card = self.card(d, At::Need(Need::Decision(id)));
+            self.letter = card.map(|card| (id, card, it.draft.clone()));
+        }
     }
 
     /// The answer to this letter as one knows it at a glance, when it can go as it is.
@@ -390,7 +423,11 @@ impl Through {
         if says != self.says.0 {
             self.says = (says, now);
         }
-        self.letters.retain(|id, _| d.decision(*id).is_some_and(|it| it.state == Decided::Open));
+        let writes = self.writes;
+        self.letters.retain(|id, _| {
+            writes == Some(Writes::Reply(*id)) || d.decision(*id).is_some_and(|it| it.state == Decided::Open)
+        });
+        self.keeps_letter(d);
         self.just.iter().map(|it| it.until).min()
     }
 
@@ -657,6 +694,9 @@ impl Through {
 
     /// It goes to who wrote, once, and nobody can take it back.
     fn send(&mut self, d: &mut Desk, id: DecisionId) -> Then {
+        if self.too_late(d) == Some(id) {
+            return Then::Nothing;
+        }
         match d.decision(id).map_or(Letter::Final, |it| letter(it, self.letters.get(&id).map(|it| &**it))) {
             Letter::Ready => {}
             Letter::Gap => return Then::Say("First say what stands in the brackets."),
