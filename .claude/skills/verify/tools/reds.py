@@ -16,7 +16,7 @@ for job in json.loads(gh(f"repos/naidx0/nova/actions/runs/{sys.argv[1]}/jobs?per
     if job["conclusion"] in ("success", "skipped") or job["name"] == "tells": continue
     log = re.sub(r"\x1b\[[0-9;]*m", "", gh(f"repos/naidx0/nova/actions/jobs/{job['id']}/logs"))
     ends = [l.split("Summary", 1)[1].strip() for l in log.splitlines() if "Summary [" in l]
-    reds = {f"{a} {b}" for a, b in re.findall(r"\b(?:FAIL|TIMEOUT|SIGABRT|SIGSEGV|ABORT)\s+\[[^\]]*\]\s+(?:\([^)]*\)\s+)?(\S+)\s+(\S+)", log)}
+    reds = {f"{a} {b}" for a, b in re.findall(r"\b(?:FAIL|TIMEOUT|SIGABRT|SIGSEGV|ABORT)(?:\s*\+\s*LEAK)?\s+\[[^\]]*\]\s+(?:\([^)]*\)\s+)?(\S+)\s+(\S+)", log)}
     print("==", job["name"][:100], job["conclusion"], "|", ends[-1] if ends else "ended before its tests: read its log")
     new += not reds
     for red in sorted(reds):
