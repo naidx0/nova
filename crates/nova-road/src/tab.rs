@@ -25,6 +25,12 @@ mod small;
 mod talk;
 pub use {inbox::Inbox, prints::Prints, reading::Reading, small::Small};
 
+#[cfg(test)]
+thread_local! {
+    /// How many sessions and how many rows of a talk were made for the page so far.
+    pub static MADE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
@@ -540,6 +546,8 @@ fn left(desk: &Desk, line: &Left) -> Option<Value> {
 
 fn thread(desk: &Desk, id: ThingId) -> Option<Value> {
     let view = thread_view(desk, id)?;
+    #[cfg(test)]
+    MADE.set((MADE.get().0 + 1, MADE.get().1));
     let look = desk.look(view);
     let (entry, thing) = (desk.entry(id), desk.thing(id));
     let sign = if desk.waits(id) { Sign::NeedsYou } else { look.sign };

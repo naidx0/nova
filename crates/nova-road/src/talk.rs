@@ -31,6 +31,8 @@ pub fn from<'a>(desk: &'a Desk, who: &'a Who) -> Option<&'a str> {
 
 pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<Value> {
     let row = desk.row(thread, at)?;
+    #[cfg(test)]
+    super::MADE.set((super::MADE.get().0, super::MADE.get().1 + 1));
     // The last of what agents said leads to all of it.
     let follows = (desk.follows_at(thread) == Some(row.id.item)).then(|| desk.follows(thread));
     let mut shown = match row.is {
