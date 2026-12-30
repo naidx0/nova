@@ -555,6 +555,77 @@ async fn a_mailbox_that_is_only_cut_off_stays_with_its_letters_and_says_so() {
     assert_eq!(wrong(&seen), "", "{seen:?}");
 }
 
+const PEARS: &str = "From: Ada <ada@example.com>\nSubject: Pears\n\nThey are ripe.\n";
+
+fn is_cut_off(w: &Window, id: ServerId) -> bool {
+    matches!(w.servers[&id].works, Works::No(_))
+}
+
+/// A laptop wakes before its Wi-Fi. The one look that failed was the last one until the person looked into Connections.
+#[tokio::test]
+async fn a_mailbox_that_nobody_reached_for_a_while_brings_letters_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    let card = |title: &'static str| move |w: &Window| w.decisions.iter().any(|it| it.title == title);
+    s.w.until("the first letter", card("Paper")).await;
+
+    post.goes_away(true);
+    s.w.until("nobody reaches it", |w| is_cut_off(w, id)).await;
+    // Whatever is tried in vain meanwhile says nothing new, and each new word would make everything look outside.
+    let rev = s.w.servers[&id].rev;
+    s.w.wait(1_500).await;
+    assert_eq!(s.w.servers[&id].rev, rev);
+
+    post.comes(PEARS);
+    post.goes_away(false);
+    s.w.until("it works again", |w| w.servers[&id].works == Works::Yes).await;
+    s.w.until("the letter that came meanwhile", card("Pears")).await;
+}
+
+/// The rounds are as seldom here as in the real one.
+#[tokio::test]
+async fn who_looks_for_what_is_new_hears_of_a_mailbox_that_is_there_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    post.goes_away(true);
+    s.w.ok(Act::Server(DoServer::Try { id })).await;
+    s.w.until("nobody reaches it", |w| is_cut_off(w, id)).await;
+    post.comes(PEARS);
+    post.goes_away(false);
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    assert!(seen.talks.iter().any(|it| it.title == "Pears"), "{seen:?}");
+    assert_eq!(s.w.servers[&id].works, Works::Yes);
+}
+
+/// Who says a wrong password again and again is shut out of the mailbox in the end.
+#[tokio::test]
+async fn a_password_that_a_mailbox_did_not_take_is_not_said_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    post.password("other");
+    s.w.ok(Act::Server(DoServer::Try { id })).await;
+    s.w.until("it is not taken", |w| is_cut_off(w, id)).await;
+    let said = || post.heard().iter().filter(|it| *it == "LOGIN").count();
+    let before = said();
+    s.w.wait(1_500).await;
+    s.asked(AskBrain::Now).await;
+    assert_eq!(said(), before);
+}
+
 /// "Agents may read it" was said when it opened only the tools of a mailbox. It opens no three months of letters, and sends
 /// nothing: both are asked for with their own words.
 #[tokio::test]

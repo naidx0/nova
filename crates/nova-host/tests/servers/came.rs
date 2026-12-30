@@ -293,6 +293,25 @@ async fn letters_that_wait_still_wait_while_their_server_has_no_tools() {
     assert_eq!(looks(&mut w, brain::Which::Open).await, [paper, urgent]);
 }
 
+/// A minute without a network, and nothing came in from there any more until somebody pressed.
+#[tokio::test]
+async fn a_service_that_nobody_reached_for_a_while_is_read_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let mut linear = Service::linear(&[issue(1, 5)], &json!([])).await;
+    linear.shop.behave("only-listed\nsame-port");
+    let id = linear.add(&mut w, at).await;
+    w.until("the first", |w| came(w, "linear").len() == 1).await;
+    _ = linear.at.0.kill();
+    _ = linear.at.0.wait();
+    w.until("nobody reaches it", |w| matches!(w.servers[&id].works, Works::No(_))).await;
+    linear.says(&json!({"list_issues": {"issues": [issue(1, 5), issue(2, 1)]}, "list_comments": []}));
+    linear.at = Address::new(&linear.shop).await;
+    w.until("the one that came meanwhile", |w| came(w, "linear").len() == 2).await;
+}
+
 /// The rounds are as seldom here as in the real one, and what is connected again is looked at at once.
 #[tokio::test]
 async fn an_agent_finds_what_has_a_card_at_once() {
