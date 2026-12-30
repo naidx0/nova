@@ -164,6 +164,7 @@ fn a_program_that_answers_slowly_has_not_failed() {
     // It says `did` first. Written before it hangs, the answer below would be lost.
     let hangs = std::fs::read(s.folder().join("hangs")).unwrap();
     s.until("it signs out", |s| std::fs::read(s.folder().join("agents.json")).is_ok_and(|it| it == hangs));
+    // From then on it was given eight seconds.
     s.until("its command is over", |s| {
         let nova = &s.window.nova;
         nova.desk.things().any(|it| crate::terminal::rests(nova, it.id))
