@@ -123,6 +123,7 @@ mod tests {
     fn the_way_to_the_program_stands_in_the_service_as_it_is() {
         let text = text(Path::new("/home/a b/100%/no\"va"));
         assert!(text.contains("\nExecStart=\"/home/a b/100%%/no\\\"va\" serve\n"), "{text}");
+        assert!(text.contains("\nOOMPolicy=continue\n"), "one command that takes too much memory ends all sessions");
         assert!(!text.contains("User="), "it is the service of an ordinary user");
     }
 }
