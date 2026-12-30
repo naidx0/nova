@@ -64,7 +64,10 @@ const FILES: [(&str, &str); 7] = [
         if (['#list', '#hidden'].includes(location.hash)) {
           const list = Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('own.html') });
           const at = document.createElement('div');
-          list.onload = () => list.focus();
+          list.onload = () => {
+            list.focus();
+            document.body.append(Object.assign(document.createElement('p'), { id: 'has', textContent: document.activeElement.localName }));
+          };
           document.body.append(at);
           (location.hash === '#list' ? at : at.attachShadow({ mode: 'closed' })).append(list);
         }
@@ -394,14 +397,16 @@ fn what_an_extension_shows_in_a_page_is_not_there_for_an_agent() {
     let why = w.fails(page, r#"press("css=iframe")"#);
     assert!(why.contains("Nothing was pressed: an extension of the person"), "{why}");
     assert!(w.fails(page, "picture()").contains("There is no picture"));
-    let keys = |page| w.fails(page, r#"key("Enter")"#);
-    assert!(keys(page).contains("the keyboard is in what an extension"), "{}", keys(page));
+    let keys = |page| w.asks(page, r#"waitFor("css=#has"); say(read("css=#has")); key("Enter")"#);
+    let (end, why, _) = keys(page);
+    assert!(end == End::Failed && why.contains("the keyboard is in what an extension"), "{end:?} {why}");
     let page = w.open("/count#hidden");
     w.until("the extension to write", || hat(&w, page).is_some());
     w.wait(Duration::from_secs(1));
     assert!(!w.does(page, &format!("return {all}")).contains("ords of its own"));
     assert!(w.fails(page, "picture()").contains("There is no picture"));
-    assert!(keys(page).contains("the keyboard is in what an extension"), "{}", keys(page));
+    let (end, why, _) = keys(page);
+    assert!(end == End::Failed && why.contains("the keyboard is in what an extension"), "{end:?} {why}");
     // Where there is none everything is as ever.
     w.does(page, &format!(r#"goto("{}"); key("Escape")"#, w.site.at("/")));
     let (_, said, pictures) = w.asks(page, "picture()");
