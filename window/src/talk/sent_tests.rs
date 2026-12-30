@@ -193,8 +193,9 @@ fn each(it: &Sent, seconds: usize) -> (f64, f64) {
 #[test]
 fn seen_from_another_computer_an_answer_is_a_few_whole_pictures() {
     let mut s = open(5, true);
-    let (pictures, _) = each(&sends(&mut s, 5, |_, _| ()), 5);
+    let (pictures, squares) = each(&sends(&mut s, 5, |_, _| ()), 5);
     assert!((3.0..=11.0).contains(&pictures), "{pictures} pictures a second for five at work");
+    assert!(pictures * squares < 120.0, "{squares} squares in each");
     let mut words = writes(&mut s);
     sends(&mut s, 1, &mut words);
     let (mut came, mut most, mut last) = (vec![], 0.0_f64, s.now);
@@ -252,4 +253,52 @@ fn seen_from_another_computer_what_opens_is_there_at_once() {
         assert!(!s.all(".sheet").is_empty());
         assert!(sent.pictures <= most && (afar || sent.pictures >= 7), "{} pictures, afar: {afar}", sent.pictures);
     }
+}
+
+/// What a person does is in the next picture, as at the screen itself. Only what moves by itself gives way.
+#[test]
+fn seen_from_another_computer_a_key_is_in_the_next_picture() {
+    let mut s = open(5, true);
+    let mut words = writes(&mut s);
+    s.press(".pane.on .talk .field");
+    for n in 0..40 {
+        words(&mut s, n);
+        if n % 4 == 0 {
+            s.types("n");
+        }
+        s.frame_at(s.now + 1000.0 / 60.0);
+        assert_eq!(s.typed(".pane.on .talk .field").matches('n').count(), n / 4 + 1);
+        assert_eq!(s.window.rate.most(&s.window.ui), None, "nothing is held back while somebody writes");
+    }
+}
+
+/// Somebody connects while an answer comes, and goes again: its words go on in their steps, and none come in a heap.
+#[test]
+fn who_connects_while_an_answer_comes_sees_no_heap() {
+    let mut s = open(1, false);
+    let mut words = writes(&mut s);
+    sends(&mut s, 2, &mut words);
+    let (mut long, mut most) = (s.says(".answer").len(), [0; 3]);
+    for n in 0..360 {
+        s.window.rate.far = (120..240).contains(&n);
+        words(&mut s, n + 120);
+        s.frame_at(s.now + 1000.0 / 60.0);
+        let now = s.says(".answer").len();
+        most[n / 120] = most[n / 120].max(now - long);
+        long = now;
+    }
+    let [before, during, after] = most;
+    assert!(during <= before * 3 && after <= before * 2, "{most:?} letters at the most in one picture");
+}
+
+/// Nova looks for it only in pictures that come for something else. So a window at rest wakes no more often for it.
+#[test]
+fn a_window_at_rest_is_not_woken_to_see_whether_somebody_looks_from_another_computer() {
+    let woken = [false, true].map(|afar| {
+        let mut s = open(0, afar);
+        s.jump(60_000.0);
+        s.run(2000.0);
+        crate::tests::costs(&mut s, false, 10.0)[0]
+    });
+    assert!(woken[1] <= woken[0], "woken {woken:?} times a second");
 }

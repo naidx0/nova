@@ -190,7 +190,8 @@ fn a_whole_path_in_an_answer_is_a_link() {
     std::fs::write(&file, "# Tea").unwrap();
     // The made up agent takes a backslash before an n for a new line.
     s.say(&format!("say See [the notes]({}:1).", file.display()).replace('\\', "/"));
-    s.until("a link", |s| !s.all(".answer a").is_empty());
+    // Its name is there before its address.
+    s.until("a link", |s| !s.all(".answer a:not(.link-comes)").is_empty());
     s.press(".answer a");
     s.until("the file", |s| !s.all(".file-column h1").is_empty());
 }

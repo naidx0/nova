@@ -1351,14 +1351,24 @@ impl Speaks {
             desk.behind(id);
         } else {
             let (said, exit) = (text(&over["output"]), over["exit_code"].as_i64());
+            // It ends one behind the turn after ten hours, and one for which its model set a time after that.
+            let clock = exit.is_none() && ["max_runtime", "timeout"].contains(&text(&over["signal"]));
             let state = match exit {
-                _ if over["explicitly_killed"] == true => CallState::CutOff,
+                _ if over["explicitly_killed"] == true || clock => CallState::CutOff,
                 Some(0) => CallState::Done,
                 _ => CallState::Failed,
             };
             self.background.remove(id);
             let report_exit = exit.filter(|_| update["will_wake"] == false);
-            desk.call(id, Call { state, report_exit, result: words::ran(said, exit), out: words::said(said), ..call });
+            let result = if clock {
+                let at = |name: &str| over[name]["secs_since_epoch"].as_i64();
+                let took = at("end_time").zip(at("start_time")).map(|(end, start)| (end - start).max(0) * 1_000);
+                nova_model::by_the_clock(took.or_else(|| desk.since(id)), &self.label)
+            } else {
+                words::ran(said, exit)
+            };
+            let unheard = clock && update["will_wake"] != true;
+            desk.call(id, Call { state, report_exit, unheard, result, out: words::said(said), ..call });
         }
         desk.runs_on(&self.background);
     }
@@ -1885,6 +1895,43 @@ mod tests {
         let call = json!({"name": "mcp_cupshop_draw", "title": "Draw", "kind": "other", "status": "completed", "content": [block]});
         let given = describe(&call, &desk);
         assert_eq!((given.tool.is_outside(), &*given.saw), (false, "iVBORw0KGgo="), "a tool of a server gave it");
+    }
+
+    /// Its own clock ends one behind the turn after ten hours. It wakes the session for that or says that it does not.
+    #[test]
+    fn a_command_of_grok_that_the_clock_ended_did_not_fail() {
+        for (signal, wakes, is) in [
+            (json!("max_runtime"), true, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("max_runtime"), false, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("timeout"), true, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("signal 9"), true, None),
+            (json!(null), true, None),
+        ] {
+            let label = "Grok Build".into();
+            let mut speaks =
+                Speaks { name: "grok".into(), label, session: "s1".into(), opened: true, ..Speaks::default() };
+            let mut desk = Desk::new(words::Folder::default());
+            desk.runs();
+            let mut hear = |method: &str, update: Value| {
+                speaks.hear(json!({"method": method, "params": {"sessionId": "s1", "update": update}}), &mut desk);
+            };
+            hear(
+                "session/update",
+                json!({"sessionUpdate": "tool_call", "toolCallId": "c", "title": "make", "kind": "execute", "status": "in_progress"}),
+            );
+            hear("_x.ai/task_backgrounded", json!({"sessionUpdate": "task_backgrounded", "tool_call_id": "c"}));
+            let snapshot = json!({"task_id": "c", "output": "half\n", "exit_code": null, "signal": signal,
+                "start_time": {"secs_since_epoch": 1_798_444_773, "nanos_since_epoch": 0},
+                "end_time": {"secs_since_epoch": 1_798_480_774, "nanos_since_epoch": 0}, "explicitly_killed": false});
+            hear("_x.ai/task_completed", json!({"task_snapshot": snapshot, "will_wake": wakes}));
+            let call = |it: &Event| if let Event::Call { call, .. } = it { Some(call.clone()) } else { None };
+            let last = desk.told().iter().filter_map(call).next_back().expect("its call");
+            let state = if is.is_some() { CallState::CutOff } else { CallState::Failed };
+            assert_eq!(last.state, state, "{signal}");
+            assert_eq!(last.result.contains("time limit"), is.is_some(), "{}", last.result);
+            assert!(is.is_none_or(|is| last.result == is), "{}", last.result);
+            assert_eq!(last.unheard, is.is_some() && !wakes, "who else tells the session of {signal}");
+        }
     }
 
     /// Grok says that it has the words, and reads them once its command is over. Stopped before that it never does.

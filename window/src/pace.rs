@@ -39,8 +39,17 @@ struct Afar;
 /// Milliseconds between two steps of words that come, seen from another computer. Remote Desktop sends 30 pictures a second at
 /// the most, and one with new words in it has to be through before the next.
 pub const AFAR: f64 = 1000.0 / 15.0;
-/// Seen from there so many pictures a second are enough for all that moves by itself.
-const MOST_AFAR: u32 = 30;
+/// And between two pictures of a sign.
+const SIGNS_AFAR: f64 = 2000.0 / 15.0;
+
+/// See `AFAR`. `NOVA_AFAR=<steps a second>` for the trial over Remote Desktop (`window/tests/afar.py`).
+pub fn step_afar() -> f64 {
+    #[cfg(feature = "measure")]
+    if let Some(many) = std::env::var("NOVA_AFAR").ok().and_then(|it| it.parse::<f64>().ok()) {
+        return 1000.0 / many;
+    }
+    AFAR
+}
 
 pub fn afar(doc: &Document) -> bool {
     doc.state::<Afar>(doc.root()).is_some()
@@ -51,9 +60,9 @@ pub fn at_once(doc: &Document) -> bool {
     doc.reduced_motion || afar(doc)
 }
 
-/// Milliseconds between two pictures of a sign. From afar every second step of words, so both come in one.
+/// Milliseconds between two pictures of a sign.
 pub fn signs(doc: &Document) -> f64 {
-    2.0 * if afar(doc) { AFAR } else { apart(doc) }
+    if afar(doc) { SIGNS_AFAR } else { 2.0 * apart(doc) }
 }
 
 /// The clock that signs go by. Seen from afar it stands between two of their pictures: one that comes for something else
@@ -95,7 +104,7 @@ pub fn words(doc: &mut Document) {
 
 /// Whether words come and come. Then each picture is drawn for those, and the system would save nothing with the signs.
 fn flows(doc: &Document) -> bool {
-    doc.state::<Words>(doc.root()).is_some_and(|it| doc.now - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
+    doc.state::<Words>(doc.root()).is_some_and(|it| it.1 - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
 }
 
 /// Whether nobody touched it for long. What changes by itself then does it in one picture.
@@ -304,9 +313,6 @@ impl Rate {
             || crate::glide::under_way(ui)
             || ui.input().pressed().is_some()
             || self.hand.is_some_and(|at| ui.now - at < HANDS);
-        if afar(ui) && !moves {
-            return Some(MOST_AFAR);
-        }
         (nth > 1.0 && !moves).then(|| (self.screen / nth - 0.02).ceil() as u32)
     }
 
@@ -374,6 +380,29 @@ mod tests {
 
     use crate::glide::{SLIDES, goes};
     use crate::tests::Screen;
+
+    /// The words of a short answer come in two pieces. A second after the first of them, and for as long as the two were apart,
+    /// Nova took its signs back from the system.
+    #[test]
+    fn two_pieces_of_words_are_no_stream() {
+        let mut s = Screen::new();
+        let (ui, begins) = (&mut s.window.ui, 10_000.0);
+        let root = ui.root();
+        let mut stream = |comes: &[f64], looks: f64| {
+            ui.take_state::<super::Words>(root);
+            for at in comes {
+                ui.now = begins + at;
+                super::words(ui);
+            }
+            ui.now = begins + looks;
+            super::flows(ui)
+        };
+        assert!(!stream(&[0.0, 300.0], 1100.0), "two pieces");
+        let often: Vec<_> = (0..=10).map(|tenth| f64::from(tenth) * 100.0).collect();
+        assert!(!stream(&often[..10], 950.0), "not yet for a second");
+        assert!(stream(&often, 1050.0) && stream(&often, 1900.0), "they come and come");
+        assert!(!stream(&often, 2100.0), "they rest");
+    }
 
     /// For a while after a person did something each picture counts. A line that was on its way when that ended went back once.
     #[test]

@@ -6,7 +6,7 @@ It makes a user of its own on this computer, lets a free client (FreeRDP) sign i
 that session, where it starts Nova with the pretend agent and works in it. What arrives is read from the client. It runs only on a
 computer of GitHub that is thrown away: it makes a user and opens Remote Desktop, which nobody wants at home.
 """
-import bisect, json, os, pathlib, re, secrets, shutil, statistics, subprocess, sys, time
+import bisect, collections, json, os, pathlib, queue, re, secrets, shutil, socket, statistics, subprocess, sys, threading, time
 
 WHO, WIDE, HIGH = "novaafar", 1600, 1000
 MSYS = pathlib.Path(r"C:\msys64")
@@ -29,7 +29,7 @@ def works(room):
     exes = sorted(room.glob("*/Nova.exe"))
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
-        env = {"LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
+        env = {"NOVA_AFAR": name.partition("-")[2], "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
         for it in ("local", "unseen"): (at / it).mkdir()
         win = hidden.Window([str(exe), "--control", str(7411 + n), "--data", str(at / "data"), "--pretend"], at / "log.txt", env).find()
         time.sleep(4)
@@ -63,22 +63,31 @@ def works(room):
             time.sleep(1)
 
         wheel = lambda n: win.wheel(WIDE // 2, HIGH // 2, 120 if n // 12 % 2 == 0 else -120)
+        goes = lambda how: (room / "line.txt").write_text(how)
+        goes("fast")
         begins("say " + "\\n\\n".join(f"Part {n} of what was said here, with words enough to fill a line or two of the talk and to be read." for n in range(60)))
         phase("at rest", 10)
-        do('click ".pane.on .talk .field"')
-        types("a key at rest")
-        phase("a wheel", 10, wheel)
-        begins("stream 14")
-        phase("an answer streams", 10)
-        time.sleep(4)
-        for _ in range(4): begins("sleep 600000")
-        begins("sleep 600000")
+        for how in ("fast", "slow"):
+            goes(how)
+            phase(f"a wheel, {how}", 10, wheel)
+        for how in ("fast", "slow"):
+            goes(how)
+            begins("stream 14")
+            phase(f"an answer streams, {how}", 10)
+            time.sleep(4)
+            do('click ".pane.on .talk .field"')
+            types(f"a key at rest, {how}")
+        goes("fast")
+        for _ in range(5): begins("sleep 900000")
         phase("five at work", 10)
-        do('click ".pane.on .talk .field"')
-        types("a key while five work")
-        begins("stream 14")
-        phase("five at work and an answer", 10)
-        time.sleep(4)
+        for how in ("fast", "slow"):
+            goes(how)
+            do('click ".pane.on .talk .field"')
+            types(f"a key while five work, {how}")
+            begins("stream 14")
+            phase(f"five and an answer, {how}", 10)
+            time.sleep(4)
+        goes("fast")
         line = None
         win.end()
         does("taskkill", "/f", "/im", "Nova.exe", may=True)
@@ -89,16 +98,68 @@ def works(room):
 
 # ---- on the side that looks
 
+class Line:
+    """Between the client and the service. `slow` is 10 Mbit a second and 15 ms each way, `fast` holds nothing back."""
+    def __init__(self, room):
+        self.says, self.slow = room / "line.txt", False
+        self.at = socket.create_server(("127.0.0.1", 0))
+        self.port = self.at.getsockname()[1]
+        for it in (self.looks, self.takes): threading.Thread(target=it, daemon=True).start()
+
+    def looks(self):
+        while True:
+            try: self.slow = self.says.read_text() == "slow"
+            except OSError: pass
+            time.sleep(0.1)
+
+    def takes(self):
+        while True:
+            one, _ = self.at.accept()
+            other = socket.create_connection(("127.0.0.1", 3389))
+            for it in (one, other): it.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            for a, b in ((one, other), (other, one)):
+                way = queue.Queue(32)
+                threading.Thread(target=self.reads, args=(a, way), daemon=True).start()
+                threading.Thread(target=self.gives, args=(b, way), daemon=True).start()
+
+    def reads(self, a, way):
+        free = 0.0
+        while True:
+            try: it = a.recv(8192)
+            except OSError: it = b""
+            now = time.perf_counter()
+            free = max(free, now) + len(it) * 8 / 10e6 if self.slow else now
+            way.put((free + 0.015 if self.slow else now, it))
+            if not it: return
+
+    def gives(self, b, way):
+        while True:
+            due, it = way.get()
+            if (left := due - time.perf_counter()) > 0: time.sleep(left)
+            try:
+                if not it: return b.shutdown(socket.SHUT_WR)
+                b.sendall(it)
+            except OSError: return
+
+
 def seen(log):
-    """When each picture was whole there, and when how many bytes had come: the client says it of every part."""
-    today, pictures, came, all_ = time.strftime("%Y-%m-%d"), [], [(0, 0)], 0
+    """When each picture was whole there and whether it had new words, and when how many bytes had come. The client says all of
+    it. A sign and the caret are narrower than words."""
+    today, pictures, came, all_, words = time.strftime("%Y-%m-%d"), [], [(0, 0)], 0, False
     for line in log.read_text(errors="replace").splitlines():
+        if m := re.search(r"destRect: left: (\d+) top: (\d+) right: (\d+) bottom: (\d+)", line):
+            left, top, right, bottom = map(int, m.groups())
+            words |= left > 280 and 60 < top and bottom < 830 and right - left >= 24
         m = re.match(r"\[(\d\d:\d\d:\d\d):(\d{3})\].*cmdId: RDPGFX_CMDID_(\w+) .*pduLength: (\d+)", line)
         if not m: continue
         at = time.mktime(time.strptime(f"{today} {m[1]}", "%Y-%m-%d %H:%M:%S")) + int(m[2]) / 1000
         all_ += int(m[4])
         came.append((at, all_))
-        if m[3] == "ENDFRAME": pictures.append(at)
+        # The larger part of a talk moves up.
+        words |= m[3] in ("SURFACETOSURFACE", "WIRETOSURFACE_2")
+        if m[3] == "ENDFRAME":
+            pictures.append((at, words))
+            words = False
     return pictures, came
 
 
@@ -107,19 +168,23 @@ def tells(told, log):
     if not pictures: raise SystemExit("no picture came")
     times = [t for t, _ in came]
     at = lambda when: came[bisect.bisect_right(times, when) - 1][1]
-    print(f"{len(pictures)} pictures, {came[-1][1] / 1e6:.1f} MB\n\n{'':10}{'':30}{'pictures/s':>12}{'KB/s':>10}{'KB each':>10}{'longest gap ms':>16}")
+    text = log.read_text(errors="replace")
+    print(f"{len(pictures)} pictures, {came[-1][1] / 1e6:.1f} MB, packed as", dict(collections.Counter(re.findall(r"Got GFX RDPGFX_CODECID_(\w+)", text))))
+    print(f"\n{'':10}{'':32}{'pictures/s':>12}{'KB/s':>10}{'KB each':>10}{'words/s':>10}{'pause: middle':>15}{'19 of 20':>10}{'longest':>9}  ms")
     keys = {}
     for it in map(json.loads, told.read_text(encoding="utf-8").splitlines()):
         if "key" in it:
-            after = next((t for t in pictures if t >= it["key"]), None)
+            after = next((t for t, _ in pictures if t >= it["key"]), None)
             if after: keys.setdefault((it["who"], it["what"]), []).append((after - it["key"]) * 1000)
         elif "began" in it:
-            long, those = it["ended"] - it["began"], [t for t in pictures if it["began"] <= t < it["ended"]]
-            gaps, many = [b - a for a, b in zip(those, those[1:])] or [0], at(it["ended"]) - at(it["began"])
-            print(f"{it['who']:10}{it['what']:30}{len(those) / long:12.1f}{many / long / 1000:10.1f}{many / max(len(those), 1) / 1000:10.1f}{max(gaps) * 1000:16.0f}")
+            long, those = it["ended"] - it["began"], [p for p in pictures if it["began"] <= p[0] < it["ended"]]
+            words = [t for t, has in those if has]
+            gaps, many = sorted((b - a) * 1000 for a, b in zip(words, words[1:])) or [0], at(it["ended"]) - at(it["began"])
+            print(f"{it['who']:10}{it['what']:32}{len(those) / long:12.1f}{many / long / 1000:10.1f}{many / max(len(those), 1) / 1000:10.1f}{len(words) / long:10.1f}{statistics.median(gaps):15.0f}{gaps[int(len(gaps) * .95)]:10.0f}{gaps[-1]:9.0f}")
+    print()
     for (who, what), them in keys.items():
         them.sort()
-        print(f"{who:10}{what:30}middle {statistics.median(them):.0f} ms, 19 of 20 within {them[int(len(them) * .95)]:.0f}, n {len(them)}")
+        print(f"{who:10}{what:32}middle {statistics.median(them):.0f} ms, 19 of 20 within {them[int(len(them) * .95)]:.0f}, n {len(them)}")
 
 
 def main(exes):
@@ -129,7 +194,7 @@ def main(exes):
     room = pathlib.Path(os.environ["RUNNER_TEMP"]) / "afar"
     (room / "out").mkdir(parents=True)
     # The one before goes first, and then this one.
-    for n, (exe, name) in enumerate(reversed(list(zip(exes, ("this", "before"))))):
+    for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this-30"), (exes[0], "this-15")]):
         (room / f"{n}-{name}").mkdir()
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
     does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp", timeout=900)
@@ -142,9 +207,10 @@ def main(exes):
     here = pathlib.Path(__file__).resolve()
     does("icacls", room, "/grant", f"{WHO}:(OI)(CI)F", "/T", "/Q")
     does("icacls", here.parents[2], "/grant", f"{WHO}:(OI)(CI)RX", "/T", "/Q", "/C", may=True)
+    line = Line(room)
     log, exe = out / "client.txt", MSYS / "ucrt64/bin/wfreerdp.exe"
     env = {**os.environ, "WLOG_LEVEL": "INFO", "WLOG_FILTER": "com.freerdp.channels.rdpgfx.client:TRACE", "PATH": f"{exe.parent};{os.environ['PATH']}"}
-    words = [str(exe), "/v:127.0.0.1", f"/u:{WHO}", f"/p:{word}", f"/size:{WIDE}x{HIGH}", "/cert:ignore", "/gfx", "/network:lan"]
+    words = [str(exe), f"/v:127.0.0.1:{line.port}", f"/u:{WHO}", f"/p:{word}", f"/size:{WIDE}x{HIGH}", "/cert:ignore", "/gfx", "/network:lan"]
     with open(log, "wb") as to:
         client = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=to, stderr=subprocess.STDOUT, env=env)
     for _ in range(60):
@@ -159,7 +225,7 @@ def main(exes):
             f"$p = New-ScheduledTaskPrincipal -UserId '{WHO}' -LogonType Interactive; "
             "Register-ScheduledTask -TaskName afar -Action $a -Principal $p | Out-Null; Start-ScheduledTask -TaskName afar")
     does("powershell", "-NoProfile", "-Command", asks)
-    told, end = room / "told.txt", time.time() + 600
+    told, end = room / "told.txt", time.time() + 1800
     over = lambda: told.exists() and '"over"' in told.read_text(encoding="utf-8")
     while time.time() < end and client.poll() is None and not over(): time.sleep(0.5)
     client.kill()
@@ -170,6 +236,7 @@ def main(exes):
     print(said[-3000:], flush=True)
     if not told.exists(): raise SystemExit("nothing was told")
     shutil.copy(told, out)
+    if word in log.read_text(errors="replace"): log.unlink(); raise SystemExit("the client writes down the word")
     tells(told, log)
     if said.strip(): raise SystemExit("it did not come to its end")
 
