@@ -9456,6 +9456,60 @@ fn the_changes_of_a_session_whose_tab_was_closed_with_them_are_there_once() {
     }
 }
 
+/// The person put a page away while its computer was not there, and opened it again. Wherever Nova is closed while the
+/// connection comes back, the late word that it is put away does not close it in front of them.
+#[test]
+fn a_page_that_was_put_away_and_opened_again_stays_open() {
+    let road = |steps: usize| {
+        let mut w = World::new(1);
+        let a = w.thread(0, "a");
+        let space = w.all[0].spaces()[0];
+        let page = w.page(space, "one.example", Some(a));
+        w.away(0);
+        w.app.desk.settle(page, true);
+        w.app.desk.go(View::Thing(page));
+        for _ in 0..steps {
+            w.act();
+            w.app.step(&mut w.all, 0, &mut w.rng);
+        }
+        w.app.close_and_open(&mut w.all);
+        w.rest();
+        assert!(w.app.desk.thing(page).unwrap().settled);
+        w.app.desk.front() == View::Thing(page)
+    };
+    let gone: Vec<_> = (0..40).filter(|steps| !road(*steps)).collect();
+    assert!(gone.is_empty(), "closed in front of the person after {gone:?} steps");
+}
+
+/// What the person did with it was refused, so it is put away as before. Put away anew elsewhere, it goes.
+#[test]
+fn what_is_put_away_stays_open_when_a_change_of_it_is_refused() {
+    let mut w = World::new(1);
+    w.thread(0, "a");
+    let space = w.all[0].spaces()[0];
+    let id = ThingId(w.all[0].id());
+    let now = w.all[0].now;
+    w.all[0].put(Thing::new(id, space, Kind::Terminal { shell: None }, "Terminal".into(), now));
+    w.rest();
+    w.app.desk.settle(id, true);
+    w.rest();
+    w.app.desk.go(View::Thing(id));
+    w.act();
+    w.app.desk.typed(id, "refuse");
+    w.app.desk.send(id, None);
+    w.act();
+    assert!(!w.app.desk.thing(id).unwrap().settled);
+    w.rest();
+    assert_eq!((w.app.desk.front(), w.app.desk.thing(id).unwrap().settled), (View::Thing(id), true));
+    w.all[0].change(id, |it| it.pressed(false, 0));
+    w.rest();
+    w.all[0].now += 60_000;
+    let now = w.all[0].now;
+    w.all[0].change(id, |it| it.pressed(true, now));
+    w.rest();
+    assert_ne!(w.app.desk.front(), View::Thing(id));
+}
+
 #[test]
 fn tools_beside_a_talk_are_tabs_of_one_pane() {
     let mut w = World::new(1);
