@@ -1,12 +1,12 @@
 # Memory of the engine and the desk: what was measured
 
 Base: `next` at 76b8f43. Pretend data. Linux, 4 cores, release without LTO, 16 units. A counting allocator in both examples. Middle, and
-in brackets least and most. This branch is measuring code with three throwaway shortcuts, both off by default, not to be joined.
+in brackets least and most. This branch is measuring code with three throwaway shortcuts, all off by default, not to be joined.
 
-**In short:** neither the engine nor the desk leaks or holds what nobody needs. There is no 10x in memory at rest. There are two real
+**In short:** neither the engine nor the desk leaks. There is no 10x in memory in use at rest. There are two real
 10x in work and bytes per event: the desk makes its whole list anew for nearly every step of an agent, and a look into the Inbox reads
-every session, twice, while others wait. Finished letters (section 3, asked for later) are no 10x in real memory: 3x to 8x, and mostly on
-letters of the greatest length.
+every session, twice, while others wait. Finished letters (section 3, asked for later) are no 10x in memory in use: 3x to 8x, the
+most with letters of the greatest length. They are what a desk holds that nobody needs.
 
 ```
 cargo run --release --locked -p nova-desk --example held -- s     # s: steps, a b: sizes and talks, n: nobody puts away, e: reading words
@@ -80,7 +80,7 @@ to 8,000 bytes) and `draft` (up to 3,000) in the window and in its kept list. I 
 **How often:** the memory is held as long as a window is open. b happens at each start of a window that has a kept list. Writing the list: when
 a window closes and when a computer goes.
 
-Resident memory above that of a window without letters (4.2 MB), read from its kept list in a new process, n=5, spread under 0.5 MB:
+Resident memory above that of a window without letters (4.2 MB), read from its kept list in a new process, n=5, at most 0.7 MB between least and most:
 
 | letters, bytes each | as it is | only b mended | card alone | gain of all |
 |---|---|---|---|---|
