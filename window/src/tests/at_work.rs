@@ -5,12 +5,14 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use nova_model::{Body, Down};
 use stencil_ui::gfx::Image;
 use stencil_window::perf::thread_cpu_ms;
 
 use super::{Screen, notes};
 use crate::signs::Face;
 use crate::signs::lent::Lends;
+use crate::talk::tests::hears;
 
 /// In this order: what lies in the first of them was drawn for that.
 const WHY: [(&str, &str); 8] = [
@@ -182,21 +184,30 @@ fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() 
 fn while_words_come_nova_paints_the_signs_and_the_system_has_them_after_that() {
     let mut s = Screen::new();
     let mut lends = Some(played(&mut s));
-    agents(&mut s, 1, "stream 6\nwait\n");
-    seen(&mut s, &mut lends, 1.5, false);
-    let (words, begins) = (s.says(".answer").len(), s.now);
-    let mut had = 0;
-    while s.now - begins < 2_000.0 {
-        seen(&mut s, &mut lends, 0.1, false);
-        had += usize::from(!lends.as_ref().unwrap().out.is_empty());
+    agents(&mut s, 1, "wait\n");
+    // By the clock of the pictures: the engine's words come in real time, and on a busy computer later than the pictures.
+    const HEAD: &str = "So it begins.";
+    hears(&mut s, [Body::Words { text: HEAD.into(), done: false }]);
+    let thing = s.window.nova.desk.running()[0];
+    let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
+    let mut at = HEAD.len() as u64;
+    let mut comes = |s: &mut Screen, lends: &mut Option<Lends>| {
+        let text = " And some more words.".to_owned();
+        let long = text.len() as u64;
+        s.window.nova.hear(nova_desk::HERE, vec![Down::Grow { thing, item, at, text }]);
+        at += long;
+        seen(s, lends, 0.1, false);
+        !lends.as_ref().unwrap().out.is_empty()
+    };
+    for _ in 0..15 {
+        comes(&mut s, &mut lends);
     }
-    assert!(s.says(".answer").len() > words, "words came all the time");
+    let words = s.says(".answer").len();
+    let had = (0..20).filter(|_| comes(&mut s, &mut lends)).count();
+    assert!(s.says(".answer").len() > words + 300, "words came all the time: {:?}", s.says(".answer"));
     assert_eq!(had, 0, "of 20 times that somebody looked the system had them");
-    let out = |lends: &Option<Lends>| lends.as_ref().unwrap().out.len();
-    while out(&lends) < 3 {
-        assert!(s.now - begins < 30_000.0, "the words rest, and the system never got them: {:?}", s.says(".answer"));
-        seen(&mut s, &mut lends, 0.2, false);
-    }
+    seen(&mut s, &mut lends, 3.0, false);
+    assert!(lends.unwrap().out.len() >= 3, "the words rest");
 }
 
 /// Who does not work any more asks for no light, and nobody has to look at its title in each picture.
