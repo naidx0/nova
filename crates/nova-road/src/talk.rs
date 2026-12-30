@@ -34,23 +34,25 @@ pub fn from<'a>(desk: &'a Desk, who: &'a Who) -> Option<&'a str> {
 /// Whether this row looks the same as long as it has its number. Of all others something is known beside the talk: how a
 /// session or a file is called, who may answer, how a helper fares, or what time it is.
 fn stays(row: &Row) -> bool {
-    row.inside == 0
-        && match &row.is {
-            Is::Said(m) => *m.by == Who::Me && m.files.is_empty(),
-            // Six signs could be a helper, also one that only comes.
-            Is::Words { text, live: false } => {
-                let names = Cell::new(false);
-                words::helpers_by_name(&words::citations(text, false), |_| {
-                    names.set(true);
-                    None
-                });
-                !names.get()
-            }
-            Is::Work(line) => !line.live && line.to.is_none(),
-            Is::Fold { .. } | Is::Rest { .. } | Is::Chapter { .. } => true,
-            Is::Files(_) | Is::Saw(_) => true,
-            _ => false,
+    match &row.is {
+        Is::Said(m) => *m.by == Who::Me && m.files.is_empty(),
+        // Six signs could be a helper, also one that only comes.
+        Is::Words { text, live: false } => {
+            let names = Cell::new(false);
+            words::helpers_by_name(&words::citations(text, false), |_| {
+                names.set(true);
+                None
+            });
+            !names.get()
         }
+        // Of pictures the page has only their names and files.
+        Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
+        // All that these say was put together when they got their number.
+        Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
+        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) => true,
+        Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
+        Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) => false,
+    }
 }
 
 /// The row as the page has it, and whether it `stays`.
