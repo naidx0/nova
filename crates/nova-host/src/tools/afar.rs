@@ -352,6 +352,7 @@ fn works_on(is: &ToDo) -> bool {
                 | Act::SendAgainWith { .. }
                 | Act::SendNow { .. }
                 | Act::Shorten { .. }
+                | Act::Switch { .. }
         ),
         _ => false,
     }
@@ -766,7 +767,10 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
         }
         (ToDo::Act(act), Some(why)) => {
             if let (Act::Pick { .. } | Act::Switch { .. }, Some(row)) = (&**act, &mut it.row) {
-                row.line = words::line(&format!("It keeps its model: {why}"));
+                // What the person stopped says only that.
+                if !stopped {
+                    row.line = words::line(&format!("It keeps its model: {why}"));
+                }
                 it.same = Some(why);
             }
             // The words of the person are not lost: they stand in the box of the talk again.
@@ -2405,6 +2409,10 @@ impl Host {
         let effort = effort.map(|it| it.to_lowercase());
         self.change(|w| {
             let me = self.sender(w, who)?;
+            // The same call came once more while that computer was asked, and the other one was quicker.
+            if w.thing(new)?.is_some() {
+                return Ok(((), vec![]));
+            }
             self.may_start(w, &me, text)?;
             let Kind::Thread { pick: usual } = &me.thing.kind else {
                 return refuse(NoCode::Invalid, "Only a session can start one.");

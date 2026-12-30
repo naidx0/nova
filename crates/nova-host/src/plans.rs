@@ -1191,9 +1191,14 @@ fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &Want
         let effort = effort.map(|it| it.to_lowercase());
         let named = agent.is_some();
         let Some(agent) = agent.or(usual) else { return refuse(NoCode::Invalid, "Say which agent.") };
-        let pick = Pick { agent, model, effort };
-        // Another computer has its own agents and models: it finds them when the step begins there.
-        step.by = By::Helper(Some(if step.on.is_none() { host.meant(pick, named)? } else { pick }));
+        let mut pick = Pick { agent, model, effort };
+        if step.on.is_none() {
+            pick = host.meant(pick, named)?;
+        } else if !named && let Ok(it) = host.meant(pick.clone(), named) {
+            // Another computer has its own models and finds them when the step begins there. Only whose this one is, is known here.
+            pick.agent = it.agent;
+        }
+        step.by = By::Helper(Some(pick));
     } else if let Some(helper) = one.helper {
         match (&step.by, helper) {
             (By::Helper(_), true) => {}
