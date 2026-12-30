@@ -45,6 +45,7 @@ pub fn hidden(test: &str) -> bool {
     // SAFETY: a desktop and a process of our own; the names live until they are made, and the handles are given back.
     let code = unsafe {
         std::env::set_var(HIDDEN, &name);
+        std::env::set_var("NOVA_MOVES", "1");
         let all =
             DESKTOP_CREATEWINDOW.0 | DESKTOP_READOBJECTS.0 | DESKTOP_WRITEOBJECTS.0 | DESKTOP_ENUMERATE.0 | 0x000f_01ff;
         let desktop = CreateDesktopW(&HSTRING::from(&name), PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), all, None)

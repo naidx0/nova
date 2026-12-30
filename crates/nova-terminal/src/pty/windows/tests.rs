@@ -1,4 +1,8 @@
 use super::*;
+use windows_sys::Win32::{
+    Foundation::FILETIME,
+    System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+};
 
 #[test]
 fn cmd_reads_a_quoted_command_and_its_second_part() {
@@ -24,6 +28,24 @@ fn begins_shells_and_is_killed() {
     unsafe { TerminateProcess(GetCurrentProcess(), 7) };
 }
 
+/// When it was started, in tenths of a microsecond. The handle stays good after its end.
+fn born(it: &impl AsRawHandle) -> Option<u64> {
+    let mut times = [FILETIME::default(); 4];
+    let [made, gone, kernel, user] = &mut times;
+    // SAFETY: the handle is open as long as it is borrowed, and each pointer is to a local.
+    let told = unsafe { GetProcessTimes(it.as_raw_handle(), made, gone, kernel, user) };
+    (told != 0).then(|| u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime))
+}
+
+fn born_as(id: u32) -> Option<u64> {
+    // SAFETY: the handle is checked and owned here.
+    let it = unsafe {
+        let it = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        (!it.is_null()).then(|| OwnedHandle::from_raw_handle(it))
+    };
+    born(&it?)
+}
+
 /// About every fifteenth shell stayed, and its console with it. 40 of them were days old.
 #[test]
 fn a_shell_that_only_begins_ends_with_nova() {
@@ -36,12 +58,19 @@ fn a_shell_that_only_begins_ends_with_nova() {
             .spawn()
             .unwrap();
         assert_eq!(nova.wait().unwrap().code(), Some(7), "it was killed in the middle");
-        nova.id()
+        nova
     };
-    let ended: Vec<u32> = (0..8).map(kills).collect();
+    // As long as these are held, nobody else gets the number of one. But it can have had one before, and what that
+    // started and left behind still names it: a helper of the compiler was counted here. That is older than ours.
+    let ended: Vec<_> = (0..8).map(kills).collect();
+    let since: Vec<_> = ended.iter().map(|it| (it.id(), born(it).expect("when it was started"))).collect();
+    let ours = |id, parent| {
+        let nova = since.iter().find(|it| it.0 == parent);
+        nova.is_some_and(|nova| born_as(id).is_none_or(|born| born >= nova.1))
+    };
     let left = || {
         let all = nova_first::programs().unwrap();
-        all.into_iter().filter(|(_, parent, _)| ended.contains(parent)).map(|it| (it.0, it.2)).collect::<Vec<_>>()
+        all.into_iter().filter(|it| ours(it.0, it.1)).map(|it| (it.0, it.2)).collect::<Vec<_>>()
     };
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while !left().is_empty() && std::time::Instant::now() < until {
@@ -58,10 +87,7 @@ fn a_shell_that_only_begins_ends_with_nova() {
 #[test]
 fn what_was_opened_from_a_shell_outlives_it() {
     use std::io::{Read, Write};
-    use windows_sys::Win32::System::{
-        JobObjects::IsProcessInJob,
-        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
-    };
+    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
     let mut pty = start(&Shell::of(Some("powershell -NoProfile"), None), Size { cols: 120, rows: 30 }).unwrap();
     let (says, said) = std::sync::mpsc::channel();
     let mut output = pty.output;

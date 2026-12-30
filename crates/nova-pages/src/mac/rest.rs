@@ -4,13 +4,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use objc2::runtime::Bool;
-use objc2::{msg_send, sel};
-use objc2_foundation::NSObjectProtocol;
-use objc2_web_kit::{WKFullscreenState, WKMediaCaptureState, WKMediaPlaybackState};
+use objc2_web_kit::{WKFullscreenState, WKMediaPlaybackState};
 
 use super::both::{Page, Timer};
-use super::view::Sheet;
 use crate::times::{FIRST_SEEN, Worked};
 use crate::{End, Free, Memory, News};
 
@@ -75,10 +71,7 @@ impl Page {
 
     /// The program that draws it. Pages that can talk to each other may have one together.
     pub fn program(&self) -> Option<i32> {
-        let view = self.view().filter(|view| view.respondsToSelector(sel!(_webProcessIdentifier)))?;
-        // SAFETY: the view knows it.
-        let id: libc::pid_t = unsafe { msg_send![&*view, _webProcessIdentifier] };
-        (id > 0).then_some(id)
+        self.view()?.program()
     }
 
     /// What the system says that its program takes.
@@ -121,88 +114,53 @@ impl Page {
         self.evaluate(FIRST_SEEN, move |at| done(&page, at.as_f64().map(|at| Duration::from_secs_f64(at / 1000.0))));
     }
 
-    /// Somebody may hear it. The engine says that a film plays also when that has no sound.
-    fn is_heard(&self, view: &Sheet) -> bool {
-        // SAFETY: the view knows it.
-        !view.respondsToSelector(sel!(_isPlayingAudio)) || unsafe { msg_send![view, _isPlayingAudio] }
-    }
-
     pub fn wakes(&self, slept: bool) {
         self.waited.set(0);
-        if slept {
-            if self.lent() {
-                self.counts_as_seen(true);
-            }
-            self.halt(false, || {});
+        let Some(view) = self.view().filter(|_| slept) else { return };
+        if self.lent() {
+            view.counts_as_seen(true);
         }
-    }
-
-    /// Ends the engine's own sleep, which it wants before anything else.
-    pub fn go_on(&self) {
-        if self.asleep.get().is_some() {
-            self.halt(false, || {});
-        }
-    }
-
-    /// The engine lets a page out of sight run on slowly. This stops it, or lets it go on.
-    fn halt(&self, on: bool, done: impl Fn() + 'static) {
-        let Some(view) = self.view() else { return };
-        let which = if on { sel!(_suspendPage:) } else { sel!(_resumePage:) };
-        if !view.respondsToSelector(which) {
-            return done();
-        }
-        let done = RcBlock::new(move |_: Bool| _ = super::safely(&done));
-        // SAFETY: the view knows it, and it wants one block.
-        unsafe {
-            if on {
-                let _: () = msg_send![&*view, _suspendPage: &*done];
-            } else {
-                let _: () = msg_send![&*view, _resumePage: &*done];
-            }
-        }
+        view.halt(false, || {});
+        self.if_awake().iter().for_each(|view| self.settles(view));
     }
 
     pub fn sleep(self: &Rc<Self>) {
-        let Some(view) = self.view() else { return };
-        if self.awake() || self.asleep.get().is_some() {
+        let (Some(view), Some(told)) = (self.view(), self.if_awake()) else { return };
+        if self.awake() {
             return;
         }
-        // SAFETY: a live view on its own thread, here and below.
-        let used = unsafe { [view.cameraCaptureState(), view.microphoneCaptureState()] };
-        // A call goes on also while one has silenced oneself.
-        let used = used.iter().any(|it| *it != WKMediaCaptureState::None);
         // Its sleep would end what is on its way. Until its first word came there is nothing yet that could sleep.
         let times = self.waited.get();
-        let loads = unsafe { view.isLoading() } && (self.is_awaited() && times < AWAITS || times < LOADS);
+        let loads = view.loads() && (self.is_awaited() && times < AWAITS || times < LOADS);
         let loads = loads || times < WAITS && self.shared.board().log.waits();
         if loads {
             self.waited.set(times.saturating_add(1));
         }
         // Over the whole screen, or in the small picture over other windows. Nobody tells when that ends, so it is asked
         // again after each rest.
-        let seen = unsafe { view.fullscreenState() } != WKFullscreenState::NotInFullscreen
-            || view.respondsToSelector(sel!(_isPictureInPictureActive))
-                && unsafe { msg_send![&*view, _isPictureInPictureActive] };
-        if used || seen || loads {
+        let seen = view.fills() != WKFullscreenState::NotInFullscreen || view.in_small();
+        if view.hears_or_sees() || seen || loads {
             return self.rest();
         }
         let page = self.same_profile();
         let plays = RcBlock::new(move |how: WKMediaPlaybackState| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };
-            if how == WKMediaPlaybackState::Playing && page.view().is_some_and(|view| page.is_heard(&view)) {
+            // The engine says that a film plays also when that has no sound.
+            if how == WKMediaPlaybackState::Playing && page.view().is_some_and(|view| view.plays() != Some(false)) {
                 return page.rest();
             }
             super::safely(|| page.keep());
         });
-        unsafe { view.requestMediaPlaybackStateWithCompletionHandler(&plays) };
+        // SAFETY: a live view on its own thread.
+        unsafe { told.requestMediaPlaybackStateWithCompletionHandler(&plays) };
     }
 
     /// Remembers what a page would lose when it is put away, then lets it sleep.
     fn keep(self: &Rc<Self>) {
         let page = self.same_profile();
         let ask = "({ origin: location.origin, all: { ...sessionStorage }, unsaved: globalThis.nova?.unsaved() })";
-        self.roused();
-        self.says_after(SETTLES, ask, move |found| {
+        let Some(view) = self.roused() else { return };
+        self.says_after(&view, SETTLES, ask, move |found| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };
             // What stands in a frame of another site is not seen from here.
             if found["unsaved"] == false && !page.typed_inside.get() {
@@ -217,7 +175,7 @@ impl Page {
             page.asleep.set(Some(Instant::now()));
             if page.lent() {
                 // As long as it counts as seen it draws on and on.
-                page.counts_as_seen(false);
+                page.view().iter().for_each(|view| view.counts_as_seen(false));
             }
             page.waited.set(0);
             page.falls_asleep(|page| page.sleeps());
@@ -226,7 +184,8 @@ impl Page {
 
     fn falls_asleep(self: &Rc<Self>, done: impl Fn(&Rc<Self>) + 'static) {
         let page = self.same_profile();
-        self.halt(true, move || {
+        let Some(view) = self.view() else { return };
+        view.halt(true, move || {
             // Somebody may have come meanwhile, here and below.
             let Some(page) = page().filter(|page| page.asleep.get().is_some()) else { return };
             done(&page);
@@ -239,9 +198,9 @@ impl Page {
         let times = self.waited.get();
         let Some(since) = self.asleep.get().filter(|_| times < AGAIN && ticks()) else { return };
         self.waited.set(times + 1);
-        self.halt(false, || {});
+        let Some(view) = self.resumed() else { return };
         let page = self.same_profile();
-        self.says_after(SETTLES << (times + 1), "0", move |_| {
+        self.says_after(&view, SETTLES << (times + 1), "0", move |_| {
             page().filter(|page| page.asleep.get() == Some(since)).iter().for_each(|page| page.falls_asleep(|_| {}));
         });
     }
@@ -255,8 +214,7 @@ impl Page {
 
     fn leaves_its_view(&self) {
         let Some(view) = self.view() else { return };
-        // SAFETY: as above.
-        *self.state.borrow_mut() = unsafe { view.interactionState() };
+        *self.state.borrow_mut() = view.state();
         self.away.set(true);
         self.shut();
     }

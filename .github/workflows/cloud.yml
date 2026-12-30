@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir -p ~/.cargo/bin
           case "$RUNNER_OS" in macOS) f=mac;; Windows) f=windows-tar;; *) f=linux;; esac
-          curl -LsSf https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
+          curl -LsSf --retry 5 --retry-all-errors https://get.nexte.st/0.9/$f | tar zxf - -C ~/.cargo/bin
           cd ${{ matrix.at }} && rustc -V && cargo nextest --version
       - if: runner.os == 'Windows'
         run: mkdir -p "$RUNNER_TEMP/t" && T="$(cygpath -w "$(cd "$RUNNER_TEMP/t" && pwd)")" && echo "TEMP=$T" >> "$GITHUB_ENV" && echo "TMP=$T" >> "$GITHUB_ENV"
@@ -55,18 +55,33 @@ jobs:
             git checkout -q "$GITHUB_SHA"
             python window/tests/starts.py "${exes[@]}" $more
           } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+      # The tests of nova-chrome work in it, and are for Windows alone.
+      # Its version is named, so that no morning brings another browser.
+      - if: matrix.at == '.' && matrix.what != 'start' && runner.os == 'Windows'
+        shell: pwsh
+        # Its sandbox may not read what lies in the folder of a user, and then its part for the net dies in the middle of a page.
+        # Its own installer gives it these two rights as well.
+        run: |
+          npx --yes playwright@1.66.1 install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          icacls "$env:LOCALAPPDATA\ms-playwright" /grant "*S-1-15-2-1:(OI)(CI)(RX)" "*S-1-15-2-2:(OI)(CI)(RX)" /T /Q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - if: matrix.what != 'start'
         name: build and test
         working-directory: ${{ matrix.at }}
-        env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}" }
+        env: { ONLY: "${{ matrix.only }}", WHAT: "${{ matrix.what }}", LOOK: "${{ matrix.look }}" }
         run: |
           set -o pipefail
           # The kit's own tests have no lock file of their own: they take the window's.
           locked=--locked; if [ ! -f Cargo.lock ]; then cp ../../Cargo.lock .; locked=; fi
-          { cargo nextest run $locked --no-run $WHAT && cargo nextest run $locked --no-fail-fast --status-level fail --final-status-level fail $WHAT -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
+          also=; if [ "$LOOK" = true ]; then also="--run-ignored all"; export NOVA_PICTURES="$RUNNER_TEMP/pictures"; fi
+          { cargo nextest run $locked --no-run $WHAT && cargo nextest run $locked --no-fail-fast --status-level fail --final-status-level fail $WHAT $also -E "$ONLY"; } 2>&1 | tee "$RUNNER_TEMP/log.txt"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "log-${{ strategy.job-index }}", path: "${{ runner.temp }}/log.txt\n${{ runner.temp }}/starts", if-no-files-found: ignore, retention-days: 7 }
+      - if: always() && matrix.look
+        uses: actions/upload-artifact@v4
+        with: { name: "pictures-${{ strategy.job-index }}", path: "${{ runner.temp }}/pictures", if-no-files-found: warn, retention-days: 7, compression-level: 0 }
   tells:
     needs: [asks, t]
     if: ${{ always() && needs.asks.outputs.issue != '' && needs.asks.outputs.jobs != '[]' && needs.t.result != 'cancelled' }}
@@ -75,6 +90,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
-        with: { path: logs }
+        with: { path: logs, pattern: "log-*" }
       - env: { GH_TOKEN: "${{ github.token }}", JOBS: "${{ needs.asks.outputs.jobs }}", ISSUE: "${{ needs.asks.outputs.issue }}", RESULT: "${{ needs.t.result }}" }
         run: python3 tools/cloud/tells.py > said.md && gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file said.md

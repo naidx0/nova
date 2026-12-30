@@ -4,8 +4,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use dispatch2::{DispatchQueue, MainThreadBound};
-use objc2::runtime::NSObjectProtocol;
-use objc2::{MainThreadMarker, msg_send, sel};
+use objc2::MainThreadMarker;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
 use super::both::Page;
@@ -41,13 +40,8 @@ impl Inner {
     /// agent's may not take from the person.
     pub fn lend(&self, page: &Page, on: bool) {
         let Some(view) = page.view() else { return };
-        page.counts_as_seen(on);
-        if view.respondsToSelector(sel!(_setShouldSuppressFirstResponderChanges:)) {
-            // SAFETY: as above.
-            unsafe {
-                let _: () = msg_send![&*view, _setShouldSuppressFirstResponderChanges: on];
-            }
-        }
+        view.counts_as_seen(on);
+        view.leaves_the_keyboard(on);
         let away = on && !page.placed();
         if away == page.away_in.borrow().is_some() {
             return;
@@ -61,25 +55,10 @@ impl Inner {
             window.orderBack(None);
             *page.away_in.borrow_mut() = Some(window.clone());
             page.sit();
-            window.makeFirstResponder(Some(&view));
+            window.makeFirstResponder(Some(view.seat()));
         } else {
             page.sit();
         }
         old.iter().for_each(|window| window.close());
-    }
-}
-
-impl Page {
-    pub fn counts_as_seen(&self, on: bool) {
-        let Some(view) = self.view().filter(|it| it.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)))
-        else {
-            return;
-        };
-        // SAFETY: the view knows it, and it wants yes or no.
-        unsafe {
-            let _: () = msg_send![&*view, _setWindowOcclusionDetectionEnabled: !on];
-        }
-        // It only takes note of that. With this it looks again whether it can be seen.
-        view.viewDidUnhide();
     }
 }

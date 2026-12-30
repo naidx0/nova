@@ -15,6 +15,10 @@ use tokio::{sync::watch, time::sleep};
 /// Only as long as somebody asks: how often it looks whether it can go.
 const LOOK: Duration = Duration::from_millis(100);
 
+/// What every window hears then, also those on other computers.
+const CHANGES: &str = "Nova finishes its update.";
+const STOPPED: &str = "Nova was stopped on this computer. It goes on when somebody starts it there.";
+
 /// Which program lies there. One that was put in the place of another is another one.
 type Which = (PathBuf, u64, Option<SystemTime>);
 
@@ -53,13 +57,15 @@ impl Host {
     pub(crate) async fn asked_to_leave(self: &Arc<Self>, mut room: MakeRoom, ear: &mut Ear, line: &Line) {
         let mut said = None;
         loop {
-            let now = if !is_other(&room.program) {
+            let now = if room.stops {
+                self.leaves(true, None, STOPPED)
+            } else if !is_other(&room.program) {
                 Stays::Same
             } else {
                 // Agents that only wait for the next message go now, and not after minutes.
                 self.wanted.send_replace(true);
                 let idle = if std::mem::take(&mut room.idle) && !room.now { self.idle().await } else { None };
-                self.leaves(room.now, idle)
+                self.leaves(room.now, idle, CHANGES)
             };
             if matches!(now, Stays::Same | Stays::Leaves) {
                 line.end(Out::words(&now).ok());
@@ -92,7 +98,7 @@ impl Host {
     }
 
     /// Goes when nothing runs, or `now` whatever runs. Otherwise how many threads and terminals still do.
-    fn leaves(&self, now: bool, idle: Option<(watch::Receiver<()>, usize)>) -> Stays {
+    fn leaves(&self, now: bool, idle: Option<(watch::Receiver<()>, usize)>, words: &str) -> Stays {
         let mut core = self.core();
         // Both locks until it is said: what comes after that finds the engine gone, and is asked again of the next one.
         let doing = crate::lock(&self.changes.doing);
@@ -107,7 +113,6 @@ impl Host {
             return Stays::Until { threads: 1, terminals: 0 };
         }
         core.leaves = true;
-        let words = "Nova finishes its update.";
         for window in core.windows.values() {
             window.line.end(Out::words(&Down::Bye { words: words.into() }).ok());
         }

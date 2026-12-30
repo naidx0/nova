@@ -4,10 +4,11 @@
 use crate::desk;
 
 use desk::{puppet::*, *};
+use nova_host::{Limits, Options, Within};
 use nova_model::*;
 use serde_json::json;
 use std::time::Duration;
-use tokio::time::{Instant, sleep};
+use tokio::{sync::oneshot, time::sleep};
 
 /// More than a window may be behind, while another thread's agent never stops talking.
 #[tokio::test(flavor = "multi_thread")]
@@ -209,39 +210,43 @@ async fn a_window_that_asks_and_does_not_read_gets_only_so_much() {
     assert_eq!(answers, 30);
 }
 
-/// One message names many files, and the disk takes its time to say whether they are there.
+/// A message names a file, and the disk takes its time to say whether it is there: until the test lets it.
 #[tokio::test(flavor = "multi_thread")]
 async fn looking_for_files_holds_nobody_up() {
     let folder = tempfile::tempdir().unwrap();
-    let _host = Engine::start(folder.path());
+    // Whoever asks the disk does it on a thread for that. This engine has one, and here it is taken meanwhile.
+    let mut threads = tokio::runtime::Builder::new_multi_thread();
+    let threads = threads.worker_threads(2).max_blocking_threads(1).enable_all().build().unwrap();
+    let engine = threads.handle().clone();
+    let options = Options {
+        folder: folder.path().into(),
+        name: "Here".into(),
+        agents: vec![],
+        limits: Limits::default(),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::on(threads, options, None);
     let (mut w, mut other) = (Window::open(folder.path()), Window::open(folder.path()));
     let (room, mine) = (w.make(Kind::Room).await, other.make(Kind::Room).await);
     let file = folder.path().join("a");
     std::fs::write(&file, "x").unwrap();
-    // Exercise a slow lookup without making the message or the database write larger.
-    // A Mac follows 32 links, and its folder for tests is behind one of its own at each step.
-    #[cfg(unix)]
-    let file = (0..14).fold(file, |target, n| {
-        let link = folder.path().join(n.to_string());
-        std::os::unix::fs::symlink(target, &link).unwrap();
-        link
-    });
-    let files = vec![file.display().to_string(); 8_000];
-    let (item, text) = (ItemId::new(), "look".into());
-    let act = Act::Say { thing: room, item, text, files, pick: None, how: How::Next, chosen: vec![] };
-    let began = Instant::now();
+    let ((taken, is_taken), (let_go, waits)) = (oneshot::channel(), oneshot::channel::<()>());
+    engine.spawn_blocking(move || (taken.send(()), waits.blocking_recv()));
+    is_taken.await.unwrap();
+    let before = w.done.len();
+    let (item, files) = (ItemId::new(), vec![file.display().to_string()]);
+    let act = Act::Say { thing: room, item, text: "look".into(), files, pick: None, how: How::Next, chosen: vec![] };
     w.send(Up::Do(Do { id: ActId::new(), act }));
-    let (mut longest, mut acts) = (Duration::ZERO, 0);
-    while w.done.len() < 3 {
-        let began = Instant::now();
-        other.ok(Act::Rename { id: mine, name: format!("Name {acts}") }).await;
-        (longest, acts) = (longest.max(began.elapsed()), acts + 1);
-        w.wait(1).await;
+    for n in 0..20 {
+        other.ok(Act::Rename { id: mine, name: format!("Name {n}") }).await;
     }
-    let all = began.elapsed();
-    assert_eq!(w.done[2].1, Outcome::Ok);
-    println!("{all:?} to look, meanwhile {acts} acts, the longest {longest:?}");
-    assert!(longest < all / 2, "an act waited {longest:?} of the {all:?} it took to look for the files");
+    w.wait(200).await;
+    assert_eq!(w.done.len(), before, "it is said before the disk was asked");
+    let_go.send(()).unwrap();
+    w.until("the answer of the disk", |w| w.done.len() > before).await;
+    assert_eq!(w.done[before].1, Outcome::Ok);
 }
 
 #[tokio::test]

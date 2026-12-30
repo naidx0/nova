@@ -601,6 +601,41 @@ async fn who_leaves_again_before_it_started_again_never_loses_it_without_a_word(
     tokio::join!(rounds(0), rounds(5), rounds(10), rounds(15));
 }
 
+#[tokio::test]
+async fn a_late_exit_of_a_stopped_or_deleted_terminal_sends_nothing() {
+    for delete in [false, true] {
+        let mut p = Place::new().await;
+        let site = p.site("test");
+        let one = p.session("Test").await;
+        let ask = serde_json::json!({"what": format!("$ {}", site.command()), "wake": true});
+        p.w.say(one, &format!("tool open {ask}")).await;
+        p.w.ended(one, 1).await;
+        let port = site.port();
+        p.w.until("the job", |w| on(w, one) == [port]).await;
+        // The agent can have other jobs. Stop only the one in this terminal.
+        let terminal =
+            p.w.things.values().find(|it| it.from == Some(one) && matches!(it.kind, Kind::Terminal { .. })).unwrap().id;
+        let job = p.w.jobs.iter().find(|job| job.terminal == Some(terminal)).unwrap().clone();
+        if delete {
+            p.w.ok(Act::Delete { id: terminal }).await;
+            p.w.until("gone", |w| !w.things.contains_key(&terminal)).await;
+        } else {
+            p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+            p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
+        }
+        let starts = p.w.starts.len();
+        p.host.kill_and_start();
+        p.w.until("restart", |w| w.starts.len() > starts).await;
+        p.w.look_at(one).await;
+        assert_eq!(p.w.all(one).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
+        let ask = serde_json::json!({"what": "$ echo ready", "wake": true});
+        p.w.say(one, &format!("tool open {ask}")).await;
+        p.w.ended(one, 3).await;
+        let exits = p.w.all(one).filter(|it| matches!(&it.body, Body::Said(s) if s.text.contains("exit code 0")));
+        assert_eq!(exits.count(), 1);
+    }
+}
+
 /// What runs is needed, however long nobody looked at it.
 #[tokio::test]
 async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_when_the_agent_says_so() {
@@ -653,7 +688,9 @@ async fn what_ends_with_a_program_that_rests_is_named() {
     p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
     let notes = p.w.notes(one);
     assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
-    assert!(notes[0].contains("pretend-server") && !till.open(), "{notes:?}");
+    assert!(notes[0].contains("pretend-server"), "{notes:?}");
+    // Windows takes a program off its list a moment before it closes what that had open.
+    p.w.until("its door is shut", |_| !till.open()).await;
     p.w.wait(1_000).await;
     // On Windows whatever an agent starts goes with its program.
     assert_eq!((blog.open(), p.w.notes(other).len()), if cfg!(windows) { (false, 1) } else { (true, 0) });

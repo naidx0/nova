@@ -66,6 +66,9 @@ pub struct Grant {
     /// Nothing up to this place of the talk is for them.
     pub after: u64,
     pub made: Ms,
+    /// When that place was reached, where it was later than the invitation.
+    #[serde(default)]
+    pub begun: BTreeMap<ThingId, Ms>,
     pub came: Option<Ms>,
 }
 
@@ -75,6 +78,11 @@ impl Grant {
             Some((_, sessions)) => sessions.get(&id).copied(),
             None => (self.thing == id).then_some(self.after),
         }
+    }
+
+    /// Nothing that happened there up to then is for them.
+    pub fn since(&self, id: ThingId) -> Ms {
+        self.begun.get(&id).copied().unwrap_or(self.made)
     }
 
     /// Somewhere they wait for an answer to be over.
@@ -115,7 +123,7 @@ pub fn room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
 }
 
 /// Of a thread that others are in, too.
-fn shared_room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
+pub fn shared_room(w: &Write, thing: ThingId) -> Result<Option<Room>> {
     Ok(room(w, thing)?.filter(|room| !room.alone()))
 }
 
@@ -204,13 +212,13 @@ pub fn there(w: &mut Write, grant: &Grant) -> Result<There> {
     for id in grant.sessions() {
         let Some(after) = grant.cutoff(id) else { continue };
         let shared = room(w, id)?.map(|room| room.shared).unwrap_or_default();
-        all.insert(id, (names_of(&used(w, id)?, after), seen(w, id, shared, after)?));
+        all.insert(id, (names_of(&used(w, id)?, after), came_after(w, id, shared, after)?));
     }
     Ok(all)
 }
 
 /// Those that came after this place.
-fn seen(w: &Write, thing: ThingId, shared: Vec<Shared>, after: u64) -> Result<Vec<Shared>> {
+fn came_after(w: &Write, thing: ThingId, shared: Vec<Shared>, after: u64) -> Result<Vec<Shared>> {
     let mut all = vec![];
     for it in shared {
         if after == 0 || w.item_in(thing, it.id)?.is_some_and(|i| i.n > after) {
@@ -220,15 +228,23 @@ fn seen(w: &Write, thing: ThingId, shared: Vec<Shared>, after: u64) -> Result<Ve
     Ok(all)
 }
 
-/// A name as others can read it, unlike all that are there.
-fn named(room: &Room, me: PersonId, name: &str) -> Result<String> {
-    // Marks that are not seen or turn the line around would make two names look the same.
+/// Without marks that are not seen or turn the line around.
+pub fn bare(name: &str) -> String {
     let odd = |c: &char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
     };
-    let name: String = name.chars().filter(|c| !odd(c)).collect();
-    let name = words::clip(&plain(&name), NAME);
+    name.chars().filter(|c| !odd(c)).collect()
+}
+
+/// A name as it is seen. Such marks would make two names look the same.
+pub fn seen(name: &str) -> String {
+    words::clip(&plain(&bare(name)), NAME)
+}
+
+/// The same, unlike all that are there.
+fn named(room: &Room, me: PersonId, name: &str) -> Result<String> {
+    let name = seen(name);
     if name.is_empty() {
         return refuse(NoCode::Invalid, "It needs a name.");
     }
@@ -348,6 +364,7 @@ pub fn begins(w: &mut Write, thing: ThingId) -> Result<()> {
             Some((_, sessions)) => _ = sessions.insert(thing, last),
             None => g.after = last,
         }
+        g.begun.insert(thing, w.now);
         w.keep(GRANT, key, Some(&g))?;
     }
     Ok(())
@@ -363,13 +380,17 @@ pub fn placed(w: &mut Write, id: ThingId, space: Option<WorkspaceId>) -> Result<
                 continue;
             }
             sessions.insert(id, from(w, id, g.see)?);
+            g.begun.insert(id, w.now);
             if sessions.len() == 1 {
                 g.thing = id;
             }
         } else if sessions.remove(&id).is_none() {
             continue;
-        } else if g.thing == id {
-            g.thing = sessions.keys().next().copied().unwrap_or(ThingId(Uuid::nil()));
+        } else {
+            g.begun.remove(&id);
+            if g.thing == id {
+                g.thing = sessions.keys().next().copied().unwrap_or(ThingId(Uuid::nil()));
+            }
         }
         update |= g.came.is_some();
         w.keep(GRANT, key, Some(&g))?;
@@ -436,7 +457,17 @@ pub fn perform(w: &mut Write, act: &DoRoom, nova: ThingId) -> Result<()> {
             w.keep(
                 GRANT,
                 guest.0,
-                Some(&Grant { thing, space, name: String::new(), may, see, after, made, came: None }),
+                Some(&Grant {
+                    thing,
+                    space,
+                    name: String::new(),
+                    may,
+                    see,
+                    after,
+                    made,
+                    begun: BTreeMap::new(),
+                    came: None,
+                }),
             )?;
             if room(w, thing)?.is_none() { show(w, thing, None) } else { Ok(()) }
         }
@@ -637,6 +668,7 @@ fn talk(w: &Write, thing: ThingId) -> Result<String> {
                     Who::Me => w.kept(OWNER, Uuid::nil())?.unwrap_or_else(|| "Owner".into()),
                     Who::Person(by) => by.name,
                     Who::Agent(_) => "Another agent".into(),
+                    Who::Caller(by) => by.name,
                 };
                 format!("**{by}**\n\n{text}")
             }
@@ -815,7 +847,7 @@ fn called(
 /// what they cannot see by what becomes of a word.
 fn names(w: &Write, thing: ThingId, room: Option<&Room>, after: u64) -> Result<Vec<(Called, String)>> {
     let Some(room) = room else { return Ok(vec![]) };
-    let shared = seen(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
+    let shared = came_after(w, thing, room.shared.clone(), after)?.into_iter().map(|it| (Called::Shared(it.id), it.name));
     let people =
         room.guests.iter().map(|g| &g.who).chain([&room.owner]).map(|it| (Called::Person(it.id), it.name.clone()));
     Ok(shared.chain(people).collect())
@@ -974,7 +1006,7 @@ pub fn told(w: &Write, thing: ThingId, item: ItemId, said: &Said) -> Result<Opti
             plain(&room.owner.name),
             quoted(&by.name, asks_for(w, item, &said.text)?)
         ),
-        Who::Agent(_) => return Ok(None),
+        Who::Agent(_) | Who::Caller(_) => return Ok(None),
     };
     let all = w.newest(thing, after, 1_000)?;
     let at = w.item(item)?.map_or(u64::MAX, |i| i.n);

@@ -13,13 +13,14 @@ const SHOWS: Duration = Duration::from_secs(30);
 /// Every place outside the program that Nova writes to. Nothing in this crate knows another one.
 #[derive(Clone, Debug)]
 pub struct Places {
-    /// The versions, and on Windows the door.
+    /// The versions, and on Windows and Linux the door.
     pub root: PathBuf,
     /// Where the door lies.
     pub door: PathBuf,
     /// Where a door may lie from before the person put Nova somewhere themselves.
     pub before: Option<PathBuf>,
-    /// Where the system looks for programs to show: the Start menu.
+    /// Where the system looks for programs to show: the Start menu, and on Linux the folder where the shell looks for a
+    /// program of this person.
     pub shortcuts: PathBuf,
     /// The branch of the person's registry under which the system looks. Empty for the real one.
     pub branch: String,
@@ -85,7 +86,23 @@ impl Places {
         })
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    fn real() -> Option<Self> {
+        let local = std::env::home_dir()?.join(".local");
+        let root = local.join("share/nova-programs");
+        Some(Self {
+            door: root.clone(),
+            before: None,
+            root,
+            shortcuts: local.join("bin"),
+            branch: String::new(),
+            data: local.join("share/app.trysequence.nova"),
+            name: "app.trysequence.nova".into(),
+            shows: SHOWS,
+        })
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
     fn real() -> Option<Self> {
         let me = std::env::home_dir()?;
         let library = me.join("Library/Application Support");

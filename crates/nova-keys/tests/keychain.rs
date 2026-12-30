@@ -4,9 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Who names one of these talks to the keychain.
-const WAYS: [&str; 5] = ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password"];
-/// The store of the other systems, and what takes over from an older Nova without a question.
-const MAY: [&str; 3] = ["nova-keys/src/store.rs", "nova-keys/src/older.rs", "nova-keys/Cargo.toml"];
+const WAYS: [&str; 6] =
+    ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password", "SecretService::connect"];
+/// The store of Windows, that of Linux, and what takes over from an older Nova without a question.
+const MAY: [&str; 4] =
+    ["nova-keys/src/store.rs", "nova-keys/src/linux/service.rs", "nova-keys/src/older.rs", "nova-keys/Cargo.toml"];
 
 fn code(line: &str) -> &str {
     line.split("//").next().unwrap_or_default().split(" #").next().unwrap_or_default()
@@ -44,7 +46,7 @@ fn nothing_but_the_sweep_reaches_the_keychain() {
     // The one that opens the older entries is not even built for a Mac.
     let own = fs::read_to_string(root.join("crates/nova-keys/Cargo.toml")).expect("a file");
     let before = own.split("\nkeyring").next().expect("a part");
-    assert!(before.trim_end().ends_with("[target.'cfg(not(target_os = \"macos\"))'.dependencies]"), "{before}");
+    assert!(before.trim_end().ends_with("[target.'cfg(windows)'.dependencies]"), "{before}");
 }
 
 /// It finds one that somebody puts there.
