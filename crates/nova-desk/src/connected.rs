@@ -6,6 +6,7 @@
 
 use crate::adds::Adds;
 use crate::known;
+use crate::works::{self, Place, Where};
 use crate::{Desk, HERE, Reach, View, brings, words};
 use nova_model::{
     AgentInfo, Kind, Ms, Server, ServerId,
@@ -23,10 +24,15 @@ const LONG_TRY: Ms = 10_000;
 pub type Phone = [u8; 32];
 
 /// What a row is about.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Row {
     /// Its place among the agents of this computer.
     Agent(usize),
+    /// An agent that only another computer knows, and its place among those of that one.
+    Theirs {
+        computer: usize,
+        at: usize,
+    },
     This,
     /// Its place among those of the desk.
     Computer(usize),
@@ -44,7 +50,7 @@ impl Row {
     pub fn group(self) -> usize {
         match self {
             Self::Server(_) | Self::GitHub => 0,
-            Self::Agent(_) => 1,
+            Self::Agent(_) | Self::Theirs { .. } => 1,
             Self::This | Self::Computer(_) | Self::Way | Self::Phone(_) | Self::Offer => 2,
         }
     }
@@ -103,11 +109,13 @@ pub struct Stands {
     pub about: String,
     /// Silent since then: `words::silent` says that and `about` nothing, as it changes by itself.
     pub silent: Option<Ms>,
+    /// The computer that it needs is away, and `about` says that. Its sign says it as well.
+    pub away: Option<usize>,
     pub does: Pill,
 }
 
 /// What its button says and does.
-type Pill = Option<(&'static str, Does)>;
+pub(crate) type Pill = Option<(&'static str, Does)>;
 
 /// How a row stands: whether it needs the person, and whether it is nothing that stands well or badly.
 const GOOD: (bool, bool) = (false, false);
@@ -115,7 +123,7 @@ const BAD: (bool, bool) = (true, false);
 const IDLE: (bool, bool) = (false, true);
 
 fn stands(title: impl Into<String>, is: (bool, bool), about: impl Into<String>, does: Pill) -> Stands {
-    Stands { title: title.into(), bad: is.0, idle: is.1, about: about.into(), silent: None, does }
+    Stands { title: title.into(), bad: is.0, idle: is.1, about: about.into(), does, ..Stands::default() }
 }
 
 #[derive(Default)]
@@ -135,6 +143,10 @@ pub struct Connected {
     /// Why an agent that was asked for did not come, by its name.
     pub failed: std::collections::HashMap<String, String>,
     rows: Vec<Row>,
+    /// Somebody is at the list, with the pointer or the keys: no row changes its group meanwhile.
+    pub still: bool,
+    /// The group in which each row stands.
+    places: std::collections::HashMap<Row, Place>,
     /// Since when it shows without a break.
     shows: bool,
     /// Everything was asked, then.
@@ -174,6 +186,7 @@ fn part(d: &Desk, row: Row) -> Option<(usize, Part)> {
     let here = here(d)?;
     Some(match row {
         Row::Agent(at) => (here, Part::Agent(agent(d, at)?.name.clone())),
+        Row::Theirs { computer, at } => (computer, Part::Agent(works::their(d, computer, at)?.name.clone())),
         Row::This => (here, Part::Here),
         Row::Computer(at) => (at, Part::Here),
         Row::Way => (here, Part::Relay),
@@ -193,9 +206,14 @@ pub fn asking(d: &Desk, row: Row) -> bool {
     part(d, row).is_some_and(|(at, part)| d.checking(at, &part))
 }
 
+/// GitHub also at the other computers of the person that are on.
 pub fn ask(d: &mut Desk, row: Row) {
     if let Some((at, part)) = part(d, row) {
         d.check(at, part);
+    }
+    if row == Row::GitHub && here(d).is_some() {
+        let on = d.own_computers().into_iter().filter(|(_, it)| it.reach == Reach::Here).map(|it| it.0);
+        on.collect::<Vec<_>>().into_iter().for_each(|at| d.check(at, Part::Github));
     }
 }
 
@@ -220,9 +238,14 @@ impl Connected {
             // it is that or gone from this computer is asked first.
             let out = |row| self.rows.contains(&row) && asked(d, row).is_none_or(|(_, it)| it.is != Is::Missing);
             let shows = |at: usize, it: &AgentInfo| {
-                every || (it.version.is_some() && !it.silent()) || wanted(d, &it.name) || out(Row::Agent(at))
+                every
+                    || (it.version.is_some() && !it.silent())
+                    || wanted(d, &it.name)
+                    || out(Row::Agent(at))
+                    || works::has_row(d, Row::Agent(at))
             };
             all.extend((0..agents.len()).filter(|at| shows(*at, &agents[*at])).map(Row::Agent));
+            all.extend(works::theirs(d));
         }
         all.push(Row::This);
         all.extend(d.own_computers().iter().map(|(at, _)| *at).filter(|at| *at != here).map(Row::Computer));
@@ -236,7 +259,8 @@ impl Connected {
                 .map_or(d.taste.github, |is| {
                     !matches!(is, Is::Missing | Is::Unused) || self.github && is == Is::Missing
                 })
-                .then_some(Row::GitHub),
+                .then_some(Row::GitHub)
+                .or_else(|| works::has_row(d, Row::GitHub).then_some(Row::GitHub)),
         );
         all.extend((self.phones.is_empty() && self.page().is_some()).then_some(Row::Offer));
         all
@@ -257,8 +281,38 @@ impl Connected {
         self.all.is_some()
     }
 
+    /// Where one has it: here, on another computer of the person, or nowhere yet.
+    pub fn place(&self, d: &Desk, row: Row) -> Place {
+        works::place(d, row, self.places.get(&row).copied())
+    }
+
+    /// The rows under their heads, agents before services, once the person has a second computer. Nothing with one: there is
+    /// nothing to tell apart. The computers themselves are in none of them.
+    pub fn groups(&self, d: &Desk) -> Vec<(Where, Vec<Row>)> {
+        if !works::several(d) {
+            return vec![];
+        }
+        let at = |row: &Row| self.places.get(row).copied().unwrap_or_else(|| self.place(d, *row)).at;
+        let of = |group| {
+            let all = self.rows.iter().copied().filter(|row| row.group() < 2 && at(row) == group);
+            let (agents, services): (Vec<_>, Vec<_>) = all.partition(|row| row.group() == 1);
+            (group, [agents, services].concat())
+        };
+        [Where::Here, Where::There, Where::SignIn].map(of).into_iter().filter(|it| !it.1.is_empty()).collect()
+    }
+
+    /// How a row stands, with what the other computers of the person give it.
     pub fn stands(&self, d: &Desk, row: Row) -> Stands {
+        works::says(self, d, row, self.place(d, row), self.alone(d, row))
+    }
+
+    /// The same without the other computers.
+    pub(crate) fn alone(&self, d: &Desk, row: Row) -> Stands {
         match row {
+            Row::Theirs { computer, at } => {
+                let label = works::their(d, computer, at).map(|it| it.label.clone());
+                stands(label.unwrap_or_default(), IDLE, "", None)
+            }
             Row::Agent(at) => {
                 let it = of_agent(d, at, row);
                 let is = asked(d, row).map(|(_, it)| it.is).or_else(|| agent(d, at).map(AgentInfo::is));
@@ -460,6 +514,11 @@ impl Connected {
             let more = [Some(Part::Github), relay.then_some(Part::Relay)];
             all.extend(more.into_iter().flatten().map(|part| (here, part)));
         }
+        // Also what the person has only elsewhere.
+        for row in self.rows.iter().filter(|row| matches!(row, Row::Agent(_) | Row::GitHub)) {
+            let needs = self.place(d, *row).needs.filter(|at| d.hosts[*at].reach == Reach::Here);
+            all.extend(needs.zip(part(d, *row)).map(|(at, (_, part))| (at, part)));
+        }
         self.all = Some(d.now());
         all.into_iter().for_each(|(at, part)| d.check(at, part));
     }
@@ -482,6 +541,7 @@ impl Connected {
         for row in self.there(d) {
             let name = match row {
                 Row::Agent(at) => agent(d, at).map(|it| it.label.clone()).unwrap_or_default(),
+                Row::Theirs { .. } => format!("{}, on another computer", self.alone(d, row).title),
                 Row::This => "This computer".into(),
                 Row::Computer(_) => count(&mut computers, "Computer"),
                 Row::Way => "The way outside".into(),
@@ -517,7 +577,7 @@ impl Connected {
         }
         let mut asks: Vec<_> = self.asks.take_if(|at| clock >= *at).map(|_| Row::GitHub).into_iter().collect();
         // Each comes to its place among those that are there already, and those stay.
-        let all = self.there(d);
+        let all: Vec<_> = self.there(d).into_iter().filter(|row| !works::folded(d, *row)).collect();
         let mut rows = std::mem::take(&mut self.rows);
         rows.retain(|row| all.contains(row));
         let place = |row: &Row| {
@@ -546,6 +606,14 @@ impl Connected {
             }
         }
         self.rows = rows;
+        let mut places = std::mem::take(&mut self.places);
+        places.retain(|row, _| self.still && self.rows.contains(row));
+        for row in &self.rows {
+            if !places.contains_key(row) {
+                places.insert(*row, self.place(d, *row));
+            }
+        }
+        self.places = places;
         // Who opens a row wants to know more about it than its two grey words. A server has said what it can do already.
         let open = open.filter(|row| !matches!(row, Row::Server(_)));
         // Whether one is not on this computer or only taken out of Nova it says when it is asked.
@@ -581,7 +649,7 @@ impl Connected {
         // Its row comes only when the list shows, and the list has gone for its terminal.
         let github = (self.github && !self.rows.contains(&Row::GitHub)).then_some(Row::GitHub);
         self.rows.iter().copied().chain(github).filter(move |row| {
-            let it = self.stands(d, *row);
+            let it = self.alone(d, *row);
             let gets = matches!(it.does, Some((_, Does::Page(_))));
             *row == Row::GitHub && self.gets == Gets::Runs
                 || (gets || matches!(row, Row::Agent(_) | Row::GitHub)) && (it.bad || !it.idle && it.does.is_some())

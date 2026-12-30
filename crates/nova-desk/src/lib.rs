@@ -85,6 +85,7 @@ mod usage;
 mod waits;
 pub mod went;
 pub mod words;
+pub mod works;
 
 pub use acts::LineNote;
 pub use away::Back;
