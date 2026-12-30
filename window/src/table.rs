@@ -51,3 +51,6 @@ pub fn does(what: What, place: Place) -> Does {
         (What::Letter | What::Page, Place::Empty | Place::Group) => Begins,
     }
 }
+
+#[cfg(test)]
+mod tests;
