@@ -77,12 +77,12 @@ fn opaque_backdrop(
 	let (mut glass, mut read) = (false, 0.0);
 	for f in filters {
 		match f {
-			Filter::Glass(_) | Filter::Blur(_) if glass => return false,
+			Filter::Glass(_) | Filter::Blur(_) | Filter::ClearGlass(_) if glass => return false,
 			Filter::Glass(g) => {
 				glass = true;
 				read += g.margin();
 			},
-			Filter::Blur(r) => read += 3.0 * r.max(0.0),
+			Filter::Blur(r) | Filter::ClearGlass(r) => read += 3.0 * r.max(0.0),
 			Filter::Saturate(_) | Filter::Brightness(_) => {},
 			_ => return false,
 		}
@@ -734,9 +734,10 @@ impl Canvas {
 			// Vibrant ink reads its backdrop texel by texel, at full size.
 			// Nova: colors that are only weighted after the blur show the same on
 			// the small picture it leaves as on that one blown up again.
-			let last = filters
-				.iter()
-				.rposition(|f| !identity_filter(f, scale) && !weighs_colors(f));
+			// Nova: make the wider blur from the small one, before either is enlarged.
+			let last = filters.iter().rposition(|f| {
+				!identity_filter(f, scale) && !weighs_colors(f) && !matches!(f, Filter::ClearGlass(_))
+			});
 			let (chain, blur, weights) = match last.map(|i| (i, &filters[i])) {
 				// Glass draws past what is shown only when it sees a blur after it.
 				Some((i, Filter::Blur(s)))
@@ -807,7 +808,7 @@ impl Canvas {
 					let out = self.apply_filters(
 						cx,
 						sh,
-						scale,
+						scale / (factor * folded),
 						low,
 						low_ext,
 						weights,
@@ -976,6 +977,17 @@ impl Canvas {
 				},
 				Filter::Saturate(s) => {
 					self.color_matrix(sh, device, cur, ext, matrix::saturate(*s), ops)
+				},
+				Filter::ClearGlass(radius) => {
+					let (wide, size, factor) =
+						self.blur_low(sh, device, cur, ext, *radius * scale, clamp, ops, release);
+					let mut p = FParams::new(fmode::CLEAR_GLASS);
+					p.v[0] = [1.0 / factor, size[0] as f32, size[1] as f32, 0.0];
+					let out = self.filter_op(sh, device, ext, p, cur, wide, ops);
+					if release && wide != cur {
+						self.release(wide);
+					}
+					out
 				},
 				Filter::Brightness(b) => {
 					self.color_matrix(sh, device, cur, ext, matrix::brightness(*b), ops)

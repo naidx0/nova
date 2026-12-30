@@ -76,6 +76,18 @@ pub struct Talk {
     pub line: String,
     pub at: Ms,
     pub many: u32,
+    /// The person wrote the latest entry, breaking ties by insertion order.
+    #[serde(default)]
+    pub mine: bool,
+    /// When it belongs in No answer yet if nobody else writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_at: Option<Ms>,
+    /// Author of the newest matching entry, which can differ from the latest writer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_mine: Option<bool>,
+    /// Author of the matching entry, which can precede the latest one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_who: Option<String>,
     pub stand: Stand,
     /// Somebody waits for a word of the person.
     pub waits: bool,
@@ -174,6 +186,9 @@ pub struct Sorting {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stream {
+    /// This engine understands Received, Sent and No Answer.
+    #[serde(default)]
+    pub ways: bool,
     pub feeds: Vec<Feed>,
     pub talks: Vec<Talk>,
     /// There are more like these.
@@ -258,8 +273,17 @@ pub struct Pull {
     pub said: Vec<Entry>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MailWay {
+    Received,
+    Sent,
+    NoAnswer,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<MailWay>,
     #[serde(default)]
     pub words: String,
     #[serde(default)]

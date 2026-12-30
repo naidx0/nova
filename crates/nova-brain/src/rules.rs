@@ -94,6 +94,61 @@ fn asks(text: &str) -> Asks {
     it
 }
 
+/// No answer yet is only for mail and messages the person wrote last. A direct question is due at once,
+/// otherwise after 48 hours. Ignore quoted history, signatures, links, lists and automatic messages. A short
+/// acknowledgement, thanks or closing answer needs no reply. A fresh question takes precedence over a sign-off.
+pub(crate) fn answer_at(text: &str, at: i64) -> Option<i64> {
+    if asks(text).any {
+        return Some(at);
+    }
+    let own = own(text).to_lowercase();
+    let words = own.trim_matches(|c: char| !c.is_alphanumeric());
+    let closes = [
+        "thanks",
+        "thank you",
+        "many thanks",
+        "thanks a lot",
+        "thank you very much",
+        "done",
+        "all done",
+        "resolved",
+        "fixed",
+        "all set",
+        "sounds good",
+        "got it",
+        "yes",
+        "no",
+        "ok",
+        "okay",
+        "perfect",
+        "that works",
+        "works for me",
+        "approved",
+        "confirmed",
+        "no problem",
+        "will do",
+        "agreed",
+    ];
+    let ends = ["no reply needed", "no need to reply", "no response needed", "that settles it", "nothing else needed"];
+    if words.is_empty() || ends.iter().any(|end| words.contains(end)) {
+        return None;
+    }
+    let mut parts = words.split([',', '!', '.', '\n']).map(str::trim).filter(|part| !part.is_empty());
+    // A thank-you followed by a signature of up to three words also closes the conversation.
+    let mut signed = parts.clone();
+    if matches!(signed.next(), Some("thanks" | "thank you" | "many thanks" | "thanks a lot" | "thank you very much"))
+        && signed.next().is_some_and(|name| name.split_whitespace().count() <= 3)
+        && signed.next().is_none()
+    {
+        return None;
+    }
+    if parts.all(|part| closes.contains(&part) || part.starts_with("thanks for ") || part.starts_with("thank you for "))
+    {
+        return None;
+    }
+    Some(at.saturating_add(2 * crate::DAY))
+}
+
 fn to_everybody(sentence: &[&str]) -> bool {
     let plain = |word: &&str| word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
     let says = sentence.iter().map(plain).filter(|it| !it.is_empty()).collect::<Vec<_>>().join(" ");

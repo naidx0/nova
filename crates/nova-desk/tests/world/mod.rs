@@ -600,6 +600,7 @@ impl Engine {
                         });
                         let feeds = feeds.collect();
                         Got::Inbox(brain::GotBrain::Stream(brain::Stream {
+                            ways: !self.came_old,
                             feeds,
                             open: talks.len() as u32,
                             talks,
@@ -649,7 +650,17 @@ impl Engine {
                             (it.id, vec![brain::Entry { id: it.id, text, ..Default::default() }])
                         };
                         let said = talks.iter().map(said).collect();
-                        let stream = Box::new(brain::Stream { open: talks.len() as u32, talks, ..Default::default() });
+                        let stream = Box::new(brain::Stream {
+                            ways: true,
+                            feeds: self
+                                .feeds
+                                .iter()
+                                .map(|key| brain::Feed { key: key.clone(), name: key.clone(), ..Default::default() })
+                                .collect(),
+                            open: talks.len() as u32,
+                            talks,
+                            ..Default::default()
+                        });
                         Got::Inbox(brain::GotBrain::Copy { turn: 1, stream, said })
                     }
                     Get::Inbox(brain::AskBrain::Do { how, .. })

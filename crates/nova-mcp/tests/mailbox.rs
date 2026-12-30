@@ -350,3 +350,15 @@ fn a_whole_conversation_comes_with_what_the_person_wrote_and_put_away() {
         assert_eq!(again["mail"], json!([]), "{again}");
     }
 }
+
+#[test]
+fn mail_ways_a_copy_to_self_makes_no_unread_card() {
+    let address = PRINTER.lines().find_map(|line| line.strip_prefix("To: ")).unwrap();
+    let own = format!("From: {}\nSubject: A copy\n\nReady?", address.to_uppercase());
+    let post = PostOffice::open("abcd", &[BANK, &own]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    let unread = it.unread();
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0]["subject"], "Letters");
+    assert!(post.changes().is_empty());
+}
