@@ -83,6 +83,8 @@ pub(super) struct Chain {
 	occluded: AtomicBool,
 	/// A frame was waited for and not presented yet.
 	waited:   AtomicBool,
+	/// Nova: the window it shows in.
+	window:   isize,
 }
 
 impl Chain {
@@ -377,6 +379,7 @@ impl Surface {
 			flags: AtomicU32::new(0),
 			occluded: AtomicBool::new(false),
 			waited: AtomicBool::new(false),
+			window: self.hwnd.0 as isize,
 		};
 		Ok((Arc::new(chain), waitable, desc.AlphaMode))
 	}
@@ -589,6 +592,11 @@ pub struct Drawable {
 }
 
 impl Drawable {
+	/// Nova: the window it is a picture of.
+	pub(super) fn window(&self) -> isize {
+		self.chain.window
+	}
+
 	/// Ends the frame's commands, under the context's lock.
 	pub(super) fn seal(&self, immediate: &mut Immediate) {
 		if let Some(seal) = &self.seal {

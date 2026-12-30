@@ -1,0 +1,307 @@
+//! A real window on Windows with an agent at work in it, read back from the screen while the system plays its signs, and
+//! compared with what Nova would have painted at that moment. Without a screen nothing is checked, and it says so.
+
+use std::num::NonZeroIsize;
+
+use stencil_ui::NodeId;
+use stencil_ui::gfx::Surface;
+use stencil_window::Extension;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
+
+use super::at_work::agents;
+use super::{Screen, has_screen, notes, renders};
+use crate::signs::lent::{Lent, Signs};
+
+/// In dots, for a screen of GitHub is 1024 by 768.
+const SIZE: [i32; 2] = [1000, 700];
+
+struct Real {
+    s: Screen,
+    signs: Signs,
+    surface: Option<Surface>,
+    window: HWND,
+    /// What the clock of the system says, in seconds, when that of the document is at nothing.
+    began: f64,
+    /// Pictures that went out.
+    drawn: usize,
+}
+
+/// Seconds of the clock by which the system shows its pictures.
+fn clock() -> f64 {
+    let (mut now, mut beats) = (0, 0);
+    // SAFETY: two numbers are written.
+    unsafe {
+        QueryPerformanceCounter(&mut now).unwrap();
+        QueryPerformanceFrequency(&mut beats).unwrap();
+    }
+    now as f64 / beats as f64
+}
+
+unsafe extern "system" fn plain(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: Windows calls this with a live window.
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+/// The dots of the screen there, from the top: red, green and blue.
+fn screen([x, y, wide, high]: [i32; 4]) -> Vec<[u8; 3]> {
+    let mut dots = vec![[0_u8; 4]; (wide * high) as usize];
+    // SAFETY: the picture is as large as the room that it is read into, and all of it is given back.
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let picture = CreateCompatibleBitmap(screen, wide, high);
+        let old = SelectObject(memory, picture.into());
+        let copied = BitBlt(memory, 0, 0, wide, high, Some(screen), x, y, SRCCOPY);
+        SelectObject(memory, old);
+        let head = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: wide,
+            biHeight: -high,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        };
+        let mut about = BITMAPINFO { bmiHeader: head, ..Default::default() };
+        let to = Some(dots.as_mut_ptr().cast());
+        GetDIBits(memory, picture, 0, high as u32, to, &mut about, DIB_RGB_COLORS);
+        let _ = DeleteObject(picture.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        assert!(copied.is_ok(), "no picture of the screen");
+    }
+    dots.into_iter().map(|[b, g, r, _]| [r, g, b]).collect()
+}
+
+impl Real {
+    /// An agent works on one step, its talk is in front.
+    fn new(scale: f32) -> Option<Self> {
+        if !has_screen() {
+            println!("NOT CHECKED: there is no screen here");
+            return None;
+        }
+        let mut s = Screen::new();
+        s.window.rate.plays = true;
+        agents(&mut s, 1, "wait\n");
+        s.window.ui.set_viewport(SIZE[0] as f32 / scale, SIZE[1] as f32 / scale, scale);
+        let (gpu, renderer) = renders();
+        // SAFETY: a plain window of this thread over all others. It lives as long as what draws into it.
+        let (window, surface) = unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(plain),
+                lpszClassName: w!("nova-real-test"),
+                hbrBackground: CreateSolidBrush(COLORREF(0x0026_2626)),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let how = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP;
+            let [wide, high] = SIZE;
+            let window =
+                CreateWindowExW(how, class.lpszClassName, w!(""), WS_POPUP, 0, 0, wide, high, None, None, None, None)
+                    .unwrap();
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            (window, Surface::from_hwnd(&gpu, NonZeroIsize::new(window.0 as isize).unwrap()).unwrap())
+        };
+        let mut surface = surface;
+        surface.set_opaque(&gpu, false);
+        surface.configure(&gpu, SIZE[0] as u32, SIZE[1] as u32);
+        s.draws = Some((gpu, renderer));
+        let began = clock() - s.now / 1000.0;
+        let mut it = Self { s, signs: Signs::default(), surface: Some(surface), window, began, drawn: 0 };
+        it.lives(2500);
+        Some(it)
+    }
+
+    fn now(&self) -> f64 {
+        (clock() - self.began) * 1000.0
+    }
+
+    /// As the kit does it with a real window: what is worked out, what the system gets, the picture.
+    fn picture(&mut self) {
+        let mut message = MSG::default();
+        // SAFETY: the messages of this thread.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
+        if !self.surface.as_ref().unwrap().buffer_free() {
+            return;
+        }
+        self.s.pictures.invalidate();
+        self.s.goes_to_picture(self.now().max(self.s.now + 0.01));
+        let ui = &mut self.s.window.ui;
+        Extension::<()>::updated(&mut self.signs, ui);
+        let changed = self.signs.staged(Some(self.window.0 as isize), self.began);
+        if !changed && !ui.needs_paint() {
+            return;
+        }
+        let (gpu, renderer) = self.s.draws.as_mut().unwrap();
+        ui.scene(gpu, renderer);
+        assert!(self.signs.goes_out(), "the system took them");
+        let (scale, ground) = (ui.scale, ui.canvas_color());
+        let (scene, fonts) = ui.last_frame();
+        renderer.render_surface(gpu, self.surface.as_mut().unwrap(), scene, fonts, scale, ground);
+        self.drawn += 1;
+    }
+
+    fn lives(&mut self, ms: u64) {
+        let until = clock() + ms as f64 / 1000.0;
+        while clock() < until {
+            self.picture();
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+
+    /// Where each that the system has lies on the screen, with what is a dot beside it.
+    fn places(&self) -> Vec<(NodeId, String, [i32; 4])> {
+        let place = |(node, looks): (&NodeId, &crate::signs::lent::Looks)| {
+            let [x, y, w, h] = looks.at;
+            let [left, top] = [x, y].map(|it| (it.floor() as i32 - 1).max(0));
+            let [right, bottom] = [((x + w).ceil() as i32 + 1).min(SIZE[0]), ((y + h).ceil() as i32 + 1).min(SIZE[1])];
+            let doc = &self.s.window.ui;
+            (*node, format!("{:?}", doc.node(*node).classes), [left, top, right - left, bottom - top])
+        };
+        self.signs.out().iter().map(place).collect()
+    }
+
+    /// Reads the screen, and finds the moment of which it is by painting all moments around that ourselves. For each sign how
+    /// far its farthest dot is off, and how far a dot usually is. Last how many milliseconds the picture is behind.
+    fn compares(&mut self, name: &str) -> (Vec<(String, f64, f64)>, f64) {
+        let places = self.places();
+        // SAFETY: waits for the next picture of the system.
+        let _ = unsafe { DwmFlush() };
+        let seen = screen([0, 0, SIZE[0], SIZE[1]]);
+        let read = self.now();
+        let turns = |it: &mut Self, lent: bool| {
+            for (node, ..) in &places {
+                let doc = &mut it.s.window.ui;
+                if lent {
+                    doc.set_state(*node, Lent)
+                } else {
+                    _ = doc.take_state::<Lent>(*node)
+                }
+                crate::clock::lends(doc, *node, lent);
+                doc.mark_repaint(*node);
+            }
+        };
+        turns(self, false);
+        let mut best: Option<(f64, f64, Vec<_>, stencil_ui::gfx::Image)> = None;
+        for ms in (-60..=24).step_by(4).map(f64::from) {
+            self.s.pictures.invalidate();
+            self.s.goes_to_picture((read + ms).max(self.s.now));
+            places.iter().for_each(|it| self.s.window.ui.mark_repaint(it.0));
+            let ours = self.s.image();
+            let of = |(_, name, [x, y, w, h]): &(NodeId, String, [i32; 4])| {
+                let (mut most, mut sum) = (0.0_f64, 0.0);
+                for at in (*y..y + h).flat_map(|y| (*x..x + w).map(move |x| (y * SIZE[0] + x) as usize)) {
+                    let off = (0..3).map(|k| (f64::from(ours.pixels[at].0[k]) - f64::from(seen[at][k])).abs());
+                    let off = off.fold(0.0, f64::max);
+                    (most, sum) = (most.max(off), sum + off);
+                }
+                (name.clone(), most, sum / f64::from(w * h))
+            };
+            let all: Vec<_> = places.iter().map(of).collect();
+            let sum: f64 = all.iter().map(|it| it.2).sum();
+            if best.as_ref().is_none_or(|it| sum < it.0) {
+                best = Some((sum, ms, all, ours));
+            }
+        }
+        turns(self, true);
+        self.s.draws.as_mut().unwrap().1.forget_screen();
+        let (_, ms, all, ours) = best.unwrap();
+        if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+            std::fs::create_dir_all(&to).unwrap();
+            let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
+                let file = to.join(format!("{name}-{which}.png"));
+                stencil_image::write_png(&file, SIZE[0] as u32, SIZE[1] as u32, dots).unwrap();
+            };
+            let seen: Vec<_> = seen.iter().map(|[r, g, b]| stencil_ui::color::Rgba8([*r, *g, *b, 255])).collect();
+            write("screen", &seen);
+            write("ours", &ours.pixels);
+        }
+        (all, ms)
+    }
+}
+
+impl Drop for Real {
+    fn drop(&mut self) {
+        self.surface = None;
+        crate::pages::leaves(self.window.0 as isize);
+        // SAFETY: the window of this test.
+        let _ = unsafe { DestroyWindow(self.window) };
+    }
+}
+
+/// At each scale that Windows offers.
+#[test]
+fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
+    let mut told = String::new();
+    let mut wrong = vec![];
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        let Some(mut it) = Real::new(scale) else { return };
+        let places = it.places();
+        told += &format!("at {scale}: the system has {:?}\n", places.iter().map(|it| &it.1).collect::<Vec<_>>());
+        if places.len() < 3 {
+            wrong.push(format!("at {scale} the system has only {places:?}"));
+        }
+        for n in 0..6 {
+            it.lives(150 + 170 * n);
+            let (all, ms) = it.compares(&format!("real-{scale}-{n}"));
+            told += &format!("  {ms} ms: {all:.1?}\n");
+            wrong.extend(all.iter().filter(|it| it.1 > 40.0 || it.2 > 4.0).map(|it| format!("at {scale}: {it:.1?}")));
+        }
+    }
+    println!("{told}");
+    notes("what-windows-plays", &told);
+    assert!(wrong.is_empty(), "{wrong:#?}\n{told}");
+}
+
+/// They go to the system and come back again and again, and somebody watches the screen all the time. No picture lacks one, and
+/// none has one twice: then the sign would be much brighter.
+#[test]
+fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() {
+    let Some(mut it) = Real::new(1.0) else { return };
+    let [x, y, w, h] = it.places().iter().find(|it| it.1.contains("glyph")).expect("a sign").2;
+    let ends = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let end = ends.clone();
+    let watches = std::thread::spawn(move || {
+        let mut all = vec![];
+        while !end.load(std::sync::atomic::Ordering::Relaxed) {
+            let dots = screen([x, y, w, h]);
+            let ground = dots[0].map(f64::from);
+            all.push(dots.iter().map(|it| (f64::from(it[0]) - ground[0]).abs()).sum::<f64>());
+        }
+        all
+    });
+    it.lives(1600);
+    let mut turns = 0;
+    for _ in 0..12 {
+        it.s.window.rate.far = true;
+        it.lives(120);
+        let ours = it.places().is_empty();
+        it.s.window.rate.far = false;
+        it.lives(400);
+        turns += usize::from(ours && !it.places().is_empty());
+    }
+    ends.store(true, std::sync::atomic::Ordering::Relaxed);
+    let all = watches.join().unwrap();
+    let mut sorted = all.clone();
+    sorted.sort_by(f64::total_cmp);
+    let middle = sorted[sorted.len() / 2];
+    let (least, most) = (sorted[0] / middle, sorted[sorted.len() - 1] / middle);
+    let told = format!(
+        "{} looks at the screen, {turns} times there and back: from {least:.2} to {most:.2} of the usual light\n",
+        all.len()
+    );
+    println!("{told}");
+    notes("there-and-back", &told);
+    assert!(turns >= 10, "{told}");
+    assert!(least > 0.5 && most < 1.5, "{told}");
+}

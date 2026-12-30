@@ -10,20 +10,7 @@ use stencil_window::perf::thread_cpu_ms;
 
 use super::{Screen, notes};
 use crate::signs::Face;
-#[cfg(target_os = "macos")]
 use crate::signs::lent::Lends;
-
-/// Only a Mac plays them so far.
-#[cfg(not(target_os = "macos"))]
-#[derive(Default)]
-pub struct Lends;
-
-#[cfg(not(target_os = "macos"))]
-impl Lends {
-    fn looks(&mut self, _: &mut stencil_ui::Document) -> bool {
-        false
-    }
-}
 
 /// In this order: what lies in the first of them was drawn for that.
 const WHY: [(&str, &str); 8] = [
@@ -165,8 +152,22 @@ fn where_the_system_plays_the_signs_only_the_clock_is_drawn_for_an_agent_at_work
     }
 }
 
+/// Over Remote Desktop every step that the system plays goes over the line, and there Nova knows how to send fewer.
+#[test]
+fn somebody_who_sees_nova_from_another_computer_gets_the_signs_that_nova_draws() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    agents(&mut s, 1, "wait\n");
+    for far in [false, true, false] {
+        s.window.rate.far = far;
+        seen(&mut s, &mut lends, 1.0, false);
+        assert_eq!(lends.as_ref().unwrap().out.is_empty(), far, "seen from afar: {far}");
+    }
+}
+
 /// `NOVA_PICTURES=<folder> cargo nextest run --run-ignored all -E 'test(what_the_window_draws_while_agents_work)'` writes the
 /// table there. `NOVA_AGENTS=1,5,10`, `NOVA_SECONDS=12`, `NOVA_PLAYS=1`: with a system that plays the signs.
+/// `NOVA_ONLY="words come"`: only what ends so.
 #[test]
 #[ignore = "a measurement"]
 fn what_the_window_draws_while_agents_work() {
@@ -178,7 +179,10 @@ fn what_the_window_draws_while_agents_work() {
             ("their talk in front, they go from step to step", ""),
             ("their talk in front, one step that goes on", "wait\n"),
             ("their talk in front, words come", "stream 600\n"),
-        ] {
+        ]
+        .into_iter()
+        .filter(|it| it.0.ends_with(&number("NOVA_ONLY", "")))
+        {
             let mut s = Screen::new();
             let mut lends = std::env::var_os("NOVA_PLAYS").map(|_| played(&mut s));
             agents(&mut s, many, last);

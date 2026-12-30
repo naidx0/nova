@@ -48,10 +48,12 @@ impl Plays {
         Some(Self { into, clip, sign })
     }
 
+    /// Each of these says whether the system plays it.
+    ///
     /// These one after the other, round and round. `times`: when each of them comes, in seconds, and last when the first one
     /// comes again. `at`: where, in dots of the window. `began`: when
     /// the first one was there, by the clock of the system. `light`: how much of it shows.
-    pub fn turns(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) {
+    pub fn turns(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) -> bool {
         let images: Vec<_> = all.iter().filter_map(image).collect();
         let whole = times.last().copied().unwrap_or_default();
         if images.is_empty() || images.len() != all.len() || times.len() != all.len() + 1 || whole <= 0.0 {
@@ -69,11 +71,12 @@ impl Plays {
         turns.setRepeatCount(f32::INFINITY);
         self.goes(&turns, began, 30.0);
         self.lies(at, [0.0, 0.0, f64::from(at.wide()), f64::from(at.high())], light, Some(&images[0]), Some(&turns));
+        true
     }
 
     /// One that goes through its place from the left to the right once, slow, fast and slow again. Outside of its time
-    /// nothing is seen.
-    pub fn passes(&self, still: &Still, at: Room, began: f64, takes: f64, light: f32) {
+    /// nothing is seen. It is told of each time by itself, and not how often it comes.
+    pub fn passes(&self, still: &Still, at: Room, began: f64, takes: f64, _: f64, light: f32) -> bool {
         let Some(image) = image(still) else { return self.hide() };
         let dots = self.into.backingScaleFactor();
         let (wide, room) = (still.wide as f64, f64::from(at.wide()));
@@ -89,6 +92,7 @@ impl Plays {
         // It goes 15 points and more from one picture to the next, and with 30 a second it is seen to jump.
         self.goes(&goes, began, 60.0);
         self.lies(at, [-wide, 0.0, wide, still.high as f64], light, Some(&image), Some(&goes));
+        true
     }
 
     /// Words in the colour `calm`, with a light that goes over them again and again. `covers`: how much of each dot their letters
@@ -104,7 +108,7 @@ impl Plays {
         [from, way]: [f64; 2],
         began: f64,
         takes: f64,
-    ) {
+    ) -> bool {
         let (Some(covers), Some(light)) = (image(covers), image(lights)) else { return self.hide() };
         let dots = self.into.backingScaleFactor();
         let (wide, high) = (lights.wide as f64, f64::from(at.high()));
@@ -132,13 +136,16 @@ impl Plays {
             let [r, g, b, a] = calm;
             self.clip.setBackgroundColor(Some(&CGColor::new_srgb(r, g, b, a)));
         });
+        true
     }
 
-    pub fn hide(&self) {
+    /// Nothing of it is seen, for it cannot be played.
+    fn hide(&self) -> bool {
         at_once(|| {
             self.clip.setHidden(true);
             self.sign.removeAllAnimations();
         });
+        false
     }
 
     fn goes(&self, it: &CAAnimation, began: f64, most: f32) {

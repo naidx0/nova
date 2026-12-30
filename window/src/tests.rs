@@ -15,6 +15,8 @@ use crate::nova::{Start, box_id};
 use crate::start::{THEME, Window};
 
 mod at_work;
+#[cfg(windows)]
+mod real;
 
 /// Milliseconds between two pictures.
 const FRAME: f64 = 16.0;

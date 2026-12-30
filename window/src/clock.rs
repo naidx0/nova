@@ -442,9 +442,9 @@ fn due(doc: &Document, of: impl Fn(Light) -> bool) -> Option<f64> {
     let since = (doc.now - sweep.start).rem_euclid(LINE);
     let lit = sweep.lit.iter().filter(|ray| of(ray.light) && doc.state::<Lit>(ray.it).is_some());
     lit.filter_map(|ray| {
-        // The system plays it. Of the one along the line it has to hear each time when it goes next, the other goes on.
+        // The system plays it. Of the one along the line a Mac has to hear each time when it goes next, all else goes on.
         if doc.state::<Lent>(ray.it).is_some() {
-            return (ray.light == Light::Line).then_some(LINE - since);
+            return (ray.light == Light::Line && ONCE).then_some(LINE - since);
         }
         let (_, wide) = ray.seen?;
         let (period, duration) = match ray.light {
@@ -457,24 +457,28 @@ fn due(doc: &Document, of: impl Fn(Light) -> bool) -> Option<f64> {
     .reduce(f64::min)
 }
 
-/// When the light goes along the line next, or began to when it is on its way. In milliseconds of the document.
-#[cfg(target_os = "macos")]
-pub fn next_line(doc: &Document) -> Option<f64> {
-    let sweep = doc.state::<Sweep>(doc.root())?;
-    let since = (doc.now - sweep.start).rem_euclid(LINE);
+/// A Mac is told of each time that the light goes along the line. Windows is told once, and then it goes again and again.
+const ONCE: bool = cfg!(target_os = "macos");
+
+/// When the light goes along the line: next, or it began to when it is on its way, where the system is told of each time.
+/// Else since when it does. In milliseconds of the document.
+pub fn line(doc: &Document) -> Option<f64> {
+    let start = began(doc)?;
+    if !ONCE {
+        return Some(start);
+    }
+    let since = (doc.now - start).rem_euclid(LINE);
     let next = if since < RUNS { 0.0 } else { 1.0 };
     // The same number in every picture until then.
-    Some(sweep.start + (((doc.now - sweep.start) / LINE).floor() + next) * LINE)
+    Some(start + (((doc.now - start) / LINE).floor() + next) * LINE)
 }
 
 /// When the lights of a talk began, all of them. In milliseconds of the document.
-#[cfg(any(test, target_os = "macos"))]
 pub fn began(doc: &Document) -> Option<f64> {
     doc.state::<Sweep>(doc.root()).map(|sweep| sweep.start)
 }
 
 /// The system has this light, or it is ours again and goes on where it is.
-#[cfg(target_os = "macos")]
 pub fn lends(doc: &mut Document, node: NodeId, it: bool) {
     let Some(start) = began(doc) else { return };
     for (light, played) in [("edge-light", "edge-played"), ("talk-says", "says-played")] {

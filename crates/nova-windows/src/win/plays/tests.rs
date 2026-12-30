@@ -208,7 +208,7 @@ fn a_film_goes_round_in_its_place_and_nowhere_else() {
     let times: Vec<_> = (0..=9).map(|n| f64::from(n) * 0.1).collect();
     let (at, around, began) = (room(30, 40, 18, 16), room(20, 30, 38, 36), now(w.beats) - 1000.03);
     let sign = Plays::new(&w.over).unwrap();
-    sign.turns(&all, &times, at, began, 0.8).unwrap();
+    assert!(sign.turns(&all, &times, at, began, 0.8));
     w.shows(&[&sign]);
     w.lives(200);
     let ground = [f64::from(GROUND); 3];
@@ -235,7 +235,7 @@ fn a_light_goes_through_its_place_and_rests() {
     let light = Still { wide: 40, high: 2, dots: (0..80).flat_map(|i| [((i % 40) as f64 * 6.0) as u8; 4]).collect() };
     let (at, began) = (room(50, 20, 300, 2), now(w.beats) - 480.5);
     let sign = Plays::new(&w.over).unwrap();
-    sign.passes(&light, at, began, 1.0, 1.6, 1.0).unwrap();
+    assert!(sign.passes(&light, at, began, 1.0, 1.6, 1.0));
     w.shows(&[&sign]);
     w.lives(200);
     let is = |t: f64| {
@@ -257,7 +257,7 @@ fn a_light_goes_through_its_place_and_rests() {
 #[test]
 fn a_light_goes_over_letters_and_is_cut_out_by_them() {
     let Some(w) = world() else { return };
-    let covers = |x: usize, y: usize| if (x / 5 + y / 4) % 2 == 0 { ((x * 37 + y * 11) % 256) as u8 } else { 0 };
+    let covers = |x: usize, y: usize| if (x / 5 + y / 4).is_multiple_of(2) { ((x * 37 + y * 11) % 256) as u8 } else { 0 };
     let letters: Vec<_> = (0..20).flat_map(|y| (0..200).flat_map(move |x| [covers(x, y); 4])).collect();
     let letters = Still { wide: 200, high: 20, dots: letters };
     // As wide as two of its lights, with nothing between them.
@@ -275,7 +275,7 @@ fn a_light_goes_over_letters_and_is_cut_out_by_them() {
     for calm in [[0.4, 0.5, 0.6, 1.0], [0.0; 4]] {
         let (at, began) = (room(33, 90, 200, 20), now(w.beats) - 700.25);
         let sign = Plays::new(&w.over).unwrap();
-        sign.shines(&letters, calm, &lights, at, [-60.0, 300.0], began, 1.0).unwrap();
+        assert!(sign.shines(&letters, calm, &lights, at, [-60.0, 300.0], began, 1.0));
         w.shows(&[&sign]);
         w.lives(200);
         let is = |t: f64| {
@@ -313,7 +313,10 @@ fn probe_what_this_system_takes() {
                     Some(it)
                 }
                 Err(no) => {
-                    println!("PROBE FAIL {no:?} {}", stringify!($it).chars().take(160).collect::<String>().replace('\n', " "));
+                    println!(
+                        "PROBE FAIL {no:?} {}",
+                        stringify!($it).chars().take(160).collect::<String>().replace('\n', " ")
+                    );
                     None
                 }
             }
@@ -325,14 +328,12 @@ fn probe_what_this_system_takes() {
         let mut beats = 0;
         step!(QueryPerformanceFrequency(&mut beats));
         let dxgi = gpu.cast::<IDXGIDevice>().unwrap();
-        println!("PROBE card {:?}", dxgi.GetAdapter().and_then(|it| it.GetDesc()).map(|it| String::from_utf16_lossy(&it.Description)));
-        let device: Option<IDCompositionDevice3> = step!(DCompositionCreateDevice3(&dxgi));
-        if device.is_none() {
-            let older: Option<IDCompositionDesktopDevice> = step!(DCompositionCreateDevice2(&dxgi));
-            older.map(|it| step!(it.cast::<IDCompositionDevice3>()));
-        }
-        let device = device.unwrap();
-        let desk: IDCompositionDesktopDevice = step!(device.cast()).unwrap();
+        println!(
+            "PROBE card {:?}",
+            dxgi.GetAdapter().and_then(|it| it.GetDesc()).map(|it| String::from_utf16_lossy(&it.Description))
+        );
+        let desk: IDCompositionDesktopDevice = step!(DCompositionCreateDevice3(&dxgi)).unwrap();
+        let device: IDCompositionDevice3 = step!(desk.cast()).unwrap();
         let target = step!(desk.CreateTargetForHwnd(window, true)).unwrap();
         let (all, first) = (step!(device.CreateVisual()).unwrap(), step!(device.CreateVisual()).unwrap());
         step!(all.AddVisual(&first, true, None));
@@ -343,7 +344,11 @@ fn probe_what_this_system_takes() {
             Rc::new(Over { device: device.clone(), _target: target, all, first, known: RefCell::default(), beats });
         let world = World { window, over: over.clone(), beats };
         world.lives(300);
-        let letters = Still { wide: 100, high: 10, dots: (0..1000).flat_map(|i| [if i % 100 < 50 { 255 } else { 0 }; 4]).collect() };
+        let letters = Still {
+            wide: 100,
+            high: 10,
+            dots: (0..1000).flat_map(|i| [if i % 100 < 50 { 255 } else { 0 }; 4]).collect(),
+        };
         step!(over.film(std::slice::from_ref(&letters)));
         step!(over.surface(1, 1, &[60, 120, 200, 255]));
         let goes = step!(device.CreateAnimation()).unwrap();
@@ -367,7 +372,8 @@ fn probe_what_this_system_takes() {
         step!(up.SetTransformMatrix(&one));
         step!(up.SetInput(0, None, 0));
         let within = step!(device.CreateCompositeEffect()).unwrap();
-        for mode in [D2D1_COMPOSITE_MODE_SOURCE_IN, D2D1_COMPOSITE_MODE_DESTINATION_IN, D2D1_COMPOSITE_MODE_SOURCE_OVER] {
+        for mode in [D2D1_COMPOSITE_MODE_SOURCE_IN, D2D1_COMPOSITE_MODE_DESTINATION_IN, D2D1_COMPOSITE_MODE_SOURCE_OVER]
+        {
             println!("PROBE mode {mode:?} {:?}", within.SetMode(mode));
         }
         step!(within.SetInput(0, None, 0));
@@ -384,8 +390,11 @@ fn probe_what_this_system_takes() {
 
         // The letters are there in the left half only. Below them lies a ground, and what comes out should be that ground
         // in the left half, and nothing else anywhere.
-        for (n, name) in ["in, nulls said", "in, nulls not said", "times", "blend", "in, plain transform", "only up"].iter().enumerate() {
-            let mut made = || -> Result<IDCompositionVisual2> {
+        for (n, name) in ["in, nulls said", "in, nulls not said", "times", "blend", "in, plain transform", "only up"]
+            .iter()
+            .enumerate()
+        {
+            let made = || -> Result<IDCompositionVisual2> {
                 let both = over.visual(None, [40.0, 40.0])?;
                 let shown = over.visual(Some(&over.film(std::slice::from_ref(&letters))?), [0.0; 2])?;
                 let ground = over.visual(Some(&over.surface(1, 1, &[60, 120, 200, 255])?), [0.0, 12.0])?;

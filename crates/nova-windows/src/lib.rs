@@ -54,7 +54,7 @@ pub fn idle() -> i64 {
 pub use ear::{Ear, Heard, Said};
 pub use lend::Windows;
 #[cfg(target_os = "linux")]
-pub use lin::{asks_for_messages, holds, listen, messages, page_of_messages};
+pub use lin::{Plays, asks_for_messages, holds, listen, messages, page_of_messages};
 #[cfg(target_os = "macos")]
 pub use mac::Plays;
 #[cfg(target_os = "macos")]

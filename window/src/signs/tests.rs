@@ -319,7 +319,6 @@ fn the_comb_is_that_of_the_drawing() {
 
 /// What the card of a Mac holds while it plays the Comb by itself. With a picture for each thirtieth of a second there were 270
 /// of them, and most were the same one.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_gets_one_picture_for_each_rest() {
     let times = super::still::Plays::Ring.times();
@@ -411,7 +410,6 @@ fn with_less_motion_a_session_at_work_only_gets_brighter_and_darker() {
 }
 
 /// The system of a Mac shows these pictures in the place of ours, and nobody can tell the two apart.
-#[cfg(target_os = "macos")]
 #[test]
 fn what_the_system_plays_looks_as_what_we_paint() {
     use super::still::Plays;
@@ -490,7 +488,6 @@ fn what_the_system_plays_looks_as_what_we_paint() {
 
 /// While nothing else goes on the system has the signs and we draw nothing for them. Whatever changes brings them back with the
 /// same picture: a menu over them, a list that is scrolled, less motion.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_the_signs_only_while_nothing_about_them_changes() {
     use super::lent::{Lends, Lent, May};
@@ -566,7 +563,6 @@ fn the_system_has_the_signs_only_while_nothing_about_them_changes() {
 }
 
 /// With nine at work Nova drew them all again, 30 and 60 times a second.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_the_signs_of_a_long_list_too() {
     use super::lent::{Lends, Lent, May};
@@ -719,7 +715,6 @@ fn every_sign_holds_still_where_nobody_sees_it_and_goes_on_after_it() {
 
 /// While the settings stood in front of an agent at work Nova drew every sign of the window itself, for the line of the box
 /// that lies partly under them.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_keeps_the_signs_beside_the_settings() {
     use super::lent::{Lends, Lent, May};
@@ -760,7 +755,6 @@ fn the_system_keeps_the_signs_beside_the_settings() {
 
 /// The sign and the lit words of what an agent does stood on top of the menu that lay over them. What the system plays is over
 /// all that we draw, so it has none of them while anything floats there, in whichever layer.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_no_sign_that_something_floats_over() {
     use super::lent::{Lends, Lent, May};
@@ -806,7 +800,6 @@ fn the_system_has_no_sign_that_something_floats_over() {
 }
 
 /// The same in the window: the menus and lists that open over what moves, each over its own.
-#[cfg(target_os = "macos")]
 #[test]
 fn what_moves_is_under_the_menus_of_the_window() {
     use super::lent::{Lends, Lent, May};
@@ -880,7 +873,6 @@ fn what_moves_is_under_the_menus_of_the_window() {
 }
 
 /// The light along the line is the system's too, in the same step, and comes back where it is.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
     use super::lent::{Lends, Lent, May};
@@ -917,14 +909,18 @@ fn the_light_of_the_line_goes_to_the_system_and_comes_back_where_it_is() {
         })
         .collect();
     assert!(lent > 600, "the system had it in {lent} pictures of 1200: {all:#?}");
-    assert!(crate::clock::next_line(&s.window.ui).is_some_and(|it| it > s.now - crate::clock::RUNS));
+    let goes = crate::clock::line(&s.window.ui).unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(goes > s.now - crate::clock::RUNS, "a Mac is told of each time");
+    } else {
+        assert_eq!(Some(goes), crate::clock::began(&s.window.ui), "it goes again and again");
+    }
     s.window.ui.set_state(root, May(false));
     lends.looks(&mut s.window.ui);
     assert!(s.window.ui.state::<Lent>(line).is_none() && !s.window.ui.has_class(line, "edge-played"));
 }
 
 /// Goes on until the system has the words, and says how the window looks without them.
-#[cfg(target_os = "macos")]
 fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) -> stencil_ui::gfx::Image {
     for _ in 0..120 {
         s.frame();
@@ -939,7 +935,6 @@ fn lends_words(s: &mut Screen, lends: &mut super::lent::Lends, words: NodeId) ->
 
 /// The system shows these words in the place of ours, with the light where it is, and nobody can tell the two apart. Those that
 /// have no room for their end fade there too.
-#[cfg(target_os = "macos")]
 #[test]
 fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
     use super::lent::{Lends, May};
@@ -1024,7 +1019,6 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
 
 /// Nova draws nothing for the light over what an agent does now while the system has it. It comes back in the same picture in
 /// which the words are others.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_light_over_words_goes_to_the_system_until_they_are_others() {
     use super::lent::{Lends, Lent, May};
@@ -1063,7 +1057,6 @@ fn the_light_over_words_goes_to_the_system_until_they_are_others() {
 
 /// The light over the signs of helpers was the last thing for which Nova drew while they are at work. The system moves it,
 /// under their drawings as we do, and nobody can tell the two apart. Where something lies over one, that one is ours.
-#[cfg(target_os = "macos")]
 #[test]
 fn the_system_has_the_light_over_helpers_and_it_looks_as_what_we_paint() {
     use super::lent::{Lends, Lent, May};

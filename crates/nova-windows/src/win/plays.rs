@@ -67,8 +67,9 @@ impl Over {
             // SAFETY: fresh objects for a live window of ours, and a number to write to.
             unsafe {
                 QueryPerformanceFrequency(&mut beats)?;
-                let device: IDCompositionDevice3 = DCompositionCreateDevice3(&gpu.cast::<IDXGIDevice>()?)?;
-                let desk: IDCompositionDesktopDevice = device.cast()?;
+                // It gives the other one only through this one.
+                let desk: IDCompositionDesktopDevice = DCompositionCreateDevice3(&gpu.cast::<IDXGIDevice>()?)?;
+                let device: IDCompositionDevice3 = desk.cast()?;
                 let target = desk.CreateTargetForHwnd(HWND(window as *mut _), true)?;
                 let (all, first) = (device.CreateVisual()?, device.CreateVisual()?);
                 all.AddVisual(&first, true, None)?;
@@ -82,8 +83,7 @@ impl Over {
         let dot = Still { wide: 1, high: 1, dots: vec![0; 4] };
         let place = Room { left: 0, top: 0, right: 1, bottom: 1 };
         let tries = Plays::new(&over)?;
-        tries.shines(&dot, [0.0, 0.0, 0.0, 1.0], &dot, place, [0.0, 1.0], 0.0, 1.0).ok()?;
-        Some(over)
+        tries.shines(&dot, [0.0, 0.0, 0.0, 1.0], &dot, place, [0.0, 1.0], 0.0, 1.0).then_some(over)
     }
 
     /// What has to be done right before the next picture of the window goes out, for all that come, and right after it for all
@@ -128,7 +128,7 @@ impl Over {
         for (n, it) in all.iter().enumerate().filter(|(_, it)| (it.wide, it.high) == (wide, high)) {
             for (row, from) in it.dots.chunks_exact(wide * 4).enumerate() {
                 let to = &mut dots[(row * whole + n * wide) * 4..][..wide * 4];
-                for (to, from) in to.chunks_exact_mut(4).zip(from.chunks_exact(4)) {
+                for (to, from) in to.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<4>().0) {
                     to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
                 }
             }
@@ -208,10 +208,33 @@ impl Plays {
         Some(Self { over: over.clone(), clip: over.visual(None, [0.0; 2]).ok()? })
     }
 
+    /// Whether the system can play it. So with all of these.
+    pub fn turns(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) -> bool {
+        self.film(all, times, at, began, light).is_ok()
+    }
+
+    pub fn passes(&self, still: &Still, at: Room, began: f64, takes: f64, every: f64, light: f32) -> bool {
+        self.way(still, at, began, takes, every, light).is_ok()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn shines(
+        &self,
+        covers: &Still,
+        calm: [f64; 4],
+        lights: &Still,
+        at: Room,
+        way: [f64; 2],
+        began: f64,
+        takes: f64,
+    ) -> bool {
+        self.lit(covers, calm, lights, at, way, began, takes).is_ok()
+    }
+
     /// These one after the other, round and round. `times`: when each of them comes, in seconds, and last when the first one
     /// comes again. `at`: where, in dots of the window. `began`: when the first one was there, by the clock of the system.
     /// `light`: how much of it shows.
-    pub fn turns(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) -> Result<()> {
+    fn film(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) -> Result<()> {
         let whole = times.last().copied().unwrap_or_default();
         if all.is_empty() || times.len() != all.len() + 1 || whole <= 0.0 {
             return Err(windows::Win32::Foundation::E_INVALIDARG.into());
@@ -233,7 +256,7 @@ impl Plays {
 
     /// One that goes through its place from the left to the right, slow, fast and slow again, and does so `every` so many
     /// seconds. In between nothing is seen.
-    pub fn passes(&self, still: &Still, at: Room, began: f64, takes: f64, every: f64, light: f32) -> Result<()> {
+    fn way(&self, still: &Still, at: Room, began: f64, takes: f64, every: f64, light: f32) -> Result<()> {
         let shows = self.over.visual(Some(&self.over.film(std::slice::from_ref(still))?), [0.0; 2])?;
         let goes = self.over.round(began, every)?;
         let (from, way) = (-(still.wide as f64), f64::from(at.wide()) + still.wide as f64);
@@ -265,7 +288,7 @@ impl Plays {
     /// letters cover, by its alpha. `lights`: one row of dots that goes over them, or as many as there are of the letters. It
     /// begins `from` dots beside them and goes `way` dots to the right in each round.
     #[allow(clippy::too_many_arguments)]
-    pub fn shines(
+    fn lit(
         &self,
         covers: &Still,
         calm: [f64; 4],

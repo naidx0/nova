@@ -7,10 +7,9 @@ mod cells;
 mod face;
 mod gleam;
 pub mod lent;
-#[cfg(target_os = "macos")]
 pub mod letters;
+mod players;
 mod small;
-#[cfg(target_os = "macos")]
 mod still;
 #[cfg(test)]
 mod tests;
