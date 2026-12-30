@@ -14,6 +14,11 @@ use tempfile::TempDir;
 use crate::nova::{Start, box_id};
 use crate::start::{THEME, Window};
 
+mod at_work;
+mod flows;
+#[cfg(windows)]
+mod real;
+
 /// Milliseconds between two pictures.
 const FRAME: f64 = 16.0;
 
@@ -812,6 +817,8 @@ impl Screen {
 
     /// What it looks like now, in a file.
     pub fn picture(&mut self, file: &std::path::Path) {
+        // Some draw into the folder of the run before anything made it.
+        file.parent().map_or(Ok(()), std::fs::create_dir_all).unwrap();
         let image = self.image();
         stencil_image::write_png(file, image.width, image.height, &image.pixels).unwrap();
     }

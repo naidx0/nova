@@ -11,10 +11,14 @@ mod system;
 mod alone;
 mod disk;
 mod lean;
+#[cfg(windows)]
+mod seen;
 pub use alone::{alone, output, status};
 pub use disk::{clears, patient, puts, whole};
 pub use lean::{heard, lean};
 
+#[cfg(windows)]
+pub use seen::{Seen, seen};
 #[cfg(windows)]
 pub use system::{programs, started};
 
@@ -54,6 +58,11 @@ pub fn lifts() -> usize {
 /// The person told the system to save power. A battery alone is not that.
 pub fn saves_power() -> bool {
     system::saves_power()
+}
+
+/// Whoever sits here sees this computer from another one, by Remote Desktop. A Mac does not tell.
+pub fn remote() -> bool {
+    system::remote()
 }
 
 /// The computer runs on the wall and not on a battery.

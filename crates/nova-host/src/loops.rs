@@ -107,10 +107,14 @@ pub(crate) fn held(host: &Host, name: &str, who: impl FnOnce() -> String) {
         return;
     }
     let who = who();
-    while std::fs::read_to_string(at("holds")).is_ok_and(|it| it == who) {
-        _ = std::fs::write(at("held"), "");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // Only this one waits. What it woke right before, like a line to a window, would else wait with it: it stands where no
+    // other thread takes it from.
+    tokio::task::block_in_place(|| {
+        while std::fs::read_to_string(at("holds")).is_ok_and(|it| it == who) {
+            _ = std::fs::write(at("held"), "");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
 }
 
 #[cfg(not(feature = "pretend"))]

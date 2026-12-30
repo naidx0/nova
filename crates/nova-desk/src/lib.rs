@@ -1407,6 +1407,10 @@ impl Desk {
                 if a.group != b.group && b.kind.is_site() {
                     self.show(Show::Tabs);
                 }
+                if a.ran != b.ran {
+                    // The list of the helpers says where each of them ran.
+                    [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
+                }
                 if a.on != b.on {
                     // Its computer came, went away or has another name, and whom it helps says so too.
                     self.stale = true;
@@ -3461,7 +3465,9 @@ impl Desk {
             .or_else(|| chat.now())
             // Its row can be here before its first message is.
             .or_else(|| Some((chat.sent()?, words::WAITS.into())))
-            .or_else(|| goal().map(|it| (it.touched, it.line.clone())))
+            .or_else(|| {
+                goal().map(|it| (it.goal.as_ref().and_then(|goal| goal.since).unwrap_or(it.touched), it.line.clone()))
+            })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // What the list says last can be of a call that has ended.
         Some(match line {

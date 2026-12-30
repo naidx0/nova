@@ -7,8 +7,8 @@ use crate::{
 };
 use nova_agents::Event;
 use nova_model::{
-    Body, Call, CallState, Ended, Item, ItemId, Kind, Mark, Ms, Pick, RunId, Said, Sent, Thing, ThingId, Tool, Who,
-    Why, Work,
+    Body, Call, CallState, Ended, Item, ItemId, Kind, Mark, Ms, Pick, Ran, RunId, Said, Sent, Thing, ThingId, Tool,
+    Who, Why, Work,
 };
 use nova_store::{Result, Write};
 use std::collections::HashMap;
@@ -234,7 +234,14 @@ fn begin(w: &mut Write, call: ItemId) -> Result<Option<Helper>> {
         None,
         if it.target.is_empty() { "Helper".into() } else { nova_model::short_job(&it.target) },
     )?;
+    let ran = of.ran.last().map(|it| Ran {
+        at: w.now,
+        pick: Pick { model: None, effort: None, ..it.pick.clone() },
+        model: None,
+        ..it.clone()
+    });
     w.put_thing(Thing {
+        ran: ran.into_iter().collect(),
         line: words::AT_WORK.into(),
         role: it.kind.clone(),
         mark: Mark::Working { work: Work::Think },

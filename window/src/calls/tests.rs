@@ -88,9 +88,9 @@ fn what_an_agent_asks_elsewhere_comes_as_a_card_and_is_answered_there() {
     let one = asks(&mut s, "ask rm -r old");
     goes(&mut s);
     let types = s.window.ui.focused();
-    s.until("its card", |s| s.all(".call").len() == 1);
+    // That it asks comes before what it asks.
+    s.until("its card", |s| s.all(".call").len() == 1 && s.says(".call-about").contains("rm -r old"));
     assert_eq!(s.window.ui.focused(), types, "the keyboard stays where it was");
-    assert!(s.says(".call-about").contains("rm -r old"), "{}", s.says(".call"));
     assert_eq!(s.each(".call-acts .act"), ["Allow", "Do not allow", "Later"]);
     s.run(700.0);
     s.press(".call-acts [data-does=\"deny\"]");

@@ -10,7 +10,10 @@ use crate::{
     turn::Order,
     words,
 };
-use nova_agents::runs::{self, Proc, Ran, bare};
+use nova_agents::{
+    ends,
+    runs::{self, Proc, Ran, bare},
+};
 use nova_model::{
     Body, Call, CallState, Down, Gone, Item, ItemId, Job, JobId, JobKind, JobState, Kind, Ms, Port, Rev, Row, Thing,
     ThingId, Tool, stopped, tools::What,
@@ -22,14 +25,23 @@ use std::{
     net::{SocketAddr, TcpStream},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
+use tokio::{
+    sync::Notify,
+    task::spawn_blocking,
+    time::{Instant, sleep, sleep_until, timeout},
+};
 use uuid::Uuid;
 
 /// How often it looks while something may run, with a window to show it and without.
 const LOOKS: Duration = Duration::from_secs(2);
 const SELDOM: Duration = Duration::from_secs(10);
+/// And at rest. When a program ends the system says so, and what a terminal shows is a reason to look again: so what is left
+/// is one that begins to listen, or starts another, and writes that nowhere. The longer nothing happened the longer it may
+/// wait, by a quarter of that time.
+const RESTS: Duration = Duration::from_secs(60);
+const PART: u32 = 4;
 /// So long after a turn it does not rest: what was started in it may take a while to be there, and until then a shell of the
 /// system does not show whose it is.
 const COMES: Duration = Duration::from_secs(10);
@@ -66,6 +78,9 @@ pub struct Jobs {
     looking: tokio::sync::Mutex<()>,
     /// The last one, for whoever asks what else runs.
     seen: Mutex<Option<(Instant, Arc<runs::Look>)>>,
+    /// The terminals that belong to a session, as of the last look, and that one of them showed something since.
+    beside: Mutex<HashSet<ThingId>>,
+    shows: Notify,
 }
 
 #[derive(Default)]
@@ -272,6 +287,13 @@ impl Host {
         self.jobs.look.notify_one();
     }
 
+    /// Something new stands in this terminal: what it says may be that it listens now, or that it began.
+    pub fn terminal_shows(&self, terminal: ThingId) {
+        if crate::lock(&self.jobs.beside).contains(&terminal) {
+            self.jobs.shows.notify_one();
+        }
+    }
+
     pub fn all_jobs(&self) -> Vec<Job> {
         self.jobs().jobs.clone()
     }
@@ -328,7 +350,8 @@ impl Host {
         let _ = self.looks_now().await;
     }
 
-    async fn looks_now(self: &Arc<Self>) -> std::result::Result<(), tokio::task::JoinError> {
+    /// Whether something is not as at the last look, or was too young to be told.
+    async fn looks_now(self: &Arc<Self>) -> std::result::Result<bool, tokio::task::JoinError> {
         let _one = self.jobs.looking.lock().await;
         let host = self.clone();
         spawn_blocking(move || host.sees_jobs()).await
@@ -347,7 +370,7 @@ impl Host {
     }
 
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
-    fn sees_jobs(self: &Arc<Self>) {
+    fn sees_jobs(self: &Arc<Self>) -> bool {
         #[cfg(feature = "pretend")]
         LOOKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let shells = self.terminals.shells();
@@ -364,7 +387,9 @@ impl Host {
             }
             Ok(found)
         });
-        for (Shell { thing, program, plain }, owner) in owners.unwrap_or_default() {
+        let owners = owners.unwrap_or_default();
+        *crate::lock(&self.jobs.beside) = owners.iter().map(|(it, _)| it.thing).collect();
+        for (Shell { thing, program, plain }, owner) in owners {
             all.extend(runs::within(&look, owner.0, program, !plain).map(|it| (it, Some(thing))));
         }
         let sessions: HashSet<ThingId> = all.iter().map(|it| ThingId(it.0.session)).collect();
@@ -396,7 +421,7 @@ impl Host {
             }
             Ok((kept, w.rev()))
         });
-        let Ok((kept, seen)) = read else { return };
+        let Ok((kept, seen)) = read else { return true };
         // Whose session was deleted while they ran.
         all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
 
@@ -410,6 +435,7 @@ impl Host {
         known.ends.retain(|id, _| !stay.contains(id));
         let mut jobs: Vec<Job> = vec![];
         let mut ran = HashMap::new();
+        let mut young = false;
         for (it, terminal) in all {
             let thing = ThingId(it.session);
             let Some(of) = of.get(&thing) else { continue };
@@ -431,6 +457,7 @@ impl Host {
                 let early = now - it.root.born < YOUNG && it.ports.is_empty();
                 let turns = of.thing.busy() && it.ports.is_empty() && !told;
                 if in_front || early || turns || it.near && cause.is_none() {
+                    young |= early;
                     continue;
                 }
             }
@@ -485,10 +512,11 @@ impl Host {
         let over: Vec<JobId> =
             kept.iter().map(|it| it.id).filter(|id| ran.contains_key(id) && !known.ends.contains_key(id)).collect();
         known.pages.retain(|(id, _), _| jobs.iter().any(|it| it.id == *id));
-        known.ran = ran;
         (known.causes, known.seen) = (why, seen);
         let news = known.jobs != jobs;
-        known.jobs = jobs;
+        // Also one that only started another, which ends by itself.
+        let moved = news || young || known.ran.iter().any(|(id, it)| ran.get(id).is_none_or(|now| now.all != it.all));
+        (known.jobs, known.ran) = (jobs, ran);
         let ask: Vec<(JobId, u16)> = known
             .jobs
             .iter()
@@ -521,6 +549,7 @@ impl Host {
         if !ask.is_empty() {
             self.ask_pages(ask);
         }
+        moved
     }
 
     fn there(self: &Arc<Self>, thing: &ThingId) -> bool {
@@ -811,38 +840,85 @@ impl Host {
         }
     }
 
-    fn quiet(self: &Arc<Self>) -> bool {
-        let waits = self.write(Keep::Soon, |w| {
-            Ok(!w.all_kept::<bool>(STOPS)?.is_empty() || !w.all_kept::<bool>(RESUMES)?.is_empty())
-        });
-        !waits.unwrap_or(false)
-            && !runs::some()
-            && self.jobs().ran.is_empty()
-            && self.jobs().starts.is_empty()
-            && self.terminals.shells().is_empty()
+    /// Whether a session that was put away or brought back still waits for what it left.
+    fn owes(self: &Arc<Self>) -> bool {
+        let waits =
+            |w: &mut Write| Ok(!w.all_kept::<bool>(STOPS)?.is_empty() || !w.all_kept::<bool>(RESUMES)?.is_empty());
+        self.write(Keep::Soon, waits).unwrap_or(false)
+    }
+
+    /// How long until the next look when nothing happens before, at least how long after a terminal showed something, and all
+    /// whose end it has to know of. `since`: how long nothing happened.
+    fn pause(self: &Arc<Self>, since: Duration) -> (Duration, Duration, Vec<Proc>) {
+        let (moves, all) = {
+            let known = self.jobs();
+            let all: Vec<Proc> = known.ran.values().flat_map(|it| it.all.iter().copied()).collect();
+            (!known.ends.is_empty() || !known.starts.is_empty(), all)
+        };
+        let owes = self.owes();
+        let (here, works) = {
+            let core = self.core();
+            (core.has_window(), !core.works.all.is_empty())
+        };
+        let often = if here { LOOKS } else { SELDOM };
+        let pause = if moves {
+            SOON
+        } else if owes || works {
+            often
+        } else if since > COMES && all.is_empty() && !runs::some() && self.terminals.shells().is_empty() {
+            RESTS
+        } else {
+            (since / PART).clamp(often, RESTS)
+        };
+        (pause, pause.min(often), all)
     }
 }
 
-/// Looks as long as something may run. At rest it waits for a word.
+/// Looks when something may have changed, and seldom else.
 pub async fn keep(host: Arc<Host>) {
-    let mut told = Instant::now();
+    let mut since = Instant::now();
+    // The last look was for what a terminal showed.
+    let mut shown = false;
+    let began = host.core().works.began.clone();
     loop {
         host.settles().await;
         host.feels();
-        loops::joined(host.looks_now().await);
+        let moved = loops::joined(host.looks_now().await).unwrap_or(true);
         loops::point(&host, "background-commands");
-        let moves = |known: &Known| !known.ends.is_empty() || !known.starts.is_empty();
-        let pause = if moves(&host.jobs()) {
-            SOON
-        } else if told.elapsed() > COMES && host.quiet() {
-            Duration::from_secs(60)
-        } else if host.core().has_window() {
-            LOOKS
-        } else {
-            SELDOM
+        let looked = Instant::now();
+        if moved {
+            since = looked;
+        }
+        let (mut pause, least, all) = host.pause(since.elapsed());
+        let ended = ends::first(&all);
+        if ended.is_none() {
+            pause = pause.min(SELDOM);
+        }
+        // A shell shows what was typed before it starts anything, and what that starts may say nothing.
+        if std::mem::take(&mut shown) {
+            pause = pause.min(least);
+        }
+        // A build starts one program after the other, and one of them has always just ended.
+        let soon = if since.elapsed() > COMES { least.min(SOON) } else { least };
+        let ended = async {
+            match ended {
+                Some(it) => it.await,
+                None => std::future::pending().await,
+            }
+            // Those that go with it, and never one look after the other.
+            sleep_until(looked + soon).await;
         };
-        if timeout(pause, host.jobs.look.notified()).await.is_ok() {
-            told = Instant::now();
+        // What it shows all the time is no reason to look more often than with somebody at work.
+        let shows = async {
+            host.jobs.shows.notified().await;
+            sleep_until(looked + least).await;
+        };
+        tokio::select! {
+            () = host.jobs.look.notified() => since = Instant::now(),
+            () = began.notified() => since = Instant::now(),
+            () = ended => since = Instant::now(),
+            () = shows => shown = true,
+            () = sleep(pause) => {}
         }
     }
 }

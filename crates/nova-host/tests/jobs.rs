@@ -591,8 +591,13 @@ async fn who_comes_back_before_it_stopped_keeps_the_server() {
     let (mut kept, mut again) = (0, 0);
     for n in 0..30 {
         let (lines, starts) = (stopped_lines(&p.w, one).len(), till.starts());
-        p.settle(one, true).await;
-        p.w.wait(n % 10).await;
+        if n % 3 == 0 {
+            // In one breath: a look at everything can be quicker than an answer to the window.
+            p.w.send(Up::Do(Do { id: ActId::new(), act: Act::Settle { id: one, settled: true, at: None } }));
+        } else {
+            p.settle(one, true).await;
+            p.w.wait(n % 10).await;
+        }
         p.w.say(one, "say Still here").await;
         p.w.until("it answered", |w| {
             w.words(one).iter().filter(|it| **it == "Still here").count() == n as usize + 1 && !w.busy(one)
@@ -762,8 +767,8 @@ async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_w
 /// Longer than an agent stays ready where nothing runs for it: see `idle` in `pretend::fill`.
 const RESTS: u64 = 8_000;
 
-/// Whoever comes back from a coffee finds the server that they had started. On Windows it would end with its agent, so there
-/// the agent stays, too.
+/// Whoever comes back from a coffee finds the server that they had started. Where it would end with its agent, the agent stays,
+/// too.
 #[tokio::test]
 async fn a_server_goes_on_however_long_its_agent_rests() {
     let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
@@ -777,8 +782,8 @@ async fn a_server_goes_on_however_long_its_agent_rests() {
     assert_eq!((p.w.notes(one), blog.starts()), (vec![], 1));
 }
 
-/// What a person stops or puts away is named. So is what ended with a program that Nova let go, on a Mac and on Linux: there
-/// some hold what they started, and others do not.
+/// What a person stops or puts away is named, also what some agents hold so that it would end with them. Such an agent stays as
+/// long as that runs.
 #[tokio::test]
 async fn what_ends_with_an_agent_is_named() {
     let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
@@ -787,21 +792,14 @@ async fn what_ends_with_an_agent_is_named() {
     p.leaves(other, &blog).await;
     p.w.say(one, &format!("holds {}\nsay It runs", till.command())).await;
     p.w.until("the server in the list", |w| on(w, one) == [till.port()]).await;
-    if cfg!(windows) {
-        p.w.wait(RESTS).await;
-        assert!(till.open() && p.w.notes(one).is_empty(), "nobody ended it: {:?}", p.w.notes(one));
-        let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
-        p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
-        p.w.until("it stands there as stopped", |w| {
-            w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped)
-        })
-        .await;
-    } else {
-        p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
-        let notes = p.w.notes(one);
-        assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
-        assert!(notes[0].contains("pretend-server"), "{notes:?}");
-    }
+    p.w.wait(RESTS).await;
+    assert!(till.open() && p.w.notes(one).is_empty(), "nobody ended it: {:?}", p.w.notes(one));
+    let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
+    p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+    p.w.until("it stands there as stopped", |w| {
+        w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped)
+    })
+    .await;
     // Windows takes a program off its list a moment before it closes what that had open.
     p.w.until("its door is shut", |_| !till.open()).await;
     p.w.wait(1_000).await;

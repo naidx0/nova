@@ -770,7 +770,8 @@ fn what_came_out_of_a_step_is_never_cut() {
 fn a_link_to_a_file_that_is_gone_says_so_in_one_line() {
     let long = format!("/tmp/{}/notes.md", "a-long-name-of-a-folder/".repeat(6));
     let mut s = talk(&format!("say See [the notes]({long})"));
-    s.until("a link", |s| !s.all(".answer a").is_empty());
+    // Its name is there before its address.
+    s.until("a link", |s| !s.all(".answer a:not(.link-comes)").is_empty());
     s.press(".answer a");
     s.until("a note", |s| s.text().contains("is not there"));
     let note = s.says(".note");
@@ -1404,12 +1405,17 @@ fn a_link_has_its_room_before_its_address_is_there() {
 /// A long answer that comes in jerks, in a talk of its own: each call draws one picture. By the clock of the pictures, so
 /// that a busy computer changes nothing.
 fn streams(s: &mut Screen) -> impl FnMut(&mut Screen) + use<> {
-    hears(s, [Body::Words { text: "Here it is.\n\n".into(), done: false }]);
+    streams_after(s, "Here it is.\n\n")
+}
+
+/// The same, once this stands there.
+fn streams_after(s: &mut Screen, head: &str) -> impl FnMut(&mut Screen) + use<> {
+    hears(s, [Body::Words { text: head.into(), done: false }]);
     let thing = thing(s);
     let item = s.window.nova.desk.row(thing, 0).unwrap().id.item;
     let text: String = (1..200).map(|n| format!("- **Line {n}** of `an answer`, long enough to break in its middle in a window as narrow as this one is.\n")).collect();
     let pieces: Vec<_> = text.as_bytes().chunks(70).map(|it| String::from_utf8(it.into()).unwrap()).collect();
-    let (mut pieces, mut at, mut picture) = (pieces.into_iter(), "Here it is.\n\n".len() as u64, 0);
+    let (mut pieces, mut at, mut picture) = (pieces.into_iter(), head.len() as u64, 0);
     move |s| {
         if picture % 12 == 0 {
             let text = pieces.next().unwrap();
@@ -1576,6 +1582,25 @@ fn growing_the_answer_leaves_the_box_alone() {
     assert_eq!(crate::press::LOOKED.get(), 0);
     assert!(s.says(".answer").len() > before.len());
     assert_eq!(super::DRAWS.get(), 0);
+}
+
+/// After a minute of an answer with some code in it, two fifths of what a picture took were looks through all of that answer,
+/// for small pages, pictures and what was read, of which it had none.
+#[test]
+fn an_answer_with_code_in_it_is_not_gone_through_with_each_word() {
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    let mut next = streams_after(&mut s, "So it begins:\n\n```rust\nfn main() {}\n```\n\n");
+    for _ in 0..36 {
+        next(&mut s);
+    }
+    let before = s.says(".answer");
+    crate::press::LOOKED.set(0);
+    for _ in 0..120 {
+        next(&mut s);
+    }
+    assert!(s.says(".answer").len() > before.len());
+    assert_eq!(crate::press::LOOKED.get(), 0, "looks through all of it, for ten times that words came");
 }
 
 /// One rule that asked each row what stands in it had all of them styled anew, four times in a picture.
@@ -3333,7 +3358,7 @@ fn a_message_of_an_agent_that_nobody_heard_is_one_line_and_can_be_cancelled() {
         s.says(".row-hops .gave .pl-reads").contains("Please leave the other shops"),
         "it reads as words, not as output"
     );
-    assert_eq!(s.says(".hop-every"), "1 message");
+    s.until("how many there are", |s| s.says(".hop-every") == "1 message");
     let (line, whole) = (s.one(".row-hops .work-head"), s.one(".row-hops .gave"));
     let ([_, y, _, h], [_, under, ..]) = (s.rect(line), s.rect(whole));
     let seen = s.window.ui.node(whole).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
@@ -5602,6 +5627,21 @@ fn words_under_a_diagram_come_when_it_is_drawn_and_no_piece_follows() {
     }
 }
 
+/// Not "Failed" and not "cut off", also in a narrow window. `NOVA_PICTURES=<folder>`: in two widths.
+#[test]
+fn a_command_that_the_clock_ended_says_whose_clock_it_was() {
+    let mut s = talk(
+        "behind npm run check => 812 of 4000 looked at\novertime 120 npm run check\nran npm run build\nsay It was not done yet.",
+    );
+    let says = "Stopped after 2 hours by Claude Code's time limit";
+    s.until("it rests", |s| s.says(".answer").contains("not done yet") && !s.window.nova.desk.paper(thing(s)).works);
+    opens_work(&mut s);
+    s.until("whose clock", |s| s.text().contains(says));
+    assert!(!s.text().contains("ailed") && !s.text().contains("cut off"), "{}", s.text());
+    assert!(s.all(".over-sign").is_empty(), "it does not run on");
+    s.shots("clock", &[(860.0, 500.0), (480.0, 500.0)], 500.0);
+}
+
 /// Commands that only run on are one small sign. A press gives a small menu with each, its time and a stop of its own, and a
 /// press on one of them what it says.
 #[test]
@@ -6397,6 +6437,8 @@ fn what_several_were_told_comes_back_to_their_session() {
         let all = s.window.nova.desk.helpers_of(home).into_iter().filter(|it| it.took.is_none());
         all.filter_map(|it| it.thing).collect::<Vec<_>>()
     };
+    // Their lines come first, and then their own talks.
+    s.until("the four that work", |s| works(s).len() == 4);
     let to = works(&s);
     s.window.nova.act(|d| d.say_to_all(&to, "Leave out the tea"));
     s.until("its session has them", |s| {
@@ -6447,9 +6489,11 @@ fn where_there_is_no_room_the_names_give_way_and_never_the_number() {
 fn words_to_a_helper_that_are_taken_back_go_into_its_box() {
     let mut s = talk(&format!("{}wait", many(2).1));
     s.watch();
-    s.until("two work", |s| s.all(".helps").len() == 2);
     let home = thing(&s);
-    let helper = s.window.nova.desk.helping(home).into_iter().find(|it| it.does.contains("h1")).unwrap().thing.unwrap();
+    let its = |s: &Screen| s.window.nova.desk.helping(home).into_iter().find(|it| it.does.contains("h1"))?.thing;
+    // Their lines come first, and then their own talks.
+    s.until("two work", |s| s.all(".helps").len() == 2 && its(s).is_some());
+    let helper = its(&s).unwrap();
     s.until("it has its row", |s| s.window.nova.desk.thing(helper).is_some());
     s.window.nova.act(|d| d.say(helper, "Leave out the tea"));
     s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
@@ -6811,9 +6855,11 @@ fn words_to_a_helper_answer_no_question_of_its_session() {
     let mut s =
         asked(&format!("{}hold\nask rm old.txt\nwait", asks(&["a Explore | Check the prices | Read all of them."])));
     s.watch();
-    s.until("one works", |s| s.all(".helps").len() == 1);
+    // Its line comes first, and then its own talk.
+    let its = |s: &Screen| s.window.nova.desk.helping(thing(s)).first().and_then(|it| it.thing);
+    s.until("one works", |s| s.all(".helps").len() == 1 && its(s).is_some());
     let session = thing(&s);
-    let helper = s.window.nova.desk.helping(session)[0].thing.unwrap();
+    let helper = its(&s).unwrap();
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it asks", |s| !s.all(".question").is_empty());
     s.window.nova.act(|d| d.look_beside(session, helper));
@@ -10066,7 +10112,9 @@ fn a_page_that_waits_for_the_person_says_so_over_its_picture() {
     let mut s = talk("say I look into it.\nchoose Yes, No\nwait");
     s.until("it asks", |s| !s.all(".question").is_empty());
     looks_at(&mut s, "Orders", &[""]);
-    assert_eq!((s.says(".sees-does.asks"), s.all(".sees-does .needs .ico").len()), ("Needs you".into(), 1));
+    s.until("the page says so", |s| {
+        s.says(".sees-does.asks") == "Needs you" && s.all(".sees-does .needs .ico").len() == 1
+    });
 }
 
 /// Not a check of looks: `NOVA_PICTURES=<folder>` gets how it begins, works, waits and is done, and two at once.

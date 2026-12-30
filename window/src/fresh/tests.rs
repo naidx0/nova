@@ -237,7 +237,8 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     let asks = s.window.nova.here().unwrap();
     let rows = |s: &Screen| s.each(".others .goes-first");
     fresh(&mut s);
-    assert!(rows(&s).len() == 1, "what stands in a tab is there already: {:?}", rows(&s));
+    // Two of the three stand in a tab, and are there already.
+    s.until("only one", |s| rows(s).len() == 1);
     closes_all_but(&mut s, &[]);
     s.run(200.0);
     fresh(&mut s);
