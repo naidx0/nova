@@ -362,6 +362,22 @@ fn what_it_is_called_goes_before_whose_it_is() {
     assert!((wide(&mut s, 5) - whole).abs() < 6.0, "{} of {whole}", wide(&mut s, 5));
 }
 
+/// Also beside the longest name: when it was, or its port, stands at the right, one under the other.
+#[test]
+fn a_long_name_moves_no_port_out_of_its_line() {
+    each_time(|s, many| {
+        for wide in [1440.0, 900.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(400.0);
+            for row in s.all(".now-on .goes") {
+                let when = s.window.ui.query_all_in(row, ".goes-when").unwrap()[0];
+                let (row, when) = (s.rect(row), s.rect(when));
+                assert_eq!(row[0] + row[2] - when[0] - when[2], 12.0, "{many} at {wide}: {row:?} {when:?}");
+            }
+        }
+    });
+}
+
 /// Every five seconds while a new tab is in sight, and never else.
 #[test]
 fn a_computer_is_looked_at_only_while_a_new_tab_is_in_sight() {
