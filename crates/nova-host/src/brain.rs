@@ -657,9 +657,12 @@ impl Host {
         let from = core.store.write(Keep::Soon, from).map_err(lost)?.0;
         let cursor = format!("{of}{}", core.store.rev());
         drop(core);
+        // A letter waits as long as its card stands open, also when its server does not count now.
+        let open: Vec<_> = mails.iter().filter(|it| it.state == Decided::Open).map(|it| it.id.to_string()).collect();
         let mut mails: Vec<_> = mails.iter().zip(from).collect();
         mails.retain(|(_, from)| from.as_ref().map_or(!mailbox, |it| others.contains(&it.0)));
-        if mails.is_empty() && had.is_empty() {
+        // No letter is known to be from these servers. What is here from others stays as it is.
+        if mails.is_empty() && !had.starts_with(&of) {
             *crate::lock(&self.inbox.no_letters) = cursor;
             return Ok(());
         }
@@ -682,8 +685,6 @@ impl Host {
                 ..Came::default()
             })
             .collect();
-        let open = mails.iter().map(|it| it.0).filter(|it| it.state == Decided::Open);
-        let open: Vec<_> = open.map(|it| it.id.to_string()).collect();
         self.inbox
             .with(|b| {
                 // Another look was first, or the source was taken away. The next look brings what is missing.
