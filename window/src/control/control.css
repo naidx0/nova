@@ -103,7 +103,7 @@
 .centre.inbox { position: relative; padding: 0; }
 :is(.rail-one, .need-lines, .row-of) { --count-room: 0; }
 .inbox .centre-scroll { margin: 0; }
-.inbox .centre-in { width: calc(100% - 16px); max-width: none; padding: 8px 0 72px; }
+.inbox .centre-in { width: calc(100% - 32px); max-width: none; padding: 8px 0 72px; }
 /* What asks. */
 .need-mark { position: relative; flex: none; display: block; width: 16px; height: 16px; }
 .need-mark::after { content: ""; position: absolute; inset: -10px -8px -10px -12px; }
@@ -405,38 +405,42 @@
 .side-plate .own-field { padding: 8px; background: none; }
 .types.own-field.line { min-height: 0; max-height: 62px; padding: 3px 10px; text-align: center; }
 /* What it made: a small picture, the name, where from and when. */
-.piece { position: relative; }
-.row.piece-one { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0 10px; text-align: left; }
-.piece-picture { position: relative; flex: none; display: grid; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 9px; background: var(--soft); color: var(--words3); }
-.piece-small { position: absolute; inset: 0; overflow: hidden; border-radius: 9px; background: var(--chosen); }
-.piece-small:empty { display: none; }
-/* Its picture stands at the right, as that of what it uses now does. */
-.side-plate .row.piece-one { padding: 0 var(--side); }
-.side-plate .piece-picture { order: 1; }
-.piece-acts { position: absolute; right: 6px; top: 0; height: 52px; display: flex; align-items: center; gap: 2px; }
-.side-plate .piece-acts { right: 60px; }
-.piece-acts > * { opacity: 0; }
-.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; }
-.piece:not(.wide):hover .entry-words { padding-right: 32px; }
-/* In the Inbox: what is in it under its name, and at the right where from and when, until one can do something there. */
-.library-head { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; }
-.library-head > div { flex: 1; min-width: 0; }
-.library-head .act { flex: none; max-width: 180px; }
-.piece.wide { content-visibility: auto; }
-@container pane (max-width: 640px) { .library-head { padding: 0 6px 8px; } }
-@container pane (max-width: 600px) { .piece.wide .piece-one .piece-from { display: none; } }
-.piece-from, .piece-when { flex: none; font: var(--row-second); color: var(--words3); }
-.piece-from { max-width: 200px; }
-.piece-when { min-width: 44px; text-align: right; }
-.piece.wide:hover .piece-one > :is(.piece-from, .piece-when), .piece.wide:has([aria-expanded="true"]) .piece-one > :is(.piece-from, .piece-when) { visibility: hidden; }
-.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; }
-.library .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
-.library .entry-words > .fades { margin-right: 0; }
-.library .entry-title { font: var(--row-name); }
-.library .entry-about { font: var(--row-second); }
-.piece-before { padding: 0 0 6px 52px; }
-.row.piece-was { display: flex; align-items: center; gap: 12px; width: 100%; height: 28px; padding: 0 10px; font: var(--row-second); color: var(--words2); text-align: left; }
-.piece-was .fades { flex: 1; }
+/* What was made stands side by side: how it looks, its name, and from which session and when. The place of a picture has its
+   size before the picture is there. */
+.pieces { display: grid; column-gap: 16px; }
+.pieces.across-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pieces.across-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pieces.across-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pieces.across-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.pieces.across-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pieces.across-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.pieces.across-8 { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.piece { position: relative; padding-bottom: 20px; }
+.piece-one { display: flex; flex-direction: column; width: 100%; border-radius: var(--r-row); text-align: left; }
+.piece-name { font: var(--name); color: var(--words); }
+/* A name that fades reaches 8 into what follows. */
+.piece-about { display: flex; gap: 14px; font: var(--second); color: var(--words3); }
+.piece-from { flex: 0 1 auto; }
+.piece-when { flex: none; }
+.piece-more { position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--box-ground); }
+.piece:hover .piece-more, .piece-more:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+/* Under the cards that are there. Most computers answer before one could read it. */
+.library-waits { animation: appears var(--comes) var(--lands) var(--seen) backwards; }
+.library-top { position: sticky; top: 8px; z-index: 2; margin-bottom: 16px; }
+/* Under the line on top, over the cards: it pushes none of them away either. */
+.library-came { position: absolute; left: 50%; top: calc(100% + 8px); translate: -50% 0; border-radius: var(--r-pill); color: var(--words); white-space: nowrap; animation: appears var(--comes) var(--lands); }
+.library-folded { display: none; }
+.library-bar .centre-new { padding: 0; }
+.library-bar .centre-entry { height: 32px; }
+/* The line stays as it is where the page begins to fade: what goes under it is gone there. */
+.inbox-all:has(.library-top) { animation: none; mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+/* A card that the keys go to is not under the line. */
+.inbox-all:has(.library-top) { scroll-padding-top: 68px; }
+@container pane (max-width: 560px) {
+  .library-bar .library-ways { display: none; }
+  .library-folded { display: block; }
+  .library-bar .library-finds { flex: 1 1 0; }
+}
 .nova-more { width: 100%; }
 /* A press on the face opens its colours and shapes. Nothing says so but the pointer. */
 .look-face { display: grid; place-items: center; width: 80px; height: 80px; margin: -8px 0; border-radius: 50%; }

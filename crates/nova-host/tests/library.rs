@@ -195,7 +195,11 @@ async fn a_guest_sees_none_of_it() {
     let (house, mut owner) = House::new().await;
     let (_, mut guest) = house.guest(&mut owner, May::Ask, See::All, "Bo").await;
     let shelve = Get::Shelve { on: HostId::new(), name: "Mac".into(), pieces: vec![] };
-    for (n, get) in [Get::Library, Get::Made("tea".into()), Get::MadeSince(0), shelve].into_iter().enumerate() {
+    let after = Get::LibraryAfter(0, PieceId::new());
+    let showed = Get::Showed { thing: ThingId::new(), id: ItemId::new() };
+    for (n, get) in
+        [Get::Library, Get::Made("tea".into()), Get::MadeSince(0), shelve, showed, after].into_iter().enumerate()
+    {
         let ask = 71 + n as u64;
         guest.up(&Up::Get { id: ask, get });
         let got = loop {

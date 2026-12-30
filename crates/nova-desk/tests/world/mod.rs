@@ -69,6 +69,8 @@ pub struct Engine {
     /// Its agent has the message, so it only says later whether that comes back.
     pub slow_back: bool,
     pub paces: Vec<nova_model::health::Pace>,
+    /// The newest first.
+    pub made: Vec<Piece>,
     pub spent: Vec<nova_model::health::Spending>,
     pub logged: nova_model::health::Logged,
     pub takes: Vec<nova_model::health::Takes>,
@@ -91,6 +93,8 @@ pub struct Engine {
     pub came_old: bool,
     /// It still works out who wrote last in what is from before.
     pub came_sorting: bool,
+    /// It is from before one could ask for the older things that were made.
+    pub made_old: bool,
     /// The computer that the person is at, as it says. Nothing: it does not know that question.
     pub came_tells: Option<HostId>,
     /// What its agents did, and what was taken back of it.
@@ -190,6 +194,7 @@ impl Engine {
             parts: HashMap::new(),
             given: HashMap::new(),
             paces: vec![],
+            made: vec![],
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
             takes: vec![],
@@ -203,6 +208,7 @@ impl Engine {
             came_how: vec![],
             came_old: false,
             came_sorting: false,
+            made_old: false,
             came_tells: None,
             came_moved: vec![],
             came_back: vec![],
@@ -603,7 +609,17 @@ impl Engine {
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
                     Get::Prints { .. } => Got::Prints { text: String::new(), had: 0, over: true },
-                    Get::Library | Get::Made(_) | Get::MadeSince(_) => Got::Library(vec![]),
+                    Get::Library => Got::Library(self.made.iter().take(LIBRARY).cloned().collect()),
+                    Get::LibraryAfter(..) if self.made_old => {
+                        let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
+                        line.down.push_back(Down::Got { id, got: Err(no) });
+                        return true;
+                    }
+                    Get::LibraryAfter(at, _) => {
+                        let rest = self.made.iter().skip_while(|it| it.at >= at);
+                        Got::Library(rest.take(LIBRARY).cloned().collect())
+                    }
+                    Get::Made(_) | Get::MadeSince(_) => Got::Library(vec![]),
                     Get::Shelve { .. } => Got::Shelved(0),
                     Get::Inbox(brain::AskBrain::Look(look)) => {
                         let is = |it: &&brain::Talk| match look.which {
@@ -749,6 +765,7 @@ impl Engine {
                     | Get::Check(_)
                     | Get::Server(_)
                     | Get::Shared { .. }
+                    | Get::Showed { .. }
                     | Get::Folders(_)
                     | Get::File { .. }
                     | Get::Seen { .. }

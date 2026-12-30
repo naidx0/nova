@@ -125,6 +125,8 @@ CREATE INDEX IF NOT EXISTS library_changed ON library (changed);
 CREATE INDEX IF NOT EXISTS library_at ON library (gone, at);
 CREATE INDEX IF NOT EXISTS library_mark ON library (mark);
 CREATE VIRTUAL TABLE IF NOT EXISTS made USING fts5 (text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
+-- The words in such a file, for the person who looks for it. Of one that has none there is a row all the same.
+CREATE VIRTUAL TABLE IF NOT EXISTS made_in USING fts5 (text, content = '', contentless_delete = 1, detail = none, tokenize = 'unicode61 remove_diacritics 2');
 
 -- How often sessions were given a remembered sentence, by the day of the person counted from 1970 and by agent. Under day 0
 -- stands the sum of what is older than `GIVEN` days.

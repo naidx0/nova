@@ -301,8 +301,9 @@ pub fn made(url: &str) -> (String, &'static str) {
 }
 
 /// The ends of names that are text or a program's own, also with no folder before them. `desk.rows` is none.
-const FILES: &str = " c cc cpp cs css docx go h heic java js json jsx kt lock log mjs php plist pptx ps1 py rb rs sh sql swift toml \
-    ts tsx txt vue xlsx xml yaml yml zip ";
+const FILES: &str = " docx heic lock log pptx txt xlsx zip ";
+
+pub use nova_model::files::is_code;
 
 /// Whether these words are nothing but the name of a file: `notes.md`, `src/pay.ts:12`.
 pub fn is_file(text: &str) -> bool {
@@ -310,7 +311,9 @@ pub fn is_file(text: &str) -> bool {
     let end = file.rsplit_once('.').map(|(_, end)| format!(" {} ", end.to_ascii_lowercase()));
     let known = files::FileKind::of(&file) != files::FileKind::Text;
     let away = text.trim_start_matches("file://").contains("://");
-    !away && !text.contains(char::is_whitespace) && end.is_some_and(|end| known || FILES.contains(&end))
+    !away
+        && !text.contains(char::is_whitespace)
+        && end.is_some_and(|end| known || FILES.contains(&end) || files::CODE.contains(&end))
 }
 
 /// Where the name begins that a file has in a sentence. Its folder is on its card. A name that many files have keeps the

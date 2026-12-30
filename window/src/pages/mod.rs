@@ -53,7 +53,7 @@ pub mod signed;
 pub mod slack;
 #[cfg(test)]
 mod slack_tests;
-mod small;
+pub(crate) mod small;
 mod tiny;
 mod took;
 mod typed;
