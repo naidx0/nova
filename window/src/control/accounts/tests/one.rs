@@ -7,23 +7,35 @@ use stencil_ui::{Key, Modifiers};
 use crate::control::tests::connected;
 use crate::tests::Screen;
 
-/// What the script does: `logout` signs out, unless there is a file `sticks`. `login` waits for a file `go` and signs in when
-/// it says so, or says that it was stopped. Each says so in a file `did`.
+/// What the script does: `logout` signs out, unless there is a file `sticks`, which it says then. With a file `slow` its
+/// program gives no answer after that. `login` waits for a file `go` and signs in when it says so, or says that it was
+/// stopped. Each says so in a file `did`.
 const DOES: &str = r#"cd "$1"; echo "$2" >> did
 is() { cp "$1" agents.new; mv agents.new agents.json; }
-if [ "$2" = logout ]; then [ -e sticks ] || is out; exit 0; fi
+if [ "$2" = logout ]; then if [ -e sticks ]; then cat sticks; elif [ -e slow ]; then is hangs; else is out; fi; exit 0; fi
 until [ -e go ]; do sleep 0.1; done
 if grep -q in go; then rm go; is in; else rm go; echo "Login canceled"; fi
 "#;
 
 fn agy(signed_in: bool) -> Screen {
+    one("antigravity", "Antigravity", signed_in)
+}
+
+/// Whether somebody is in Devin only a talk says.
+fn one(name: &str, label: &str, signed_in: bool) -> Screen {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     Screen::with(|data| {
         let at = data.display().to_string().replace('\\', "/");
         std::fs::write(data.join("agy.sh"), DOES).unwrap();
-        for (file, is, model) in [("in", true, "new"), ("out", false, "old"), ("agents.json", signed_in, "old")] {
-            let all = json!([{"name": "antigravity", "label": "Antigravity", "version": "1.6.5", "signed_in": is,
-                "says_who": false, "accounts": false, "models": [model], "sign_in": format!("sh '{at}/agy.sh' '{at}' login")}]);
+        for (file, is, model, hangs) in [
+            ("in", true, "new", false),
+            ("out", false, "old", false),
+            ("hangs", false, "old", true),
+            ("agents.json", signed_in, "old", false),
+        ] {
+            let all = json!([{"name": name, "label": label, "version": "1.6.5", "signed_in": is, "hangs": hangs,
+                "talks": name == "devin", "says_who": false, "accounts": false, "models": [model],
+                "sign_in": format!("sh '{at}/agy.sh' '{at}' login")}]);
             std::fs::write(data.join(file), all.to_string()).unwrap();
         }
     })
@@ -82,7 +94,7 @@ fn changes() -> Screen {
     assert_eq!(did(&s).len(), 0, "nothing is signed out before the yes");
     s.press("#yes");
     s.until("the old one is out and the new one is asked for", |s| did(s) == ["logout", "login"]);
-    s.until("what to do", |s| s.says(".yes-line") == "Sign in in your browser");
+    s.until("what to do", |s| s.says(".yes-line") == "Sign in to Antigravity in your browser");
     s
 }
 
@@ -139,6 +151,150 @@ fn nobody_is_asked_for_a_new_account_while_the_old_one_is_still_in() {
     s.press("#yes");
     soon(&mut s, "why", |s| s.says(".yes-title") == "Antigravity did not sign out");
     assert_eq!(did(&s), ["logout"]);
+}
+
+/// Its program takes its time on a slow computer. It was signed out, and "did not sign out" stood there.
+#[test]
+fn a_program_that_answers_slowly_has_not_failed() {
+    let mut s = agy(true);
+    std::fs::write(s.folder().join("slow"), "").unwrap();
+    connected(&mut s);
+    chooses(&mut s, "Change account");
+    s.press("#yes");
+    s.until("it signs out", |s| did(s) == ["logout"]);
+    s.run(1_000.0);
+    for _ in 0..2 {
+        s.jump(crate::first::AGAIN);
+        s.run(200.0);
+    }
+    assert_eq!(s.says(".yes-title"), "Change the account of Antigravity?", "it has not answered yet");
+    std::fs::rename(s.folder().join("out"), s.folder().join("agents.json")).unwrap();
+    soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
+}
+
+/// The engine answers a moment after the yes, and Cancel can be quicker.
+#[test]
+fn who_cancels_before_the_engine_has_answered_is_not_signed_out() {
+    for what in ["Change account", "Sign out"] {
+        let mut s = agy(true);
+        connected(&mut s);
+        chooses(&mut s, what);
+        s.tap("#yes");
+        let is = |s: &Screen| {
+            s.window.nova.desk.agents_at(0).unwrap().iter().find(|it| it.name == "antigravity").unwrap().signed_in
+        };
+        assert_eq!(is(&s), None, "the engine was asked: {what}");
+        s.window.nova.shut_over();
+        s.run(1_000.0);
+        assert_eq!((terminals(&s), did(&s).len()), (0, 0), "{what}");
+        s.until("the row says that they are in", |s| row(s).starts_with("Antigravity, signed in"));
+    }
+}
+
+/// The same way for the others that keep one sign-in. That of Devin asks in its terminal, so one sees that.
+#[test]
+fn grok_and_devin_change_their_account_in_the_same_way() {
+    for (name, label) in [("grok", "Grok Build"), ("devin", "Devin")] {
+        let mut s = one(name, label, true);
+        connected(&mut s);
+        if name == "devin" {
+            s.window.nova.act(|d| d.check(0, nova_model::health::Part::Agent("devin".into())));
+        }
+        s.until("its row", |s| row(s).starts_with(&format!("{label}, signed in")));
+        chooses(&mut s, "Change account");
+        assert_eq!(s.says(".yes-title"), format!("Change the account of {label}?"));
+        assert_eq!(s.says(".yes-line"), "The new one takes the place of this one");
+        s.press("#yes");
+        soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
+        if name == "devin" {
+            s.until("its terminal", |s| s.all(".term").len() == 1 && s.all(".yes-all").is_empty());
+        } else {
+            s.until("what to do", |s| s.says(".yes-line") == format!("Sign in to {label} in your browser"));
+        }
+        goes(&s, "in");
+        soon(&mut s, "it is over", |s| terminals(s) == 0);
+        connected(&mut s);
+        soon(&mut s, "signed in", |s| row(s).starts_with(&format!("{label}, signed in")));
+        assert_eq!(did(&s).len(), 2, "{name}");
+    }
+}
+
+/// Only a talk says that nobody is in Devin, and none is opened between the two. What it said itself decides.
+#[test]
+fn devin_is_not_asked_for_a_new_account_when_it_says_that_it_did_not_sign_out() {
+    let mut s = one("devin", "Devin", true);
+    std::fs::write(s.folder().join("sticks"), "error sending request for url\n").unwrap();
+    connected(&mut s);
+    s.window.nova.act(|d| d.check(0, nova_model::health::Part::Agent("devin".into())));
+    s.until("its row", |s| row(s).starts_with("Devin, signed in"));
+    chooses(&mut s, "Change account");
+    s.press("#yes");
+    soon(&mut s, "why", |s| s.says(".yes-title") == "Devin did not sign out. You are offline");
+    assert_eq!(did(&s), ["logout"]);
+    s.press("#yes-close");
+    s.until("the row says that they are in", |s| row(s).starts_with("Devin, signed in"));
+}
+
+/// Two sign-ins waited for the same browser.
+#[test]
+fn sign_in_beside_a_change_that_waits_shows_the_same_terminal() {
+    let mut s = changes();
+    s.press("#yes-aside");
+    s.until("its terminal", |s| s.all(".term").len() == 1);
+    crate::first::change::asks(&mut s.window.nova, 0, "pretend", None);
+    s.run(300.0);
+    assert_eq!(s.says(".yes-title"), "Antigravity changes its account. Finish that first");
+    s.press("#yes-close");
+    connected(&mut s);
+    s.until("its row", |s| row(s).starts_with("Antigravity, not signed in"));
+    s.press("#program-1 [data-does=\"does\"]");
+    s.until("the same terminal", |s| s.all(".term").len() == 1);
+    s.run(500.0);
+    assert_eq!((terminals(&s), did(&s).len()), (1, 2));
+    goes(&s, "in");
+    soon(&mut s, "it says that it worked", |s| s.window.nova.note() == Some("Signed in to Antigravity"));
+    assert_eq!(terminals(&s), 0);
+}
+
+/// The question goes with the window, and what stands there is so.
+#[test]
+fn a_window_that_closes_halfway_comes_back_with_nobody_signed_in_and_a_way_on() {
+    let first = changes();
+    let mut s = first.beside();
+    drop(first);
+    connected(&mut s);
+    assert!(s.all(".yes-all").is_empty());
+    s.until("its row", |s| row(s).starts_with("Antigravity, not signed in"));
+    s.press("#program-1 [data-does=\"does\"]");
+    s.until("its terminal", |s| s.all(".term").len() == 1);
+    goes(&s, "in");
+    connected(&mut s);
+    soon(&mut s, "signed in", |s| row(s).starts_with("Antigravity, signed in"));
+}
+
+/// The button had another name there, and signed in on top of the old account.
+#[test]
+fn who_has_no_plan_changes_the_account_there_and_the_session_goes_on() {
+    let mut s = agy(true);
+    s.until("who is here", |s| s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() == 2));
+    s.press("#new-tab");
+    let thing = s.window.nova.here().unwrap();
+    let pick = nova_model::Pick { agent: "antigravity".into(), model: Some("old".into()), effort: None };
+    s.window.nova.act(|d| d.pick(thing, pick));
+    s.say("fail Your account does not have access to Pretend. Subscribe at https://example.test/upgrade.");
+    s.until("the ways on", |s| s.each(".goes-on button") == ["Change account", "Another plan"]);
+    let starts = |s: &Screen| {
+        let all = std::fs::read_to_string(s.folder().join("pretend.log")).unwrap();
+        all.lines().filter(|it| it.starts_with("start ")).count()
+    };
+    assert_eq!(starts(&s), 1);
+    s.press_with(s.all(".goes-on button")[0], stencil_ui::PointerButton::Primary);
+    s.run(300.0);
+    assert_eq!(s.says(".yes-title"), "Change the account of Antigravity?");
+    s.press("#yes");
+    soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
+    goes(&s, "in");
+    soon(&mut s, "the session goes on", |s| starts(s) == 2);
 }
 
 /// The browser is not everywhere: over a remote desktop it gives a code.

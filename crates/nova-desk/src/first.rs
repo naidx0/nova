@@ -217,6 +217,15 @@ pub fn is_offline(said: &[String]) -> bool {
 mod tests {
     use super::*;
 
+    /// "Antigravity did not sign out. Your account may not install it."
+    #[test]
+    fn what_a_sign_in_or_a_sign_out_may_not_write_is_not_said_of_an_installer() {
+        let said = ["Error: open token: permission denied".to_owned()];
+        assert_eq!(did_not_sign_in(&said), "It may not write its files");
+        assert_eq!(did_not_sign_out("Devin", &said), "Devin did not sign out. It may not write its files");
+        assert_eq!(did_not_install("Devin", &said), "Your account may not install it");
+    }
+
     /// How each of the six comes here on both systems, with what the programs in its command say when it goes wrong. curl has
     /// the first word on a Mac and on Linux, PowerShell on Windows, and what they fetched the last.
     #[test]

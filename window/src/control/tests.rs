@@ -1980,7 +1980,8 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     );
     s.press(more);
     s.choose("Sign out");
-    assert_eq!(crate::terminal::tests::first(&s), ["echo logout"]);
+    // Its engine says first whether anything works with that account.
+    s.until("its command", |s| crate::terminal::tests::first(s) == ["echo logout"]);
 }
 
 /// What one has stands first, all of it, and what one could have behind that. Whoever comes to connect something has the
