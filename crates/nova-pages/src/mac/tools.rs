@@ -94,7 +94,7 @@ impl Page {
 
     /// Asks one document, and waits for what it promises. `doc` 0 is the page itself, whichever is there.
     fn tool(self: &Rc<Self>, doc: i64, ask: &str, done: impl FnOnce(Result<Value, String>) + 'static) {
-        let (Some(view), Some(inner)) = (self.view(), self.up.upgrade()) else {
+        let (Some(view), Some(inner)) = (self.roused(), self.up.upgrade()) else {
             return done(Err("The page is not open.".into()));
         };
         let frame = self.hand.docs.borrow().get(&doc).cloned();
@@ -270,8 +270,8 @@ impl Page {
         docs.into_iter().for_each(|doc| self.tool(doc, &format!("void {what}"), |_| {}));
     }
 
-    fn with_hand(&self, act: impl FnOnce(&Sheet)) {
-        if let Some(view) = self.view() {
+    fn with_hand(self: &Rc<Self>, act: impl FnOnce(&Sheet)) {
+        if let Some(view) = self.roused() {
             self.hand.acts.set(true);
             act(&view);
             self.hand.acts.set(false);
@@ -280,7 +280,7 @@ impl Page {
 
     /// A press of the person's, and none of an agent's.
     pub fn feels(self: &Rc<Self>, (x, y): (f32, f32)) {
-        let Some(view) = self.view() else { return };
+        let Some(view) = self.roused() else { return };
         let y = if view.isFlipped() { f64::from(y) } else { view.bounds().size.height - f64::from(y) };
         let at = view.convertPoint_toView(CGPoint { x: x.into(), y }, None);
         let window = view.window().map_or(0, |w| w.windowNumber());
@@ -344,7 +344,7 @@ impl Page {
                 _ => moves(view, &event),
             }
         });
-        let Some(view) = self.view() else { return done(Err("The page is not open.".into())) };
+        let Some(view) = self.roused() else { return done(Err("The page is not open.".into())) };
         // The engine passes them on one by one; what the page is asked after that comes after them.
         let (page, done) = (Rc::downgrade(self), Cell::new(Some(done)));
         let after = RcBlock::new(move || {
@@ -425,7 +425,7 @@ impl Page {
         let kind = if params["format"] == "jpeg" { NSBitmapImageFileType::JPEG } else { NSBitmapImageFileType::PNG };
         self.tool(0, "[scrollX, scrollY]", move |down| {
             let (Some(page), Ok(down)) = (page.upgrade(), down) else { return done(Err("The page is gone.".into())) };
-            let Some((view, inner)) = page.view().zip(page.up.upgrade()) else {
+            let Some((view, inner)) = page.roused().zip(page.up.upgrade()) else {
                 return done(Err("The page is gone.".into()));
             };
             // SAFETY: made on the main thread; a live view.

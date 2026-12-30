@@ -139,6 +139,113 @@ async fn what_was_before_is_neither_sent_nor_counted_and_the_agent_does_not_know
     assert!(starts[1].contains("resume=None") && starts[1].ends_with(" guarded"), "{log}");
 }
 
+/// The row of this session, each time that somebody got it.
+fn rows(seat: &Seat, thing: ThingId) -> Vec<Thing> {
+    let rows = seat.heard.iter().filter_map(|down| if let Down::Rows { rows, .. } = down { Some(rows) } else { None });
+    let mine = |row: &Row| if let Row::Thing(t) = row { Some(t).filter(|t| t.id == thing).cloned() } else { None };
+    rows.flatten().filter_map(mine).collect()
+}
+
+fn time() -> Ms {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as Ms
+}
+
+#[tokio::test]
+async fn the_row_of_a_session_tells_a_guest_from_now_on_nothing_of_before() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (_, mut ben) = house.guest(&mut owner, May::Read, See::All, "Ben").await;
+    let text = "@agent say heron is the code word that nobody but the two of us may ever know, so keep it well and tell no \
+                one about it before the summer is over";
+    assert_eq!(owner.says(thing, text).await, Outcome::Ok);
+    owner.until_over().await;
+    let pick = Pick { agent: "pretend".into(), model: Some("costly".into()), effort: Some("high".into()) };
+    owner.does(Act::Switch { thing, pick: pick.clone() }).await;
+    // So that nothing from before and nothing from after falls on one moment.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let came = time();
+    let (id, mut ada) = house.guest(&mut owner, May::Read, See::FromNow, "Ada").await;
+    ada.until("the row", |s| !rows(s, thing).is_empty()).await;
+    let first = rows(&ada, thing).pop().unwrap();
+
+    // What is written later brings nothing of it back.
+    owner.does(Act::Seen { id: thing }).await;
+    owner.does(Act::Rename { id: thing, name: "Birds".into() }).await;
+    ada.until("the name", |s| rows(s, thing).last().is_some_and(|t| t.name == "Birds")).await;
+    let hold = "@agent\nsay for all\nhold\nsay all of it";
+    let own = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+    let act = Act::Say { thing, item: ItemId::new(), text: hold.into(), files: vec![], pick: own, how: How::Next };
+    owner.does(act).await;
+    ada.until_said("for all").await;
+    let works = rows(&ada, thing).pop().unwrap();
+    assert!(works.busy() && works.times.last.last().is_some_and(|it| it.until.is_none()), "{works:?}");
+    std::fs::write(house.folder.path().join("go"), "").unwrap();
+    ada.until_said("all of it").await;
+    ada.until("the end", |s| rows(s, thing).last().is_some_and(|t| !t.busy())).await;
+    let done = rows(&ada, thing).pop().unwrap();
+    assert!(done.mark == Mark::Fresh && !done.times.last.is_empty(), "{done:?}");
+    // Nor does coming back.
+    let mut again = house.enters_by(id, 1 << 20).await;
+    again.until("the row", |s| !rows(s, thing).is_empty()).await;
+
+    for seat in [&ada, &again] {
+        let all = seat.all();
+        for hidden in ["heron", "costly", "\"high\""] {
+            assert!(!all.contains(hidden), "{hidden} in {all}");
+        }
+        for t in rows(seat, thing) {
+            assert_eq!((&t.asked, &t.answers, &t.kind), (&None, &None, &Kind::Thread { pick: None }), "{t:?}");
+            let times = t.times.last.iter().map(|it| it.from).chain([t.made, t.touched]).chain(t.did);
+            assert!(times.chain(Some(t.times.heard).filter(|at| *at > 0)).all(|at| at >= came), "{came}: {t:?}");
+            assert!(t.times.hours.is_empty(), "{t:?}");
+        }
+    }
+    assert_eq!(first.mark, Mark::Idle, "that something came of it was before");
+    // Whoever sees all gets it as before, and so does the owner.
+    for seat in [&mut owner, &mut ben] {
+        let done = |t: &Thing| t.times.last.len() == 2 && !t.busy();
+        seat.until("the end", |s| rows(s, thing).last().is_some_and(done)).await;
+        let t = rows(seat, thing).pop().unwrap();
+        assert!(t.asked.as_ref().is_some_and(|it| it.contains("heron")), "{t:?}");
+        assert!(matches!(&t.kind, Kind::Thread { pick: Some(it) } if it.agent == "pretend"), "{t:?}");
+        assert!(t.made < came && !t.times.hours.is_empty(), "{t:?}");
+    }
+    assert!(rows(&ben, thing).iter().any(|t| t.kind == Kind::Thread { pick: Some(pick.clone()) }));
+}
+
+/// The invitation is older than their place there, and the turn from before it goes on.
+#[tokio::test]
+async fn the_row_of_a_session_that_comes_to_a_guest_later_tells_nothing_of_before_either() {
+    let (house, mut owner) = House::new().await;
+    let (t, space, guest) = (house.thread, WorkspaceId::new(), PersonId::new());
+    owner.does(Act::MakeWorkspace { id: space, name: "Shared".into(), folder: None }).await;
+    let anchor = ThingId::new();
+    owner.does(Act::Make { id: anchor, workspace: space, kind: Kind::Thread { pick: None }, name: None }).await;
+    let invite = DoRoom::Invite { workspace: true, thing: anchor, guest, may: May::Read, see: See::FromNow };
+    owner.does(Act::Room(invite)).await;
+    let mut ada = house.enters_by(guest, 1 << 20).await;
+    ada.until("joined", |s| s.room().is_some()).await;
+    owner.says(t, "say early").await;
+    owner.until_over().await;
+    owner.says(t, "say private\nhold").await;
+    owner.until_said("private").await;
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let came = time();
+    owner.does(Act::Move { id: t, workspace: space }).await;
+    ada.until("the row", |s| !rows(s, t).is_empty()).await;
+    assert!(rows(&ada, t).pop().unwrap().busy(), "that it works is so now");
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    std::fs::write(house.folder.path().join("go"), "").unwrap();
+    ada.until("the end", |s| rows(s, t).last().is_some_and(|t| !t.busy())).await;
+    let done = rows(&ada, t).pop().unwrap();
+    assert!(done.mark == Mark::Idle && done.times.is_empty(), "{done:?}");
+    for t in rows(&ada, t) {
+        let times = t.times.last.iter().map(|it| it.from).chain([t.made, t.touched]).chain(t.did);
+        assert!(times.chain(Some(t.times.heard).filter(|at| *at > 0)).all(|at| at >= came), "{came}: {t:?}");
+        assert!(t.times.hours.is_empty(), "{t:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_guest_does_not_read_what_a_command_printed() {
     let (house, mut owner) = House::new().await;

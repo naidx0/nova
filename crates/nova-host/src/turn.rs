@@ -165,8 +165,8 @@ struct Live {
     skill_revision: Option<uuid::Uuid>,
     skills: Arc<[SkillFile]>,
     rights: Rights,
-    /// It knows of something that is not allowed any more. The next message goes to a new one.
-    outdated: bool,
+    /// As it was when it began, see `TAKEN_BACK`.
+    taken_back: u64,
     /// Lets it use Nova's own tools, as long as it is there.
     pass: Option<tools::Pass>,
     /// The name that Nova made of the first words, as long as its program may have a better one.
@@ -629,6 +629,13 @@ pub fn broke(w: &mut Write, nova: ThingId, thing: ThingId, before: Option<Attemp
 type Allowed = Vec<(String, Tool, String)>;
 const ALLOWED: &str = "allowed";
 const MOST: usize = 500;
+/// How often the person took that back in a thread. A program can know a yes itself, so one that began before the last time
+/// begins no turn any more. Words into a turn that it does already still reach it.
+const TAKEN_BACK: &str = "taken-back";
+
+fn taken_back(w: &Write, thing: ThingId) -> Result<u64> {
+    Ok(w.kept(TAKEN_BACK, thing.0)?.unwrap_or_default())
+}
 
 pub fn allow(w: &mut Write, thing: ThingId, tool: &Tool, target: &str, wants: nova_model::Wants) -> Result<()> {
     // Its program keeps also what Nova cannot.
@@ -645,6 +652,8 @@ pub fn allow(w: &mut Write, thing: ThingId, tool: &Tool, target: &str, wants: no
 
 pub fn disallow(w: &mut Write, thing: ThingId) -> Result<()> {
     w.change_thing(thing, |it| it.allowed = false)?;
+    let times = taken_back(w, thing)? + 1;
+    w.keep(TAKEN_BACK, thing.0, Some(&times))?;
     w.keep::<Allowed>(ALLOWED, thing.0, None)
 }
 
@@ -1024,7 +1033,6 @@ impl Worker {
                         self.leaves();
                         return Ok(());
                     }
-                    Some(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
                     Some(Order::Goes(done)) => _ = done.send(false),
                     Some(_) if !self.host.goal_is_due(thing) => return Ok(()),
                     Some(_) => {}
@@ -1483,15 +1491,14 @@ impl Worker {
                         }
                         let _ = done.send(goes);
                     }
-                    // What it left running goes on.
-                    Some(Order::Disallow) if live.left != Some(0) => live.outdated = true,
                     Some(Order::Settles(done)) => {
                         self.live = None;
                         self.aside.clear();
                         let _ = host.write(Keep::Soon, |w| jobs::put_away(w, thing));
                         let _ = done.send(());
                     }
-                    Some(Order::Disallow) => self.let_go(),
+                    // Else what it left running goes on, until the next message.
+                    Some(Order::Disallow) if live.left == Some(0) => self.let_go(),
                     Some(Order::Leave) | None => self.leaves(),
                     Some(_) => {}
                 },
@@ -1676,10 +1683,11 @@ impl Worker {
         if agent.program().is_some_and(nova_agents::process::is_out) {
             return no(format!("Nova does not use {name} here. Add it in Connections, or choose another agent."));
         }
-        let Ok((table, (skill_revision, off), chosen, alone)) = host.write(Keep::Soon, |w| {
+        let Ok((table, (skill_revision, off), chosen, alone, taken_back)) = host.write(Keep::Soon, |w| {
             let (table, skills) = (rooms::table(w, self.thing)?, skills::settings(w, self.thing)?);
             health::shows_here(w, self.thing)?;
-            Ok((table, skills, health::rights_with(w, self.thing, Some(&pick.agent))?, routines::alone(w, self.thing)?))
+            let rights = health::rights_with(w, self.thing, Some(&pick.agent))?;
+            Ok((table, skills, rights, routines::alone(w, self.thing)?, taken_back(w, self.thing)?))
         }) else {
             return no("Nova could not read its file.".into());
         };
@@ -1718,8 +1726,9 @@ impl Worker {
                 && l.table == table
                 && l.skill_revision == skill_revision
                 && l.rights == rights
+                && l.taken_back == taken_back
         };
-        if !began && !since && self.live.as_ref().is_some_and(|l| !l.outdated && same(l)) {
+        if !began && !since && self.live.as_ref().is_some_and(same) {
             let early = self.live.as_mut().and_then(|l| if soon.is_none() { l.early.take() } else { None });
             let Some(early) = early else { return Started::Yes };
             // Its thread is there now. What is remembered can be something else than when it was told.
@@ -1922,6 +1931,8 @@ impl Worker {
                     }
                     let says_left = agent.says_what_it_left();
                     let agent = pick.agent.clone();
+                    // Taken back while it started counts as before it: nobody has asked it anything yet.
+                    let taken_back = host.write(Keep::Soon, |w| self::taken_back(w, self.thing)).unwrap_or(taken_back);
                     self.live = Some(Live {
                         session,
                         agent,
@@ -1938,7 +1949,7 @@ impl Worker {
                         skill_revision,
                         skills,
                         rights,
-                        outdated: false,
+                        taken_back,
                         pass,
                         named: None,
                         at: None,
@@ -2421,7 +2432,8 @@ impl Worker {
                 Next::Order(Order::Name) => self.wants.name = true,
                 // Something began there meanwhile, so it is not put away yet.
                 Next::Order(Order::Soon(_) | Order::NotSoon | Order::Settles(_)) => {}
-                Next::Order(Order::Disallow) => self.live.iter_mut().for_each(|live| live.outdated = true),
+                // It is a new one that gets the next message, see `TAKEN_BACK`.
+                Next::Order(Order::Disallow) => {}
                 Next::Order(Order::Goes(done)) => _ = done.send(false),
                 Next::Order(Order::End) => {
                     t.stopped.get_or_insert_with(now);
@@ -2554,6 +2566,7 @@ impl Worker {
         }
         host.puts_away(self.thing, t.run, ended.why == Why::Done);
         host.look_at_jobs();
+        crate::loops::held(&host, "ends", || self.thing.to_string());
         true
     }
 

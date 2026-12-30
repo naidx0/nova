@@ -3796,3 +3796,14 @@ fn a_glass_in_something_that_fades_is_clear_and_found_and_one_that_fades_by_itse
     assert_eq!((found, none, still), (1, 0, 0));
     assert!(sharp > 100 && soft < 60 && whole < 20, "stripes behind it: {sharp}, {soft} and {whole}");
 }
+
+/// Whoever reads in the head of a script how it runs finds what it names there.
+#[test]
+fn the_head_of_the_front_script_names_only_what_is_here() {
+    let head = include_str!("../tests/front.sh").lines().take_while(|it| it.starts_with('#')).skip(1);
+    let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the repository");
+    let words = head.flat_map(|line| line.split(|c: char| c.is_whitespace() || "(),:".contains(c)));
+    for word in words.filter(|it| it.contains('/') || it.ends_with(".py")) {
+        assert!(top.join(word).exists(), "{word}");
+    }
+}

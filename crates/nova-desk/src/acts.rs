@@ -1333,7 +1333,7 @@ impl Desk {
         let space = match self.usual_space(computer) {
             Some(space) => space,
             None if self.hosts[computer].listed() => self.make_project(computer, words::FIRST_SPACE, None),
-            None => return self.say_note(&words::not_known(&self.hosts[computer].name)),
+            None => return self.say_note(&words::not_known(&self.hosts[computer].called)),
         };
         self.choose_project(thing, space);
     }

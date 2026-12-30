@@ -946,7 +946,16 @@ fn script(text: &str) -> String {
 }
 
 impl Talk {
+    /// Until nobody has it any more. As with the real ones, its end is heard once what it held is gone too.
     async fn go(mut self) {
+        self.works().await;
+        #[cfg(unix)]
+        for held in &mut self.held {
+            _ = held.kill().await;
+        }
+    }
+
+    async fn works(&mut self) {
         loop {
             let (key, text) = if self.waits.is_empty() {
                 match self.told.recv().await {
@@ -1271,8 +1280,10 @@ impl Talk {
                     self.words(&proof.unwrap_or_default()).await?;
                 }
                 "sleep" => self.rest(Some(count)).await?,
+                // Until the test says so, with a file of this name. More than one has a name each.
                 "hold" => {
-                    while !self.log.0.with_file_name("go").exists() {
+                    let name = if rest.is_empty() { "go" } else { rest };
+                    while !self.log.0.with_file_name(name).exists() {
                         self.rest(Some(20)).await?;
                     }
                 }
@@ -1833,6 +1844,11 @@ impl Within {
             .enable_all()
             .build()
             .expect("an engine beside the test");
+        Self::on(threads, options, door)
+    }
+
+    /// On threads that the test made, so that it can keep them busy.
+    pub fn on(threads: tokio::runtime::Runtime, options: Options, door: Option<Box<dyn nova_link::Door>>) -> Self {
         Self { ends: threads.spawn(crate::run_with_door(options, door)), threads: Some(threads) }
     }
 

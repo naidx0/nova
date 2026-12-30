@@ -66,6 +66,9 @@ pub struct Grant {
     /// Nothing up to this place of the talk is for them.
     pub after: u64,
     pub made: Ms,
+    /// When that place was reached, where it was later than the invitation.
+    #[serde(default)]
+    pub begun: BTreeMap<ThingId, Ms>,
     pub came: Option<Ms>,
 }
 
@@ -75,6 +78,11 @@ impl Grant {
             Some((_, sessions)) => sessions.get(&id).copied(),
             None => (self.thing == id).then_some(self.after),
         }
+    }
+
+    /// Nothing that happened there up to then is for them.
+    pub fn since(&self, id: ThingId) -> Ms {
+        self.begun.get(&id).copied().unwrap_or(self.made)
     }
 
     /// Somewhere they wait for an answer to be over.
@@ -348,6 +356,7 @@ pub fn begins(w: &mut Write, thing: ThingId) -> Result<()> {
             Some((_, sessions)) => _ = sessions.insert(thing, last),
             None => g.after = last,
         }
+        g.begun.insert(thing, w.now);
         w.keep(GRANT, key, Some(&g))?;
     }
     Ok(())
@@ -363,13 +372,17 @@ pub fn placed(w: &mut Write, id: ThingId, space: Option<WorkspaceId>) -> Result<
                 continue;
             }
             sessions.insert(id, from(w, id, g.see)?);
+            g.begun.insert(id, w.now);
             if sessions.len() == 1 {
                 g.thing = id;
             }
         } else if sessions.remove(&id).is_none() {
             continue;
-        } else if g.thing == id {
-            g.thing = sessions.keys().next().copied().unwrap_or(ThingId(Uuid::nil()));
+        } else {
+            g.begun.remove(&id);
+            if g.thing == id {
+                g.thing = sessions.keys().next().copied().unwrap_or(ThingId(Uuid::nil()));
+            }
         }
         update |= g.came.is_some();
         w.keep(GRANT, key, Some(&g))?;
@@ -436,7 +449,17 @@ pub fn perform(w: &mut Write, act: &DoRoom, nova: ThingId) -> Result<()> {
             w.keep(
                 GRANT,
                 guest.0,
-                Some(&Grant { thing, space, name: String::new(), may, see, after, made, came: None }),
+                Some(&Grant {
+                    thing,
+                    space,
+                    name: String::new(),
+                    may,
+                    see,
+                    after,
+                    made,
+                    begun: BTreeMap::new(),
+                    came: None,
+                }),
             )?;
             if room(w, thing)?.is_none() { show(w, thing, None) } else { Ok(()) }
         }

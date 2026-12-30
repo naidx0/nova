@@ -1,4 +1,4 @@
-"""The "Issue:" and "Test:" lines of a commit message, as the jobs of cloud.yml. What it does not know stops the run.
+"""The "Issue:", "Times:" and "Test:" lines of a commit message, as the jobs of cloud.yml. What it does not know stops the run.
 
 `Test: windows:start:<commit> [words of window/tests/starts.py]` builds that commit and this one and measures how they start, by turns
 in one job. `<commit>..<commit>` measures the second one instead of this. Without a commit it is this one alone.
@@ -13,6 +13,10 @@ NOT_ON_LINUX = "to_see_what_goes_out_starts_no_program_that_the_folder_names|tak
 
 def jobs(text):
     out = []
+    # So often each test runs, one after the other: to see whether it is steady.
+    times = re.findall(r"^Times:\s*(.*?)\s*$", text, re.M)
+    if times and not (len(times) == 1 and re.fullmatch(r"[1-9]\d?", times[0])):
+        sys.exit(f"not a number of times, 1 to 99: {', '.join(times)}")
     for line in re.findall(r"^Test:\s*(\S.*?)\s*$", text, re.M):
         on, part, only = (line.split(":", 2) + ["", ""])[:3]
         if (on, part) == ("windows", "start"):
@@ -27,6 +31,8 @@ def jobs(text):
             what += " " + NO_LINUX
             only = f"({only or 'all()'}) - test(/({NOT_ON_LINUX})$/)"
         if part == "kit": what = "--lib --features custom-gpu"
+        if times:
+            what += f" --stress-count {times[0]}"
         at = {"engine": ".", "window": "window", "kit": "window/vendor/stencil-gfx"}[part]
         out.append({"name": f"{on} {part} {len(out) + 1}", "on": ON[on], "at": at, "what": what, "only": only or "all()"})
     return out

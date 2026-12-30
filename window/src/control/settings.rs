@@ -177,7 +177,7 @@ pub fn keys(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         .collect();
     ui!(retain doc, at =>
         <div class="settings-page settings-keys">
-            <h3 class="head centre-head">"In every program"</h3>
+            <h3 class="head centre-head">"Everywhere"</h3>
             <div>{|doc: &mut Document, at| crate::over::line(doc, at, nova)}</div>
             <h3 class="head centre-head">"In Nova"</h3>
             for (keys, name) in all.iter().copied(), key = name {
