@@ -350,7 +350,6 @@ if (what === "tools") {
   process.stdin.resume().on("end", () => process.exit());
   setTimeout(() => { child.spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", windowsHide: true }); began(); }, 500);
 } else if (what === "acp") {
-  began();
   const say = (it) => console.log(JSON.stringify({ jsonrpc: "2.0", ...it }));
   const tells = (update) => say({ method: "session/update", params: { sessionId: "s", update } });
   require("readline").createInterface({ input: process.stdin }).on("close", () => process.exit()).on("line", (line) => {
@@ -361,6 +360,8 @@ if (what === "tools") {
       say({ id, result: { sessionId: "s" } });
     }
     if (method !== "session/prompt") return;
+    // Nova starts one, too, that only says how it is.
+    began();
     // A shell that is over by now started one that has a session of its own.
     const goes = path.join(__dirname, "goes-on"), waits = `setInterval(() => fs.existsSync(${JSON.stringify(goes)}) || process.exit(), 50)`;
     const starts = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify('const fs = require("fs"); ' + waits)}], { detached: true, stdio: "ignore", windowsHide: true }).unref()`;
@@ -398,7 +399,7 @@ fn made(folder: &Path, limits: Limits) -> (nova_host::Within, Window) {
     (nova_host::Within::new(options, None), Window::open(&at))
 }
 
-/// The programs of the agent that began, by their numbers. Each look at how it is starts one, too.
+/// The programs that were spoken to, or its servers, by their numbers.
 fn began(folder: &Path, what: &str) -> Vec<u32> {
     let all = std::fs::read_to_string(folder.join("began")).unwrap();
     all.lines().filter_map(|it| it.strip_prefix(what)?.trim().parse().ok()).collect()
@@ -506,9 +507,13 @@ async fn a_day_of_programs() {
     );
     println!("|---|---|---|---|---|---|---|");
     let real = Limits::default();
-    for (day_is, apart, minutes_long, unseen) in
-        [("calm", 14, 480, 1), ("calm", 14, 480, 10), ("full", 3, 210, 1), ("full", 3, 210, 10)]
-    {
+    for (day_is, apart, minutes_long, unseen) in [
+        ("calm", 14, 480, 1),
+        ("calm", 14, 480, 10),
+        ("full", 3, 210, 1),
+        ("full", 3, 210, 10),
+        ("full, memory is short", 3, 210, 10),
+    ] {
         let folder = tempfile::tempdir().unwrap();
         let lives = Lives::default();
         let agents = seven(&lives);
@@ -519,6 +524,9 @@ async fn a_day_of_programs() {
             idle: scaled(real.idle),
             unseen: MINUTE * unseen,
             wakes: scaled(real.wakes),
+            short: if day_is.contains("short") { |_| true } else { |_| false },
+            tight: scaled(real.tight),
+            again: scaled(real.again),
             spare: || true,
             helpers: |_, _| Some(8),
             ..real

@@ -283,6 +283,11 @@ impl Host {
         self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
     }
 
+    /// Whether the last look found something that runs for this session.
+    pub fn has_jobs(&self, thing: ThingId) -> bool {
+        self.jobs().jobs.iter().any(|it| it.thing == thing && it.state == JobState::Runs)
+    }
+
     /// Whether something of this session goes on now, also when nobody told of it, or when the system does not say. What a
     /// program keeps for itself does not count.
     pub async fn goes_on(self: &Arc<Self>, thing: ThingId) -> bool {

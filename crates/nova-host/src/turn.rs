@@ -44,8 +44,6 @@ const OUT: usize = 6_000;
 const READY: usize = 5;
 /// The same where memory is short, and then none longer than `Limits::tight`.
 const READY_WHERE_SHORT: usize = 2;
-/// A program that does not say what it left running is asked about at the system. When something runs, again after this.
-const LOOKS_AGAIN: Duration = Duration::from_secs(10);
 /// Before the names of what went with a program that had nothing to do.
 const WITH_IT: &str = "Ended with it: ";
 const LEFT: &str = "The agent's program has ended, and with it what it had left running. Say something to go on.";
@@ -1119,18 +1117,24 @@ impl Worker {
     }
 
     /// Ends a program that rests, unless something that it does not tell of runs on for it. Gives when to look again. `ran`:
-    /// something did at the last look. When that has ended it may wake now and say what came of it.
+    /// something may have run until now. When that has ended the agent may wake and say what came of it, so it has a while.
     async fn goes_if_free(&mut self, ran: &mut bool) -> Instant {
-        let asks = self.live.as_ref().is_some_and(|live| live.left.is_none());
-        let runs = asks && self.host.goes_on(self.thing).await;
-        let ended = std::mem::replace(ran, runs) && !runs;
+        let (host, thing) = (self.host.clone(), self.thing);
+        if self.live.as_ref().is_some_and(|live| live.left.is_none()) {
+            // What the last look at all that runs found is there already. Only when it knows of nothing the system is asked.
+            if host.has_jobs(thing) || host.goes_on(thing).await {
+                *ran = true;
+                return Instant::now() + host.limits.again;
+            }
+            if std::mem::take(ran) {
+                return Instant::now() + host.limits.wakes;
+            }
+        }
         // To ask takes a moment, and meanwhile somebody can have come, or it can have begun by itself.
-        let quiet = self.orders.is_empty() && self.live.as_ref().is_some_and(|live| live.session.events.is_empty());
-        if !runs && !ended && quiet {
+        if self.orders.is_empty() && self.live.as_ref().is_some_and(|live| live.session.events.is_empty()) {
             self.let_go();
         }
-        let after = if runs { LOOKS_AGAIN } else { Duration::ZERO };
-        Instant::now() + if ended { self.host.limits.wakes } else { after }
+        Instant::now()
     }
 
     /// The same for somebody who waits until it is gone: see `Session::ends`.
@@ -1474,12 +1478,15 @@ impl Worker {
         let (mut wanted, mut ready, thing) = (host.wanted.subscribe(), host.ready.subscribe(), self.thing);
         let helps = self.helps();
         let mut wakes = Instant::now() + host.limits.wakes;
-        let (mut looks, mut ran) = (Instant::now(), false);
+        // Nobody knows whether something that ran behind its turn has ended just now.
+        let (mut looks, mut ran) = (Instant::now(), true);
         let enough = |all: &Vec<ThingId>| {
             let most = if host.is_short() { READY_WHERE_SHORT } else { READY };
             all.iter().rev().skip(most).any(|it| *it == thing)
         };
-        let mut tight = Instant::now() + host.limits.tight;
+        // Somebody may still write to one that was started early.
+        let mut tight =
+            Instant::now() + if early { host.limits.tight.max(host.limits.soon) } else { host.limits.tight };
         loop {
             // The one that worked here last is gone, and something runs on in one from before.
             if self.live.is_none() {
@@ -1694,6 +1701,7 @@ impl Worker {
                     unseen = Instant::now() + host.limits.unseen;
                     if !host.shows(thing) {
                         looks = self.goes_if_free(&mut ran).await;
+                        unseen = looks;
                     }
                 }
                 // What it left running is work, however long that takes.
@@ -2914,7 +2922,7 @@ impl Worker {
                 if let Some(live) = self.live.as_mut().filter(|live| !live.says_left) {
                     let hides = match &call.tool {
                         Tool::Other(name) => !crate::foreign::leaves_nothing(name),
-                        tool => *tool == Tool::Agent,
+                        tool => *tool == Tool::Agent || call.titled,
                     };
                     // Many say what a call is only a moment after it began.
                     if hides {

@@ -1685,6 +1685,8 @@ fn describe(call: &Value, desk: &Desk) -> Call {
             .filter(|_| !title.contains(' ') || title.contains("MCP Server"))
             .unwrap_or((Tool::Other(words::one_line(title, 60)), String::new())),
     });
+    // Seen of Grok, which always says its command. Nobody has seen how the others say theirs.
+    let titled = tool == Tool::Run && !input["command"].is_string();
     let exit = exit(&call["rawOutput"]);
     let state = match text(&call["status"]) {
         "completed" if exit.is_none_or(|exit| exit == 0) => CallState::Done,
@@ -1726,7 +1728,7 @@ fn describe(call: &Value, desk: &Desk) -> Call {
     };
     let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, tool, target, why, result, state, changes, saw, ..Call::default() }
+    Call { out, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
 }
 
 /// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that
