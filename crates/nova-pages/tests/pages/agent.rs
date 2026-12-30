@@ -1213,3 +1213,123 @@ fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
 }
+
+/// Files below this folder that somebody else holds.
+#[cfg(windows)]
+fn held(folder: &std::path::Path) -> Vec<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (mut all, mut found) = (vec![folder.to_owned()], vec![]);
+    while let Some(at) = all.pop() {
+        for it in std::fs::read_dir(&at).into_iter().flatten().flatten() {
+            let path = it.path();
+            if path.is_dir() {
+                all.push(path);
+            } else if let Err(why) = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path)
+                && why.raw_os_error() == Some(32)
+            {
+                found.push(path.strip_prefix(folder).unwrap_or(&path).display().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[cfg(windows)]
+fn cookies(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let (mut all, mut found) = (vec![folder.to_owned()], vec![]);
+    while let Some(at) = all.pop() {
+        for it in std::fs::read_dir(&at).into_iter().flatten().flatten() {
+            let path = it.path();
+            if path.is_dir() {
+                all.push(path);
+            } else if path.file_name().is_some_and(|it| it == "Cookies") {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(windows)]
+#[test]
+fn probe_a_restart() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+    let signs_in = |data: &std::path::Path| {
+        let w = World::new(data);
+        let page = w.open_as(Profile::Mine, "/login");
+        let said =
+            w.does(page, r#"type("User", "ada"); type("Password", "x"); press("Sign in"); return read("css=#who")"#);
+        assert_eq!(said, "who=ada");
+    };
+    let who = |data: &std::path::Path| {
+        let w = World::new(data);
+        let from = Instant::now();
+        let page = w.open_as(Profile::Mine, "/me");
+        let said = w.does(page, r#"return read("css=#who")"#);
+        format!("{said} after {} ms", from.elapsed().as_millis())
+    };
+    let free = |data: &std::path::Path| {
+        let from = Instant::now();
+        let (mut last, mut all) = (vec!["?".to_owned()], vec![]);
+        while from.elapsed() < Duration::from_secs(12) {
+            let now = held(data);
+            if now != last {
+                all.push(format!(
+                    "{} ms: {} held {:?}",
+                    from.elapsed().as_millis(),
+                    now.len(),
+                    &now[..now.len().min(9)]
+                ));
+                last = now;
+            }
+            if last.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        all
+    };
+    for round in 0..4 {
+        let data = tempfile::tempdir().unwrap();
+        signs_in(data.path());
+        eprintln!("PROBE A{round} freed: {:#?}", free(data.path()));
+        eprintln!("PROBE A{round} then: {}", who(data.path()));
+    }
+    for round in 0..14 {
+        let data = tempfile::tempdir().unwrap();
+        signs_in(data.path());
+        // How long somebody needs to begin again.
+        std::thread::sleep(Duration::from_millis([0, 0, 20, 50, 100, 200, 400][round % 7]));
+        let now = held(data.path());
+        let first = who(data.path());
+        free(data.path());
+        eprintln!(
+            "PROBE B{round} held {} {:?}: at once {first}, then {}",
+            now.len(),
+            &now[..now.len().min(5)],
+            who(data.path())
+        );
+    }
+    for round in 0..4 {
+        let data = tempfile::tempdir().unwrap();
+        signs_in(data.path());
+        free(data.path());
+        let all: Vec<_> = cookies(data.path())
+            .into_iter()
+            .map(|it| (it.clone(), std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&it).unwrap()))
+            .collect();
+        let names: Vec<_> =
+            all.iter().map(|it| it.0.strip_prefix(data.path()).unwrap().display().to_string()).collect();
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis([500, 1500, 3000, 6000][round]));
+            drop(all);
+        });
+        let first = who(data.path());
+        ends.join().unwrap();
+        free(data.path());
+        eprintln!("PROBE C{round} {names:?} held: {first}, then {}", who(data.path()));
+    }
+    panic!("PROBE shown");
+}
