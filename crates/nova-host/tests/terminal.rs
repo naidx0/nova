@@ -331,7 +331,11 @@ async fn a_program_that_was_cut_off_with_the_engine_says_so_and_enter_starts_a_n
     pane.write("echo lost\r");
     let again = pane.copy.again();
     pane.say(again);
-    pane.until("a new shell", |p| p.copy.now.as_ref().is_some_and(|now| now.ended.is_none())).await;
+    // Typed before its prompt is there, the answer would stand behind the prompt and not in a line of its own.
+    pane.until("a new shell", |p| {
+        p.copy.now.as_ref().is_some_and(|now| now.ended.is_none()) && p.screen().trim_end().ends_with(['$', '#', '%'])
+    })
+    .await;
     pane.write("echo new $((1 + 1))\r");
     pane.sees("\nnew 2").await;
     assert!(pane.screen().contains(&format!("pid {pid} kept")), "above it stands what was");
