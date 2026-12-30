@@ -1,0 +1,88 @@
+---
+name: Nova
+description: One dark, quiet window for all work with agents. Light means that something works.
+colors:
+  navigation: "#1a1a1a"
+  nav-raised: "#222222"
+  nav-chosen: "#282828"
+  nav-pressed: "#333333"
+  nav-quiet: "#a5a5a5"
+  nav-meta: "#b4b4b4"
+  nav-name: "#cdcdcd"
+  nav-working: "#f7f7f7"
+  black-frame: "#070707"
+  black-raised: "#181818"
+  black-chosen: "#222222"
+  black-pressed: "#2c2c2c"
+  pane-rim: "rgb(255 255 255 / 4%)"
+  answer: "#ededed"
+  window: "#1a1a1a"
+  page: "#111111"
+  box-ground: "#2d2d2d"
+  raised: "#242424"
+  kind: "#1e1e1e"
+  chosen: "#2e2e2e"
+  surface: "#242424"
+  pressed: "#3a3a3a"
+  words: "#f5f5f5"
+  words2: "#cdcdcd"
+  words3: "#a6a6a6"
+  step: "#a8a8a8"
+  helps: "#969696"
+  twig: "#383838"
+  to-come: "#484848"
+  gauge: "#a8a8a8"
+  gauge-all: "#8a8a8a"
+  gauge-line: "#8c8c8c"
+  good: "#1fb85c"
+  ask: "#6ea4ff"
+  ask-words: "#6ea4ff"
+  link: "#9cbcf2"
+  stopped: "#ff6b57"
+  idle: "#999999"
+  hand: "#2563d9"
+  on-white: "#0b0b0b"
+typography:
+  title: { fontFamily: "Geist", fontSize: "20px", fontWeight: 500, lineHeight: "28px" }
+  typed: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 400, lineHeight: "22px" }
+  talk: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 400, lineHeight: "22px" }
+  interface: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
+  row-name: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 500, lineHeight: "18px" }
+  work: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
+  tab: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
+  second: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
+  foot: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
+  gauge: { fontFamily: "Geist", fontSize: "11.5px", fontWeight: 400, lineHeight: "14px", fontFeature: "'tnum' 1" }
+  code: { fontFamily: "Geist Mono", fontSize: "13px", fontWeight: 400, lineHeight: "22px" }
+rounded:
+  strip: "8px"
+  tab: "10px"
+  row: "10px"
+  pane: "16px"
+  sheet: "16px"
+  box: "22px"
+  pill: "999px"
+spacing:
+  step: "4px"
+  panes: "8px"
+  edge: "8px"
+  group: "20px"
+components:
+  box: { backgroundColor: "{colors.box-ground}", textColor: "{colors.words}", typography: "{typography.typed}", rounded: "{rounded.box}" }
+  tab: { backgroundColor: "{colors.navigation}", textColor: "{colors.nav-meta}", typography: "{typography.tab}", rounded: "{rounded.tab}", height: "30px" }
+  tab-chosen: { backgroundColor: "{colors.nav-chosen}", textColor: "{colors.words}" }
+  row: { backgroundColor: "{colors.navigation}", textColor: "{colors.nav-name}", typography: "{typography.row-name}", rounded: "{rounded.row}", height: "52px" }
+  row-chosen: { backgroundColor: "{colors.nav-chosen}", textColor: "{colors.words}" }
+  answer: { backgroundColor: "{colors.pressed}", textColor: "{colors.words}", rounded: "{rounded.pill}", height: "28px" }
+  answer-likely: { backgroundColor: "rgb(255 255 255 / 22%)", textColor: "{colors.words}" }
+  send: { backgroundColor: "#ffffff", textColor: "{colors.on-white}", rounded: "{rounded.pill}", size: "28px" }
+  tile: { backgroundColor: "{colors.kind}", textColor: "{colors.words}", rounded: "{rounded.sheet}", width: "148px", height: "100px" }
+---
+
+# Native Nova design tokens
+
+The native window tests compare these values with the theme in [tokens.css](window/src/tokens.css).
+
+There are four looks. Night uses the original gray frame, and its values are the ones above. Black is Night with a near-black frame. Dusk takes every ground, line and glass one step up together, and its quieter words and state colors with them. Ultra black takes every ground one step down. The code keeps the names of 0.0.7: `ultra` is Black, and `black` is Ultra black. [looks.css](window/src/looks.css) has the values of both, and in each look words have at least 4.5 to 1 and signs 3 to 1. Each frame surrounds every pane with one continuous color across the tabs, rail, gaps and footer. The conversation keeps its own background in every look. Keep the selected tab and row quieter than the composer. Selected names and headings use `words`, prose uses `answer`, and timestamps and footer details use `step`. The side list separates the session name, project and device with `nav-name`, `nav-meta` and `nav-quiet`. Working names use `nav-working`. State colors keep their meaning.
+
+Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
