@@ -388,6 +388,11 @@ fn what_an_extension_keeps_lasts_until_it_is_removed() {
     let data = Data::new();
     added(data.path());
     for (does, times) in [("begins", 0), ("knows", 1), ("begins", 0)] {
+        if does == "knows" {
+            let back = data.path().join("extensions/paper-hat/back.js");
+            let words = std::fs::read_to_string(&back).expect("a worker");
+            std::fs::write(&back, format!("{words}\n// PROBE")).expect("a worker");
+        }
         let next = std::process::Command::new(std::env::current_exe().expect("this program"))
             .args(["--exact", KEEPS])
             .envs([(DATA, data.path().as_os_str()), ("NOVA_TEST_DOES", does.as_ref())])

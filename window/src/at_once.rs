@@ -299,11 +299,13 @@ fn the_way_to_the_end_and_what_is_kept_leave_the_figures_free() {
             println!("PROBE {when}: y {y} of {most}, took {took:?}, in {all:?}, box {box_:?}, up {up}");
         };
         look(&mut s, "before");
+        println!("PROBE presses");
         s.press(".took");
         look(&mut s, "pressed");
         s.over_nothing();
         s.run(400.0);
         look(&mut s, "after");
+        panic!("PROBE shown");
         let [way, paper, pill] = [".looks-up .to-end", ".box", ".kept-pill"].map(|it| s.rect(s.one(it)));
         assert!(
             (way[0] + way[2] / 2.0 - paper[0] - paper[2] / 2.0).abs() < 1.0 && way[1] + way[3] <= paper[1],
