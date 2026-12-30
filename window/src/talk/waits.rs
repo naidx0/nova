@@ -81,18 +81,16 @@ pub fn moves(doc: &mut Document, list: NodeId, scroll: NodeId) {
     let lines = doc.query_all_in(list, ".waits-one").unwrap_or_default();
     let was = doc.take_state::<Stood>(list).unwrap_or_default();
     let now: Vec<_> = lines.into_iter().map(|node| (node, doc.offset_in(node, list).y)).collect();
-    // When the first bubble becomes a chat row the list itself moves down, sometimes in
-    // several layout passes. Do not slide its neighbours by the same height a second time.
     let origin = doc.offset_in(list, scroll).y;
-    let replaced = now.len() < was.rows.len() && origin > was.origin + 0.5;
-    if now != was.rows && !replaced {
+    if now != was.rows {
         for &(node, y) in &now {
             if let Some((_, from)) = was.rows.iter().find(|it| it.0 == node)
                 && (from - y).abs() > 0.5
             {
                 // The status line makes a bubble taller than a list row. Give longer moves
                 // more time on the same curve, but keep a long reorder under a third of a second.
-                let by = from - y;
+                // An answer can grow above the queue in the same picture as a removal.
+                let by = (from - y) + (was.origin - origin);
                 let distance = (by + glide::off(doc, node).y).abs();
                 let duration = (f64::from(distance) * 2.75).clamp(glide::SLIDES, 300.0);
                 glide::goes(doc, node, Vec2::new(0.0, by), duration);

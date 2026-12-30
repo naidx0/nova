@@ -795,6 +795,22 @@ impl Area for Talk {
                 guess(nova, thing, count - 1)
             });
         } else if news.any(|show| matches!(show, Show::Rows { thing: it, .. } | Show::Chat(it) if *it == thing)) {
+            // A waiting message becoming a chat row already moves the list. Match it before
+            // the pending buttons disappear, so ordinary streaming cannot cancel a removal.
+            if let Some(list) = self.waits.filter(|it| doc.is_attached(*it))
+                && news.any(|show| {
+                    let Show::Rows { thing: it, splice } = show else { return false };
+                    *it == thing
+                        && nova
+                            .desk
+                            .row_ids(thing)
+                            .skip(splice.at)
+                            .take(splice.new)
+                            .any(|(id, _)| doc.get_element_by_id(&waits::line_id(id.item)).is_some())
+                })
+            {
+                doc.take_state::<waits::Stood>(list);
+            }
             let all = nova.desk.row_ids(thing).map(|(id, version)| {
                 #[cfg(test)]
                 tests::SYNCED.set(tests::SYNCED.get() + 1);
