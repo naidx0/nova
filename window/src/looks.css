@@ -10,7 +10,7 @@
   --gauge-line: #a1a1a1; --idle: #afafaf; --box: #4d4d4d; --box-rim: #5d5d5d; --box-small: rgb(53 53 53 / 94%);
   --kind-on: #313131; --row-rests: #b9b9b9; --edge: #2d2d2d; --hair: #454545; --down: #3c3c3c; --output: #b8b8b8;
   --under-output: #202020; --on-surface: #b3b3b3; --picked: #484848; --hover: #2b2b2b; --line: #292929;
-  --bundle-7: #bfc3c9; --learned: #32303a; --learned-over: #3c3945; --pop-fill: rgb(95 95 95 / 40%);
+  --bundle-7: #bfc3c9; --learned: #32303a; --learned-over: #3c3945;
   --modal-fill: rgb(43 43 43 / 97%); --ask-words: #84b2ff; --ask: #84b2ff; --nav-name: #dcdcdc; --good: #2fc96d;
   --stopped: #ff8e7d; --hand: #2f6ce0; --grip: #686868; --idle-on-glass: #d4d4d4;
 }
@@ -19,19 +19,20 @@
 :root.black, .look-of.black {
   --window: #0b0b0b; --page: #040404; --raised: #1f1f1f; --kind: #161616; --chosen: #292929; --surface: #1f1f1f;
   --pressed: #353535; --navigation: #0b0b0b; --nav-raised: #121212; --nav-chosen: #181818; --nav-pressed: #222222;
-  --box-ground: #1c1c1c; --twig: #303030; --to-come: #3f3f3f; --box: #323232; --box-rim: #424242;
+  --box-ground: #202020; --twig: #303030; --to-come: #3f3f3f; --box: #323232; --box-rim: #424242;
   --kind-on: #181818; --edge: #161616; --hair: #2b2b2b; --down: #222222;
   --under-output: #040404; --picked: #2f2f2f; --hover: #0b0b0b; --line: #0f0f0f; --learned: #1a1822;
-  --learned-over: #22202c; --pop-fill: rgb(58 58 58 / 40%); --modal-fill: rgb(11 11 11 / 97%);
+  --learned-over: #22202c; --modal-fill: rgb(11 11 11 / 97%);
   --pane-rim: rgb(255 255 255 / 7%);
 }
 /* Nova's own talk lies on glass, which is lighter than the page. */
 .dusk .talk-on-glass { --box-ground: #3d3d3d; }
 .black .talk-on-glass { --box-ground: #252525; }
 :root.clear.dusk { --pop-over-web: rgb(55 55 55 / 70%); }
-:root.dusk:not(.clear) { --call-fill: rgb(55 55 55); --pop-over-web: rgb(55 55 55 / 90%); }
-:root.clear.black { --pop-over-web: rgb(22 22 22 / 70%); }
-:root.black:not(.clear) { --call-fill: rgb(22 22 22); --pop-over-web: rgb(22 22 22 / 90%); }
+:root.dusk:not(.clear) { --pop-fill: rgb(95 95 95 / 40%); --call-fill: rgb(55 55 55); --pop-over-web: rgb(55 55 55 / 90%); }
+/* The flat box in Ultra black needs a little less white behind it. */
+:root.clear.black { --pop-fill: rgb(255 255 255 / 2%); --pop-over-web: rgb(22 22 22 / 70%); }
+:root.black:not(.clear) { --pop-fill: rgb(58 58 58 / 40%); --call-fill: rgb(22 22 22); --pop-over-web: rgb(22 22 22 / 90%); }
 @media (prefers-reduced-transparency: reduce) { :root.clear.dusk { --pop-fill: rgb(55 55 55); --pop-over-web: var(--pop-fill); } :root.clear.black { --pop-fill: rgb(22 22 22); --pop-over-web: var(--pop-fill); } }
 /* Another one was chosen: the grounds go over into it, in the time in which one of several shows goes the way of its plate. */
 :root.changes-look, :root.changes-look * { transition: background-color var(--slides) var(--lands); }

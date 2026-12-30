@@ -20,6 +20,7 @@ pub struct Inside(HashMap<String, Goes>, HashMap<String, ThingId>);
 struct Goes {
     call: ItemId,
     helper: Option<Helper>,
+    unknown: bool,
 }
 
 struct Helper {
@@ -55,8 +56,17 @@ impl Inside {
         self.0.iter().find_map(|(part, goes)| (goes.call == call).then(|| part.clone()))
     }
 
+    pub fn servers(&self, w: &mut Write) -> Result<()> {
+        self.0.values().try_for_each(|goes| crate::commands::server(w, goes.call.0))
+    }
+
+    pub fn forget_unknown(&self, w: &mut Write) -> Result<()> {
+        self.0.values().filter(|it| it.unknown).try_for_each(|it| crate::commands::cancel(w, it.call.0))
+    }
+
     /// Its program is gone, and with it all that went on. True when something did.
     pub fn cut(&self, w: &mut Write) -> Result<bool> {
+        self.forget_unknown(w)?;
         let mut any = false;
         for goes in self.0.values() {
             if let Some(item) = w.item(goes.call)? {
@@ -95,11 +105,16 @@ impl Inside {
         if !runs && let Some(helper) = call.helper {
             over(w, helper, &mut call, was.is_some_and(|it| it.result == STOPPING))?;
         }
+        let unknown = call.exit_unknown;
         let item = put(w, thing, run, known, Body::Call(call))?;
-        if !runs {
+        if unknown {
+            if let Some(goes) = self.0.get_mut(part) {
+                goes.unknown = true;
+            }
+        } else if !runs {
             self.0.remove(part);
         } else if goes_on {
-            self.0.entry(part.into()).or_insert(Goes { call: item, helper: None });
+            self.0.entry(part.into()).or_insert(Goes { call: item, helper: None, unknown: false });
         }
         Ok(item)
     }
@@ -276,6 +291,9 @@ fn cut_call(w: &mut Write, mut item: Item, which: impl FnOnce(&Call) -> bool) ->
     let Body::Call(call) = &mut item.body else { return Ok(false) };
     if call.state != CallState::Running || !which(call) {
         return Ok(false);
+    }
+    if call.behind && call.tool == Tool::Run {
+        crate::commands::interrupted(w, item.id.0)?;
     }
     call.state = CallState::CutOff;
     let stopped = call.result == STOPPING;

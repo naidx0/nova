@@ -64,6 +64,8 @@ pub mod settled;
 mod settled_tests;
 #[cfg(test)]
 mod steer_tests;
+#[cfg(test)]
+mod twice_tests;
 pub mod voice;
 mod waits;
 #[cfg(test)]
@@ -110,6 +112,7 @@ use crate::all;
 use crate::areas::Area;
 use crate::news::News;
 use crate::nova::Nova;
+use crate::once::once;
 use crate::press::soon;
 use crate::start::Icon;
 
@@ -811,7 +814,7 @@ impl Area for Talk {
                 }
                 doc.rect(self.scroll);
             }
-            doc.sync_items(self.list, ItemSelection::Stored, all, |i, _| guess(nova, thing, i));
+            doc.sync_items(self.list, ItemSelection::Stored, once(all), |i, _| guess(nova, thing, i));
             // Which rows are in sight it knows by their numbers from before, until it has looked again.
             if older {
                 doc.rect(self.scroll);
@@ -923,10 +926,6 @@ impl Area for Talk {
         let dock = (doc.rect(self.dock).raw().h - question - now) / part;
         if let Some(it) = self.waits.filter(|it| doc.is_attached(*it)) {
             waits::moves(doc, it);
-        }
-        // The fade behind the line ends at the line even while the glass is rolling up.
-        if self.view.is_some() {
-            doc.style(self.dock).var("--line-high", &format!("{dock}px"));
         }
         let room = question + view + if self.kept { FLOATS * part } else { 0.0 };
         // While it thinks what stands over that place changes too: a step goes into its line. None of it comes down, also not
