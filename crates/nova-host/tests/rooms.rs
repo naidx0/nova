@@ -645,3 +645,18 @@ async fn room_tools_with_all_history_keep_earlier_matches_and_reads() {
     assert!(read.contains("privatemarker") && read.contains("publicmarker"), "{read}");
     assert!(first.contains("ambertitle") && !first.contains("publicmarker"), "{first}");
 }
+
+/// Second reader: the list behind `@` writes the name of a person as it is, and calls them so a person.
+#[tokio::test]
+async fn read_a_person_called_as_the_agent_is_called_and_no_agent_works() {
+    let (house, mut owner) = House::new().await;
+    let thing = house.thread;
+    let (_, mut ada) = house.guest(&mut owner, May::Write, See::All, "Pretend Smith").await;
+    let (_, mut ben) = house.guest(&mut owner, May::Write, See::All, "Ben").await;
+    let owners = owner.says(thing, "@Pretend Smith\nsay thank you for coming").await;
+    let bens = ben.says(thing, "@Pretend Smith\nshall we eat?").await;
+    ada.until("the words", |s| s.talk().iter().any(|(_, t)| t.contains("thank you"))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let ran = house.log().lines().filter(|l| l.starts_with("say ")).count();
+    assert_eq!((owners, bens, ran), (Outcome::Ok, Outcome::Ok, 0), "{}", house.log());
+}

@@ -591,3 +591,70 @@ fn what_is_put_into_the_box_stands_behind_the_words_that_are_there() {
     w.app.desk.puts(w.talk, at, &all[0]);
     assert_eq!(w.app.desk.paper(w.talk).text, "Draw the shop (@Terminal ");
 }
+
+/// Second reader: a room with these guests, as the window of its owner or of one of them knows it.
+fn room_of(w: &mut World, guests: &[&str], me: Option<usize>, shared: Vec<rooms::Shared>) {
+    let id = RoomId::of(w.talk);
+    let person =
+        |n: usize, name: &str| rooms::Person { id: PersonId(uuid::Uuid::from_u128(n as u128 + 1)), name: name.into() };
+    let all: Vec<_> = guests
+        .iter()
+        .enumerate()
+        .map(|(n, name)| rooms::Guest {
+            workspace: false,
+            who: person(n, name),
+            may: rooms::May::Ask,
+            see: rooms::See::All,
+            came: 1,
+        })
+        .collect();
+    let me = me.map(|n| all[n].who.id);
+    let owner = rooms::Person { id: PersonId(id.0), name: "Owner".into() };
+    let room = rooms::Room { id, rev: 0, thing: w.talk, owner, guests: all, shared, me };
+    w.all[0].write(vec![nova_model::Row::Room(room)], vec![]);
+    w.rest();
+}
+
+#[test]
+fn read_letters_that_find_add_an_agent_find_an_agent_there() {
+    let mut w = World::new();
+    w.all[0].agents = vec![agent("claude", "Claude Code"), agent("codex", "Codex")];
+    room_of(&mut w, &["Ada"], None, vec![]);
+    assert!(w.rows("@").contains(&"Agent: Claude Code".into()), "{:?}", w.rows("@"));
+    let rows = w.rows("ask @add");
+    let desk = &w.app.desk;
+    let there = desk.room_names(desk.room(w.talk).unwrap(), "add", true).len();
+    assert_eq!((rows, there > 0), (vec![": Add an agent".to_owned()], true));
+}
+
+#[test]
+fn read_the_word_that_calls_the_agent_is_not_taken_for_adding_one() {
+    let mut w = World::new();
+    room_of(&mut w, &["Ada"], None, vec![]);
+    assert!(
+        !w.rows("what do you think @agent").contains(&": Add an agent".into()),
+        "{:?}",
+        w.rows("what do you think @agent")
+    );
+}
+
+#[test]
+fn read_a_guest_finds_a_shared_file_after_a_long_turn() {
+    for more in [10, 300] {
+        let mut w = World::new();
+        room_of(&mut w, &["Ada"], Some(0), vec![]);
+        let it = rooms::Shared {
+            id: ItemId(uuid::Uuid::from_u128(9)),
+            is: rooms::SharedIs::File,
+            name: "guide.md".into(),
+            from: None,
+            open: true,
+        };
+        w.all[0].add(w.talk, Body::Shared(it));
+        for n in 0..more {
+            w.all[0].add(w.talk, Body::Note(format!("step {n}")));
+        }
+        w.rest();
+        assert!(w.rows("@").contains(&"Shared: guide.md".into()), "{more}: {:?}", w.rows("@"));
+    }
+}

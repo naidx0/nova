@@ -641,3 +641,104 @@ fn room_names_distinguish_two_people_and_the_agent_keeps_its_word() {
     two.a.say("say agent replied");
     two.there("agent wins", |s| s.says(".answer").contains("agent replied"));
 }
+
+/// Second reader: an invitation was made and nobody came, so its owner is alone and has the whole list.
+#[test]
+fn read_what_is_chosen_is_done_where_an_invitation_was_only_made() {
+    let mut two = Two::new();
+    let thing = two.thing;
+    let settings = |s: &mut Screen| {
+        s.press(&format!("#box-{thing}"));
+        s.types("/set");
+        assert!(s.says(".name-row.on").contains("settings"), "{}", s.says(".name-row"));
+        while !s.says(".name-row.on .is").eq("settings") {
+            s.key(Key::Down, Modifiers::default());
+        }
+        s.key(Key::Enter, Modifiers::default());
+        s.run(500.0);
+        s.window.nova.desk.over() == nova_desk::Over::Settings
+    };
+    assert!(settings(&mut two.a), "before the invitation");
+    escape(&mut two.a);
+    two.offer(&["#may-ask"]);
+    escape(&mut two.a);
+    escape(&mut two.a);
+    assert!(two.a.window.nova.desk.room(thing).is_some_and(|it| it.alone()));
+    assert!(settings(&mut two.a), "after it: {}", two.a.window.ui.input_value(two.a.one(&format!("#box-{thing}"))));
+}
+
+fn two_cards(two: &mut Two) -> [ItemId; 2] {
+    let thing = two.thing;
+    ["first.md", "second.md"].map(|name| {
+        let file = two.a.window.nova.data.join(name);
+        std::fs::write(&file, name).unwrap();
+        two.a.window.nova.act(|d| d.put_in(thing, Share::File { path: file.display().to_string() }));
+        two.there(name, |s| card(s, thing).is_some_and(|it| it.name == name));
+        card(&two.b, thing).unwrap().id
+    })
+}
+
+/// The row whose middle is nearest to this height.
+fn under(s: &mut Screen, y: f32) -> String {
+    let rows = s.all(".name-row");
+    let names = s.sees(".name-row .is");
+    let at = rows.into_iter().position(|it| {
+        let r = s.window.ui.rect(it).raw();
+        r.y <= y && y < r.y + r.h
+    });
+    at.map_or("nothing".into(), |at| names[at].clone())
+}
+
+#[test]
+fn read_the_row_under_the_pointer_stays_when_one_comes() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let thing = two.thing;
+    two_cards(&mut two);
+    two.b.press(&format!("#box-{thing}"));
+    two.b.types("@");
+    let row = two.b.all(".name-row")[1];
+    let y = two.b.middle(row).1;
+    two.b.over(row);
+    assert_eq!(under(&mut two.b, y), "Owner");
+    let file = two.a.window.nova.data.join("third.md");
+    std::fs::write(&file, "third").unwrap();
+    two.a.window.nova.act(|d| d.put_in(thing, Share::File { path: file.display().to_string() }));
+    two.there("the third", |s| s.says(".name-row").contains("third.md"));
+    assert_eq!(under(&mut two.b, y), "Owner", "{:?}", two.b.sees(".name-row .is"));
+}
+
+#[test]
+fn read_the_row_under_the_pointer_stays_when_one_goes() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let thing = two.thing;
+    let cards = two_cards(&mut two);
+    two.b.press(&format!("#box-{thing}"));
+    two.b.types("@");
+    assert_eq!(two.b.sees(".name-row .is"), ["Pretend", "Owner", "second.md", "first.md"]);
+    let row = two.b.all(".name-row")[2];
+    let y = two.b.middle(row).1;
+    two.b.over(row);
+    assert_eq!(under(&mut two.b, y), "second.md");
+    two.a.window.nova.act(|d| d.unshare(thing, cards[0]));
+    two.there("the first went", |s| !s.says(".name-row").contains("first.md"));
+    assert_eq!(under(&mut two.b, y), "second.md", "{:?}", two.b.sees(".name-row .is"));
+}
+
+#[test]
+fn read_a_message_that_ends_with_the_agent_is_sent_by_enter() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Visitor");
+    escape(&mut two.a);
+    let thing = two.thing;
+    let s = &mut two.a;
+    s.press(&format!("#box-{thing}"));
+    s.types("what do you think @agent");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(300.0);
+    let left = s.window.ui.input_value(s.one(&format!("#box-{thing}"))).to_owned();
+    assert_eq!((left.as_str(), s.all(".name-row").len()), ("", 0));
+}
