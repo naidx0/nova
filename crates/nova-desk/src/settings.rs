@@ -48,7 +48,7 @@ const OPENS: &str = "agents-open";
 pub const MAY: &str = "agents-may";
 pub const AGENTS_MAY: &str = "What agents may do";
 /// Where Nova goes by itself, in few words, and then each of them.
-pub const TELLS_NOBODY: &str = "No telemetry. Nova goes online for updates, prices and your own computers.";
+pub const TELLS_NOBODY: &str = "No telemetry. Asks only for updates and prices.";
 pub const ASKS_WHOM: &str = "GitHub for Nova and the list of prices, the makers, npm and PyPI for your agents. With a phone or another computer, a relay that cannot read it.";
 const VISITS: &str = "visits";
 pub const SIGN_INS: &str = "sign-ins";
