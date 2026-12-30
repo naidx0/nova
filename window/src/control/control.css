@@ -209,6 +209,7 @@
 .plug-field > .ico { width: 18px; height: 18px; }
 .plug-field input { flex: 1; min-width: 0; height: 100%; padding-top: 1px; font: var(--typed); color: var(--words); caret-color: var(--words); }
 .plug-field input::placeholder { color: var(--words3); }
+.plug-field > .act.bare { margin-right: -10px; }
 .plug-says { padding: 10px 0 0; font: var(--interface); color: var(--words3); overflow-wrap: anywhere; }
 .plug-says.wrong { color: var(--stopped); }
 .plug-most { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: 12px -10px 0 calc(-28px - var(--hang)); }
