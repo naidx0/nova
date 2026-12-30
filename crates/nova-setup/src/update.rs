@@ -9,8 +9,8 @@
 //! ```
 //!
 //! Beside `files` stands `small`: files that make the very same programs of less, of what changed since a version or of all of it
-//! packed. Each entry has also `whole`, the sum of the finished program, and `from`, the version that has to lie here, by the
-//! name of its folder. The smallest that fits is fetched, and when it does not work, for whatever reason, the next larger one. The
+//! packed. Each entry has also `whole`, the sum of the finished program, and `from`, what has to lie here: the `version` by the
+//! name of its folder, and the sum of it, `whole`. The smallest that fits is fetched, and when it does not work, for whatever reason, the next larger one. The
 //! raw file is the last of them. Nova 0.0.10 and those before it know only `files`, so those stay as they are.
 
 use crate::{Home, Places, Version, now::summed, opens, system, trial::step, whole};
@@ -87,10 +87,18 @@ struct Beside {
 struct Small {
     #[serde(flatten)]
     file: Entry,
-    /// The version that it changes, by the name of its folder. Nothing when it needs none.
+    /// What it changes. Nothing when it needs none.
     #[serde(default)]
-    from: Option<String>,
+    from: Option<Old>,
     /// The sum of the finished program: [`whole`]. But for a Mac it is that of the raw file.
+    whole: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Old {
+    /// By the name of its folder.
+    version: String,
+    /// The sum of the program there: [`whole`]. Somebody may have changed something in it, and then this file is nothing for it.
     whole: String,
 }
 
@@ -297,6 +305,8 @@ impl Source {
             return Err(No::Older(version));
         }
         if version == mine || now.bad.is_some_and(|bad| bad.version == version) {
+            // What is begun of it is of no use any more.
+            home.fetch("").map_err(disk)?;
             return Ok(None);
         }
         if now.ready.is_some_and(|ready| ready.version >= version) {
@@ -484,16 +494,20 @@ fn ways<'a>(home: &Home, small: &'a [Small], raw: &'a Entry) -> Result<Vec<Way<'
     }
     let mut ways = vec![];
     // A Mac's raw file is packed, so its sum is not that of the finished program.
-    let whole = |it: &'a Small| if cfg!(target_os = "macos") { &it.whole } else { &raw.sha256 };
+    let sum = |it: &'a Small| if cfg!(target_os = "macos") { &it.whole } else { &raw.sha256 };
     for it in small.iter().filter(|it| it.file.system == SYSTEM && it.file.is_right() && it.file.size < raw.size) {
         let from = match &it.from {
             None => None,
-            Some(from) => {
-                let Some(id) = home.all().into_iter().find(|id| id.to_string() == *from) else { continue };
-                home.program(id).parent().map(Into::into)
+            Some(old) => {
+                let Some(id) = home.all().into_iter().find(|id| id.to_string() == old.version) else { continue };
+                let there = home.program(id);
+                if !whole(&there).is_ok_and(|it| Some(it) == bytes(&old.whole)) {
+                    continue;
+                }
+                there.parent().map(Into::into)
             }
         };
-        ways.push(Way { file: &it.file, small: Some((from, whole(it))) });
+        ways.push(Way { file: &it.file, small: Some((from, sum(it))) });
     }
     ways.sort_by_key(|it| it.file.size);
     ways.push(Way { file: raw, small: None });
@@ -541,6 +555,15 @@ impl Home {
             }
         }
         Ok(folder.join(sum))
+    }
+
+    /// What broke off while a program was made goes. The start of a file stays, for it goes on there, unless nobody wants it.
+    pub(crate) fn tidies(&self) {
+        for entry in fs::read_dir(self.places.root.join("fetch")).into_iter().flatten().flatten() {
+            if !self.looks() || entry.file_name().to_str().and_then(bytes::<32>).is_none() {
+                let _ = system::remove(&entry.path());
+            }
+        }
     }
 
     /// How much of a new version waits for its rest.
@@ -612,4 +635,22 @@ fn a_piece_is_what_comes_in_five_seconds_and_never_less_than_the_first() {
     assert_eq!(next(PIECE, Duration::ZERO), 8 * PIECE, "a small one can come quicker than the line is");
     // The last bytes of a file, or what was left of a piece.
     assert_eq!(next(10, sec(1)), PIECE);
+}
+
+#[test]
+fn a_server_that_says_no_for_good_is_not_asked_again() {
+    assert!([400, 403, 404, 410, 416].iter().all(|it| never(&format!("the server says {it}"))));
+    assert!([408, 425, 429, 500, 503].iter().all(|it| !never(&format!("the server says {it}"))));
+    assert!(!never("the line broke"));
+}
+
+/// Of a small file a whole program is made beside it, and of the raw one nothing.
+#[test]
+fn on_a_full_disk_the_raw_file_comes_only_where_it_has_room() {
+    let mb = |it: u64| it << 20;
+    let raw = cfg!(not(target_os = "macos"));
+    assert_eq!(fits(Some(mb(150)), mb(50), mb(170)), raw);
+    assert!(!fits(Some(mb(130)), mb(50), mb(170)), "not to the last byte");
+    assert!(!fits(Some(mb(10)), mb(50), mb(170)));
+    assert!(!fits(None, mb(50), mb(170)), "nobody knows how much there is");
 }

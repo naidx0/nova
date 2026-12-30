@@ -39,13 +39,14 @@ fn small(words: &[String]) -> io::Result<String> {
     if whole(&one(&made)?)? != sum {
         return Err(io::Error::other("it makes another program"));
     }
-    let id = |(version, old): (&String, &Path)| -> io::Result<_> {
+    let from = |(version, old): (&String, &Path)| -> io::Result<_> {
         let version: Version = version.parse().map_err(|()| io::Error::other(WORDS))?;
-        let [a, b, c, d, ..] = summed(&exe(&one(old)?))?;
-        Ok(Id { version, sum: [a, b, c, d] }.to_string())
+        let old = one(old)?;
+        let [a, b, c, d, ..] = summed(&exe(&old))?;
+        Ok(serde_json::json!({"version": Id { version, sum: [a, b, c, d] }.to_string(), "whole": hex(&whole(&old)?)}))
     };
     Ok(serde_json::json!({"size": fs::metadata(file)?.len(), "sha256": hex(&summed(file)?), "whole": hex(&sum),
-        "from": old.map(id).transpose()?})
+        "from": old.map(from).transpose()?})
     .to_string())
 }
 

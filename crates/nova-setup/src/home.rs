@@ -589,6 +589,7 @@ impl Home {
     /// Versions that nobody can come back to go, except one that still runs: the engine changes later than the window.
     fn sweep(&self, now: &Now) {
         let _ = (fs::remove_file(self.file(system::GOES)), fs::remove_file(self.comes()));
+        self.tidies();
         let mut runs = None;
         for id in self.all() {
             if [now.now, now.before, now.ready].contains(&Some(id)) {
