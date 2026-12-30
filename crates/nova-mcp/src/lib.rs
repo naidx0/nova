@@ -322,6 +322,7 @@ mod tests {
             wait: false,
             wake: false,
             take: false,
+            model: None,
         };
         assert_eq!(heard(line.as_bytes()), Heard::Call(json!("a"), want));
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find"}}"#;

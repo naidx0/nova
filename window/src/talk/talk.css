@@ -836,6 +836,7 @@ a.named:hover { background: var(--pressed); }
 .swapping ~ .model .model-name { color: var(--words); }
 .swap-to { flex: none; color: var(--words3); }
 .act.switch-now { margin: 0 6px; }
+.switch-waits { flex: none; margin: 0 6px; color: var(--words3); white-space: nowrap; }
 @container pane (max-width: 560px) { .swap-now .swap-name { display: none; } }
 @container pane (max-width: 480px) { .with:has(.switch-now) .model .effort { display: none; } }
 /* Where the project and the computer stand in the box too, how hard it thinks is said in its menu alone. */

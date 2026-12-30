@@ -172,6 +172,13 @@ impl Swarm {
     }
 }
 
+impl Swarm {
+    /// Until when the plan of this one is used up.
+    pub fn full(&self, pick: &Pick, plans: &[Used]) -> Option<Ms> {
+        self.all().full(pick, plans)
+    }
+}
+
 impl Host {
     /// Whether a helper without a program may begin with this message now. If not it stands in line, and hears of it.
     pub fn takes_place(self: &Arc<Self>, thing: ThingId, item: ItemId, pick: &Pick) -> bool {

@@ -43,7 +43,7 @@ pub const STEP: &str = "This is step ";
 pub const STANDS: &str = "How the plan of this session stands now:";
 /// What few need stands here and not in the list of tools, which is read at each step.
 const CHANGES: &str = "To change it, give change: true and only those steps: step (its id) with what is new or with drop: true, \
-                       or a new one with after (an id). A step can have a folder, and copy: true for its own copy of the project.";
+                       or a new one with after (an id). A step can have a folder, a computer, and copy: true for its own copy of the project.";
 /// What Nova says to one that stopped and does not say why.
 pub const WHY: &str = "Say in one sentence why it stopped.";
 const BY_YOU: &str = "You stopped it.";
@@ -1184,13 +1184,15 @@ fn fields((host, places): (&Host, &Places), me: &Me, step: &mut Step, one: &Want
     let (agent, model, effort) = (given(one.agent.clone()), given(one.model.clone()), given(one.effort.clone()));
     let usual = if let Kind::Thread { pick: Some(pick) } = &me.thing.kind { Some(pick.agent.clone()) } else { None };
     if agent.is_some() || model.is_some() || effort.is_some() {
+        let (agent, model, effort) = match host.names((agent.clone(), model.clone(), effort.clone())) {
+            Err(_) if step.on.is_some() => (agent, model, effort),
+            names => names?,
+        };
+        let effort = effort.map(|it| it.to_lowercase());
         let named = agent.is_some();
         let Some(agent) = agent.or(usual) else { return refuse(NoCode::Invalid, "Say which agent.") };
         let pick = Pick { agent, model, effort };
-        // Which agents another computer has it says itself when the step begins there.
-        if step.on.is_none() && !host.has(&pick.agent) {
-            return refuse(NoCode::Invalid, format!("There is no agent {} here.", plain(&pick.agent)));
-        }
+        // Another computer has its own agents and models: it finds them when the step begins there.
         step.by = By::Helper(Some(if step.on.is_none() { host.meant(pick, named)? } else { pick }));
     } else if let Some(helper) = one.helper {
         match (&step.by, helper) {
