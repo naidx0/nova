@@ -64,8 +64,46 @@ impl Request {
 }
 
 /// What a person sees drawn in these words.
-pub fn drawn(_: &str) -> Vec<&'static str> {
-    vec![]
+pub fn drawn(text: &str) -> Vec<&'static str> {
+    let (mut all, mut lines) = (vec![], text.lines().map(str::trim));
+    while let Some(line) = lines.next() {
+        let Some(fence) = ["```", "~~~"].into_iter().find(|it| line.starts_with(it)) else {
+            // Under the heads of a table stands one line of these signs.
+            let table = line.contains('|') && line.contains("--") && line.chars().all(|it| "|-: ".contains(it));
+            all.extend(table.then_some("table"));
+            all.extend(line.starts_with(":::cards").then_some("compare"));
+            continue;
+        };
+        let lang = line.trim_start_matches(['`', '~']).split_whitespace().next().unwrap_or_default();
+        let inside: Vec<_> =
+            lines.by_ref().take_while(|it| !it.starts_with(fence)).filter(|it| !it.is_empty()).collect();
+        let begins = |word: &str| inside.first().is_some_and(|it| it.starts_with(word));
+        let heads = |it: &&&str| ["title ", "from ", "data "].iter().any(|head| it.starts_with(head));
+        all.extend(Some(match lang {
+            "chart" => "chart",
+            "mermaid" if begins("xychart") || begins("pie") => "chart",
+            "mermaid" => "flow",
+            "numbers" => "numbers",
+            "steps" => "steps",
+            "colors" | "colours" => "colors",
+            "ask" if inside.iter().filter(|it| !heads(it)).count() > 1 => "form",
+            "ask" | "choice" | "choices" => "choice",
+            "slider" => "slider",
+            "day" => "day",
+            "quiz" => "quiz",
+            "compare" => "compare",
+            "pictures" => "pictures",
+            "excalidraw" => "drawing",
+            "page" => "page",
+            "table" => "table",
+            _ => continue,
+        }));
+        // It follows a file, so it is right tomorrow too.
+        all.extend(
+            inside.iter().take(2).any(|it| it.starts_with("from ") || it.starts_with("data ")).then_some("stays"),
+        );
+    }
+    all
 }
 
 fn stood(w: &Window, thing: ThingId) -> Stood {
