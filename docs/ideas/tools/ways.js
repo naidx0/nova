@@ -71,8 +71,8 @@ function comb(t, size = 16) {
 const tick = `<span style="color:var(--good);display:grid">${ico('tick', 'st')}</span>`;
 const now = t => { for (const s of [...S1, ...S2]) if (t >= s.a - .15 && t < s.b) return s.run; if (t < T.say1) return 'Thinking'; if (t > T.th2[0] && t < T.say2) return 'Thinking'; if (t >= T.ans[0]) return 'Writing the answer'; let last = null; for (const s of [...S1, ...S2]) if (t >= s.b) last = s; return last ? last.run : 'Thinking' };
 
-const NAMES = { a: ['A', 'Every step stays'], b: ['B', 'Chapters'], c: ['C', 'Live window'] };
-$('L').textContent = NAMES[WAY][0]; $('N').textContent = NAMES[WAY][1]; $('P').innerHTML = IC.plus;
+const NAMES = { a: ['A', 'Every step stays'], b: ['B', 'Chapters'], c: ['C', 'Live window'], d: ['', 'Every step stays, live'] };
+$('L').textContent = NAMES[WAY][0]; if (!NAMES[WAY][0]) $('L').style.display = 'none'; $('N').textContent = NAMES[WAY][1]; $('P').innerHTML = IC.plus;
 const me = new Row('<div class="me">The total on the receipt is one cent less than at the till. Can you find out why?</div>');
 let frame;
 
@@ -93,6 +93,38 @@ if (WAY === 'a') {
     f2.at(t, T.ans[0] + .12);
     if (an.at(t, T.ans[0])) flows(an.i, t, T.ans[0], T.ans[1] - T.ans[0]);
     ft.at(t, T.end)
+  }
+}
+
+if (WAY === 'd') {
+  /* Every step stays a line. What runs shows what it does under its line, and that place goes on to the next one. */
+  T.next = 21.4; T.all = 25.2; window.ALL = T.all;
+  const all = [...S1, ...S2], th = x => new Row(`<div class="think">${spans(x)}</div>`);
+  const mk = s => new Row(`${line(s)}<div class="lv" style="overflow:hidden"></div>`);
+  const t1 = th(TH1), s1 = new Row(`<div class="say">${spans(SAY1)}</div>`), r1 = S1.map(mk), t2 = th(TH2), s2 = new Row(`<div class="say">${spans(SAY2)}</div>`), r2 = S2.map(mk);
+  const fo = new Row(`<div class="line">${ico('write')}${ico('run')}<span class="w">Changed 3 files, ran the tests</span>${ico('chev', 'chev')}<span class="r"><span class="plus">+19</span> <span class="minus">−10</span>&ensp;48 passed</span></div>`);
+  const an = new Row(`<div class="ans">${spans(ANS)}</div>`), ft = new Row(`<div class="foot">${ico('copy')}<span>Done in 18 s</span><span>3 files</span><span><span class="plus">+19</span> <span class="minus">−10</span></span><span>48 tests passed</span></div>`);
+  const me2 = new Row('<div class="me">Good. Is the invoice right too?</div>'), th3 = th('The invoice has its own total. Let me see whether it rounds each line as well.');
+  const opens = s => s.a + Math.min(.3, (s.b - s.a) * .7);
+  const shuts = (s, i) => s.bad ? S2[4].b : all[i + 1] ? opens(all[i + 1]) : T.ans[0];
+  const live = (row, s, i, t) => {
+    const lv = row.i.querySelector('.lv'), op = out((t - opens(s)) / .25) * (1 - out((t - shuts(s, i)) / .25));
+    if (op <= .001) { lv.innerHTML = ''; lv.style.height = 0; return }
+    const n = Math.max(1, Math.min(s.o.length, seen(s, t)));
+    lv.innerHTML = `<div class="live">${lines(s.o.slice(0, n).slice(-5), 9)}</div>`;
+    lv.style.height = (lv.firstChild.offsetHeight + 10) * op + 'px'; lv.style.opacity = op
+  };
+  frame = t => {
+    const go = T.next + .05;
+    if (t1.at(t, T.th1[0], go)) flows(t1.i, t, T.th1[0], T.th1[1] - T.th1[0]);
+    if (s1.at(t, T.say1, go)) flows(s1.i, t, T.say1, .6);
+    S1.forEach((s, i) => { if (r1[i].at(t, s.a, go)) { step(r1[i], s, t); live(r1[i], s, i, t) } });
+    if (t2.at(t, T.th2[0], go)) flows(t2.i, t, T.th2[0], T.th2[1] - T.th2[0]);
+    if (s2.at(t, T.say2, go)) flows(s2.i, t, T.say2, .6);
+    S2.forEach((s, i) => { if (r2[i].at(t, s.a, go)) { step(r2[i], s, t); live(r2[i], s, i + S1.length, t) } });
+    fo.at(t, go + .1);
+    if (an.at(t, T.ans[0])) flows(an.i, t, T.ans[0], T.ans[1] - T.ans[0]);
+    ft.at(t, T.end); me2.at(t, T.next); if (th3.at(t, T.next + .9)) flows(th3.i, t, T.next + .9, 2)
   }
 }
 
@@ -170,10 +202,10 @@ window.draw = (t, dt = 1 / 60) => {
   me.at(t + 5, 0); frame(t);
   const room = 530 - 10, target = Math.max(0, F.offsetHeight - room); scroll += (target - scroll) * (1 - Math.exp(-dt / .055)); if (Math.abs(target - scroll) < .05) scroll = target;
   F.style.transform = `translateY(${-scroll}px)`;
-  const done = t >= T.end, W = $('W');
+  const again = T.next && t >= T.next + .3, done = t >= T.end && !again, W = $('W');
   if (done) { W.style.opacity = 1 - cl((t - T.end) / .18) } else {
-    W.style.opacity = 1; const n = WAY === 'c' ? (() => { const k = [...S1, ...S2].filter(s => t >= s.a).length; return k ? `${k} ${k === 1 ? 'step' : 'steps'}` : 'Thinking' })() : now(t);
-    W.innerHTML = `${comb(t, 17)}<span class="t">${Math.floor(t)} s</span><span>${esc(n)}</span>`
+    W.style.opacity = 1; const n = again ? 'Thinking' : WAY === 'c' ? (() => { const k = [...S1, ...S2].filter(s => t >= s.a).length; return k ? `${k} ${k === 1 ? 'step' : 'steps'}` : 'Thinking' })() : now(t);
+    W.innerHTML = `${comb(t, 17)}<span class="t">${Math.floor(again ? t - T.next : t)} s</span><span>${esc(n)}</span>`
   }
   $('S').innerHTML = done ? IC['arrow-up'] : '<i></i>'
 };
