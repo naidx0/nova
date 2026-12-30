@@ -14,7 +14,7 @@
 /* The computer of each. It is not there while one line says it for all. */
 .helpers-on { display: none; min-width: 0; }
 .says-where .helpers-on { display: block; }
-.says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) minmax(0, 1.1fr) minmax(0, 104px) 72px 48px; }
+.says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) minmax(0, 1.25fr) minmax(0, 104px) 72px 48px; }
 .helpers-on > .short-name { display: none; }
 .helpers-where { margin: 0; padding: 0 10px 6px 36px; font: var(--second); color: var(--words3); }
 .helpers-line:hover { background: var(--soft); }
@@ -39,11 +39,11 @@
 .helpers-in:not(.one) > .helpers-talk.bye { display: flex; transform: translateX(100%); transition: transform var(--slides) var(--lands); }
 @container pane (max-width: 440px) { .helpers-line { grid-template-columns: 16px minmax(48px, 1fr) minmax(0, 1fr) 66px 42px; gap: 8px; } }
 @container pane (max-width: 520px) {
-  .says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) 106px 68px 66px 42px; gap: 8px; }
+  .says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) 116px 76px 66px 42px; gap: 8px; }
   .helpers-on > .wide-name { display: none; }
   .helpers-on > .short-name { display: block; }
 }
-@container pane (max-width: 400px) {
-  .says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) 14px 68px 66px 42px; }
+@container pane (max-width: 440px) {
+  .says-where .helpers-line { grid-template-columns: 16px minmax(56px, 1fr) 14px 76px 66px 42px; }
   .says-where .helpers-line .helpers-model > .fades { display: none; }
 }
