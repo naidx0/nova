@@ -753,6 +753,13 @@ impl Works {
                     format!("{} {}{more}", it.verb, it.thing).trim().to_owned()
                 }
                 Is::Words { text, .. } => format!("\"{text}\""),
+                Is::Passed { all, open } => {
+                    let one = |it: &nova_desk::Talk| {
+                        format!("{}: {} ({})", desk.name_then(it.other, ""), it.newest.line, it.many)
+                    };
+                    let all = all.iter().map(one).collect::<Vec<_>>().join(" / ");
+                    format!("{}{all}", if open { "v " } else { "> " })
+                }
                 it => format!("{it:?}"),
             };
             format!("{}{says}", "  ".repeat(usize::from(row.inside.saturating_sub(1))))
@@ -1603,6 +1610,171 @@ fn whatever_another_session_writes_the_work_goes_on_as_one() {
     w.app.link_anew(&mut w.all, 0);
     w.rest();
     assert_eq!(is(&w), mine);
+}
+
+/// What this session said to another one, or could not.
+fn asked(other: ThingId, line: &str, no: Option<&str>) -> Body {
+    let what = tools::What::Asked;
+    let said = Some(nova_model::Sending { id: ItemId::new(), line: line.into(), waits: false });
+    let did = serde_json::json!({"what": what, "thing": other, "name": "Till", "no": no, "said": said});
+    Body::Did(serde_json::from_value(did).unwrap())
+}
+
+fn letter(by: ThingId, text: &str, sent: Sent) -> Body {
+    let by = Who::Agent(by);
+    Body::Said(Said { by, text: text.into(), files: vec![], pick: None, sent, answers: vec![], left_out: false })
+}
+
+/// A message comes in the middle of steps: they go on as one piece, while it works, once it is over and when that is opened, and
+/// so it is in a window that sees the talk for the first time.
+#[test]
+fn a_message_in_the_middle_of_steps_parts_them_nowhere() {
+    let talk = |with: bool| {
+        let mut w = Works::new();
+        let till = w.0.thread(0, "Till");
+        w.0.app.desk.go(View::Thing(w.1));
+        w.0.act();
+        let mut all = vec![];
+        let mut see =
+            |w: &Works| all.push(w.sees().into_iter().filter(|it| !it.contains("Till: ")).collect::<Vec<_>>());
+        w.says("I look at the prices.");
+        for n in 0..5 {
+            w.add(call(Tool::Read, &format!("{n}.ts"), None));
+            if with && n % 2 == 1 {
+                w.add(letter(till, &format!("Word {n}"), Sent::Taken));
+            }
+            see(&w);
+        }
+        if with {
+            assert_eq!(w.sees()[1], "> Till: Word 3 (2)", "right before the work it came into");
+        }
+        w.says("Now I round once.");
+        w.add(call(Tool::Write, "pay.ts", changed(4, 1)));
+        if with {
+            w.add(letter(till, "And one more", Sent::Taken));
+        }
+        w.add(call(Tool::Run, "npm test", None));
+        see(&w);
+        w.says("Done.");
+        w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+        w.0.app.desk.stand(w.1, u64::MAX);
+        w.0.act();
+        see(&w);
+        let fold = w.0.rows(w.1).iter().position(|it| matches!(it, Is::Fold { .. })).unwrap();
+        w.press(fold);
+        see(&w);
+        if with {
+            assert_eq!(w.sees().iter().filter(|it| it.contains("Till: ")).count(), 1, "{:?}", w.sees());
+        }
+        let mine = w.sees();
+        w.0.app.link_anew(&mut w.0.all, 0);
+        w.0.rest();
+        assert_eq!(w.sees(), mine, "after a restart it is the same");
+        all
+    };
+    assert_eq!(talk(true), talk(false));
+}
+
+/// The turn ends while its messages are open, and one of them still waits: they stay open where one reads them, and it can be
+/// cancelled all the same.
+#[test]
+fn messages_that_are_open_stay_so_when_the_turn_ends() {
+    let mut w = Works::new();
+    let till = w.0.thread(0, "Till");
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    w.says("I look.");
+    w.add(call(Tool::Read, "a.ts", None));
+    w.add(letter(till, "It is in pay.ts\nline 41", Sent::Taken));
+    let late = w.add(letter(till, "Leave the tea", Sent::Waiting)).id;
+    w.add(call(Tool::Read, "b.ts", None));
+    w.press(1);
+    let open = |w: &Works| {
+        w.0.rows(w.1)
+            .into_iter()
+            .find_map(|it| if let Is::Passed { all, open: true } = it { all.into_iter().next() } else { None })
+            .map(|it| {
+                (
+                    it.all.iter().map(|it| it.1.to_owned()).collect::<Vec<_>>(),
+                    it.late.iter().map(|it| it.id).collect::<Vec<_>>(),
+                )
+            })
+    };
+    let all = ["It is in pay.ts\nline 41".to_owned(), "Leave the tea".into()].to_vec();
+    assert_eq!(open(&w), Some((all.clone(), vec![late])));
+    w.says("Done.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    assert_eq!(open(&w), Some((all.clone(), vec![late])), "{:?}", w.sees());
+    let id = w.1;
+    w.0.app.desk.take_back(id, late);
+    w.0.act();
+    w.0.rest();
+    assert_eq!(open(&w), Some((all, vec![])), "it is cancelled where one reads it");
+    assert_eq!(w.0.app.desk.paper(id).text, "");
+}
+
+/// One that could not be asked and was asked then is no failure, shut or opened. One that never was is.
+#[test]
+fn a_message_that_got_there_the_second_time_did_not_fail() {
+    for again in [true, false] {
+        let mut w = Works::new();
+        let till = w.0.thread(0, "Till");
+        w.0.app.desk.go(View::Thing(w.1));
+        w.0.act();
+        w.says("I ask the one at the till.");
+        w.add(call(Tool::Read, "a.ts", None));
+        w.add(asked(till, "Where does it round?", Some("Till is away")));
+        if again {
+            w.add(asked(till, "Where does it round?", None));
+        }
+        w.says("Done.");
+        w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+        w.0.app.desk.stand(w.1, u64::MAX);
+        w.0.act();
+        let red = |w: &Works| {
+            let bad = |it: &Is| matches!(it, Is::Quiet { wrong: true, .. } | Is::Chapter { wrong: true, .. });
+            w.0.rows(w.1).iter().any(bad)
+        };
+        assert_eq!(red(&w), !again, "shut: {:?}", w.sees());
+        let fold = w.0.rows(w.1).iter().position(|it| matches!(it, Is::Fold { .. })).unwrap();
+        w.press(fold);
+        assert_eq!(red(&w), !again, "opened: {:?}", w.sees());
+    }
+}
+
+/// A helper failed, and so did the tests: its message stands in its row, and the step that failed has its red line beside it.
+#[test]
+fn what_a_helper_that_failed_says_stands_beside_the_step_that_failed() {
+    let mut w = Works::new();
+    let till = w.0.thread(0, "Till");
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    w.says("I ask the one at the till.");
+    let ask = w.add(asked(till, "Where does it round?", None));
+    let Body::Did(did) = &ask.body else { panic!() };
+    let to = did.said.as_ref().unwrap().id;
+    let Body::Call(test) = call(Tool::Run, "npm test", None) else { unreachable!() };
+    w.add(Body::Call(Call { state: CallState::Failed, result: "2 failed".into(), ..test }));
+    let why = Some(Why::Failed("No room left".into()));
+    let answers =
+        vec![nova_model::Answered { to, from: till, last: None, why, line: "went wrong: No room left".into() }];
+    let text = format!("{} \"Till\" went wrong: No room left. It said nothing.", tools::short(till.0));
+    let by = Who::Agent(w.1);
+    w.add(Body::Said(Said { by, text, files: vec![], pick: None, sent: Sent::Taken, answers, left_out: false }));
+    w.says("Neither works.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    let sees = w.sees();
+    let at = |what: &str| sees.iter().filter(|it| it.contains(what)).count();
+    assert_eq!((at("> Till: went wrong: No room left (2)"), at("Ran the tests 2 failed")), (1, 1), "{sees:?}");
+    let fold = w.0.rows(w.1).iter().position(|it| matches!(it, Is::Fold { .. })).unwrap();
+    w.press(fold);
+    let sees = w.sees();
+    let at = |what: &str| sees.iter().filter(|it| it.contains(what)).count();
+    assert_eq!((at("Till: "), at("Ran the tests 2 failed")), (1, 1), "{sees:?}");
 }
 
 /// The words of a search are for a person. A pattern of signs stands under the line.
