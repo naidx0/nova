@@ -1326,6 +1326,9 @@ fn a_folder_makes_no_group_and_what_begins_in_it_goes_into_the_one_that_was_pres
     let group = s.one(".group");
     s.press_with(group, PointerButton::Secondary);
     s.choose("Open a folder here");
+    s.run(200.0);
+    assert!(s.window.nova.take_dialogs().is_empty());
+    s.press(".folders-system .folder-one");
     s.run(64.0);
     let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
     then(&mut s.window.nova, vec![folder.path().to_owned()]);

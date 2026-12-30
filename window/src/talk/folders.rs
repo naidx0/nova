@@ -61,7 +61,7 @@ const SYSTEMS: &[&str] = &[
 ];
 const OF_PROGRAMS: &[&str] = &["appdata", "library"];
 /// In the person's own folder: a Mac asks them before a program may read one of these. So nothing looks there before a project
-/// of theirs lies in it. The first three are where one works.
+/// of theirs lies in it, except Documents when the person opens the finder.
 #[cfg(any(target_os = "macos", test))]
 const ASKED_FOR: &[&str] = &["documents", "desktop", "downloads", "pictures", "music", "movies"];
 #[cfg(not(any(target_os = "macos", test)))]
@@ -76,6 +76,8 @@ pub struct Folders {
     /// Folders of the person where nobody looked, and all that the system refused: those are not asked for again.
     closed: Vec<String>,
     refused: HashSet<PathBuf>,
+    documents: bool,
+    denied: bool,
     walks: bool,
     /// When it was done, by the clock.
     done: Option<f64>,
@@ -100,8 +102,19 @@ impl Folders {
         all.into_iter().take(most).map(|it| it.1).collect()
     }
 
+    pub fn recent(&self, most: usize) -> impl Iterator<Item = &str> {
+        self.found[0].paths.iter().take(most).map(String::as_str)
+    }
+
+    pub fn denied(&self) -> bool {
+        self.denied
+    }
+
     /// Why there is nothing.
     pub fn says(&self) -> String {
+        if self.denied() {
+            return "No access to Documents.".into();
+        }
         let those: Vec<_> = self
             .closed
             .iter()
@@ -125,11 +138,11 @@ pub fn look(nova: &mut Nova, known: Vec<PathBuf>) {
     }
     let refused = it.refused.clone();
     nova.my::<Folders>().walks = true;
-    let (post, roots) = (nova.post(), roots(&nova.data));
+    let (post, data) = (nova.post(), nova.data.clone());
     // What stands there from the last time is more than the beginning of this one.
     let stands = nova.see::<Folders>().done.is_some();
     std::thread::spawn(move || {
-        walk(roots, Folders { known, refused, ..Folders::default() }, |it, over| {
+        walk(roots(&data), Folders { known, refused, documents: true, ..Folders::default() }, |it, over| {
             if over || !stands {
                 post.send(move |n| {
                     let done = over.then_some(n.clock);
@@ -174,12 +187,14 @@ fn walk(roots: Vec<PathBuf>, mut it: Folders, mut tell: impl FnMut(Folders, bool
     let own = roots.first().cloned().unwrap_or_default();
     let mut next: VecDeque<_> = roots.into_iter().map(|it| (it, true)).collect();
     let mut found: [Vec<String>; 2] = Default::default();
+    let mut changed = std::collections::HashMap::new();
     let (began, mut tells) = (Instant::now(), FIRST);
     let so_far = |it: &Folders, found: &[Vec<String>; 2]| Folders {
         found: found.clone().map(|all| Files::of(String::new(), all)),
         known: it.known.clone(),
         closed: it.closed.clone(),
         refused: it.refused.clone(),
+        denied: it.refused.contains(&own.join("Documents")),
         ..Folders::default()
     };
     while let Some((folder, root)) = next.pop_front().filter(|_| found[0].len() + found[1].len() < MOST) {
@@ -205,6 +220,7 @@ fn walk(roots: Vec<PathBuf>, mut it: Folders, mut tell: impl FnMut(Folders, bool
             }
             let path = one.path();
             if folder == own
+                && !(it.documents && name.eq_ignore_ascii_case("Documents"))
                 && ASKED_FOR.contains(&&*name.to_lowercase())
                 && !it.known.iter().any(|known| known.starts_with(&path))
             {
@@ -214,17 +230,23 @@ fn walk(roots: Vec<PathBuf>, mut it: Folders, mut tell: impl FnMut(Folders, bool
             }
         }
         if !root {
-            found[usize::from(!repository)].push(folder.to_string_lossy().into_owned());
+            let path = folder.to_string_lossy().into_owned();
+            if repository {
+                changed.insert(path.clone(), folder.metadata().and_then(|m| m.modified()).ok());
+            }
+            found[usize::from(!repository)].push(path);
         }
         if root || !repository {
             below.sort_unstable();
             next.extend(below.into_iter().filter(|it| *it != own).map(|it| (it, false)));
         }
         if began.elapsed() > tells {
+            found[0].sort_by_key(|path| std::cmp::Reverse(changed[path]));
             tell(so_far(&it, &found), false);
             tells = began.elapsed() * 2;
         }
     }
+    found[0].sort_by_key(|path| std::cmp::Reverse(changed[path]));
     tell(so_far(&it, &found), true);
 }
 
@@ -252,13 +274,40 @@ fn is_hidden(it: &std::fs::DirEntry, name: &str) -> bool {
 
 /// What somebody writes as a path, and `~` is their own folder. Names of others in the network are not asked for while one
 /// types.
+fn unquote(typed: &str) -> &str {
+    let typed = typed.trim();
+    for quote in ['"', '\''] {
+        if let Some(path) = typed.strip_prefix(quote).and_then(|it| it.strip_suffix(quote)) {
+            return path;
+        }
+    }
+    typed
+}
+
 fn written(typed: &str) -> Option<PathBuf> {
+    let typed = unquote(typed);
     let path = match typed.strip_prefix('~') {
         Some(rest) => std::env::home_dir()?.join(rest.trim_start_matches(['/', '\\'])),
         None => PathBuf::from(typed),
     };
     let far = typed.starts_with("//") || typed.starts_with("\\\\");
     (!far && path.is_absolute()).then_some(path)
+}
+
+/// A pasted path is completed on the worker, including a test window's own home.
+pub fn completion(typed: &str, data: &Path, most: usize) -> Vec<PathBuf> {
+    let typed = unquote(typed);
+    #[cfg(any(test, feature = "harness"))]
+    let expanded = typed.strip_prefix('~').map(|rest| data.join("disk").join(rest.trim_start_matches(['/', '\\'])));
+    #[cfg(any(test, feature = "harness"))]
+    let typed = expanded.as_deref().and_then(Path::to_str).unwrap_or(typed);
+    let _ = data;
+    at(typed).into_iter().chain(below(typed, most)).collect()
+}
+
+pub fn is_path(typed: &str) -> bool {
+    let typed = unquote(typed);
+    typed.starts_with('~') || Path::new(typed).is_absolute()
 }
 
 /// The folder with this path, if it is there.
@@ -270,6 +319,7 @@ pub fn at(typed: &str) -> Option<PathBuf> {
 /// The folders that a path can go on with.
 pub fn below(typed: &str, most: usize) -> Vec<PathBuf> {
     let Some(path) = written(typed) else { return vec![] };
+    let typed = unquote(typed);
     let whole = typed == "~" || typed.ends_with(['/', '\\']);
     let begins =
         if whole { String::new() } else { path.file_name().unwrap_or_default().to_string_lossy().to_lowercase() };
@@ -465,5 +515,98 @@ mod tests {
         }
         println!("ms for each: {took:.1?}");
         assert!(took.iter().all(|it| *it < 50.0), "{took:.1?}");
+    }
+}
+
+#[cfg(test)]
+mod finder_tests {
+    use super::*;
+    use crate::tests::Screen;
+    use stencil_ui::{InputEvent, Key, Modifiers};
+
+    #[test]
+    fn finder_quotes_a_whole_path_with_spaces() {
+        let disk = tempfile::tempdir().unwrap();
+        let path = disk.path().join("Tea shop");
+        std::fs::create_dir(&path).unwrap();
+        for quote in ['"', '\''] {
+            assert_eq!(at(&format!("{quote}{}{quote}", path.display())), Some(path.clone()));
+        }
+    }
+
+    #[test]
+    fn finder_says_when_documents_was_refused_and_finds_the_rest() {
+        let disk = tempfile::tempdir().unwrap();
+        for path in ["Documents/hidden", "work/visible"] {
+            std::fs::create_dir_all(disk.path().join(path)).unwrap();
+        }
+        let refused = HashSet::from([disk.path().join("Documents")]);
+        let mut found = Folders::default();
+        let known = vec![disk.path().join("Documents")];
+        walk(vec![disk.path().into()], Folders { refused, known, ..Default::default() }, |it, _| found = it);
+        assert_eq!(found.find("visible", 1).len(), 1);
+        assert!(found.find("hidden", 1).is_empty());
+        assert_eq!(found.says(), "No access to Documents.");
+    }
+
+    #[test]
+    fn finder_in_the_list_shows_recent_repositories_and_opens_a_folder_by_key() {
+        let mut s = Screen::with(|data| {
+            let root = data.join("disk");
+            for (name, seconds) in [("a-old", 10), ("z-latest", 50)] {
+                let path = root.join("Documents/GitHub").join(name);
+                std::fs::create_dir_all(path.join(".git")).unwrap();
+                #[cfg(unix)]
+                std::fs::File::open(path)
+                    .unwrap()
+                    .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                    .unwrap();
+                #[cfg(windows)]
+                let _ = seconds;
+            }
+            std::fs::create_dir_all(root.join("plain")).unwrap();
+        });
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        s.window.ui.set_viewport(860.0, 700.0, 2.0);
+        s.run(100.0);
+        crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
+        s.run(200.0);
+        s.choose("Open a folder");
+        s.run(200.0);
+        assert!(s.window.nova.take_dialogs().is_empty());
+        s.until("Documents", |s| s.says(".folders").contains("z-latest"));
+        let rows = s.each(".folder-name");
+        #[cfg(unix)]
+        assert_eq!(rows[..2], ["z-latest", "a-old"]);
+        assert_eq!(rows.last().unwrap(), if cfg!(windows) { "Choose in Explorer" } else { "Choose in Finder" });
+        let r = s.window.ui.rect(s.one(".folders")).raw();
+        assert!(r.x >= 0.0 && r.x + r.w <= 860.0);
+        s.types("latest");
+        assert_eq!(s.each(".folder-name")[0], "z-latest");
+        s.takes_all();
+        s.does(InputEvent::Text("\"~/Documents/GitHub/a-old\"".into()));
+        s.until("the pasted path", |s| s.each(".folder-name")[0] == "a-old");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("the project", |s| {
+            s.window.nova.here().is_some_and(|id| s.window.nova.desk.paper(id).project == Some("a-old"))
+        });
+    }
+
+    #[test]
+    fn finder_keys_use_the_displayed_results_among_thousands() {
+        let mut s = Screen::new();
+        let root = s.folder().join("many");
+        std::fs::create_dir(&root).unwrap();
+        for n in 0..5000 {
+            std::fs::create_dir(root.join(format!("choice{n:04}"))).unwrap();
+        }
+        s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+        s.press("#new-project");
+        s.does(InputEvent::Text(format!("{}/choice", root.display())));
+        s.until("matches", |s| s.says(".folders").contains("choice0001"));
+        assert!(s.all(".folder-one").len() <= 9);
+        std::fs::rename(root.join("choice0000"), root.join("other")).unwrap();
+        s.key(Key::Down, Modifiers::default());
+        assert_eq!(s.says(".folder-row.on .folder-name"), "choice0001");
     }
 }

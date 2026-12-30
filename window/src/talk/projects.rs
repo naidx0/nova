@@ -43,6 +43,12 @@ enum Row {
 struct Typed {
     words: String,
     at: usize,
+    group: Option<String>,
+    paths: Vec<PathBuf>,
+    pending: bool,
+    enter: bool,
+    requests: Option<std::sync::mpsc::Sender<String>>,
+    session: std::sync::Arc<()>,
 }
 
 /// The projects whose folders are gone.
@@ -77,53 +83,119 @@ pub fn in_box(nova: &Nova, thing: ThingId) -> bool {
 
 /// Under the word that says it: where one worked last, and any folder of this computer by a word of its name.
 pub fn choose(nova: &mut Nova, thing: ThingId, place: String) {
-    *nova.my() = Typed::default();
-    let here = nova.desk.projects().into_iter().filter(|it| is_here(nova, it));
-    let known = here.filter_map(|it| it.folder.map(PathBuf::from)).collect();
-    folders::look(nova, known);
-    looks_for_gone(nova);
-    nova.sheet(Under::Below(place.clone()), NAME, move |_, at, _| {
-        Box::new(Chooser { at, thing, place: place.clone(), first: true })
-    });
+    show(nova, Some(thing), Under::Below(place.clone()), place, None);
 }
 
-/// What stands there. The system's own is always last.
-fn rows(nova: &Nova, thing: ThingId) -> Vec<Row> {
-    let typed = nova.see::<Typed>().words.trim();
-    let mut projects = nova.desk.projects_near(thing);
+pub fn open(nova: &mut Nova, group: Option<String>) {
+    show(nova, None, Under::Window, String::new(), group);
+}
+
+fn show(nova: &mut Nova, thing: Option<ThingId>, under: Under, place: String, group: Option<String>) {
+    *nova.my() = Typed { group, ..Typed::default() };
+    if far(nova, thing).is_none() {
+        let here = nova.desk.projects().into_iter().filter(|it| is_here(nova, it));
+        let known = here.filter_map(|it| it.folder.map(PathBuf::from)).collect();
+        folders::look(nova, known);
+        looks_for_gone(nova);
+    }
+    nova.sheet(under, NAME, move |_, at, _| Box::new(Chooser { at, thing, place: place.clone(), first: true }));
+}
+
+fn search(nova: &mut Nova, thing: Option<ThingId>, words: String) {
+    let path = folders::is_path(&words) && far(nova, thing).is_none();
+    let typed = nova.my::<Typed>();
+    typed.words = words;
+    typed.at = 0;
+    typed.paths.clear();
+    typed.pending = path;
+    typed.enter = false;
+    if !path {
+        return;
+    }
+    if typed.requests.is_none() {
+        let (send, receive) = std::sync::mpsc::channel::<String>();
+        typed.requests = Some(send);
+        let session = typed.session.clone();
+        let (post, data) = (nova.post(), nova.data.clone());
+        std::thread::spawn(move || {
+            while let Ok(first) = receive.recv() {
+                let words = receive.try_iter().last().unwrap_or(first);
+                let paths = folders::completion(&words, &data, MOST);
+                let session = session.clone();
+                post.send(move |n| {
+                    if !n.is_open(NAME)
+                        || !std::sync::Arc::ptr_eq(&session, &n.see::<Typed>().session)
+                        || n.see::<Typed>().words != words
+                    {
+                        return;
+                    }
+                    let typed = n.my::<Typed>();
+                    typed.paths = paths;
+                    typed.pending = false;
+                    if typed.enter && !typed.paths.is_empty() {
+                        enter(n, thing);
+                    }
+                });
+            }
+        });
+    }
+    let typed = nova.see::<Typed>();
+    if let Some(send) = &typed.requests {
+        let _ = send.send(typed.words.clone());
+    }
+}
+
+/// The list starts with repositories. A session starts with the project it already has.
+fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
+    let query = nova.see::<Typed>();
+    let typed = query.words.trim();
+    let mut projects = match thing {
+        Some(id) => nova.desk.projects_near(id),
+        None => nova.desk.projects().into_iter().filter(|it| it.folder.is_some() && is_here(nova, it)).collect(),
+    };
     projects.retain(|it| !nova.see::<Gone>().0.contains(&it.id));
     let mut last: HashMap<_, _> = HashMap::new();
     for it in nova.desk.threads().iter().chain(nova.desk.settled()).filter_map(|id| nova.desk.thing(*id)) {
         let at = last.entry(it.workspace).or_insert(it.touched);
         *at = it.touched.max(*at);
     }
-    // The newest first, and then the one that was used last.
     projects.reverse();
-    projects.sort_by_key(|it| Reverse(last.get(&it.id).copied()));
-    let mut all: Vec<Row> = vec![];
-    if typed.is_empty() {
-        let now = nova.desk.project_of(thing);
-        projects.sort_by_key(|it| Some(it.id) != now);
-        all.extend(projects.iter().map(|it| Row::Project(it.id)));
-    } else {
-        let plain = words(typed).0;
-        let fits = projects.iter().filter(|it| !plain.is_empty() && fits(it.name, &plain).is_some());
-        all.extend(fits.take(MOST).map(|it| Row::Project(it.id)));
-        let mut found: Vec<PathBuf> = vec![];
-        if far(nova, thing).is_none() {
-            found.extend(folders::at(typed).into_iter().chain(folders::below(typed, MOST)));
-            found.extend(nova.see::<Folders>().find(typed, MOST).into_iter().map(PathBuf::from));
+    let now = thing.and_then(|id| nova.desk.project_of(id));
+    projects.sort_by_key(|it| (Some(it.id) != now, Reverse(last.get(&it.id).copied())));
+    let folders = nova.see::<Folders>();
+    let mut found = Vec::new();
+    if typed.is_empty() && thing.is_none() {
+        found.extend(folders.recent(MOST).map(PathBuf::from));
+    } else if !typed.is_empty() && far(nova, thing).is_none() {
+        if folders::is_path(typed) {
+            found.clone_from(&query.paths);
+        } else {
+            found.extend(folders.find(typed, MOST).into_iter().map(PathBuf::from));
         }
-        for path in found {
-            // One that is a project already is that one.
-            let is = |it: &&nova_desk::Project| {
-                it.folder.is_some_and(|folder| same(folder, &path.to_string_lossy())) && is_here(nova, it)
-            };
-            let row = projects.iter().find(is).map_or(Row::Folder(path.clone()), |it| Row::Project(it.id));
-            if !all.contains(&row) {
-                all.push(row);
-            }
+    }
+    let mut all = vec![];
+    for path in found {
+        let is = |it: &&nova_desk::Project| {
+            it.folder.is_some_and(|folder| same(folder, &path.to_string_lossy())) && is_here(nova, it)
+        };
+        let row = projects.iter().find(is).map_or_else(|| Row::Folder(path.clone()), |it| Row::Project(it.id));
+        if !all.contains(&row) {
+            all.push(row);
         }
+    }
+    let plain = words(typed).0;
+    let indexed = all.len();
+    for it in projects {
+        if (typed.is_empty() || !plain.is_empty() && fits(it.name, &plain).is_some())
+            && !all[..indexed].contains(&Row::Project(it.id))
+        {
+            all.push(Row::Project(it.id));
+        }
+        if all.len() >= MOST && (thing.is_none() || !typed.is_empty()) {
+            break;
+        }
+    }
+    if thing.is_none() || !typed.is_empty() {
         all.truncate(MOST);
     }
     all.push(Row::System);
@@ -135,13 +207,13 @@ fn is_here(nova: &Nova, it: &nova_desk::Project) -> bool {
 }
 
 /// The name of the computer it is for, when that is another one: what lies on this disk is nothing to it.
-fn far(nova: &Nova, thing: ThingId) -> Option<&str> {
-    nova.desk.computer_for(thing).filter(|it| it.road.is_some_and(|road| road != HERE)).map(|it| it.name)
+fn far(nova: &Nova, thing: Option<ThingId>) -> Option<&str> {
+    nova.desk.computer_for(thing?).filter(|it| it.road.is_some_and(|road| road != HERE)).map(|it| it.name)
 }
 
 struct Chooser {
     at: NodeId,
-    thing: ThingId,
+    thing: Option<ThingId>,
     /// What it hangs on.
     place: String,
     first: bool,
@@ -166,7 +238,7 @@ impl Area for Chooser {
             <div class="folders" on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev, thing)}>
                 <label class="types models-find"><i:search/>
                     <input ref={&mut field} id="folders-words" class="models-field" placeholder="Find a folder" aria-label="Find a folder"
-                        on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |n, words| *n.my() = Typed { words, at: 0 })}/>
+                        on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, words| search(n, thing, words))}/>
                 </label>
                 <div class="folders-all scrolls" role="listbox" aria-label={NAME}>
                     for (i, row) in all.iter().enumerate(), key = key(row) {
@@ -176,7 +248,7 @@ impl Area for Chooser {
                             node
                         }}</div>
                     }
-                    if all.is_empty() && !typed.words.trim().is_empty() {
+                    if !typed.pending && (all.is_empty() && !typed.words.trim().is_empty() || far(nova, thing).is_none() && nova.see::<Folders>().denied()) {
                         <p class="models-none">{if far(nova, thing).is_some() { "No project has this name.".into() } else { nova.see::<Folders>().says() }}</p>
                     }
                 </div>
@@ -200,7 +272,14 @@ fn key(row: &Row) -> String {
     }
 }
 
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, (thing, place): (ThingId, &str), row: &Row, lit: bool) -> NodeId {
+fn one(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    (thing, place): (Option<ThingId>, &str),
+    row: &Row,
+    lit: bool,
+) -> NodeId {
     let (icon, name, wher) = match row {
         Row::Project(id) => {
             let Some(it) = nova.desk.project(*id) else { return at };
@@ -218,7 +297,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, (thing, place): (ThingId, &s
         ),
     };
     let project = if let Row::Project(id) = row { Some(*id) } else { None };
-    let chosen = project.is_some() && project == nova.desk.project_of(thing);
+    let chosen = project.is_some() && project == thing.and_then(|id| nova.desk.project_of(id));
     let (row, place) = (row.clone(), place.to_owned());
     ui!(retain doc, at =>
         <div class="row folder-row" class:on={lit}>
@@ -227,7 +306,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, (thing, place): (ThingId, &s
                 <i:{icon}/><span class="fades folder-name">{name}</span><span class="fades folder-where">{wher}</span>
                 if chosen { <span class="folder-now"><i:check/></span> }
             </button>
-            if let Some(id) = project {
+            if let Some(id) = project.filter(|_| thing.is_some()) {
                 <button class="icon small project-more" title="What to do with it" aria-label="What to do with it" on:click={press(move |n| {
                     n.shut();
                     change::project(n, id, place.clone());
@@ -237,51 +316,63 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, (thing, place): (ThingId, &s
     )
 }
 
-fn keys(doc: &mut Document, ev: &mut Event, thing: ThingId) {
+fn keys(doc: &mut Document, ev: &mut Event, thing: Option<ThingId>) {
     // On the dots Enter is for them.
     if doc.closest(ev.target, ".project-more").is_some() {
         return;
     }
-    let does: fn(&mut Nova, ThingId) = match ev.key {
+    let does: fn(&mut Nova, Option<ThingId>) = match ev.key {
         Some(Key::Down) => |n, thing| step(n, thing, 1),
         Some(Key::Up) => |n, thing| step(n, thing, -1),
-        Some(Key::Enter) => |n, thing| {
-            let all = rows(n, thing);
-            let at = n.see::<Typed>().at.min(all.len() - 1);
-            takes(n, thing, &all[at]);
-        },
+        Some(Key::Enter) => enter,
         _ => return,
     };
     taken(ev);
     hand(doc, move |n| does(n, thing));
 }
 
-fn step(nova: &mut Nova, thing: ThingId, by: isize) {
+fn step(nova: &mut Nova, thing: Option<ThingId>, by: isize) {
     let last = rows(nova, thing).len() - 1;
     let typed = nova.my::<Typed>();
     typed.at = typed.at.min(last).saturating_add_signed(by).min(last);
 }
 
-fn takes(nova: &mut Nova, thing: ThingId, row: &Row) {
-    nova.shut();
-    match row {
-        Row::Project(id) => take(nova, thing, *id),
-        Row::Folder(path) => begin(nova, thing, path),
-        Row::System => folder(nova, thing),
-    }
-}
-
-/// The system's own window for it, or what the other computer says it has.
-fn folder(nova: &mut Nova, thing: ThingId) {
-    if super::elsewhere::open(nova, thing) {
+fn enter(nova: &mut Nova, thing: Option<ThingId>) {
+    if nova.see::<Typed>().pending {
+        nova.my::<Typed>().enter = true;
         return;
     }
-    let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
-    nova.choose(dialog, move |n, all| {
-        if let Some(path) = all.first() {
-            begin(n, thing, path);
+    let all = rows(nova, thing);
+    let at = nova.see::<Typed>().at.min(all.len() - 1);
+    takes(nova, thing, &all[at]);
+}
+
+fn takes(nova: &mut Nova, thing: Option<ThingId>, row: &Row) {
+    let group = nova.see::<Typed>().group.clone();
+    nova.shut();
+    let apply = move |n: &mut Nova, id| match thing {
+        Some(thing) => take(n, thing, id),
+        None => left::begin(n, Some(id), group),
+    };
+    match row {
+        Row::Project(id) => apply(nova, *id),
+        Row::Folder(path) => {
+            let id = of(nova, path);
+            apply(nova, id);
         }
-    });
+        Row::System => {
+            if thing.is_some_and(|thing| super::elsewhere::open(nova, thing)) {
+                return;
+            }
+            let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
+            nova.choose(dialog, move |n, all| {
+                if let Some(path) = all.first() {
+                    let id = of(n, path);
+                    apply(n, id);
+                }
+            });
+        }
+    }
 }
 
 /// Which computer it works on, and how there are more of them.

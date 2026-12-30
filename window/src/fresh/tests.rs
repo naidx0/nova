@@ -472,7 +472,8 @@ fn a_folder_is_there_at_once_or_after_a_word_of_its_name() {
     // A path goes on with what is there, and Escape changes nothing.
     s.press("[id^=project-]");
     s.types(&format!("{}/cof", s.folder().join("disk/code").display()));
-    s.run(64.0);
+    // Path completion now runs off the drawing thread.
+    s.until("the path was read", |s| rows(s).len() > 1);
     assert_eq!(rows(&s)[0], "coffee");
     s.key(Key::Escape, PLAIN);
     s.run(200.0);
