@@ -857,19 +857,3 @@ async fn a_storm_loses_no_helper_and_starts_none_twice() {
         assert_eq!(ends(&near, n), is, "what came of helper {n} came once: {:?}", came(&near, it.boss));
     }
 }
-
-/// Only for one measurement: the storm twenty times on a machine where it was red. The next commit takes this out again.
-macro_rules! rounds {
-    ($($name:ident)*) => { $(
-        #[test]
-        fn $name() {
-            a_storm_loses_no_helper_and_starts_none_twice();
-        }
-    )* };
-}
-
-rounds! {
-    storm_round_01 storm_round_02 storm_round_03 storm_round_04 storm_round_05 storm_round_06 storm_round_07
-    storm_round_08 storm_round_09 storm_round_10 storm_round_11 storm_round_12 storm_round_13 storm_round_14
-    storm_round_15 storm_round_16 storm_round_17 storm_round_18 storm_round_19 storm_round_20
-}
