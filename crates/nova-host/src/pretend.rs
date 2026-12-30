@@ -269,6 +269,10 @@ impl Agent for MadeUp {
         !made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["alone"] == false)
     }
 
+    fn own_first(&self) -> bool {
+        made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["own_first"] == true)
+    }
+
     fn tells_own(&self) -> bool {
         made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["rooms"] == false)
     }

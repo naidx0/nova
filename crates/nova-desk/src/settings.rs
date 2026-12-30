@@ -394,8 +394,8 @@ impl Desk {
         let agents = self.agents_at(at)?;
         let it = agents.iter().find(|it| it.name == agent)?;
         let pick = self.last_pick(at).filter(|p| **p != crate::models::first_of(it));
-        let named =
-            pick.and_then(|p| Some((p, nova_model::ModelInfo::listed(&it.name, &it.models, p.model.as_ref()?)?)));
+        let named = pick
+            .and_then(|p| Some((p, nova_model::ModelInfo::listed(&it.models, it.can.own_first, p.model.as_ref()?)?)));
         Some(named.map_or_else(
             || it.label.clone(),
             |(p, m)| format!("{} {}", m.label, p.effort.as_deref().unwrap_or("")).trim().to_owned(),

@@ -652,7 +652,7 @@ impl Speak for Speaks {
 
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk) {
         let models = self.choices.models();
-        let Some(pick) = ModelInfo::meant(&models, ModelInfo::as_listed(&models, pick)) else {
+        let Some(pick) = ModelInfo::meant(&models, ModelInfo::as_listed(&models, false, pick)) else {
             let all: Vec<_> = models.into_iter().map(|it| it.id).collect();
             return desk.ended(
                 None,

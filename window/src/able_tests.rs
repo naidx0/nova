@@ -16,7 +16,7 @@ const CTRL: Modifiers = Modifiers { primary: true, secondary: false, shift: fals
 /// `what_nova_offers_is_what_the_driver_does` in nova-agents), and one that can next to nothing.
 const CANNOT: [(&str, &str, &[&str]); 7] = [
     ("claude", "Claude Code", &["leaves_out", "unseen", "tells_helper"]),
-    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms", "tells_helper"]),
+    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms", "tells_helper", "own_first"]),
     (
         "antigravity",
         "Antigravity",
@@ -35,12 +35,25 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "accounts",
             "tells_helper",
             "patient",
+            "own_first",
         ],
     ),
     (
         "grok",
         "Grok Build",
-        &["take_back", "unseen", "alone", "rooms", "thinks", "offers", "names", "accounts", "tells_helper", "patient"],
+        &[
+            "take_back",
+            "unseen",
+            "alone",
+            "rooms",
+            "thinks",
+            "offers",
+            "names",
+            "accounts",
+            "tells_helper",
+            "patient",
+            "own_first",
+        ],
     ),
     (
         "omp",
@@ -57,6 +70,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "accounts",
             "signs_out",
             "patient",
+            "own_first",
         ],
     ),
     (
@@ -75,6 +89,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "accounts",
             "tells_helper",
             "patient",
+            "own_first",
         ],
     ),
     (
@@ -102,6 +117,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "signs_out",
             "tells_helper",
             "patient",
+            "own_first",
         ],
     ),
 ];
@@ -148,7 +164,7 @@ fn info<'a>(d: &'a Desk, agent: &str) -> &'a nova_model::AgentInfo {
 }
 
 /// What a program can say of itself, and where a screen offers that.
-const PLACES: [(&str, When, &str, Offered); 22] = [
+const PLACES: [(&str, When, &str, Offered); 23] = [
     ("steer", When::Never, "one can always write; the row says when it is read", nowhere),
     ("take_back", When::Works, "a press on what one said while it works, at the box, changes it", |s, thing, _| {
         s.types("say And the tea");
@@ -193,6 +209,7 @@ const PLACES: [(&str, When, &str, Offered); 22] = [
         let d = &s.window.nova.desk;
         d.hears_itself(d.helpers_of(thing)[0].thing.unwrap(), "Leave out the tea")
     }),
+    ("own_first", When::Never, "whoever has the default has the name of that model in the box", nowhere),
     ("slashes", When::Never, "what it lists is what stands there", nowhere),
     ("names", When::Rests, "Find a better name", |s, _, _| in_menu(s, "Find a better name")),
     ("accounts", When::Rests, "Add another account", |s, _, agent| s.window.nova.desk.accounts(0, agent).is_some()),

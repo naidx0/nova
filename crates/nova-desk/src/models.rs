@@ -160,6 +160,12 @@ pub(crate) fn first_of(agent: &AgentInfo) -> Pick {
     Pick { agent: agent.name.clone(), model: model.map(|m| m.id.clone()), effort }
 }
 
+/// With the id that its model has in the list of this agent.
+fn as_listed(agent: Option<&AgentInfo>, pick: &Pick) -> Pick {
+    let (all, own_first) = agent.map_or((&[][..], false), |it| (&it.models, it.can.own_first));
+    ModelInfo::as_listed(all, own_first, pick.clone())
+}
+
 impl Provider {
     pub fn named(&self) -> String {
         if self.whose.is_empty() { self.label.clone() } else { format!("{}, {}", self.label, self.whose) }
@@ -383,7 +389,7 @@ pub(crate) fn offered(all: &[AgentInfo], pick: &Pick) -> bool {
         it.name == pick.agent
             && it.version.is_some()
             && it.signed_in != Some(false)
-            && ModelInfo::as_listed(&it.models, pick.clone()).model.is_none_or(|id| {
+            && as_listed(Some(it), pick).model.is_none_or(|id| {
                 it.models
                     .iter()
                     .find(|m| m.id == id)
@@ -437,7 +443,7 @@ impl Desk {
     /// With the id that its model has in the list of this computer.
     pub(crate) fn as_listed(&self, h: usize, pick: &Pick) -> Pick {
         let agent = self.hosts.get(h).and_then(|it| it.agents.iter().find(|it| it.name == pick.agent));
-        ModelInfo::as_listed(agent.map_or(&[], |it| &it.models), pick.clone())
+        as_listed(agent, pick)
     }
 
     /// The model in the open list, when new sessions begin with another one or with another effort.
@@ -556,7 +562,7 @@ impl Desk {
     /// The model and the effort of a pick, as the computer of this thread names them.
     pub fn pick_name(&self, thing: ThingId, pick: &Pick) -> (String, String) {
         let agent = self.agents_for(thing).iter().find(|a| a.name == pick.agent);
-        let pick = &ModelInfo::as_listed(agent.map_or(&[], |it| &it.models), pick.clone());
+        let pick = &as_listed(agent, pick);
         let model = agent.and_then(|a| a.models.iter().find(|m| Some(&m.id) == pick.model.as_ref()));
         let gone =
             || agent?.retires.iter().find(|it| Some(&it.model) == pick.model.as_ref()).map(|it| it.label.clone());

@@ -923,17 +923,17 @@ pub struct ModelInfo {
 pub const DEFAULT: &str = "default";
 
 impl ModelInfo {
-    /// The one that this agent lists with this id. Only the driver of Claude Code puts first what its program takes by itself,
-    /// so only there that is the default when it has no line of its own.
-    pub fn listed<'a>(agent: &str, all: &'a [Self], id: &str) -> Option<&'a Self> {
-        let first = || all.first().filter(|_| id == DEFAULT && crate::of_account(agent).0 == "claude");
+    /// The one with this id. Where the first is what the program takes by itself (`Can::own_first`), that is the default when
+    /// it has no line of its own.
+    pub fn listed<'a>(all: &'a [Self], own_first: bool, id: &str) -> Option<&'a Self> {
+        let first = || all.first().filter(|_| own_first && id == DEFAULT);
         all.iter().find(|it| it.id == id).or_else(first)
     }
 
     /// The same pick with the id that its model has in the list of its agent. A default that nobody lists is no model at all:
     /// its program takes what it takes.
-    pub fn as_listed(all: &[Self], pick: crate::Pick) -> crate::Pick {
-        let there = pick.model.as_ref().and_then(|id| Self::listed(&pick.agent, all, id)).map(|it| it.id.clone());
+    pub fn as_listed(all: &[Self], own_first: bool, pick: crate::Pick) -> crate::Pick {
+        let there = pick.model.as_ref().and_then(|id| Self::listed(all, own_first, id)).map(|it| it.id.clone());
         crate::Pick { model: there.or_else(|| pick.model.filter(|id| id != DEFAULT)), ..pick }
     }
 
@@ -1030,4 +1030,7 @@ pub struct Can {
     /// It lets a call of a tool take minutes.
     #[serde(default)]
     pub patient: bool,
+    /// The first model of its list is the one that it takes by itself.
+    #[serde(default)]
+    pub own_first: bool,
 }

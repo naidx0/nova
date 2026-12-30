@@ -3422,6 +3422,7 @@ fn what_nova_offers_is_what_the_driver_does() {
         let six = name != "fake";
         assert_eq!((can.holds_asks, can.holds_reads), (six, six && name != "antigravity"), "{name}");
         assert_eq!(can.holds_auto, six && name != "omp", "{name}");
+        assert_eq!(can.own_first, name == "claude", "{name}");
         assert_eq!(can.alone, ["claude", "codex", "omp"].contains(&name), "{name}");
         // Of Codex it hangs on a file: `codex_with_words_of_the_person_is_for_routines_and_not_for_rooms`.
         assert!(name == "codex" || can.rooms == ["claude", "omp"].contains(&name), "{name}");

@@ -986,8 +986,7 @@ async fn whoever_has_the_default_sees_the_line_of_that_model_on_the_phone() {
     let dir = tempfile::tempdir().unwrap();
     let lists = |first: &str| {
         let models = [first, "Sonnet"].map(|it| json!({"name":it, "efforts":["low", "high"]}));
-        let all =
-            json!([{"name":"claude", "label":"Claude Code", "version":"1.0.0", "signed_in":true, "models":models}]);
+        let all = json!([{"name":"claude", "label":"Claude Code", "version":"1.0.0", "signed_in":true, "can":{"own_first":true}, "models":models}]);
         std::fs::write(dir.path().join("agents.new"), all.to_string()).unwrap();
         std::fs::rename(dir.path().join("agents.new"), dir.path().join("agents.json")).unwrap();
     };

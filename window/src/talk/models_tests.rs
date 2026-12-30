@@ -565,7 +565,7 @@ fn in_each_half_the_box_says_at_once_what_was_chosen_there_with_all_seven() {
 fn whoever_has_the_default_sees_the_line_of_that_model() {
     let lists = |data: &std::path::Path, first: &str| {
         let models = [first, "Birch 1"].map(|it| json!({"name": it, "efforts": ["low", "medium", "high"]}));
-        let all = json!([{"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true, "models": models}]);
+        let all = json!([{"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true, "can": {"own_first": true}, "models": models}]);
         std::fs::write(data.join("agents.new"), all.to_string()).unwrap();
         std::fs::rename(data.join("agents.new"), data.join("agents.json")).unwrap();
     };

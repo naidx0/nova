@@ -371,6 +371,7 @@ fn reader3_default_that_thinks_less_is_the_same_model() {
         version: Some("1".into()),
         signed_in: Some(true),
         models: vec![model("opus", "Opus 5.6"), model("sonnet", "Sonnet 5.6")],
+        can: nova_model::Can { own_first: true, ..Default::default() },
         listed: Listed::Program,
         ..AgentInfo::default()
     }];

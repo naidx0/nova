@@ -4793,6 +4793,7 @@ fn all_seven() -> Vec<AgentInfo> {
     let one = |(name, label): (&str, &str)| {
         let mut it = agents().remove(0);
         (it.name, it.label, it.listed) = (name.into(), label.into(), Listed::Program);
+        it.can.own_first = name == "claude";
         it.models.truncate(2);
         for (at, model) in it.models.iter_mut().enumerate() {
             (model.id, model.label) = (format!("{name}-{at}"), format!("{label} {at}"));
