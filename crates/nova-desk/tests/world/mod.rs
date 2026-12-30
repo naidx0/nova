@@ -1193,8 +1193,10 @@ impl Engine {
                 {
                     return no(NoCode::Late);
                 }
-                thing.waiting.held =
-                    Some(Box::new(Held { item, by, at: self.now, draft, done: false, read: false, was: None }));
+                let before = thing.waiting.held.as_ref().filter(|it| it.item == item);
+                let kept = before.and_then(|it| it.agreed().cloned());
+                let (at, done, read) = (self.now, false, false);
+                thing.waiting.held = Some(Box::new(Held { item, by, at, draft, done, read, was: None, kept }));
             }
             DoWaiting::Keep { item, by, words } => {
                 let mine = thing.waiting.held.take_if(|it| it.item == item && it.by == by).is_some();
@@ -1207,8 +1209,12 @@ impl Engine {
                 items.push(it);
             }
             DoWaiting::LetGo { item, .. } => {
-                if thing.waiting.held.take_if(|it| it.item == item).is_none() {
-                    return no(NoCode::Late);
+                let Some(held) = thing.waiting.held.take_if(|it| it.item == item) else { return no(NoCode::Late) };
+                if let Some((mut it, kept)) = find(&self.file, item).filter(is(Sent::Waiting)).zip(held.kept)
+                    && let Body::Said(said) = &mut it.body
+                {
+                    (said.text, said.files) = (kept.text, kept.files);
+                    items.push(it);
                 }
             }
             DoWaiting::TooLate { item, goes } => {
