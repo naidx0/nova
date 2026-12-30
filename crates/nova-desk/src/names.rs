@@ -596,10 +596,12 @@ impl Desk {
     /// What a file is called to a person. A drawing has the name that its tab has. In a list of what was changed it stands
     /// by its place in the project, and that has to be the only one that ends so.
     pub fn file_called<'a>(&'a self, path: &'a str) -> &'a str {
-        let plug = plugs::of(path).is_some();
+        if plugs::of(path).is_none() {
+            return plugs::called(path);
+        }
         let ends = |it: &str| std::path::Path::new(it).ends_with(path);
         let one = |is: &dyn Fn(&Thing) -> bool| {
-            let mut open = self.things().filter(|it| plug && is(it)).map(|it| &*it.name);
+            let mut open = self.things().filter(|it| is(it)).map(|it| &*it.name);
             open.next().filter(|_| open.next().is_none())
         };
         one(&|it| it.kind.file().is_some_and(|it| ends(&it)))
