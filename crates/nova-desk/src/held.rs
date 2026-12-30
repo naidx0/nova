@@ -401,4 +401,21 @@ mod tests {
         assert_eq!(rows.all.len(), 100);
         assert!(rows.all.capacity() < 500, "room for {} rows", rows.all.capacity());
     }
+
+    /// A version before this one kept all of its words.
+    #[test]
+    fn the_words_of_a_letter_that_is_done_are_not_read_from_what_was_kept() {
+        let mut kept = serde_json::to_string(&Last { id: Some(HostId(id(1))), ..Last::default() }).unwrap();
+        use nova_model::Decided;
+        for (n, state) in (2..).zip([Decided::Open, Decided::Passed { at: 1 }, Decided::Chosen { choice: 0, at: 1 }]) {
+            let mut it = Decision::new(DecisionId(id(n)), "mail", "Hello", "", 1);
+            (it.whole, it.draft, it.state) = ("word ".repeat(1_600), "Yes".into(), state);
+            kept += "\n";
+            kept += &serde_json::to_string(&Row::Decision(it)).unwrap();
+        }
+        let desk = Desk::open([("host-1".into(), kept.into_bytes())], 2, [7; 16]);
+        let with = |it: &&Decision| !it.whole.is_empty() && !it.draft.is_empty();
+        assert_eq!(desk.decisions().count(), 3);
+        assert_eq!(desk.decisions().filter(with).map(|it| &it.state).collect::<Vec<_>>(), [&Decided::Open]);
+    }
 }
