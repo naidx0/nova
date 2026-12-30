@@ -350,14 +350,6 @@ fn not_signed_out(nova: &mut Nova) {
         (over && (wrong || is_kept(&said)))
             .then(|| (it.terminal, gone, of.name.clone(), did_not_sign_out(&of.label, &said)))
     };
-    #[cfg(test)]
-    for it in &nova.see::<Minute>().signs {
-        let of = nova.desk.agents_at(at).unwrap_or_default().iter().find(|of| leaves(of, &it.command));
-        let of = of.map(|it| (it.name.clone(), it.signed_in));
-        let (id, settled) = (it.terminal, nova.desk.thing(it.terminal).map(|it| it.settled));
-        let (runs, rests, said) = (terminal::runs(nova, id), terminal::rests(nova, id), terminal::said(nova, id));
-        eprintln!("LOOKS {of:?} settled {settled:?} runs {runs} rests {rests} {said:?} {:?}", terminal::rows(nova, id));
-    }
     let Some((terminal, gone, agent, why)) = nova.see::<Minute>().signs.iter().find_map(failed) else { return };
     nova.my::<Minute>().signs.retain(|it| it.terminal != terminal);
     nova.act(|d| d.check(at, Part::Agent(agent)));

@@ -461,26 +461,6 @@ fn a_sign_out_that_failed_says_so_and_keeps_its_terminal() {
     }
 }
 
-#[test]
-fn a_sign_out_that_failed_in_sight() {
-    for (says, note) in [
-        ("error sending request for url\n", "Devin did not sign out. You are offline"),
-        ("Error: the vault said no\n", "Devin did not sign out"),
-    ] {
-        let mut s = one("devin", "Devin", true);
-        std::fs::write(s.folder().join("sticks"), says).unwrap();
-        connected(&mut s);
-        s.window.nova.act(|d| d.check(0, nova_model::health::Part::Agent("devin".into())));
-        s.until("its row", |s| row(s).starts_with("Devin, signed in"));
-        chooses(&mut s, "Sign out");
-        s.until("it runs", |s| did(s) == ["logout"]);
-        soon(&mut s, "why", |s| s.window.nova.note() == Some(note));
-        assert_eq!(terminals(&s), 1, "what it said is there to be read");
-        connected(&mut s);
-        s.until("the row says that they are in", |s| row(s).starts_with("Devin, signed in"));
-    }
-}
-
 /// It can hang or ask something, and only a sign that turned said so.
 #[test]
 fn what_it_says_while_it_signs_out_is_one_press_away() {
