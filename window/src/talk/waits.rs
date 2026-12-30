@@ -22,7 +22,10 @@ struct Pull(ThingId, ItemId, f32, bool);
 
 /// Offsets within the conversation, before a removal or a reorder.
 #[derive(Default)]
-pub(super) struct Stood(Vec<(NodeId, f32)>);
+pub(super) struct Stood {
+    origin: f32,
+    rows: Vec<(NodeId, f32)>,
+}
 
 fn field_id(thing: ThingId) -> String {
     format!("waits-field-{thing}")
@@ -69,8 +72,15 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     place
 }
 
+/// A minimised window may get no layout passes at all until it appears again.
+pub fn uncovered(doc: &mut Document) {
+    for list in doc.query_all(".waits-all").unwrap_or_default() {
+        doc.take_state::<Stood>(list);
+    }
+}
+
 /// Glide only the bubbles that move. The talk already follows a send and respects reading further up.
-pub fn moves(doc: &mut Document, list: NodeId) {
+pub fn moves(doc: &mut Document, list: NodeId, scroll: NodeId) {
     if doc.reduced_motion {
         doc.take_state::<Stood>(list);
         return;
@@ -78,16 +88,27 @@ pub fn moves(doc: &mut Document, list: NodeId) {
     let lines = doc.query_all_in(list, ".waits-one").unwrap_or_default();
     let was = doc.take_state::<Stood>(list).unwrap_or_default();
     let now: Vec<_> = lines.into_iter().map(|node| (node, doc.offset_in(node, list).y)).collect();
-    if now != was.0 {
+    // Only an actual change of order or membership starts motion. Reflow can move the
+    // entire conversation, and any movement taken up by scrolling is already accounted for.
+    let origin = doc.offset_in(list, scroll).y - doc.node(scroll).scroll.y;
+    if now.iter().map(|it| it.0).ne(was.rows.iter().map(|it| it.0)) {
+        // An answer growing during a removal moves every remaining bubble, even the first.
+        let shift = was.origin - origin;
         for &(node, y) in &now {
-            if let Some((_, from)) = was.0.iter().find(|it| it.0 == node)
-                && (from - y).abs() > 0.5
-            {
-                glide::goes(doc, node, Vec2::new(0.0, from - y), glide::SLIDES);
+            if let Some((_, from)) = was.rows.iter().find(|it| it.0 == node) {
+                let by = (from - y) + shift;
+                if by.abs() <= 0.5 {
+                    continue;
+                }
+                // The status line makes a bubble taller than a list row. Give longer moves
+                // more time on the same curve, but keep a long reorder under a third of a second.
+                let distance = (by + glide::off(doc, node).y).abs();
+                let duration = (f64::from(distance) * 2.75).clamp(glide::SLIDES, 300.0);
+                glide::goes(doc, node, Vec2::new(0.0, by), duration);
             }
         }
     }
-    doc.set_state(list, Stood(now));
+    doc.set_state(list, Stood { origin, rows: now });
 }
 
 /// The hand goes over the lines, and the one that it holds goes along.

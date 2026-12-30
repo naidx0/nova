@@ -197,6 +197,151 @@ fn the_list_moves_and_the_talk_stands_still() {
     assert!(seen.iter().filter(|it| **it < was - 0.5 && **it > end + 0.5).count() >= 6, "{seen:?}");
 }
 
+#[test]
+fn when_one_is_read_the_next_stays_in_place() {
+    let mut s = at_work(&["hold second", "say Two"]);
+    let top = |s: &Screen| s.window.ui.rect_now(*s.all(".waits-one").last().unwrap()).raw().y;
+    let was = top(&s);
+    s.goes_on("go");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while lines(&s).len() == 2 {
+        assert!(std::time::Instant::now() < end, "never read");
+        s.stands();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(lines(&s), ["say Two"]);
+    let mut seen = vec![was, top(&s)];
+    for _ in 0..40 {
+        next(&mut s);
+        seen.push(top(&s));
+    }
+    s.goes_on("second");
+    assert!(seen.windows(2).all(|it| (it[0] - it[1]).abs() < 14.0), "without a jump: {seen:?}");
+}
+
+#[test]
+fn a_long_talk_follows_delivery_without_a_second_slide() {
+    for hidden in [false, true] {
+        let mut s = at_work(&["hold second\nsay a\nsay b\nsay c\nsay d\nsay e\nsay f\nsay g", "say Two"]);
+        s.window.ui.set_viewport(580.0, 370.0, 1.0);
+        s.run(1000.0);
+        let scroll = s.one(".talk-scroll");
+        assert!(s.window.ui.node(scroll).scroll.y > 0.0);
+        let last = *s.all(".waits-one").last().unwrap();
+        let was = s.window.ui.rect_now(last).raw().y;
+        if hidden {
+            s.window.rate.covered = Some(|_| true);
+            s.run(400.0);
+            assert!(s.window.nova.unseen);
+        }
+        s.goes_on("go");
+        if hidden {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            s.jump(240.0);
+            s.window.rate.covered = Some(|_| false);
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while lines(&s).len() == 2 {
+            assert!(std::time::Instant::now() < end, "never read");
+            s.stands();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(lines(&s), ["say Two"]);
+        assert_eq!(s.one(".waits-one"), last);
+        let now = s.window.ui.rect_now(last).raw().y;
+        assert!((was - now).abs() < 14.0, "hidden {hidden}, from {was} to {now}");
+        for _ in 0..40 {
+            let by = crate::glide::off(&s.window.ui, last).y;
+            assert!(by.abs() < 0.5, "hidden {hidden}, extra slide of {by}");
+            next(&mut s);
+        }
+        let line = s.rect(s.one(".waits-says"));
+        assert!(line[1] + line[3] <= s.rect(s.one(".dock"))[1]);
+        s.goes_on("second");
+    }
+}
+
+/// The answer gains a line in the same layout that drops the middle bubble.
+#[test]
+fn a_removal_still_glides_when_the_answer_grows() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    let first = doc.rect_now(nodes[0]).raw().y;
+    let was = doc.rect_now(nodes[2]).raw().y;
+    doc.remove(nodes[1]);
+    doc.set_style(list, "margin-top: 20px");
+    // Take both layout positions before moves: rect already includes a live translation after it.
+    let first_end = doc.rect(nodes[0]).raw().y;
+    let end = doc.rect(nodes[2]).raw().y;
+    assert!(was - end > 30.0);
+    super::waits::moves(doc, list, scroll);
+    let above = first_end + crate::glide::off(doc, nodes[0]).y;
+    assert!((above - first).abs() < 1.0, "first moved from {first} to {above}");
+    let by = crate::glide::off(doc, nodes[2]).y;
+    assert!((end + by - was).abs() < 1.0, "from {was} to {end} with {by}");
+}
+
+#[test]
+fn a_removal_while_away_does_not_replay_the_whole_answer() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    let thing = thing(&s);
+    let middle = s.window.nova.desk.said_waiting(thing)[1].item;
+    s.window.rate.covered = Some(|_| true);
+    s.run(400.0);
+    assert!(s.window.nova.unseen);
+    act(&mut s, |desk| _ = desk.remove(thing, middle));
+    s.until("removed in the desk", |s| s.window.nova.desk.said_waiting(thing).len() == 2);
+    s.jump(240.0);
+    let list = s.one(".waits-all");
+    s.window.ui.set_style(list, "margin-top: 2000px");
+    s.window.rate.covered = Some(|_| false);
+    s.frame();
+    assert_eq!(lines(&s), ["say One", "say Three"]);
+    assert!(s.window.ui.max_scroll(s.one(".talk-scroll")).y > 1000.0);
+    for node in s.all(".waits-one") {
+        let by = crate::glide::off(&s.window.ui, node).y;
+        assert!(by.abs() < 0.5, "replaying {by}px");
+    }
+}
+
+/// Scrolling takes up the new line above the queue. Do not compensate it a second time.
+#[test]
+fn a_line_that_scrolled_away_does_not_move_the_first_bubble() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    s.window.ui.set_viewport(580.0, 370.0, 1.0);
+    s.run(800.0);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    let y = doc.node(scroll).scroll.y;
+    assert!(y > 0.0);
+    doc.remove(nodes[1]);
+    doc.set_style(list, "margin-top: 20px; padding-bottom: 100px");
+    doc.rect(list);
+    doc.set_scroll(scroll, 0.0, y + 20.0);
+    super::waits::moves(doc, list, scroll);
+    let by = crate::glide::off(doc, nodes[0]).y;
+    assert!(by.abs() < 0.5, "first bubble moved by {by}");
+}
+
+#[test]
+fn rewrapping_the_same_bubbles_never_replays_the_height_of_the_talk() {
+    let mut s = at_work(&["say One", "say Two"]);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    doc.set_style(list, "margin-top: 2000px");
+    doc.set_style(nodes[0], "padding-bottom: 20px");
+    doc.rect(list);
+    super::waits::moves(doc, list, scroll);
+    for node in nodes {
+        let by = crate::glide::off(doc, node).y;
+        assert!(by.abs() < 0.5, "replaying {by}px");
+    }
+}
+
 /// However many wait, the conversation keeps its full viewport and its only scrollbar.
 #[test]
 fn many_of_them_scroll_with_the_talk() {
