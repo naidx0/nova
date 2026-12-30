@@ -314,6 +314,9 @@ fn ends(doc: &mut Document, lands: bool) {
                         (Hold::Tab(tab), Onto::Strip(before), Some(of)) => d.put_in_bundle(tab, of, before),
                         _ => d.put_down(held.hold, onto),
                     });
+                    if let (Hold::Tab(id), Onto::Strip(_)) = (held.hold, onto) {
+                        top::moved(n, id);
+                    }
                 }
                 _ => held.before.into_iter().for_each(|it| n.act_then_type(|d| d.go_tab(it))),
             }
