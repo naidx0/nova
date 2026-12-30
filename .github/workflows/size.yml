@@ -1,0 +1,52 @@
+# For a time, for issue 724: how large the Windows program is when it is built in other ways, and whether it loses anything by that.
+name: size
+on: { push: { branches: ["naid/light-updates"], paths: [".github/workflows/size.yml"] } }
+permissions: { contents: read }
+concurrency: { group: "size-${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: "0", MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" }
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: now, more: "" }
+          - { name: fat, more: "--config profile.packed.lto=\"fat\"" }
+          - { name: two, more: "--config profile.packed.opt-level=2" }
+          - { name: small, more: "--config profile.packed.opt-level=\"s\"" }
+    name: build ${{ matrix.name }}
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - name: build
+        working-directory: window
+        env: { MORE: "${{ matrix.more }}" }
+        run: |
+          export CARGO_TARGET_DIR='D:\nova-built'
+          cargo fetch --locked || cargo fetch --locked
+          date -u +%s > /tmp/began
+          cargo rustc --profile packed --locked --features measure -Ztrim-paths --config 'profile.packed.trim-paths="all"' $MORE --bin nova-window -- '-Clink-arg=/MAP:D:\nova.map'
+          echo "BUILT in $(( $(date -u +%s) - $(cat /tmp/began) )) s"
+          mkdir out && cp /d/nova-built/packed/nova-window.exe out/${{ matrix.name }}.exe && gzip -9 -c /d/nova.map > out/${{ matrix.name }}.map.gz
+          gzip -9 -c out/${{ matrix.name }}.exe | wc -c; ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: "size-${{ matrix.name }}", path: window/out, retention-days: 7 }
+  measure:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { name: [fat, two, small] } }
+    name: measure ${{ matrix.name }}
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { pattern: "size-*", path: exes, merge-multiple: true }
+      - run: |
+          python -m pip install -q pillow psutil
+          python window/tests/streams.py exes/${{ matrix.name }}.exe exes/now.exe
+          python window/tests/starts.py exes/${{ matrix.name }}.exe exes/now.exe --rounds 20
