@@ -319,6 +319,11 @@ impl Host {
             return Seen::new(Is::Unused, words);
         }
         let info = self.look(&*self.in_use(&agent), by).await;
+        if by == By::Person {
+            let mut core = self.core();
+            core.checks += 1;
+            core.windows.values_mut().for_each(|w| w.look = None);
+        }
         // The person looks again, and may have made room.
         if !info.stuck.is_empty() && info.renew.is_empty() {
             let (host, agent) = (self.clone(), agent.clone());

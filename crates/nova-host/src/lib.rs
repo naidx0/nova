@@ -363,6 +363,8 @@ struct Core {
     here: HashSet<String>,
     /// Incremented whenever the person chooses or takes out a program, so an older look never overwrites it.
     programs: u64,
+    /// The same for each check of an agent by the person: a list that was begun before it knows less.
+    checks: u64,
     /// The pages that the person has while Nova waits for them.
     yours: HashMap<ThingId, errands::Theirs>,
     /// The owner's phones and other computers that were ever here.
@@ -520,6 +522,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             can: HashMap::new(),
             here: HashSet::new(),
             programs: 0,
+            checks: 0,
             yours: HashMap::new(),
             devices: vec![],
             plans: vec![],
@@ -1610,11 +1613,11 @@ impl Host {
     /// How every agent is. The answer waits for a slow one only while that could be the one that answers, and not longer
     /// than `looks`. The window asks again when one has said nothing, and gets what came of the same look since then.
     async fn look_at_all(self: &Arc<Self>, window: u64) -> Vec<AgentInfo> {
-        let (programs, look, heard) = {
+        let (now, look, heard) = {
             let mut core = self.core();
             let Some(it) = core.windows.get_mut(&window) else { return vec![] };
             let (look, heard) = it.look.get_or_insert_with(|| (self.begin_look(), 0)).clone();
-            (core.programs, look, heard)
+            ((core.programs, core.checks), look, heard)
         };
         let until = Instant::now() + self.limits.looks;
         loop {
@@ -1628,7 +1631,7 @@ impl Host {
             let clear = said > heard && matches!(nova_model::health::first(&all), First::Is(_));
             if clear || said == count || Instant::now() >= until {
                 let mut core = self.core();
-                if core.programs == programs
+                if (core.programs, core.checks) == now
                     && let Some(it) = core.windows.get_mut(&window)
                 {
                     it.look = (said < count).then(|| (look.clone(), said));
