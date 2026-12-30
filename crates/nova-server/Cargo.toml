@@ -31,6 +31,12 @@ iroh-relay = { version = "=1.7.0", default-features = false, features = ["server
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 nova-server = { path = ".", features = ["pretend"] }
 tempfile = "3"
+# The key store that pretends. All of them are in the lock already, with the client of the real one.
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
+hkdf = "0.13"
+sha2 = "0.11"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [lints]
 workspace = true

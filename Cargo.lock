@@ -3009,7 +3009,10 @@ dependencies = [
 name = "nova-server"
 version = "0.0.9"
 dependencies = [
+ "aes",
+ "cbc",
  "chrono",
+ "hkdf",
  "iroh-relay",
  "nova-first",
  "nova-host",
@@ -3022,8 +3025,10 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
+ "zbus",
 ]
 
 [[package]]
