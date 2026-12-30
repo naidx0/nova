@@ -55,7 +55,7 @@ impl Painted for Dots {
 
 /// How bright a sign that works is at this moment, of 1, for whoever wants less motion.
 pub fn breath(now: f64) -> f64 {
-    0.4 + 0.6 * wave(now / BREATH)
+    0.5 + 0.5 * wave(now / BREATH)
 }
 
 /// When it is another one next: eight times a second, in the same pictures as the ring in the list.

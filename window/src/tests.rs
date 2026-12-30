@@ -1393,21 +1393,24 @@ fn twenty_signs(s: &mut Screen) {
 }
 
 /// Only what the window asks for itself, for so many seconds, drawn where something is new: how often it woke, how often it was
-/// drawn, and milliseconds of the processor, each for one second. `away`: the system itself says that nobody sees it.
-fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 3] {
+/// drawn, milliseconds of the processor, and those of them that drawing took, each for one second. `away`: the system itself says that nobody sees it.
+fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
     let (end, from, mut woke, mut drawn) = (s.now + seconds * 1000.0, used(), 0, 0);
+    let mut draws = 0.0;
     while let Some(at) = s.window.ui.next_timer_due().filter(|at| *at < end) {
         // The kit says it before each picture.
         s.window.ui.set_occluded(away);
         s.frame_at(at.max(s.now + 1000.0 / 120.0));
         woke += 1;
         if !away && s.window.ui.needs_paint() {
+            let from = used();
             s.draw();
+            draws += used() - from;
             drawn += 1;
         }
     }
     s.now = end;
-    [f64::from(woke), f64::from(drawn), used() - from].map(|it| it / seconds)
+    [f64::from(woke), f64::from(drawn), used() - from, draws].map(|it| it / seconds)
 }
 
 /// The numbers stand in the words of this test, which are kept: `.config/nextest.toml`.
@@ -1429,18 +1432,21 @@ fn twenty_signs_with_less_motion_are_few_pictures_and_none_where_nobody_sees_the
     ] {
         s.window.ui.set_reduced_motion(less);
         s.window.rate.covered = Some(if covered { |_| true } else { |_| false });
+        // The kit gives one picture when the system says that somebody sees the window again, or that nobody does.
+        s.window.ui.set_occluded(away);
+        s.frame();
         // What was ordered before still comes. Where the processor draws, all movement takes ten times as long as it lasts.
         let (first, then) = if less { (12.0, 20.0) } else { (1.0, 4.0) };
         costs(&mut s, away, first);
         let it = costs(&mut s, away, then);
         println!(
-            "20 signs, {what}: woken {:.1}, drawn {:.1} and {:.2} ms of the processor a second",
-            it[0], it[1], it[2]
+            "20 signs, {what}: woken {:.1}, drawn {:.1} and {:.2} ms of the processor a second, {:.2} of them to draw",
+            it[0], it[1], it[2], it[3]
         );
         all.push(it);
     }
     let [_, less, covered, hidden, again] = all[..] else { unreachable!() };
-    for [_, drawn, _] in [less, again] {
+    for [_, drawn, ..] in [less, again] {
         assert!((7.0..=12.0).contains(&drawn), "{drawn} pictures a second");
     }
     assert_eq!([covered[1], hidden[1]], [0.0; 2], "drawn for nobody");
@@ -1462,7 +1468,7 @@ fn signs_that_no_agent_has_are_not_drawn_behind_other_windows() {
         assert!(costs(&mut s, false, 4.0)[1] > 7.0, "they do not move");
         s.window.rate.covered = Some(|_| true);
         costs(&mut s, false, 2.0);
-        let [woken, drawn, _] = costs(&mut s, false, 10.0);
+        let [woken, drawn, ..] = costs(&mut s, false, 10.0);
         assert_eq!(drawn, 0.0, "drawn a second for nobody, less motion: {less}");
         assert!(woken <= 6.0, "woken {woken} times a second");
     }
