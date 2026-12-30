@@ -3341,7 +3341,18 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         let gone = if folder { Gone::folder(&mut s, thing, &work) } else { Gone::file(&file) };
         let stands = |s: &Screen| by_name(&s.window.ui, thing).is_some();
         let says = |s: &Screen| s.window.nova.note().unwrap_or_default().to_owned();
-        s.until("it was looked at", |s| !stands(s) || says(s).contains("The drawing stays here"));
+        crate::files::read::note(format!("gone, folder {folder}"));
+        let end = Instant::now() + Duration::from_secs(12);
+        let mut heard = String::new();
+        while !(!stands(&s) || says(&s).contains("The drawing stays here")) {
+            if says(&s) != heard {
+                heard = says(&s);
+                crate::files::read::note(format!("the window says {heard:?}"));
+            }
+            assert!(Instant::now() < end, "never looked at:\n{}", crate::files::read::LOG.lock().unwrap().join("\n"));
+            s.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(stands(&s), "the sheet is gone: {}", s.text());
         assert!(says(&s).ends_with("The drawing stays here, and Nova goes on trying."), "{}", says(&s));
         let why = if folder { "a file stands where its folder should be" } else { "a folder stands in its place" };

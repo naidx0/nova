@@ -266,6 +266,14 @@ pub struct Reader {
     pub blender: Blender,
 }
 
+pub static LOG: Mutex<Vec<String>> = Mutex::new(vec![]);
+thread_local!(static SAW: () = const {});
+pub fn note(it: String) {
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let at = BEGAN.get_or_init(Instant::now).elapsed().as_millis();
+    LOG.lock().unwrap().push(format!("{at:>6} {it}"));
+}
+
 type Stamp = Option<(SystemTime, u64)>;
 pub type Stamps = HashMap<PathBuf, Stamp>;
 
@@ -286,10 +294,13 @@ impl Reader {
     pub fn start(mut self, alive: Weak<()>, post: Post) {
         std::thread::spawn(move || {
             let mut last = Stamps::new();
+            let one = SAW.with(|_| std::thread::current().id());
+            note(format!("reader {one:?} of {} begins, known {:?}", self.path.display(), self.known));
             while alive.strong_count() > 0 {
                 let (began, now) = (Instant::now(), self.stamps());
                 let first = self.known.is_empty();
                 let other = now.iter().any(|(path, it)| self.known.get(path).is_some_and(|was| was != it));
+                note(format!("reader {one:?} looks: first {first} other {other} still {} now {:?} known {:?}", now == last, now.values().collect::<Vec<_>>(), self.known.values().collect::<Vec<_>>()));
                 // One that is being written is read when it has stood still for a moment.
                 if first || other && now == last {
                     if let Some(got) = self.meanwhile().filter(|_| first) {
@@ -305,6 +316,7 @@ impl Reader {
                 last = now;
                 std::thread::sleep(LOOKS);
             }
+            note(format!("reader {one:?} ends"));
         });
     }
 

@@ -288,6 +288,12 @@ fn rests(nova: &mut Nova) {
 /// Something was read. What one asked for before is not what one looks at now, and what was read before is not news when it
 /// comes later.
 fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
+    {
+        let what = match &it.got { Got::Not(why) => format!("not: {why}"), Got::Plug(_) => "a drawing".into(), _ => "else".into() };
+        let same = (path(nova, thing).is_none_or(|it| it != at), kind(nova, thing, at) != of, nova.desk.is_here(thing));
+        let open = nova.see::<Files>().open.get(&thing).map(|it| (it.began.map(|it| it.elapsed()), it.lost, it.got.is_some(), it.round));
+        read::note(format!("came {what}, began {:?} ago, other path, other kind, here: {same:?}, open: {open:?}", it.began.elapsed()));
+    }
     if path(nova, thing).is_none_or(|it| it != at) || kind(nova, thing, at) != of {
         return;
     }
