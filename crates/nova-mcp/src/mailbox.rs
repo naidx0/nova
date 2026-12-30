@@ -1291,6 +1291,24 @@ mod tests {
         assert_eq!(calls, 1);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn mail_retries_only_a_temporary_winsock_lookup_failure() {
+        for (code, expected) in [(11002, 2), (11001, 1)] {
+            let mut calls = 0;
+            let result = connect_to(
+                MAIL,
+                || {
+                    calls += 1;
+                    Err::<std::iter::Empty<SocketAddr>, _>(io::Error::from_raw_os_error(code))
+                },
+                |_, _| panic!("cannot connect until lookup succeeds"),
+            );
+            assert!(result.is_err());
+            assert_eq!(calls, expected, "Winsock {code}");
+        }
+    }
+
     #[test]
     fn mail_recovers_from_a_transient_lookup_failure_once() {
         let mut calls = 0;
